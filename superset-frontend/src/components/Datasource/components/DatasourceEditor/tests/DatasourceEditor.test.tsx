@@ -17,15 +17,25 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import {
+  act,
   fireEvent,
+  render,
   screen,
   waitFor,
   userEvent,
   within,
 } from 'spec/helpers/testing-library';
-import { DatasourceType, isFeatureEnabled } from '@superset-ui/core';
+import {
+  DatasourceType,
+  FeatureFlag,
+  isFeatureEnabled,
+  SupersetClient,
+  SupersetClientClass,
+} from '@superset-ui/core';
 import * as getBootstrapData from 'src/utils/getBootstrapData';
+import DatasourceEditor from '..';
 import {
   createProps,
   DATASOURCE_ENDPOINT,
@@ -40,6 +50,10 @@ import {
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   isFeatureEnabled: jest.fn(),
+}));
+
+jest.mock('src/components/FilterableTable', () => ({
+  FilterableTable: () => null,
 }));
 
 beforeEach(() => {
@@ -70,6 +84,110 @@ test('renders Tabs', async () => {
   });
   expect(screen.getByTestId('edit-dataset-tabs')).toBeInTheDocument();
 });
+
+test.each([false, true])(
+  'Usage preserves datasource filters and opts into archives only with soft delete enabled (%s)',
+  async softDelete => {
+    jest
+      .mocked(isFeatureEnabled)
+      .mockImplementation(
+        flag => flag === FeatureFlag.SoftDelete && softDelete,
+      );
+    const testProps = createProps();
+    const charts = [
+      {
+        id: 101,
+        slice_name: 'Dataset chart',
+        datasource_id: testProps.datasource.id,
+        datasource_type: DatasourceType.Table,
+      },
+      {
+        id: 102,
+        slice_name: 'Semantic view chart',
+        datasource_id: testProps.datasource.id,
+        datasource_type: DatasourceType.SemanticView,
+      },
+      {
+        id: 104,
+        slice_name: 'Archived dataset chart',
+        datasource_id: testProps.datasource.id,
+        datasource_type: DatasourceType.Table,
+        deleted_at: '2024-08-13T10:00:00Z',
+        deleted_at_delta_humanized: 'an hour ago',
+      },
+      {
+        id: 103,
+        slice_name: 'Other dataset chart',
+        datasource_id: testProps.datasource.id + 1,
+        datasource_type: DatasourceType.Table,
+      },
+    ];
+    fetchMock.removeRoutes();
+    fetchMock.get(DATASOURCE_ENDPOINT, []);
+    fetchMock.get('glob:*/api/v1/chart/*', ({ url }) => {
+      const { filters, include_archived_dashboards, columns } = rison.decode<{
+        include_archived_dashboards?: boolean;
+        columns: string[];
+        filters: {
+          col: 'datasource_id' | 'datasource_type' | 'id';
+          opr: string;
+          value: string | number;
+        }[];
+      }>(new URL(url, 'http://localhost').searchParams.get('q') ?? '');
+      expect(include_archived_dashboards).toBe(softDelete ? true : undefined);
+      expect(columns).not.toContain('dashboards.url');
+      expect(
+        filters.filter(filter => filter.opr === 'chart_deleted_state'),
+      ).toEqual(
+        softDelete
+          ? [{ col: 'id', opr: 'chart_deleted_state', value: 'include' }]
+          : [],
+      );
+      const matches = charts.filter(
+        chart =>
+          (!chart.deleted_at || softDelete) &&
+          filters.every(
+            filter =>
+              filter.opr === 'chart_deleted_state' ||
+              chart[filter.col] === filter.value,
+          ),
+      );
+      return {
+        count: matches.length,
+        ids: matches.map(chart => chart.id),
+        result: matches.map(chart => ({
+          ...chart,
+          url: `/explore/?slice_id=${chart.id}`,
+          changed_on_delta_humanized: 'a day ago',
+          changed_by: null,
+          dashboards: [],
+        })),
+      };
+    });
+    setupDatasourceEditorMocks();
+
+    await asyncRender(testProps);
+    await userEvent.click(screen.getByRole('tab', { name: /usage/i }));
+
+    expect(
+      await screen.findByRole('link', { name: 'Dataset chart' }),
+    ).toBeVisible();
+    expect(screen.queryByText('Semantic view chart')).not.toBeInTheDocument();
+    expect(screen.queryByText('Other dataset chart')).not.toBeInTheDocument();
+    expect(screen.queryAllByText('Archived dataset chart')).toHaveLength(
+      softDelete ? 1 : 0,
+    );
+    expect(
+      screen.queryByRole('link', { name: 'Archived dataset chart' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryAllByText('an hour ago')).toHaveLength(
+      softDelete ? 1 : 0,
+    );
+    expect(screen.getByRole('tab', { name: /usage/i })).toHaveTextContent(
+      softDelete ? '2' : '1',
+    );
+  },
+);
 
 test('recommends a registered client route for the default URL', async () => {
   await asyncRender(createProps());
@@ -256,6 +374,18 @@ test('renders Data type label in calculated columns tab', async () => {
 
   const dataTypeLabels = await calcColsPanel.findAllByText('Data type');
   expect(dataTypeLabels.length).toBeGreaterThanOrEqual(2);
+});
+
+test('the Default URL field has an accessible name', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  expect(
+    panel.getByRole('textbox', { name: 'Default URL' }),
+  ).toBeInTheDocument();
 });
 
 test('renders isSqla fields', async () => {
@@ -866,59 +996,90 @@ test('calculated column search is case-insensitive', async () => {
   });
 });
 
-test('Open in SQL lab href is single-prefixed under subdirectory deployment', () => {
-  // The Open-in-SQL-Lab link's href is produced by `getSQLLabUrl()`:
-  //   return makeUrl(`/sqllab/?${queryParams.toString()}`);
-  // `makeUrl` is the idempotent app-root prefix helper from
-  // `src/utils/navigationUtils`. Rendering the link requires both the
-  // virtual datasourceType state AND a populated Redux `database.queryResult`
-  // slice (which is not part of the default test reducer tree). Calling
-  // `makeUrl` directly with a `/superset` mock exercises the exact path the
-  // component takes and pins the dedupe invariant for the underlying helper.
-  const applicationRootSpy = jest
-    .spyOn(getBootstrapData, 'applicationRoot')
-    .mockReturnValue('/superset');
-  try {
-    const { makeUrl } = jest.requireActual('src/utils/navigationUtils');
-    const queryParams = new URLSearchParams({
-      dbid: '1',
-      sql: 'SELECT * FROM users',
-      name: 'Vehicle Sales',
+test.each([
+  ['', 'button'],
+  ['/superset', 'button'],
+  ['', 'preview link'],
+  ['/superset', 'preview link'],
+  ['', 'error link'],
+  ['/superset', 'error link'],
+])(
+  'opens long SQL via POST in a new tab under "%s" from the %s',
+  async (appRoot, control) => {
+    const testProps = createProps();
+    const sql = "SELECT '长 SQL & ? # %' AS value;\n".repeat(450);
+    const datasource = {
+      ...testProps.datasource,
+      sql,
+      datasource_name: 'Long query & dataset',
       schema: 'public',
-      autorun: 'true',
-      isDataset: 'true',
+      database: { id: 1, database_name: 'main', backend: 'sqlite' },
+    };
+    const client = new SupersetClientClass({
+      protocol: 'http:',
+      host: 'localhost',
+      appRoot,
+      csrfToken: 'test-csrf-token',
     });
-    const url = makeUrl(`/sqllab/?${queryParams.toString()}`);
-    expect(url).toMatch(/^\/superset\/sqllab\/\?/);
-    expect(url).not.toMatch(/\/superset\/superset\//);
-  } finally {
-    applicationRootSpy.mockRestore();
-  }
-});
+    const applicationRootSpy = jest
+      .spyOn(getBootstrapData, 'applicationRoot')
+      .mockReturnValue(appRoot);
+    const postForm = jest
+      .spyOn(SupersetClient, 'postForm')
+      .mockImplementation(client.postForm.bind(client));
+    const submit = jest
+      .spyOn(HTMLFormElement.prototype, 'submit')
+      .mockImplementation(() => {});
+    const open = jest.spyOn(window, 'open').mockImplementation(() => null);
 
-test('DatasourceEditor source pins getSQLLabUrl/openOnSqlLab to the makeUrl + openInNewTab helpers', () => {
-  // Source-pin: lock the exact two-line shape the runtime behaviour depends
-  // on. `getSQLLabUrl` MUST wrap its `/sqllab/?...` path in `makeUrl` so the
-  // Layer-2 idempotent prefix runs at the click boundary; `openOnSqlLab`
-  // MUST delegate to `openInNewTab` so `ensureAppRoot` runs again (idempotent
-  // dedupe, see `navigationUtils.appRoot.test.tsx`). A refactor that drops
-  // either layer would let a doubled-prefix URL escape into a new tab.
-  // eslint-disable-next-line global-require
-  const { readFileSync } = require('fs');
-  // eslint-disable-next-line global-require
-  const { join } = require('path');
-  const src = readFileSync(
-    join(__dirname, '..', 'DatasourceEditor.tsx'),
-    'utf8',
-  );
-  expect(src).toMatch(
-    /return makeUrl\(`\/sqllab\/\?\$\{queryParams\.toString\(\)\}`\);/,
-  );
-  expect(src).toMatch(/openInNewTab\(getSQLLabUrl\(\)\);/);
-  expect(src).toMatch(
-    /import \{ makeUrl, openInNewTab \} from 'src\/utils\/navigationUtils';/,
-  );
-});
+    try {
+      render(<DatasourceEditor {...testProps} datasource={datasource} />, {
+        useRedux: true,
+        useRouter: true,
+        reducers: {
+          common: () => ({ currencies: ['USD', 'GBP', 'EUR'] }),
+          database: () =>
+            control === 'error link'
+              ? { error: 'Query failed' }
+              : control === 'preview link'
+                ? { queryResult: { data: [], columns: [] } }
+                : {},
+        },
+      });
+      await dismissDatasourceWarning();
+
+      await userEvent.click(
+        control === 'button'
+          ? screen.getByRole('button', { name: /export/i })
+          : screen.getByText('Open in SQL lab'),
+      );
+
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1), {
+        onTimeout: error => error,
+      });
+      const form = submit.mock.contexts[0] as HTMLFormElement;
+      expect(form.action).toBe(`http://localhost${appRoot}/sqllab/`);
+      expect(form.method).toBe('post');
+      expect(form.target).toBe('_blank');
+      const formData = new FormData(form);
+      expect(JSON.parse(String(formData.get('form_data')))).toEqual({
+        dbid: datasource.database.id,
+        sql,
+        name: datasource.datasource_name,
+        schema: datasource.schema,
+        autorun: true,
+        isDataset: true,
+      });
+      expect(formData.get('csrf_token')).toBe('test-csrf-token');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      applicationRootSpy.mockRestore();
+      postForm.mockRestore();
+      submit.mockRestore();
+      open.mockRestore();
+    }
+  },
+);
 
 const renderWithOneColumn = async () => {
   const baseProps = createProps();
@@ -996,4 +1157,126 @@ test('syncing restores a column deleted in the session as its saved row', async 
 
   expect(columns).toHaveLength(1);
   expect(columns[0]).toMatchObject({ id: 1, column_name: 'ds' });
+});
+
+test('partition mapping UI is offered when the engine supports it', async () => {
+  // The feature flag alone is not enough: mirroring a filter onto a partition
+  // column only prunes work on partition-directory engines, so the engine has
+  // to advertise the capability before the editor surfaces it.
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    flag => flag === FeatureFlag.PartitionFilterMapping,
+  );
+
+  const testProps = createProps();
+  await asyncRender({
+    ...testProps,
+    datasource: {
+      ...testProps.datasource,
+      partition_column: 'ds',
+      supports_partition_filter_mapping: true,
+    },
+  });
+
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+
+  expect(await screen.findByTestId('partition-tag')).toBeInTheDocument();
+});
+
+test('partition mapping UI is withheld on an engine that does not support it', async () => {
+  // Same flag, same partition column, but an engine whose tables are not
+  // partition-directory laid out: the dropdown would map to nothing, so it is
+  // never offered even though the flag is on.
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    flag => flag === FeatureFlag.PartitionFilterMapping,
+  );
+
+  const testProps = createProps();
+  await asyncRender({
+    ...testProps,
+    datasource: {
+      ...testProps.datasource,
+      partition_column: 'ds',
+      supports_partition_filter_mapping: false,
+    },
+  });
+
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+
+  // Wait for the columns tab to render before asserting the tag is absent.
+  expect(
+    await screen.findByPlaceholderText('Search columns by name'),
+  ).toBeInTheDocument();
+  expect(screen.queryByTestId('partition-tag')).not.toBeInTheDocument();
+});
+
+test('the partition column section is shown when the engine supports it', async () => {
+  // The "Partition column" / "Maps to partition" block in Default Column
+  // Settings is a second render site that must honour the same engine gate as
+  // the per-column tag above.
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    flag => flag === FeatureFlag.PartitionFilterMapping,
+  );
+
+  const testProps = createProps();
+  await asyncRender({
+    ...testProps,
+    datasource: {
+      ...testProps.datasource,
+      supports_partition_filter_mapping: true,
+    },
+  });
+
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+
+  expect(
+    await screen.findByTestId('partition-column-fields'),
+  ).toBeInTheDocument();
+});
+
+test('the partition column section is hidden on an engine that does not support it', async () => {
+  // Regression: this block was previously gated on the feature flag alone, so
+  // it showed on non-partition-directory engines (e.g. Postgres) even though
+  // the per-column tag was correctly hidden.
+  (isFeatureEnabled as jest.Mock).mockImplementation(
+    flag => flag === FeatureFlag.PartitionFilterMapping,
+  );
+
+  const testProps = createProps();
+  await asyncRender({
+    ...testProps,
+    datasource: {
+      ...testProps.datasource,
+      supports_partition_filter_mapping: false,
+    },
+  });
+
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+
+  // Wait for the columns tab to render before asserting the section is absent.
+  expect(
+    await screen.findByPlaceholderText('Search columns by name'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-column-fields'),
+  ).not.toBeInTheDocument();
+});
+
+test('the Is temporal column header explains the Datetime format requirement', async () => {
+  await asyncRender(createProps());
+
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+
+  const header = (await screen.findByRole('columnheader', {
+    name: /is temporal/i,
+  })) as HTMLElement;
+  const infoButton = within(header).getByRole('button', {
+    name: 'Show info tooltip',
+  });
+  act(() => infoButton.focus());
+
+  expect(
+    await screen.findByText(/does not convert a string column/i, undefined, {
+      timeout: 5000,
+    }),
+  ).toBeInTheDocument();
 });

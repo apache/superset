@@ -18,8 +18,12 @@
 
 import pandas as pd
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
+from urllib3.connection import HTTPConnection
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from superset.reports.notifications.exceptions import (
     NotificationParamException,
@@ -647,6 +651,7 @@ def test_send_rejects_rebound_peer_despite_passed_hostname_check(
             "superset.reports.notifications.webhook.is_safe_host",
             lambda host: True,
         )
+        monkeypatch.setattr("time.sleep", lambda *a, **k: None)
 
         with pytest.raises(
             (NotificationParamException, NotificationUnprocessableException)
@@ -689,3 +694,82 @@ def test_send_error_message_omits_response_body(monkeypatch, mock_header_data) -
 
     assert leaked_response_content not in str(excinfo.value)
     assert "502" in str(excinfo.value)
+
+
+def _count_posts_raising(monkeypatch, mock_header_data, error: Exception) -> int:
+    webhook_notification = _make_webhook(mock_header_data)
+    post_calls: list[int] = []
+
+    def fake_post(*args, **kwargs):
+        post_calls.append(1)
+        raise error
+
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.current_app", _allow_internal_app()
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.feature_flag_manager.is_feature_enabled",
+        lambda flag: True,
+    )
+    monkeypatch.setattr(
+        "superset.reports.notifications.webhook.requests.post", fake_post
+    )
+    monkeypatch.setattr("time.sleep", lambda *a, **k: None)
+
+    with freeze_time("2020-01-01"):
+        with pytest.raises(NotificationUnprocessableException):
+            webhook_notification.send()
+    return len(post_calls)
+
+
+def test_send_read_timeout_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A read timeout means the POST was sent and the reply was lost: the target may
+    already have the report, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch, mock_header_data, requests.exceptions.ReadTimeout("read timed out")
+    )
+    assert calls == 1
+
+
+def test_send_dropped_connection_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """A connection dropped mid-request may have delivered the POST: no re-post."""
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ConnectionError(
+            ProtocolError("Connection aborted.", ConnectionResetError())
+        ),
+    )
+    assert calls == 1
+
+
+def test_send_refused_connection_is_retried(monkeypatch, mock_header_data) -> None:
+    """A connection that was never opened delivered nothing, so it is retried."""
+    refused = requests.exceptions.ConnectionError(
+        MaxRetryError(
+            pool=HTTPConnectionPool("localhost"),
+            url="/webhook",
+            reason=NewConnectionError(
+                HTTPConnection("localhost"), "Connection refused"
+            ),
+        )
+    )
+    calls = _count_posts_raising(monkeypatch, mock_header_data, refused)
+    assert calls > 1
+
+
+def test_send_truncated_response_is_not_reposted(monkeypatch, mock_header_data) -> None:
+    """
+    A response body cut off while it was read means the target already accepted
+    the POST, so it is not posted again.
+    """
+    calls = _count_posts_raising(
+        monkeypatch,
+        mock_header_data,
+        requests.exceptions.ChunkedEncodingError(
+            ProtocolError("Response ended prematurely")
+        ),
+    )
+    assert calls == 1

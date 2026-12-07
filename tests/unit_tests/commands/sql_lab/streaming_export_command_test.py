@@ -27,6 +27,7 @@ from flask import g
 from jinja2.exceptions import TemplateSyntaxError
 from pytest_mock import MockerFixture
 
+from superset.commands.sql_lab.export import SqlResultExportCommand
 from superset.commands.sql_lab.streaming_export_command import (
     StreamingSqlResultExportCommand,
 )
@@ -68,7 +69,7 @@ def mock_query():
     query.database.db_engine_spec = MagicMock()
     query.database.db_engine_spec.engine = "postgresql"
     query.database.mutate_sql_based_on_config.side_effect = lambda sql_, **kwargs: sql_
-    query.raise_for_access = MagicMock()
+    query.raise_for_results_access = MagicMock()
     return query
 
 
@@ -121,7 +122,7 @@ def test_validate_access_denied(mock_db, mock_query):
     """Test validate raises exception when access is denied."""
     mock_query_result = mock_db.session.query.return_value.filter_by.return_value
     mock_query_result.one_or_none.return_value = mock_query
-    mock_query.raise_for_access.side_effect = SupersetSecurityException(
+    mock_query.raise_for_results_access.side_effect = SupersetSecurityException(
         Mock(message="Access denied")
     )
 
@@ -141,7 +142,7 @@ def test_validate_jinja_template_error(mock_db, mock_query):
     """Test validate converts a Jinja TemplateError into a 400 error."""
     mock_query_result = mock_db.session.query.return_value.filter_by.return_value
     mock_query_result.one_or_none.return_value = mock_query
-    mock_query.raise_for_access.side_effect = TemplateSyntaxError(
+    mock_query.raise_for_results_access.side_effect = TemplateSyntaxError(
         "unexpected end of template", lineno=1
     )
 
@@ -164,7 +165,7 @@ def test_validate_success(mock_db, mock_query):
     command.validate()
 
     assert command._query == mock_query
-    mock_query.raise_for_access.assert_called_once()
+    mock_query.raise_for_results_access.assert_called_once()
 
 
 def test_csv_generation_with_select_sql(mocker, mock_query, mock_result_proxy):
@@ -175,7 +176,7 @@ def test_csv_generation_with_select_sql(mocker, mock_query, mock_result_proxy):
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -205,13 +206,28 @@ def test_csv_generation_with_select_sql(mocker, mock_query, mock_result_proxy):
 
 
 @patch("superset.commands.sql_lab.streaming_export_command.SQLScript")
+@pytest.mark.parametrize(
+    ("limiting_factor", "query_limit", "expected_rows"),
+    [
+        (LimitingFactor.QUERY, 2, 2),
+        (LimitingFactor.MEMORY, 2, 2),
+        (LimitingFactor.MEMORY, None, 3),
+    ],
+)
 def test_csv_generation_with_executed_sql_and_limit(
-    mock_sqlscript, mocker, mock_query, mock_result_proxy
-):
+    mock_sqlscript: MagicMock,
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    mock_result_proxy: MagicMock,
+    limiting_factor: LimitingFactor,
+    query_limit: int | None,
+    expected_rows: int,
+) -> None:
     """Test CSV generation with executed_sql and applies limit."""
     mock_query.select_sql = None
-    mock_query.executed_sql = "SELECT * FROM test LIMIT 2"
-    mock_query.limiting_factor = LimitingFactor.QUERY
+    mock_query.executed_sql = "SELECT * FROM test LIMIT 3"
+    mock_query.limit = query_limit
+    mock_query.limiting_factor = limiting_factor
 
     mock_statement = Mock()
     mock_statement.get_limit_value.return_value = 3
@@ -224,12 +240,14 @@ def test_csv_generation_with_executed_sql_and_limit(
     mock_result = MagicMock()
     mock_result.keys.return_value = ["id", "name"]
     mock_result.fetchmany.side_effect = [
-        [(1, "test1"), (2, "test2"), (3, "test3"), (4, "test4")],
+        [(1, "test1"), (2, "test2"), (3, "test3")],
         [],
     ]
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -247,7 +265,7 @@ def test_csv_generation_with_executed_sql_and_limit(
     csv_data = "".join(generator)
 
     lines = [line.strip() for line in csv_data.strip().split("\n")]
-    assert len(lines) == 3  # header + 2 rows (limit - 1)
+    assert lines == ["id,name"] + [f"{n},test{n}" for n in range(1, expected_rows + 1)]
 
 
 def test_csv_generation_with_special_characters(mocker, mock_query):
@@ -264,7 +282,9 @@ def test_csv_generation_with_special_characters(mocker, mock_query):
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -309,7 +329,7 @@ def test_limiting_factor_dropdown(mocker, mock_query):
         mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
         mock_connection = MagicMock()
-        mock_connection.execution_options.return_value.execute.return_value = (
+        mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
             mock_result
         )
         mock_connection.__enter__.return_value = mock_connection
@@ -330,6 +350,34 @@ def test_limiting_factor_dropdown(mocker, mock_query):
 
         lines = [line.strip() for line in csv_data.strip().split("\n")]
         assert len(lines) == 101
+
+
+@pytest.mark.parametrize(
+    ("limiting_factor", "expected_limit"),
+    [
+        # Memory-truncated results ran with the increased limit, like DROPDOWN.
+        (LimitingFactor.MEMORY, 100),
+        (LimitingFactor.DROPDOWN, 100),
+        (LimitingFactor.NOT_LIMITED, 101),
+    ],
+)
+def test_row_limit_drops_probe_row_for_memory_truncated_results(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    limiting_factor: LimitingFactor,
+    expected_limit: int,
+) -> None:
+    """
+    A result cut short by an engine fetch memory cap was executed with the
+    increased (limit + 1) SQL limit, so the export drops the probe row.
+    """
+    mock_query.executed_sql = "SELECT * FROM test LIMIT 101"
+    mock_query.limiting_factor = limiting_factor
+    _setup_sqllab_mocks(mocker, mock_query)
+    command = StreamingSqlResultExportCommand("test_client_123")
+    command.validate()
+
+    assert command._get_row_limit() == expected_limit
 
 
 def test_limiting_factor_query_and_dropdown(mocker, mock_query):
@@ -354,7 +402,7 @@ def test_limiting_factor_query_and_dropdown(mocker, mock_query):
         mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
         mock_connection = MagicMock()
-        mock_connection.execution_options.return_value.execute.return_value = (
+        mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
             mock_result
         )
         mock_connection.__enter__.return_value = mock_connection
@@ -388,7 +436,9 @@ def test_empty_result_set(mocker, mock_query):
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -446,7 +496,7 @@ def test_connection_is_closed_after_streaming(mocker, mock_query, mock_result_pr
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -478,7 +528,7 @@ def test_streaming_execution_options_enabled(mocker, mock_query, mock_result_pro
     mock_connection = MagicMock()
     mock_execution_options = Mock()
     mock_connection.execution_options.return_value = mock_execution_options
-    mock_execution_options.execute.return_value = mock_result_proxy
+    mock_execution_options.exec_driver_sql.return_value = mock_result_proxy
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -495,7 +545,9 @@ def test_streaming_execution_options_enabled(mocker, mock_query, mock_result_pro
     generator = csv_generator_callable()
     list(generator)
 
-    mock_connection.execution_options.assert_called_once_with(stream_results=True)
+    mock_connection.execution_options.assert_called_once_with(
+        stream_results=True, no_parameters=True
+    )
 
 
 @patch("superset.commands.streaming_export.base.logger")
@@ -506,7 +558,7 @@ def test_completion_logging(mock_logger, mocker, mock_query, mock_result_proxy):
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -545,7 +597,9 @@ def test_null_values_handling(mocker, mock_query):
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -583,7 +637,7 @@ def test_catalog_and_schema_passed_to_engine(mocker, mock_query, mock_result_pro
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -625,7 +679,9 @@ def test_csv_export_config_custom_separator(mocker, mock_query) -> None:
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -673,7 +729,9 @@ def test_csv_export_config_custom_decimal(mocker, mock_query) -> None:
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -719,7 +777,9 @@ def test_csv_export_config_combined_sep_and_decimal(mocker, mock_query) -> None:
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -769,7 +829,9 @@ def test_csv_export_config_custom_decimal_for_decimal_type(mocker, mock_query) -
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = mock_result
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
+        mock_result
+    )
     mock_connection.__enter__.return_value = mock_connection
     mock_connection.__exit__.return_value = None
 
@@ -807,7 +869,7 @@ def test_streaming_export_applies_sql_mutator(mocker, mock_query, mock_result_pr
     executing it -- that's the hook a deployment's SQL_QUERY_MUTATOR runs
     through (e.g. to strip a trailing semicolon some engines' HTTP endpoints
     reject, per the issue's Trino repro). _execute_query_and_stream sends
-    the raw SQL straight to engine.connect().execute(text(sql)) instead,
+    the raw SQL straight to engine.connect().exec_driver_sql(sql) instead,
     bypassing it entirely.
     """
     mock_query.select_sql = None
@@ -820,7 +882,7 @@ def test_streaming_export_applies_sql_mutator(mocker, mock_query, mock_result_pr
     )
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -839,7 +901,7 @@ def test_streaming_export_applies_sql_mutator(mocker, mock_query, mock_result_pr
     list(csv_generator_callable())
 
     executed_sql = str(
-        mock_connection.execution_options.return_value.execute.call_args[0][0]
+        mock_connection.execution_options.return_value.exec_driver_sql.call_args[0][0]
     )
     assert not executed_sql.rstrip().endswith(";"), (
         "streaming export sent the raw, unmutated SQL to the engine -- "
@@ -876,7 +938,7 @@ def test_streaming_export_preserves_impersonated_user_context(
     mock_db, mock_session = _setup_sqllab_mocks(mocker, mock_query)
 
     mock_connection = MagicMock()
-    mock_connection.execution_options.return_value.execute.return_value = (
+    mock_connection.execution_options.return_value.exec_driver_sql.return_value = (
         mock_result_proxy
     )
     mock_connection.__enter__.return_value = mock_connection
@@ -979,3 +1041,223 @@ def test_streaming_non_finite_decimal_csv(decimal_separator: str | None) -> None
     if decimal_separator:
         expected = expected.replace(".", decimal_separator)
     assert buffer.getvalue() == expected
+
+
+@pytest.mark.parametrize("use_select_sql", [False, True])
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t", "mssql"),
+        ("IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t", "mysql"),
+        ("INSERT INTO log VALUES (1); SELECT n FROM t LIMIT 4", "postgresql"),
+        ("IF FALSE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;", "bigquery"),
+        ("IF TRUE THEN SELECT 1; ELSE SELECT 2; END IF;", "bigquery"),
+        (
+            "IF TRUE THEN SELECT 1; ELSE SELECT 2; END IF; DELETE FROM t WHERE TRUE;",
+            "bigquery",
+        ),
+        (
+            "LOAD DATA INTO t FROM FILES(format='CSV', uris=['gs://bucket/data.csv']);",
+            "bigquery",
+        ),
+        (
+            "LOAD DATA OVERWRITE t FROM FILES(format='CSV', uris=['gs://bucket/data.csv']);",
+            "bigquery",
+        ),
+    ],
+)
+def test_streaming_export_rejects_mutating_scripts(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    use_select_sql: bool,
+    sql: str,
+    engine: str,
+) -> None:
+    """Without stored rows, streaming exports must reject repeated writes."""
+    mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    mock_db = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = mock_query
+    mock_query.database.db_engine_spec.engine = engine
+    mock_query.select_sql = sql if use_select_sql else None
+    mock_query.executed_sql = "SELECT 1" if use_select_sql else sql
+    command = StreamingSqlResultExportCommand("client_id")
+    command._query = mock_query
+    execute = mocker.patch.object(command, "_execute_query_and_stream")
+
+    with pytest.raises(SupersetErrorException, match="modify data or schema") as exc:
+        command.run()
+
+    assert exc.value.status == 400
+    execute.assert_not_called()
+    mock_query.database.get_df.assert_not_called()
+    mock_query.database.get_sqla_engine.assert_not_called()
+
+    # The streaming executor's direct SQL accessor must reject it as well.
+    with pytest.raises(SupersetErrorException, match="modify data or schema"):
+        command._get_sql_and_database()
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+@pytest.mark.parametrize("use_select_sql", [False, True])
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t", "mssql"),
+        ("IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t", "mysql"),
+        ("INSERT INTO log VALUES (1); SELECT n FROM t LIMIT 100001", "postgresql"),
+        ("BEGIN INSERT INTO log VALUES (1); SELECT n FROM t; END;", "bigquery"),
+        ("IF FALSE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;", "bigquery"),
+        ("IF TRUE THEN SELECT 1; ELSE SELECT 2; END IF;", "bigquery"),
+        (
+            "IF TRUE THEN SELECT 1; ELSE SELECT 2; END IF; DELETE FROM t WHERE TRUE;",
+            "bigquery",
+        ),
+        (
+            "LOAD DATA INTO t FROM FILES(format='CSV', uris=['gs://bucket/data.csv']);",
+            "bigquery",
+        ),
+        (
+            "LOAD DATA OVERWRITE t FROM FILES(format='CSV', uris=['gs://bucket/data.csv']);",
+            "bigquery",
+        ),
+    ],
+)
+def test_streaming_export_buffers_mutating_script_results(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    encoding: str,
+    use_select_sql: bool,
+    sql: str,
+    engine: str,
+) -> None:
+    """Large-limit memory-capped scripts export stored rows, never repeat writes."""
+    from superset.commands.streaming_export.base import encode_csv_stream
+
+    mock_query.database.db_engine_spec.engine = engine
+    mock_query.select_sql = sql if use_select_sql else None
+    mock_query.executed_sql = "SELECT 1" if use_select_sql else sql
+    mock_query.limiting_factor = LimitingFactor.MEMORY
+    mock_query.limit = 100000
+    mock_query.rows = 1
+    mock_query.results_key = "key"
+    _setup_sqllab_mocks(mocker, mock_query)
+    mock_db = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = mock_query
+    backend = mocker.patch(
+        "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
+    )
+    backend.get.return_value = b"blob"
+    mocker.patch(
+        "superset.commands.sql_lab.export.utils.zlib_decompress", return_value="{}"
+    )
+    mocker.patch(
+        "superset.commands.sql_lab.export._deserialize_results_payload",
+        return_value={"data": [{"n": 1}], "columns": [{"name": "n"}]},
+    )
+    mocker.patch.dict(
+        "superset.commands.sql_lab.export.app.config",
+        {"CSV_EXPORT": {"encoding": encoding}},
+    )
+    command = StreamingSqlResultExportCommand("client_id")
+    command.validate()
+    execute = mocker.patch.object(command, "_execute_query_and_stream")
+
+    result = b"".join(encode_csv_stream(command.run()(), encoding))
+
+    assert result == "n\n1\n".encode(encoding)
+    backend.get.assert_called_once_with("key")
+    execute.assert_not_called()
+    mock_query.database.get_df.assert_not_called()
+    mock_query.database.get_sqla_engine.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("mysql", "SHOW TABLES FROM some_schema"),
+        ("mysql", "SHOW TABLES"),
+        ("postgresql", "SHOW server_version"),
+        ("kustokql", "print 1"),
+    ],
+)
+@pytest.mark.parametrize("use_select_sql", [False, True])
+@pytest.mark.parametrize("missing_results", ["backend", "key", "blob"])
+def test_streaming_export_reruns_non_bigquery_metadata_and_kql_reads(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    engine: str,
+    sql: str,
+    use_select_sql: bool,
+    missing_results: str,
+) -> None:
+    """Opaque reads reach the streaming connection, not the stored-row fallback."""
+    backend = mocker.patch(
+        "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
+    )
+    backend.get.return_value = None
+    if missing_results == "backend":
+        mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    mock_query.results_key = None if missing_results == "key" else "key"
+    mocker.patch.dict(
+        "superset.commands.streaming_export.base.app.config", {"CSV_EXPORT": {}}
+    )
+    mock_query.database.db_engine_spec.engine = engine
+    mock_query.select_sql = sql if use_select_sql else None
+    mock_query.executed_sql = "SELECT 1" if use_select_sql else sql
+    _setup_sqllab_mocks(mocker, mock_query)
+    connection = MagicMock()
+    result = connection.execution_options.return_value.exec_driver_sql.return_value
+    result.keys.return_value = ["n"]
+    result.fetchmany.side_effect = [[(1,), (2,)], []]
+    engine_mock = (
+        mock_query.database.get_sqla_engine.return_value.__enter__.return_value
+    )
+    engine_mock.connect.return_value.__enter__.return_value = connection
+    buffered = mocker.spy(SqlResultExportCommand, "run")
+    command = StreamingSqlResultExportCommand("client_id")
+    command.validate()
+
+    assert command._get_sql_and_database() == (
+        sql,
+        mock_query.database,
+        mock_query.catalog,
+        mock_query.schema,
+    )
+    assert "".join(command.run()()) == "n\r\n1\r\n2\r\n"
+    connection.execution_options.return_value.exec_driver_sql.assert_called_once_with(
+        sql
+    )
+    buffered.assert_not_called()
+    mock_query.database.get_df.assert_not_called()
+
+
+@pytest.mark.parametrize("app", [{"SQL_MAX_ROW": 0}], indirect=True)
+@pytest.mark.parametrize(
+    "limiting_factor", [LimitingFactor.DROPDOWN, LimitingFactor.MEMORY]
+)
+def test_streaming_export_preserves_rows_with_zero_query_limit(
+    mocker: MockerFixture, mock_query: MagicMock, limiting_factor: LimitingFactor
+) -> None:
+    """A user LIMIT without a configured row cap has no probe to subtract."""
+    from superset.commands.sql_lab.execute import ExecuteSqlCommand
+    from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
+
+    mock_query.select_sql = None
+    mock_query.executed_sql = "SELECT n FROM t LIMIT 4"
+    mock_query.database.db_engine_spec.engine = "bigquery"
+    mock_query.database.db_engine_spec.get_limit_from_sql.return_value = 4
+    context = MagicMock(query=mock_query, database=mock_query.database)
+    context.limit = SqlJsonExecutionContext._get_limit_param({})
+    ExecuteSqlCommand._set_query_limit(
+        MagicMock(_execution_context=context), mock_query.executed_sql
+    )
+    assert mock_query.limit == 0
+    assert mock_query.limiting_factor == LimitingFactor.DROPDOWN
+    mock_query.limiting_factor = limiting_factor
+    _setup_sqllab_mocks(mocker, mock_query)
+    command = StreamingSqlResultExportCommand("client_id")
+    command.validate()
+
+    assert command._get_row_limit() == 4

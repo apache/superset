@@ -272,6 +272,43 @@ test('useListViewResource: fetchData filters out empty/null/undefined filter val
   expect(endpoint).not.toContain('col:undef');
 });
 
+test('useListViewResource: fetchData sends the values of a multi-select filter', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [], count: 0 },
+  } as unknown as JsonResponse);
+
+  const { result } = renderHook(() =>
+    useListViewResource('dashboard', 'Dashboards', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.fetchData({
+      pageIndex: 0,
+      pageSize: 25,
+      sortBy: [{ id: 'name' }],
+      filters: [
+        {
+          id: 'tags',
+          operator: 'dashboard_tag_id',
+          value: [
+            { label: 'finance', value: 3 },
+            { label: 'kpi', value: 5 },
+          ],
+        },
+      ],
+    });
+  });
+
+  const endpoint = findEndpoint(getSpy, '/api/v1/dashboard/?q=');
+  const query = rison.decode(decodeURIComponent(endpoint.split('?q=')[1])) as {
+    filters: { col: string; opr: string; value: unknown }[];
+  };
+
+  expect(query.filters).toEqual([
+    { col: 'tags', opr: 'dashboard_tag_id', value: [3, 5] },
+  ]);
+});
+
 test('useListViewResource: fetchData sets loading to true then false', async () => {
   let resolveGet: ((value: unknown) => void) | undefined;
   jest.spyOn(SupersetClient, 'get').mockImplementation(
@@ -737,9 +774,9 @@ test('useListViewResource: realtime reconciles displayed rows on reconnect', asy
   expect(endpoint).toContain('opr:in');
 });
 
-test('useListViewResource: realtime does NOT reconcile on a keepalive reconnect', async () => {
-  // A seamless keepalive token refresh must not trigger a full displayed-row
-  // re-fetch every cycle — only a real `reconnect` (drop recovery) reconciles.
+test('useListViewResource: realtime does NOT reconcile on the initial connect', async () => {
+  // The rows were just fetched, so the first connect must not trigger a full
+  // displayed-row re-fetch — only a real `reconnect` (drop recovery) reconciles.
   const initial = [{ id: 1, name: 'A' }];
   const getSpy = jest
     .spyOn(SupersetClient, 'get')
@@ -775,9 +812,9 @@ test('useListViewResource: realtime does NOT reconcile on a keepalive reconnect'
 
   const callsBefore = getSpy.mock.calls.length;
   act(() => {
-    emitRealtimeOpenForTests('keepalive');
+    emitRealtimeOpenForTests('initial');
   });
-  // No reconcile fetch for a keepalive reconnect.
+  // No reconcile fetch for the initial connect.
   await new Promise(resolve => {
     setTimeout(resolve, 50);
   });

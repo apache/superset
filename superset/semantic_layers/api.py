@@ -18,12 +18,21 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from collections.abc import Callable
+from functools import wraps
+from typing import Any, ParamSpec
 
-from flask import Blueprint, current_app, make_response, request, Response
-from flask_appbuilder import AppBuilder
-from flask_appbuilder.api import BaseApi, expose, protect, rison, safe
-from flask_appbuilder.api.schemas import get_list_schema
+from flask import current_app, make_response, request, Response
+from flask_appbuilder.api import (
+    expose,
+    merge_response_func,
+    permission_name,
+    protect,
+    rison,
+    safe,
+)
+from flask_appbuilder.api.schemas import get_info_schema, get_list_schema
+from flask_appbuilder.const import API_PERMISSIONS_RIS_KEY
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import lazy_gettext as t, ngettext
 from marshmallow import ValidationError
@@ -33,6 +42,7 @@ from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.transport import ProviderRequestError
 
 from superset import db, event_logger, is_feature_enabled, security_manager
+from superset.commands.purge import SoftDeleteBinding
 from superset.commands.semantic_layer.create import (
     CreateSemanticLayerCommand,
     CreateSemanticViewCommand,
@@ -41,11 +51,13 @@ from superset.commands.semantic_layer.delete import (
     BulkDeleteSemanticViewCommand,
     DeleteSemanticLayerCommand,
     DeleteSemanticViewCommand,
+    semantic_view_dependents,
 )
 from superset.commands.semantic_layer.exceptions import (
     SemanticDeleteDependentsError,
     SemanticLayerCreateFailedError,
     SemanticLayerDeleteFailedError,
+    SemanticLayerDeleteViewsExistFailedError,
     SemanticLayerForbiddenError,
     SemanticLayerInvalidError,
     SemanticLayerNotFoundError,
@@ -54,24 +66,35 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticViewDeleteFailedError,
     SemanticViewForbiddenError,
     SemanticViewInvalidError,
+    SemanticViewLogicalDuplicateError,
     SemanticViewNotFoundError,
+    SemanticViewRestoreFailedError,
     SemanticViewUpdateFailedError,
 )
+from superset.commands.semantic_layer.restore import RestoreSemanticViewCommand
 from superset.commands.semantic_layer.update import (
     ClearSemanticLayerCacheCommand,
     UpdateSemanticLayerCommand,
     UpdateSemanticViewCommand,
 )
+from superset.commands.utils import current_user_can_modify_object
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
-from superset.daos.semantic_layer import SemanticLayerDAO
+from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.databases.filters import DatabaseFilter
 from superset.datasets.schemas import get_delete_ids_schema
 from superset.exceptions import SupersetSecurityException
 from superset.models.core import Database
+from superset.models.helpers import skip_visibility_filter
 from superset.semantic_layers.access import is_semantic_layers_enabled
+from superset.semantic_layers.dimension_resolution import grain_preference
 from superset.semantic_layers.exceptions import (
     log_provider_failure,
     provider_request_message,
+)
+from superset.semantic_layers.filters import (
+    SemanticViewAccessFilter,
+    SemanticViewDeletedRecencyFilter,
+    SemanticViewDeletedStateFilter,
 )
 from superset.semantic_layers.masking import credential_readiness, mask_configuration
 from superset.semantic_layers.models import SemanticLayer, SemanticView
@@ -92,6 +115,7 @@ from superset.views.base_api import (
     requires_json,
     statsd_metrics,
 )
+from superset.views.filters import SoftDeleteApiMixin
 
 logger = logging.getLogger(__name__)
 
@@ -127,28 +151,26 @@ def _log_bulk_create_timeouts(timed_out: int, total: int) -> None:
         )
 
 
-def _refuse_disabled_semantic_layers() -> FlaskResponse | None:
-    """Refuse semantic API dispatch before authentication or handler side effects."""
-    if not is_semantic_layers_enabled():
-        return BaseSupersetApi.response(404, message="Not found")
-    return None
+P = ParamSpec("P")
 
 
-class _RuntimeGuardedApiMixin(BaseApi):
-    """Install the same runtime guard on both semantic API blueprints."""
+def _requires_semantic_layers(
+    function: Callable[P, FlaskResponse],
+) -> Callable[P, FlaskResponse]:
+    """Check runtime availability after the endpoint's permission decorator.
 
-    def create_blueprint(
-        self,
-        appbuilder: AppBuilder,
-        endpoint: str | None = None,
-        static_folder: str | None = None,
-    ) -> Blueprint:
-        """Register all routes behind a runtime feature-availability guard."""
-        blueprint: Blueprint = super().create_blueprint(
-            appbuilder, endpoint, static_folder
-        )
-        blueprint.before_request(_refuse_disabled_semantic_layers)
-        return blueprint
+    Apply to every exposed handler directly below protect/protect_read and above
+    safe, metrics, parsing, and event logging. Keep the handler in the registered
+    route matrix in api_guard_order_test.py so a missing guard fails a test.
+    """
+
+    @wraps(function)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> FlaskResponse:
+        if not is_semantic_layers_enabled():
+            return BaseSupersetApi.response(404, message="Not found")
+        return function(*args, **kwargs)
+
+    return wrapped
 
 
 def _mask_configuration(layer: SemanticLayer, config: dict[str, Any]) -> dict[str, Any]:
@@ -254,7 +276,17 @@ def _parse_partial_config(
         return None
 
 
-class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
+_SEMANTIC_VIEW_PURGE_BINDING: SoftDeleteBinding = SoftDeleteBinding(
+    dao=SemanticViewDAO,
+    not_found=SemanticViewNotFoundError,
+    forbidden=SemanticViewForbiddenError,
+    delete_failed=SemanticViewDeleteFailedError,
+    # Semantic views have no editors: whoever may delete one may purge it.
+    can_purge=current_user_can_modify_object,
+)
+
+
+class SemanticViewRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     datamodel = SQLAInterface(SemanticView)
 
     resource_name = "semantic_view"
@@ -263,18 +295,64 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
     method_permission_name = {
         **MODEL_API_RW_METHOD_PERMISSION_MAP,
         "structure": "read",
+        "related_objects": "read",
+        "restore": "write",
+        "purge": "write",
     }
-    include_route_methods = {"put", "post", "delete", "bulk_delete", "structure"}
-    # SemanticViewRestApi exposes only write endpoints, but can_read must be
-    # declared explicitly so that FAB registers the permission. It is used by
-    # DatasourceRestApi.combined_list to gate access to semantic views in the
-    # combined datasource list.
+    include_route_methods = {
+        "get_list",
+        "info",
+        "put",
+        "post",
+        "delete",
+        "bulk_delete",
+        "structure",
+        "related_objects",
+        "restore",
+        "purge",
+    }
+
+    # The list serves Recently Archived; live views are listed by the combined
+    # datasource API.
+    base_filters = [["id", SemanticViewAccessFilter, lambda: []]]
+    list_columns = [
+        "id",
+        "uuid",
+        "name",
+        "semantic_layer.name",
+        "changed_by.first_name",
+        "changed_by.last_name",
+        "changed_by.id",
+        "changed_on_delta_humanized",
+    ]
+    order_columns = ["name", "changed_on_delta_humanized", "deleted_at"]
+    search_columns = ["id", "name", "semantic_layer_uuid", "deleted_at"]
+    search_filters = {
+        "id": [SemanticViewDeletedStateFilter],
+        "deleted_at": [SemanticViewDeletedRecencyFilter],
+    }
+
+    restore_command_cls = RestoreSemanticViewCommand
+    soft_delete_not_found_errors = (SemanticViewNotFoundError,)
+    soft_delete_forbidden_errors = (SemanticViewForbiddenError,)
+    restore_failed_errors = (SemanticViewRestoreFailedError,)
+    restore_conflict_errors = (SemanticViewLogicalDuplicateError,)
+    soft_delete_logger = logger
+    purge_binding = _SEMANTIC_VIEW_PURGE_BINDING
+    purge_failed_errors = (SemanticViewDeleteFailedError,)
+    # can_read is declared explicitly so that FAB registers it. It gates the
+    # list, _info and related_objects routes here, and the semantic views in
+    # DatasourceRestApi.combined_list.
     base_permissions = ["can_read", "can_write"]
 
     edit_model_schema = SemanticViewPutSchema()
+    # _info describes only the fields the PUT schema accepts.
+    add_columns = ["description", "cache_timeout"]
+    edit_columns = ["description", "cache_timeout"]
 
     @expose("/<int:pk>/structure", methods=("GET",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @event_logger.log_this_with_context(
@@ -307,9 +385,6 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             422:
               $ref: '#/components/responses/422'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         view = db.session.query(SemanticView).filter_by(id=pk).first()
         if not view:
             return self.response_404()
@@ -327,9 +402,11 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
                     "definition": dim.definition,
                     "description": dim.description,
                     "grain": dim.grain.name if dim.grain else None,
+                    "verbose_name": dim.verbose_name,
                 }
                 for dim in sorted(
-                    view.implementation.get_dimensions(), key=lambda d: d.name
+                    view.implementation.get_dimensions(),
+                    key=lambda d: (d.name, grain_preference(d)),
                 )
             ]
             metrics = [
@@ -372,8 +449,194 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             },
         )
 
+    @expose("/", methods=("GET",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @permission_name("get")
+    @rison(get_list_schema)
+    def get_list(self, **kwargs: Any) -> Response:
+        """List semantic views, including archived ones for their audience.
+        ---
+        get:
+          summary: List semantic views
+          parameters:
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_list_schema'
+          responses:
+            200:
+              description: Semantic views
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        return self.get_list_headless(**kwargs)
+
+    @expose("/_info", methods=("GET",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @rison(get_info_schema)
+    @permission_name("info")
+    @merge_response_func(
+        BaseSupersetModelRestApi.merge_current_user_permissions,
+        API_PERMISSIONS_RIS_KEY,
+    )
+    def info(self, **kwargs: Any) -> Response:
+        """Get the caller's permissions on semantic views.
+        ---
+        get:
+          summary: Get semantic view API info
+          responses:
+            200:
+              description: API info
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        return self.info_headless(**kwargs)
+
+    @expose("/<int:pk>/related_objects", methods=("GET",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: (
+            f"{self.__class__.__name__}.related_objects"
+        ),
+        log_to_statsd=False,
+    )
+    def related_objects(self, pk: int) -> Response:
+        """Get what uses a semantic view, and what of it blocks deleting it.
+        ---
+        get:
+          summary: Get a semantic view's dependent assets
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+          responses:
+            200:
+              description: >-
+                Dependent charts, dashboards, alerts and reports, named only
+                where the caller can list them, and the alerts and reports that
+                block deleting the view
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      dependents:
+                        type: array
+                        items:
+                          type: object
+                      inaccessible_count:
+                        type: integer
+                      archived_count:
+                        type: integer
+                      blocking_reports:
+                        type: object
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        view: SemanticView | None = SemanticViewDAO.find_by_id(pk, id_column="id")
+        if view is None:
+            return self.response_404()
+        try:
+            view.raise_for_access()
+        except SupersetSecurityException:
+            return self.response_403()
+        return self.response(200, **semantic_view_dependents(view.id))
+
+    @expose("/<uuid>/restore", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.restore",
+        log_to_statsd=False,
+    )
+    def restore(self, uuid: str) -> Response:
+        """Restore an archived semantic view.
+        ---
+        post:
+          summary: Restore an archived semantic view
+          parameters:
+          - in: path
+            schema:
+              type: string
+              format: uuid
+            name: uuid
+          responses:
+            200:
+              description: Semantic view restored
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        return self._restore_soft_deleted(uuid)
+
+    @expose("/<uuid>/purge", methods=("POST",))
+    @protect()
+    @_requires_semantic_layers
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.purge",
+        log_to_statsd=False,
+    )
+    def purge(self, uuid: str) -> Response:
+        """Permanently delete an archived semantic view.
+
+        Charts on the view are kept and detached from it, as for a dataset.
+        ---
+        post:
+          summary: Permanently delete an archived semantic view
+          parameters:
+          - in: path
+            schema:
+              type: string
+              format: uuid
+            name: uuid
+          responses:
+            200:
+              description: Semantic view permanently deleted
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+        """
+        return self._purge_soft_deleted(uuid)
+
     @expose("/", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.post",
@@ -421,9 +684,6 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             422:
               $ref: '#/components/responses/422'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         body = request.json or {}
         views_data = body.get("views", [])
         if refusal := _bulk_create_refusal(views_data):
@@ -484,6 +744,7 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
+    @_requires_semantic_layers
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.put",
@@ -557,6 +818,7 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
 
     @expose("/<int:pk>", methods=("DELETE",))
     @protect()
+    @_requires_semantic_layers
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.delete",
@@ -626,9 +888,6 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             422:
               $ref: '#/components/responses/422'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         try:
             DeleteSemanticViewCommand(pk).run()
             return self.response(200, message="OK")
@@ -655,6 +914,7 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
 
     @expose("/", methods=("DELETE",))
     @protect()
+    @_requires_semantic_layers
     @statsd_metrics
     @rison(get_delete_ids_schema)
     @event_logger.log_this_with_context(
@@ -778,9 +1038,6 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             422:
               $ref: '#/components/responses/422'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         item_ids: list[int] = kwargs["rison"]
         try:
             BulkDeleteSemanticViewCommand(item_ids).run()
@@ -816,7 +1073,7 @@ class SemanticViewRestApi(_RuntimeGuardedApiMixin, BaseSupersetModelRestApi):
             return self.response_422(message=str(ex))
 
 
-class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
+class SemanticLayerRestApi(BaseSupersetApi):
     resource_name = "semantic_layer"
     allow_browser_login = True
     class_permission_name = "SemanticLayer"
@@ -840,6 +1097,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/types", methods=("GET",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def types(self) -> FlaskResponse:
@@ -861,6 +1119,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/schema/configuration", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @requires_json
@@ -916,7 +1175,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
                 parsed_config, transport=build_provider_transport(), readiness=readiness
             )
         except Exception as ex:  # pylint: disable=broad-except
-            # Keep public guidance stable; unknown diagnostics require DEBUG logs.
+            # Keep public guidance stable; the server log has safe failure locations.
             warning = str(
                 t(
                     "Could not load metadata for this configuration; "
@@ -947,6 +1206,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/<uuid>/schema/runtime", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def runtime_schema(self, uuid: str) -> FlaskResponse:
@@ -977,9 +1237,6 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         layer = SemanticLayerDAO.find_by_uuid(uuid)
         if not layer:
             return self.response_404()
@@ -1021,6 +1278,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/<uuid>/views", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def views(self, uuid: str) -> FlaskResponse:
@@ -1051,9 +1309,6 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         layer = SemanticLayerDAO.find_by_uuid(uuid)
         if not layer:
             return self.response_404()
@@ -1071,11 +1326,8 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
         except Exception as ex:  # pylint: disable=broad-except
-            logger.error(
-                "Error fetching semantic views for layer %s: %s",
-                uuid,
-                str(ex),
-                exc_info=True,
+            log_provider_failure(
+                "Error fetching semantic views", ex, layer_uuid=layer.uuid
             )
             return self.response_400(
                 message=t(
@@ -1083,27 +1335,39 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
                 )
             )
 
-        # Check which views already exist with the same runtime config
-        existing = SemanticLayerDAO.get_semantic_views(str(layer.uuid))
-        existing_keys: set[tuple[str, str]] = set()
+        # Check which views already exist with the same runtime config. An
+        # archived view keeps its slot, so it counts as added; only its restore
+        # audience is told it is archived and which view it is.
+        with skip_visibility_filter(db.session, SemanticView):
+            existing = SemanticLayerDAO.get_semantic_views(str(layer.uuid))
+        existing_views: dict[tuple[str, str], SemanticView] = {}
         for v in existing:
             config = v.configuration
             if isinstance(config, str):
                 config = json.loads(config)
-            existing_keys.add((v.name, json.dumps(config or {}, sort_keys=True)))
+            existing_views[(v.name, json.dumps(config or {}, sort_keys=True))] = v
         runtime_key = json.dumps(runtime_data or {}, sort_keys=True)
 
-        result = [
-            {
-                "name": v.name,
-                "already_added": (v.name, runtime_key) in existing_keys,
+        result: list[dict[str, Any]] = []
+        for view in sorted(views, key=lambda v: v.name):
+            twin: SemanticView | None = existing_views.get((view.name, runtime_key))
+            item: dict[str, Any] = {
+                "name": view.name,
+                "already_added": twin is not None,
             }
-            for v in sorted(views, key=lambda v: v.name)
-        ]
+            if (
+                twin is not None
+                and twin.deleted_at is not None
+                and is_feature_enabled("SOFT_DELETE")
+                and current_user_can_modify_object(twin)
+            ):
+                item["archived"] = True
+            result.append(item)
         return self.response(200, result=result)
 
     @expose("/", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @requires_json
@@ -1159,6 +1423,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/<uuid>", methods=("PUT",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @requires_json
@@ -1225,6 +1490,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/<uuid>/clear_cache", methods=("POST",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @requires_json
@@ -1260,8 +1526,6 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             422:
               $ref: '#/components/responses/422'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
         if request.get_json(silent=True) != {}:
             return self.response_400(message="Expected an empty JSON object")
         try:
@@ -1276,6 +1540,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/<uuid>", methods=("DELETE",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def delete(self, uuid: str) -> FlaskResponse:
@@ -1297,50 +1562,17 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
-            409:
-              description: Semantic layer has dependent assets
+            422:
+              description: >-
+                The semantic layer still contains semantic views, or it could
+                not be deleted
               content:
                 application/json:
                   schema:
                     type: object
-                    required:
-                      - message
-                      - total
-                      - dependents
-                      - inaccessible_count
-                      - archived_count
                     properties:
                       message:
                         type: string
-                      total:
-                        type: integer
-                      dependents:
-                        type: array
-                        maxItems: 20
-                        items:
-                          type: object
-                          required: [type, id, name, archived]
-                          properties:
-                            type:
-                              type: string
-                              enum: [chart, dashboard, alert, report]
-                            id:
-                              type: integer
-                            name:
-                              type: string
-                            archived:
-                              type: boolean
-                      inaccessible_count:
-                        type: integer
-                      archived_count:
-                        type: integer
-                        description: >-
-                          Archived dependents are named only to users who could
-                          restore them from Recently Archived; the others are
-                          included in inaccessible_count. The counts overlap and
-                          must not be added together.
-            422:
-              $ref: '#/components/responses/422'
         """
         try:
             DeleteSemanticLayerCommand(uuid).run()
@@ -1349,15 +1581,8 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             return self.response_404()
         except SemanticLayerForbiddenError as ex:
             return self.response(403, message=str(ex))
-        except SemanticDeleteDependentsError as ex:
-            return self.response(
-                409,
-                message=str(ex),
-                total=ex.total,
-                dependents=ex.dependents,
-                inaccessible_count=ex.inaccessible_count,
-                archived_count=ex.archived_count,
-            )
+        except SemanticLayerDeleteViewsExistFailedError as ex:
+            return self.response_422(message=str(ex))
         except SemanticLayerDeleteFailedError as ex:
             logger.error(
                 "Error deleting semantic layer: %s",
@@ -1368,6 +1593,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/connections/", methods=("GET",))
     @protect_read("Database", "SemanticLayer")
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     @rison(get_list_schema)
@@ -1405,9 +1631,6 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
         filters = args.get("filters", [])
 
         source_type, name_filter = self._parse_connection_filters(filters)
-
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
 
         all_items = self._fetch_connection_items(source_type, name_filter)
 
@@ -1583,6 +1806,7 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
 
     @expose("/", methods=("GET",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def get_list(self) -> FlaskResponse:
@@ -1596,15 +1820,13 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             401:
               $ref: '#/components/responses/401'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         layers = SemanticLayerDAO.find_all()
         result = [_serialize_layer(layer) for layer in layers]
         return self.response(200, result=result)
 
     @expose("/<uuid>", methods=("GET",))
     @protect()
+    @_requires_semantic_layers
     @safe
     @statsd_metrics
     def get(self, uuid: str) -> FlaskResponse:
@@ -1627,9 +1849,6 @@ class SemanticLayerRestApi(_RuntimeGuardedApiMixin, BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
         """
-        if not is_feature_enabled("SEMANTIC_LAYERS"):
-            return self.response_404()
-
         layer = SemanticLayerDAO.find_by_uuid(uuid)
         if not layer:
             return self.response_404()

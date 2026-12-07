@@ -1220,6 +1220,17 @@ def _refuse_definition_change(tool_name: str) -> MCPDashboardScopeError:
     )
 
 
+def _refuse_canvas_rows(tool_name: str) -> Rewriter:
+    def refuse(request: Any, scope: DashboardScope) -> Any:
+        raise MCPDashboardScopeError(
+            f"{tool_name} returns rows from canvas widget queries, which the "
+            "active dashboard filters do not cover.",
+            "Read canvas data outside a dashboard-scoped conversation.",
+        )
+
+    return refuse
+
+
 def _refuse_while_scoped(tool_name: str) -> Rewriter:
     def refuse(request: Any, scope: DashboardScope) -> Any:
         raise _refuse_definition_change(tool_name)
@@ -1236,6 +1247,8 @@ DEFINITION_CHANGING_TOOLS = (
     "update_dashboard",
     "create_virtual_dataset",
     "update_dataset",
+    "create_dataset_column",
+    "update_dataset_column",
     "create_dataset_metric",
     "update_dataset_metric",
     "restore_chart",
@@ -1260,6 +1273,8 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
     "update_chart": _gate_update_chart,
     "update_chart_preview": _gate_update_chart_preview,
     **{name: _refuse_while_scoped(name) for name in DEFINITION_CHANGING_TOOLS},
+    "preview_widget": _refuse_canvas_rows("preview_widget"),
+    "get_canvas_data": _refuse_canvas_rows("get_canvas_data"),
 }
 
 # Tools that return no dataset rows: metadata, links, and writes. Keep this an
@@ -1268,11 +1283,25 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
 SCOPE_NEUTRAL_TOOLS = frozenset(
     {
         "apply_dashboard_filters",
+        # Canvases are separate from the scoped dashboard, and their widgets
+        # query as the viewer when rendered; these tools return no rows.
+        "apply_canvas_draft_ops",
+        "commit_canvas_draft",
+        "create_canvas",
+        "create_canvas_draft",
+        "delete_canvas_draft",
+        "get_canvas_draft",
+        "get_canvas",
+        "get_widget_control_schema",
+        "list_canvases",
+        "list_widget_types",
+        "update_canvas",
         "create_dataset",
         "create_theme",
         "delete_chart",
         "delete_dashboard",
         "delete_dataset",
+        "delete_dataset_column",
         "delete_dataset_metric",
         "duplicate_dashboard",
         "find_users",
@@ -1301,6 +1330,7 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "get_task_info",
         "get_theme_info",
         "get_user_info",
+        "get_widget_info",
         "health_check",
         "list_annotation_layers",
         "list_charts",
@@ -1314,10 +1344,12 @@ SCOPE_NEUTRAL_TOOLS = frozenset(
         "list_rls_filters",
         "list_roles",
         "list_saved_queries",
+        "list_semantic_views",
         "list_tags",
         "list_tasks",
         "list_themes",
         "list_users",
+        "list_widgets",
         "manage_dashboard_certification",
         "manage_dashboard_markdown",
         "manage_dashboard_owners",

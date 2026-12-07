@@ -306,6 +306,13 @@ test('should render the title', () => {
   );
 });
 
+test('should render the title as a screen-reader page heading', () => {
+  setup();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
+});
+
 test('should render the editable title', () => {
   setup(editableState);
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
@@ -400,6 +407,16 @@ test('should have correct redo button structure', () => {
   expect(redoButton).toBeInTheDocument();
   expect(redo).toBeInTheDocument();
   expect(redoButton).toBeDisabled();
+});
+
+test('names the undo and redo buttons after their actions', () => {
+  setup(editableState);
+  expect(
+    screen.getByRole('button', { name: 'Undo the action' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Redo the action' }),
+  ).toBeInTheDocument();
 });
 
 test('should enable undo button when past actions exist', async () => {
@@ -845,7 +862,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   post.mockRestore();
 });
 
-test('auto-refresh uses onRefresh with skipped filters and toggles refresh state', async () => {
+test('auto-refresh uses onRefresh with filters and toggles refresh state', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   onRefresh.mockResolvedValue(undefined);
 
@@ -870,7 +887,15 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith(
+        [1, 2],
+        true,
+        2000,
+        1,
+        false,
+        false,
+        expect.any(Function),
+      ),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();
@@ -1384,3 +1409,95 @@ test.each(headerActionsMenuVisibilityCases)(
     window.featureFlags = {};
   },
 );
+
+// The browser-side PDF / image export captures the `.dashboard` element. In
+// edit mode that element also contains the builder side pane, so the export
+// would include editing chrome. The client-side exports must therefore be
+// unavailable while editing.
+const openDownloadSubmenu = async () => {
+  await openActionsDropdown();
+  await userEvent.hover(screen.getByText('Download'));
+  await screen.findByText('Export to PDF');
+};
+
+// Without `can_csv` the export items are disabled for permission reasons,
+// which would mask the edit-mode behavior under test.
+const canExportState = {
+  user: { ...initialState.user, roles: { Admin: [['can_csv', 'Superset']] } },
+};
+
+const menuItemFor = (label: string) =>
+  screen.getByText(label).closest('[role="menuitem"]') as HTMLElement;
+
+test('client-side PDF and image exports are enabled outside edit mode', async () => {
+  window.featureFlags = {};
+  setup(canExportState);
+  await openDownloadSubmenu();
+  expect(menuItemFor('Export to PDF')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(menuItemFor('Download as Image')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('client-side PDF and image exports are unavailable in edit mode', async () => {
+  window.featureFlags = {};
+  setup({ ...editableState, ...canExportState });
+  await openDownloadSubmenu();
+  expect(menuItemFor('Export to PDF')).toHaveAttribute('aria-disabled', 'true');
+  expect(menuItemFor('Download as Image')).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('shows the localized title while it still names the current title', () => {
+  setup({
+    dashboardState: {
+      ...initialState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'Dashboard Title',
+    },
+  });
+
+  expect(screen.getAllByText('Tableau de bord').length).toBeGreaterThan(0);
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Tableau de bord' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Dashboard Title')).not.toBeInTheDocument();
+});
+
+test('falls back to the canonical title once a rename outdates the translation', () => {
+  // localizedTitleFor records the title the translation was resolved for, so a
+  // rename leaves it stale and the canonical title has to win until a reload
+  // supplies a fresh one.
+  setup({
+    dashboardState: {
+      ...initialState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'A Previous Title',
+    },
+  });
+
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText('Tableau de bord')).not.toBeInTheDocument();
+});
+
+test('edits target the canonical title, not the localized one', () => {
+  setup({
+    ...editableState,
+    dashboardState: {
+      ...editableState.dashboardState,
+      localizedTitle: 'Tableau de bord',
+      localizedTitleFor: 'Dashboard Title',
+    },
+  });
+
+  expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
+  expect(screen.queryByDisplayValue('Tableau de bord')).not.toBeInTheDocument();
+});

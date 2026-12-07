@@ -97,6 +97,76 @@ for more information on how to configure it.
 
 At the very least, you'll want to change `SECRET_KEY` and `SQLALCHEMY_DATABASE_URI`. Continue reading for more about each of these.
 
+## Configuring disallowed SQL functions
+
+`DISALLOWED_SQL_FUNCTIONS` maps engine names to collections of function names.
+Each engine spec combines its own entry with the entries of its parent specs.
+For example, ClickHouse Connect (`clickhousedb`) applies both the `clickhouse`
+and `clickhousedb` entries. Sets, lists, and tuples are accepted as entries.
+
+To allow an inherited function, remove it from the parent engine's entry in
+`superset_config.py`. This affects all engines inheriting that entry. The default
+configuration also includes separate `mariadb` and `clickhousedb` entries, so
+allowing a function for either engine requires removing it from that engine's own
+entry as well. To disallow additional functions for one child engine, add them
+under that child's engine name. Setting the child's entry to an empty collection
+does not clear inherited entries.
+
+## BigQuery fetch memory budget
+
+`BQ_FETCH_MAX_MB` limits the estimated size of BigQuery results fetched for
+on-screen charts and SQL Lab. The default is `200` MiB. SQL Lab identifies
+results truncated below the query row limit by this budget with the `MEMORY`
+limiting factor. Chart results keep their truncation warning when a time
+comparison fetch fits within the budget. Changing the budget also changes the
+cache identity of rendered BigQuery chart results; download cache entries are
+independent of the budget.
+
+The fetch budget is also included in SQL executor and column-values cache keys.
+
+Chart CSV/XLSX/JSON downloads bypass this memory budget, but retain their query
+row limits. SQL Lab CSV downloads also bypass the budget when the query is safe
+to re-execute. An eligible memory-truncated read-only query is rerun rather than
+using its incomplete stored result. When SQL Lab has no configured query row
+limit (including `SQL_MAX_ROW = 0` with no API `queryLimit`), on-screen results
+and exports preserve every row allowed by a user-written SQL `LIMIT`. No extra
+probe row is added or removed in that case.
+SQL Lab uses only stored rows for the following scripts, so their downloads
+may remain memory-capped:
+
+- Scripts with detected data or schema mutations, on any engine (including
+  BigQuery `LOAD DATA INTO` and `LOAD DATA OVERWRITE`).
+- Opaque control-flow blocks on **any engine**, even when read-only. Examples
+  include SQL Server `BEGIN SELECT 1 END; SELECT 2` and
+  `BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH`.
+  An unparsed body can hide writes that must not run again.
+- BigQuery statements that cannot be fully parsed, including opaque
+  `IF ... ELSE ... END IF` and `BEGIN ... END` blocks, even when read-only.
+
+BigQuery mutation detection distinguishes `CASE` expressions (including
+`REPLACE()` calls in their branches) from procedural `CASE` statements with
+write statements in their branches. A read-only mutation classification is
+not proof that an opaque block is safe to replay: its export still needs
+stored results under the policy above.
+
+Streaming downloads fall back to buffered export for these scripts. If the
+results backend is not configured, the query has no result key, or the stored
+results have expired, export returns HTTP 400 explaining that the script cannot
+be safely re-executed. Run a standalone read-only query to export the data.
+
+Eligible read-only queries re-run when stored results are unavailable (or
+memory-capped). On BigQuery, re-execution requires fully parsed statements with
+no detected mutations or opaque control-flow bodies. Other engines also allow
+metadata commands such as MySQL `SHOW TABLES` / `SHOW TABLES FROM some_schema`,
+PostgreSQL `SHOW server_version`, and Kusto KQL reads to re-run: lacking a full
+AST alone does not block them, but a detected mutation or opaque control-flow
+body does. SQL that raises a parse error still fails in the normal
+query-execution path before connecting.
+
+To disable the budget for on-screen results too, set `BQ_FETCH_MAX_MB = None`
+(or `0`) in `superset_config.py`. Downloads and uncapped on-screen results can
+use substantially more server and browser memory, respectively.
+
 ## Localizing D3 date and time labels
 
 `BABEL_DEFAULT_LOCALE` controls Superset's application translations, while
@@ -144,6 +214,34 @@ D3_TIME_FORMAT = {
 
 Restart Superset after changing `superset_config.py` so the frontend receives
 the updated formatter configuration.
+
+## CSV decimal separators
+
+CSV exports contain data values rather than the chart's D3 display strings.
+Configure the export delimiter and decimal separator independently of the UI
+language in `superset_config.py`, for example:
+
+```python
+CSV_EXPORT = {"encoding": "utf-8-sig", "sep": ";", "decimal": ","}
+```
+
+This writes `12,3400` for a database decimal value of `12.3400` and `1,25` for
+a floating-point value of `1.25`, including numeric cells in mixed object
+columns. Direct CSV serialization preserves Decimal precision and trailing zeros.
+CSV reports for table and pivot table charts, and pivoted CSV exports, pass
+through client-side post-processing that re-reads CSV data and infers numeric
+types. Those paths can drop trailing zeros (for example, `12.3400` becomes
+`12.34`, or `12,3400` becomes `12,34` with `decimal=","`). Text values
+such as `"1.25"` keep their contents, and spreadsheet formula protection
+still applies to strings. Streaming CSV exports use the same decimal
+separator. The default separator remains `.`.
+Duplicate row labels and repeated verbose column names preserve each cell's
+value independently when formatting and escaping CSV exports.
+
+Changing `BABEL_DEFAULT_LOCALE` or a chart's number format does not set these
+CSV options. These settings also do not convert numeric XLSX cells into
+localized text; spreadsheet applications render numeric cells according to
+the workbook and application settings.
 
 ## Serving translated language packs
 
@@ -229,6 +327,66 @@ post-processing, JSON serialization, network transfer, and background async
 producer execution. Additive optional fields can preserve version 1; a field
 rename, removal, or semantic change requires a new version.
 
+## Tagging queries in the database's query log
+
+Set `QUERY_LOG_COMMENT_FUNC` to tag each query Superset sends with the user,
+dashboard and chart it ran for. ClickHouse (`clickhousedb://`) stores the tag in
+`system.query_log.log_comment`, including on the shard queries of Distributed
+tables, and shows it on running queries in `system.processes`.
+
+```python
+# superset_config.py
+import json
+
+
+def QUERY_LOG_COMMENT_FUNC(database, context):
+    return json.dumps({"app": "superset", **context})
+```
+
+The function receives the `Database` and a dict with whichever of these keys
+apply:
+
+- `user`: the Superset username
+- `dashboard_id` and `chart_id`: from dashboards, Explore, chart exports,
+  reports and cache warm-up
+- `report_id`: the alert or report that ran the query, including its alert SQL,
+  CSV and screenshot queries
+- `sqllab_query_id`: the SQL Lab query
+
+Async chart queries (`GLOBAL_ASYNC_QUERIES`) carry the same context into the
+Celery worker.
+
+It returns the string to send, or `None` to send nothing for that query. The
+setting defaults to `None`, which sends nothing.
+
+```sql
+SELECT
+    event_time,
+    JSONExtractString(log_comment, 'user') AS superset_user,
+    JSONExtractUInt(log_comment, 'dashboard_id') AS dashboard_id,
+    JSONExtractUInt(log_comment, 'chart_id') AS chart_id,
+    JSONExtractUInt(log_comment, 'report_id') AS report_id,
+    query_duration_ms,
+    read_rows
+FROM system.query_log
+WHERE type = 'QueryFinish' AND JSONExtractString(log_comment, 'app') = 'superset'
+ORDER BY event_time DESC
+```
+
+- The user is the logged-in Superset user. The dashboard and chart ids come
+  from the request, so treat them as a hint rather than an audit record.
+- Anyone who can read `system.query_log` can see these values, so leave `user`
+  out of the returned string if usernames shouldn't be visible there.
+- Results served from Superset's cache never reach the database, so the log
+  shows the queries that ran, not every chart view.
+- Metadata queries (schema, table and column lists) are not tagged.
+- ClickHouse refuses the setting for a user with `readonly = 1`, so Superset
+  skips it and logs a warning. To allow only this setting, give the user a
+  settings profile with
+  `SETTINGS readonly = 1, log_comment CHANGEABLE_IN_READONLY`.
+- When the function returns a value, it replaces a `log_comment` set in the
+  connection URI.
+
 ## Specifying a SECRET_KEY
 
 ### Adding an initial SECRET_KEY
@@ -267,6 +425,35 @@ from flask import current_app; print(current_app.config["SECRET_KEY"])
 
 Save your `superset_config.py` with these values and then run `superset re-encrypt-secrets`.
 
+## Revealing the ending of stored database secrets
+
+The Secure extra field of a database connection is masked once saved, so an
+editor cannot tell which token or key is stored, for example after a rotation.
+Set `ENCRYPTED_EXTRA_HINT_CHARS` to let editors reveal the last characters of
+each stored secret:
+
+```python
+ENCRYPTED_EXTRA_HINT_CHARS = 5
+```
+
+The default, `0`, turns the feature off. When it is above zero, the ending of
+each secret stored at a sensitive path of the engine can be requested from the
+endpoint below. The database edit modal then shows one field per masked secret,
+with an eye that reveals its ending on request.
+
+- At most 25% of a value is ever revealed: a value shorter than four times the
+  configured number of characters reveals nothing, and its length is not
+  reported either.
+- For a PEM private key, the ending comes from its base64 body, without the
+  fixed footer, the line breaks or the padding.
+- A stored JWT also shows when it expires, read from its `exp` claim without
+  verifying the signature; no other claim is read. The warning shown when the
+  modal opens on an expired or expiring JWT does not depend on this setting:
+  it reads the expiry from `GET /api/v1/database/<pk>/connection`.
+- The endings come from
+  `GET /api/v1/database/<pk>/encrypted_extra_hints/`, which requires the same
+  permission as editing the database. Each call is recorded in the event log.
+
 ## Setting up a production metadata database
 
 Superset needs a database to store the information it manages, like the definitions of
@@ -285,10 +472,10 @@ queries instead; measure pruning cost on the selected backend before enabling it
 
 Superset supports the following database engines/versions:
 
-| Database Engine                           | Supported Versions                             |
-| ----------------------------------------- | ---------------------------------------------- |
-| [PostgreSQL](https://www.postgresql.org/) | 10.X, 11.X, 12.X, 13.X, 14.X, 15.X, 16.X, 17.X |
-| [MySQL](https://www.mysql.com/)           | 5.7, 8.X                                       |
+| Database Engine                           | Supported Versions                                                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [PostgreSQL](https://www.postgresql.org/) | Regularly tested against PostgreSQL 17 (see docker-compose.yml). Other actively-supported PostgreSQL versions are expected to work but aren't covered by CI. |
+| [MySQL](https://www.mysql.com/)           | 5.7, 8.X                                                                                                        |
 
 Use the following database drivers and connection strings:
 
@@ -516,6 +703,12 @@ CUSTOM_SECURITY_MANAGER = CustomSsoSecurityManager
   When configuring an OAuth2 authorization provider if needed. For instance, the redirect URL will
   be `https://<superset-webserver>/oauth-authorized/egaSSO` for the above configuration.
 
+- When `OAUTH_PROVIDERS` contains exactly one provider, the login page skips the provider choice and
+  sends users straight to that provider's sign-in. After logging out, users land on the login page
+  and are sent to the provider again, which may sign them straight back in while their provider
+  session is active. Set `LOGOUT_REDIRECT_URL`, or override `logout` in a custom OAuth view as in
+  [OAuth Configuration](/admin-docs/security/oauth), to send them elsewhere or end the provider session.
+
 - If an OAuth2 authorization server supports OpenID Connect 1.0, you could configure its configuration
   document URL only without providing `api_base_url`, `access_token_url`, `authorize_url` and other
   required options like user info endpoint, jwks uri etc. For instance:
@@ -619,15 +812,18 @@ def FLASK_APP_MUTATOR(app: Flask) -> None:
     app.before_request_funcs.setdefault(None, []).append(make_session_permanent)
 ```
 
-## Reacting to chart and dashboard creation
+## Reacting to chart, dashboard and canvas creation
 
-`AFTER_ASSET_CREATE` is an optional hook that runs after a chart or dashboard
-is created, letting deployments react to new assets without forking the
+`AFTER_ASSET_CREATE` is an optional hook that runs after a chart, dashboard or
+canvas is created, letting deployments react to new assets without forking the
 creation commands or views — for example to auto-categorize the asset, write
 an audit log entry, or fire a notification.
 
-The hook receives the model instance and the asset type string (`"chart"` or
-`"dashboard"`):
+The hook receives the model instance and the asset type string (`"chart"`,
+`"dashboard"` or `"canvas"`). Branch on the asset type rather than assuming a
+model shape: a hook that reads `slice_name` or `dashboard_title` for anything
+that is not a chart raises on every canvas create, and because the hook runs
+inside the creation transaction, that cancels the creation.
 
 ```python
 # superset_config.py
@@ -638,17 +834,20 @@ def _after_asset_create(model, asset_type):
     # The model is pending in the session but may not be flushed yet, so
     # flush first if you need database-assigned fields like ``id``.
     db.session.flush()
+    # Only read fields the asset type actually has: a chart has
+    # ``slice_name``, a dashboard ``dashboard_title``, a canvas ``title``.
     audit_log.write(f"{asset_type} {model.id} created by {model.created_by}")
 
 
 AFTER_ASSET_CREATE = _after_asset_create
 ```
 
-It defaults to `None`, which is a no-op: with nothing configured, chart and
-dashboard creation behaves exactly as it did before this hook existed.
+It defaults to `None`, which is a no-op: with nothing configured, chart,
+dashboard and canvas creation behaves exactly as it did before this hook
+existed.
 
 The hook runs before the surrounding database transaction commits, so an
-exception raised inside it aborts the chart or dashboard creation, while work
+exception raised inside it aborts the asset's creation, while work
 it does outside the session (an external audit write, a notification) is not
 undone if the transaction later rolls back. Keep it fast and
 side-effect-light, and avoid raising unless you intend to cancel the
@@ -657,7 +856,7 @@ create command never flushes first), so `id`, `created_by`, and other
 database-assigned fields can still be `None` unless the hook flushes the
 session itself, as in the example above.
 
-The hook fires for any chart or dashboard created through the REST API
+The hook fires for any chart, dashboard or canvas created through the REST API
 (including Explore's Save As) and for blank dashboards created from the UI's
 "+ New dashboard" button. MCP-generated charts go through the same path, but
 MCP-generated dashboards currently build the dashboard directly and skip the

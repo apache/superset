@@ -96,7 +96,6 @@ import {
   getAreaScaledSymbolSize,
   getAxisType,
   getColtypesMapping,
-  getGrainBarMaxWidth,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
   getLegendScrollDataIndex,
@@ -116,6 +115,7 @@ import {
   extractForecastSeriesContexts,
   extractForecastValuesFromTooltipParams,
   formatForecastTooltipSeries,
+  isConfidenceBandSeries,
   rebaseForecastDatum,
   reorderForecastSeries,
 } from '../utils/forecast';
@@ -545,7 +545,8 @@ export default function transformProps(
   }, {});
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
-  let xAxisLabel = getXAxisLabel(chartProps.rawFormData) as string;
+  const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
+  let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
     isDefined(verboseMap[xAxisLabel])
@@ -1039,6 +1040,7 @@ export default function transformProps(
     Object.create(null);
   if (stack && onlyTotal) {
     rawSeries.forEach((entry, idx) => {
+      if (isConfidenceBandSeries(entry.name)) return;
       const group = seriesStackIds[idx];
       if (
         !Object.prototype.hasOwnProperty.call(perGroupTotalStackedValues, group)
@@ -1058,12 +1060,19 @@ export default function transformProps(
     });
   }
 
-  const showValueIndexes = extractShowValueIndexes(rawSeries, {
+  // The chart renders its series through reorderForecastSeries, so the
+  // indexes must follow that order.
+  const renderedRawSeries = reorderForecastSeries([
+    ...rawSeries,
+  ] as SeriesOption[]) as SeriesOption[];
+  const showValueIndexes = extractShowValueIndexes(renderedRawSeries, {
     stack,
     onlyTotal,
     isHorizontal,
     legendState,
-    seriesStackIds,
+    seriesStackIds: renderedRawSeries.map(
+      entry => seriesStackIds[rawSeries.indexOf(entry)],
+    ),
   });
   const seriesContexts = extractForecastSeriesContexts(
     rawSeries.map(series => series.name as string),
@@ -1949,38 +1958,6 @@ export default function transformProps(
     }
   }
 
-  // Size a bar series to its own grain-bucket pixel width instead of a flat
-  // constant, so a sparse bucket doesn't visually spill into neighboring,
-  // unpopulated buckets. Computed here — after `padding` is fully finalized
-  // (legend layout, compact-chart clamping, rotated-label extra padding,
-  // and the horizontal-orientation swap above have all already run) and
-  // applied as a post-pass over the already-built `renderedSeries` — so the
-  // plot-length used matches the *actual* grid area ECharts will render
-  // into, not a flat per-side constant: a heavily-padded chart (e.g. a
-  // side legend eating a large share of a narrow chart) genuinely has far
-  // less plot area than `width`/`height` alone would suggest. Only
-  // meaningful when a bar series is actually rendered — skip the domain
-  // scan otherwise. See getGrainBarMaxWidth for the domain/grain part of
-  // the mechanism.
-  if (seriesType === EchartsTimeseriesSeriesType.Bar) {
-    const barMaxWidthPx = getGrainBarMaxWidth(
-      xAxisType,
-      resolvedTimeGrain,
-      [rebasedData as Record<string, unknown>[]],
-      xAxisLabel,
-      isHorizontal
-        ? Math.max(height - padding.top - padding.bottom, 0)
-        : Math.max(width - padding.left - padding.right, 0),
-    );
-    if (barMaxWidthPx !== undefined) {
-      renderedSeries.forEach(s => {
-        if (s.type === 'bar') {
-          (s as { barMaxWidth?: number }).barMaxWidth = barMaxWidthPx;
-        }
-      });
-    }
-  }
-
   // Looked up per tooltip row; built once since the formatter runs on every mousemove.
   const symbolBySeriesName = new Map<string, string>();
   series.forEach(s => {
@@ -2130,7 +2107,7 @@ export default function transformProps(
           }
         }
         if (allowTotal && showTooltipTotal) {
-          const totalRow = ['Total', formatter.format(total)];
+          const totalRow = [t('Total'), formatter.format(total)];
           if (showPercentage) {
             totalRow.push(percentFormatter.format(1));
           }
@@ -2299,6 +2276,7 @@ export default function transformProps(
     xValueFormatter: tooltipFormatter,
     xAxis: {
       label: xAxisLabel,
+      column: xAxisColumn,
       type: xAxisType,
     },
     resolvedTimeGrain,

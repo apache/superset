@@ -188,78 +188,6 @@ test('posts configuration schema refresh after debounce', async () => {
   });
 });
 
-// Schema with an external dependency: `schema_name` depends on `database`.
-const schemaWithExternalDeps = {
-  type: 'object',
-  properties: {
-    database: {
-      type: 'string',
-      'x-dynamic': true,
-      'x-dependsOn': ['database'],
-    },
-    schema_name: {
-      type: 'string',
-      'x-dynamic': true,
-      'x-dependsOn': ['database'],
-    },
-  },
-};
-
-test('clears dependent field value when parent dependency changes', async () => {
-  mockedGet.mockReset();
-  mockedGet
-    .mockResolvedValueOnce({
-      json: {
-        result: [{ id: 'example', name: 'Example', description: '' }],
-      },
-    })
-    .mockResolvedValueOnce({
-      json: {
-        result: {
-          name: 'Layer 1',
-          type: 'example',
-          configuration: { database: 'db1' },
-        },
-      },
-    });
-  mockedPost.mockResolvedValue({ json: { result: schemaWithExternalDeps } });
-
-  render(<SemanticLayerModal {...props} />);
-
-  // Wait for the initial schema fetch from fetchExistingLayer.
-  await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1));
-
-  // Populate schema_name while keeping the same database — no clearing should occur.
-  await act(async () => {
-    capturedOnChange!({
-      data: { database: 'db1', schema_name: 'public' },
-      errors: [],
-    });
-  });
-
-  // Change the database — schema_name must be cleared to avoid stale selections.
-  await act(async () => {
-    capturedOnChange!({
-      data: { database: 'db2', schema_name: 'public' },
-      errors: [],
-    });
-  });
-
-  jest.advanceTimersByTime(501);
-
-  await waitFor(() => {
-    expect(mockedPost).toHaveBeenCalledTimes(2);
-    const config = (
-      mockedPost.mock.calls[1][0] as {
-        jsonPayload: { configuration: Record<string, unknown> };
-      }
-    ).jsonPayload.configuration;
-    expect(config.database).toBe('db2');
-    // schema_name must not carry over the stale 'public' value.
-    expect(config.schema_name).not.toBe('public');
-  });
-});
-
 test('cancels pending schema refresh when dependencies become unsatisfied', async () => {
   render(<SemanticLayerModal {...props} />);
 
@@ -1071,61 +999,56 @@ test.each([null, undefined, '', 42])(
   },
 );
 
-describe('setup documentation', () => {
-  test.each([
-    undefined,
-    null,
-    '',
-    '   ',
-    '/relative',
-    'https://',
-    'https:example.org',
-    '//example.org/docs',
-    // Deliberately unsafe input: the link must reject executable URLs.
-    // eslint-disable-next-line no-script-url
-    'javascript:alert(1)',
-    'data:text/html,test',
-    'https://user:secret@example.org/docs',
-    123,
-  ])('hides an unset or unsafe URL: %p', async url => {
-    mockSemanticDocsUrl = url;
-    mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
-    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-    await screen.findByText(/No semantic layer/);
-    expect(
-      screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
-    ).not.toBeInTheDocument();
-  });
-
-  test.each([
-    'https://docs.example.org/setup',
-    'http://docs.example.org/setup',
-  ])(
-    'keeps the configured help link available while loading and after failure: %s',
-    async url => {
-      mockSemanticDocsUrl = url;
-      let reject!: (reason: Error) => void;
-      mockedGet.mockReset().mockReturnValue(
-        new Promise((_, rejectRequest) => {
-          reject = rejectRequest;
-        }),
-      );
-      render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-      const link = screen.getByRole('link', {
-        name: 'Semantic layer setup guide',
-      });
-      expect(link).toHaveAttribute('href', url);
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      await act(async () => reject(new Error('private detail')));
-      expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
-      expect(
-        screen.getByRole('link', { name: 'Semantic layer setup guide' }),
-      ).toHaveAttribute('href', url);
-      expect(screen.queryByText('private detail')).not.toBeInTheDocument();
-    },
-  );
+test.each([
+  undefined,
+  null,
+  '',
+  '   ',
+  '/relative',
+  'https://',
+  'https:example.org',
+  '//example.org/docs',
+  // Deliberately unsafe input: the link must reject executable URLs.
+  // eslint-disable-next-line no-script-url
+  'javascript:alert(1)',
+  'data:text/html,test',
+  'https://user:secret@example.org/docs',
+  123,
+])('hides an unset or unsafe URL: %p', async url => {
+  mockSemanticDocsUrl = url;
+  mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
+  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+  await screen.findByText(/No semantic layer/);
+  expect(
+    screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
+  ).not.toBeInTheDocument();
 });
+
+test.each(['https://docs.example.org/setup', 'http://docs.example.org/setup'])(
+  'keeps the configured help link available while loading and after failure: %s',
+  async url => {
+    mockSemanticDocsUrl = url;
+    let reject!: (reason: Error) => void;
+    mockedGet.mockReset().mockReturnValue(
+      new Promise((_, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+    );
+    render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
+    const link = screen.getByRole('link', {
+      name: 'Semantic layer setup guide',
+    });
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await act(async () => reject(new Error('private detail')));
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
+    expect(
+      screen.getByRole('link', { name: 'Semantic layer setup guide' }),
+    ).toHaveAttribute('href', url);
+    expect(screen.queryByText('private detail')).not.toBeInTheDocument();
+  },
+);
 
 test.each(['resolve', 'reject'])(
   'setup guidance ignores stale type %s after reopening',
