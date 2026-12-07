@@ -232,7 +232,7 @@ def get_cached_form_data(form_data_key: str) -> str | None:
 
 
 # The kinds of datasource lookup failure already logged as a warning.
-_DATASOURCE_LOOKUP_FAILURES: set[str] = set()
+_DATASOURCE_LOOKUP_FAILURES: set[type[Exception]] = set()
 
 
 def resolve_datasource(datasource_id: Any, datasource_type: str) -> Any:
@@ -257,10 +257,10 @@ def resolve_datasource(datasource_id: Any, datasource_type: str) -> Any:
             database_id_or_uuid=datasource_id,
         )
     except (DAOException, SupersetException, SQLAlchemyError, ValueError) as ex:
-        kind: str = type(ex).__name__
+        kind: type[Exception] = type(ex)
         log = logger.debug if kind in _DATASOURCE_LOOKUP_FAILURES else logger.warning
         _DATASOURCE_LOOKUP_FAILURES.add(kind)
-        log("Could not resolve datasource %s (%s)", datasource_id, kind)
+        log("Could not resolve datasource %s (%s)", datasource_id, kind.__name__)
         return None
 
 
