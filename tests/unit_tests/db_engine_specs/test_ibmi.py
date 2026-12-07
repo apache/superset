@@ -41,9 +41,16 @@ def test_ibmi_metadata() -> None:
 
 
 def test_ibmi_epoch_to_dttm() -> None:
+    """
+    An epoch-seconds column is turned into a timestamp, not the reverse.
+    """
     assert (
         IBMiEngineSpec.epoch_to_dttm().format(col="ts")
-        == "(DAYS(ts) - DAYS('1970-01-01')) * 86400 + MIDNIGHT_SECONDS(ts)"
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + ts SECONDS)"
+    )
+    assert (
+        IBMiEngineSpec.epoch_ms_to_dttm().format(col="ts")
+        == "(TIMESTAMP('1970-01-01', '00:00:00') + (ts/1000) SECONDS)"
     )
 
 

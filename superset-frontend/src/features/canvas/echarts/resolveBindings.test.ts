@@ -235,3 +235,111 @@ test('a $template compiles to a formatter function, valueFormatter included', ()
   };
   expect(xAxis.axisLabel.formatter(5)).toBe('5 kg');
 });
+
+test.each([
+  'function (p) { return "$" + p.value; }',
+  'async function format(p) { return p.value }',
+  '(p) => p.value',
+  'p => p.value',
+  "value => value + ' USD'",
+  'p => p',
+])('a JavaScript function string is refused, not drawn as text: %s', source => {
+  expect(() => resolveOption({ tooltip: { formatter: source } }, ctx)).toThrow(
+    /"formatter" is a JavaScript function.*\$template/,
+  );
+  expect(() =>
+    resolveOption({ series: [{ label: { formatter: source } }] }, ctx),
+  ).toThrow(/is a JavaScript function/);
+});
+
+test('ECharts template strings and ordinary text are not functions', () => {
+  const option = resolveOption(
+    {
+      tooltip: { formatter: '{b}: {c} USD' },
+      title: { text: '2023 => 2024 (forecast)', subtext: 'function (beta) x' },
+      legend: { data: ['Old => New (2024)'] },
+      series: [{ name: 'f => growth' }],
+    },
+    ctx,
+  );
+  expect((option.tooltip as { formatter: string }).formatter).toBe(
+    '{b}: {c} USD',
+  );
+});
+
+test.each([
+  {
+    series: [
+      { type: 'custom', renderItem: 'function (p, api) { return {}; }' },
+    ],
+  },
+  { series: [{ symbolSize: 'v => v[2] * 4' }] },
+  { series: [{ itemStyle: { color: '(p) => p.color' } }] },
+  { series: [{ itemStyle: { color: "() => '#f00'" } }] },
+  { series: [{ data: ['x => { return x; }'] }] },
+])('a function string outside a formatter is refused too: %j', options => {
+  expect(() => resolveOption(options, ctx)).toThrow(/is a JavaScript function/);
+});
+
+test('prose that reads like an arrow is kept outside formatters', () => {
+  const option = resolveOption(
+    {
+      series: [{ name: 'x => y', data: [{ name: 'Revenue => Profit' }] }],
+      graphic: [{ type: 'text', style: { text: '(old) => new' } }],
+    },
+    ctx,
+  );
+  expect((option.series as { name: string }[])[0].name).toBe('x => y');
+});
+
+test.each([
+  'function λ(p) { return p; }',
+  '({ value: point }) => point',
+  '([first, second], { x = 1 }) => first + x',
+  '(\tv) => v',
+  '(a, b) =>\n  a - b',
+])('an unusual parameter list still reads as a function: %s', source => {
+  expect(() =>
+    resolveOption({ series: [{ symbolSize: source }] }, ctx),
+  ).toThrow(/is a JavaScript function/);
+});
+
+test('a $template or $bind holding an arrow is not a function', () => {
+  const option = resolveOption(
+    {
+      tooltip: { valueFormatter: { $template: 'Change => {{value}}' } },
+      series: [
+        {
+          data: { $bind: { source: 'records', fields: { x: 'p => p' } } },
+          label: { formatter: { $template: 'x => {{name}}' } },
+        },
+      ],
+    },
+    ctx,
+  );
+  const tooltip = option.tooltip as { valueFormatter: (v: unknown) => string };
+  expect(tooltip.valueFormatter(3)).toBe('Change => 3');
+});
+
+test('a long parameter list is checked without a scan per name', () => {
+  const names = Array.from({ length: 20_000 }, (_, i) => `p${i}`).join(', ');
+  const body = Array(20_000).fill('q').join(' ');
+  expect(resolveOption({ a: `(${names}) => ${body}` }, ctx).a).toBeDefined();
+  expect(() =>
+    resolveOption({ a: `(${names}) => p19999 + ${body}` }, ctx),
+  ).toThrow(/is a JavaScript function/);
+});
+
+test('only the authored option is checked, not series the structured layer adds', () => {
+  const resolved = resolveOption(
+    { series: [{ name: 'Q1 => Q1 2025', data: [1] }] },
+    ctx,
+    { chartType: 'bar' },
+  );
+  expect((resolved.series as { name: string }[])[0].name).toBe('Q1 => Q1 2025');
+  expect(() =>
+    resolveOption({ series: [{ name: 'Q1 => Q1 2025' }] }, ctx, {
+      series: [{ symbolSize: 'v => v[2]' }],
+    }),
+  ).toThrow(/is a JavaScript function/);
+});
