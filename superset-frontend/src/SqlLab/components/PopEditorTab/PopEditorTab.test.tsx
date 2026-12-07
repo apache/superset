@@ -29,6 +29,7 @@ import getBootstrapData from 'src/utils/getBootstrapData';
 import { initialState } from 'src/SqlLab/fixtures';
 import { Store } from 'redux';
 import { RootState } from 'src/views/store';
+import { SqlLabRootState } from 'src/SqlLab/types';
 
 import PopEditorTab from '.';
 import { LocationProvider } from 'src/pages/SqlLab/LocationContext';
@@ -57,6 +58,9 @@ const setup = (
       ...(overridesStore && { store: overridesStore }),
     },
   );
+
+const getQueryEditors = (store: Store) =>
+  (store.getState() as SqlLabRootState).sqlLab.queryEditors;
 
 beforeEach(() => {
   fetchMock.get('glob:*/api/v1/database/*', {});
@@ -147,7 +151,7 @@ test('should handle sql', () => {
 test('should flag the query editor as a dataset when isDataset is in the querystring', () => {
   const store = createStore(initialState, reducerIndex);
   setup('/sqllab?sql=1&dbid=1&isDataset=true', store);
-  const editors = store.getState().sqlLab.queryEditors;
+  const editors = getQueryEditors(store);
   expect(editors[editors.length - 1].isDataset).toBe(true);
   expect(replaceState).toHaveBeenCalledWith(
     expect.anything(),
@@ -158,7 +162,7 @@ test('should flag the query editor as a dataset when isDataset is in the queryst
 test('should not flag the query editor as a dataset by default', () => {
   const store = createStore(initialState, reducerIndex);
   setup('/sqllab?sql=1&dbid=1', store);
-  const editors = store.getState().sqlLab.queryEditors;
+  const editors = getQueryEditors(store);
   expect(editors[editors.length - 1].isDataset).toBe(false);
 });
 test('should flag the query editor as a dataset for a POSTed request', () => {
@@ -168,7 +172,7 @@ test('should flag the query editor as a dataset for a POSTed request', () => {
   }));
   const store = createStore(initialState, reducerIndex);
   setup('/sqllab', store);
-  const editors = store.getState().sqlLab.queryEditors;
+  const editors = getQueryEditors(store);
   expect(editors[editors.length - 1].isDataset).toBe(true);
 });
 test('should handle custom url params', () => {
