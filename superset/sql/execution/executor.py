@@ -70,6 +70,7 @@ import pandas as pd
 import pyarrow as pa
 from flask import current_app as app, g, has_app_context
 from flask_babel import gettext as __
+from jinja2.exceptions import TemplateError
 
 from superset import db
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
@@ -81,6 +82,7 @@ from superset.exceptions import (
     SupersetErrorException,
     SupersetParseError,
     SupersetSecurityException,
+    SupersetTemplateException,
     SupersetTimeoutException,
 )
 from superset.extensions import cache_manager
@@ -1327,6 +1329,7 @@ class SQLExecutor:
         :param sql: SQL string potentially containing Jinja2 templates
         :param template_params: Parameters to pass to the template
         :returns: Rendered SQL string
+        :raises SupersetTemplateException: if the template fails to render
         """
         if template_params is None:
             return sql
@@ -1334,7 +1337,10 @@ class SQLExecutor:
         from superset.jinja_context import get_template_processor
 
         tp = get_template_processor(database=self.database)
-        return tp.process_template(sql, **template_params)
+        try:
+            return tp.process_template(sql, **template_params)
+        except TemplateError as ex:
+            raise SupersetTemplateException(str(ex)) from ex
 
     def _apply_limit_to_script(self, script: SQLScript, opts: QueryOptions) -> None:
         """
@@ -1385,11 +1391,9 @@ class SQLExecutor:
         :param script: Parsed SQL script
         :returns: Set of disallowed functions found, or None if none found
         """
-        disallowed_config = app.config.get("DISALLOWED_SQL_FUNCTIONS", {})
-        engine_name = self.database.db_engine_spec.engine
-
-        # Get disallowed functions for this engine
-        engine_disallowed = disallowed_config.get(engine_name, set())
+        # Resolve through the engine-spec hierarchy so a subclass spec also picks
+        # up the functions configured for the engines it inherits from
+        engine_disallowed = self.database.db_engine_spec.get_disallowed_sql_functions()
         if not engine_disallowed:
             return None
 
@@ -1687,6 +1691,10 @@ class SQLExecutor:
             opts.schema or "",
             str(opts.limit) if opts.limit is not None else "",
         ]
+
+        engine_spec = self.database.db_engine_spec
+        if engine_spec.has_fetch_memory_cap():
+            key_parts.append(f"fetch_memory_cap:{engine_spec.get_fetch_memory_cap()}")
 
         if self._connection_carries_user_identity():
             user_id = utils.get_user_id()
