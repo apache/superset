@@ -4193,3 +4193,82 @@ async def test_unsupported_datasource_type_guidance_reaches_signed_in_caller(
     else:
         assert error["message"].startswith(f"Chart update failed: {guidance}")
         assert error["details"] == guidance
+
+
+@pytest.mark.parametrize("preview", [False, True])
+async def test_update_mixed_yoy_percentage_tool_preserves_complete_native_state(
+    mocker: MockerFixture, preview: bool
+) -> None:
+    """The real tool passes the complete native candidate to validation and output."""
+    from copy import deepcopy
+
+    from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
+        mixed_yoy_percentage_config,
+        mixed_yoy_percentage_form_data,
+    )
+
+    original = mixed_yoy_percentage_form_data()
+    chart = Mock(
+        id=42,
+        uuid=None,
+        datasource_id=22,
+        datasource_type="table",
+        viz_type="mixed_timeseries",
+        slice_name="YoY mixed chart",
+        params=json.dumps(original),
+    )
+    mocker.patch.object(
+        update_chart_module, "find_chart_by_identifier", return_value=chart
+    )
+    mocker.patch(
+        "superset.mcp_service.auth.check_chart_data_access",
+        return_value=DatasetValidationResult(True, 22, "Data", []),
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.validation.dataset_validator.DatasetValidator.normalize_column_names",
+        side_effect=lambda config, _: config,
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    validate = mocker.patch.object(
+        update_chart_module, "_validate_update_against_target", return_value=None
+    )
+    cache = mocker.patch.object(
+        update_chart_module,
+        "_create_preview_url",
+        return_value=(
+            "http://localhost/explore/?slice_id=42&form_data_key=key",
+            "key",
+            [],
+        ),
+    )
+    write = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    write.return_value.run.return_value = chart
+    response = await update_chart_module.update_chart(
+        UpdateChartRequest(
+            identifier=42,
+            config=mixed_yoy_percentage_config(),
+            generate_preview=preview,
+            preview_formats=[],
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    expected = deepcopy(original)
+    expected.update(
+        slice_id=42,
+        metrics=["new_primary", original["metrics"][1]],
+        metrics_b=["new_secondary"],
+    )
+    if preview:
+        expected["slice_name"] = "YoY mixed chart"
+        assert cache.call_args.args[1] == expected
+        write.assert_not_called()
+    else:
+        assert json.loads(write.call_args.args[1]["params"]) == expected
+        write.return_value.run.assert_called_once()
+    assert validate.call_args.args[1] == expected
+    assert json.loads(chart.params) == original

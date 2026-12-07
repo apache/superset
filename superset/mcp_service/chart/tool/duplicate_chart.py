@@ -1,0 +1,486 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Create a standalone chart from saved native state, with optional overrides."""
+
+import logging
+from copy import deepcopy
+from typing import Annotated, Any
+
+from fastmcp import Context
+from pydantic import Field
+from sqlalchemy.exc import SQLAlchemyError
+from superset_core.mcp.decorators import tool, ToolAnnotations
+
+from superset.commands.chart.create import CreateChartCommand
+from superset.commands.chart.query_context_builder import build_query_context_config
+from superset.commands.exceptions import CommandException
+from superset.commands.explore.form_data.parameters import CommandParameters
+from superset.exceptions import OAuth2Error, OAuth2RedirectError
+from superset.mcp_service.auth import check_chart_data_access
+from superset.mcp_service.chart.chart_helpers import (
+    _query_semantic_selection_version,
+    canonicalize_operation_form_data,
+    find_chart_by_identifier,
+)
+from superset.mcp_service.chart.compile import _compile_chart
+from superset.mcp_service.chart.datasource_resolver import (
+    resolve_semantic_view,
+    view_not_found_error,
+)
+from superset.mcp_service.chart.preview_utils import (
+    generate_preview_from_form_data,
+    SUPPORTED_FORM_DATA_PREVIEW_FORMATS,
+)
+from superset.mcp_service.chart.registry import get_registry, plugin_for_viz_type
+from superset.mcp_service.chart.response_preflight import (
+    finalize_generate_chart_response,
+)
+from superset.mcp_service.chart.schemas import (
+    ChartError,
+    ChartInfo,
+    ChartNameMixin,
+    DuplicateChartRequest,
+    GenerateChartResponse,
+    UpdateChartRequest,
+)
+from superset.mcp_service.chart.tool.update_chart import (
+    _build_preview_form_data,
+    _chart_datasource_type,
+    _check_reselection_target,
+    _prepare_semantic_reselection,
+    _resolve_and_normalize_update_config,
+    _validate_update_against_target,
+)
+from superset.mcp_service.commands.create_form_data import MCPCreateFormDataCommand
+from superset.mcp_service.common.error_schemas import ChartGenerationError
+from superset.mcp_service.utils.oauth2_utils import (
+    build_oauth2_redirect_message,
+    OAUTH2_CONFIG_ERROR_MESSAGE,
+)
+from superset.mcp_service.utils.tool_errors import MCPValidationError, safe_error
+from superset.mcp_service.utils.url_utils import get_superset_base_url
+from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.utils import json
+from superset.utils.core import DatasourceType
+
+logger = logging.getLogger(__name__)
+
+
+def _error(
+    error_type: str, message: str, details: str | None = None
+) -> GenerateChartResponse:
+    """Return the existing structured chart-tool error contract."""
+    return finalize_generate_chart_response(
+        GenerateChartResponse(
+            success=False,
+            error=ChartGenerationError(
+                error_type=error_type, message=message, details=details or message
+            ),
+        )
+    )
+
+
+@tool(
+    tags=["mutate"],
+    class_permission_name="Chart",
+    annotations=ToolAnnotations(
+        title="Duplicate chart",
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=False,
+        openWorldHint=False,
+    ),
+)
+async def duplicate_chart(  # noqa: C901
+    request: Annotated[
+        DuplicateChartRequest,
+        Field(
+            description=(
+                'Wrap as {"request": {...}}. Copy saved chart settings without editing '
+                "the source. Preview by default; save_chart=true creates a standalone "
+                "copy. Read get_chart_info first. Display the returned URL."
+            )
+        ),
+    ],
+    ctx: Context,
+) -> GenerateChartResponse:
+    """Copy a saved chart, preserving native settings omitted from optional config.
+
+    Use the source UUID or numeric ID. Config merges like update_chart, without
+    rebinding the datasource. Mixed overrides require x and complete y and
+    y_secondary arrays; saved metrics require saved_metric=true. Omit config
+    for an exact copy. No dashboards, tags or source ownership are inherited.
+
+    Preview creates no chart. To save, repeat identical config with save_chart=true.
+    Saving re-reads the source, not a frozen preview snapshot. URL is the full
+    Mixed preview; non-URL representations may render Query A only. Direct saves
+    preserve description/cache_timeout; manual Explore Save does not carry them.
+    """
+    datasource_id: int | None = None
+    chart_type: str | None = None
+    try:
+        source = find_chart_by_identifier(request.identifier)
+        if source is None:
+            return _error(
+                "NotFound",
+                f"No chart found with identifier: {str(request.identifier)[:200]}. "
+                "Use list_charts to get valid chart IDs.",
+            )
+        source_type = _chart_datasource_type(source)
+        if source_type not in (
+            DatasourceType.TABLE.value,
+            DatasourceType.SEMANTIC_VIEW.value,
+        ):
+            raise MCPValidationError(
+                f"Unsupported chart datasource type: {source_type}"
+            )
+
+        target = None
+        if source_type == DatasourceType.SEMANTIC_VIEW.value:
+            target = resolve_semantic_view(source.datasource_id)
+            if target is None:
+                return _error(
+                    "DatasetNotAccessible",
+                    view_not_found_error(source.datasource_id).message,
+                )
+        else:
+            access = check_chart_data_access(source)
+            if not access.is_valid:
+                return _error(
+                    "DatasetNotAccessible",
+                    access.error or "Chart's dataset is not accessible",
+                )
+
+        try:
+            original = json.loads(source.params)
+            if not isinstance(original, dict) or not original:
+                raise ValueError("Saved chart state is not an object")
+        except (ValueError, TypeError):
+            return _error(
+                "ValidationError",
+                "Cannot copy saved chart state",
+                "Open the source in Explore and save valid chart settings "
+                "before retrying.",
+            )
+        candidate = deepcopy(original)
+        candidate["viz_type"] = source.viz_type
+        candidate = canonicalize_operation_form_data(
+            candidate,
+            datasource_id=source.datasource_id,
+            datasource_type=source_type,
+            chart_id=source.id,
+        )
+
+        # Creation requires an enabled plugin even when the source can still be
+        # edited in place. Owner lookup alone intentionally includes disabled types.
+        owner = plugin_for_viz_type(source.viz_type)
+        chart_type = (
+            request.config.chart_type
+            if request.config is not None
+            else (owner.chart_type if owner else None)
+        )
+        if chart_type is None or get_registry().get(chart_type) is None:
+            raise ValueError(
+                f"Unsupported config type: {type(request.config)} "
+                f"(chart_type={chart_type!r})"
+            )
+
+        warnings = list(request.sanitization_warnings)
+        name = request.chart_name
+        if name is None:
+            normalized_name = ChartNameMixin(
+                chart_name=f"Copy of {source.slice_name or 'chart'}"[:250]
+            )
+            name = normalized_name.chart_name or "Copy of chart"
+            warnings.extend(normalized_name.sanitization_warnings)
+        datasource_id = source.datasource_id
+        if datasource_id is None:
+            return _error("DatasetNotAccessible", "Chart's dataset is not accessible")
+        description, cache_timeout = source.description, source.cache_timeout
+        if request.config is not None:
+            internal = UpdateChartRequest(
+                identifier=request.identifier, config=request.config
+            )
+            resolved = _resolve_and_normalize_update_config(
+                internal, source, None, source_type, False
+            )
+            if isinstance(resolved, GenerateChartResponse):
+                return finalize_generate_chart_response(resolved)
+            internal, parsed_config, _ = resolved
+            temporal_columns = (
+                {
+                    column.column_name
+                    for column in target.explorable.columns
+                    if column.is_dttm
+                }
+                if target is not None
+                else None
+            )
+            prepared = _prepare_semantic_reselection(
+                internal, source, parsed_config, target, temporal_columns, False
+            )
+            if isinstance(prepared, GenerateChartResponse):
+                return finalize_generate_chart_response(prepared)
+            certified = json.loads(prepared["params"]) if prepared is not None else None
+            candidate = (
+                deepcopy(certified)
+                if certified is not None
+                else _build_preview_form_data(
+                    internal, source, parsed_config, temporal_columns
+                )
+            )
+            if isinstance(candidate, GenerateChartResponse):
+                return finalize_generate_chart_response(candidate)
+            validation = _validate_update_against_target(
+                parsed_config, candidate, source, None, source_type
+            )
+            if validation is not None:
+                return finalize_generate_chart_response(validation)
+            if certified is not None and target is not None:
+                validation = _check_reselection_target(target, certified, candidate)
+                if validation is not None:
+                    return finalize_generate_chart_response(validation)
+
+        # Identity/name rewriting must follow the semantic proof recheck.
+        candidate = canonicalize_operation_form_data(
+            deepcopy(candidate),
+            datasource_id=datasource_id,
+            datasource_type=source_type,
+            chart_id=None,
+        )
+        for key in ("dashboardId", "dashboard_id", "dashboards"):
+            candidate.pop(key, None)
+        candidate["slice_name"] = name
+        compiled = _compile_chart(candidate, datasource_id, datasource_type=source_type)
+        if not compiled.success:
+            return finalize_generate_chart_response(
+                GenerateChartResponse(
+                    success=False,
+                    error=compiled.error_obj
+                    or ChartGenerationError(
+                        error_type="compile_error",
+                        message="Chart query failed to execute. "
+                        "The chart was not saved.",
+                        details=compiled.error or "Query validation failed",
+                        error_code=compiled.error_code,
+                    ),
+                )
+            )
+        warnings.extend(compiled.warnings)
+
+        chart_id: int | None = None
+        chart_uuid: str | None = None
+        context: dict[str, Any] | None = None
+        if request.save_chart:
+            context = build_query_context_config(
+                deepcopy(candidate), candidate["viz_type"], datasource_id, source_type
+            )
+            if context is not None and target is not None:
+                version = _query_semantic_selection_version(candidate, None)
+                if version == "unverified-external-selections" or (
+                    isinstance(
+                        target.explorable.implementation.selection_identity_version, str
+                    )
+                    and version is None
+                ):
+                    context = None
+                elif version is not None:
+                    for query in context["queries"]:
+                        query.setdefault("extras", {})["semantic_selection_version"] = (
+                            version
+                        )
+            if context is None:
+                warnings.append(
+                    "Saved query context could not be derived. Re-save in Explore "
+                    "before using saved-data, report or CSV paths that require it."
+                )
+            created = CreateChartCommand(
+                {
+                    "slice_name": name,
+                    "viz_type": candidate["viz_type"],
+                    "datasource_id": datasource_id,
+                    "datasource_type": source_type,
+                    "params": json.dumps(candidate),
+                    "query_context": json.dumps(context)
+                    if context is not None
+                    else None,
+                    "description": description,
+                    "cache_timeout": cache_timeout,
+                },
+                bind_query_context=True,
+            ).run()
+            # Snapshot identity before awaits or optional rendering.
+            chart_id = created.id
+            chart_uuid = str(created.uuid) if created.uuid else None
+            candidate = canonicalize_operation_form_data(
+                candidate,
+                datasource_id=datasource_id,
+                datasource_type=source_type,
+                chart_id=chart_id,
+            )
+
+        base_url = get_superset_base_url()
+        form_data_key: str | None = None
+        try:
+            form_data_key = MCPCreateFormDataCommand(
+                CommandParameters(
+                    datasource_type=DatasourceType(source_type),
+                    datasource_id=datasource_id,
+                    chart_id=chart_id or 0,
+                    tab_id=None,
+                    form_data=json.dumps(candidate),
+                )
+            ).run()
+            if not form_data_key:
+                raise ValueError("Form data cache did not return a key")
+        except (CommandException, SQLAlchemyError, ValueError) as ex:
+            if chart_id is None:
+                raise
+            logger.warning(
+                "Copy %s saved but optional form-data caching failed",
+                chart_id,
+                exc_info=True,
+            )
+            warnings.append(
+                f"Chart saved, but preview caching failed: {safe_error(ex).message}"
+            )
+        explore_url = (
+            f"{base_url}/explore/?slice_id={chart_id}"
+            if chart_id is not None
+            else f"{base_url}/explore/?form_data_key={form_data_key}"
+        )
+        response = GenerateChartResponse(
+            chart=ChartInfo(
+                id=chart_id,
+                uuid=chart_uuid,
+                slice_name=name,
+                viz_type=candidate["viz_type"],
+                datasource_id=datasource_id,
+                datasource_type=source_type,
+                url=explore_url,
+                is_unsaved_state=chart_id is None,
+                description=description,
+                cache_timeout=cache_timeout,
+            ),
+            form_data=candidate,
+            form_data_key=form_data_key,
+            explore_url=explore_url,
+            warnings=warnings,
+        )
+        if chart_id is not None:
+            response.api_endpoints["export"] = (
+                f"{base_url}/api/v1/chart/{chart_id}/export/"
+            )
+            if context is not None:
+                response.api_endpoints["data"] = (
+                    f"{base_url}/api/v1/chart/{chart_id}/data/"
+                )
+        if request.generate_preview:
+            for preview_format in request.preview_formats:
+                try:
+                    if chart_id is not None:
+                        from superset.mcp_service.chart.tool.get_chart_preview import (
+                            _get_chart_preview_internal,
+                            GetChartPreviewRequest,
+                        )
+
+                        preview = await _get_chart_preview_internal(
+                            GetChartPreviewRequest(
+                                identifier=str(chart_id), format=preview_format
+                            ),
+                            ctx,
+                        )
+                        if isinstance(preview, ChartError):
+                            response.preview_errors[preview_format] = preview
+                        elif hasattr(preview, "content"):
+                            response.previews[preview_format] = preview.content
+                    elif preview_format in SUPPORTED_FORM_DATA_PREVIEW_FORMATS:
+                        content = generate_preview_from_form_data(
+                            form_data=candidate,
+                            dataset_id=datasource_id,
+                            preview_format=preview_format,
+                            datasource_type=source_type,
+                        )
+                        if isinstance(content, ChartError):
+                            response.preview_errors[preview_format] = content
+                        else:
+                            response.previews[preview_format] = content
+                except (
+                    CommandException,
+                    SQLAlchemyError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    AttributeError,
+                    OAuth2Error,
+                    OAuth2RedirectError,
+                ) as ex:
+                    response.preview_errors[preview_format] = ChartError(
+                        error=safe_error(ex).message, error_type="PreviewError"
+                    )
+        return finalize_generate_chart_response(response)
+    except SemanticLayersDisabledError:
+        return _error(
+            "SemanticLayersDisabledError", SemanticLayersDisabledError.message
+        )
+    except OAuth2RedirectError as ex:
+        return _error(
+            "OAUTH2_REDIRECT",
+            build_oauth2_redirect_message(ex),
+            "OAuth2 authentication required",
+        )
+    except OAuth2Error:
+        return _error(
+            "OAUTH2_REDIRECT_ERROR",
+            OAUTH2_CONFIG_ERROR_MESSAGE,
+            "OAuth2 configuration or provider error",
+        )
+    except (
+        CommandException,
+        SQLAlchemyError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+    ) as ex:
+        from superset import db
+
+        try:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+        except SQLAlchemyError:
+            logger.warning(
+                "Database rollback failed during copy error handling", exc_info=True
+            )
+        logger.warning("Chart duplication failed", exc_info=True)
+        from superset.mcp_service.utils.error_builder import ChartErrorBuilder
+
+        return finalize_generate_chart_response(
+            GenerateChartResponse(
+                success=False,
+                error=ChartErrorBuilder.build_error(
+                    error_type="chart_generation_error",
+                    template_key="generation_failed",
+                    template_vars={
+                        "reason": safe_error(ex).message,
+                        "dataset_id": str(datasource_id),
+                        "chart_type": str(chart_type),
+                    },
+                    error_code="CHART_GENERATION_FAILED",
+                ),
+            )
+        )
