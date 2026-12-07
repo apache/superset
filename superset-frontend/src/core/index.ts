@@ -41,6 +41,7 @@ export * from './navigation';
 export * from './sqlLab';
 export * from './storage';
 export * from './theme';
+export * from './toasts';
 export * from './utils';
 export * from './views';
 export * from './viewLocations';
