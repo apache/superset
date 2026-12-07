@@ -172,9 +172,9 @@ class SQLSafeDict(dict[Any, Any]):  # noqa: FURB189
 
 
 def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
-    """Correct a PostgreSQL dialect instance's ``_backslash_escapes`` default
-    in place so backslashes round-trip unchanged when the dialect is used to
-    render literals without a live connection.
+    """Correct a dialect instance's ``_backslash_escapes`` default in place so
+    backslashes round-trip unchanged when the dialect is used to render
+    literals without a live connection.
 
     A dialect built without a live connection (as ``Database.get_dialect()``
     does) defaults ``_backslash_escapes`` to ``True``, which would double
@@ -182,11 +182,19 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     the backslash as a plain character by default
     (``standard_conforming_strings`` has been on since PostgreSQL 9.1). Left
     uncorrected, a value like ``C:\\Users`` would be rewritten to
-    ``C:\\\\Users`` and silently fail to match the original value. Other
-    dialects (for example MySQL/MariaDB, which do treat the backslash as an
-    escape character) are left untouched.
+    ``C:\\\\Users`` and silently fail to match the original value.
+
+    DuckDB is in the same boat for a different reason: duckdb-engine
+    subclasses the psycopg2 PostgreSQL dialect and inherits the class-level
+    ``_backslash_escapes = True``, but unlike PostgreSQL it has no
+    ``standard_conforming_strings`` knob, so the initialize-time probe that
+    would turn the flag off never runs. DuckDB has no escape character at
+    all, so the inherited default is simply wrong.
+
+    Other dialects (for example MySQL/MariaDB, which do treat the backslash
+    as an escape character) are left untouched.
     """
-    if dialect.name == "postgresql":
+    if dialect.name in {"postgresql", "duckdb"}:
         dialect._backslash_escapes = False
 
 
@@ -1311,6 +1319,39 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
+        except (ArithmeticError, TypeError, ValueError) as ex:
+            # Evaluating the template's own expressions can fail on the shape
+            # of the values they are given, and such a failure is the
+            # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
+            # }}`` is the documented way to coerce a filter value, and the
+            # ``None`` arrives whenever that filter is absent. It is raised as
+            # the same exception a failing macro raises, with the message
+            # format the compile step above uses, because a raw Python
+            # exception out of here is one no caller expects and every caller
+            # passes on as a 500.
+            #
+            # Only these three families are translated, because only they mean
+            # "an expression was given the wrong kind of value". A macro's own
+            # typed failure, jinja's own errors and the worker's time limit
+            # are none of them, so they keep their meaning and their status.
+            error_msg = str(ex)
+            exception_type = type(ex).__name__
+
+            message = f"Jinja2 template error ({exception_type}): {error_msg}"
+
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": error_msg,
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": exception_type,
+                },
+                exc_info=False,
+            )
+
+            raise SupersetTemplateException(message) from ex
 
     def render_for_discovery(self, sql: str) -> str:
         """Render as ``process_template`` would, without running any macro.

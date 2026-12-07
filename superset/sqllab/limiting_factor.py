@@ -22,4 +22,34 @@ class LimitingFactor(StrEnum):
     DROPDOWN = "DROPDOWN"
     QUERY_AND_DROPDOWN = "QUERY_AND_DROPDOWN"
     NOT_LIMITED = "NOT_LIMITED"
+    # The engine stopped fetching early to stay within a memory budget
+    # (e.g. ``BQ_FETCH_MAX_MB``), so rows were dropped below the row limit.
+    MEMORY = "MEMORY"
     UNKNOWN = "UNKNOWN"
+
+
+# Limiting factors whose executed SQL can carry the ``limit + 1`` probe row.
+# Exports drop that row only when the query has a non-zero configured limit.
+PADDED_LIMIT_FACTORS = frozenset(
+    {
+        LimitingFactor.QUERY,
+        LimitingFactor.DROPDOWN,
+        LimitingFactor.QUERY_AND_DROPDOWN,
+        LimitingFactor.MEMORY,
+    }
+)
+
+
+def get_export_row_limit(
+    sql_limit: int | None,
+    query_limit: int | None,
+    limiting_factor: str | None,
+) -> int | None:
+    """Remove the probe row only when a non-zero query limit added one."""
+    if (
+        sql_limit is not None
+        and query_limit
+        and limiting_factor in PADDED_LIMIT_FACTORS
+    ):
+        return sql_limit - 1
+    return sql_limit

@@ -933,6 +933,90 @@ test('clamps the total anchor into the arc box for narrow arcs', () => {
   expect(graphic.y).toBeCloseTo(421.37, 1);
 });
 
+// The Cartodiagram transforms props without a size and renders each pie at
+// a zoom-dependent size later.
+const getUnsizedAngleChartProps = (
+  donut: boolean,
+  sweptAngle: number,
+  startAngle?: number,
+) =>
+  ({
+    ...getAngleChartProps(donut, sweptAngle, startAngle),
+    width: null,
+    height: null,
+  }) as unknown as EchartsPieChartProps;
+
+test('centers a full pie with percentages when the chart size is unknown', () => {
+  const series = getSeries(getUnsizedAngleChartProps(false, 360, 90));
+  expect(series[0].center).toEqual(['50%', '50%']);
+  expect(series[0].radius).toEqual(['0%', '70%']);
+});
+
+test('recenters a top half-donut with percentages when the chart size is unknown', () => {
+  // Laid out in a square rect: the 2x1 box doesn't scale, and the origin
+  // shifts down by half the box height (0.5 * 70% of the 50% basis).
+  const series = getSeries(getUnsizedAngleChartProps(true, 180, 180));
+  expect(series[0].center).toEqual(['50%', '67.5%']);
+  expect(series[0].radius).toEqual(['30%', '70%']);
+});
+
+test('anchors the total on the pie origin when the chart size is unknown', () => {
+  const donutGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 360, 90)),
+  );
+  expect(donutGraphic).toMatchObject({
+    type: 'group',
+    left: '50%',
+    top: '50%',
+    bounding: 'raw',
+  });
+  expect(donutGraphic).not.toHaveProperty('x');
+
+  // The text is centered on the group's origin, not offset by its own size.
+  const halfDonutGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 180, 180)),
+  ) as unknown as {
+    left: string;
+    top: string;
+    children: ReturnType<typeof getGraphic>[];
+  };
+  expect(halfDonutGraphic).toMatchObject({ left: '50%', top: '67.5%' });
+  expect(halfDonutGraphic.children[0]).toMatchObject({
+    type: 'text',
+    style: { align: 'center', verticalAlign: 'middle' },
+  });
+  expect(halfDonutGraphic.children[0]).not.toHaveProperty('left');
+
+  const pieGraphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(false, 360, 90)),
+  );
+  expect(pieGraphic).toMatchObject({ left: 'center', top: 0 });
+  expect(pieGraphic.style.verticalAlign).toBe('top');
+});
+
+test('clamps the percentage total anchor for narrow arcs when the chart size is unknown', () => {
+  const graphic = getGraphic(
+    transformProps(getUnsizedAngleChartProps(true, 20, 100)),
+  );
+  expect(graphic).toMatchObject({ left: '50%', top: '70.23%' });
+});
+
+test('getPieLayout returns a percentage total anchor when the chart size is unknown', () => {
+  const layout = getPieLayout({
+    width: null,
+    height: null,
+    padding: { top: 0, bottom: 0, left: 0, right: 0 },
+    startAngle: 90,
+    sweptAngle: 360,
+    donut: true,
+    innerRadius: 30,
+    outerRadius: 70,
+  });
+  expect(layout.center).toEqual(['50%', '50%']);
+  expect(layout.radius).toEqual(['30%', '70%']);
+  expect(layout.totalAnchor).toEqual({ left: '50%', top: '50%' });
+});
+
 const getDynamicTotalChartProps = ({
   showTotal = true,
   donut = true,

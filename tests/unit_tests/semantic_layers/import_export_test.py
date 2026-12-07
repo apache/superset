@@ -393,12 +393,14 @@ def persisted_view(
     monkeypatch.setattr(
         security_manager,
         "can_access",
-        lambda permission, resource: (permission, resource)
-        in {
-            ("datasource_access", "view-grant"),
-            ("can_write", "Chart"),
-            ("can_write", "Dashboard"),
-        },
+        lambda permission, resource: (
+            (permission, resource)
+            in {
+                ("datasource_access", "view-grant"),
+                ("can_write", "Chart"),
+                ("can_write", "Dashboard"),
+            }
+        ),
     )
     monkeypatch.setattr(security_manager, "can_access_all_datasources", lambda: False)
     monkeypatch.setattr(security_manager, "semantic_view_after_insert", Mock())
@@ -442,7 +444,9 @@ def test_persisted_view_grant_does_not_authorize_another_view(
         perm="denied-view-grant",
         semantic_layer=persisted_view.semantic_layer,
     )
-    with pytest.raises(refs.SemanticReferenceError, match="missing or inaccessible"):
+    with pytest.raises(
+        refs.SemanticReferenceError, match="missing, archived or inaccessible"
+    ):
         refs.export_view_reference(denied)
     assert not security_manager.can_access("wrong_permission", "view-grant")
 
@@ -676,7 +680,9 @@ def test_public_command_preserves_clear_dependency_error(
     monkeypatch.setattr(command, "validate", lambda: None)
     monkeypatch.setattr(security_manager, "can_access", lambda *args: False)
     error: pytest.ExceptionInfo[CommandInvalidError]
-    with pytest.raises(CommandInvalidError, match="missing or inaccessible") as error:
+    with pytest.raises(
+        CommandInvalidError, match="missing, archived or inaccessible"
+    ) as error:
         command.run()
     assert error.value.status == 422
     assert session.query(Slice).count() == 0
@@ -746,7 +752,7 @@ def test_export_api_preserves_dependency_error_under_safe(
     def failed_content() -> str:
         """Model lazy archive serialization failing on a dependency."""
         raise refs.SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         )
 
     exporter: Mock = Mock()
@@ -757,7 +763,7 @@ def test_export_api_preserves_dependency_error_under_safe(
     assert response.status_code == 422
     assert (
         response.get_json()["message"]
-        == "Semantic view reference is missing or inaccessible."
+        == "Semantic view reference is missing, archived or inaccessible."
     )
 
 

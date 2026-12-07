@@ -320,7 +320,15 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
     @pytest.mark.usefixtures("create_tags")
     def test_delete_tagged_objects(self):
         self.login(ADMIN_USERNAME)
-        dashboard_id = 1
+        # Use a dashboard that exists: removing a tag from an object that cannot
+        # be found (missing or archived) is refused, since there is nothing to
+        # authorize against.
+        dashboard_id: int = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "World Bank's Data")
+            .one()
+            .id
+        )
         dashboard_type = ObjectType.dashboard
         tag_names = ["example_tag_1", "example_tag_2"]
         tags = db.session.query(Tag).filter(Tag.name.in_(tag_names))

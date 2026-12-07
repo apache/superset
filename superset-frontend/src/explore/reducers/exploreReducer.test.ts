@@ -37,6 +37,7 @@ import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTa
 import {
   findControlItem,
   getControlConfig,
+  getControlState,
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
@@ -46,6 +47,7 @@ import {
 // `VizTypeControl.test.tsx` reaches the plugins themselves the same way.
 import calendarControlPanel from '../../../plugins/plugin-chart-calendar/src/controlPanel';
 import horizonControlPanel from '../../../plugins/plugin-chart-horizon/src/controlPanel';
+import boxPlotControlPanel from '../../../plugins/plugin-chart-echarts/src/BoxPlot/controlPanel';
 import roseControlPanel from '../../../plugins/plugin-chart-echarts/src/Rose/controlPanel';
 import timePivotControlPanel from '../../../plugins/plugin-chart-echarts/src/TimePivot/controlPanel';
 import pairedTTestControlPanel from '../../../plugins/plugin-chart-paired-t-test/src/controlPanel';
@@ -375,6 +377,62 @@ test.each(CHARTS_WITH_A_TIME_RANGE_CONTROL)(
 );
 
 type ReducerAction = Parameters<typeof exploreReducer>[1];
+
+test('switching to Box clears curve smoothness errors until Violin is selected again', () => {
+  const registry = getChartControlPanelRegistry();
+  registry.registerValue(VizType.BoxPlot, boxPlotControlPanel);
+  try {
+    const form_data = {
+      datasource: '1__table',
+      viz_type: VizType.BoxPlot,
+      distribution_style: 'violin',
+      density_bandwidth: 1,
+    };
+    const controlPanelState = { controls: {}, form_data };
+    const initialState: ExploreState = {
+      form_data,
+      controls: {
+        distribution_style: getControlState(
+          'distribution_style',
+          VizType.BoxPlot,
+          controlPanelState,
+          'violin',
+        )!,
+        density_bandwidth: getControlState(
+          'density_bandwidth',
+          VizType.BoxPlot,
+          controlPanelState,
+          1,
+        )!,
+      },
+    };
+
+    const invalidViolin = exploreReducer(
+      initialState,
+      setControlValue('density_bandwidth', '9') as ReducerAction,
+    );
+    const smoothnessError = ['Curve smoothness cannot exceed 5'];
+    expect(invalidViolin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+
+    const box = exploreReducer(
+      invalidViolin,
+      setControlValue('distribution_style', 'box') as ReducerAction,
+    );
+    expect(box.controls.density_bandwidth.validationErrors).toEqual([]);
+
+    const violin = exploreReducer(
+      box,
+      setControlValue('distribution_style', 'violin') as ReducerAction,
+    );
+    expect(violin.controls.density_bandwidth.validationErrors).toEqual(
+      smoothnessError,
+    );
+  } finally {
+    registry.remove(VizType.BoxPlot);
+  }
+});
 
 type MirrorControlState = ControlState & { mirroredValue?: unknown };
 

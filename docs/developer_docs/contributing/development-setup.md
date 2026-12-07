@@ -531,6 +531,9 @@ brew install zstd
 # Ubuntu/Debian
 sudo apt install zstd
 
+# openSUSE
+sudo zypper install zstd
+
 # Windows
 choco install zstd
 ```

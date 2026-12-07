@@ -168,7 +168,7 @@ export function recoveredToast(
   };
 }
 
-type ArchivedObjectType = 'chart' | 'dashboard' | 'dataset';
+type ArchivedObjectType = 'chart' | 'dashboard' | 'dataset' | 'semantic_view';
 
 /** Build a collection URL beneath the configured application root. */
 function archiveHref(type: ArchivedObjectType): string {

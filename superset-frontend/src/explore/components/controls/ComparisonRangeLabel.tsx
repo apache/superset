@@ -99,6 +99,8 @@ export const ComparisonRangeLabel = ({
   );
 
   useEffect(() => {
+    let cancelled = false;
+
     const shiftsArray = ensureIsArray(shifts);
     if (
       isEmpty(currentTimeRangeFilters) ||
@@ -179,11 +181,17 @@ export const ComparisonRangeLabel = ({
         return Promise.resolve({ value: '' });
       });
       Promise.all(promises).then(res => {
-        // access the value property inside the res and set the labels with it in the state
-        setLabels(res.map(r => r.value ?? '').filter(Boolean));
-        setIsEmptyRange(res.some(r => 'isEmpty' in r && Boolean(r.isEmpty)));
+        if (!cancelled) {
+          // access the value property inside the res and set the labels with it in the state
+          setLabels(res.map(r => r.value ?? '').filter(Boolean));
+          setIsEmptyRange(res.some(r => 'isEmpty' in r && Boolean(r.isEmpty)));
+        }
       });
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [currentTimeRangeFilters, shifts, startDate]);
 
   return labels.length ? (

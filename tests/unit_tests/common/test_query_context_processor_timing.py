@@ -51,6 +51,7 @@ def _query_obj() -> MagicMock:
     query_obj.to_dttm = None
     query_obj.annotation_layers = []
     query_obj.filter = []
+    query_obj.is_window_totals = False
     return query_obj
 
 

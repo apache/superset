@@ -122,11 +122,21 @@ export const useFilterUpdates = (
   }, [dataMaskApplied, dataMaskSelected, filters, setDataMaskSelected]);
 };
 
-// Load filters after charts loaded
+// Prefer loading charts first, but do not let slow charts block filters.
 export const useInitialization = () => {
   const [isInitialized, setIsInitialized] = useState<boolean>(false);
   const filters = useFilters();
   const charts = useSelector<RootState, ChartsState>(state => state.charts);
+
+  useEffect(() => {
+    if (isInitialized) {
+      return undefined;
+    }
+
+    // Start one deadline per mount without restarting it for chart updates.
+    const filterTimeout = setTimeout(() => setIsInitialized(true), 1000);
+    return () => clearTimeout(filterTimeout);
+  }, [isInitialized]);
 
   // We need to know how much charts now shown on dashboard to know how many of all charts should be loaded
   let numberOfLoadingCharts = 0;
@@ -149,20 +159,6 @@ export const useInitialization = () => {
       return;
     }
 
-    // For some dashboards may be there are no charts on first page,
-    // so we check up to 1 sec if there is at least on chart to load
-    let filterTimeout: NodeJS.Timeout;
-    if (numberOfLoadingCharts === 0) {
-      filterTimeout = setTimeout(() => {
-        setIsInitialized(true);
-      }, 1000);
-    }
-
-    // @ts-expect-error
-    if (numberOfLoadingCharts > 0 && filterTimeout !== undefined) {
-      clearTimeout(filterTimeout);
-    }
-
     const numberOfLoadedCharts = Object.values(charts).filter(
       ({ chartStatus }) => chartStatus !== 'loading',
     ).length;
@@ -172,7 +168,7 @@ export const useInitialization = () => {
     ) {
       setIsInitialized(true);
     }
-  }, [charts, isInitialized, numberOfLoadingCharts]);
+  }, [charts, filters, isInitialized, numberOfLoadingCharts]);
 
   return isInitialized;
 };

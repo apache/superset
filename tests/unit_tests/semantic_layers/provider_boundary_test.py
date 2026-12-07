@@ -21,7 +21,7 @@ import logging
 from collections.abc import Callable
 from functools import partial
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -44,6 +44,7 @@ from superset.constants import PASSWORD_MASK
 from superset.exceptions import QueryObjectValidationError
 from superset.semantic_layers.exceptions import (
     execute_semantic_query,
+    log_provider_failure,
     normalize_provider_request_errors,
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
@@ -103,7 +104,6 @@ def test_provider_failure_logs_identify_target_without_credentials(
     session: MagicMock = mocker.patch("superset.semantic_layers.api.db.session")
     session.query.return_value.filter_by.return_value.first.return_value = view
     response: TestResponse
-    # Unknown exceptions deliberately retain diagnostics at DEBUG, not ERROR.
     with caplog.at_level(
         logging.ERROR if failure == "unknown" else logging.DEBUG,
         logger="superset.semantic_layers.exceptions",
@@ -133,7 +133,7 @@ def test_provider_failure_logs_identify_target_without_credentials(
         for record in caplog.records
         if record.name == "superset.semantic_layers.exceptions"
     ]
-    assert len(records) == (2 if failure == "unknown_debug" else 1)
+    assert len(records) == 1
     record: logging.LogRecord
     for record in records:
         assert f"view_id={17 if endpoint == 'structure' else None}" in record.message
@@ -144,16 +144,86 @@ def test_provider_failure_logs_identify_target_without_credentials(
         assert sentinel not in record.message
         assert "private-provider" not in record.message
         assert "private-token" not in record.message
-    assert records[0].exc_info is None
-    if failure == "unknown_debug":
-        assert records[1].levelno == logging.DEBUG
-        assert records[1].exc_info is not None
-        assert records[1].exc_info[1] is error
-    else:
-        assert sentinel not in caplog.text
-        assert "private-provider" not in caplog.text
-        assert "private-token" not in caplog.text
+        assert record.levelno == logging.ERROR
+        assert record.exc_info is None
+        assert "Traceback (exception text and source omitted):" in record.message
+        api_operation: str = {
+            "structure": "structure",
+            "preview": "configuration_schema",
+            "runtime": "runtime_schema",
+        }[endpoint]
+        assert f"in {api_operation}" in record.message
+        if failure == "transport":
+            assert "failure=timeout" in record.message
+    assert sentinel not in caplog.text
+    assert "private-provider" not in caplog.text
+    assert "private-token" not in caplog.text
     assert sentinel not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(401, "status=401"), (403, "status=403"), (True, ""), ("token=secret", "")],
+)
+def test_transport_failure_log_validates_status_before_logging(
+    caplog: pytest.LogCaptureFixture, status: object, expected: str
+) -> None:
+    """Only an exact, valid HTTP status may become a diagnostic log field."""
+    error: ProviderRequestError = ProviderRequestError(
+        ProviderRequestFailure.HTTP_STATUS, status=403
+    )
+    vars(error)["status"] = status
+    with caplog.at_level(logging.ERROR, logger="superset.semantic_layers.exceptions"):
+        try:
+            raise error
+        except ProviderRequestError as caught:
+            log_provider_failure("Provider request failed", caught)
+    assert "failure=http_status" in caplog.text
+    if expected:
+        assert expected in caplog.text
+    else:
+        assert "status=" not in caplog.text
+    assert "token=secret" not in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["linecache", "dict"])
+def test_provider_failure_log_falls_back_when_diagnostics_raise(
+    caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """A failed diagnostic cannot escape and expose its provider exception chain."""
+
+    class RaisingDictProviderError(ProviderRequestError):
+        """Model a provider exception with an unsafe attribute accessor."""
+
+        def __getattribute__(self, name: str) -> Any:
+            if name == "__dict__":
+                raise RuntimeError("password=provider-secret")
+            return super().__getattribute__(name)
+
+    error: ProviderRequestError = (
+        ProviderRequestError(ProviderRequestFailure.TIMEOUT)
+        if failure == "linecache"
+        else RaisingDictProviderError(ProviderRequestFailure.TIMEOUT)
+    )
+    error.__cause__ = ValueError("token=upstream-secret")
+    with caplog.at_level(logging.ERROR, logger="superset.semantic_layers.exceptions"):
+        try:
+            raise error
+        except ProviderRequestError as caught:
+            if failure == "linecache":
+                with patch(
+                    "linecache.getline",
+                    side_effect=RuntimeError("password=loader-secret"),
+                ):
+                    log_provider_failure("Provider request failed", caught)
+            else:
+                log_provider_failure("Provider request failed", caught)
+    if failure == "dict":
+        assert "Semantic provider failure diagnostics unavailable" in caplog.text
+    else:
+        assert "Provider request failed" in caplog.text
+    assert "password=" not in caplog.text
+    assert "token=upstream-secret" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -587,7 +657,7 @@ def test_transport_errors_rebuilt_at_every_public_boundary(
         ) + " request failed with HTTP 403." in message
 
 
-def test_unknown_fault_keeps_debug_traceback_and_chain_server_side(
+def test_unknown_fault_logs_safe_traceback_without_exception_text(
     app_context: None,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -601,21 +671,14 @@ def test_unknown_fault_keeps_debug_traceback_and_chain_server_side(
     records: list[logging.LogRecord] = [
         r for r in caplog.records if r.name == "superset.semantic_layers.exceptions"
     ]
-    assert any(
-        r.levelno == logging.ERROR
-        and "builtins.AttributeError" in r.getMessage()
-        and r.exc_info is None
-        for r in records
-    )
-    assert any(
-        r.levelno == logging.DEBUG
-        and r.exc_info
-        and r.exc_info[1] is error
-        and r.exc_info[2] is not None
-        for r in records
-    )
-    assert "private-original-cause" in caplog.text
-    assert "private-unknown-message" in caplog.text
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "error=AttributeError" in records[0].getMessage()
+    assert "Traceback (exception text and source omitted):" in records[0].getMessage()
+    assert "in _execute_mock_call" in records[0].getMessage()
+    assert records[0].exc_info is None
+    assert "private-original-cause" not in caplog.text
+    assert "private-unknown-message" not in caplog.text
     assert "private" not in str(captured.value.to_dict())
     assert captured.value.status == 500
 
@@ -676,5 +739,5 @@ def test_preview_typed_failure_does_not_log_chain(
         )
     assert response.status_code == 200
     assert "private" not in response.get_data(as_text=True)
-    assert "private" not in caplog.text
+    assert "private-provider-cause" not in caplog.text
     assert provider.get_configuration_schema.call_count == 2

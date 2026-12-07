@@ -35,19 +35,25 @@ export type Group = {
   name: string;
 };
 
+export type AuditUser = {
+  id: number;
+  first_name: string;
+  last_name: string;
+};
+
 export type UserObject = {
   active: boolean;
-  changed_by: string | null;
-  changed_on: string;
-  created_by: string | null;
-  created_on: string;
+  changed_by: AuditUser | null;
+  changed_on: string | null;
+  created_by: AuditUser | null;
+  created_on: string | null;
   email: string;
-  fail_login_count: number;
+  fail_login_count: number | null;
   first_name: string;
   id: number;
-  last_login: string;
+  last_login: string | null;
   last_name: string;
-  login_count: number;
+  login_count: number | null;
   roles: Role[];
   username: string;
   groups: Group[];

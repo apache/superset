@@ -48,6 +48,7 @@ from superset.db_engine_specs.tdengine import TDengineEngineSpec
 from superset.exceptions import (
     OAuth2RedirectError,
     QueryObjectValidationError,
+    SupersetException,
     SupersetParseError,
 )
 from superset.jinja_context import BaseTemplateProcessor, PrestoTemplateProcessor
@@ -2804,7 +2805,10 @@ def test_removed_filter_only_renders_non_subquery_during_execution(
             {"col": expression if sink == "adhoc" else "broken", "op": "==", "val": 1}
         ],
     )
-    with pytest.raises(ZeroDivisionError):
+    with pytest.raises(
+        SupersetException,
+        match="Jinja2 template error \\(ZeroDivisionError\\)",
+    ):
         virtual.get_query_result(query)
     # Execution fails, so nothing is cached; collection does not raise but
     # keeps the unrenderable expression viewer-scoped.

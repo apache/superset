@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import pytest
-from marshmallow import ValidationError
+from marshmallow import fields, Schema, ValidationError
 
 from superset.queries.saved_queries.schemas import validate_label
 
@@ -30,3 +30,10 @@ def test_validate_label_rejects_blank(value: str | None) -> None:
 def test_validate_label_accepts_non_blank(value: str) -> None:
     # Should not raise for labels containing non-whitespace characters.
     validate_label(value)
+
+
+def test_validate_label_error_is_a_single_message() -> None:
+    # Mirrors SavedQueryRestApi.validators_columns: the label validator runs as a
+    # field validator, where a bare lazy string is split into characters.
+    schema = Schema.from_dict({"label": fields.String(validate=validate_label)})()
+    assert schema.validate({"label": "   "}) == {"label": ["Label must not be empty."]}

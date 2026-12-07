@@ -273,6 +273,7 @@ export interface ChartNormalizationTrackingState {
 
 export interface VersionHistoryState {
   isPanelOpen: boolean;
+  focusCloseOnOpen?: boolean;
   entityType: VersionedEntityType | null;
   include: ActivityInclude;
   preview: VersionPreviewState | null;

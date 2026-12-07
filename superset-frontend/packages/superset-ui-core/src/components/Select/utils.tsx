@@ -85,6 +85,22 @@ export function isEqual(
   return false;
 }
 
+/**
+ * Checks whether assigning `nextValue` in single-select mode changes the
+ * current selection, distinguishing an empty selection (`null`/`undefined`)
+ * from selecting an option whose underlying value is `null`.
+ */
+export function hasSingleValueChanged(
+  nextValue: V | CustomLabeledValue,
+  currentValue: V | CustomLabeledValue,
+): boolean {
+  return (
+    currentValue === undefined ||
+    currentValue === null ||
+    !isEqual(nextValue, currentValue, 'value')
+  );
+}
+
 export function getOption(
   value: V | CustomLabeledValue,
   options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],

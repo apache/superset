@@ -68,7 +68,3 @@ class IBMiEngineSpec(Db2EngineSpec):
         " + ((QUARTER({col})-1) * 3) MONTHS",
         TimeGrain.YEAR: "{col} - (DAY({col})-1) DAYS - (MONTH({col})-1) MONTHS",
     }
-
-    @classmethod
-    def epoch_to_dttm(cls) -> str:
-        return "(DAYS({col}) - DAYS('1970-01-01')) * 86400 + MIDNIGHT_SECONDS({col})"

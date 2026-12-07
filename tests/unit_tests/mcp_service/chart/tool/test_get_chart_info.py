@@ -391,6 +391,17 @@ class TestBuildAppliedDashboardFilters:
 
 
 @pytest.mark.asyncio
+async def test_get_chart_info_description_requests_form_data_before_write() -> None:
+    """The tool description tells callers to select form_data before editing."""
+    tool = next(t for t in await mcp.list_tools() if t.name == "get_chart_info")
+
+    assert "Before editing or copying a chart" in tool.description
+    assert "not returned by default" in tool.description
+    assert '"form_data"' in tool.description
+    assert "_response_truncated" in tool.description
+
+
+@pytest.mark.asyncio
 async def test_attach_dashboard_filters_warns_when_metadata_unreadable() -> None:
     """Unreadable filter config is reported to the caller, not just the log."""
     result = ChartInfo(id=1, slice_name="c")

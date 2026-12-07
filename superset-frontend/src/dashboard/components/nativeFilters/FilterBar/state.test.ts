@@ -177,7 +177,7 @@ test('useInitialization becomes true once every loading chart on the page finish
   expect(result.current).toBe(true);
 });
 
-test('useInitialization stays false while charts are still loading', () => {
+test('useInitialization stops waiting after 1s even while charts are still loading', () => {
   jest.useFakeTimers();
   document.body.innerHTML =
     '<div data-ui-anchor="chart"></div><div data-ui-anchor="chart"></div>';
@@ -193,12 +193,12 @@ test('useInitialization stays false while charts are still loading', () => {
   const { result } = renderHook(() => useInitialization());
   expect(result.current).toBe(false);
 
-  // The no-charts fallback timer must not flip it while a chart is loading.
+  // A stalled chart must not prevent users from changing filters.
   act(() => {
     jest.advanceTimersByTime(1000);
   });
 
-  expect(result.current).toBe(false);
+  expect(result.current).toBe(true);
 });
 
 test('useInitialization falls back to true after a 1s timeout when there are no charts on the page', () => {
@@ -217,4 +217,60 @@ test('useInitialization falls back to true after a 1s timeout when there are no 
   });
 
   expect(result.current).toBe(true);
+});
+
+test('useInitialization does not restart its deadline when chart state changes', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div data-ui-anchor="chart"></div>';
+  const state = {
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: { 1: { chartStatus: 'loading', queryStartTime: 1 } },
+  };
+  mockUseSelector(state);
+  const { result, rerender } = renderHook(() => useInitialization());
+  act(() => {
+    jest.advanceTimersByTime(500);
+  });
+  mockUseSelector({
+    ...state,
+    charts: { 1: { chartStatus: 'loading', queryStartTime: 2 } },
+  });
+  rerender();
+  act(() => {
+    jest.advanceTimersByTime(500);
+  });
+  expect(result.current).toBe(true);
+});
+
+test('useInitialization cancels its fallback when unmounted', () => {
+  jest.useFakeTimers();
+  mockUseSelector({
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: {},
+  });
+  const { unmount } = renderHook(() => useInitialization());
+  expect(jest.getTimerCount()).toBe(1);
+  unmount();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test('useInitialization cancels its fallback when charts finish before the deadline', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div data-ui-anchor="chart"></div>';
+  const state = {
+    dashboardState: { preselectNativeFilters: {} },
+    dashboardInfo: { metadata: { native_filter_configuration: [] } },
+    charts: { 1: { chartStatus: 'loading' } },
+  };
+  mockUseSelector(state);
+  const { result, rerender } = renderHook(() => useInitialization());
+  act(() => {
+    jest.advanceTimersByTime(100);
+  });
+  mockUseSelector({ ...state, charts: { 1: { chartStatus: 'rendered' } } });
+  rerender();
+  expect(result.current).toBe(true);
+  expect(jest.getTimerCount()).toBe(0);
 });

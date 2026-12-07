@@ -18,7 +18,9 @@
  */
 
 import fetchMock from 'fetch-mock';
-import { render, screen } from 'spec/helpers/testing-library';
+import rison from 'rison';
+import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import UserRegistrations from '.';
 
 const userRegistrationsEndpoint = 'glob:*/security/user_registrations/?*';
@@ -55,4 +57,22 @@ test('does not expose the registration hash', async () => {
   expect(await screen.findByText('User registrations')).toBeVisible();
   // The activation hash is a bearer token and must not be shown in the UI.
   expect(screen.queryByText('Registration hash')).not.toBeInTheDocument();
+});
+
+test('one global search covers username, name and email', async () => {
+  const search = await screen.findByRole('textbox', { name: 'Search' });
+  expect(search).toHaveAttribute('placeholder', 'Search');
+  expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
+
+  await userEvent.type(search, 'doe{Enter}');
+
+  await waitFor(() => {
+    const calls = fetchMock.callHistory.calls(userRegistrationsEndpoint);
+    const { url } = calls[calls.length - 1];
+    expect(rison.decode(new URL(url).searchParams.get('q')!)).toMatchObject({
+      filters: [
+        { col: 'username', opr: 'user_registration_all_text', value: 'doe' },
+      ],
+    });
+  });
 });

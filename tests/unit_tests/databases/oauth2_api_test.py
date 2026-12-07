@@ -144,7 +144,7 @@ def test_oauth2_callback_redacts_exchange_exception_from_all_logs(
         "client_secret": "client-secret",
     }
     database.db_engine_spec.get_oauth2_token.side_effect = HTTPError(
-        "provider-payload-sentinel"
+        "provider-payload-sentinel", response=mocker.MagicMock(status_code=400)
     )
     mocker.patch.object(
         DatabaseUserOAuth2TokensDAO,
@@ -164,7 +164,7 @@ def test_oauth2_callback_redacts_exchange_exception_from_all_logs(
             },
         )
 
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert "provider-payload-sentinel" not in caplog.text
     assert "oauth-code-sentinel" not in caplog.text
     assert "provider-payload-sentinel" not in response.get_data(as_text=True)

@@ -29,12 +29,23 @@ import {
   SupersetClient,
   SetDataMaskHook,
   JsonObject,
+  NO_TIME_RANGE,
 } from '@superset-ui/core';
+import {
+  Dataset,
+  getDatasetDefaultTimeFilter,
+} from '@superset-ui/chart-controls';
 import { availableDomains } from 'src/utils/hostNamesConfig';
 import { safeStringify } from 'src/utils/safeStringify';
 import { optionLabel } from 'src/utils/common';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { downloadBlob, getFilenameFromResponse } from 'src/utils/export';
+import {
+  DOWNLOAD_REASON_FORMATS,
+  isDownloadReasonRequired,
+  requestDownloadReason,
+  withDownloadReason,
+} from 'src/utils/downloadReason';
 import { URL_PARAMS } from 'src/constants';
 import {
   DISABLE_INPUT_OPERATORS,
@@ -113,6 +124,7 @@ interface ExportChartParams {
 
 interface SubjectWithColumnName {
   column_name?: string;
+  sqlExpression?: string;
 }
 
 type ComparatorValue = string | number | boolean | null;
@@ -353,7 +365,20 @@ export const exportChart = async ({
   ownState = {},
   onStartStreamingExport = null,
 }: ExportChartParams): Promise<void> => {
-  const url = '/api/v1/chart/data';
+  // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
+  // for JSON exports.
+  let downloadReason = '';
+  if (
+    isDownloadReasonRequired() &&
+    DOWNLOAD_REASON_FORMATS.includes(resultFormat)
+  ) {
+    const reason = await requestDownloadReason();
+    if (reason === null) {
+      return; // the user cancelled the download reason dialog
+    }
+    downloadReason = reason;
+  }
+  const url = withDownloadReason('/api/v1/chart/data', downloadReason);
   const payload = await buildV1ChartDataPayload({
     formData,
     force,
@@ -475,10 +500,11 @@ export const getSimpleSQLExpression = (
   );
   const showComparator =
     disableInputOperatorValues.indexOf(operator ?? '') === -1;
-  // If returned value is an object after changing dataset
+  // A dataset column carries column_name. Adhoc SQL carries sqlExpression.
+  // The filter pill picks its own label and does not use this text.
   let expression: string =
     typeof subject === 'object'
-      ? (subject?.column_name ?? '')
+      ? (subject?.column_name ?? subject?.sqlExpression ?? '')
       : (subject ?? '');
   if (subject && operator) {
     expression += ` ${operator}`;
@@ -529,4 +555,22 @@ export function formatSelectOptions<T extends { toString(): string }>(
   options: T[],
 ): [T, string][] {
   return options.map(opt => [opt, opt.toString()]);
+}
+
+/**
+ * Returns the range of the time filter Explore adds while it opens a chart:
+ * the dataset's default time filter for a new chart, otherwise the instance
+ * default. A `time_range` carried in the form data (for example SQL Lab's
+ * `'No filter'`) is ignored, as it was before dataset defaults existed.
+ */
+export function getInitialTimeRange(
+  isNewChart: boolean,
+  dataset: Pick<Dataset, 'extra'> | null | undefined,
+  defaultTimeFilter?: string,
+): string {
+  return (
+    (isNewChart && getDatasetDefaultTimeFilter(dataset)) ||
+    defaultTimeFilter ||
+    NO_TIME_RANGE
+  );
 }

@@ -18,10 +18,13 @@
  */
 import { ReactNode } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
 import {
   Checkbox,
+  Collapse,
+  Descriptions,
   FormModal,
   Select,
   Input,
@@ -35,8 +38,12 @@ import {
   createUser,
   updateUser,
   atLeastOneRoleOrGroup,
+  getUserDisplayLabel,
   handleUserError,
 } from './utils';
+
+const formatAuditDate = (value: string | null) =>
+  value ? extendedDayjs.utc(value).format('L LTS') : t('N/A');
 
 export interface UserModalProps extends BaseUserListModalProps {
   roles: Role[];
@@ -275,6 +282,65 @@ function UserListModal({
                 }
               />
             </FormItem>
+            {isEditMode && user && (
+              <Collapse
+                ghost
+                items={[
+                  {
+                    key: 'audit',
+                    label: t('Audit info'),
+                    children: (
+                      <Descriptions
+                        bordered
+                        size="small"
+                        column={1}
+                        items={[
+                          {
+                            key: 'last_login',
+                            label: t('Last login'),
+                            children: formatAuditDate(user.last_login),
+                          },
+                          {
+                            key: 'login_count',
+                            label: t('Login count'),
+                            children: user.login_count ?? 0,
+                          },
+                          {
+                            key: 'fail_login_count',
+                            label: t('Fail login count'),
+                            children: user.fail_login_count ?? 0,
+                          },
+                          {
+                            key: 'created_on',
+                            label: t('Created on'),
+                            children: formatAuditDate(user.created_on),
+                          },
+                          {
+                            key: 'created_by',
+                            label: t('Created by'),
+                            children: getUserDisplayLabel(
+                              user.created_by ?? {},
+                            ),
+                          },
+                          {
+                            key: 'changed_on',
+                            label: t('Changed on'),
+                            children: formatAuditDate(user.changed_on),
+                          },
+                          {
+                            key: 'changed_by',
+                            label: t('Changed by'),
+                            children: getUserDisplayLabel(
+                              user.changed_by ?? {},
+                            ),
+                          },
+                        ]}
+                      />
+                    ),
+                  },
+                ]}
+              />
+            )}
           </>
         )) as unknown as ReactNode
       }

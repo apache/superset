@@ -412,9 +412,12 @@ export function DatabaseSelector({
   const sqlLabCompactMode = sqlLabMode && compactMode;
 
   function changeDatabase(
-    value: { label: string; value: number },
-    database: DatabaseValue,
+    value: { label: string; value: number } | undefined,
+    database: DatabaseValue | undefined,
   ) {
+    if (!database) {
+      return;
+    }
     // the database id is actually stored in the value property; the ID is used
     // for the DOM, so it can't be an integer
     const databaseWithId = { ...database, id: database.value };

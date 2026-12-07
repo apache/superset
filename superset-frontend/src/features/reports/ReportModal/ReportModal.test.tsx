@@ -1171,9 +1171,11 @@ test.each([false, true])(
         screen.queryByText('Draft dashboard access'),
       ).not.toBeInTheDocument();
     } else {
-      await waitFor(() =>
-        expect(screen.getByText('Draft dashboard access')).toBeVisible(),
-      );
+      // Not toBeVisible: the antd Modal's zoom-appear class keeps opacity 0
+      // until rc-motion's rAF steps run, which would time the open animation.
+      expect(
+        await screen.findByText('Draft dashboard access'),
+      ).toBeInTheDocument();
     }
     fetchMock.removeRoute('notice-dashboard');
   },

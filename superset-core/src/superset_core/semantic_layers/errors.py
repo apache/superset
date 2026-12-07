@@ -54,6 +54,11 @@ class SemanticQueryErrorCode(str, Enum):
     UNSUPPORTED_GROUP_OTHERS_METRIC = "UNSUPPORTED_GROUP_OTHERS_METRIC"
     INVALID_FILTER = "INVALID_FILTER"
     INVALID_QUERY = "INVALID_QUERY"
+    # The selection mixes metrics, dimensions or filters the semantic model does
+    # not relate, so the provider cannot combine them in one query.
+    UNRELATED_FIELDS = "UNRELATED_FIELDS"
+    TIME_RANGE_REQUIRED = "TIME_RANGE_REQUIRED"
+    TIME_DIMENSION_REQUIRED = "TIME_DIMENSION_REQUIRED"
 
 
 class SemanticQueryRejectedError(Exception):

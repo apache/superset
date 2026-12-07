@@ -194,6 +194,8 @@ class QueryObjectDict(TypedDict, total=False):
         inner_from_dttm: Inner start datetime for nested queries
         inner_to_dttm: Inner end datetime for nested queries
         is_rowcount: Whether this is a row count query
+        is_window_totals: Whether this sums the first row_limit rows (set only
+            when true)
         is_timeseries: Whether this is a timeseries query
         metrics: List of metrics to compute
         order_desc: Whether to order descending
@@ -233,6 +235,7 @@ class QueryObjectDict(TypedDict, total=False):
     inner_to_dttm: datetime | None
     is_rowcount: bool
     is_timeseries: bool
+    is_window_totals: NotRequired[bool]
     metrics: list[Metric] | None
     order_desc: bool
     orderby: list[OrderBy]

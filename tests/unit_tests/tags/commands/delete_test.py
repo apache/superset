@@ -14,7 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from unittest.mock import PropertyMock
+from datetime import datetime
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from jinja2.exceptions import TemplateSyntaxError
@@ -22,6 +23,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
+from tests.unit_tests.conftest import with_feature_flags
 
 
 @pytest.fixture
@@ -300,3 +302,82 @@ def test_delete_command_query_parse_error_becomes_validation_error(
     messages = excinfo.value.normalized_messages()
     assert "tags" in messages
     assert parse_error_message in " ".join(messages["tags"])
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_delete_command_refuses_archived_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """An archived object is hidden from normal lookups, so the access check
+    cannot run on it. Removing its tag must be refused rather than allowed
+    unchecked."""
+    from superset.commands.tag.delete import DeleteTaggedObjectCommand
+    from superset.commands.tag.exceptions import TagInvalidError
+    from superset.daos.tag import TagDAO
+    from superset.models.dashboard import Dashboard
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    raise_for_access: MagicMock = mocker.patch(
+        "superset.security.SupersetSecurityManager.raise_for_access"
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    dashboard: Dashboard = Dashboard(
+        dashboard_title="archived", deleted_at=datetime(2026, 1, 1)
+    )
+    db.session.add(dashboard)
+    db.session.flush()
+    db.session.add(
+        TaggedObject(object_id=dashboard.id, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+    dashboard_id: int = dashboard.id
+
+    with pytest.raises(TagInvalidError):
+        DeleteTaggedObjectCommand(
+            object_type=ObjectType.dashboard,
+            object_id=dashboard_id,
+            tag="test_name",
+        ).run()
+
+    raise_for_access.assert_not_called()
+    assert (
+        db.session.query(TaggedObject)
+        .filter_by(object_type=ObjectType.dashboard, object_id=dashboard_id)
+        .count()
+        == 1
+    )
+
+
+@with_feature_flags(SOFT_DELETE=True)
+def test_delete_command_removes_tag_on_missing_object(
+    session_with_data: Session, mocker: MockerFixture
+) -> None:
+    """A row on an ID with no object behind it (not even an archived one) is
+    stale. Removing it must be allowed, so an object created later with that
+    ID does not inherit the tag."""
+    from superset.commands.tag.delete import DeleteTaggedObjectCommand
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject
+
+    raise_for_access: MagicMock = mocker.patch(
+        "superset.security.SupersetSecurityManager.raise_for_access"
+    )
+    tag: Tag = TagDAO.find_by_name("test_name")
+    db.session.add(
+        TaggedObject(object_id=9999, object_type=ObjectType.dashboard, tag=tag)
+    )
+    db.session.commit()
+
+    DeleteTaggedObjectCommand(
+        object_type=ObjectType.dashboard,
+        object_id=9999,
+        tag="test_name",
+    ).run()
+
+    raise_for_access.assert_not_called()
+    assert (
+        db.session.query(TaggedObject)
+        .filter_by(object_type=ObjectType.dashboard, object_id=9999)
+        .count()
+        == 0
+    )

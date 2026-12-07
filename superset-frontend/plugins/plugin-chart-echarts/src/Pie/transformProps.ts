@@ -149,12 +149,19 @@ export function getArcBoundingBox(
 const MAX_RADIUS_SCALE = 2;
 
 export interface PieLayout {
-  /** Pie origin in px, relative to the padded series rect. */
-  center: [number, number];
+  /**
+   * Pie origin relative to the padded series rect: px, or percent strings
+   * when the chart size is unknown.
+   */
+  center: [number, number] | [string, string];
   /** Inner/outer radius percent strings, scaled to fit the arc's box. */
   radius: [string, string];
-  /** Pie origin in px, in container coordinates (for the graphic component). */
-  totalAnchor: { x: number; y: number };
+  /**
+   * Spot for the "Total" text: px in container coordinates (for the graphic
+   * component), or percent strings of the padded series rect when the chart
+   * size is unknown.
+   */
+  totalAnchor: { x: number; y: number } | { left: string; top: string };
 }
 
 /**
@@ -163,6 +170,10 @@ export interface PieLayout {
  * (so partial arcs reclaim the space a full circle would leave empty) and
  * shifts the pie origin so that box is centered. A full circle reproduces
  * ECharts' default layout exactly.
+ *
+ * Without a chart size (e.g. the Cartodiagram, which transforms props once
+ * and renders them at a zoom-dependent size), the layout assumes a square
+ * rect and returns a percentage center that ECharts resolves at render time.
  */
 export function getPieLayout({
   width,
@@ -174,8 +185,8 @@ export function getPieLayout({
   innerRadius,
   outerRadius,
 }: {
-  width: number;
-  height: number;
+  width: number | null;
+  height: number | null;
   padding: { top: number; bottom: number; left: number; right: number };
   startAngle: number;
   sweptAngle: number;
@@ -183,8 +194,14 @@ export function getPieLayout({
   innerRadius: number;
   outerRadius: number;
 }): PieLayout {
-  const rectWidth = Math.max(width - padding.left - padding.right, 1);
-  const rectHeight = Math.max(height - padding.top - padding.bottom, 1);
+  // A 100x100 rect makes the px results double as percentages of the rect.
+  const hasSize = !!width && width > 0 && !!height && height > 0;
+  const rectWidth = hasSize
+    ? Math.max(width - padding.left - padding.right, 1)
+    : 100;
+  const rectHeight = hasSize
+    ? Math.max(height - padding.top - padding.bottom, 1)
+    : 100;
   const innerRatio = donut ? innerRadius / Math.max(outerRadius, 1) : 0;
   const box = getArcBoundingBox(startAngle, sweptAngle, innerRatio);
   const boxWidth = box.maxX - box.minX;
@@ -202,6 +219,10 @@ export function getPieLayout({
   const round = (value: number) => Math.round(value * 100) / 100;
   const centerX = rectWidth / 2 - ((box.minX + box.maxX) / 2) * outerPx;
   const centerY = rectHeight / 2 + ((box.minY + box.maxY) / 2) * outerPx;
+  const radius: [string, string] = [
+    `${round(donut ? innerRadius * scale : 0)}%`,
+    `${round(outerRadius * scale)}%`,
+  ];
 
   // The pie origin is the natural spot for the "Total" text (the middle of
   // the hole, or the flat edge of a half donut), but for narrow arcs it can
@@ -222,12 +243,17 @@ export function getPieLayout({
     rectHeight / 2 + halfBoxHeight,
   );
 
+  if (!hasSize) {
+    return {
+      center: [`${round(centerX)}%`, `${round(centerY)}%`],
+      radius,
+      totalAnchor: { left: `${round(anchorX)}%`, top: `${round(anchorY)}%` },
+    };
+  }
+
   return {
     center: [round(centerX), round(centerY)],
-    radius: [
-      `${round(donut ? innerRadius * scale : 0)}%`,
-      `${round(outerRadius * scale)}%`,
-    ],
+    radius,
     totalAnchor: {
       x: round(padding.left + anchorX),
       y: round(padding.top + anchorY),
@@ -583,6 +609,46 @@ export default function transformProps(
     outerRadius,
   });
 
+  const totalText = {
+    type: 'text',
+    style: {
+      text: t('Total: %s', numberFormatter(totalValue)),
+      align: 'center',
+      verticalAlign: donut ? 'middle' : 'top',
+      fontSize: 16,
+      fontWeight: 'bold',
+      fill: theme.colorText,
+    },
+    z: 10,
+  };
+  const { totalAnchor } = pieLayout;
+  let totalGraphic: object | null = null;
+  if (showTotal && 'x' in totalAnchor) {
+    // Donut: center the text on the pie origin (the middle of the hole, or
+    // the flat edge of a partial arc). Pie: park it at the top center of the
+    // padded rect so it doesn't overlap the slices.
+    totalGraphic = {
+      ...totalText,
+      x: donut
+        ? totalAnchor.x
+        : chartPadding.left +
+          (width - chartPadding.left - chartPadding.right) / 2,
+      y: donut ? totalAnchor.y : chartPadding.top,
+    };
+  } else if (showTotal && donut) {
+    // Without a chart size the anchor is only known in percent. ECharts lines
+    // up an element's top-left corner with percentage left/top, so place a
+    // zero-size group there and center the text on the group's origin.
+    totalGraphic = {
+      type: 'group',
+      ...totalAnchor,
+      bounding: 'raw',
+      children: [totalText],
+    };
+  } else if (showTotal) {
+    totalGraphic = { ...totalText, left: 'center', top: chartPadding.top };
+  }
+
   const series: PieSeriesOption[] = [
     {
       type: 'pie',
@@ -658,28 +724,7 @@ export default function transformProps(
       scrollDataIndex: getLegendScrollDataIndex(legendIndex, legendData.length),
       data: legendData,
     },
-    graphic: showTotal
-      ? {
-          type: 'text',
-          // Donut: center the text on the pie origin (the middle of the
-          // hole, or the flat edge of a partial arc). Pie: park it at the
-          // top center of the padded rect so it doesn't overlap the slices.
-          x: donut
-            ? pieLayout.totalAnchor.x
-            : chartPadding.left +
-              (width - chartPadding.left - chartPadding.right) / 2,
-          y: donut ? pieLayout.totalAnchor.y : chartPadding.top,
-          style: {
-            text: t('Total: %s', numberFormatter(totalValue)),
-            align: 'center',
-            verticalAlign: donut ? 'middle' : 'top',
-            fontSize: 16,
-            fontWeight: 'bold',
-            fill: theme.colorText,
-          },
-          z: 10,
-        }
-      : null,
+    graphic: totalGraphic,
     series,
     // Truncated legend names are otherwise only recoverable by hovering, so
     // expose the full slice names to assistive technology via ECharts' ARIA

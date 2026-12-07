@@ -138,6 +138,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     inner_to_dttm: datetime | None
     is_rowcount: bool
     is_timeseries: bool
+    is_window_totals: bool
     metrics: list[Metric] | None
     order_desc: bool
     orderby: list[OrderBy]
@@ -169,6 +170,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         granularity: str | None = None,
         is_rowcount: bool = False,
         is_timeseries: bool | None = None,
+        is_window_totals: bool | None = False,
         metrics: list[Metric] | None = None,
         order_desc: bool = True,
         orderby: list[OrderBy] | None = None,
@@ -198,6 +200,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.granularity = granularity
         self.is_rowcount = is_rowcount
         self._set_is_timeseries(is_timeseries)
+        # The column sums of the first ``row_limit`` rows: the denominators of
+        # "Row limit" percentages when the chart is paged (see
+        # ``normalize_contribution_totals``).
+        self.is_window_totals = bool(is_window_totals)
         self._set_metrics(metrics)
         self.order_desc = order_desc
         self.orderby = orderby or []
@@ -552,7 +558,12 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             )
 
     def _validate_no_have_duplicate_labels(self) -> None:
-        all_labels = self.metric_names + self.column_names
+        try:
+            all_labels = self.metric_names + self.column_names
+        except ValueError as ex:
+            raise QueryObjectValidationError(
+                _("Invalid metric or column: %(error)s", error=str(ex))
+            ) from ex
         if len(set(all_labels)) < len(all_labels):
             dup_labels = find_duplicates(all_labels)
             raise QueryObjectValidationError(
@@ -702,6 +713,10 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             "time_shift": self.time_shift,
             "time_compare_full_range": self.time_compare_full_range,
         }
+        # Only when set, so the dict (and the cache key) of every other query
+        # stays as it was before the flag existed.
+        if self.is_window_totals:
+            query_object_dict["is_window_totals"] = True
         return query_object_dict
 
     def __repr__(self) -> str:

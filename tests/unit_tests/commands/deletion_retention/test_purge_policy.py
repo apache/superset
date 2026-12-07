@@ -63,6 +63,7 @@ from superset.connectors.sqla.models import SqlaTable
 from superset.models.dashboard import Dashboard
 from superset.models.helpers import SoftDeleteMixin
 from superset.models.slice import Slice
+from superset.semantic_layers.models import SemanticView
 from superset.tasks.deletion_retention import _soft_delete_models
 from superset.utils.sqlalchemy_events import (
     declared_delete_listeners,
@@ -199,7 +200,7 @@ def test_listener_coverage_reports_stale_and_optional_declarations() -> None:
     assert optional.complete
 
 
-@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable])
+@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable, SemanticView])
 def test_real_mapper_graph_has_complete_policy(model: type[Any]) -> None:
     """Every supported root mapper dependency has one policy."""
     configure_mappers()
@@ -232,7 +233,7 @@ def test_real_mapper_graph_has_complete_policy(model: type[Any]) -> None:
     assert coverage.complete, coverage
 
 
-@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable])
+@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable, SemanticView])
 def test_non_preserve_dependencies_carry_phases(model: type[Any]) -> None:
     """Every executable classification declares its execution phase."""
     policy: PurgeEntityPolicy = get_purge_policy(model)
@@ -461,7 +462,7 @@ def test_listener_removal_rejects_a_conflicting_declaration() -> None:
         remove_delete_listener(declaration)
 
 
-@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable])
+@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable, SemanticView])
 def test_supported_root_after_delete_listeners_are_declared_and_installed(
     model: type[Any],
 ) -> None:
@@ -764,7 +765,12 @@ def test_malformed_host_provider_leaves_builtin_roots_intact(
 ) -> None:
     """A broken host boundary costs the host its roots, not the purge."""
     with _installed(provider):
-        assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+        assert set(purge_policy_registry()) == {
+            Slice,
+            Dashboard,
+            SqlaTable,
+            SemanticView,
+        }
 
 
 def test_host_policies_need_an_app_context() -> None:
@@ -785,7 +791,12 @@ def test_host_policies_need_an_app_context() -> None:
             return_value=False,
         ),
     ):
-        assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+        assert set(purge_policy_registry()) == {
+            Slice,
+            Dashboard,
+            SqlaTable,
+            SemanticView,
+        }
 
 
 def test_duplicate_host_declarations_do_not_abort_the_registry() -> None:
@@ -794,7 +805,12 @@ def test_duplicate_host_declarations_do_not_abort_the_registry() -> None:
     policy: PurgeEntityPolicy = _host_policy(model, (_host_edge("duplicate"),))
 
     with _installed(lambda: [policy, policy]):
-        assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+        assert set(purge_policy_registry()) == {
+            Slice,
+            Dashboard,
+            SqlaTable,
+            SemanticView,
+        }
         with pytest.raises(ValueError, match="Unsupported purge model"):
             get_purge_policy(model)
 
@@ -1143,7 +1159,12 @@ def test_host_policy_with_a_non_class_root_is_dropped(
     )
 
     with _installed(lambda: [policy]), caplog.at_level(logging.ERROR):
-        assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+        assert set(purge_policy_registry()) == {
+            Slice,
+            Dashboard,
+            SqlaTable,
+            SemanticView,
+        }
 
     assert "is not a class" in caplog.text
 
@@ -1456,7 +1477,12 @@ def test_a_failing_provider_is_not_called_again_on_every_read() -> None:
 
     with _installed(provider):
         for _ in range(4):
-            assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+            assert set(purge_policy_registry()) == {
+                Slice,
+                Dashboard,
+                SqlaTable,
+                SemanticView,
+            }
 
     assert len(calls) == 1
 
@@ -1665,7 +1691,12 @@ def test_host_policy_mapped_onto_a_built_in_table_is_dropped(
     )
 
     with _installed(lambda: [policy]), caplog.at_level(logging.ERROR):
-        assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+        assert set(purge_policy_registry()) == {
+            Slice,
+            Dashboard,
+            SqlaTable,
+            SemanticView,
+        }
 
     assert "mapped onto built-in table" in caplog.text
 
@@ -1703,7 +1734,12 @@ def test_a_non_callable_config_value_is_reported_once(
 
     with _installed([policy]), caplog.at_level(logging.ERROR):
         for _ in range(3):
-            assert set(purge_policy_registry()) == {Slice, Dashboard, SqlaTable}
+            assert set(purge_policy_registry()) == {
+                Slice,
+                Dashboard,
+                SqlaTable,
+                SemanticView,
+            }
 
     assert caplog.text.count("not a callable returning policies") == 1
 
@@ -2114,7 +2150,7 @@ def test_a_late_provider_failure_does_not_replace_a_good_index() -> None:
         assert len(calls) == 2
 
 
-@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable])
+@pytest.mark.parametrize("model", [Slice, Dashboard, SqlaTable, SemanticView])
 def test_builtin_policies_satisfy_the_host_rules(model: type[Any]) -> None:
     """The host rules hold for this package's own roots, pinned here.
 

@@ -86,6 +86,29 @@ def test_chart_configs_resource_does_not_assume_currency() -> None:
     assert "currency" in str(resource["best_practices"])
 
 
+def test_chart_configs_resource_column_name_guidance_matches_schema() -> None:
+    """Column-name best practice reflects ColumnRef validation, not a regex."""
+    from superset.mcp_service.chart.resources.chart_configs import (
+        get_chart_configs_resource,
+    )
+    from superset.mcp_service.chart.schemas import ColumnRef
+
+    with patch(
+        "superset.mcp_service.auth.get_user_from_request",
+        return_value=Mock(id=1, username="admin"),
+    ):
+        resource = json.loads(asyncio.run(get_chart_configs_resource()))
+
+    general = " ".join(resource["best_practices"]["general"])
+    assert "a-zA-Z0-9_" not in general
+    assert "parentheses" in general
+    assert ColumnRef(name="New Draft Apps (This Week)").name == (
+        "New Draft Apps (This Week)"
+    )
+    with pytest.raises(ValueError, match="unsafe SQL keywords"):
+        ColumnRef(name="Last Update")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("chart_type", ["auto", "bar", "table"])
 async def test_guided_chart_prompt_does_not_assume_currency(chart_type: str) -> None:

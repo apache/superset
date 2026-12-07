@@ -54,6 +54,7 @@ const sidebars = {
             'guidelines/frontend-style-guidelines',
             'guidelines/frontend/component-style-guidelines',
             'guidelines/frontend/emotion-styling-guidelines',
+            'guidelines/frontend/list-view-search-and-filters',
           ],
         },
         {

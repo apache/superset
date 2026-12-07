@@ -176,7 +176,7 @@ const DatasetPanelWrapper = ({
 
   useEffect(() => {
     const schemaRequired = supportsSchemas !== false;
-    if (tableName && dbId && (schema || !schemaRequired)) {
+    if (tableName && dbId && (schema != null || !schemaRequired)) {
       const request = {
         tableName,
         dbId,

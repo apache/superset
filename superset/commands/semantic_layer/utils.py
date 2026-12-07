@@ -24,7 +24,13 @@ from typing import Any
 from pydantic import ValidationError
 from superset_core.semantic_layers.layer import SemanticLayer
 
-from superset.commands.semantic_layer.exceptions import SemanticLayerInvalidError
+from superset import is_feature_enabled
+from superset.commands.semantic_layer.exceptions import (
+    SemanticLayerInvalidError,
+    SemanticViewSoftDeletedTwinExistsError,
+)
+from superset.commands.utils import current_user_can_modify_object
+from superset.semantic_layers.models import SemanticView
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -54,3 +60,21 @@ def validate_configuration(
             type(ex).__name__,
         )
         raise SemanticLayerInvalidError("Provider rejected the configuration") from None
+
+
+def twin_error(twin: SemanticView | None, live_message: str) -> Exception:
+    """Describe why a write would give two views the same name and definition.
+
+    An archived twin keeps its slot, as an archived dataset does; only its
+    archive audience is told which archived view it is.
+    """
+    # Anyone else gets the same answer as for a live twin, so the response
+    # does not reveal that an archived view exists.
+    if (
+        twin is not None
+        and twin.deleted_at is not None
+        and is_feature_enabled("SOFT_DELETE")
+        and current_user_can_modify_object(twin)
+    ):
+        return SemanticViewSoftDeletedTwinExistsError()
+    return ValueError(live_message)

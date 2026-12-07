@@ -16,10 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-// TODO: Replace to react-use-event-hook once https://github.com/facebook/react/pull/25881 is released
-import useEventCallback from 'use-event-callback';
+import { useRef, useCallback, useLayoutEffect } from 'react';
 
-declare type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
+type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
 
 /**
  * Similar to useCallback, with a few subtle differences:
@@ -33,8 +32,13 @@ declare type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
  * }, [onStateChanged, state]);
  * // ^ onStateChanged is guaranteed to never change and always be up to date!
  */
+// shortcut: inlined from use-event-callback, replace with React's useEffectEvent once stable (see React RFC #0000-useevent)
 export default function useEffectEvent<A extends any[], R>(
   fn: Fn<A, R>,
 ): Fn<A, R> {
-  return useEventCallback(fn);
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return useCallback((...args: A) => ref.current(...args), []) as Fn<A, R>;
 }

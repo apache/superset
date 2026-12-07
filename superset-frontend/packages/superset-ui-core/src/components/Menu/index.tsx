@@ -90,7 +90,7 @@ const StyledNav = styled(AntdMenu)`
     &.ant-menu-horizontal {
       display: flex;
       align-items: center;
-      height: 100%;
+      height: auto;
       gap: 0;
 
       > .ant-menu-item {

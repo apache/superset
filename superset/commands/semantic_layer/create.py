@@ -34,7 +34,10 @@ from superset.commands.semantic_layer.exceptions import (
     SemanticViewForbiddenError,
     SemanticViewInvalidError,
 )
-from superset.commands.semantic_layer.utils import validate_configuration
+from superset.commands.semantic_layer.utils import (
+    twin_error,
+    validate_configuration,
+)
 from superset.commands.utils import current_user_can_modify_object
 from superset.daos.semantic_layer import SemanticLayerDAO, SemanticViewDAO
 from superset.exceptions import SupersetSecurityException
@@ -128,7 +131,8 @@ class CreateSemanticViewCommand(BaseCommand):
             )
         # Refuse known duplicates before spending a provider lookup on them, so a
         # resent batch reaches its remaining views within the bulk time budget.
-        self._validate_uniqueness(name, layer_uuid, configuration)
+        # No lock yet: it would be held across the provider call.
+        self._validate_uniqueness(name, layer_uuid, configuration, lock=False)
         try:
             view: SemanticViewABC | None = layer.implementation.get_semantic_view(
                 name, configuration
@@ -154,16 +158,23 @@ class CreateSemanticViewCommand(BaseCommand):
                 )
             ) from None
 
-        # Check again after the lookup to keep the check-to-insert window short.
-        # Best effort: under REPEATABLE READ this sees the transaction's snapshot.
+        # Check again after the lookup, this time locking the layer row until the
+        # insert commits, so a concurrent create, rename or restore of the same
+        # definition, or a layer delete, waits for this one.
         self._validate_uniqueness(name, layer_uuid, configuration)
 
     @staticmethod
     def _validate_uniqueness(
-        name: str, layer_uuid: str, configuration: dict[str, Any]
+        name: str,
+        layer_uuid: str,
+        configuration: dict[str, Any],
+        lock: bool = True,
     ) -> None:
-        if not SemanticViewDAO.validate_uniqueness(name, layer_uuid, configuration):
-            raise ValueError(
+        if not SemanticViewDAO.validate_uniqueness(
+            name, layer_uuid, configuration, lock=lock
+        ):
+            raise twin_error(
+                SemanticViewDAO.find_twin(name, layer_uuid, configuration, lock=lock),
                 f"Semantic view '{name}' already exists for this layer"
-                " and configuration"
+                " and configuration",
             )

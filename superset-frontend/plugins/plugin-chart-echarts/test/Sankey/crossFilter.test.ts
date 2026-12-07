@@ -16,13 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { NULL_STRING } from '../../src/constants';
+import { EMPTY_STRING, NULL_STRING } from '../../src/constants';
 import {
-  EMPTY_STRING,
   getSankeyCrossFilterDataMask,
   getSankeyDrillFilters,
   getSankeyHighlight,
-  getSelectedSankeyKeys,
   sankeyEndpointKey,
   sankeyLinkKey,
   sankeyNodeKey,
@@ -70,17 +68,6 @@ test('value ids do not collapse labels that look the same', () => {
   expect(sankeyValueId(date)).not.toBe(sankeyValueId(date.toISOString()));
   expect(sankeyNodeKey('source', 42)).not.toBe(sankeyNodeKey('source', 42n));
   expect(sankeyLinkKey(42, '42')).not.toBe(sankeyLinkKey(42, 42));
-});
-
-test('selected values stored as an object are read as keys', () => {
-  const key = sankeyNodeKey('source', 'A');
-
-  expect(getSelectedSankeyKeys({ first: key, second: key })).toEqual([
-    key,
-    key,
-  ]);
-  expect(getSelectedSankeyKeys(1)).toEqual([]);
-  expect(getSelectedSankeyKeys(null)).toEqual([]);
 });
 
 test('a node click filters the column that introduced the label', () => {

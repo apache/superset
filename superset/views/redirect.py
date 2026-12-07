@@ -31,7 +31,10 @@ from flask_appbuilder import expose
 
 from superset import is_feature_enabled
 from superset.superset_typing import FlaskResponse
-from superset.utils.link_redirect import is_safe_redirect_url
+from superset.utils.link_redirect import (
+    is_safe_redirect_url,
+    normalize_redirect_url,
+)
 from superset.views.base import BaseSupersetView
 
 logger = logging.getLogger(__name__)
@@ -68,9 +71,12 @@ class RedirectView(BaseSupersetView):
             logger.warning("Blocked dangerous URL scheme: %s", target_url[:80])
             abort(400, description="Invalid URL scheme")
 
-        # Internal URLs redirect immediately
+        # Internal URLs redirect immediately. Emit the same normalized target
+        # that was validated, so the host the check approved is the host the
+        # browser receives (urllib and the browser disagree on backslashes and
+        # stripped control characters otherwise).
         if is_safe_redirect_url(target_url):
-            return redirect(target_url)
+            return redirect(normalize_redirect_url(target_url))
 
         # External URLs: render the React warning page
         return super().render_app_template()

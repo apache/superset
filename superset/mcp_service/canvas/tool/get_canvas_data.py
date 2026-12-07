@@ -264,8 +264,9 @@ def get_canvas_data(
     20 entries; ``skipped_count`` and ``unread_count`` give the totals.
     With ``draft_token``, reads the draft instead of the published canvas.
     ``filters`` narrows the queries the way the canvas's filters do, one
-    ``{datasetId, column, values}`` per filter; filters on other datasets
-    don't apply. For one widget's rendered output, use ``preview_widget``.
+    ``{datasetId, column, values}`` per select filter or
+    ``{datasetId, column, timeRange}`` per time range filter; filters on other
+    datasets don't apply. For one widget's rendered output, use ``preview_widget``.
     """
     return GetCanvasDataResponse.model_validate(
         _get_canvas_data_impl(

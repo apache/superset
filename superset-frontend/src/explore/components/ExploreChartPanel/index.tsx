@@ -161,6 +161,7 @@ const createOwnStateWithChartState = (
 const ExploreChartPanel = ({
   chart,
   slice,
+  sliceName,
   vizType,
   ownState,
   triggerRender,
@@ -317,6 +318,7 @@ const ExploreChartPanel = ({
       >
         {chartPanelWidth && chartPanelHeight && (
           <ChartContainer
+            sliceName={sliceName}
             width={Math.floor(chartPanelWidth)}
             height={chartPanelHeight}
             ownState={mergedOwnState}

@@ -29,6 +29,7 @@ import { MetricTileRenderer, TableRenderer } from './dataRenderers';
 import { useWidgetRows } from './useWidgetRows';
 import WithQuery from './WithQuery';
 import FilterSelectRenderer from './FilterSelectRenderer';
+import FilterTimeRangeRenderer from './FilterTimeRangeRenderer';
 
 type Props = CanvasRendererProps;
 
@@ -218,6 +219,7 @@ export const BUILTIN_RENDERERS: Record<string, ComponentType<Props>> = {
   group: GroupRenderer,
   'filter.bar': GridRenderer,
   'filter.select': FilterSelectRenderer,
+  'filter.time_range': FilterTimeRangeRenderer,
   markdown: MarkdownRenderer,
   echarts: EchartsRenderer,
   'metric-tile': MetricTileRenderer,

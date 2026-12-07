@@ -92,3 +92,31 @@ test('calls clickClose when close button is clicked', async () => {
   closeButton.click();
   expect(clickClose).toHaveBeenCalledWith(1);
 });
+
+test('keeps the label mounted when the wrapper re-renders', async () => {
+  const clickClose = jest.fn();
+  const onShiftOptions = jest.fn();
+  const { rerender } = render(
+    <OptionWrapper
+      index={1}
+      clickClose={clickClose}
+      type={'Column' as DndItemType}
+      onShiftOptions={onShiftOptions}
+      label="Test Label"
+    />,
+    { useDndKit: true },
+  );
+  const label = await screen.findByText('Test Label');
+
+  rerender(
+    <OptionWrapper
+      index={1}
+      clickClose={clickClose}
+      type={'Column' as DndItemType}
+      onShiftOptions={onShiftOptions}
+      label="Test Label"
+    />,
+  );
+
+  expect(screen.getByText('Test Label')).toBe(label);
+});

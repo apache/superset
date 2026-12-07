@@ -26,6 +26,7 @@ import {
 import * as reactRedux from 'react-redux';
 import fetchMock from 'fetch-mock';
 import {
+  act,
   render,
   screen,
   userEvent,
@@ -33,6 +34,7 @@ import {
 } from 'spec/helpers/testing-library';
 import { isFeatureEnabled, FeatureFlag, CACHE_KEY } from '@superset-ui/core';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
+import { views, ViewLocations } from 'src/core';
 import * as getBootstrapData from 'src/utils/getBootstrapData';
 import RightMenu from './RightMenu';
 import { GlobalMenuDataOptions, RightMenuProps } from './types';
@@ -424,6 +426,7 @@ test('Logs out and clears local storage item redux', async () => {
 
   // Set items in local and session storage to test if they get cleared
   localStorage.setItem('redux', JSON.stringify({ test: 'test' }));
+  localStorage.setItem('dashboard__native_filters__1__2', '{}');
   sessionStorage.setItem('login_attempted', 'true');
   expect(localStorage.getItem('redux')).not.toBeNull();
   expect(sessionStorage.getItem('login_attempted')).not.toBeNull();
@@ -446,6 +449,8 @@ test('Logs out and clears local storage item redux', async () => {
       expect(localStorage.getItem('redux')).toBeNull();
       expect(sessionStorage.getItem('login_attempted')).toBeNull();
     });
+    // Saved dashboard filter selections don't outlive the session.
+    expect(localStorage.getItem('dashboard__native_filters__1__2')).toBeNull();
     // The namespaced Cache API store is purged on logout.
     expect(deleteMock).toHaveBeenCalledWith(CACHE_KEY);
   } finally {
@@ -801,4 +806,60 @@ test("a host Settings entry's Font Awesome class name never renders as text", as
   const item = await screen.findByText('CSS Templates');
   const group = item.closest('.ant-menu-item-group') ?? item.parentElement;
   expect(group?.textContent ?? '').not.toMatch(/fa-/);
+});
+
+const disposables: Array<{ dispose: () => void }> = [];
+
+afterEach(() => {
+  disposables.forEach(d => d.dispose());
+  disposables.length = 0;
+});
+
+const renderRightMenu = () => {
+  resetUseSelectorMock();
+  render(<RightMenu {...createProps()} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+};
+
+test('contributes nothing to the navigation bar by default', async () => {
+  renderRightMenu();
+
+  expect(await screen.findByText('Settings')).toBeInTheDocument();
+  expect(screen.queryByText('Contributed control')).not.toBeInTheDocument();
+});
+
+test('renders a view registered at navbar.right', async () => {
+  disposables.push(
+    views.registerView(
+      { id: 'acme.reviews.navbar', name: 'Reviews' },
+      ViewLocations.navbar.right,
+      () => <span>Contributed control</span>,
+    ),
+  );
+
+  renderRightMenu();
+
+  expect(await screen.findByText('Contributed control')).toBeInTheDocument();
+});
+
+test('a view registered after the first render still appears', async () => {
+  renderRightMenu();
+  expect(await screen.findByText('Settings')).toBeInTheDocument();
+  expect(screen.queryByText('Contributed control')).not.toBeInTheDocument();
+
+  act(() => {
+    disposables.push(
+      views.registerView(
+        { id: 'acme.reviews.navbar', name: 'Reviews' },
+        ViewLocations.navbar.right,
+        () => <span>Contributed control</span>,
+      ),
+    );
+  });
+
+  expect(await screen.findByText('Contributed control')).toBeInTheDocument();
 });

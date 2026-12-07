@@ -17,6 +17,8 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
+import userEvent from '@testing-library/user-event';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
@@ -26,6 +28,7 @@ import {
   waitFor,
   act,
   within,
+  selectPillOption,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
@@ -63,11 +66,13 @@ const mockUsers = Array.from({ length: 5 }, (_, i) => ({
   username: `user${i}`,
 }));
 
-fetchMock.get(usersEndpoint, {
+const usersResponse = {
   ids: [2, 0, 1, 3, 4],
   result: mockUsers,
   count: 5,
-});
+};
+
+fetchMock.get(usersEndpoint, usersResponse, { name: usersEndpoint });
 
 fetchMock.get(rolesEndpoint, {
   ids: [2, 0, 1],
@@ -94,11 +99,11 @@ const mockUser = {
   ],
 };
 
-async function renderAndWait() {
+async function renderAndWait(initialEntries?: string[]) {
   const mounted = act(async () => {
     const mockedProps = {};
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>
         <QueryParamProvider adapter={ReactRouter5Adapter}>
           <UsersList user={mockUser} {...mockedProps} />
         </QueryParamProvider>
@@ -108,6 +113,20 @@ async function renderAndWait() {
   });
   return mounted;
 }
+
+type UsersQuery = {
+  page: number;
+  filters?: { col: string; opr: string; value: unknown }[];
+};
+
+function latestUsersQuery(): UsersQuery {
+  const calls = fetchMock.callHistory.calls(usersEndpoint);
+  const { url } = calls[calls.length - 1];
+  return rison.decode(new URL(url).searchParams.get('q')!) as UsersQuery;
+}
+
+const searchSmith = { col: 'username', opr: 'user_all_text', value: 'smith' };
+
 beforeEach(() => {
   fetchMock.clearHistory();
 });
@@ -136,16 +155,104 @@ test('fetches roles on load', async () => {
 test('renders filters options', async () => {
   await renderAndWait();
 
-  // The compact filter UI shows: only the first search filter as an input,
-  // and select/datetime filters as pill buttons. Only "First name" search
-  // renders (subsequent search filters are hidden — one search box per page).
-  expect(screen.getByTestId('filters-search')).toBeInTheDocument();
+  expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
+    'placeholder',
+    'Search users',
+  );
 
   // Select and datetime filters render as compact pill buttons
   const pills = screen.getAllByTestId('compact-filter-pill');
   const pillLabels = pills.map(p => p.textContent ?? '');
   expect(pillLabels.some(l => /roles/i.test(l))).toBe(true);
   expect(pillLabels.some(l => /is active\?/i.test(l))).toBe(true);
+});
+
+test('global search asks the server to match any user column', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    '  smith {Enter}',
+  );
+
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([searchSmith]),
+  );
+});
+
+test('global search and field filters are sent together and cleared independently', async () => {
+  await renderAndWait();
+  const search = screen.getByRole('textbox', { name: 'Search' });
+
+  await userEvent.type(search, 'smith{Enter}');
+  await selectPillOption('No', 'Is active?');
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([
+      searchSmith,
+      { col: 'active', opr: 'eq', value: false },
+    ]),
+  );
+
+  await userEvent.clear(search);
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([
+      { col: 'active', opr: 'eq', value: false },
+    ]),
+  );
+
+  await userEvent.type(search, 'smith{Enter}');
+  await userEvent.click(
+    screen.getByRole('button', { name: /clear is active\? filter/i }),
+  );
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([searchSmith]),
+  );
+  expect(search).toHaveValue('smith');
+});
+
+test('a whitespace-only search does not filter', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    '   {Enter}',
+  );
+
+  // The blank term refetches, and no request carries a filter.
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(usersEndpoint).length).toBeGreaterThan(
+      1,
+    ),
+  );
+  fetchMock.callHistory.calls(usersEndpoint).forEach(({ url }) => {
+    const query = rison.decode(new URL(url).searchParams.get('q')!);
+    expect(query).not.toHaveProperty('filters');
+  });
+});
+
+test('searching from a later page starts over from the first page', async () => {
+  // Enough users for three pages of 25.
+  fetchMock.modifyRoute(usersEndpoint, {
+    response: { ...usersResponse, count: 60 },
+  });
+  try {
+    await renderAndWait(['/users/?pageIndex=2']);
+    await waitFor(() => expect(latestUsersQuery().page).toBe(2));
+
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Search' }),
+      'smith{Enter}',
+    );
+
+    await waitFor(() =>
+      expect(latestUsersQuery()).toEqual(
+        expect.objectContaining({ page: 0, filters: [searchSmith] }),
+      ),
+    );
+  } finally {
+    fetchMock.modifyRoute(usersEndpoint, { response: usersResponse });
+  }
 });
 
 test('renders correct list columns', async () => {

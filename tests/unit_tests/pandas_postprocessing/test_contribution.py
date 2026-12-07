@@ -284,3 +284,25 @@ def test_contribution_row_selects_pivoted_columns_by_metric_label():
     assert processed_df[("count", "X")].tolist() == [0.25, 0.5]
     assert processed_df[("count", "Y")].tolist() == [0.75, 0.5]
     assert processed_df[("sales", "X")].tolist() == [100, 100]
+
+
+def test_contribution_over_a_window_requires_its_totals():
+    """A rule that declares a row-limit window never divides by its own rows."""
+    df = DataFrame({"a": [1, 3]})
+
+    with pytest.raises(InvalidPostProcessingError, match="row limit"):
+        contribution(df, columns=["a"], window_row_limit=10)
+
+
+def test_contribution_over_a_window_divides_by_its_totals():
+    df = DataFrame({"a": [1, 3]})
+
+    result = contribution(
+        df,
+        columns=["a"],
+        rename_columns=["%a"],
+        contribution_totals={"a": 8},
+        window_row_limit=10,
+    )
+
+    assert result["%a"].tolist() == [0.125, 0.375]

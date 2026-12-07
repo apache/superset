@@ -149,32 +149,15 @@ export default function UserRegistrations() {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Username'),
-        key: 'username',
+        Header: t('Search'),
+        key: 'search',
         id: 'username',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('First name'),
-        key: 'first_name',
-        id: 'first_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Last name'),
-        key: 'last_name',
-        id: 'last_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Email'),
-        key: 'email',
-        id: 'email',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.UserRegistrationAllText,
+        placeholder: t('Search'),
+        toolTipDescription: t(
+          'Searches username, first name, last name and email',
+        ),
       },
       {
         Header: t('Registration date'),

@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from urllib.parse import quote, urlparse
+
 from tests.conftest import with_config
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
@@ -49,6 +51,22 @@ class TestRedirectView(SupersetTestCase):
         )
         assert resp.status_code == 302
         assert resp.headers["Location"] == "http://localhost:8088/dashboard/1"
+
+    @with_feature_flags(ALERT_REPORTS=True)
+    @with_config(REDIRECT_CONFIG)
+    def test_internal_url_with_backslash_normalized_before_redirect(self):
+        """A backslash before the ``@`` makes urllib and the browser read the
+        authority differently from the normalized form the check validates.
+        The emitted target must be that same normalized form, so the host the
+        browser receives is the configured host, not whatever follows the
+        ``@``."""
+        raw = "http://localhost:8088\\@elsewhere.example/"
+        resp = self.client.get(
+            "/redirect/?url=" + quote(raw, safe=""),
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        assert urlparse(resp.headers["Location"]).hostname == "localhost"
 
     @with_feature_flags(ALERT_REPORTS=True)
     @with_config(REDIRECT_CONFIG)

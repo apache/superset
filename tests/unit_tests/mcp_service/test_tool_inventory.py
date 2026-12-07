@@ -66,11 +66,11 @@ TOOL_BUDGETS = {
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
     "create_canvas": 6_500,
     "get_canvas": 700,
-    "get_canvas_data": 1_400,
+    "get_canvas_data": 1_600,
     "get_widget_control_schema": 1_100,
     "list_canvases": 800,
     "list_widget_types": 700,
-    "preview_widget": 1_300,
+    "preview_widget": 1_600,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,

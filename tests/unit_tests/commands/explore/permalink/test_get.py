@@ -19,8 +19,13 @@ from unittest.mock import patch
 import pytest
 from jinja2.exceptions import TemplateError, TemplateSyntaxError
 
+from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.exceptions import SupersetTemplateException
+from superset.explore.permalink.exceptions import (
+    ExplorePermalinkGetFailedError,
+    ExplorePermalinkNotFoundError,
+)
 from superset.utils.core import DatasourceType
 
 check_chart_access = "superset.commands.explore.permalink.get.check_chart_access"
@@ -55,3 +60,25 @@ def test_get_permalink_malformed_jinja_template() -> None:
     ):
         with pytest.raises(SupersetTemplateException):
             command.run()
+
+
+def test_get_permalink_missing_dataset_raises_not_found() -> None:
+    """A missing or archived dataset is a 404 that existing callers still
+    handle as a failed get."""
+    with (
+        patch(decode_permalink_id, return_value="123456"),
+        patch(
+            get_value,
+            return_value={
+                "chartId": 1,
+                "datasourceId": 1,
+                "datasourceType": DatasourceType.TABLE.value,
+            },
+        ),
+        patch(check_chart_access, side_effect=DatasetNotFoundError()),
+        pytest.raises(ExplorePermalinkNotFoundError) as excinfo,
+    ):
+        GetExplorePermalinkCommand("thisisallmocked").run()
+    assert isinstance(excinfo.value, ExplorePermalinkGetFailedError)
+    assert excinfo.value.status == 404
+    assert str(excinfo.value) == "Dataset does not exist"
