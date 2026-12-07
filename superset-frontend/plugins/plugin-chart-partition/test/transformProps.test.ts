@@ -29,21 +29,20 @@ const baseFormData = {
   sliceId: 1,
 };
 
-function buildChartProps(overrides: Record<string, unknown> = {}) {
+function buildChartProps(
+  overrides: Record<string, unknown> = {},
+  data: Record<string, unknown>[] = [
+    { gender: 'boy', state: 'CA', sum__num: 10 },
+    { gender: 'girl', state: 'NY', sum__num: 20 },
+  ],
+) {
   return new ChartProps({
     width: 400,
     height: 300,
     theme: supersetTheme,
     formData: { ...baseFormData, ...overrides },
     datasource: { verboseMap: { gender: 'Gender', state: 'State' } },
-    queriesData: [
-      {
-        data: [
-          { gender: 'boy', state: 'CA', sum__num: 10 },
-          { gender: 'girl', state: 'NY', sum__num: 20 },
-        ],
-      },
-    ],
+    queriesData: [{ data }],
   }) as ChartProps;
 }
 
@@ -75,4 +74,38 @@ test('leaves partitionLimit and partitionThreshold undefined when unset', () => 
   const result = transformProps(buildChartProps());
   expect(result.partitionLimit).toBeFalsy();
   expect(result.partitionThreshold).toBeFalsy();
+});
+
+const jan15 = Date.parse('2020-01-15T00:00:00Z');
+const jan20 = Date.parse('2020-01-20T00:00:00Z');
+const feb3 = Date.parse('2020-02-03T00:00:00Z');
+const timeRecords = [
+  { __timestamp: jan15, gender: 'boy', state: 'CA', sum__num: 1 },
+  { __timestamp: jan20, gender: 'girl', state: 'NY', sum__num: 2 },
+  { __timestamp: feb3, gender: 'boy', state: 'CA', sum__num: 4 },
+];
+
+test('resamples the Advanced Analytics hierarchy with the Resample controls', () => {
+  const result = transformProps(
+    buildChartProps(
+      {
+        timeSeriesOption: 'adv_anal',
+        resampleRule: '1MS',
+        resampleMethod: 'sum',
+      },
+      timeRecords,
+    ),
+  );
+  expect(
+    result.data[0].children.map((child: { val: number }) => child.val),
+  ).toEqual([3, 4]);
+});
+
+test('leaves the Advanced Analytics hierarchy alone without Resample controls', () => {
+  const result = transformProps(
+    buildChartProps({ timeSeriesOption: 'adv_anal' }, timeRecords),
+  );
+  expect(
+    result.data[0].children.map((child: { val: number }) => child.val),
+  ).toEqual([1, 2, 4]);
 });

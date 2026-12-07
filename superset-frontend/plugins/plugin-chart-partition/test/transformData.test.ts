@@ -148,3 +148,106 @@ test('requires at least one groupby', () => {
     'groupby',
   );
 });
+
+const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+const dailyRecords = [
+  { __timestamp: day('2020-01-15'), gender: 'boy', sum__num: 1 },
+  { __timestamp: day('2020-01-20'), gender: 'girl', sum__num: 2 },
+  { __timestamp: day('2020-02-03'), gender: 'boy', sum__num: 4 },
+  { __timestamp: day('2020-03-31'), gender: 'girl', sum__num: 8 },
+];
+
+test('resamples every level of the period analysis like process_data', () => {
+  const data = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1MS',
+    resampleMethod: 'sum',
+  });
+  expect(data[0].children.map(child => [child.name, child.val])).toEqual([
+    [day('2020-01-01'), 3],
+    [day('2020-02-01'), 4],
+    [day('2020-03-01'), 8],
+  ]);
+  expect(
+    data[0].children.map(month =>
+      month.children.map(child => [child.name, child.val]),
+    ),
+  ).toEqual([
+    [
+      ['boy', 1],
+      ['girl', 2],
+    ],
+    [
+      ['boy', 4],
+      ['girl', 0],
+    ],
+    [
+      ['boy', 0],
+      ['girl', 8],
+    ],
+  ]);
+});
+
+test('applies the rolling window after resampling', () => {
+  const data = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1MS',
+    resampleMethod: 'sum',
+    rollingType: 'cumsum',
+  });
+  expect(data[0].children.map(child => child.val)).toEqual([3, 7, 15]);
+});
+
+test('leaves empty bins null for methods that have no value there', () => {
+  const data = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1MS',
+    resampleMethod: 'asfreq',
+  });
+  // no source timestamp falls on a month start
+  expect(data[0].children.map(child => child.val)).toEqual([null, null, null]);
+});
+
+test('ignores a resample rule without a method, like the legacy engine', () => {
+  const withRuleOnly = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1MS',
+    resampleMethod: null,
+  });
+  const untouched = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+  });
+  expect(withRuleOnly).toEqual(untouched);
+  expect(untouched[0].children).toHaveLength(4);
+});
+
+test('only resamples in period analysis', () => {
+  const options = {
+    ...base,
+    groupbyLabels: ['gender'],
+    resampleRule: '1MS',
+    resampleMethod: 'sum',
+  };
+  expect(
+    transformData(dailyRecords, {
+      ...options,
+      timeSeriesOption: 'time_series',
+    }),
+  ).toEqual(
+    transformData(dailyRecords, {
+      ...base,
+      groupbyLabels: ['gender'],
+      timeSeriesOption: 'time_series',
+    }),
+  );
+});

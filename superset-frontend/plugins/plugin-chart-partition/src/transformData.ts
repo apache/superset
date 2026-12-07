@@ -17,6 +17,7 @@
  * under the License.
  */
 import { DTTM_ALIAS } from '@superset-ui/core';
+import { buildResampler, Resampler } from './resample';
 
 export interface PartitionNode {
   name: unknown;
@@ -34,6 +35,8 @@ interface Options {
   rollingPeriods?: number;
   minPeriods?: number;
   contribution?: boolean;
+  resampleRule?: string | null;
+  resampleMethod?: string | null;
 }
 
 const numeric = (value: unknown): number | null =>
@@ -219,11 +222,20 @@ function applyRolling(
   return result;
 }
 
+const toEpoch = (value: unknown): number => {
+  const time = typeof value === 'number' ? value : Date.parse(String(value));
+  if (Number.isNaN(time)) {
+    throw new Error(`Cannot resample a non-temporal value: ${String(value)}`);
+  }
+  return time;
+};
+
 /**
  * Ports PartitionViz.levels_for_time + nest_procs for the "period
  * analysis" option: pivot each hierarchy prefix per timestamp (sum,
- * missing filled with 0), apply the rolling window and contribution the
- * way process_data did, and nest as metric -> time -> group levels.
+ * missing filled with 0), apply the resample rule, rolling window and
+ * contribution the way process_data did, and nest as metric -> time ->
+ * group levels.
  */
 function nestProcs(
   records: Row[],
@@ -236,8 +248,16 @@ function nestProcs(
     rollingPeriods = 0,
     minPeriods = 0,
     contribution,
+    resampleRule,
+    resampleMethod,
   } = options;
-  const allTimes = sortedUnique(records.map(row => row[DTTM_ALIAS]));
+  const sourceTimes = sortedUnique(records.map(row => row[DTTM_ALIAS]));
+  // like process_data, resampling needs both a rule and a method
+  const resampler: Resampler | null =
+    resampleRule && resampleMethod
+      ? buildResampler(sourceTimes.map(toEpoch), resampleRule, resampleMethod)
+      : null;
+  const allTimes: unknown[] = resampler ? resampler.labels : sourceTimes;
   // rolling windows may trim the leading periods
   const times = minPeriods ? allTimes.slice(minPeriods) : allTimes;
 
@@ -247,7 +267,7 @@ function nestProcs(
     rows: Row[],
   ): Map<unknown, number | null> => {
     const perTime = new Map<unknown, number | null>();
-    allTimes.forEach(time => {
+    sourceTimes.forEach(time => {
       const timeRows = rows.filter(row => row[DTTM_ALIAS] === time);
       // pivot fill_value=0: missing combinations become 0
       perTime.set(
@@ -255,9 +275,12 @@ function nestProcs(
         timeRows.length ? aggregate(timeRows, metric, 'sum') : 0,
       );
     });
-    let values: (number | null)[] = allTimes.map(
+    let values: (number | null)[] = sourceTimes.map(
       time => perTime.get(time) ?? 0,
     );
+    if (resampler) {
+      values = resampler.apply(values);
+    }
     values = applyRolling(values, rollingType, rollingPeriods, minPeriods);
     const result = new Map<unknown, number | null>();
     allTimes.forEach((time, index) => result.set(time, values[index]));

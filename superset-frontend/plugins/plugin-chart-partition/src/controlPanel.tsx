@@ -244,6 +244,10 @@ const config: ControlPanelConfig = {
           'that allow for advanced analytical post processing ' +
           'of query results',
       ),
+      // every option below is applied only by the Advanced Analytics
+      // time series option, so the section follows that choice
+      visibility: ({ controls }) =>
+        controls?.time_series_option?.value === 'adv_anal',
       controlSetRows: [
         // eslint-disable-next-line react/jsx-key
         [
@@ -298,6 +302,45 @@ const config: ControlPanelConfig = {
                   'shown are the total of 7 periods. This will hide the "ramp up" ' +
                   'taking place over the first 7 periods',
               ),
+            },
+          },
+        ],
+        [<ControlSubSectionHeader>{t('Resample')}</ControlSubSectionHeader>],
+        [
+          {
+            name: 'resample_rule',
+            config: {
+              type: 'SelectControl',
+              freeForm: true,
+              label: t('Rule'),
+              default: null,
+              choices: [
+                ['1T', t('1T')],
+                ['1H', t('1H')],
+                ['1D', t('1D')],
+                ['7D', t('7D')],
+                ['1M', t('1M')],
+                ['1AS', t('1AS')],
+              ],
+              description: t('Pandas resample rule'),
+            },
+          },
+          {
+            name: 'resample_method',
+            config: {
+              type: 'SelectControl',
+              freeForm: true,
+              label: t('Method'),
+              default: null,
+              choices: [
+                ['asfreq', t('asfreq')],
+                ['bfill', t('bfill')],
+                ['ffill', t('ffill')],
+                ['median', t('median')],
+                ['mean', t('mean')],
+                ['sum', t('sum')],
+              ],
+              description: t('Pandas resample method'),
             },
           },
         ],
