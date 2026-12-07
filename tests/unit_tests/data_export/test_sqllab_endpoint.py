@@ -114,8 +114,15 @@ def test_a_user_without_access_to_the_query_is_refused(
     stored_query: MagicMock,
 ) -> None:
     """The same gate the buffered and streaming exports apply, run before
-    anything is queued rather than only in the worker."""
-    stored_query.raise_for_access.side_effect = SupersetSecurityException(
+    anything is queued rather than only in the worker.
+
+    ``raise_for_results_access``, not ``raise_for_access``: the query is
+    found by a caller-supplied client_id, so the owner scope belongs here.
+    With only the table check, a sql_lab user holding the same table access
+    got a 202 for someone else's client_id and a failure email naming their
+    tab, even though the worker's re-check stopped any rows escaping.
+    """
+    stored_query.raise_for_results_access.side_effect = SupersetSecurityException(
         MagicMock(message="nope")
     )
 
@@ -123,6 +130,23 @@ def test_a_user_without_access_to_the_query_is_refused(
 
     assert response.status_code == 403
     queued.assert_not_called()
+
+
+def test_table_access_alone_does_not_authorize_another_users_query(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    stored_query: MagicMock,
+) -> None:
+    """Pins which of the two checks the route makes: ``raise_for_access``
+    passing is not enough on its own."""
+    stored_query.raise_for_results_access.side_effect = SupersetSecurityException(
+        MagicMock(message="not your query")
+    )
+
+    assert client.post(URL).status_code == 403
+    stored_query.raise_for_results_access.assert_called_once()
 
 
 def test_the_endpoint_is_invisible_with_the_feature_flag_off(
