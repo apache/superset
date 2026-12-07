@@ -2881,9 +2881,12 @@ expressions, aggregates, labels and label provenance. Omit unchanged optional
 controls to retain comparisons (including YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
 its whole role family, including legacy aliases; an explicit empty list clears
-that role. Changing chart type uses the existing bounded cross-visualization
-merge, not the same-type fidelity guarantee. New metric labels can naturally
-produce new series colors; no color remapping is invented.
+that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,
+including temporal predicates; `[]` or `null` clears them without changing Query A.
+Simplified `filters`/`filters_secondary` edits preserve saved temporal predicates
+unless a time control is explicitly changed. Changing chart type uses the existing
+bounded cross-visualization merge, not the same-type fidelity guarantee. New metric
+labels can naturally produce new series colors; no color remapping is invented.
 
 Both preview and save require Chart write capability, normal source visibility
 and datasource access; source editorship is not additionally required. Only table

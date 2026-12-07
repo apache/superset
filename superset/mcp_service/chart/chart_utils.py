@@ -2785,6 +2785,12 @@ def _retain_mixed_temporal_filters(  # noqa: C901
         ("_b", {"filters_secondary", "adhoc_filters_b"}, "granularity_sqla_b"),
     ):
         key = f"adhoc_filters{suffix}"
+        if suffix and key in fields_set:
+            # Native filters are the complete Query B predicate state, unlike
+            # simplified filters_secondary, which cannot express time ranges.
+            # Keep an empty list for null too, blocking Query A inheritance.
+            merged[key] = config.adhoc_filters_b or []
+            continue
         previous = existing.get(key)
         if not isinstance(previous, list):
             continue
@@ -2801,52 +2807,36 @@ def _retain_mixed_temporal_filters(  # noqa: C901
         ]
         if not temporal:
             continue
-        # Only the caller's native filters convey explicit temporal intent.
-        # A mapped TEMPORAL_RANGE with "No filter" may just be a default binding.
-        native_temporal = (
-            [
-                filter_
-                for filter_ in (config.adhoc_filters_b or [])
-                if _is_temporal_filter(filter_)
-            ]
-            if suffix and "adhoc_filters_b" in fields_set
-            else []
+        column = getattr(config, column_field) if column_set else None
+        old_subject = (
+            existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
+            or existing.get(f"granularity_sqla{suffix}")
+            or existing.get("x_axis")
         )
-        if native_temporal:
-            temporal = native_temporal
-        else:
-            column = getattr(config, column_field) if column_set else None
-            old_subject = (
-                existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
-                or existing.get(f"granularity_sqla{suffix}")
-                or existing.get("x_axis")
-            )
-            for index, filter_ in enumerate(temporal):
-                if column and (
-                    len(temporal) == 1 or filter_.get("subject") == old_subject
-                ):
-                    # The new binding wins, but its neutral mapper comparator
-                    # must not erase the saved range on a column-only edit.
-                    binding = next(
-                        (
-                            f
-                            for f in mapped.get(key, []) or []
-                            if _is_temporal_filter(f) and f.get("subject") == column
-                        ),
-                        filter_,
-                    )
-                    temporal[index] = {
-                        **binding,
-                        "subject": column,
-                        "comparator": filter_.get("comparator", NO_TIME_RANGE),
-                    }
-                if range_set:
-                    temporal[index]["comparator"] = (
-                        getattr(config, range_field) or NO_TIME_RANGE
-                    )
-            if column_set and column is None and not suffix:
-                # Explicit null disables the primary dashboard time binding.
-                temporal = []
+        for index, filter_ in enumerate(temporal):
+            if column and (len(temporal) == 1 or filter_.get("subject") == old_subject):
+                # The new binding wins, but its neutral mapper comparator
+                # must not erase the saved range on a column-only edit.
+                binding = next(
+                    (
+                        f
+                        for f in mapped.get(key, []) or []
+                        if _is_temporal_filter(f) and f.get("subject") == column
+                    ),
+                    filter_,
+                )
+                temporal[index] = {
+                    **binding,
+                    "subject": column,
+                    "comparator": filter_.get("comparator", NO_TIME_RANGE),
+                }
+            if range_set:
+                temporal[index]["comparator"] = (
+                    getattr(config, range_field) or NO_TIME_RANGE
+                )
+        if column_set and column is None and not suffix:
+            # Explicit null disables the primary dashboard time binding.
+            temporal = []
         # A top-level time_range alone does not constrain a categorical query.
         # Keep the actual date predicates, including "No filter" for range clears.
         merged[key] = [

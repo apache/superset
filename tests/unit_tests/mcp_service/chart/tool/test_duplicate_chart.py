@@ -776,6 +776,9 @@ async def test_copy_unmodeled_type_error_is_creation_guidance(
         "filters_a",
         "filters_b",
         "native_range_b",
+        "native_empty_b",
+        "native_null_b",
+        "native_predicate_b",
     ],
 )
 async def test_mixed_temporal_intent_reaches_queries(
@@ -814,6 +817,19 @@ async def test_mixed_temporal_intent_reaches_queries(
             {**data["adhoc_filters_b"][0], "comparator": "No filter"}
         ]
         expected[1] = ("order_date", "No filter")
+    if case in {"native_empty_b", "native_null_b", "native_predicate_b"}:
+        overrides["adhoc_filters_b"] = None if case == "native_null_b" else []
+        if case == "native_predicate_b":
+            overrides["adhoc_filters_b"] = [
+                {
+                    "clause": "WHERE",
+                    "expressionType": "SIMPLE",
+                    "subject": "region",
+                    "operator": "IN",
+                    "comparator": ["west"],
+                }
+            ]
+        expected[1] = ("order_date", None)
     copy_env["source"].params = json.dumps(data)
     before = copy_env["source"].params
     mocker.patch(
@@ -879,4 +895,14 @@ async def test_mixed_temporal_intent_reaches_queries(
     assert context is not None
     for query, (column, comparator) in zip(context["queries"], expected, strict=True):
         temporal = [f for f in query["filters"] if f["op"] == "TEMPORAL_RANGE"]
-        assert temporal == [{"col": column, "op": "TEMPORAL_RANGE", "val": comparator}]
+        assert temporal == (
+            [{"col": column, "op": "TEMPORAL_RANGE", "val": comparator}]
+            if comparator is not None
+            else []
+        )
+    if case in {"native_empty_b", "native_null_b", "native_predicate_b"}:
+        assert context["queries"][1]["filters"] == (
+            [{"col": "region", "op": "IN", "val": ["west"]}]
+            if case == "native_predicate_b"
+            else []
+        )

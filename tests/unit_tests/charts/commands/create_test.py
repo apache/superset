@@ -431,3 +431,116 @@ async def test_bound_semantic_copy_saved_data_endpoint(
         query["extras"]["semantic_selection_version"] == "cube-member-id-v1"
         for query in json.loads(created.query_context)["queries"]
     )
+
+
+@pytest.mark.parametrize("identifier_kind", ["id", "numeric_string", "uuid"])
+@pytest.mark.parametrize("save", [False, True])
+async def test_duplicate_hidden_chart_uses_real_visibility_filter(
+    app: Any,
+    session: Session,
+    mocker: MockerFixture,
+    identifier_kind: str,
+    save: bool,
+) -> None:
+    """Dataset grants do not bypass the real DAO's chart viewer restrictions."""
+    from unittest.mock import PropertyMock
+
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.daos.chart import ChartDAO
+    from superset.mcp_service.chart.chart_helpers import find_chart_by_identifier
+    from superset.models.core import Database
+    from superset.subjects.models import Subject
+    from superset.subjects.types import SubjectType
+
+    Slice.metadata.create_all(session.get_bind())
+    caller = User(
+        username="caller",
+        first_name="Copy",
+        last_name="Caller",
+        email="caller@example.test",
+    )
+    viewer = User(
+        username="viewer",
+        first_name="Chart",
+        last_name="Viewer",
+        email="viewer@example.test",
+    )
+    database = Database(database_name="visibility", sqlalchemy_uri="sqlite://")
+    session.add_all([caller, viewer, database])
+    session.flush()
+    table = SqlaTable(table_name="public_data", database_id=database.id)
+    session.add(table)
+    session.flush()
+    viewer_subject = Subject(label="viewer", type=SubjectType.USER, user_id=viewer.id)
+    source = Slice(
+        slice_name="Restricted chart",
+        viz_type="mixed_timeseries",
+        datasource_id=table.id,
+        datasource_type="table",
+        params=json.dumps(mixed_yoy_percentage_form_data()),
+        viewers=[viewer_subject],
+    )
+    session.add(source)
+    session.flush()
+    g.user = caller
+    mocker.patch.object(
+        security_manager, "can_access_all_datasources", return_value=False
+    )
+    mocker.patch.object(security_manager, "get_accessible_databases", return_value=[])
+    mocker.patch.object(
+        security_manager,
+        "user_view_menu_names",
+        side_effect=lambda permission: (
+            {table.perm} if permission == "datasource_access" else set()
+        ),
+    )
+    mocker.patch.dict(app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {}})
+    identifier = {
+        "id": source.id,
+        "numeric_string": str(source.id),
+        "uuid": str(source.uuid),
+    }[identifier_kind]
+    assert ChartDAO.find_by_id(source.id, skip_base_filter=True) is source
+    assert find_chart_by_identifier(identifier) is None
+    # Removing only the viewer restriction exposes the same chart via the
+    # dataset grant, proving the restriction -- not a missing row -- hid it.
+    source.viewers = []
+    session.flush()
+    assert find_chart_by_identifier(identifier) is source
+    source.viewers = [viewer_subject]
+    session.flush()
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.duplicate_chart")
+    mocker.patch("superset.mcp_service.auth.get_user_from_request", return_value=caller)
+    mocker.patch("superset.mcp_service.auth.check_tool_permission", return_value=True)
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    params = mocker.patch.object(
+        Slice,
+        "params",
+        new_callable=PropertyMock,
+        side_effect=AssertionError("Hidden chart params must not be read"),
+    )
+    access = mocker.patch.object(module, "check_chart_data_access")
+    cache = mocker.patch.object(module, "MCPCreateFormDataCommand")
+    create = mocker.patch.object(module, "CreateChartCommand")
+
+    async def inline_worker(
+        func: Callable[..., Awaitable[Any]],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *worker_options: Any,
+    ) -> Any:
+        """Run the real tool/auth on the SQLite fixture connection's thread."""
+        return await func(*args, **kwargs)
+
+    mocker.patch("superset.mcp_service.worker.run_in_worker", side_effect=inline_worker)
+    result = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=identifier, save_chart=save), AsyncMock()
+    )
+    assert not result.success
+    assert result.error.error_type == "NotFound"
+    params.assert_not_called()
+    access.assert_not_called()
+    cache.assert_not_called()
+    create.assert_not_called()

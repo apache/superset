@@ -234,6 +234,7 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         merged: dict[str, Any],
         config: Any,
     ) -> dict[str, Any]:
+        """Share native B replacement and simplified-filter retention semantics."""
         from superset.mcp_service.chart.chart_utils import (
             finalize_mixed_timeseries_update_form_data,
         )
