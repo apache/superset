@@ -2073,6 +2073,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           compact
           closable={false}
           errorMitigationFunction={retry}
+          oauth2RetryKey={`report-filter-${filter.nativeFilterId}`}
           fallback={
             <ErrorAlert
               errorType={
