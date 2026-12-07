@@ -10690,7 +10690,7 @@
           "log_retention": {
             "description": "How long to keep the logs around for this report (in days)",
             "example": 90,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
