@@ -118,6 +118,16 @@ SERVER_SIDE_MODULES: dict[str, str] = {
 # -> why the exception text is a host-owned message for the caller.
 HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
+        "version_history.py",
+        "_restore_refusal",
+        "parameter Exception",
+        0,
+    ): (
+        "user-facing restore refusals written by superset.versioning.restore "
+        "(missing datasource, pruned or recycled child history, purge race); "
+        "every other exception returns None first"
+    ),
+    (
         "dashboard_scope_sql.py",
         "scope_execute_sql_request",
         "SupersetSecurityException",

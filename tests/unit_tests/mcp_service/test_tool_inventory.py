@@ -130,7 +130,9 @@ TOOL_BUDGETS = {
     # caveats from #44128: 5,149 and 4,626 bytes, plus the headroom above.
     # list_datasets states the same caveats for trashed datasets: 4,949 bytes.
     # Keep the complete-schema parity test below alongside these size limits.
+    "list_chart_versions": 1_300,
     "list_charts": 5_300,
+    "list_dashboard_versions": 1_300,
     "list_dashboards": 4_800,
     "list_databases": 3_500,
     "list_datasets": 5_100,
@@ -159,7 +161,9 @@ TOOL_BUDGETS = {
     "query_dataset": 3_700,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
+    "restore_chart_version": 1_300,
     "restore_dashboard": 1_000,
+    "restore_dashboard_version": 1_300,
     "restore_dataset": 1_100,
     "save_sql_query": 1_600,
     "update_chart": 4_500,

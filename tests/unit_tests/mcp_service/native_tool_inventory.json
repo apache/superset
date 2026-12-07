@@ -960,6 +960,22 @@
       "input_schema_bytes": 213,
       "output_schema_bytes": 573
     },
+    "list_chart_versions": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": null,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "compact_description_chars": 295,
+      "description_chars": 624,
+      "entry_bytes": {
+        "structured": 5195,
+        "text_only": 1439
+      },
+      "input_schema_bytes": 547,
+      "output_schema_bytes": 3740
+    },
     "list_charts": {
       "annotations": {
         "destructiveHint": false,
@@ -975,6 +991,22 @@
       },
       "input_schema_bytes": 4464,
       "output_schema_bytes": 12421
+    },
+    "list_dashboard_versions": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": null,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "compact_description_chars": 256,
+      "description_chars": 648,
+      "entry_bytes": {
+        "structured": 5235,
+        "text_only": 1479
+      },
+      "input_schema_bytes": 551,
+      "output_schema_bytes": 3740
     },
     "list_dashboards": {
       "annotations": {
@@ -1408,6 +1440,22 @@
       "input_schema_bytes": 349,
       "output_schema_bytes": 945
     },
+    "restore_chart_version": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 278,
+      "description_chars": 602,
+      "entry_bytes": {
+        "structured": 3881,
+        "text_only": 1384
+      },
+      "input_schema_bytes": 488,
+      "output_schema_bytes": 2481
+    },
     "restore_dashboard": {
       "annotations": {
         "destructiveHint": false,
@@ -1423,6 +1471,22 @@
       },
       "input_schema_bytes": 335,
       "output_schema_bytes": 1222
+    },
+    "restore_dashboard_version": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 293,
+      "description_chars": 745,
+      "entry_bytes": {
+        "structured": 4042,
+        "text_only": 1545
+      },
+      "input_schema_bytes": 492,
+      "output_schema_bytes": 2481
     },
     "restore_dataset": {
       "annotations": {
@@ -1571,12 +1635,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 633374,
-      "text_only": 264626
+      "structured": 651731,
+      "text_only": 270477
     },
     "compact_catalog_bytes": {
-      "structured": 565813,
-      "text_only": 197065
+      "structured": 582608,
+      "text_only": 201354
     },
     "largest_entry": {
       "structured": {
@@ -1588,6 +1652,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 98
+    "tool_count": 102
   }
 }

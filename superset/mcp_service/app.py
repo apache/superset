@@ -171,6 +171,8 @@ Dashboard Management:
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
 - manage_dashboard_roles: Add/remove dashboard access roles by explicit operation (requires write access; applies regardless of the ENABLE_VIEWERS flag, but roles can only be removed while it is disabled)
 - manage_dashboard_certification: Set or clear a dashboard's certified_by/certification_details badge (requires write access)
@@ -255,6 +257,8 @@ Chart Management:
 - update_chart_preview: Update cached chart preview without saving (requires write access)
 - delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
 - restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
 SQL Lab Integration:
 - execute_sql: Execute SQL queries and get results (requires database_id and SQL access)
@@ -934,8 +938,10 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_versions,
     list_charts,
     restore_chart,
+    restore_chart_version,
     update_chart,
     update_chart_preview,
 )
@@ -949,6 +955,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     get_dashboard_datasets,
     get_dashboard_info,
     get_dashboard_layout,
+    list_dashboard_versions,
     list_dashboards,
     manage_dashboard_certification,
     manage_dashboard_markdown,
@@ -957,6 +964,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     manage_native_filters,
     remove_chart_from_dashboard,
     restore_dashboard,
+    restore_dashboard_version,
     update_dashboard,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
