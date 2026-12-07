@@ -674,9 +674,11 @@ export default function transformProps(
   // sort-only columns keeps them out of the series, legend, stacking and
   // totals. A tooltip metric that also sizes scatter dots stays in the
   // extracted series, since the size lookup reads it from there.
-  const tooltipOnlyColumns = [
-    ...new Set(rebasedData.flatMap(row => Object.keys(row))),
-  ].filter(
+  const tooltipOnlyColumns = (
+    tooltipOnlyMetricLabels.length
+      ? [...new Set(rebasedData.flatMap(row => Object.keys(row)))]
+      : []
+  ).filter(
     column =>
       column !== xAxisLabel &&
       tooltipOnlyMetricLabels.some(
@@ -1096,6 +1098,19 @@ export default function transformProps(
     }
     return `|${name}`;
   };
+  // A Difference, Percentage or Ratio comparison drops the base columns, so
+  // its only plotted series is the derived one, which stands for the current
+  // period compared with the prior one. Its tooltip rows show the tooltip
+  // metric's current-period values, under the metric's plain label. A Values
+  // comparison plots both periods, so each series keeps its own offset.
+  const showsCurrentPeriodTooltip =
+    timeCompareOffsets.length > 0 &&
+    !!comparisonType &&
+    comparisonType !== ComparisonType.Values;
+  const getTooltipSeriesKey = (name: string): string => {
+    const key = getSeriesDimsKey(name);
+    return showsCurrentPeriodTooltip ? key.slice(key.indexOf('|')) : key;
+  };
   // The original value of every tooltip-only metric, looked up by raw metric
   // label, then `<offset>|<dims>` series key (see getSeriesDimsKey), then
   // `String(<x-axis value>)`. Values are read before the percent-change
@@ -1107,27 +1122,29 @@ export default function transformProps(
     string,
     { label: string; seriesKey: string }
   >();
-  new Set(forecastRebasedData.flatMap(row => Object.keys(row))).forEach(
-    column => {
-      if (
-        column === tooltipXAxisColumn ||
-        extractForecastSeriesContext(column).type !==
-          ForecastSeriesEnum.Observation
-      ) {
-        return;
-      }
-      const label = tooltipOnlyMetricLabels.find(candidate =>
-        belongsToMetric(column, candidate),
-      );
-      const seriesKey =
-        label === undefined ? undefined : matchSeriesKey(column, label);
-      if (label !== undefined && seriesKey !== undefined) {
-        tooltipColumnKeys.set(column, { label, seriesKey });
-      }
-    },
-  );
+  new Set(
+    tooltipOnlyMetricLabels.length
+      ? forecastRebasedData.flatMap(row => Object.keys(row))
+      : [],
+  ).forEach(column => {
+    if (
+      column === tooltipXAxisColumn ||
+      extractForecastSeriesContext(column).type !==
+        ForecastSeriesEnum.Observation
+    ) {
+      return;
+    }
+    const label = tooltipOnlyMetricLabels.find(candidate =>
+      belongsToMetric(column, candidate),
+    );
+    const seriesKey =
+      label === undefined ? undefined : matchSeriesKey(column, label);
+    if (label !== undefined && seriesKey !== undefined) {
+      tooltipColumnKeys.set(column, { label, seriesKey });
+    }
+  });
   const tooltipValues: TooltipValues = new Map();
-  forecastRebasedData.forEach(row => {
+  (tooltipColumnKeys.size ? forecastRebasedData : []).forEach(row => {
     const rawXValue = row[tooltipXAxisColumn];
     // a null category is plotted as NULL_STRING (see extractSeries), so the
     // tooltip reports that as its axis value
@@ -2247,7 +2264,7 @@ export default function transformProps(
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
-            const seriesDimsKey = getSeriesDimsKey(key);
+            const seriesDimsKey = getTooltipSeriesKey(key);
             // A zero-valued series is left out of a stacked tooltip, unless
             // it carries non-zero tooltip-only values.
             if (
