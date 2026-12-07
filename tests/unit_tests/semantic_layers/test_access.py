@@ -84,12 +84,14 @@ def test_partition_chart_image_follows_its_saved_time_option(
     """A time-option Partition image is refused; the default option renders."""
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
+    from superset.semantic_layers.models import SemanticView
     from superset.utils import json
 
     chart: Slice = Slice(
         datasource_type="semantic_view",
         viz_type="partition",
         params=json.dumps({"time_series_option": time_series_option}),
+        semantic_view=SemanticView(id=1),
     )
     with patch(
         "superset.semantic_layers.access.is_semantic_layers_enabled",
