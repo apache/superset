@@ -10690,7 +10690,7 @@
           "log_retention": {
             "description": "How long to keep the logs around for this report (in days)",
             "example": 90,
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "name": {
@@ -14544,6 +14544,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagPostBulkResponseObject": {
@@ -14738,6 +14741,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagRestApi.put": {
@@ -14756,6 +14762,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TaggedObjectEntityResponseSchema": {
@@ -26460,6 +26469,9 @@
           },
           "404": {
             "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           },
           "500": {
             "$ref": "#/components/responses/500"

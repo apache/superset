@@ -275,36 +275,36 @@ pip install -r requirements/development.txt
 
 ### Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/).
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/).
 To install run the following:
 
 ```bash
-pre-commit install
+prek install
 ```
 
 This will install the hooks in your local repository. From now on, a series of checks will
 automatically run whenever you make a Git commit.
 
-#### Running Pre-commit Manually
+#### Running Pre-commit Hooks Manually
 
 You can also run the pre-commit checks manually in various ways:
 
-- **Run pre-commit on all files (same as CI):**
+- **Run pre-commit hooks on all files (same as CI):**
 
   To run the pre-commit checks across all files in your repository, use the following command:
 
   ```bash
-  pre-commit run --all-files
+  prek run --all-files
   ```
 
   This is the same set of checks that will run during CI, ensuring your changes meet the project's standards.
 
-- **Run pre-commit on a specific file:**
+- **Run pre-commit hooks on a specific file:**
 
   If you want to check or fix a specific file, you can do so by specifying the file path:
 
   ```bash
-  pre-commit run --files path/to/your/file.py
+  prek run --files path/to/your/file.py
   ```
 
   This will only run the checks on the file(s) you specify.
@@ -314,13 +314,13 @@ You can also run the pre-commit checks manually in various ways:
   To run a specific check (hook) across all files or a particular file, use the following command:
 
   ```bash
-  pre-commit run <hook_id> --all-files
+  prek run <hook_id> --all-files
   ```
 
   Or for a specific file:
 
   ```bash
-  pre-commit run <hook_id> --files path/to/your/file.py
+  prek run <hook_id> --files path/to/your/file.py
   ```
 
   Replace `<hook_id>` with the ID of the specific hook you want to run. You can find the list
@@ -345,7 +345,7 @@ curl -f http://localhost:8088/health && echo "✅ Superset ready"
 ### LLM Session Best Practices
 
 - Always validate environment setup first using the health checks above
-- Use focused validation commands: `pre-commit run` (not `--all-files`)
+- Use focused validation commands: `prek run` (not `--all-files`)
 - **Read [LLMS.md](https://github.com/apache/superset/blob/master/LLMS.md) first** - Contains comprehensive development guidelines, coding standards, and critical refactor information
 - **Check platform-specific files** when available:
   - `CLAUDE.md` - For Claude/Anthropic tools
@@ -365,7 +365,7 @@ npm run test -- filename.test.tsx  # Run single test file
 npm run lint         # Linting and type checking
 
 # Backend validation
-pre-commit run mypy  # Type checking
+prek run mypy  # Type checking
 pytest              # Run all tests
 pytest tests/unit_tests/specific_test.py  # Run single test file
 pytest tests/unit_tests/  # Run all tests in directory
@@ -695,11 +695,11 @@ The current status of the usability of each flag (stable vs testing, etc) can be
 
 ## Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/). To install run the following:
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/). To install run the following:
 
 ```bash
 pip3 install -r requirements/development.txt
-pre-commit install
+prek install
 ```
 
 A series of checks will now run when you make a git commit.
