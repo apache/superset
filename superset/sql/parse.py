@@ -3471,7 +3471,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             projection.replace(exp.alias_(projection.copy(), alias))
         try:
             reparsed = self._parse(aliased, self.engine)
-        except SqlglotError:
+        except SupersetParseError:
             return False
         dialect = SQLGLOT_DIALECTS.get(self.engine)
         return len(reparsed) == 1 and reparsed[0].sql(dialect=dialect) == expected.sql(
