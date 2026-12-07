@@ -24,6 +24,7 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
