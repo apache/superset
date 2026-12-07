@@ -84,18 +84,22 @@ def _chart_source(
     """Rebuild a chart export from its serialized query context.
 
     The payload is a :func:`superset.common.query_serialization.serialize_query`
-    product whose ``row_limit`` the API set to ``None``, so the query object
-    this rebuilds carries no limit and the SQL it generates has no ``LIMIT``
-    clause.
+    product. Its ``row_limit`` is ``None`` when nothing should bound the
+    export, and the chart's own limit when the chart set one below the server
+    cap -- that limit is part of what the chart shows, so the export keeps it
+    (see ``_authored_row_limit`` in ``superset.charts.data.api``).
     """
     query_context = load_serialized_query(payload["query_context"])
-    if query_context.queries[0].row_limit is not None:
-        # The whole point of the export. A limit surviving here means the
-        # payload lost ``preserve_null_row_limit`` on the way through the
-        # broker, and the file would silently stop at that many rows.
+    queued_limit = payload["query_context"]["query"].get("row_limit")
+    rebuilt_limit = query_context.queries[0].row_limit
+    if queued_limit is None and rebuilt_limit is not None:
+        # A null limit that comes back non-null means the payload lost
+        # ``preserve_null_row_limit`` on the way through the broker and fell
+        # back to ``ROW_LIMIT``, so the file would silently stop there. A
+        # limit that was queued is the chart's own and is meant to survive.
         raise SupersetException(
-            "A full chart export was queued with a row limit still applied "
-            f"({query_context.queries[0].row_limit})."
+            "A full chart export was queued with no row limit, but the "
+            f"rebuilt query has one ({rebuilt_limit})."
         )
     return FullExportSource(
         kind=KIND_CHART,
