@@ -136,17 +136,12 @@ def apply_canvas_draft_ops(
 
     Overlaps push the later placement (in ``children`` order) down; a
     ``place`` first moves its node ahead of whatever it lands on, so it wins
-    the spot. Every write then closes vertical gaps on the grids it changed:
-    each widget moves up as far as it can. A ``place``/``move`` to a new
-    position at the same size, onto a row where others start and with room
-    beside them, takes that row's height. Containers grow to fit. The
-    response has every resolved ``placements`` and ``displaced``, what moved
-    without being named.
-
-    ``{"op": "tidy"}`` tidies up the layout in one step: widgets starting on
-    the same row get that row's tallest height, then gaps close. Add
-    ``"parent"`` to tidy one container's grid only. Offer it when a layout
-    looks ragged.
+    the spot. Each write then moves widgets up to close gaps on the grids it
+    changed; a same-size ``place``/``move`` into a row with room takes the
+    row's height. Containers grow to fit. The response has every resolved
+    ``placements`` and ``displaced``, what moved without being named.
+    ``{"op": "tidy"}`` evens out row heights and closes gaps; offer it when a
+    layout looks ragged.
     """
     return CanvasDraftResponse.model_validate(
         _apply_canvas_draft_ops_impl(token, revision, ops)

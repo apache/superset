@@ -303,11 +303,7 @@ class SwapOp(_Model):
 
 
 class TidyOp(_Model):
-    """
-    Tidy up the layout: everything starting on the same row takes that row's
-    tallest height (within its own limits), then every gap is closed upward.
-    On ``parent``'s grid, or on every grid when omitted.
-    """
+    """Even out row heights and close gaps, on ``parent``'s grid or all."""
 
     op: Literal["tidy"]
     parent: str | None = None
