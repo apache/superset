@@ -1997,7 +1997,7 @@ describe('plugin-chart-table', () => {
         expect(rows[1].querySelector('div.cell-bar')).toBeTruthy();
         // The matched cell draws a bar overlay, which would swallow the click,
         // so it must not cross-filter.
-        const barCell = rows[1].querySelectorAll('td')[1];
+        const [, barCell] = rows[1].querySelectorAll('td');
         expect(barCell.querySelector('div.cell-bar')).toBeTruthy();
         fireEvent.click(barCell);
         // setDataMask also reports the table's client view on mount, so look
@@ -2009,7 +2009,7 @@ describe('plugin-chart-table', () => {
         ).toBe(false);
         // Click the bar column itself: a column-wide gate would have made the
         // first row's cell unclickable even though it draws nothing.
-        const bareCell = rows[0].querySelectorAll('td')[1];
+        const [, bareCell] = rows[0].querySelectorAll('td');
         expect(bareCell.querySelector('div.cell-bar')).toBeNull();
         fireEvent.click(bareCell);
         const crossFilterCall = setDataMask.mock.calls.find(
