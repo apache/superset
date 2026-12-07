@@ -2616,11 +2616,13 @@ ENGINE_CONTEXT_MANAGER = engine_context_manager
 #   def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
 #       user = security_manager.find_user(username=username)
 #       if user and user.email:
-#           uri.username = user.email
+#           uri = uri.set(username=user.email)
 #       return uri, params
 #
-# Note that the returned uri and params are passed directly to sqlalchemy's
-# as such `create_engine(url, **params)`
+# SQLAlchemy's ``URL`` is immutable, so build a new one with ``uri.set(...)``
+# (or ``uri.update_query_dict(...)``) and return it; assigning to its
+# attributes raises an error. The returned uri and params are passed directly
+# to sqlalchemy as `create_engine(url, **params)`
 DB_CONNECTION_MUTATOR = None
 
 
@@ -3975,6 +3977,16 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration
