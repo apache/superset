@@ -190,7 +190,7 @@ test.each([
         </ThemeProvider>,
       );
     }
-    const { eventHandlers = {} } = mockEchart.mock.calls.at(-1)![0];
+    const [{ eventHandlers = {} }] = mockEchart.mock.calls.at(-1)!;
     const event = {
       componentType: 'series',
       seriesName: 'count',

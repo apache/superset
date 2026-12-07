@@ -1066,7 +1066,7 @@ msgstr ">= (이상)"
 msgid ""
 "@import is blocked to prevent a dashboard from loading arbitrary remote "
 "CSS. Convert it to inline CSS to keep using it."
-msgstr "대시보드가 임의의 원격 CSS를 로드하는 것을 방지하기 위해 @import는 차단됩니다. 계속 사용하려면 인라인 CSS로 변환하세요."
+msgstr "대시보드가 임의의 원격 CSS를 불러오는 것을 막기 위해 @import는 차단됩니다. 계속 사용하려면 인라인 CSS로 변환하세요."
 
 #, python-format
 msgid ""
@@ -2297,7 +2297,7 @@ msgstr "값을 삭제하는 중 오류가 발생했습니다."
 msgid ""
 "An error occurred while expanding the table schema. Please contact your "
 "administrator."
-msgstr "테이블 스키마를 확장하는 중 오류가 발생했습니다. 관리자에게 문의하세요."
+msgstr "테이블 스키마를 펼치는 중 오류가 발생했습니다. 관리자에게 문의하세요."
 
 #, python-format
 msgid "An error occurred while fetching %s"
@@ -2469,7 +2469,7 @@ msgstr "%s 가져오기 중 오류가 발생했습니다: %s"
 msgid ""
 "An error occurred while loading SQL Lab. This may be caused by a "
 "corrupted query state."
-msgstr "SQL Lab을 로드하는 중 오류가 발생했습니다. 쿼리 상태가 손상되었기 때문일 수 있습니다."
+msgstr "SQL Lab을 불러오는 중 오류가 발생했습니다. 쿼리 상태가 손상되었기 때문일 수 있습니다."
 
 msgid "An error occurred while loading dashboard information."
 msgstr "대시보드 정보를 불러오는 중 오류가 발생했습니다."
@@ -3300,7 +3300,7 @@ msgid "Breakdowns"
 msgstr "세부 분류"
 
 msgid "Breakpoint Metric"
-msgstr "중단점 메트릭"
+msgstr "구간 경계 메트릭"
 
 msgid ""
 "Breaks down the series by the category specified in this control.\n"
@@ -3355,8 +3355,8 @@ msgid ""
 " enable dynamically searching that loads filter values as users type (may"
 " add stress to your database)."
 msgstr ""
-"기본적으로 각 필터는 초기 페이지 로드 시 최대 1000개의 항목을 로드합니다. 필터 값이 1000개를 초과하고 사용자가 입력하는 "
-"동안 필터 값을 로드하는 동적 검색을 활성화하려면 이 확인란을 선택하세요(데이터베이스에 부하를 줄 수 있습니다)."
+"기본적으로 각 필터는 페이지를 처음 열 때 최대 1000개의 항목을 불러옵니다. 필터 값이 1000개를 초과하고 사용자가 입력하는 "
+"동안 필터 값을 불러오는 동적 검색을 활성화하려면 이 확인란을 선택하세요(데이터베이스에 부하를 줄 수 있습니다)."
 
 msgid "By key: use column names as sorting key"
 msgstr "키 기준: 열 이름을 정렬 키로 사용"
@@ -4311,7 +4311,7 @@ msgid "Click to add a contour"
 msgstr "등고선을 추가하려면 클릭하세요"
 
 msgid "Click to add new breakpoint"
-msgstr "클릭하여 새 중단점 추가"
+msgstr "클릭하여 새 구간 경계 추가"
 
 msgid "Click to add new layer"
 msgstr "클릭하여 새 레이어 추가"
@@ -4363,7 +4363,7 @@ msgid "Close all other tabs"
 msgstr "다른 탭 모두 닫기"
 
 msgid "Close color breakpoint editor"
-msgstr "색상 중단점 편집기 닫기"
+msgstr "색상 구간 경계 편집기 닫기"
 
 msgid "Close preview"
 msgstr "미리보기 닫기"
@@ -4469,7 +4469,7 @@ msgid "Color bounds"
 msgstr "색상 범위"
 
 msgid "Color breakpoints"
-msgstr "색상 중단점"
+msgstr "색상 구간 경계"
 
 msgid "Color by"
 msgstr "색상 기준"
@@ -4491,7 +4491,7 @@ msgid "Color for bars on the right side of the chart"
 msgstr "차트 오른쪽 막대의 색상"
 
 msgid "Color for breakpoint"
-msgstr "중단점 색상"
+msgstr "구간 경계 색상"
 
 msgid "Color for decrease"
 msgstr ""
@@ -4955,7 +4955,7 @@ msgid "Control labeled "
 msgstr "컨트롤 "
 
 msgid "Control whether this dashboard loads chart data asynchronously"
-msgstr "이 대시보드가 차트 데이터를 비동기적으로 로드할지 여부를 제어합니다"
+msgstr "이 대시보드가 차트 데이터를 비동기적으로 불러올지 여부를 제어합니다"
 
 msgid "Controls labeled "
 msgstr "컨트롤 "
@@ -5102,19 +5102,19 @@ msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
 
 msgid "Could not load SQL Lab"
-msgstr "SQL Lab을 로드할 수 없습니다"
+msgstr "SQL Lab을 불러올 수 없습니다"
 
 msgid "Could not load database driver"
-msgstr "데이터베이스 드라이버를 로드할 수 없습니다"
+msgstr "데이터베이스 드라이버를 불러올 수 없습니다"
 
 #, python-format
 msgid "Could not load database driver for: %(engine)s"
-msgstr "다음 데이터베이스 드라이버를 로드할 수 없습니다: %(engine)s"
+msgstr "다음 데이터베이스 드라이버를 불러올 수 없습니다: %(engine)s"
 
 msgid ""
 "Could not load metadata for this configuration; showing the default form."
 " See the server logs for details."
-msgstr "이 구성의 메타데이터를 로드할 수 없어 기본 양식을 표시합니다. 자세한 내용은 서버 로그를 참조하세요."
+msgstr "이 구성의 메타데이터를 불러올 수 없어 기본 양식을 표시합니다. 자세한 내용은 서버 로그를 참조하세요."
 
 #, python-format
 msgid "Could not load the stored secrets: %s"
@@ -6060,7 +6060,7 @@ msgid ""
 msgstr "\"기본적으로 첫 번째 필터 값 선택\"이 선택된 경우 기본값이 자동으로 설정됩니다"
 
 msgid "Define color breakpoints for the data"
-msgstr "데이터의 색상 중단점을 정의합니다"
+msgstr "데이터의 색상 구간 경계를 정의합니다"
 
 msgid ""
 "Define contour layers. Isolines represent a collection of line segments "
@@ -7455,7 +7455,7 @@ msgid "Enter the user's email"
 msgstr "사용자의 이메일을 입력하세요"
 
 msgid "Enter the user's first name"
-msgstr "사용자의 이름을 입력하세요"
+msgstr "이름을 입력하세요"
 
 msgid "Enter the user's last name"
 msgstr "사용자의 성을 입력하세요"
@@ -8068,7 +8068,7 @@ msgid "Failed to load OAuth2 tokens."
 msgstr "OAuth2 토큰을 불러오지 못했습니다."
 
 msgid "Failed to load chart data"
-msgstr "차트 데이터 로드에 실패했습니다"
+msgstr "차트 데이터를 불러오지 못했습니다"
 
 msgid "Failed to load chart data."
 msgstr "차트 데이터를 불러오지 못했습니다."
@@ -11242,7 +11242,7 @@ msgid "Network throughput in bytes/s as bits (1000000 => 8Mbps)"
 msgstr "초당 바이트를 비트로 환산한 네트워크 처리량 (1000000 => 8Mbps)"
 
 msgid "New"
-msgstr "신규"
+msgstr "새로 만들기"
 
 msgid "New Semantic Layer"
 msgstr "새 시맨틱 레이어"
@@ -13859,6 +13859,9 @@ msgstr "다시 시도"
 msgid "Retry fetching results"
 msgstr "결과 가져오기 다시 시도"
 
+msgid "Retry filter"
+msgstr ""
+
 msgid ""
 "Retry generation failures before delivery starts. Alerts re-check their "
 "condition on each attempt. Delivery failures are not replayed."
@@ -14307,7 +14310,7 @@ msgid "Save chart"
 msgstr "차트 저장"
 
 msgid "Save color breakpoint values"
-msgstr "색상 중단점 값 저장"
+msgstr "색상 구간 경계 값 저장"
 
 msgid "Save dashboard"
 msgstr "대시보드 저장"
@@ -14485,7 +14488,7 @@ msgstr "검색"
 #, python-format
 msgid "Search %s record"
 msgid_plural "Search %s records"
-msgstr[0] "%s 레코드 검색"
+msgstr[0] "레코드 %s개에서 검색"
 
 msgid "Search / Filter"
 msgstr "검색 / 필터"
@@ -14999,7 +15002,7 @@ msgstr ""
 msgid ""
 "Select the metric used to determine which color breakpoint range each "
 "path falls into."
-msgstr "각 경로가 속할 색상 중단점 범위를 정하는 데 사용할 메트릭을 선택하세요."
+msgstr "각 경로가 속할 색상 구간을 정하는 데 사용할 메트릭을 선택하세요."
 
 msgid "Select the type of color scheme to use."
 msgstr "사용할 색상 구성표 유형을 선택하세요."
@@ -15262,7 +15265,7 @@ msgstr "이 대시보드의 자동 새로고침 빈도를 설정합니다."
 msgid ""
 "Set the automatic refresh frequency for this dashboard. The dashboard "
 "will reload its data at the specified interval."
-msgstr "이 대시보드의 자동 새로고침 빈도를 설정합니다. 대시보드는 지정된 간격으로 데이터를 다시 로드합니다."
+msgstr "이 대시보드의 자동 새로고침 빈도를 설정합니다. 대시보드는 지정된 간격으로 데이터를 다시 불러옵니다."
 
 msgid "Set up an email report"
 msgstr "이메일 리포트 설정"
@@ -16882,7 +16885,7 @@ msgstr ""
 "        색상 구성표는 대시보드 속성에서 편집하세요."
 
 msgid "The color used when a value doesn't match any defined breakpoints."
-msgstr "값이 정의된 중단점과 일치하지 않을 때 사용되는 색상입니다."
+msgstr "값이 정의된 구간 경계와 일치하지 않을 때 사용되는 색상입니다."
 
 msgid ""
 "The colors of this chart might be overridden by custom label colors of "
@@ -17190,7 +17193,7 @@ msgstr ""
 msgid ""
 "The following charts were omitted because they have no saved query "
 "context. To include them, open each chart in Explore and re-save."
-msgstr "저장된 쿼리 컨텍스트가 없어 다음 차트가 제외되었습니다. 포함하려면 각 차트를 탐색 화면에서 열고 다시 저장하세요."
+msgstr "저장된 쿼리 컨텍스트가 없어 다음 차트가 제외되었습니다. 포함하려면 각 차트를 차트 편집 화면에서 열고 다시 저장하세요."
 
 #, python-format
 msgid ""
@@ -17276,8 +17279,8 @@ msgid ""
 "image URL must conform to the content security policy (CSP) in order to "
 "load correctly."
 msgstr ""
-"GeoJSON 포인트에 표시할 아이콘의 이미지 URL입니다. 이미지 URL이 올바르게 로드되려면 콘텐츠 보안 정책(CSP)을 "
-"준수해야 합니다."
+"GeoJSON 포인트에 표시할 아이콘의 이미지 URL입니다. 이미지를 올바르게 불러오려면 이미지 URL이 콘텐츠 보안 "
+"정책(CSP)을 준수해야 합니다."
 
 msgid ""
 "The initial level (depth) of the tree. If set as -1 all nodes are "
@@ -18053,7 +18056,7 @@ msgid ""
 msgstr "%(mapped)s의 값 변환이 필터를 미러링하지 않으므로 쿼리가 모든 파티션을 스캔합니다."
 
 msgid "The values overlap other breakpoint values"
-msgstr "값이 다른 중단점 값과 겹칩니다"
+msgstr "값이 다른 구간 경계 값과 겹칩니다"
 
 msgid "The version of the service"
 msgstr "서비스 버전"

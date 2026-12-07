@@ -66,44 +66,42 @@ const flush = async () => {
   }
 };
 
-describe('views/menu.tsx', () => {
-  beforeEach(() => {
-    jest.resetModules();
-    mockRender.mockReset();
-    mockInitPreamble.mockReset();
-    mockLogging.error.mockClear();
-    document.body.innerHTML = '<div id="app-menu"></div>';
+beforeEach(() => {
+  jest.resetModules();
+  mockRender.mockReset();
+  mockInitPreamble.mockReset();
+  mockLogging.error.mockClear();
+  document.body.innerHTML = '<div id="app-menu"></div>';
+});
+
+test('renders the menu even when initPreamble rejects', async () => {
+  // The language pack failed to load, but the menu should still render
+  // (falling back to English) because the import/render runs in `finally`.
+  // The preamble rejection still propagates to the outer handler and is
+  // logged, but rendering is not blocked by it.
+  mockInitPreamble.mockRejectedValue(new Error('preamble failed'));
+
+  require('./menu');
+  await flush();
+
+  expect(mockRender).toHaveBeenCalled();
+  expect(mockLogging.error).toHaveBeenCalledWith(
+    'Unhandled error during menu initialization',
+    expect.any(Error),
+  );
+});
+
+test('logs an error when menu render fails', async () => {
+  mockInitPreamble.mockResolvedValue(true);
+  mockRender.mockImplementation(() => {
+    throw new Error('render blew up');
   });
 
-  test('renders the menu even when initPreamble rejects', async () => {
-    // The language pack failed to load, but the menu should still render
-    // (falling back to English) because the import/render runs in `finally`.
-    // The preamble rejection still propagates to the outer handler and is
-    // logged, but rendering is not blocked by it.
-    mockInitPreamble.mockRejectedValue(new Error('preamble failed'));
+  require('./menu');
+  await flush();
 
-    require('./menu');
-    await flush();
-
-    expect(mockRender).toHaveBeenCalled();
-    expect(mockLogging.error).toHaveBeenCalledWith(
-      'Unhandled error during menu initialization',
-      expect.any(Error),
-    );
-  });
-
-  test('logs an error when menu render fails', async () => {
-    mockInitPreamble.mockResolvedValue(true);
-    mockRender.mockImplementation(() => {
-      throw new Error('render blew up');
-    });
-
-    require('./menu');
-    await flush();
-
-    expect(mockLogging.error).toHaveBeenCalledWith(
-      'Unhandled error during menu initialization',
-      expect.any(Error),
-    );
-  });
+  expect(mockLogging.error).toHaveBeenCalledWith(
+    'Unhandled error during menu initialization',
+    expect.any(Error),
+  );
 });
