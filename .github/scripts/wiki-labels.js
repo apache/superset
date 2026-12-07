@@ -57,7 +57,7 @@ const PAGES = {
     entries: 'globs',
     anyLabel: true,
     allows:
-      'any label of 1 to 50 characters that does not contain "hold", is not a showtime label, and is not assigned by another page',
+      'any label of 1 to 50 characters that does not contain "hold", is not a showtime label, is not an actions/labeler option name, and is not assigned by another page',
   },
 };
 
@@ -72,11 +72,17 @@ const MAX_REVIEW_REQUESTS = 15;
 // GitHub's limit on the length of a label name.
 const MAX_LABEL_LENGTH = 50;
 
+// Top-level keys actions/labeler reads as options rather than labels. It
+// throws when one of them holds a list of rules, which would fail the
+// labeler job on every PR.
+const LABELER_OPTION_KEYS = ['max-files-changed', 'changed-files-labels-limit'];
+
 /**
  * Labels a page can never assign unless it is listed for that page above:
  * - anything containing "hold", because no-hold-label.yml blocks a merge
  *   on any label containing that word;
  * - the showtime labels, which start preview environments;
+ * - the names actions/labeler reads as options (`LABELER_OPTION_KEYS`);
  * - a label another page owns.
  * The path labeler also removes its labels from PRs that do not match, so
  * this keeps a wiki edit from stripping those labels as well.
@@ -86,7 +92,13 @@ function isReserved(kind, label) {
     ([other, { labels = [] }]) =>
       other !== kind && labels.some(owned => owned.toLowerCase() === label.toLowerCase()),
   );
-  return label.toLowerCase().includes('hold') || label.startsWith('🎪') || ownedElsewhere;
+  const lower = label.toLowerCase();
+  return (
+    lower.includes('hold') ||
+    label.startsWith('🎪') ||
+    LABELER_OPTION_KEYS.includes(lower) ||
+    ownedElsewhere
+  );
 }
 
 function mayAssign(kind, label) {

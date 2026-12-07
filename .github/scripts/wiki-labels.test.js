@@ -108,6 +108,24 @@ test('reserved labels', () => {
   assert.equal(wiki.isReserved('holds', 'doc'), false);
 });
 
+test('actions/labeler option names are reserved regardless of case', () => {
+  const names = [
+    'max-files-changed',
+    'changed-files-labels-limit',
+    'Max-Files-Changed',
+    'CHANGED-FILES-LABELS-LIMIT',
+  ];
+  for (const name of names) {
+    assert.equal(wiki.isReserved('paths', name), true, name);
+  }
+  assert.equal(wiki.isReserved('paths', 'max-files'), false);
+  const page =
+    '## doc\n- `docs/**`\n## max-files-changed\n- `a/**`\n## Changed-Files-Labels-Limit\n- `b/**`\n';
+  const { rules, problems } = wiki.parse('paths', page);
+  assert.deepEqual([...rules.keys()], ['doc']);
+  assert.deepEqual(problems.map(problem => problem.line), [3, 5]);
+});
+
 test('the path labels page names its own labels, minus the reserved ones', () => {
   const page = '## doc\n- `docs/**`\n## brand-new\n- `x/**`\n## hold!\n- `y/**`\n## utsc2026\n- `z/**`\n';
   const { rules, problems } = wiki.parse('paths', page);
