@@ -28,7 +28,11 @@ from pytest_mock import MockerFixture
 
 from superset.common.db_query_status import QueryStatus as QueryStatusEnum
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetErrorException, SupersetErrorsException
+from superset.exceptions import (
+    OAuth2RedirectError,
+    SupersetErrorException,
+    SupersetErrorsException,
+)
 
 # Note: mock_query, mock_database, mock_result_set, and mock_db_session
 # fixtures are imported from conftest.py
@@ -1241,6 +1245,39 @@ def test_execute_sql_task_unhandled_exception(
     result = execute_sql_task(123, "SELECT * FROM users")
 
     assert result["status"] == QueryStatusEnum.FAILED
+
+
+def test_execute_sql_task_oauth2_redirect_logged_at_debug(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+) -> None:
+    """OAuth2 prompts fail the query but are logged at debug, without a traceback."""
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    # Raise from the retry wrapper itself so the error reaches the handler
+    # without going through the (mocked) database's token-refresh path.
+    mocker.patch(
+        "superset.utils.oauth2.execute_with_oauth2_retry",
+        side_effect=OAuth2RedirectError(
+            "https://example.com/authorize", "tab-id", "https://example.com/callback"
+        ),
+    )
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    stats_logger = MagicMock()
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": stats_logger})
+    logger = mocker.patch("superset.sql.execution.celery_task.logger")
+
+    result = execute_sql_task(123, "SELECT * FROM users")
+
+    assert result["status"] == QueryStatusEnum.FAILED
+    logger.debug.assert_called_once_with("Query %d: OAuth2 authorization required", 123)
+    logger.exception.assert_not_called()
+    stats_logger.incr.assert_called_once_with("error_sqllab_unhandled")
 
 
 def test_execute_sql_task_success_final_commit(
