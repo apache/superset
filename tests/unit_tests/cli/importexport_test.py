@@ -14,12 +14,14 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import click
 import pytest
 from click.testing import CliRunner
+from flask import g
 from pytest_mock import MockerFixture
 
 from superset.cli.importexport import export_dashboards, export_datasources
@@ -104,3 +106,36 @@ def test_export_unknown_username(
     assert result.exit_code == 2
     assert "User 'nobody' not found." in result.output
     assert not (tmp_path / "export.zip").exists()
+
+
+@pytest.mark.parametrize("command,command_path", EXPORT_COMMANDS)
+def test_export_restores_previous_user(
+    mocker: MockerFixture,
+    app_context: None,
+    tmp_path: Path,
+    command: click.Command,
+    command_path: str,
+) -> None:
+    """The export runs as the chosen user and puts the previous user back after."""
+    find_user = _mock_export(mocker, command_path)
+    export_user = MagicMock(name="alice")
+    find_user.return_value = export_user
+    previous_user = MagicMock(name="previous")
+    g.user = previous_user
+
+    seen_users: list[MagicMock] = []
+
+    def run() -> Iterator[tuple[str, Callable[[], str]]]:
+        seen_users.append(g.user)
+        return iter([])
+
+    export_command = mocker.patch(command_path)
+    export_command.return_value.run.side_effect = run
+
+    result = CliRunner().invoke(
+        command, ["--username", "alice", "-f", str(tmp_path / "export.zip")]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen_users == [export_user]
+    assert g.user is previous_user
