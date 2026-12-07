@@ -1258,8 +1258,10 @@ def test_execute_sql_task_oauth2_redirect_logged_at_debug(
     mocker.patch(
         "superset.sql.execution.celery_task._get_query", return_value=mock_query
     )
+    # Raise from the retry wrapper itself so the error reaches the handler
+    # without going through the (mocked) database's token-refresh path.
     mocker.patch(
-        "superset.sql.execution.celery_task._execute_sql_statements",
+        "superset.utils.oauth2.execute_with_oauth2_retry",
         side_effect=OAuth2RedirectError(
             "https://example.com/authorize", "tab-id", "https://example.com/callback"
         ),
@@ -1275,7 +1277,7 @@ def test_execute_sql_task_oauth2_redirect_logged_at_debug(
     assert result["status"] == QueryStatusEnum.FAILED
     logger.debug.assert_called_once_with("Query %d: OAuth2 authorization required", 123)
     logger.exception.assert_not_called()
-    stats_logger.incr.assert_any_call("error_sqllab_unhandled")
+    stats_logger.incr.assert_called_once_with("error_sqllab_unhandled")
 
 
 def test_execute_sql_task_success_final_commit(
