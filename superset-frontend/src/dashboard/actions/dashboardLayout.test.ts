@@ -148,7 +148,7 @@ test('should dispatch an updateComponent action for the header component', () =>
   const thunk1 = updateDashboardTitle('new text');
   thunk1(dispatch, getState);
 
-  const thunk2 = dispatch.mock.calls[0][0];
+  const [[thunk2]] = dispatch.mock.calls;
   thunk2(dispatch, getState);
 
   expect(dispatch.mock.calls[1][0]).toEqual({
@@ -240,7 +240,7 @@ test('should update the size of the component', () => {
   const thunk1 = resizeComponent({ id: '1', width: 10, height: 3 });
   thunk1(dispatch, getState);
 
-  const thunk2 = dispatch.mock.calls[0][0];
+  const [[thunk2]] = dispatch.mock.calls;
   thunk2(dispatch, getState);
 
   expect(dispatch.mock.calls.length).toBe(2);
@@ -271,7 +271,7 @@ test('resizeComponent: should dispatch a setUnsavedChanges action if hasUnsavedC
   const thunk1 = resizeComponent({ id: '1', width: 10, height: 3 });
   thunk1(dispatch, getState);
 
-  const thunk2 = dispatch.mock.calls[0][0];
+  const [[thunk2]] = dispatch.mock.calls;
   thunk2(dispatch, getState);
 
   expect(dispatch.mock.calls.length).toBe(3);
@@ -291,7 +291,7 @@ test('should create a component if it is new', () => {
   const handleComponentDropThunk = handleComponentDrop(dropResult);
   handleComponentDropThunk(dispatch, getState);
 
-  const createComponentThunk = dispatch.mock.calls[0][0];
+  const [[createComponentThunk]] = dispatch.mock.calls;
   createComponentThunk(dispatch, getState);
 
   expect(dispatch.mock.calls[1][0]).toEqual({
@@ -321,7 +321,7 @@ test('should move a component if the component is not new', () => {
   const handleComponentDropThunk = handleComponentDrop(dropResult);
   handleComponentDropThunk(dispatch, getState);
 
-  const moveComponentThunk = dispatch.mock.calls[0][0];
+  const [[moveComponentThunk]] = dispatch.mock.calls;
   moveComponentThunk(dispatch, getState);
 
   expect(dispatch.mock.calls[1][0]).toEqual({
@@ -389,7 +389,7 @@ test('should delete a parent Row or Tabs if the moved child was the only child',
   moveThunk(dispatch, getState);
 
   // first call is move action which is not a thunk
-  const deleteThunk = dispatch.mock.calls[1][0];
+  const [, [deleteThunk]] = dispatch.mock.calls;
   deleteThunk(dispatch, getState);
 
   expect(dispatch.mock.calls[2][0]).toEqual({
@@ -412,7 +412,7 @@ test('should create top-level tabs if dropped on root', () => {
   const thunk1 = handleComponentDrop(dropResult);
   thunk1(dispatch, getState);
 
-  const thunk2 = dispatch.mock.calls[0][0];
+  const [[thunk2]] = dispatch.mock.calls;
   thunk2(dispatch, getState);
 
   expect(dispatch.mock.calls[1][0]).toEqual({

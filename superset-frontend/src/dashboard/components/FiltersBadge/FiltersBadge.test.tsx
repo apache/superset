@@ -484,7 +484,7 @@ test.each(['12__table', '9__semantic_view'])(
     });
     const { getByRole, queryByRole } = setup(store);
     expect(getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument();
-    const selectedMask = store.getState().dataMask[999];
+    const { 999: selectedMask } = store.getState().dataMask;
     act(() => {
       store.dispatch(
         updateDataMask(999, {
