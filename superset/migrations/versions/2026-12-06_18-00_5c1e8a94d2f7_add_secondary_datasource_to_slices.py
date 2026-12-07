@@ -14,13 +14,14 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Add the trusted secondary datasource columns to slices.
+"""Add the trusted secondary datasource columns to chart tables.
 
 Adds nullable ``secondary_datasource_id`` and ``secondary_datasource_type``
-columns that record the Dataset B a multi-dataset Mixed Timeseries chart was
-saved with after an access check. Existing rows stay NULL, so no chart gains
-access until it is saved again. Downgrading drops the columns, which removes
-every recorded secondary and restores primary-only dashboard access.
+columns to ``slices`` and its ``slices_version`` shadow table. They record the
+Dataset B a multi-dataset Mixed Timeseries chart was saved with after an access
+check. Existing rows stay NULL, so no chart gains access until it is saved
+again. Downgrading drops the columns, which removes every recorded secondary
+and restores primary-only dashboard access.
 
 Revision ID: 5c1e8a94d2f7
 Revises: e399e0f6519e
@@ -35,17 +36,21 @@ revision = "5c1e8a94d2f7"
 down_revision = "e399e0f6519e"
 
 TABLE_NAME = "slices"
+VERSION_TABLE_NAME = "slices_version"
+TABLE_NAMES = (TABLE_NAME, VERSION_TABLE_NAME)
 
 
 def upgrade() -> None:
     """Add the nullable secondary datasource columns."""
-    add_columns(
-        TABLE_NAME,
-        Column("secondary_datasource_id", Integer(), nullable=True),
-        Column("secondary_datasource_type", String(200), nullable=True),
-    )
+    for table_name in TABLE_NAMES:
+        add_columns(
+            table_name,
+            Column("secondary_datasource_id", Integer(), nullable=True),
+            Column("secondary_datasource_type", String(200), nullable=True),
+        )
 
 
 def downgrade() -> None:
     """Drop the secondary datasource columns."""
-    drop_columns(TABLE_NAME, "secondary_datasource_id", "secondary_datasource_type")
+    for table_name in reversed(TABLE_NAMES):
+        drop_columns(table_name, "secondary_datasource_id", "secondary_datasource_type")

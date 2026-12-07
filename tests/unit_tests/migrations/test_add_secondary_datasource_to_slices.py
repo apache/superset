@@ -32,6 +32,8 @@ migration = import_module(
 )
 
 TABLE_NAME = migration.TABLE_NAME
+VERSION_TABLE_NAME = migration.VERSION_TABLE_NAME
+TABLE_NAMES = (TABLE_NAME, VERSION_TABLE_NAME)
 SECONDARY_COLUMNS = {
     "secondary_datasource_id",
     "secondary_datasource_type",
@@ -40,23 +42,24 @@ SECONDARY_COLUMNS = {
 
 @pytest.fixture
 def engine() -> Engine:
-    """Create a minimal pre-migration slices table."""
+    """Create minimal pre-migration live and version chart tables."""
     engine = create_engine("sqlite:///:memory:")
     metadata = MetaData()
-    Table(
-        TABLE_NAME,
-        metadata,
-        Column("id", Integer, primary_key=True),
-        Column("slice_name", String(250), nullable=False),
-    )
+    for table_name in TABLE_NAMES:
+        Table(
+            table_name,
+            metadata,
+            Column("id", Integer, primary_key=True),
+            Column("slice_name", String(250), nullable=False),
+        )
     metadata.create_all(engine)
     return engine
 
 
-def _columns(engine: Engine) -> dict[str, dict[str, object]]:
+def _columns(engine: Engine, table_name: str) -> dict[str, dict[str, object]]:
     return {
         str(column["name"]): column
-        for column in inspect(engine).get_columns(TABLE_NAME)
+        for column in inspect(engine).get_columns(table_name)
     }
 
 
@@ -66,14 +69,17 @@ def test_revision_chain() -> None:
     assert migration.down_revision == "e399e0f6519e"
 
 
-def test_upgrade_adds_nullable_secondary_datasource_columns(engine: Engine) -> None:
+@pytest.mark.parametrize("table_name", TABLE_NAMES)
+def test_upgrade_adds_nullable_secondary_datasource_columns(
+    engine: Engine, table_name: str
+) -> None:
     """upgrade() adds the trusted reference without changing existing rows."""
     with engine.begin() as connection:
         context = MigrationContext.configure(connection)
         with Operations.context(context):
             migration.upgrade()
 
-    columns = _columns(engine)
+    columns = _columns(engine, table_name)
     assert SECONDARY_COLUMNS <= columns.keys()
     assert columns["secondary_datasource_id"]["nullable"] is True
     assert isinstance(columns["secondary_datasource_id"]["type"], Integer)
@@ -83,7 +89,10 @@ def test_upgrade_adds_nullable_secondary_datasource_columns(engine: Engine) -> N
     assert secondary_type.length == 200
 
 
-def test_downgrade_removes_secondary_datasource_columns(engine: Engine) -> None:
+@pytest.mark.parametrize("table_name", TABLE_NAMES)
+def test_downgrade_removes_secondary_datasource_columns(
+    engine: Engine, table_name: str
+) -> None:
     """downgrade() restores the primary-only slices schema."""
     with engine.begin() as connection:
         context = MigrationContext.configure(connection)
@@ -91,7 +100,7 @@ def test_downgrade_removes_secondary_datasource_columns(engine: Engine) -> None:
             migration.upgrade()
             migration.downgrade()
 
-    assert SECONDARY_COLUMNS.isdisjoint(_columns(engine))
+    assert SECONDARY_COLUMNS.isdisjoint(_columns(engine, table_name))
 
 
 def test_upgrade_and_downgrade_are_idempotent(engine: Engine) -> None:
@@ -104,4 +113,5 @@ def test_upgrade_and_downgrade_are_idempotent(engine: Engine) -> None:
             migration.downgrade()
             migration.downgrade()
 
-    assert SECONDARY_COLUMNS.isdisjoint(_columns(engine))
+    for table_name in TABLE_NAMES:
+        assert SECONDARY_COLUMNS.isdisjoint(_columns(engine, table_name))
