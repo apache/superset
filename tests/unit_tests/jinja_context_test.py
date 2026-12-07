@@ -4566,6 +4566,50 @@ def test_time_macros_see_the_x_axis_filter_the_factory_inserts(
         )
 
 
+def _replayed_legacy_request() -> dict[str, Any]:
+    """A saved legacy chart's query replayed as stored: no x-axis, no granularity.
+
+    Its time column is only in the chart's form data, as ``granularity_sqla``.
+    """
+    return {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [
+            {
+                "is_timeseries": True,
+                "filters": [
+                    {
+                        "col": "created_at",
+                        "op": "TEMPORAL_RANGE",
+                        "val": "2000-01-01 : 2001-01-01",
+                    },
+                ],
+                "time_range": "2004-01-01 : 2005-01-01",
+            }
+        ],
+        "form_data": {
+            "granularity_sqla": "ds",
+            "extra_form_data": {"time_range": "2004-01-01 : 2005-01-01"},
+        },
+    }
+
+
+@pytest.mark.parametrize("shape", ["json", "form", "async"])
+def test_time_macros_follow_a_replayed_legacy_time_column(shape: str) -> None:
+    """The macros read a legacy chart's time column from its form data.
+
+    The query context factory takes it from there for a replayed timeseries
+    query without a granularity, so the range lands on ds and created_at
+    keeps its saved range; the macros return the same ranges.
+    """
+    database, table = _time_scope_table()
+    with _chart_data_request(shape, _replayed_legacy_request()):
+        cache = ExtraCache(database=database, table=table)
+        assert cache.get_time_filter("created_at").time_range == (
+            "2000-01-01 : 2001-01-01"
+        )
+        assert cache.get_time_filter("ds").time_range == "2004-01-01 : 2005-01-01"
+
+
 def test_get_time_filter_follows_a_dashboard_time_column_override() -> None:
     """The time filter the override replaces is no longer the chart's own range."""
     database, table = _time_scope_table()

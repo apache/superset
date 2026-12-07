@@ -1194,6 +1194,38 @@ def _create_temporal_filter(
     return new_filter
 
 
+def _replayed_legacy_time_column(
+    form_data: dict[str, Any],
+    chart_form_data: dict[str, Any] | None,
+    datasource: Any,
+) -> str | None:
+    """Return the time column of a replayed legacy chart query, if any.
+
+    A timeseries query saved before the x-axis control existed has no x-axis
+    and no granularity; its time column is the chart form data's
+    ``granularity``, else ``granularity_sqla``, when that is a datetime
+    column, as the query context factory resolves it (``_apply_granularity``).
+    """
+    if not chart_form_data or form_data.get("x_axis") or chart_form_data.get("x_axis"):
+        return None
+    if not form_data.get("is_timeseries"):
+        return None
+    # pylint: disable=import-outside-toplevel
+    from superset.common.utils.time_range_utils import get_column_types
+
+    column_types: dict[str, bool] = get_column_types(datasource)
+    for candidate in (
+        chart_form_data.get("granularity"),
+        chart_form_data.get("granularity_sqla"),
+    ):
+        name: object = (
+            candidate.get("sqlExpression") if isinstance(candidate, dict) else candidate
+        )
+        if isinstance(name, str) and column_types.get(name):
+            return name
+    return None
+
+
 def _time_range_target_filters(  # pylint: disable=too-many-arguments
     form_data: dict[str, Any],
     temporal_filters: list[AdhocFilterClause],
@@ -1252,6 +1284,7 @@ def _time_range_target_filters(  # pylint: disable=too-many-arguments
         granularity_sqla_override
         or form_data.get("granularity_sqla")
         or form_data.get("granularity")
+        or _replayed_legacy_time_column(form_data, chart_form_data, datasource)
     )
     subjects: list[object] = [
         filter_.get("subject") if filter_.get("expressionType") == "SIMPLE" else None
