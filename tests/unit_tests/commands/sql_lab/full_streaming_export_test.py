@@ -372,3 +372,20 @@ def test_rls_resolves_the_schema_the_way_sql_lab_does(mocker: MockerFixture) -> 
     command._get_sql_and_database()  # noqa: SLF001
 
     assert schemas.call_args.args[2] == "from_the_uri"
+
+
+def test_a_script_unsafe_to_rerun_is_refused_rather_than_served_from_storage() -> None:
+    """The parent command answers a non-read-only script with the stored
+    results, which carry the cap this export removes -- and that path skips
+    ``_get_sql_and_database`` entirely, so no refusal ever runs. The file
+    would be a "full" export of SQL_MAX_ROW rows, reported as 0 rows because
+    the progress callback never fires, while the same query as xlsx is
+    refused with a 400."""
+    command = _command(
+        executed_sql="CREATE TEMP TABLE x AS SELECT 1; SELECT * FROM x LIMIT 100001"
+    )
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command.run()
+
+    assert excinfo.value.status == 400
