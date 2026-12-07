@@ -170,3 +170,17 @@ test('AddControlLabel uses the body font size', () => {
     fontSize: `${supersetTheme.fontSize}px`,
   });
 });
+
+// The "drop here or click" prompt wraps onto a second line when the control
+// panel is narrow. A fixed height would leave the wrapped text overflowing
+// (vertically centered) into the selected value rendered above it, so the
+// prompt may only declare a minimum height. jsdom has no layout engine, so the
+// guard asserts the style rule that governs growth rather than rendered
+// geometry.
+test('AddControlLabel grows with wrapped text instead of using a fixed height', () => {
+  render(<AddControlLabel data-test="add-label" />);
+  const style = window.getComputedStyle(screen.getByTestId('add-label'));
+  const singleLineHeight = `${supersetTheme.sizeUnit * 6}px`;
+  expect(style.minHeight).toBe(singleLineHeight);
+  expect(style.height).not.toBe(singleLineHeight);
+});
