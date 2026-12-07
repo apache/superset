@@ -17,6 +17,8 @@
 from typing import Any, Callable, Optional, TYPE_CHECKING, Union
 
 from flask_appbuilder import Model
+from flask_appbuilder.models.filters import BaseFilter
+from flask_babel import lazy_gettext
 from sqlalchemy import and_, exists, false, or_, select, true
 from sqlalchemy.sql.elements import BooleanClauseList, ColumnElement
 
@@ -283,3 +285,35 @@ def is_excluded_by_extra_access(asset_kind: str, id_value: int) -> bool:
     return bool(
         db.session.execute(select(exists().where(excluded_id == id_value))).scalar()
     )
+
+
+class BaseAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+    """
+    Global search for a list view: the term is matched with ILIKE against
+    every column from ``get_columns``, OR-ed.
+
+    Subclass it per resource, set ``arg_name`` and register it in the API's
+    ``search_filters``. Return columns of the listed model only: a to-many
+    join would repeat rows.
+    """
+
+    name = lazy_gettext("All Text")
+
+    def get_columns(self) -> list[ColumnElement[Any]]:
+        """The column expressions the search term is matched against."""
+        raise NotImplementedError
+
+    def apply(self, query: "Query", value: Any) -> "Query":
+        # pylint: disable=import-outside-toplevel
+        from superset.daos.base import _escape_like
+
+        # ``x ILIKE NULL`` matches no rows, so neither does ``None``.
+        if value is None:
+            return query.filter(false())
+        term = str(value).strip()
+        if not term:
+            return query
+        pattern = f"%{_escape_like(term)}%"
+        return query.filter(
+            or_(*(column.ilike(pattern, escape="\\") for column in self.get_columns()))
+        )

@@ -179,6 +179,43 @@ test('renders chart customization divider in horizontal mode', () => {
   ).toBeInTheDocument();
 });
 
+test('uses the orientation prop over the saved filter bar orientation', () => {
+  const horizontalStore = {
+    ...mockStoreForCustomization,
+    dashboardInfo: {
+      ...mockStoreForCustomization.dashboardInfo,
+      filterBarOrientation: FilterBarOrientation.Horizontal,
+    },
+  };
+
+  const { useSelector } = jest.requireMock('react-redux');
+  useSelector.mockImplementation(
+    (selector: (state: typeof horizontalStore) => unknown) =>
+      selector(horizontalStore),
+  );
+
+  const divider: ChartCustomizationDivider = {
+    id: 'CHART_CUSTOMIZATION_DIVIDER-abc123',
+    type: ChartCustomizationType.Divider,
+    title: 'Drawer Divider',
+    description: 'Drawer description',
+    removed: false,
+  };
+
+  render(
+    <FilterControls
+      {...defaultProps}
+      chartCustomizationValues={[divider]}
+      orientation={FilterBarOrientation.Vertical}
+    />,
+  );
+
+  expect(screen.queryByTestId('container')).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('heading', { name: 'Drawer Divider' }),
+  ).toBeInTheDocument();
+});
+
 test('does not render removed chart customization dividers', () => {
   const dividers: ChartCustomizationDivider[] = [
     {

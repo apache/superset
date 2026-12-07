@@ -998,6 +998,30 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         )
 
     @classmethod
+    def get_disallowed_sql_functions(cls) -> set[str]:
+        """
+        Resolve the configured disallowed SQL functions for this engine spec.
+
+        ``DISALLOWED_SQL_FUNCTIONS`` is keyed by the ``engine`` string. A spec that
+        subclasses another one carries its own ``engine`` string (e.g. ``mariadb``
+        subclasses ``mysql``; ``clickhousedb`` subclasses ``clickhouse``), so a
+        direct keyed lookup on the subclass resolves to an empty set and silently
+        drops the parent's configured functions. Walk the engine-spec class
+        hierarchy and union the entries configured for every ``engine`` string it
+        inherits, so a dialect subclass picks up its ancestors' functions as well
+        as any configured under its own ``engine`` string.
+        """
+        configured: dict[str, Collection[str]] = app.config.get(
+            "DISALLOWED_SQL_FUNCTIONS", {}
+        )
+        functions: set[str] = set()
+        for klass in cls.__mro__:
+            engine = klass.__dict__.get("engine")
+            if engine:
+                functions.update(configured.get(engine, ()))
+        return functions
+
+    @classmethod
     def is_oauth2_enabled(cls) -> bool:
         return (
             cls.supports_oauth2
@@ -1847,6 +1871,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             return data
         except Exception as ex:
             raise cls.get_dbapi_mapped_exception(ex) from ex
+
+    @classmethod
+    def has_fetch_memory_cap(cls) -> bool:
+        """
+        Whether ``fetch_data`` may stop early to stay within a memory budget.
+
+        Engines that return ``True`` honor
+        ``superset.utils.fetch_memory_cap.fetch_memory_cap_disabled`` so callers
+        that do not render the result (e.g. downloads) can fetch every row.
+        Callers also use this to keep capped and uncapped results apart in the
+        results cache, so return ``True`` whenever the engine can be configured
+        to cap, even while the cap is turned off.
+        """
+        return False
+
+    @classmethod
+    def get_fetch_memory_cap(cls) -> int | None:
+        """Return the fetch budget in MiB for rendered-result cache identity."""
+        return None
 
     @classmethod
     def fetch_data_with_cursor(
