@@ -10854,6 +10854,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagPostBulkResponseObject": {
@@ -11093,6 +11096,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TagRestApi.put": {
@@ -11111,6 +11117,9 @@
             "type": "array"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "TaggedObjectEntityResponseSchema": {
