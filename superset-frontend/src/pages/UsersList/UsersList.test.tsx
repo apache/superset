@@ -17,7 +17,9 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import configureStore from 'redux-mock-store';
+import rison from 'rison';
+import userEvent from '@testing-library/user-event';
+import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
   render,
@@ -26,13 +28,14 @@ import {
   waitFor,
   act,
   within,
+  selectPillOption,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import UsersList from './index';
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 const rolesEndpoint = 'glob:*/security/roles/?*';
@@ -63,11 +66,13 @@ const mockUsers = Array.from({ length: 5 }, (_, i) => ({
   username: `user${i}`,
 }));
 
-fetchMock.get(usersEndpoint, {
+const usersResponse = {
   ids: [2, 0, 1, 3, 4],
   result: mockUsers,
   count: 5,
-});
+};
+
+fetchMock.get(usersEndpoint, usersResponse, { name: usersEndpoint });
 
 fetchMock.get(rolesEndpoint, {
   ids: [2, 0, 1],
@@ -94,104 +99,201 @@ const mockUser = {
   ],
 };
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('UsersList', () => {
-  async function renderAndWait() {
-    const mounted = act(async () => {
-      const mockedProps = {};
-      render(
-        <MemoryRouter>
-          <QueryParamProvider adapter={ReactRouter5Adapter}>
-            <UsersList user={mockUser} {...mockedProps} />
-          </QueryParamProvider>
-        </MemoryRouter>,
-        { useRedux: true, store },
-      );
-    });
-    return mounted;
+async function renderAndWait(initialEntries?: string[]) {
+  const mounted = act(async () => {
+    const mockedProps = {};
+    render(
+      <MemoryRouter initialEntries={initialEntries}>
+        <QueryParamProvider adapter={ReactRouter5Adapter}>
+          <UsersList user={mockUser} {...mockedProps} />
+        </QueryParamProvider>
+      </MemoryRouter>,
+      { useRedux: true, store },
+    );
+  });
+  return mounted;
+}
+
+type UsersQuery = {
+  page: number;
+  filters?: { col: string; opr: string; value: unknown }[];
+};
+
+function latestUsersQuery(): UsersQuery {
+  const calls = fetchMock.callHistory.calls(usersEndpoint);
+  const { url } = calls[calls.length - 1];
+  return rison.decode(new URL(url).searchParams.get('q')!) as UsersQuery;
+}
+
+const searchSmith = { col: 'username', opr: 'user_all_text', value: 'smith' };
+
+beforeEach(() => {
+  fetchMock.clearHistory();
+});
+
+test('renders', async () => {
+  await renderAndWait();
+  expect(await screen.findByText('List Users')).toBeInTheDocument();
+});
+
+test('fetches users on load', async () => {
+  await renderAndWait();
+  await waitFor(() => {
+    const calls = fetchMock.callHistory.calls(usersEndpoint);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+test('fetches roles on load', async () => {
+  await renderAndWait();
+  await waitFor(() => {
+    const calls = fetchMock.callHistory.calls(rolesEndpoint);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+test('renders filters options', async () => {
+  await renderAndWait();
+
+  expect(screen.getAllByTestId('filters-search')).toHaveLength(1);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
+    'placeholder',
+    'Search users',
+  );
+
+  // Select and datetime filters render as compact pill buttons
+  const pills = screen.getAllByTestId('compact-filter-pill');
+  const pillLabels = pills.map(p => p.textContent ?? '');
+  expect(pillLabels.some(l => /roles/i.test(l))).toBe(true);
+  expect(pillLabels.some(l => /is active\?/i.test(l))).toBe(true);
+});
+
+test('global search asks the server to match any user column', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    '  smith {Enter}',
+  );
+
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([searchSmith]),
+  );
+});
+
+test('global search and field filters are sent together and cleared independently', async () => {
+  await renderAndWait();
+  const search = screen.getByRole('textbox', { name: 'Search' });
+
+  await userEvent.type(search, 'smith{Enter}');
+  await selectPillOption('No', 'Is active?');
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([
+      searchSmith,
+      { col: 'active', opr: 'eq', value: false },
+    ]),
+  );
+
+  await userEvent.clear(search);
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([
+      { col: 'active', opr: 'eq', value: false },
+    ]),
+  );
+
+  await userEvent.type(search, 'smith{Enter}');
+  await userEvent.click(
+    screen.getByRole('button', { name: /clear is active\? filter/i }),
+  );
+  await waitFor(() =>
+    expect(latestUsersQuery().filters).toEqual([searchSmith]),
+  );
+  expect(search).toHaveValue('smith');
+});
+
+test('a whitespace-only search does not filter', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    '   {Enter}',
+  );
+
+  // The blank term refetches, and no request carries a filter.
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(usersEndpoint).length).toBeGreaterThan(
+      1,
+    ),
+  );
+  fetchMock.callHistory.calls(usersEndpoint).forEach(({ url }) => {
+    const query = rison.decode(new URL(url).searchParams.get('q')!);
+    expect(query).not.toHaveProperty('filters');
+  });
+});
+
+test('searching from a later page starts over from the first page', async () => {
+  // Enough users for three pages of 25.
+  fetchMock.modifyRoute(usersEndpoint, {
+    response: { ...usersResponse, count: 60 },
+  });
+  try {
+    await renderAndWait(['/users/?pageIndex=2']);
+    await waitFor(() => expect(latestUsersQuery().page).toBe(2));
+
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Search' }),
+      'smith{Enter}',
+    );
+
+    await waitFor(() =>
+      expect(latestUsersQuery()).toEqual(
+        expect.objectContaining({ page: 0, filters: [searchSmith] }),
+      ),
+    );
+  } finally {
+    fetchMock.modifyRoute(usersEndpoint, { response: usersResponse });
   }
-  beforeEach(() => {
-    fetchMock.clearHistory();
-  });
+});
 
-  test('renders', async () => {
-    await renderAndWait();
-    expect(await screen.findByText('List Users')).toBeInTheDocument();
-  });
+test('renders correct list columns', async () => {
+  await renderAndWait();
 
-  test('fetches users on load', async () => {
-    await renderAndWait();
-    await waitFor(() => {
-      const calls = fetchMock.callHistory.calls(usersEndpoint);
-      expect(calls.length).toBeGreaterThan(0);
-    });
-  });
+  const table = screen.getByRole('table');
+  expect(table).toBeInTheDocument();
 
-  test('fetches roles on load', async () => {
-    await renderAndWait();
-    await waitFor(() => {
-      const calls = fetchMock.callHistory.calls(rolesEndpoint);
-      expect(calls.length).toBeGreaterThan(0);
-    });
-  });
+  const fnameColumn = await within(table).findByTitle('First name');
+  const lnameColumn = await within(table).findByTitle('Last name');
+  const usernameColumn = await within(table).findByTitle('Username');
+  const emailColumn = await within(table).findByTitle('Email');
+  const rolesColumn = await within(table).findByTitle('Roles');
+  const actionsColumn = await within(table).findByTitle('Actions');
+  const activeColumn = await within(table).findByTitle('Is active?');
 
-  test('renders filters options', async () => {
-    await renderAndWait();
+  expect(fnameColumn).toBeInTheDocument();
+  expect(lnameColumn).toBeInTheDocument();
+  expect(usernameColumn).toBeInTheDocument();
+  expect(emailColumn).toBeInTheDocument();
+  expect(rolesColumn).toBeInTheDocument();
+  expect(activeColumn).toBeInTheDocument();
+  expect(actionsColumn).toBeInTheDocument();
+});
 
-    // The compact filter UI shows: only the first search filter as an input,
-    // and select/datetime filters as pill buttons. Only "First name" search
-    // renders (subsequent search filters are hidden — one search box per page).
-    expect(screen.getByTestId('filters-search')).toBeInTheDocument();
+test('opens add modal when Add User button is clicked', async () => {
+  await renderAndWait();
 
-    // Select and datetime filters render as compact pill buttons
-    const pills = screen.getAllByTestId('compact-filter-pill');
-    const pillLabels = pills.map(p => p.textContent ?? '');
-    expect(pillLabels.some(l => /roles/i.test(l))).toBe(true);
-    expect(pillLabels.some(l => /is active\?/i.test(l))).toBe(true);
-  });
+  const addButton = screen.getByTestId('add-user-button');
+  fireEvent.click(addButton);
 
-  test('renders correct list columns', async () => {
-    await renderAndWait();
+  expect(screen.queryByTestId('Add User-modal')).toBeInTheDocument();
+});
 
-    const table = screen.getByRole('table');
-    expect(table).toBeInTheDocument();
+test('open edit modal when edit button is clicked', async () => {
+  await renderAndWait();
 
-    const fnameColumn = await within(table).findByTitle('First name');
-    const lnameColumn = await within(table).findByTitle('Last name');
-    const usernameColumn = await within(table).findByTitle('Username');
-    const emailColumn = await within(table).findByTitle('Email');
-    const rolesColumn = await within(table).findByTitle('Roles');
-    const actionsColumn = await within(table).findByTitle('Actions');
-    const activeColumn = await within(table).findByTitle('Is active?');
-
-    expect(fnameColumn).toBeInTheDocument();
-    expect(lnameColumn).toBeInTheDocument();
-    expect(usernameColumn).toBeInTheDocument();
-    expect(emailColumn).toBeInTheDocument();
-    expect(rolesColumn).toBeInTheDocument();
-    expect(activeColumn).toBeInTheDocument();
-    expect(actionsColumn).toBeInTheDocument();
-  });
-
-  test('opens add modal when Add User button is clicked', async () => {
-    await renderAndWait();
-
-    const addButton = screen.getByTestId('add-user-button');
-    fireEvent.click(addButton);
-
-    expect(screen.queryByTestId('Add User-modal')).toBeInTheDocument();
-  });
-
-  test('open edit modal when edit button is clicked', async () => {
-    await renderAndWait();
-
-    const table = screen.getByRole('table');
-    expect(table).toBeInTheDocument();
-    const editAction = within(table).queryAllByTestId(
-      'user-list-edit-action',
-    )[0];
-    expect(editAction).toBeInTheDocument();
-    fireEvent.click(editAction);
-    expect(screen.queryByTestId('Edit User-modal')).toBeInTheDocument();
-  });
+  const table = screen.getByRole('table');
+  expect(table).toBeInTheDocument();
+  const [editAction] = within(table).queryAllByTestId('user-list-edit-action');
+  expect(editAction).toBeInTheDocument();
+  fireEvent.click(editAction);
+  expect(screen.queryByTestId('Edit User-modal')).toBeInTheDocument();
 });

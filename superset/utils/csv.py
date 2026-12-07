@@ -17,7 +17,9 @@
 import logging
 import urllib.request
 from contextlib import closing
+from csv import QUOTE_NONE
 from decimal import Decimal
+from numbers import Real
 from typing import Any, Optional, Union
 from urllib.error import URLError
 
@@ -95,6 +97,35 @@ def format_decimal(value: Any) -> Any:
     )
 
 
+def _escape_csv_cell(value: Any, decimal_separator: str) -> Any:
+    if isinstance(value, str):
+        return escape_value(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        # Preserve precision without applying formula escaping to numeric text.
+        return format_decimal(value).replace(".", decimal_separator)
+    if (
+        decimal_separator != "."
+        and isinstance(value, Real)
+        and not isinstance(value, (bool, int))
+        and pd.notna(value)
+    ):
+        return str(value).replace(".", decimal_separator)
+    return value
+
+
+def _with_default_escapechar(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Add an escape character to ``to_csv`` arguments only where one is needed.
+
+    An escape character makes the writer double every backslash in the data
+    (C:\\Users becomes C:\\\\Users). Only QUOTE_NONE, which cannot quote a
+    delimiter or a line break, needs one; Python 3.10's writer also wanted one
+    for a NUL character (#28755), which Python 3.11 writes without it.
+    """
+    if kwargs.get("quoting") == QUOTE_NONE and kwargs.get("escapechar") is None:
+        return {**kwargs, "escapechar": "\\"}
+    return kwargs
+
+
 def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     def escape_values(v: Any) -> Union[str, Any]:
         return escape_value(v) if isinstance(v, str) else v
@@ -119,18 +150,38 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
     # Escape csv headers
     df = df.rename(columns=escape_values)
 
-    # Escape csv values. Iterate by index label (via ``items``) rather than by
-    # positional offset so the escaped value is written back to the correct row
-    # even when the DataFrame has a non-default index (e.g. the flattened
-    # MultiIndex produced by pivot_table_v2 post-processing). Pairing positional
-    # indices with the label-based ``.at`` accessor would otherwise create
-    # phantom rows and corrupt the output. Only string cells are reassigned, so
-    # the dtype of mixed object columns (e.g. nullable integers) is preserved.
-    for name, column in df.items():
-        if pd.api.types.is_string_dtype(column.dtype):
-            for label, value in column.items():
-                if isinstance(value, str):
-                    df.at[label, name] = escape_value(value)
+    # Escape by physical position: row labels and verbose column names can
+    # repeat after pivot/flatten. Label-based assignment would overwrite every
+    # matching cell. Keep numeric dtypes for pandas; explicitly format numbers
+    # only in object columns, matching streaming CSV exports.
+    decimal_separator = kwargs.get("decimal", ".")
+    for column_position, (_, column) in enumerate(df.items()):
+        if isinstance(column.dtype, pd.CategoricalDtype):
+            # A categorical column is not a string dtype, so the branch below
+            # skips it, but its categories can be strings and are written out
+            # like any other cell. ``map`` escapes each category once and keeps
+            # the column categorical; when two categories escape to the same
+            # text it returns a plain column instead, which writes the same
+            # values. ``map`` also re-infers the categories' dtype, which would
+            # rewrite object categories holding no strings (a big integer as a
+            # rounded float, a timestamp without its time), so a column is only
+            # mapped when one of its categories needs escaping, as for the axis
+            # levels below.
+            if needs_escaping(column.cat.categories):
+                df.isetitem(column_position, column.map(escape_values))
+        elif pd.api.types.is_string_dtype(column.dtype):
+            # Iterating a pandas 3 ``str`` column boxes every value on its way
+            # out of the Arrow-backed array, which costs about as much as the
+            # escaping itself; an object array hands over the same values
+            # without it.
+            escaped = [
+                _escape_csv_cell(value, decimal_separator)
+                for value in column.to_numpy(dtype=object)
+            ]
+            df.isetitem(
+                column_position,
+                pd.Series(escaped, index=column.index, dtype=column.dtype),
+            )
 
     # Row labels and axis names are written out whenever the caller asks for the
     # index, which both export paths do once post-processing has replaced the
@@ -167,8 +218,8 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
             # and the levels of a ``MultiIndex`` have to be unique. Reading the
             # row values and factorizing folds a collision onto one code.
             rebuilt = [
-                pd.factorize(values.map(escape_values))
-                if needs_escaping(values := index.get_level_values(position))
+                pd.factorize(row_values.map(escape_values))
+                if needs_escaping(row_values := index.get_level_values(position))
                 else (index.codes[position], level)
                 for position, level in enumerate(index.levels)
             ]
@@ -190,7 +241,7 @@ def df_to_escaped_csv(df: pd.DataFrame, **kwargs: Any) -> Any:
         [escape_values(name) for name in df.columns.names]
     )
 
-    return df.to_csv(escapechar="\\", **kwargs)
+    return df.to_csv(**_with_default_escapechar(kwargs))
 
 
 def get_chart_csv_data(

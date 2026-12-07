@@ -40,6 +40,7 @@ import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { useDispatch, useSelector } from 'react-redux';
 import { Drawer, EmptyState, Loading } from '@superset-ui/core/components';
 import { ErrorBoundary, BasicErrorAlert } from 'src/components';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import BuilderComponentPane from 'src/dashboard/components/BuilderComponentPane';
 import DashboardHeader from 'src/dashboard/components/Header';
 import HeadlessAutoRefresh from 'src/dashboard/components/Header/HeadlessAutoRefresh';
@@ -95,6 +96,8 @@ import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { getRootLevelTabsComponent, shouldFocusTabs } from './utils';
 import DashboardContainer from './DashboardContainer';
 import { useNativeFilters } from './state';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 import DashboardWrapper from './DashboardWrapper';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
@@ -262,6 +265,38 @@ const VersionHistoryColumn = styled.div<{
       height: calc(100vh - ${bottomOffset}px);
     }
   `}
+`;
+
+// Host-only. Contributions arrive by registering at `dashboard.sidebar`,
+// not by finding this element and portaling into it.
+const EXTENSION_SIDEBAR_COLUMN_ID = 'superset-dashboard-extension-sidebar';
+
+/**
+ * The column extensions contribute a dashboard-side panel into.
+ *
+ * `&:empty` is load-bearing: laid out with nothing in it, the column still
+ * covers the right-hand edge of the grid and swallows clicks meant for the
+ * charts under it. The height stops at the viewport bottom rather than
+ * running `100vh` from below the header, which would push its last rows off
+ * the screen.
+ */
+const ExtensionSidebarColumn = styled.div`
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: calc(100vh - ${MAIN_HEADER_HEIGHT}px);
+  z-index: 99;
+  /* An implicit third track (DashboardWrapper declares two: auto 1fr),
+     sized to its content -- so capped, or a wide contribution takes the
+     width it asks for out of the chart area beside it. */
+  max-width: min(400px, 33vw);
+  overflow-x: hidden;
+
+  &:empty {
+    display: none;
+  }
 `;
 
 const DashboardContentWrapper = styled.div`
@@ -538,16 +573,20 @@ const DashboardBuilder = () => {
   const dispatch = useDispatch();
   const uiConfig = useUiConfig();
   const theme = useTheme();
-  // Standalone/embedded consumers (standalone=1/2/3) render their own chrome
-  // and may hide DashboardHeader entirely (see hideDashboardHeader below),
-  // which is the only place the mobile filter drawer's trigger lives. Rather
-  // than leave native filters unreachable in that case, standalone views
-  // always get the desktop layout -- matching the pre-existing behavior the
-  // docs already promise for embedded dashboards.
-  const standaloneMode = getUrlParam(URL_PARAMS.standalone);
+  // Standalone views (standalone=1/2/3), embedded dashboards and uiConfig
+  // hideTitle render their own chrome and may hide DashboardHeader entirely
+  // (see hideDashboardHeader below), which is the only place the mobile
+  // filter drawer's trigger lives. Rather than leave native filters
+  // unreachable in those cases, they always get the desktop layout, as the
+  // docs promise for embedded dashboards.
+  const standaloneMode =
+    getUrlParam(URL_PARAMS.standalone) ?? DashboardStandaloneMode.None;
   const isMobileViewport = useIsMobile();
   const isNotMobile =
-    !isMobileViewport || standaloneMode !== DashboardStandaloneMode.None;
+    !isMobileViewport ||
+    standaloneMode !== DashboardStandaloneMode.None ||
+    isEmbedded() ||
+    uiConfig.hideTitle;
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Reset the drawer's open state when leaving mobile mode so it doesn't
@@ -768,6 +807,11 @@ const DashboardBuilder = () => {
             mid-capture. */}
         {hideDashboardHeader && !isReport && <HeadlessAutoRefresh />}
         {showFilterBar &&
+          filterBarOrientation === FilterBarOrientation.Horizontal &&
+          !hideFilterBar && (
+            <VisuallyHidden as="h2">{t('Filters')}</VisuallyHidden>
+          )}
+        {showFilterBar &&
           filterBarOrientation === FilterBarOrientation.Horizontal && (
             <HorizontalFilterBarGate
               data-test="dashboard-filter-bar-gate"
@@ -869,6 +913,7 @@ const DashboardBuilder = () => {
           hidden={hideFilterBar}
           data-test="dashboard-filters-panel"
         >
+          <VisuallyHidden as="h2">{t('Filters')}</VisuallyHidden>
           <StickyPanel ref={containerRef} width={filterBarWidth}>
             <ErrorBoundary>
               <div
@@ -963,6 +1008,13 @@ const DashboardBuilder = () => {
         )}
       </StyledHeader>
       <StyledContent fullSizeChartId={fullSizeChartId}>
+        <VisuallyHidden as="h2">{t('Dashboard content')}</VisuallyHidden>
+        {/* Not in a capture: a report or thumbnail is rendered by a headless
+            browser signed in as a real user, so an unguarded slot draws one
+            editor's workflow UI into a PNG emailed to everyone else. */}
+        {!isReport && (
+          <ViewListExtension viewId={ViewLocations.dashboard.panel} />
+        )}
         <DashboardContentWrapper
           data-test="dashboard-content-wrapper"
           className={cx('dashboard', editMode && 'dashboard--editing')}
@@ -1066,6 +1118,13 @@ const DashboardBuilder = () => {
           </StyledDashboardContent>
         </DashboardContentWrapper>
       </StyledContent>
+      {/* Guarded like `dashboard.panel` above, the column included, so a
+          report lays out no track for it at all. */}
+      {!isReport && (
+        <ExtensionSidebarColumn id={EXTENSION_SIDEBAR_COLUMN_ID}>
+          <ViewListExtension viewId={ViewLocations.dashboard.sidebar} />
+        </ExtensionSidebarColumn>
+      )}
       {/* Guests have no version history to show; keep its viewport-sized host
           out of embedded documents so it cannot affect iframe sizing. */}
       {isFeatureEnabled(FeatureFlag.VersionHistory) && !isEmbedded() && (

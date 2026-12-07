@@ -48,6 +48,7 @@ export const MAX_SESSION_LOG_ENTRIES = 50;
 interface OpenPanelAction {
   type: typeof OPEN_VERSION_HISTORY_PANEL;
   entityType: VersionedEntityType;
+  focusCloseOnOpen: boolean;
 }
 
 interface ClosePanelAction {
@@ -136,9 +137,11 @@ export type VersionHistoryAction =
 
 export const openVersionHistoryPanel = (
   entityType: VersionedEntityType,
+  { focusCloseOnOpen = false } = {},
 ): OpenPanelAction => ({
   type: OPEN_VERSION_HISTORY_PANEL,
   entityType,
+  focusCloseOnOpen,
 });
 
 export const closeVersionHistoryPanel = (): ClosePanelAction => ({
@@ -254,12 +257,18 @@ export default function versionHistoryReducer(
 ): VersionHistoryState {
   switch (action.type) {
     case OPEN_VERSION_HISTORY_PANEL:
-      return { ...state, isPanelOpen: true, entityType: action.entityType };
+      return {
+        ...state,
+        isPanelOpen: true,
+        entityType: action.entityType,
+        focusCloseOnOpen: action.focusCloseOnOpen,
+      };
     case CLOSE_VERSION_HISTORY_PANEL:
       // Closing the panel also exits any active preview.
       return {
         ...state,
         isPanelOpen: false,
+        focusCloseOnOpen: false,
         preview: null,
         isPreviewApplying: false,
       };
@@ -383,6 +392,10 @@ export const selectVersionHistory = (state: VersionHistoryRootState) =>
 export const selectIsVersionHistoryPanelOpen = (
   state: VersionHistoryRootState,
 ) => selectVersionHistory(state).isPanelOpen;
+
+export const selectFocusVersionHistoryCloseOnOpen = (
+  state: VersionHistoryRootState,
+) => selectVersionHistory(state).focusCloseOnOpen ?? false;
 
 export const selectVersionHistoryInclude = (state: VersionHistoryRootState) =>
   selectVersionHistory(state).include;

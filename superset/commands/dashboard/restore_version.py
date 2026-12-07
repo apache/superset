@@ -41,10 +41,10 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     """Revert a dashboard to a previous version.
 
     Restores the dashboard's own fields and its chart *membership* — which
-    charts sit on it — reattaching only charts that still exist (snapshot
-    members deleted since the snapshot stay deleted and are reported as
-    skipped). Member charts' content is never modified; restoring a
-    chart's content is the chart restore endpoint's job. See
+    charts sit on it — reattaching only snapshot charts that are still
+    available (the rest are left off and reported as skipped). Member
+    charts' content is never modified; restoring a chart's content is the
+    chart restore endpoint's job. See
     :class:`superset.commands.version_restore.BaseRestoreVersionCommand`
     for the general contract.
     """
