@@ -30,8 +30,15 @@ def test_spanner_engine_spec_exposes_time_grains() -> None:
 
     assert engine_spec is SpannerEngineSpec
     assert {grain.duration for grain in engine_spec.get_time_grains()} == {
+        TimeGrain.SECOND,
+        TimeGrain.MINUTE,
+        TimeGrain.HOUR,
         TimeGrain.DAY,
+        TimeGrain.WEEK,
+        TimeGrain.WEEK_STARTING_SUNDAY,
+        TimeGrain.WEEK_STARTING_MONDAY,
         TimeGrain.MONTH,
+        TimeGrain.QUARTER,
         TimeGrain.YEAR,
     }
 
@@ -42,6 +49,10 @@ def test_spanner_engine_spec_exposes_time_grains() -> None:
         (TimeGrain.DAY, "DAY"),
         (TimeGrain.MONTH, "MONTH"),
         (TimeGrain.YEAR, "YEAR"),
+        (TimeGrain.QUARTER, "QUARTER"),
+        (TimeGrain.WEEK, "WEEK"),
+        (TimeGrain.WEEK_STARTING_SUNDAY, "WEEK(SUNDAY)"),
+        (TimeGrain.WEEK_STARTING_MONDAY, "WEEK(MONDAY)"),
     ],
 )
 @pytest.mark.parametrize("column_type", [Date(), DateTime()])
@@ -63,6 +74,24 @@ def test_spanner_time_grain_sql(
     assert expr.type is column_type
 
 
+@pytest.mark.parametrize(
+    ("grain", "date_part"),
+    [
+        (TimeGrain.SECOND, "SECOND"),
+        (TimeGrain.MINUTE, "MINUTE"),
+        (TimeGrain.HOUR, "HOUR"),
+    ],
+)
+def test_spanner_sub_day_time_grain_sql(grain: TimeGrain, date_part: str) -> None:
+    from superset.db_engine_specs.spanner import SpannerEngineSpec
+
+    expr = SpannerEngineSpec.get_timestamp_expr(
+        column("event_time", DateTime()), None, grain
+    )
+
+    assert str(expr.compile()) == f"TIMESTAMP_TRUNC(event_time, {date_part}, 'UTC')"
+
+
 # Test that the Spanner engine spec preserves the column type when no time grain
 def test_spanner_without_time_grain_preserves_column() -> None:
     from superset.db_engine_specs.spanner import SpannerEngineSpec
@@ -80,6 +109,13 @@ def test_spanner_without_time_grain_preserves_column() -> None:
         (TimeGrain.DAY, "DAY"),
         (TimeGrain.MONTH, "MONTH"),
         (TimeGrain.YEAR, "YEAR"),
+        (TimeGrain.QUARTER, "QUARTER"),
+        (TimeGrain.WEEK, "WEEK"),
+        (TimeGrain.WEEK_STARTING_SUNDAY, "WEEK(SUNDAY)"),
+        (TimeGrain.WEEK_STARTING_MONDAY, "WEEK(MONDAY)"),
+        (TimeGrain.SECOND, "SECOND"),
+        (TimeGrain.MINUTE, "MINUTE"),
+        (TimeGrain.HOUR, "HOUR"),
     ],
 )
 def test_spanner_time_grain_sql_for_untyped_column(
