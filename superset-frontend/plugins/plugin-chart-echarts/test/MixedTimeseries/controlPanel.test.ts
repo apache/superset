@@ -305,9 +305,7 @@ test('Formula section is hidden when Use a different dataset is off', () => {
       form_data: {},
     } as unknown as ControlPanelsContainerProps),
   ).toBe(false);
-  expect(
-    formulaSection.visibility?.(formulaState({})),
-  ).toBe(true);
+  expect(formulaSection.visibility?.(formulaState({}))).toBe(true);
 });
 
 test('formula text shows only when the formula is on with a second dataset', () => {

@@ -32,10 +32,8 @@ import {
   AnnotationSourceType,
   AnnotationStyle,
 } from '@superset-ui/core';
-import {
-  MultiDatasetValidationError,
-  prepareMultiDatasetRequests,
-} from '@superset-ui/plugin-chart-echarts';
+import { prepareMultiDatasetRequests } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare';
+import { MultiDatasetValidationError } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/types';
 import * as toastActions from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
 import * as actions from 'src/components/Chart/chartAction';
@@ -93,10 +91,15 @@ jest.mock('@superset-ui/core', () => ({
   getChartBuildQueryRegistry: jest.fn(),
 }));
 
-jest.mock('@superset-ui/plugin-chart-echarts', () => ({
-  ...jest.requireActual('@superset-ui/plugin-chart-echarts'),
-  prepareMultiDatasetRequests: jest.fn(),
-}));
+jest.mock(
+  '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare',
+  () => ({
+    ...jest.requireActual(
+      '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare',
+    ),
+    prepareMultiDatasetRequests: jest.fn(),
+  }),
+);
 
 const mockedPrepareMultiDatasetRequests =
   prepareMultiDatasetRequests as jest.MockedFunction<
@@ -934,12 +937,23 @@ test('exploreJSON fails a chart without a datasource with an access error instea
 
     expect(result).toEqual([]);
     expect(getChartDataRequestSpy).not.toHaveBeenCalled();
-    expect(dispatchMock).toHaveBeenCalledTimes(1);
-    const [action] = dispatchMock.mock.calls[0];
-    expect(action.type).toBe(actions.CHART_UPDATE_FAILED);
-    expect(action.key).toBe(9);
-    expect(action.queriesResponse[0].errors[0].error_type).toBe(
+    const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+    const clearTrigger = dispatched.find(
+      action => action.type === actions.TRIGGER_QUERY && action.value === false,
+    );
+    const failure = dispatched.find(
+      action => action.type === actions.CHART_UPDATE_FAILED,
+    );
+    expect(clearTrigger).toBeDefined();
+    expect(clearTrigger.key).toBe(9);
+    expect(failure).toBeDefined();
+    expect(failure.key).toBe(9);
+    expect(failure.queriesResponse[0].errors[0].error_type).toBe(
       'CHART_SECURITY_ACCESS_ERROR',
+    );
+    // Failure must win over TRIGGER_QUERY(false), which also sets loading.
+    expect(dispatched.indexOf(clearTrigger) < dispatched.indexOf(failure)).toBe(
+      true,
     );
   } finally {
     getChartDataRequestSpy.mockRestore();
@@ -968,7 +982,18 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   // The late response of the in-flight request is then dropped as stale,
   // rather than overwriting the access error.
   expect(pending.signal.aborted).toBe(true);
-  expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
+  const dispatched = dispatchMock.mock.calls.map(([action]) => action);
+  const clearTrigger = dispatched.find(
+    action => action.type === actions.TRIGGER_QUERY && action.value === false,
+  );
+  const failure = dispatched.find(
+    action => action.type === actions.CHART_UPDATE_FAILED,
+  );
+  expect(clearTrigger).toBeDefined();
+  expect(failure).toBeDefined();
+  expect(dispatched.indexOf(clearTrigger) < dispatched.indexOf(failure)).toBe(
+    true,
+  );
 });
 
 // Mixed Timeseries charts whose Query B has its own dataset are checked before
@@ -1031,8 +1056,7 @@ test('exploreJSON reports an incompatible Query B dataset as a chart error witho
     expect(buildPayloadSpy).not.toHaveBeenCalled();
     const dispatched = dispatchMock.mock.calls.map(([action]) => action);
     const clearTrigger = dispatched.find(
-      action =>
-        action.type === actions.TRIGGER_QUERY && action.value === false,
+      action => action.type === actions.TRIGGER_QUERY && action.value === false,
     );
     expect(clearTrigger).toBeDefined();
     expect(clearTrigger.key).toBe(11);
@@ -1048,9 +1072,9 @@ test('exploreJSON reports an incompatible Query B dataset as a chart error witho
       'GENERIC_COMMAND_ERROR',
     );
     // Failure must win over TRIGGER_QUERY(false), which also sets loading.
-    expect(
-      dispatched.indexOf(clearTrigger) < dispatched.indexOf(failure),
-    ).toBe(true);
+    expect(dispatched.indexOf(clearTrigger) < dispatched.indexOf(failure)).toBe(
+      true,
+    );
   } finally {
     buildPayloadSpy.mockRestore();
   }
@@ -1105,8 +1129,7 @@ test('exploreJSON clears triggerQuery when the formula is empty so Chart does no
   const dispatched = dispatchMock.mock.calls.map(([action]) => action);
   expect(
     dispatched.some(
-      action =>
-        action.type === actions.TRIGGER_QUERY && action.value === false,
+      action => action.type === actions.TRIGGER_QUERY && action.value === false,
     ),
   ).toBe(true);
   const failure = dispatched.find(

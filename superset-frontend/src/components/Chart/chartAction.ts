@@ -36,12 +36,12 @@ import {
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping, Dataset } from '@superset-ui/chart-controls';
-import {
-  isMultiDatasetMode,
-  MixedTimeseriesResponseAdapter,
-  MultiDatasetValidationError,
-  prepareMultiDatasetRequests,
-} from '@superset-ui/plugin-chart-echarts';
+// Deep imports avoid the package barrel, which eagerly loads every echarts
+// plugin and breaks suites that mock @superset-ui/chart-controls incompletely.
+import { MixedTimeseriesResponseAdapter } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/adapter';
+import { isMultiDatasetMode } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/planner';
+import { prepareMultiDatasetRequests } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/prepare';
+import { MultiDatasetValidationError } from '@superset-ui/plugin-chart-echarts/MixedTimeseries/multiDataset/types';
 import { getControlsState } from 'src/explore/store';
 import {
   getAnnotationJsonUrl,

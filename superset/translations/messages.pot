@@ -25,57 +25,14 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-07 00:28+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Curve smoothness"
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
-msgid "Show inner box"
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
+"Generated-By: Babel 2.19.0\n"
 
 #, python-format
 msgid ""
@@ -86,37 +43,37 @@ msgid ""
 "                "
 msgstr ""
 
-msgid ""
-"\n"
-"                The cumulative option allows you to see how your data accumulates over different\n"
-"                values. When enabled, the histogram bars represent the running total of frequencies\n"
-"                up to each bin. This helps you understand how likely it is to encounter values\n"
-"                below a certain point. Keep in mind that enabling cumulative doesn't change your\n"
-"                original data, it just changes the way the histogram is displayed."
-msgstr ""
-
-msgid ""
-"\n"
-"                The normalize option transforms the histogram values into proportions or\n"
-"                probabilities by dividing each bin's count by the total count of data points.\n"
-"                This normalization process ensures that the resulting values sum up to 1,\n"
-"                enabling a relative comparison of the data's distribution and providing a\n"
-"                clearer understanding of the proportion of data points within each bin."
-msgstr ""
-
-msgid ""
-"\n"
-"                This filter was inherited from the dashboard's context.\n"
-"                It won't be saved when saving the chart.\n"
-"              "
-msgstr ""
-
 #, python-format
 msgid ""
 "\n"
 "            <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>\n"
 "            <p>Please check your dashboard/chart for errors.</p>\n"
 "            "
+msgstr ""
+
+msgid ""
+"\r\n"
+"                The cumulative option allows you to see how your data accumulates over different\r\n"
+"                values. When enabled, the histogram bars represent the running total of frequencies\r\n"
+"                up to each bin. This helps you understand how likely it is to encounter values\r\n"
+"                below a certain point. Keep in mind that enabling cumulative doesn't change your\r\n"
+"                original data, it just changes the way the histogram is displayed."
+msgstr ""
+
+msgid ""
+"\r\n"
+"                The normalize option transforms the histogram values into proportions or\r\n"
+"                probabilities by dividing each bin's count by the total count of data points.\r\n"
+"                This normalization process ensures that the resulting values sum up to 1,\r\n"
+"                enabling a relative comparison of the data's distribution and providing a\r\n"
+"                clearer understanding of the proportion of data points within each bin."
+msgstr ""
+
+msgid ""
+"\r\n"
+"                This filter was inherited from the dashboard's context.\r\n"
+"                It won't be saved when saving the chart.\r\n"
+"              "
 msgstr ""
 
 msgid " (excluded)"
@@ -803,6 +760,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -901,6 +864,9 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
+msgstr ""
+
+msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -1124,6 +1090,21 @@ msgstr ""
 msgid "A filter value containing a quote or a backslash is not mirrored on this database: the driver and the database do not agree on how to write it into a query, so the transform would be evaluated at a value the filter does not compare. Filters whose values carry neither still mirror."
 msgstr ""
 
+msgid "A formula cannot be used with contribution mode."
+msgstr ""
+
+msgid "A formula cannot be used with dimensions (group by)."
+msgstr ""
+
+msgid "A formula cannot be used with stacked series. Turn off stacking or the formula, then click Update chart."
+msgstr ""
+
+msgid "A formula cannot be used with time comparison."
+msgstr ""
+
+msgid "A formula needs exactly one metric in Query A and Query B."
+msgstr ""
+
 msgid "A full URL pointing to the location of the built plugin (could be hosted on a CDN for example)"
 msgstr ""
 
@@ -1291,8 +1272,8 @@ msgid "A value transform must be a single SQL expression. It cannot carry a FROM
 msgstr ""
 
 msgid ""
-"A waterfall chart is a form of data visualization that helps in understanding\n"
-"          the cumulative effect of sequentially introduced positive or negative values.\n"
+"A waterfall chart is a form of data visualization that helps in understanding\r\n"
+"          the cumulative effect of sequentially introduced positive or negative values.\r\n"
 "          These intermediate values can either be time based or category based."
 msgstr ""
 
@@ -1471,6 +1452,9 @@ msgstr ""
 msgid "Add a new tab to create SQL Query"
 msgstr ""
 
+msgid "Add a series computed from Query A and Query B, for example A - B. Needs a second dataset."
+msgstr ""
+
 msgid "Add additional custom parameters"
 msgstr ""
 
@@ -1544,10 +1528,10 @@ msgid "Add filter"
 msgstr ""
 
 msgid ""
-"Add filter clauses to control the filter's source query,\n"
-"                    though only in the context of the autocomplete i.e., these conditions\n"
-"                    do not impact how the filter is applied to the dashboard. This is useful\n"
-"                    when you want to improve the query's performance by only scanning a subset\n"
+"Add filter clauses to control the filter's source query,\r\n"
+"                    though only in the context of the autocomplete i.e., these conditions\r\n"
+"                    do not impact how the filter is applied to the dashboard. This is useful\r\n"
+"                    when you want to improve the query's performance by only scanning a subset\r\n"
 "                    of the underlying data or limit the available values displayed in the filter."
 msgstr ""
 
@@ -1999,6 +1983,9 @@ msgid "Alphabetical"
 msgstr ""
 
 msgid "Already at this version"
+msgstr ""
+
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -3004,13 +2991,19 @@ msgid "Bounds for the primary Y-axis. When left empty, the bounds are dynamicall
 msgstr ""
 
 msgid ""
-"Bounds for the secondary Y-axis. Only works when Independent Y-axis\n"
-"                bounds are enabled. When left empty, the bounds are dynamically defined\n"
-"                based on the min/max of the data. Note that this feature will only expand\n"
+"Bounds for the secondary Y-axis. Only works when Independent Y-axis\r\n"
+"                bounds are enabled. When left empty, the bounds are dynamically defined\r\n"
+"                based on the min/max of the data. Note that this feature will only expand\r\n"
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -3023,7 +3016,7 @@ msgid "Breakpoint Metric"
 msgstr ""
 
 msgid ""
-"Breaks down the series by the category specified in this control.\n"
+"Breaks down the series by the category specified in this control.\r\n"
 "      This can help viewers understand how each category affects the overall value."
 msgstr ""
 
@@ -4199,6 +4192,10 @@ msgstr ""
 msgid "Column \"%(column)s\" is not numeric or does not exists in the query results."
 msgstr ""
 
+#, python-format
+msgid "Column \"%s\" was not found in Dataset B."
+msgstr ""
+
 msgid "Column Configuration"
 msgstr ""
 
@@ -4234,6 +4231,9 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+msgid "Column of the Query B dataset aligned with the shared X-axis. A temporal X-axis lists Dataset B time columns; a categorical one lists columns of the same type, same name first."
 msgstr ""
 
 #, python-format
@@ -4668,6 +4668,9 @@ msgstr ""
 msgid "Could not automatically fetch: %s. This is often blocked by the remote server (CORS); copy its contents in manually instead."
 msgstr ""
 
+msgid "Could not check the Query B dataset."
+msgstr ""
+
 #, python-format
 msgid "Could not check which charts and dashboards depend on the selected %s. Archiving them may make charts unavailable."
 msgstr ""
@@ -4715,6 +4718,12 @@ msgid "Could not load database driver for: %(engine)s"
 msgstr ""
 
 msgid "Could not load metadata for this configuration; showing the default form. See the server logs for details."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset A."
+msgstr ""
+
+msgid "Could not load the metadata of Dataset B."
 msgstr ""
 
 #, python-format
@@ -4800,7 +4809,7 @@ msgid "Create a dataset"
 msgstr ""
 
 msgid ""
-"Create a dataset to begin visualizing your data as a chart or go to\n"
+"Create a dataset to begin visualizing your data as a chart or go to\r\n"
 "          SQL Lab to query your data."
 msgstr ""
 
@@ -4931,6 +4940,9 @@ msgstr ""
 
 #, python-format
 msgid "Currently rendered: %s"
+msgstr ""
+
+msgid "Curve smoothness"
 msgstr ""
 
 msgid "Custom"
@@ -5190,8 +5202,8 @@ msgid "Dashboard scheme"
 msgstr ""
 
 msgid ""
-"Dashboard time range filters apply to temporal columns defined in\n"
-"          the filter section of each chart. Add temporal columns to the chart\n"
+"Dashboard time range filters apply to temporal columns defined in\r\n"
+"          the filter section of each chart. Add temporal columns to the chart\r\n"
 "          filters to have this dashboard filter impact those charts."
 msgstr ""
 
@@ -5374,6 +5386,10 @@ msgstr ""
 msgid "Dataset %(table)s already exists"
 msgstr ""
 
+#, python-format
+msgid "Dataset B already has a column named \"%s\", which is the X-axis label of Query A. Rename the column or pick a different X-axis."
+msgstr ""
+
 msgid "Dataset Name"
 msgstr ""
 
@@ -5404,6 +5420,9 @@ msgstr ""
 msgid "Dataset does not exist"
 msgstr ""
 
+msgid "Dataset for Query B"
+msgstr ""
+
 msgid "Dataset is required"
 msgstr ""
 
@@ -5428,6 +5447,9 @@ msgstr ""
 
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
+msgstr ""
+
+msgid "Dataset that Query B metrics, dimensions and filters are based on. The chart dataset is used for Query A."
 msgstr ""
 
 #, python-format
@@ -5933,6 +5955,9 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
+msgid "Density requires numeric values"
+msgstr ""
+
 msgid "Dependencies"
 msgstr ""
 
@@ -6164,6 +6189,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -6266,6 +6294,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
 msgid "Drill by"
@@ -6415,10 +6446,6 @@ msgid "ECharts"
 msgstr ""
 
 msgid "ECharts Options (JS object literals)"
-msgstr ""
-
-#. do-not-translate
-msgid "EMAIL_REPORTS_CTA"
 msgstr ""
 
 msgid "ERROR"
@@ -7160,8 +7187,8 @@ msgid "Expected geographic query data to be a list of records"
 msgstr ""
 
 msgid ""
-"Expects a formula with depending time parameter 'x'\n"
-"        in milliseconds since epoch. mathjs is used to evaluate the formulas.\n"
+"Expects a formula with depending time parameter 'x'\r\n"
+"        in milliseconds since epoch. mathjs is used to evaluate the formulas.\r\n"
 "        Example: '2x+5'"
 msgstr ""
 
@@ -7977,6 +8004,13 @@ msgid "Formatting object"
 msgstr ""
 
 msgid "Formula"
+msgstr ""
+
+#, python-format
+msgid "Formula is invalid: %s"
+msgstr ""
+
+msgid "Formula series name"
 msgstr ""
 
 msgid "Forward values"
@@ -9668,6 +9702,9 @@ msgstr ""
 msgid "Map a different column instead →"
 msgstr ""
 
+msgid "Map shared X-axis to"
+msgstr ""
+
 msgid "Map specific labels to colors. This automatically updates the JSON below."
 msgstr ""
 
@@ -10232,6 +10269,10 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -10292,6 +10333,9 @@ msgid "Name of table to be created"
 msgstr ""
 
 msgid "Name of the column containing the id of the parent node"
+msgstr ""
+
+msgid "Name of the formula series. Defaults to the formula."
 msgstr ""
 
 msgid "Name of the id column"
@@ -10828,8 +10872,8 @@ msgid "Number Format"
 msgstr ""
 
 msgid ""
-"Number bounds used for color encoding from red to blue.\n"
-"               Reverse the numbers for blue to red. To get pure red or blue,\n"
+"Number bounds used for color encoding from red to blue.\r\n"
+"               Reverse the numbers for blue to red. To get pure red or blue,\r\n"
 "               you can enter either only min or max."
 msgstr ""
 
@@ -11967,13 +12011,44 @@ msgid "Query"
 msgstr ""
 
 #, python-format
+msgid "Query %s failed: %s"
+msgstr ""
+
+#, python-format
+msgid "Query %s must have exactly one metric to use a formula."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned an unexpected number of results."
+msgstr ""
+
+#, python-format
+msgid "Query %s returned no data."
+msgstr ""
+
+#, python-format
 msgid "Query %s: %s"
 msgstr ""
 
 msgid "Query A"
 msgstr ""
 
+msgid "Query A and Query B share no time buckets, so the formula has no values. Buckets may start on different days (for example week start) or use different time zones."
+msgstr ""
+
+msgid "Query A reached its row limit, so the formula may be missing buckets. Raise the row limit of Query A."
+msgstr ""
+
+msgid "Query A returned more than one row for the same X-axis value."
+msgstr ""
+
 msgid "Query B"
+msgstr ""
+
+msgid "Query B reached its row limit, so the formula may be missing buckets. Raise the row limit of Query B."
+msgstr ""
+
+msgid "Query B returned more than one row for the same X-axis value."
 msgstr ""
 
 msgid "Query History"
@@ -12929,6 +13004,9 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
+msgid "Run Query B against a different dataset. When off, Query B uses the chart dataset."
+msgstr ""
+
 msgid "Run a new query using the \"Update chart\" button or"
 msgstr ""
 
@@ -13486,6 +13564,12 @@ msgstr ""
 msgid "Select Database and Schema"
 msgstr ""
 
+msgid "Select Dataset A"
+msgstr ""
+
+msgid "Select Dataset B"
+msgstr ""
+
 msgid "Select Delivery Method"
 msgstr ""
 
@@ -13533,6 +13617,9 @@ msgid "Select a database to upload the file to"
 msgstr ""
 
 msgid "Select a database to write a query"
+msgstr ""
+
+msgid "Select a dataset"
 msgstr ""
 
 msgid "Select a delimiter for this data"
@@ -13590,6 +13677,12 @@ msgid "Select all data"
 msgstr ""
 
 msgid "Select all items"
+msgstr ""
+
+msgid "Select an X-axis for Query A"
+msgstr ""
+
+msgid "Select an X-axis for Query B"
 msgstr ""
 
 msgid "Select an approved Teams channel"
@@ -13770,6 +13863,9 @@ msgid "Select table or type to search tables"
 msgstr ""
 
 msgid "Select the Annotation Layer you would like to use."
+msgstr ""
+
+msgid "Select the Dataset B column for the X-axis."
 msgstr ""
 
 msgid "Select the charts to which you want to apply cross-filters in this dashboard. Deselecting a chart will exclude it from being filtered when applying cross-filters from any chart on the dashboard. You can select \"All charts\" to apply cross-filters to all charts that use the same dataset or contain the same column name in the dashboard."
@@ -14066,7 +14162,7 @@ msgid "Sets the default temporal column for this dataset. Automatically selected
 msgstr ""
 
 msgid ""
-"Sets the hierarchy levels of the chart. Each level is\n"
+"Sets the hierarchy levels of the chart. Each level is\r\n"
 "        represented by one ring with the innermost circle as the top of the hierarchy."
 msgstr ""
 
@@ -14242,6 +14338,9 @@ msgstr ""
 msgid "Show fewer"
 msgstr ""
 
+msgid "Show formula series"
+msgstr ""
+
 msgid "Show full range for time shift"
 msgstr ""
 
@@ -14249,6 +14348,9 @@ msgid "Show hierarchical relationships of data, with the value represented by ar
 msgstr ""
 
 msgid "Show info tooltip"
+msgstr ""
+
+msgid "Show inner box"
 msgstr ""
 
 msgid "Show label"
@@ -15374,9 +15476,9 @@ msgid "The SSH server host key could not be verified against the expected key."
 msgstr ""
 
 msgid ""
-"The Sankey chart visually tracks the movement and transformation of values across\n"
-"          system stages. Nodes represent stages, connected by links depicting value flow. Node\n"
-"          height corresponds to the visualized metric, providing a clear representation of\n"
+"The Sankey chart visually tracks the movement and transformation of values across\r\n"
+"          system stages. Nodes represent stages, connected by links depicting value flow. Node\r\n"
+"          height corresponds to the visualized metric, providing a clear representation of\r\n"
 "          value distribution and transformation."
 msgstr ""
 
@@ -15386,6 +15488,10 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr ""
 
+#, python-format
+msgid "The X-axis columns \"%s\" in Dataset A and \"%s\" in Dataset B have different data types, so their values cannot line up."
+msgstr ""
+
 msgid "The X-axis is a SQL expression, so time range filtering is not applied automatically. Without a time filter, queries may scan the entire table. Add a filter on your dataset's time column in the Filters section to limit the rows read."
 msgstr ""
 
@@ -15393,6 +15499,14 @@ msgid "The X-axis is not on the filters list"
 msgstr ""
 
 msgid "The X-axis is not on the filters list which will prevent it from being used in time range filters in dashboards. Would you like to add it to the filters list?"
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query A is temporal but \"%s\" in Dataset B is not."
+msgstr ""
+
+#, python-format
+msgid "The X-axis of Query B (\"%s\") is temporal but \"%s\" in Dataset A is not."
 msgstr ""
 
 #, python-format
@@ -15458,8 +15572,8 @@ msgid "The chat failed to load."
 msgstr ""
 
 msgid ""
-"The classic. Great for showing how much of a company each investor gets, what demographics follow your blog, or what portion of the budget goes to the military industrial complex.\n"
-"\n"
+"The classic. Great for showing how much of a company each investor gets, what demographics follow your blog, or what portion of the budget goes to the military industrial complex.\r\n"
+"\r\n"
 "        Pie charts can be difficult to interpret precisely. If clarity of relative proportion is important, consider using a bar or other chart type instead."
 msgstr ""
 
@@ -15482,7 +15596,7 @@ msgid "The color scheme for rendering chart"
 msgstr ""
 
 msgid ""
-"The color scheme is determined by the related dashboard.\n"
+"The color scheme is determined by the related dashboard.\r\n"
 "        Edit the color scheme in the dashboard properties."
 msgstr ""
 
@@ -15490,7 +15604,7 @@ msgid "The color used when a value doesn't match any defined breakpoints."
 msgstr ""
 
 msgid ""
-"The colors of this chart might be overridden by custom label colors of the related dashboard.\n"
+"The colors of this chart might be overridden by custom label colors of the related dashboard.\r\n"
 "    Check the JSON metadata in the Advanced settings."
 msgstr ""
 
@@ -15574,6 +15688,10 @@ msgstr ""
 msgid "The database is under an unusual load."
 msgstr ""
 
+#, python-format
+msgid "The database of Dataset B does not support the time grain \"%s\". Pick a time grain that both datasets support."
+msgstr ""
+
 msgid "The database referenced in this query was not found. Please contact an administrator for further assistance or try again."
 msgstr ""
 
@@ -15609,16 +15727,16 @@ msgid "The dataset column/metric that returns the values on your chart's y-axis.
 msgstr ""
 
 msgid ""
-"The dataset columns will be automatically synced\n"
-"              based on the changes in your SQL query. If your changes don't\n"
+"The dataset columns will be automatically synced\r\n"
+"              based on the changes in your SQL query. If your changes don't\r\n"
 "              impact the column definitions, you might want to skip this step."
 msgstr ""
 
 msgid ""
-"The dataset configuration exposed here\n"
-"                affects all the charts using this dataset.\n"
-"                Be mindful that changing settings\n"
-"                here may affect other charts\n"
+"The dataset configuration exposed here\r\n"
+"                affects all the charts using this dataset.\r\n"
+"                Be mindful that changing settings\r\n"
+"                here may affect other charts\r\n"
 "                in undesirable ways."
 msgstr ""
 
@@ -15719,8 +15837,8 @@ msgstr ""
 
 #, python-format
 msgid ""
-"The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
+"The following filters have the 'Select first filter value by default'\r\n"
+"                    option checked and could not be loaded, which is preventing the dashboard\r\n"
 "                    from rendering: %s"
 msgstr ""
 
@@ -15729,6 +15847,14 @@ msgid "The following recipients are not allowed by the Alerts & Reports configur
 msgstr ""
 
 msgid "The font size of the point labels"
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" is already used by a column of Query A."
+msgstr ""
+
+#, python-format
+msgid "The formula label \"%s\" matches a metric name. Choose another label."
 msgstr ""
 
 msgid "The function to use when aggregating points into groups"
@@ -15744,9 +15870,9 @@ msgid "The height of the current zoom level to compute all heights from"
 msgstr ""
 
 msgid ""
-"The histogram chart displays the distribution of a dataset by\n"
-"          representing the frequency or count of values within different ranges or bins.\n"
-"          It helps visualize patterns, clusters, and outliers in the data and provides\n"
+"The histogram chart displays the distribution of a dataset by\r\n"
+"          representing the frequency or count of values within different ranges or bins.\r\n"
+"          It helps visualize patterns, clusters, and outliers in the data and provides\r\n"
 "          insights into its shape, central tendency, and spread."
 msgstr ""
 
@@ -15936,12 +16062,12 @@ msgid "The pattern of timestamp format. For strings use [Python datetime string 
 msgstr ""
 
 msgid ""
-"The periodicity over which to pivot time. Each period becomes\n"
-"                its own overlaid series, so pick a Time Grain finer than this\n"
-"                frequency to see lines (e.g. Day grain with a weekly\n"
-"                frequency); with one data point per period each series renders\n"
-"                as a single dot. Users can provide \"Pandas\" offset aliases.\n"
-"                Click on the info bubble for more details on accepted \"freq\"\n"
+"The periodicity over which to pivot time. Each period becomes\r\n"
+"                its own overlaid series, so pick a Time Grain finer than this\r\n"
+"                frequency to see lines (e.g. Day grain with a weekly\r\n"
+"                frequency); with one data point per period each series renders\r\n"
+"                as a single dot. Users can provide \"Pandas\" offset aliases.\r\n"
+"                Click on the info bubble for more details on accepted \"freq\"\r\n"
 "                expressions."
 msgstr ""
 
@@ -16838,12 +16964,12 @@ msgid "This control filters the whole chart based on the selected time range. Al
 msgstr ""
 
 msgid ""
-"This controls whether the \"time_range\" field from the current\n"
+"This controls whether the \"time_range\" field from the current\r\n"
 "                  view should be passed down to the chart containing the annotation data."
 msgstr ""
 
 msgid ""
-"This controls whether the time grain field from the current\n"
+"This controls whether the time grain field from the current\r\n"
 "                  view should be passed down to the chart containing the annotation data."
 msgstr ""
 
@@ -17093,7 +17219,7 @@ msgid "This schedule will use your permissions. You need access to its content a
 msgstr ""
 
 msgid ""
-"This section allows you to configure how to use the slice\n"
+"This section allows you to configure how to use the slice\r\n"
 "              to generate annotations."
 msgstr ""
 
@@ -17109,14 +17235,14 @@ msgid_plural "This semantic layer cannot be deleted because it still contains %s
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "This semantic layer contains no semantic views. This cannot be undone."
-msgstr ""
-
 #, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
@@ -17306,7 +17432,7 @@ msgid "Time comparison is not yet supported on semantic views. Remove the time s
 msgstr ""
 
 msgid ""
-"Time delta in natural language\n"
+"Time delta in natural language\r\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
 msgstr ""
 
@@ -17660,6 +17786,12 @@ msgid "Tukey"
 msgstr ""
 
 msgid "Turn off server pagination"
+msgstr ""
+
+msgid "Turn off stacking on Query A and Query B to use a formula."
+msgstr ""
+
+msgid "Turn off the formula to stack series."
 msgstr ""
 
 msgid "Turn off the logarithmic axis before stacking bars"
@@ -18107,10 +18239,16 @@ msgstr ""
 msgid "Use :value for the filter bound."
 msgstr ""
 
+msgid "Use A and B for the metric of Query A and Query B. Allowed: numbers, + - * /, parentheses."
+msgstr ""
+
 msgid "Use Area Proportions"
 msgstr ""
 
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."
+msgstr ""
+
+msgid "Use a different dataset"
 msgstr ""
 
 msgid "Use a log scale"
@@ -18127,7 +18265,7 @@ msgstr ""
 
 #, python-format
 msgid ""
-"Use another existing chart as a source for annotations and overlays.\n"
+"Use another existing chart as a source for annotations and overlays.\r\n"
 "          Your chart must be one of these visualization types: [%s]"
 msgstr ""
 
@@ -18438,6 +18576,12 @@ msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
@@ -19118,12 +19262,12 @@ msgid "You are not an editor of this theme - Read Only"
 msgstr ""
 
 msgid ""
-"You are viewing this chart in a dashboard context with labels shared across multiple charts.\n"
+"You are viewing this chart in a dashboard context with labels shared across multiple charts.\r\n"
 "        The color scheme selection is disabled."
 msgstr ""
 
 msgid ""
-"You are viewing this chart in the context of a dashboard that is directly affecting its colors.\n"
+"You are viewing this chart in the context of a dashboard that is directly affecting its colors.\r\n"
 "        To edit the color scheme, open this chart outside of the dashboard."
 msgstr ""
 
@@ -19143,7 +19287,7 @@ msgid "You can also select an authorized account in Run as."
 msgstr ""
 
 msgid ""
-"You can choose to display all charts that you have access to or only the ones you own.\n"
+"You can choose to display all charts that you have access to or only the ones you own.\r\n"
 "              Your filter selection will be saved and remain active until you choose to change it."
 msgstr ""
 
@@ -19956,10 +20100,6 @@ msgid "entire row"
 msgstr ""
 
 msgid "entries"
-msgstr ""
-
-#. do-not-translate
-msgid "error_message"
 msgstr ""
 
 msgid "every"
