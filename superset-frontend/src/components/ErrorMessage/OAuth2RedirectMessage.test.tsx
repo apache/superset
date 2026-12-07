@@ -569,45 +569,48 @@ test('keeps waiting for the same-origin signal when the callback is on this orig
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
 
-test.each(['broadcast', 'storage'] as const)(
-  'retries on %s completion after an early refocus retry fails authorization',
-  channel => {
-    let authorized = false;
-    const failedOperation = jest.fn();
-    const successfulOperation = jest.fn();
-    const errorMitigationFunction = () => {
-      if (authorized) {
-        successfulOperation();
-      } else {
-        failedOperation();
-      }
-    };
-    const { getByText } = render(
-      setup({ source: 'crud', errorMitigationFunction }),
-    );
+function checkEarlyRefocusRetry(channel: 'broadcast' | 'storage') {
+  let authorized = false;
+  const failedOperation = jest.fn();
+  const successfulOperation = jest.fn();
+  const errorMitigationFunction = () => {
+    if (authorized) {
+      successfulOperation();
+    } else {
+      failedOperation();
+    }
+  };
+  const { getByText } = render(
+    setup({ source: 'crud', errorMitigationFunction }),
+  );
 
-    followAuthorizationLink(getByText);
-    setVisibility('hidden');
-    setVisibility('visible');
-    expect(failedOperation).toHaveBeenCalledTimes(1);
-    expect(successfulOperation).not.toHaveBeenCalled();
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  expect(failedOperation).toHaveBeenCalledTimes(1);
+  expect(successfulOperation).not.toHaveBeenCalled();
 
-    // Duplicate return events must not repeat the speculative operation.
-    act(() => {
-      window.dispatchEvent(new Event('focus'));
-    });
-    expect(failedOperation).toHaveBeenCalledTimes(1);
+  // Duplicate return events must not repeat the speculative operation.
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(failedOperation).toHaveBeenCalledTimes(1);
 
-    authorized = true;
-    const complete =
-      channel === 'broadcast'
-        ? simulateBroadcastMessage
-        : simulateStorageMessage;
-    complete({ tabId: 'tabId' });
-    expect(successfulOperation).toHaveBeenCalledTimes(1);
+  authorized = true;
+  const complete =
+    channel === 'broadcast' ? simulateBroadcastMessage : simulateStorageMessage;
+  complete({ tabId: 'tabId' });
+  expect(successfulOperation).toHaveBeenCalledTimes(1);
 
-    simulateBroadcastMessage({ tabId: 'tabId' });
-    simulateStorageMessage({ tabId: 'tabId' });
-    expect(successfulOperation).toHaveBeenCalledTimes(1);
-  },
-);
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+  return successfulOperation;
+}
+
+test('retries on broadcast completion after early refocus failure', () => {
+  expect(checkEarlyRefocusRetry('broadcast')).toHaveBeenCalledTimes(1);
+});
+
+test('retries on storage completion after early refocus failure', () => {
+  expect(checkEarlyRefocusRetry('storage')).toHaveBeenCalledTimes(1);
+});
