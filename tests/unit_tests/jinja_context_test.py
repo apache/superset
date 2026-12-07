@@ -1599,6 +1599,42 @@ FROM my_schema.old_dataset GROUP BY ds
     assert str(excinfo.value) == "Dataset 1 not found!"
 
 
+@pytest.mark.parametrize(
+    "sqlalchemy_uri, alias, expected_suffix",
+    [
+        ("oracle://user:pass@host/db", None, ") dataset_1"),
+        ("oracle+oracledb://user:pass@host/db", "my_alias", ") my_alias"),
+        ("postgresql://user:pass@host/db", None, ") AS dataset_1"),
+        ("postgresql://user:pass@host/db", "my_alias", ") AS my_alias"),
+    ],
+)
+def test_dataset_macro_alias_follows_dialect(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    alias: str | None,
+    expected_suffix: str,
+) -> None:
+    """
+    ``dataset_macro`` renders the subquery alias the way the dataset's database
+    dialect does: Oracle rejects ``AS`` before a table alias, so it is omitted
+    there and kept everywhere else.
+    """
+    dataset = SqlaTable(
+        id=1,
+        table_name="old_dataset",
+        database=Database(database_name="my_database", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql="SELECT 1 FROM dual"),
+    )
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+
+    assert dataset_macro(1, alias=alias) == f"(\nSELECT 1 FROM dual\n{expected_suffix}"
+
+
 def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
     """
     Test ``dataset_macro`` when the mutator adds comment.

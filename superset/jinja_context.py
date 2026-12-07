@@ -1712,7 +1712,20 @@ def dataset_macro(
     else:
         safe_alias = f"dataset_{dataset.id}"
 
-    return f"(\n{sql}\n) AS {safe_alias}"
+    return f"(\n{sql}\n){_subquery_alias_suffix(dataset.database, safe_alias)}"
+
+
+def _subquery_alias_suffix(database: Database | None, alias: str) -> str:
+    """
+    Render the alias that follows a subquery the way the database's SQLAlchemy
+    dialect does for its own subqueries: `` AS alias`` on most engines, but
+    `` alias`` on dialects that reject ``AS`` before a table alias (Oracle).
+    """
+    if database is None:
+        return f" AS {alias}"
+    dialect = database.get_dialect()
+    compiler = dialect.statement_compiler(dialect, None)
+    return compiler.get_render_as_alias_suffix(alias)
 
 
 def get_dataset_id_from_context(metric_key: str) -> int:
