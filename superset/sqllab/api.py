@@ -466,7 +466,13 @@ class SqlLabRestApi(BaseSupersetApi):
         try:
             # The same gate the buffered and streaming exports apply, run
             # before anything is queued rather than only in the worker.
-            query.raise_for_access()
+            # ``raise_for_results_access`` rather than ``raise_for_access``:
+            # the query is looked up by a caller-supplied client_id, so the
+            # owner scope has to be applied here, exactly as the result
+            # retrieval commands do. The worker re-checks, so no rows leak
+            # either way -- but without this another user's client_id answers
+            # 202 and the failure email names their tab.
+            query.raise_for_results_access()
         except SupersetSecurityException:
             return self.response_403()
 
