@@ -134,6 +134,12 @@ export type CachedFormDataWithExtraControls = CachedFormData & {
 };
 
 const cachedFiltersByChart: Record<number, DataRecordFilters> = {};
+// The chart definition each cached entry was built from, compared by
+// reference so a definition re-fetched on Force refresh rebuilds the entry.
+const cachedChartFormDataByChart: Record<
+  number,
+  ChartQueryPayload['form_data']
+> = {};
 const cachedFormdataByChart: Record<
   number,
   CachedFormData & {
@@ -561,6 +567,7 @@ export default function getFormDataWithExtraFilters({
   );
   if (
     cachedFiltersByChart[sliceId] === filters &&
+    cachedChartFormDataByChart[sliceId] === chart.form_data &&
     isEqual(cachedFormData?.chartSelectionInput, chartSelectionInput) &&
     areObjectsEqual(cachedFormData?.own_color_scheme, ownColorScheme) &&
     areObjectsEqual(cachedFormData?.color_scheme, colorScheme) &&
@@ -754,6 +761,7 @@ export default function getFormDataWithExtraFilters({
   };
 
   cachedFiltersByChart[sliceId] = filters;
+  cachedChartFormDataByChart[sliceId] = chart.form_data;
   cachedFormdataByChart[sliceId] = {
     ...formData,
     chartSelectionInput,

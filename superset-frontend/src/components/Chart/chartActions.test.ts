@@ -955,3 +955,168 @@ test('exploreJSON aborts a query already running for a chart that turns out to h
   expect(pending.signal.aborted).toBe(true);
   expect(dispatchMock.mock.calls[0][0].type).toBe(actions.CHART_UPDATE_FAILED);
 });
+
+const refreshChartDefinition = {
+  slice_id: 1,
+  viz_type: 'big_number_total',
+  metric: 'count',
+  datasource: '1__table',
+};
+
+const refreshDashboardFormData = {
+  ...refreshChartDefinition,
+  extra_form_data: {
+    filters: [{ col: 'country', op: 'IN', val: ['Spain'] }],
+    time_range: 'Last week',
+  },
+};
+
+const mockChartDefinition = (params: JsonObject): void => {
+  fetchMock.get('glob:*/api/v1/chart/1*', {
+    body: { result: { params: JSON.stringify(params) } },
+  });
+};
+
+const createRefreshStore = (chart: JsonObject) =>
+  mockStore({
+    charts: { 1: { id: 1, ...chart } },
+    dashboardInfo: { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } } },
+    dataMask: {},
+    common: { conf: {} },
+  });
+
+const dispatchRefresh = async (
+  store: ReturnType<typeof createRefreshStore>,
+  refreshFormData?: boolean,
+): Promise<void> =>
+  actions.refreshChart(
+    1,
+    true,
+    10,
+    refreshFormData,
+  )(
+    store.dispatch as unknown as actions.ChartThunkDispatch,
+    store.getState as unknown as () => actions.RootState,
+    undefined,
+  );
+
+const queriedFormData = (): JsonObject =>
+  buildV1ChartDataPayloadStub.mock.calls[0][0].formData;
+
+const updateChartFormDataActions = (
+  store: ReturnType<typeof createRefreshStore>,
+) =>
+  store
+    .getActions()
+    .filter(
+      (action: { type: string }) =>
+        action.type === actions.UPDATE_CHART_FORM_DATA,
+    );
+
+// Explore always saves `extra_form_data` (usually `{}`), so spreading the saved
+// params over the dashboard's form data used to drop every active filter.
+test('refreshChart with refreshFormData keeps the dashboard filters', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({
+      ...refreshDashboardFormData,
+      metric: 'sum__num',
+      extra_form_data: {},
+    });
+    const store = createRefreshStore({
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, true);
+
+    expect(queriedFormData().extra_form_data).toEqual(
+      refreshDashboardFormData.extra_form_data,
+    );
+  });
+});
+
+test('refreshChart with refreshFormData queries with the changed chart definition', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({
+      ...refreshChartDefinition,
+      metric: 'sum__num',
+      header_font_size: 0.3,
+      extra_form_data: {},
+    });
+    const store = createRefreshStore({
+      form_data: refreshChartDefinition,
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, true);
+
+    expect(queriedFormData()).toEqual({
+      ...refreshDashboardFormData,
+      metric: 'sum__num',
+      header_font_size: 0.3,
+    });
+    expect(updateChartFormDataActions(store)).toEqual([
+      {
+        type: actions.UPDATE_CHART_FORM_DATA,
+        formData: { metric: 'sum__num', header_font_size: 0.3 },
+        key: 1,
+      },
+    ]);
+  });
+});
+
+test('refreshChart with refreshFormData keeps dashboard-derived values of unchanged definition keys', async () => {
+  await runChartActionTest(async () => {
+    // A dynamic group-by customization adds `state` on top of the saved
+    // `groupby`; an unchanged saved value must not drop it.
+    const definition = {
+      slice_id: 1,
+      viz_type: 'table',
+      datasource: '1__table',
+      groupby: ['country'],
+      row_limit: 10,
+    };
+    mockChartDefinition({ ...definition, row_limit: 100 });
+    const store = createRefreshStore({
+      form_data: definition,
+      latestQueryFormData: { ...definition, groupby: ['country', 'state'] },
+    });
+
+    await dispatchRefresh(store, true);
+
+    expect(queriedFormData()).toEqual({
+      ...definition,
+      groupby: ['country', 'state'],
+      row_limit: 100,
+    });
+  });
+});
+
+test('refreshChart without refreshFormData never fetches the chart definition', async () => {
+  await runChartActionTest(async () => {
+    mockChartDefinition({ metric: 'unused' });
+    const store = createRefreshStore({
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store);
+
+    expect(fetchMock.callHistory.calls('glob:*/api/v1/chart/1*')).toHaveLength(
+      0,
+    );
+    expect(queriedFormData()).toEqual(refreshDashboardFormData);
+  });
+});
+
+test('refreshChart with refreshFormData falls back to the cached form data when the fetch fails', async () => {
+  await runChartActionTest(async () => {
+    fetchMock.get('glob:*/api/v1/chart/1*', 500);
+    const store = createRefreshStore({
+      latestQueryFormData: refreshDashboardFormData,
+    });
+
+    await dispatchRefresh(store, true);
+
+    expect(updateChartFormDataActions(store)).toEqual([]);
+    expect(queriedFormData()).toEqual(refreshDashboardFormData);
+  });
+});
