@@ -620,6 +620,19 @@ _multiyear_df = pd.DataFrame(
         ("2A-DEC", "2YE-DEC", _multiyear_df),
         ("Q-JAN", "QE-JAN", _multiyear_df),
         ("AS-JUL", "YS-JUL", _multiyear_df),
+        # compound rules
+        ("1H30T", "1h30min", _intraday_df),
+        ("1T30S", "1min30s", _intraday_df),
+        # decimal multipliers
+        ("1.5H", "1.5h", _intraday_df),
+        ("1.5T", "1.5min", _intraday_df),
+        # lowercase and mixed-case units, which pandas 2 also accepted
+        ("15t", "15min", _intraday_df),
+        ("1h30t", "1h30min", _intraday_df),
+        ("1m", "1ME", _multiyear_df),
+        ("1q", "1QE", _multiyear_df),
+        ("1as", "1YS", _multiyear_df),
+        ("q-jan", "QE-JAN", _multiyear_df),
     ],
 )
 def test_resample_accepts_legacy_rules(
@@ -648,6 +661,9 @@ def test_resample_accepts_legacy_rules(
         ("1min", _intraday_df),
         ("1h", _intraday_df),
         ("1s", _intraday_df),
+        ("1h30min", _intraday_df),
+        ("1.5h", _intraday_df),
+        ("15min", _intraday_df),
     ],
 )
 def test_resample_keeps_modern_rules(rule: str, df: pd.DataFrame) -> None:
@@ -669,6 +685,22 @@ def test_resample_keeps_modern_rules(rule: str, df: pd.DataFrame) -> None:
         ("1ME", "1ME"),
         ("1min", "1min"),
         ("1D2h", "1D2h"),
+        ("1H30T", "1h30min"),
+        ("2H15S", "2h15s"),
+        ("1.5H", "1.5h"),
+        ("15t", "15min"),
+        ("2h", "2h"),
+        ("1h30min", "1h30min"),
+        ("1.5h", "1.5h"),
+        # pandas 2 read "m" as month end; pandas 3 points to "ME" for it too
+        ("1m", "1ME"),
+        # but "Ms" was milliseconds, not month start
+        ("1Ms", "1ms"),
+        ("1qs", "1QS"),
+        ("Q-jan", "QE-JAN"),
+        # invalid either way, so left for pandas to report as written
+        ("1.5M", "1.5M"),
+        ("1H-30T", "1H-30T"),
     ],
 )
 def test_normalize_resample_rule(rule: str, expected: str) -> None:
