@@ -585,9 +585,9 @@ provenance; do not invent labels or change label_colors.
 Omit unchanged optional controls to preserve comparisons, time range, filters,
 formats, markers, colors, axes and legend. Leave save_chart=false unless saving
 was explicitly requested. To save, repeat the IDENTICAL preview config with
-save_chart=true and the requested name. In clients with a Confirm/Cancel card,
-the card authorizes execution. Never claim saved while pending or
-is_unsaved_state=true; show the returned URL.
+save_chart=true and the requested name. If the client asks the user to confirm,
+wait for the execution result. Never claim saved before successful execution or
+while is_unsaved_state=true; show the returned URL.
 Copies are standalone. Semantic overrides follow update_chart validation and
 reselection guidance. Under dashboard scope, follow existing update rules:
 no-config copies, omitted saved predicates and Mixed/unmappable requests may be

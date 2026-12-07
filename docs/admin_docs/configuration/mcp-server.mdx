@@ -2911,3 +2911,6 @@ Limitations:
   with every query. If a context cannot be derived reliably, the copy preserves
   its settings but returns a warning and no `api_endpoints.data`. Re-save it in
   Explore before using saved-data/report/CSV paths that require stored context.
+
+Copies require an enabled MCP chart plugin, just like chart creation. Native chart
+types without an MCP plugin cannot be copied, even when `config` is omitted.
