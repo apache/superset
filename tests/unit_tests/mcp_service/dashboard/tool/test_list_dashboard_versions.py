@@ -256,7 +256,7 @@ async def test_values_are_hidden_without_data_model_access(
 
     change = content["versions"][0]["changes"][0]
     assert content["success"] is True
-    assert change["path"] == ["params"]
+    assert change["path"] == []
     assert change["from_value"] is None
     assert change["to_value"] is None
     assert "country" not in str(content)

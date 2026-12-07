@@ -272,14 +272,15 @@ def _change(record: dict[str, Any], redact_data_model: bool) -> VersionChange:
 
     Change values and nested paths can name datasets, columns, metrics and
     filter values. For a caller who may not view data-model metadata (the
-    rule the other chart and dashboard tools apply), keep only the kind,
-    operation and top-level field, failing closed for every change.
+    rule the other chart and dashboard tools apply), keep only the kind and
+    operation, failing closed for every change. The path goes too: even its
+    first segment can be user-written (a dashboard layout component id).
     """
     path = _path(record.get("path"))
     return VersionChange(
         kind=record.get("kind") or "field",
         operation=record.get("operation") or "edit",
-        path=path[:1] if redact_data_model else path,
+        path=[] if redact_data_model else path,
         from_value=None if redact_data_model else _compact(record.get("from_value")),
         to_value=None if redact_data_model else _compact(record.get("to_value")),
     )
@@ -327,8 +328,8 @@ def summarise_versions(
 
     ``previous_version_uuid`` is taken from the full list, so it is right at
     page boundaries. Only the requested page is summarised. With
-    ``redact_data_model`` each change keeps its kind, operation and top-level
-    field only (see :func:`_change`).
+    ``redact_data_model`` each change keeps its kind and operation only
+    (see :func:`_change`).
     """
     page = max(1, page)
     page_size = max(1, min(page_size, MAX_PAGE_SIZE))

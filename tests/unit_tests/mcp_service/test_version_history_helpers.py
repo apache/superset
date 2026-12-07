@@ -227,7 +227,7 @@ def test_version_fields_are_carried_over() -> None:
     assert version.issued_at == datetime(2026, 12, 1, 12, 0)
 
 
-def test_redaction_keeps_only_the_kind_operation_and_top_level_field() -> None:
+def test_redaction_keeps_only_the_kind_and_operation() -> None:
     change = _change("adhoc_filters", "CA", "US")
     page = summarise_versions(
         [_row(0, changes=[change])], page=1, page_size=20, redact_data_model=True
@@ -236,6 +236,21 @@ def test_redaction_keeps_only_the_kind_operation_and_top_level_field() -> None:
     rendered = page.versions[0].changes[0]
     assert rendered.kind == "field"
     assert rendered.operation == "edit"
-    assert rendered.path == ["params"]
+    assert rendered.path == []
     assert rendered.from_value is None
     assert rendered.to_value is None
+
+
+def test_redaction_drops_user_written_layout_ids_from_paths() -> None:
+    change = {
+        "kind": "chart",
+        "operation": "add",
+        "path": ["private_dataset.salary_column", "children"],
+        "from_value": None,
+        "to_value": "CHART-1",
+    }
+    page = summarise_versions(
+        [_row(0, changes=[change])], page=1, page_size=20, redact_data_model=True
+    )
+
+    assert "salary" not in page.versions[0].model_dump_json()
