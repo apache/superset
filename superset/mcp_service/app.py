@@ -589,9 +589,9 @@ save_chart=true and the requested name. If the client asks the user to confirm,
 wait for the execution result. Never claim saved before successful execution or
 while is_unsaved_state=true; show the returned URL.
 Copies are standalone. Semantic overrides follow update_chart validation and
-reselection guidance. Under dashboard scope, follow existing update rules:
-no-config copies, omitted saved predicates and Mixed/unmappable requests may be
-refused. Explain guidance; never rebuild a lossy copy, invent empty filters or
+reselection guidance. Under an active dashboard scope, data previews (non-URL
+preview formats) are refused; Explore URL previews and saves are allowed.
+Explain guidance; never rebuild a lossy copy, invent empty filters or
 bypass scope. Saving re-reads source state, not a frozen preview snapshot.
 New metric labels can produce new series colors; retained labels stay intact.
 Do NOT use execute_sql for chart modifications.

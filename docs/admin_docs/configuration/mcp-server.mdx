@@ -2892,10 +2892,10 @@ Both preview and save require Chart write capability, normal source visibility
 and datasource access; source editorship is not additionally required. Only table
 datasets and semantic views are supported, as for creation. Semantic overrides
 use the existing validation/reselection rules. The resulting chart type must be
-enabled, even for an exact copy of a disabled source type. Active dashboard-scope
-controls can refuse data previews; clients enforcing source-bound update scope
-may also refuse no-config, omitted-predicate or Mixed/unmappable requests. Follow
-the returned guidance rather than rebuilding a lossy copy or bypassing scope.
+enabled, even for an exact copy of a disabled source type. Under an active
+dashboard scope, data previews (non-URL preview formats) are refused; Explore URL
+previews and saves are allowed. Follow the returned guidance rather than
+rebuilding a lossy copy or bypassing scope.
 
 Limitations:
 
