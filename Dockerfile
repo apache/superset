@@ -23,7 +23,7 @@
 # (.github/renovate.json) refreshes the digests weekly; when changing a tag
 # by hand, bump its digest too. PY_VER carries its digest, so overriding it
 # (e.g. the py311/py312 presets) replaces both.
-ARG PY_VER=3.11-slim-trixie@sha256:b7a9e5f6a93d6d4a31f129bbd4bdee69efccb6ded0fb230d78aafaf37af98377
+ARG PY_VER=3.11-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
@@ -47,7 +47,7 @@ FROM python:${PY_VER} AS system-ca
 # Docker cannot COPY a glob while keeping the directory structure, hence
 # the copy-then-prune stage.
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS superset-node-manifests
+FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-node-manifests
 WORKDIR /app/superset-frontend
 COPY superset-frontend /app/superset-frontend
 RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc -delete \
@@ -56,7 +56,7 @@ RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
@@ -110,6 +110,12 @@ RUN --mount=type=cache,target=/root/.cache \
 # Runs the webpack build process
 COPY superset-frontend /app/superset-frontend
 
+# oauth2CallbackScript.test.ts runs the actual inline script from this
+# template (not a reimplementation of it) so drift between the two can't
+# go unnoticed, which means the template needs to be present in this
+# frontend-only image too.
+COPY superset/templates/superset/oauth2.html /app/superset/templates/superset/oauth2.html
+
 ######################################################################
 # superset-node is used for compiling frontend assets
 ######################################################################
@@ -138,7 +144,7 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
 # superset-websocket builds the realtime WebSocket (Node) server that
 # ships in the official image, launched via docker/entrypoints/run-websocket.sh
 ######################################################################
-FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS superset-websocket
+FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-websocket
 
 # Harden `npm ci` against transient npm-registry network blips (e.g. ECONNRESET).
 ENV npm_config_fetch_retries=5 \
@@ -243,6 +249,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/playwright-browsers
 ARG INCLUDE_CHROMIUM="false"
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
     if [ "${INCLUDE_CHROMIUM}" = "true" ]; then \
+        /app/docker/apt-install.sh libatomic1 && \
         uv pip install playwright && \
         playwright install-deps && \
         NODE_OPTIONS=--use-openssl-ca SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
@@ -259,13 +266,23 @@ COPY scripts/check-env.py scripts/
 # keeping for backward compatibility
 COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 
-# Some debian libs
-RUN /app/docker/apt-install.sh \
+# Some debian libs. Only runtime shared libraries belong here: the matching
+# `-dev` header packages pull in libc6-dev, linux-libc-dev, libssl-dev and
+# similar build-time files that no final image needs. Stages that compile
+# native Python extensions install the headers they require themselves. The
+# LDAP library name differs per Debian release, so it is chosen below.
+RUN . /etc/os-release && \
+    if [ "$VERSION_CODENAME" = "bookworm" ]; then \
+        ldap_runtime_package=libldap-2.5-0; \
+    else \
+        ldap_runtime_package=libldap2; \
+    fi && \
+    /app/docker/apt-install.sh \
       curl \
-      libsasl2-dev \
+      libsasl2-2 \
       libsasl2-modules-gssapi-mit \
-      libpq-dev \
-      libldap2-dev
+      libpq5 \
+      "$ldap_runtime_package"
 
 # Create data directory for DuckDB examples database
 # The database file will be created at runtime when examples are loaded from Parquet files
@@ -338,9 +355,10 @@ FROM lean AS superset
 USER root
 
 # mysqlclient needs the MySQL client dev headers + pkg-config to build.
-# python-common already installs the libs for postgres/sasl/ldap, so only
-# the MySQL bits are added here — the minimal `lean` stage stays untouched.
+# Playwright's bundled Node needs libatomic before installing browser dependencies.
+# Keep these extra dependencies out of the minimal `lean` stage.
 RUN /app/docker/apt-install.sh \
+    libatomic1 \
     pkg-config \
     default-libmysqlclient-dev
 
@@ -373,11 +391,17 @@ USER superset
 ######################################################################
 FROM python-common AS dev
 
-# Debian libs needed for dev
+# Debian libs needed for dev, including the headers required to build the
+# native extensions in requirements/development.txt (python-ldap needs
+# libldap2-dev/libsasl2-dev, mysqlclient needs default-libmysqlclient-dev) and
+# to let contributors build source distributions such as psycopg2.
 RUN /app/docker/apt-install.sh \
     git \
     pkg-config \
-    default-libmysqlclient-dev
+    default-libmysqlclient-dev \
+    libsasl2-dev \
+    libldap2-dev \
+    libpq-dev
 
 # Copy development requirements and install them *before* the application
 # source is copied below, so source-only edits don't bust this cache layer.

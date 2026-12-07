@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Alert } from '@apache-superset/core/components';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   getExtensionsRegistry,
@@ -31,6 +30,7 @@ import {
   useState,
   useMemo,
   useCallback,
+  useEffect,
   useRef,
   Key,
 } from 'react';
@@ -52,6 +52,7 @@ import {
   ConfirmStatusChange,
   CertifiedBadge,
   DeleteModal,
+  Modal,
   Dropdown,
   Tooltip,
   InfoTooltip,
@@ -70,8 +71,10 @@ import {
   ListView,
   ListViewFilterOperator as FilterOperator,
   type ListViewProps,
+  type ListViewColumn,
   type ListViewFilters,
   type ListViewFetchDataConfig,
+  ListViewTitleCell,
 } from 'src/components';
 import type { SelectOption } from 'src/components/ListView/types';
 import { Typography } from '@superset-ui/core/components/Typography';
@@ -105,6 +108,7 @@ import DuplicateDatasetModal from 'src/features/datasets/DuplicateDatasetModal';
 import type DatasetType from 'src/types/Dataset';
 import SemanticViewEditModal from 'src/features/semanticViews/SemanticViewEditModal';
 import AddSemanticViewModal from 'src/features/semanticViews/AddSemanticViewModal';
+import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
 import {
   datasetLabel,
   datasetLabelLower,
@@ -113,13 +117,23 @@ import {
   databaseLabel,
 } from 'src/features/semanticLayers/label';
 import { useSelector } from 'react-redux';
-import { QueryObjectColumns } from 'src/views/CRUD/types';
+import {
+  QueryObjectColumns,
+  FileEncryptedExtraFields,
+} from 'src/views/CRUD/types';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
+import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
+import SemanticDeleteBlockers, {
+  SemanticDeleteError,
+} from 'src/features/semanticLayers/SemanticDeleteBlockers';
 import type {
   BootstrapData,
   UserWithPermissionsAndRoles,
 } from 'src/types/bootstrapTypes';
 import type User from 'src/types/User';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 
 // Keep saved Default URLs compatible with the prefix-free SPA route.
 const normalizeLegacyDashboardUrl = (url: string) =>
@@ -141,16 +155,6 @@ const DatasetDeleteRelatedExtension = extensionsRegistry.get(
   'dataset.delete.related',
 );
 
-const FlexRowContainer = styled.div`
-  align-items: center;
-  display: flex;
-  gap: ${({ theme }) => theme.sizeUnit}px;
-
-  svg {
-    margin-right: ${({ theme }) => theme.sizeUnit}px;
-  }
-`;
-
 const Actions = styled.div`
   ${({ theme }) => css`
     color: ${theme.colorIcon};
@@ -167,6 +171,7 @@ type Dataset = {
   } | null;
   kind: 'physical' | 'virtual' | 'semantic_view';
   source_type?: 'database' | 'semantic_layer';
+  can_modify?: boolean;
   explore_url: string;
   id: number;
   editors: Array<Subject>;
@@ -187,10 +192,9 @@ interface VirtualDataset extends Dataset {
 
 /**
  * The one predicate for "this row is a semantic view". Load-bearing for the
- * delete paths: the bulk handler routes rows to the hard-deleting
- * semantic_view endpoint by it, and the confirm modal decides whether to
- * promise recovery by the same call — sharing the function is what keeps
- * those two from drifting. `kind`, not the optional `source_type`: `kind`
+ * delete paths: the bulk handler routes rows to the semantic_view endpoint by
+ * it, and the confirm modal decides by the same call whether to explain the
+ * semantic-view archive rule. `kind`, not the optional `source_type`: `kind`
  * is required here and a schema Constant on the wire.
  */
 const isSemanticView = (d: Pick<Dataset, 'kind'>): boolean =>
@@ -211,6 +215,76 @@ type RelatedObjects = {
 type DatasetRelatedObjects = {
   charts: RelatedObjects;
   dashboards: RelatedObjects;
+};
+
+interface SemanticViewBlockerDetails extends Omit<
+  SemanticDeleteError,
+  'error'
+> {
+  id: number;
+}
+
+/** The `related_objects` answer for a semantic view about to be archived. */
+interface SemanticViewImpact {
+  total: number;
+  inaccessible_count: number;
+  blocking_reports: {
+    total: number;
+    dependents: SemanticDeleteError['dependents'];
+    inaccessible_count: number;
+  };
+}
+
+/**
+ * What archiving a semantic view affects: charts and dashboards show an error
+ * until it is restored, and an alert or report on it blocks the archive.
+ */
+type SemanticViewImpactLookup =
+  | { status: 'idle' | 'loading' | 'failed' }
+  | { status: 'done'; impact: SemanticViewImpact };
+
+const SemanticViewArchiveImpact: FunctionComponent<{
+  lookup: SemanticViewImpactLookup;
+}> = ({ lookup }) => {
+  if (lookup.status === 'loading') {
+    return <p>{t('Checking for affected charts and dashboards…')}</p>;
+  }
+  if (lookup.status === 'failed') {
+    return (
+      <p>
+        {t(
+          'Could not check which charts and dashboards use this semantic view. Archiving it may make them unavailable.',
+        )}
+      </p>
+    );
+  }
+  if (lookup.status !== 'done') return null;
+  const { impact } = lookup;
+  const { blocking_reports: blocking } = impact;
+  if (blocking.total > 0) {
+    return (
+      <SemanticDeleteBlockers
+        error={{
+          error: t(
+            'An alert or report uses this semantic view. Remove or repoint it before archiving the view.',
+          ),
+          dependents: blocking.dependents,
+          inaccessible_count: blocking.inaccessible_count,
+        }}
+      />
+    );
+  }
+  if (impact.total === 0) return null;
+  return (
+    <p>
+      {tn(
+        '%s chart, dashboard or filter uses this semantic view and will show an error until it is restored.',
+        '%s charts, dashboards or filters use this semantic view and will show an error until it is restored.',
+        impact.total,
+        impact.total,
+      )}
+    </p>
+  );
 };
 
 type BulkRelatedLookup =
@@ -335,11 +409,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
   );
 
   // Combined endpoint state
-  // Semantic views in a pending bulk delete cannot be archived -- the
-  // semantic_view API hard-deletes -- so the confirm copy and friction must
-  // change with the selection. Captured when the bulk action fires, before
-  // the modal opens.
+  // Semantic views in a pending bulk delete follow their own blocking rule
+  // (alerts and reports), which the confirm copy explains. Captured when the
+  // bulk action fires, before the modal opens.
   const [pendingBulkSemanticCount, setPendingBulkSemanticCount] = useState(0);
+  // A refused bulk delete deletes nothing; the views without dependents can be
+  // deleted after a second confirmation.
+  const [bulkDeleteRefusal, setBulkDeleteRefusal] = useState<{
+    blocked: Dataset[];
+    unblocked: Dataset[];
+    error: SemanticDeleteError;
+    details: SemanticViewBlockerDetails[];
+  } | null>(null);
   // Dependents of the current bulk selection, so the bulk confirm can warn
   // about the blast radius the same way the single-row delete modal does.
   const [bulkRelatedLookup, setBulkRelatedLookup] = useState<BulkRelatedLookup>(
@@ -442,6 +523,9 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
   const canReadLayer = findPermission('can_read', 'SemanticLayer', user?.roles);
 
   const currentSourceFilter = useMemo(() => {
+    // Without semantic layers there is no Source control, so a saved Source in
+    // the URL must not narrow the Database options to "semantic layers only".
+    if (!isFeatureEnabled(SEMANTIC_LAYERS_FLAG)) return '';
     const sourceTypeFilter = lastFetchConfig?.filters.find(
       filter => filter.id === 'source_type',
     );
@@ -524,14 +608,35 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       setLastFetchConfig(config);
       setLoading(true);
       const { pageIndex, pageSize, sortBy, filters: filterValues } = config;
+      // The Source control and the semantic-layer connections only exist with
+      // SEMANTIC_LAYERS on, but a saved URL can still carry them. The dataset API
+      // rejects both, and with the control hidden the user could not clear them.
+      const semanticLayersEnabled = isFeatureEnabled(SEMANTIC_LAYERS_FLAG);
 
       // Separate source_type and database/connection filters for special handling
       const sourceTypeFilter = filterValues.find(f => f.id === 'source_type');
       const databaseFilter = filterValues.find(f => f.id === 'database');
 
+      // A saved Type = Semantic View has no option without semantic layers, and
+      // the dataset API would read the string as "physical". Drop it like the
+      // connection below, and clear it from the filter state.
+      const savedSemanticType =
+        !semanticLayersEnabled &&
+        filterValues.some(
+          f =>
+            f.id === 'sql' &&
+            (f.value && typeof f.value === 'object' && 'value' in f.value
+              ? f.value.value
+              : f.value) === 'semantic_view',
+        );
+      if (savedSemanticType) {
+        filtersRef.current?.clearFilterById('sql');
+      }
+
       // Track source filter for conditional Type filter visibility
       const otherFilters = filterValues
         .filter(f => f.id !== 'source_type' && f.id !== 'database')
+        .filter(f => !(savedSemanticType && f.id === 'sql'))
         .filter(
           ({ value }) => value !== '' && value !== null && value !== undefined,
         )
@@ -549,7 +654,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         sourceTypeFilter?.value && typeof sourceTypeFilter.value === 'object'
           ? (sourceTypeFilter.value as { value: string }).value
           : (sourceTypeFilter?.value as string | undefined);
-      if (sourceTypeValue) {
+      if (sourceTypeValue && semanticLayersEnabled) {
         otherFilters.push({
           col: 'source_type',
           opr: 'eq',
@@ -567,11 +672,17 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
             ? (databaseFilter.value as { value: unknown }).value
             : databaseFilter.value;
         if (typeof raw === 'string' && raw.startsWith('sl:')) {
-          otherFilters.push({
-            col: 'semantic_layer_uuid',
-            opr: 'eq',
-            value: raw.slice(3),
-          });
+          if (semanticLayersEnabled) {
+            otherFilters.push({
+              col: 'semantic_layer_uuid',
+              opr: 'eq',
+              value: raw.slice(3),
+            });
+          } else {
+            // Drop the stale connection from the filter state too, so it does
+            // not linger in the filter bar or come back on the next refetch.
+            filtersRef.current?.clearFilterById('database');
+          }
         } else if (raw !== null && raw !== undefined && raw !== '') {
           otherFilters.push({
             col: 'database',
@@ -590,7 +701,15 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       });
 
       return SupersetClient.get({
-        endpoint: `/api/v1/datasource/?q=${queryParams}`,
+        // The combined endpoint only exists to list semantic views next to
+        // datasets. Without semantic layers every row is a dataset, so use the
+        // canonical dataset API, as the Databases list does: it supports every
+        // filter on this page and is gated by the Dataset permission alone.
+        endpoint: `${
+          isFeatureEnabled(SEMANTIC_LAYERS_FLAG)
+            ? '/api/v1/datasource/'
+            : '/api/v1/dataset/'
+        }?q=${queryParams}`,
       })
         .then(({ json = {} }) => {
           setDatasets(json.result);
@@ -635,18 +754,32 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     null,
   );
 
-  const [svDeleteError, setSVDeleteError] = useState<{
-    error: string;
-    total?: number;
-    archived_count?: number;
-  } | null>(null);
+  const [svDeleteError, setSVDeleteError] =
+    useState<SemanticDeleteError | null>(null);
   const [svDeleting, setSVDeleting] = useState(false);
   const svDeleteRequest = useRef(0);
   const [svCurrentlyDeleting, setSvCurrentlyDeleting] =
     useState<Dataset | null>(null);
+  // With soft delete on, deleting a semantic view archives it. What uses the
+  // view is shown before the archive; active alerts and reports block it.
+  const [svImpact, setSvImpact] = useState<SemanticViewImpactLookup>({
+    status: 'idle',
+  });
+  const svImpactRequest = useRef(0);
+  // Blocked by a schedule the lookup found, or by a refusal from the server.
+  const svArchiveBlocked =
+    (svImpact.status === 'done' &&
+      svImpact.impact.blocking_reports.total > 0) ||
+    svDeleteError !== null;
 
-  const [showAddSemanticViewModal, setShowAddSemanticViewModal] =
-    useState(false);
+  const [semanticSetup, setSemanticSetup] = useState<
+    'closed' | 'view' | 'layer'
+  >('closed');
+  const [layerCreatedSignal, setLayerCreatedSignal] = useState(0);
+  const newDatasourceButtonRef = useRef<HTMLButtonElement>(null);
+  const canCreateLayer =
+    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
+    findPermission('can_write', 'SemanticLayer', user?.roles);
   const [importingDataset, showImportModal] = useState<boolean>(false);
   const [passwordFields, setPasswordFields] = useState<string[]>([]);
   const [preparingExport, setPreparingExport] = useState<boolean>(false);
@@ -660,6 +793,9 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     sshTunnelPrivateKeyPasswordFields,
     setSSHTunnelPrivateKeyPasswordFields,
   ] = useState<string[]>([]);
+  const [encryptedExtraFields, setEncryptedExtraFields] = useState<
+    FileEncryptedExtraFields[]
+  >([]);
 
   const PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET = useSelector<
     BootstrapData,
@@ -685,16 +821,49 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
 
   const canEdit = hasPerm('can_write');
   const canDelete = hasPerm('can_write');
+  const canModifySemanticView = datasets.some(
+    dataset => isSemanticView(dataset) && dataset.can_modify === true,
+  );
   // When soft-delete is on, deleting archives the dataset (recoverable), so the
   // confirmation drops the type-DELETE friction and explains the archive (the
   // linked charts/dashboards warning is preserved).
   const softDelete = isFeatureEnabled(FeatureFlag.SoftDelete);
-  // The bulk confirm may promise recovery only when soft-delete is on AND
-  // nothing in the selection routes to the hard-deleting semantic_view API.
-  const bulkIsRecoverable = softDelete && pendingBulkSemanticCount === 0;
+  const deletePermissionError = useCallback(
+    (dataset: Dataset): string | undefined => {
+      if (isSemanticView(dataset)) {
+        return dataset.can_modify === true
+          ? undefined
+          : t('You do not have permission to modify this semantic view.');
+      }
+      if (canDelete && isUserEditorOrAdmin(user, dataset.editors))
+        return undefined;
+      return softDelete
+        ? t(
+            'You must be a dataset editor in order to archive. Please reach out to a dataset editor to request modifications or edit access.',
+          )
+        : t(
+            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
+          );
+    },
+    [user, softDelete, canDelete],
+  );
   const canCreate = hasPerm('can_write');
   const canDuplicate = hasPerm('can_duplicate');
   const canExport = hasPerm('can_export');
+
+  useEffect(() => {
+    if (
+      canCreate &&
+      isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
+      new URLSearchParams(history.location.search).get('create') ===
+        'semantic_view'
+    ) {
+      const params = new URLSearchParams(history.location.search);
+      params.delete('create');
+      history.replace({ ...history.location, search: params.toString() });
+      setSemanticSetup('view');
+    }
+  }, [canCreate, history]);
 
   const initialSort = SORT_BY;
 
@@ -750,9 +919,9 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
   }, []);
 
   const fetchBulkRelatedObjects = useCallback((selected: Dataset[]) => {
-    // Semantic views share the id space with datasets but have no
-    // related_objects lookup, so only regular datasets are checked; the modal
-    // says so rather than claiming nothing depends on them.
+    // Semantic views share the id space with datasets and have their own
+    // per-view related_objects lookup, so only regular datasets are checked
+    // here; the modal explains the semantic-view rule instead.
     const ids = selected.filter(d => !isSemanticView(d)).map(({ id }) => id);
     bulkRelatedLookupId.current += 1;
     const lookupId = bulkRelatedLookupId.current;
@@ -832,9 +1001,32 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
 
   const handleSemanticViewDelete = (sv: Dataset) => {
     svDeleteRequest.current += 1;
+    svImpactRequest.current += 1;
+    const request = svImpactRequest.current;
     setSVDeleteError(null);
     setSVDeleting(false);
     setSvCurrentlyDeleting(sv);
+    if (!softDelete) {
+      setSvImpact({ status: 'idle' });
+      return;
+    }
+    setSvImpact({ status: 'loading' });
+    SupersetClient.get({
+      endpoint: `/api/v1/semantic_view/${sv.id}/related_objects`,
+    }).then(
+      ({ json }) => {
+        if (request === svImpactRequest.current) {
+          setSvImpact({ status: 'done', impact: json as SemanticViewImpact });
+        }
+      },
+      () => {
+        // The archive stays allowed; the server refuses it if a schedule
+        // depends on the view.
+        if (request === svImpactRequest.current) {
+          setSvImpact({ status: 'failed' });
+        }
+      },
+    );
   };
 
   const handleSemanticViewDeleteConfirm = async () => {
@@ -846,7 +1038,12 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     try {
       await SupersetClient.delete({ endpoint: `/api/v1/semantic_view/${id}` });
       refreshData();
-      addSuccessToast(t('Deleted: %s', tableName));
+      rememberArchivedType('semantic_view');
+      const toast: ToastContent = deletedToastContent(
+        tableName,
+        'semantic_view',
+      );
+      addSuccessToast(toast.text, toast.options);
       if (request === svDeleteRequest.current) setSvCurrentlyDeleting(null);
     } catch (error) {
       const parsed = await getClientErrorObject(error);
@@ -854,16 +1051,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       if (parsed.status === 409) {
         setSVDeleteError(parsed);
       } else {
-        addDangerToast(
-          t('There was an issue deleting %s: %s', tableName, parsed.error),
-        );
+        addDangerToast(deleteFailedToast(tableName, parsed.error));
       }
     } finally {
       if (request === svDeleteRequest.current) setSVDeleting(false);
     }
   };
 
-  const columns = useMemo(
+  const columns = useMemo<ListViewColumn<Dataset>[]>(
     () => [
       {
         accessor: 'id',
@@ -875,6 +1070,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Cell: ({
           row: {
             original: {
+              id,
               extra,
               table_name: datasetTitle,
               description,
@@ -918,26 +1114,39 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                 ? JSON.parse(extra)
                 : (extra as DatasetExtra | null);
             return (
-              <FlexRowContainer>
-                {parsedExtra?.certification && (
-                  <CertifiedBadge
-                    certifiedBy={parsedExtra.certification.certified_by}
-                    details={parsedExtra.certification.details}
-                    size="l"
-                  />
-                )}
-                {parsedExtra?.warning_markdown && (
-                  <WarningIconWithTooltip
-                    warningMarkdown={parsedExtra.warning_markdown}
-                    size="l"
-                  />
-                )}
-                {rlsFilters && rlsFilters.length > 0 && (
-                  <RlsBadge rlsFilters={rlsFilters} size="l" />
-                )}
+              <ListViewTitleCell
+                leading={
+                  <>
+                    {parsedExtra?.certification && (
+                      <CertifiedBadge
+                        certifiedBy={parsedExtra.certification.certified_by}
+                        details={parsedExtra.certification.details}
+                        size="l"
+                      />
+                    )}
+                    {parsedExtra?.warning_markdown && (
+                      <WarningIconWithTooltip
+                        warningMarkdown={parsedExtra.warning_markdown}
+                        size="l"
+                      />
+                    )}
+                    {rlsFilters && rlsFilters.length > 0 && (
+                      <RlsBadge rlsFilters={rlsFilters} size="l" />
+                    )}
+                  </>
+                }
+                trailing={
+                  <>
+                    {description && <InfoTooltip tooltip={description} />}
+                    <ViewListExtension
+                      viewId={ViewLocations.listView.dataset.nameCell}
+                      viewProps={{ assetId: id }}
+                    />
+                  </>
+                }
+              >
                 {titleLink}
-                {description && <InfoTooltip tooltip={description} />}
-              </FlexRowContainer>
+              </ListViewTitleCell>
             );
           } catch {
             return titleLink;
@@ -945,7 +1154,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         },
         Header: t('Name'),
         accessor: 'table_name',
-        size: 'xxxl',
+        layout: 'title',
         id: 'table_name',
       },
       {
@@ -962,7 +1171,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Header: t('Type'),
         accessor: 'kind',
         disableSortBy: true,
-        size: 'sm',
+        layout: 'status',
         id: 'kind',
       },
       {
@@ -973,7 +1182,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         }: CellProps<Dataset>) => database?.database_name || '-',
         Header: databaseLabel(),
         accessor: 'database.database_name',
-        size: 'xl',
+        layout: 'identifier',
         id: 'database.database_name',
       },
       {
@@ -984,7 +1193,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         }: CellProps<Dataset>) => schema || '-',
         Header: t('Schema'),
         accessor: 'schema',
-        size: 'lg',
+        layout: 'identifier',
         id: 'schema',
       },
       {
@@ -1002,7 +1211,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         Header: t('Editors'),
         id: 'editors',
         disableSortBy: true,
-        size: 'lg',
+        layout: 'people',
       },
       {
         Cell: ({
@@ -1017,7 +1226,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         ),
         Header: t('Last modified'),
         accessor: 'changed_on_delta_humanized',
-        size: 'xl',
+        layout: 'dateRelative',
         id: 'changed_on_delta_humanized',
       },
       {
@@ -1034,23 +1243,20 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       },
       {
         Cell: ({ row: { original } }: CellProps<Dataset>) => {
-          const allowEdit = isUserEditorOrAdmin(user, original.editors);
+          const allowEdit = isSemanticView(original)
+            ? original.can_modify === true
+            : isUserEditorOrAdmin(user, original.editors);
+          const deleteError = deletePermissionError(original);
 
           // Semantic view: show edit and delete buttons
           if (isSemanticView(original)) {
-            if (!canEdit && !canDelete) return null;
+            if (!canEdit && !canDelete && !allowEdit) return null;
             return (
               <Actions className="actions">
-                {canDelete && (
+                {(canDelete || allowEdit) && (
                   <ActionButton
                     label={t('Delete')}
-                    tooltip={
-                      allowEdit
-                        ? t('Delete')
-                        : t(
-                            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                    }
+                    tooltip={deleteError ?? t('Delete')}
                     placement="bottom"
                     icon={<Icons.DeleteOutlined iconSize="l" />}
                     dataTest="dataset-row-delete"
@@ -1058,14 +1264,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                     onClick={() => handleSemanticViewDelete(original)}
                   />
                 )}
-                {canEdit && (
+                {(canEdit || allowEdit) && (
                   <ActionButton
                     label={t('Edit')}
                     tooltip={
                       allowEdit
                         ? t('Edit')
                         : t(
-                            'You must be a dataset editor in order to edit. Please reach out to a dataset editor to request modifications or edit access.',
+                            'You do not have permission to modify this semantic view.',
                           )
                     }
                     placement="bottom"
@@ -1133,17 +1339,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
               {canDelete && (
                 <ActionButton
                   label={deleteActionLabel()}
-                  tooltip={
-                    allowEdit
-                      ? deleteActionLabel()
-                      : softDelete
-                        ? t(
-                            'You must be a dataset editor in order to archive. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                        : t(
-                            'You must be a dataset editor in order to delete. Please reach out to a dataset editor to request modifications or edit access.',
-                          )
-                  }
+                  tooltip={deleteError ?? deleteActionLabel()}
                   placement="bottom"
                   icon={<Icons.DeleteOutlined iconSize="l" />}
                   dataTest="dataset-row-delete"
@@ -1151,12 +1347,18 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   onClick={handleDelete}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.dataset.actions}
+                viewProps={{ assetId: original.id }}
+              />
             </Actions>
           );
         },
         Header: t('Actions'),
         id: 'actions',
-        hidden: !canEdit && !canDelete && !canDuplicate,
+        layout: 'actions',
+        hidden:
+          !canEdit && !canDelete && !canDuplicate && !canModifySemanticView,
         disableSortBy: true,
       },
       {
@@ -1168,6 +1370,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     [
       canEdit,
       canDelete,
+      canModifySemanticView,
+      deletePermissionError,
       canExport,
       canDuplicate,
       openDatasetEditModal,
@@ -1358,6 +1562,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
             iconColor={theme.colorPrimary}
             data-test="import-button"
             iconSize="l"
+            aria-label={t('Import %s', datasetsLabelLower())}
           />
         </Tooltip>
       ),
@@ -1366,7 +1571,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     });
   }
 
-  if (canDelete || canExport) {
+  if (canDelete || canModifySemanticView || canExport) {
     buttonArr.push({
       name: t('Bulk select'),
       onClick: toggleBulkSelect,
@@ -1381,9 +1586,6 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         buttonStyle: 'primary',
         component: (
           <Dropdown
-            css={css`
-              margin-left: ${theme.sizeUnit * 2}px;
-            `}
             menu={{
               items: [
                 {
@@ -1394,13 +1596,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                 {
                   key: 'semantic-view',
                   label: t('Semantic View'),
-                  onClick: () => setShowAddSemanticViewModal(true),
+                  onClick: () => setSemanticSetup('view'),
                 },
               ],
             }}
             trigger={['click']}
           >
             <Button
+              ref={newDatasourceButtonRef}
               data-test="btn-create-new"
               buttonStyle="primary"
               icon={<Icons.PlusOutlined iconSize="m" />}
@@ -1447,9 +1650,12 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     SupersetClient.delete({
       endpoint: `/api/v1/dataset/${id}`,
     }).then(
-      () => {
+      response => {
         refreshData();
         setDatasetCurrentlyDeleting(null);
+        // Nothing was archived, so nothing should be remembered as archived:
+        // that is what sends the reader to an empty Recently Archived.
+        if (announceIfDeferred(response, addSuccessToast)) return;
         rememberArchivedType('dataset');
         const toast = deletedToastContent(tableName, 'dataset');
         addSuccessToast(toast.text, toast.options);
@@ -1458,6 +1664,34 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         addDangerToast(deleteFailedToast(tableName, errMsg)),
       ),
     );
+  };
+
+  const showSemanticDeleteRefusal = async (
+    error: Parameters<typeof getClientErrorObject>[0],
+    semanticViews: Dataset[],
+  ) => {
+    const parsed = await getClientErrorObject(error);
+    if (parsed.status !== 409) {
+      const names = semanticViews.map(view => view.table_name).join(', ');
+      addDangerToast(deleteFailedToast(names, parsed.error));
+      return;
+    }
+    const { blocked_view_ids: blockedIds, blocked_views: details } =
+      parsed as SemanticDeleteError & {
+        blocked_view_ids?: number[];
+        blocked_views?: SemanticViewBlockerDetails[];
+      };
+    const named = Array.isArray(blockedIds)
+      ? semanticViews.filter(view => blockedIds.includes(view.id))
+      : [];
+    // Without attribution, no selected view is safe to retry separately.
+    const blocked = named.length ? named : semanticViews;
+    setBulkDeleteRefusal({
+      blocked,
+      unblocked: semanticViews.filter(view => !blocked.includes(view)),
+      error: parsed,
+      details: Array.isArray(details) ? details : [],
+    });
   };
 
   const handleBulkDatasetDelete = (datasetsToDelete: Dataset[]) => {
@@ -1496,36 +1730,34 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       // Always refresh so the list reflects whatever actually got deleted.
       refreshData();
       if (failures.length === 0) {
-        const message =
-          softDelete && semanticViews.length
-            ? t(
-                'Archived %s item(s); permanently deleted %s semantic view(s)',
-                datasets.length,
-                semanticViews.length,
-              )
-            : softDelete
-              ? t('Archived %s item(s)', datasetsToDelete.length)
-              : t('Deleted %s item(s)', datasetsToDelete.length);
-        if (datasets.length) rememberArchivedType('dataset');
-        const toast: ToastContent =
-          softDelete && datasets.length
-            ? archiveToastContent(message, 'dataset')
-            : { text: message };
+        const message = softDelete
+          ? t('Archived %s item(s)', datasetsToDelete.length)
+          : t('Deleted %s item(s)', datasetsToDelete.length);
+        const archivedType: 'dataset' | 'semantic_view' = datasets.length
+          ? 'dataset'
+          : 'semantic_view';
+        if (softDelete) rememberArchivedType(archivedType);
+        const toast: ToastContent = softDelete
+          ? archiveToastContent(message, archivedType)
+          : { text: message };
         addSuccessToast(toast.text, toast.options);
       } else {
         const semanticResult = semanticViews.length
           ? results[results.length - 1]
           : undefined;
         if (semanticResult?.status === 'rejected') {
-          await createErrorHandler(errMsg =>
-            addDangerToast(
-              t(
-                'Could not delete semantic views %s: %s',
-                semanticViews.map(view => view.table_name).join(', '),
-                errMsg,
-              ),
-            ),
-          )(semanticResult.reason);
+          await showSemanticDeleteRefusal(semanticResult.reason, semanticViews);
+        }
+        if (datasets.length && results[0].status === 'fulfilled') {
+          // The datasets went through even though the semantic views did not.
+          const message = softDelete
+            ? t('Archived %s item(s)', datasets.length)
+            : t('Deleted %s item(s)', datasets.length);
+          rememberArchivedType('dataset');
+          const toast: ToastContent = softDelete
+            ? archiveToastContent(message, 'dataset')
+            : { text: message };
+          addSuccessToast(toast.text, toast.options);
         }
         if (datasets.length && results[0].status === 'rejected') {
           addDangerToast(
@@ -1543,6 +1775,58 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       }
     });
   };
+
+  const handleUnblockedRetry = () => {
+    if (!bulkDeleteRefusal) return;
+    const { unblocked } = bulkDeleteRefusal;
+    setBulkDeleteRefusal(null);
+    SupersetClient.delete({
+      endpoint: `/api/v1/semantic_view/?q=${rison.encode(
+        unblocked.map(({ id }) => id),
+      )}`,
+    }).then(
+      () => {
+        refreshData();
+        addSuccessToast(
+          softDelete
+            ? tn(
+                'Archived %s semantic view',
+                'Archived %s semantic views',
+                unblocked.length,
+                unblocked.length,
+              )
+            : tn(
+                'Deleted %s semantic view',
+                'Deleted %s semantic views',
+                unblocked.length,
+                unblocked.length,
+              ),
+        );
+      },
+      error => {
+        refreshData();
+        return showSemanticDeleteRefusal(error, unblocked);
+      },
+    );
+  };
+
+  const bulkRefusalDetails = bulkDeleteRefusal?.blocked.map(view => {
+    const detail = bulkDeleteRefusal.details.find(item => item.id === view.id);
+    return (
+      <section key={view.id} aria-label={view.table_name}>
+        <h4>{view.table_name}</h4>
+        <SemanticDeleteBlockers
+          error={
+            detail
+              ? { ...detail, error: bulkDeleteRefusal.error.error }
+              : bulkDeleteRefusal.blocked.length === 1
+                ? bulkDeleteRefusal.error
+                : { error: bulkDeleteRefusal.error.error }
+          }
+        />
+      </section>
+    );
+  });
 
   const handleDatasetDuplicate = (newDatasetName: string) => {
     if (datasetCurrentlyDuplicating === null) {
@@ -1611,7 +1895,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   {t('The %s', datasetLabelLower())}
                   <b> {datasetCurrentlyDeleting.table_name} </b>
                   {t(
-                    'is linked to %s charts that appear on %s dashboards. Are you sure you want to continue? Deleting the dataset will break those objects.',
+                    'is linked to %s charts and %s dashboards. Are you sure you want to continue? Deleting the dataset will break those objects.',
                     datasetCurrentlyDeleting.charts.count,
                     datasetCurrentlyDeleting.dashboards.count,
                   )}
@@ -1626,6 +1910,10 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                   dataset={datasetCurrentlyDeleting}
                 />
               )}
+              <ViewListExtension
+                viewId={ViewLocations.listView.dataset.deleteConfirmation}
+                viewProps={{ assetId: datasetCurrentlyDeleting.id }}
+              />
             </>
           }
           onConfirm={() => {
@@ -1646,36 +1934,31 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         <DeleteModal
           preserveConfirmationOnConfirm
           loading={svDeleting}
+          recoverable={softDelete}
+          disablePrimaryButton={svArchiveBlocked}
           description={
-            <>
-              <p>
-                {t(
-                  'Are you sure you want to delete %s? This cannot be undone.',
-                  svCurrentlyDeleting.table_name,
+            softDelete ? (
+              <>
+                <p>
+                  {archiveConfirmContent('semantic_view', t('semantic view'))}
+                </p>
+                <SemanticViewArchiveImpact lookup={svImpact} />
+                {svDeleteError && (
+                  <SemanticDeleteBlockers error={svDeleteError} />
                 )}
-              </p>
-              {svDeleteError && (
-                <Alert
-                  type="error"
-                  showIcon
-                  message={
-                    <>
-                      {typeof svDeleteError.total === 'number' &&
-                      typeof svDeleteError.archived_count === 'number'
-                        ? t(
-                            'Deletion is blocked by %s dependent assets (%s archived). Remove or repoint them before deleting.',
-                            svDeleteError.total,
-                            svDeleteError.archived_count,
-                          )
-                        : svDeleteError.error}{' '}
-                      <a href={ensureAppRoot('/archived/')}>
-                        {t('Recently Archived')}
-                      </a>
-                    </>
-                  }
-                />
-              )}
-            </>
+              </>
+            ) : (
+              <>
+                <p>
+                  {t('Are you sure you want to delete')}{' '}
+                  <b>{svCurrentlyDeleting.table_name}</b>?{' '}
+                  {t('This cannot be undone.')}
+                </p>
+                {svDeleteError && (
+                  <SemanticDeleteBlockers error={svDeleteError} />
+                )}
+              </>
+            )
           }
           onConfirm={handleSemanticViewDeleteConfirm}
           onHide={() => {
@@ -1683,8 +1966,85 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
             setSvCurrentlyDeleting(null);
           }}
           open
-          title={t('Delete Semantic View?')}
+          title={
+            <ModalTitleWithIcon
+              icon={<Icons.DeleteOutlined />}
+              title={
+                softDelete
+                  ? archiveTitle(svCurrentlyDeleting.table_name)
+                  : t('Delete Semantic View?')
+              }
+            />
+          }
         />
+      )}
+      {bulkDeleteRefusal && bulkDeleteRefusal.unblocked.length > 0 && (
+        <DeleteModal
+          open
+          recoverable={softDelete}
+          title={
+            softDelete
+              ? t('Archive the other semantic views?')
+              : t('Delete the other semantic views?')
+          }
+          description={
+            <>
+              <p>
+                {softDelete
+                  ? t(
+                      'No semantic views were archived because alerts or reports depend on %s.',
+                      bulkDeleteRefusal.blocked
+                        .map(view => view.table_name)
+                        .join(', '),
+                    )
+                  : t(
+                      'No semantic views were deleted because other assets depend on %s.',
+                      bulkDeleteRefusal.blocked
+                        .map(view => view.table_name)
+                        .join(', '),
+                    )}{' '}
+                {softDelete
+                  ? tn(
+                      'Archive the other semantic view, %s? You can restore it from Recently Archived.',
+                      'Archive the other semantic views, %s? You can restore them from Recently Archived.',
+                      bulkDeleteRefusal.unblocked.length,
+                      bulkDeleteRefusal.unblocked
+                        .map(view => view.table_name)
+                        .join(', '),
+                    )
+                  : tn(
+                      'Delete the other semantic view, %s? This cannot be undone.',
+                      'Delete the other semantic views, %s? This cannot be undone.',
+                      bulkDeleteRefusal.unblocked.length,
+                      bulkDeleteRefusal.unblocked
+                        .map(view => view.table_name)
+                        .join(', '),
+                    )}
+              </p>
+              {bulkRefusalDetails}
+            </>
+          }
+          onConfirm={handleUnblockedRetry}
+          onHide={() => setBulkDeleteRefusal(null)}
+        />
+      )}
+      {bulkDeleteRefusal && bulkDeleteRefusal.unblocked.length === 0 && (
+        <Modal
+          show
+          title={
+            softDelete
+              ? t('Cannot archive semantic views')
+              : t('Cannot delete semantic views')
+          }
+          onHide={() => setBulkDeleteRefusal(null)}
+          footer={
+            <Button onClick={() => setBulkDeleteRefusal(null)}>
+              {t('Close')}
+            </Button>
+          }
+        >
+          {bulkRefusalDetails}
+        </Modal>
       )}
       {datasetCurrentlyEditing && (
         <DatasourceModal
@@ -1708,56 +2068,62 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         addSuccessToast={addSuccessToast}
         semanticView={svCurrentlyEditing}
       />
-      <AddSemanticViewModal
-        show={showAddSemanticViewModal}
-        onHide={() => setShowAddSemanticViewModal(false)}
-        onSuccess={refreshData}
-        addDangerToast={addDangerToast}
-        addSuccessToast={addSuccessToast}
-      />
+      {semanticSetup === 'view' && (
+        <AddSemanticViewModal
+          show
+          layerCreatedSignal={layerCreatedSignal}
+          onHide={() => {
+            setSemanticSetup('closed');
+            newDatasourceButtonRef.current?.focus();
+          }}
+          onCreateLayer={
+            canCreateLayer
+              ? () => {
+                  if (
+                    isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
+                    findPermission('can_write', 'SemanticLayer', user?.roles)
+                  ) {
+                    setSemanticSetup('layer');
+                  }
+                }
+              : undefined
+          }
+          onSuccess={refreshData}
+          addDangerToast={addDangerToast}
+          addSuccessToast={addSuccessToast}
+        />
+      )}
+      {semanticSetup === 'layer' && (
+        <SemanticLayerModal
+          show
+          onHide={() => setSemanticSetup('view')}
+          onCreated={() => setLayerCreatedSignal(signal => signal + 1)}
+          addDangerToast={addDangerToast}
+          addSuccessToast={addSuccessToast}
+        />
+      )}
       <ConfirmStatusChange
-        // A selection containing semantic views is not recoverable: the
-        // semantic_view API hard-deletes. Promising the archive while part of
-        // the selection is destroyed for good -- with the type-DELETE friction
-        // removed -- is the one lie this modal must never tell, so mixed
-        // selections keep the full danger treatment.
-        recoverable={bulkIsRecoverable}
+        // Datasets and semantic views both archive while soft delete is on.
+        recoverable={softDelete}
         title={
-          bulkIsRecoverable
+          softDelete
             ? t('Archive selected %s?', datasetsLabelLower())
             : t('Please confirm')
         }
         description={
           <>
-            {softDelete ? (
-              bulkIsRecoverable ? (
-                archiveConfirmContent('dataset', datasetsLabelLower(), true)
-              ) : (
-                <>
-                  {tn(
-                    '%s of the selected items is a semantic view, which cannot be archived: it will be deleted permanently and cannot be recovered.',
-                    '%s of the selected items are semantic views, which cannot be archived: they will be deleted permanently and cannot be recovered.',
-                    pendingBulkSemanticCount,
-                    pendingBulkSemanticCount,
-                  )}{' '}
-                  {t(
-                    'The remaining %s will be moved to Recently Archived.',
-                    datasetsLabelLower(),
-                  )}
-                </>
-              )
-            ) : (
-              t(
-                'Are you sure you want to delete the selected %s?',
-                datasetsLabelLower(),
-              )
-            )}
+            {softDelete
+              ? archiveConfirmContent('dataset', datasetsLabelLower(), true)
+              : t(
+                  'Are you sure you want to delete the selected %s?',
+                  datasetsLabelLower(),
+                )}
             {bulkRelatedLookup.status === 'loading' && (
               <p>{t('Checking for affected charts and dashboards…')}</p>
             )}
             {bulkRelatedLookup.status === 'failed' && (
               <p>
-                {bulkIsRecoverable
+                {softDelete
                   ? t(
                       'Could not check which charts and dashboards depend on the selected %s. Archiving them may make charts unavailable.',
                       datasetsLabelLower(),
@@ -1773,7 +2139,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
               bulkRelatedLookup.related.dashboards.count > 0 ? (
                 <>
                   <p>
-                    {bulkIsRecoverable
+                    {softDelete
                       ? datasetArchiveImpact(
                           datasetsLabelLower(),
                           bulkRelatedLookup.related.charts.count,
@@ -1781,7 +2147,7 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                           true,
                         )
                       : t(
-                          'The selected %s are linked to %s on %s. Deleting them will break those objects.',
+                          'The selected %s are linked to %s and %s. Deleting them will break those objects.',
                           datasetsLabelLower(),
                           tn(
                             '%s chart',
@@ -1814,9 +2180,13 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
               ))}
             {pendingBulkSemanticCount > 0 && (
               <p>
-                {t(
-                  'Deletion is blocked while any assets depend on the selected semantic views, including archived assets. Remove or repoint them first. Use Recently Archived to restore and repoint archived assets, or delete them permanently, or ask an admin for help.',
-                )}
+                {softDelete
+                  ? t(
+                      'Archiving is blocked while an alert or report uses a selected semantic view. Charts and dashboards on archived semantic views show an error until the views are restored.',
+                    )
+                  : t(
+                      'Deletion is blocked while any assets depend on the selected semantic views, including archived assets. Remove or repoint them first. Use Recently Archived to restore and repoint archived assets, or delete them permanently, or ask an admin for help.',
+                    )}
               </p>
             )}
           </>
@@ -1826,11 +2196,28 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       >
         {confirmDelete => {
           const bulkActions: ListViewProps['bulkActions'] = [];
-          if (canDelete) {
+          if (canDelete || canModifySemanticView) {
             bulkActions.push({
               key: 'delete',
               name: deleteActionLabel(),
               onSelect: (selected: Dataset[]) => {
+                const reasons = [
+                  ...new Set(
+                    selected
+                      .filter(dataset => isSemanticView(dataset) || !canDelete)
+                      .map(deletePermissionError)
+                      .filter(Boolean),
+                  ),
+                ];
+                if (reasons.length) {
+                  addDangerToast(
+                    [
+                      ...reasons,
+                      t('Deselect the items you cannot modify and try again.'),
+                    ].join(' '),
+                  );
+                  return;
+                }
                 setPendingBulkSemanticCount(
                   selected.filter(isSemanticView).length,
                 );
@@ -1885,14 +2272,14 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
                 if (!selected.length) {
                   return t('0 Selected');
                 }
-                if (virtualCount && !physicalCount) {
+                if (virtualCount && !physicalCount && !semanticViewCount) {
                   return t(
                     '%s Selected (Virtual)',
                     selected.length,
                     virtualCount,
                   );
                 }
-                if (physicalCount && !virtualCount) {
+                if (physicalCount && !virtualCount && !semanticViewCount) {
                   return t(
                     '%s Selected (Physical)',
                     selected.length,
@@ -1938,6 +2325,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         setSSHTunnelPrivateKeyPasswordFields={
           setSSHTunnelPrivateKeyPasswordFields
         }
+        encryptedExtraFields={encryptedExtraFields}
+        setEncryptedExtraFields={setEncryptedExtraFields}
       />
       {preparingExport && <Loading />}
     </>

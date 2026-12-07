@@ -43,6 +43,7 @@ from superset.commands.tasks.prune import TaskPruneCommand
 from superset.commands.tasks.reap import ReapOrphanedTasksCommand
 from superset.daos.report import ReportScheduleDAO
 from superset.daos.tasks import TaskDAO
+from superset.exceptions import SupersetException
 from superset.extensions import celery_app, db
 from superset.key_value.commands.prune import KeyValuePruneCommand
 from superset.reports.models import ReportScheduleType
@@ -115,9 +116,22 @@ def scheduler(self: Task) -> None:  # pylint: disable=unused-argument
         else datetime.now(tz=timezone.utc)
     )
     for active_schedule in active_schedules:
-        for schedule in cron_schedule_window(
-            triggered_at, active_schedule.crontab, active_schedule.timezone
-        ):
+        # One schedule that croniter cannot evaluate must not stop the rest.
+        # The task retries with the same trigger time on any exception, which
+        # would also queue the schedules before it again.
+        try:
+            schedules = list(
+                cron_schedule_window(
+                    triggered_at, active_schedule.crontab, active_schedule.timezone
+                )
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception(
+                "Could not compute run times for report schedule %s, skipping it",
+                active_schedule.id,
+            )
+            continue
+        for schedule in schedules:
             logger.info("Scheduling alert %s eta: %s", active_schedule.name, schedule)
             async_options = {
                 "eta": schedule,
@@ -381,6 +395,22 @@ def _persist_celery_task_id(task: "TaskModel", celery_task_id: str | None) -> No
     """
     if not celery_task_id:
         return
+    # Refresh under the row lock so a concurrent subscription join committed
+    # since pickup is not overwritten by the whole-blob write below. Pending
+    # changes are flushed first so the refresh cannot discard them.
+    db.session.flush()
+    (
+        db.session.query(type(task))
+        .filter(type(task).id == task.id)
+        .with_for_update()
+        .populate_existing()
+        .one()
+    )
+    if task.status in TERMINAL_STATES:
+        # The reaper already failed this task as never picked up; leave the
+        # finished row as it is and release the lock.
+        db.session.commit()  # pylint: disable=consider-using-transaction
+        return
     task.update_framework_private({"celery_task_id": celery_task_id})
     # One-shot write at pickup, outside the lifecycle transaction below.
     db.session.commit()  # pylint: disable=consider-using-transaction
@@ -454,7 +484,8 @@ def execute_task(
     # terminal, instead of parking this worker slot. Crucially this runs BEFORE
     # _persist_celery_task_id and the heartbeat, so a merely-deferred PENDING task
     # carries no heartbeat and can't be mistaken for abandoned active work by the
-    # reaper (which ignores null-heartbeat tasks). all_success semantics: if any
+    # reaper's orphan scan. The unclaimed scan skips it while a prerequisite is
+    # active or ended within GTF_QUEUED_TASK_TIMEOUT. all_success semantics: if any
     # prerequisite ended non-success, fail without running (cascades to dependents).
     unmet = unmet_prerequisite(task)
     if unmet is DAG_WAITING:
@@ -471,9 +502,9 @@ def execute_task(
         # Re-sends the same task id/args/kwargs. self.retry raises the Retry
         # sentinel Celery expects; if it instead fails to publish the replacement
         # message (broker down), that would escape as a non-Retry exception and
-        # leave this task PENDING with no heartbeat — unreapable, the same shape as
-        # a failed enqueue. So only the Retry sentinel is allowed to propagate;
-        # any other error fails the task terminally.
+        # leave this task PENDING with no heartbeat until the unclaimed scan fails
+        # it, the same shape as a failed enqueue. So only the Retry sentinel is
+        # allowed to propagate; any other error fails the task terminally.
         try:
             raise self.retry(countdown=countdown, max_retries=None)
         except Retry:
@@ -650,13 +681,30 @@ def _execute_task_body(  # noqa: C901
                 set_ended_at=True,
             ).run()
 
-            logger.error(
-                "Task %s (uuid=%s) failed with error: %s",
-                task_type,
-                task_uuid,
-                str(ex),
-                exc_info=True,
-            )
+            # Client-class SupersetExceptions (e.g. QueryObjectValidationError,
+            # status 400) are user-fixable and already surfaced to the user via the
+            # task's error properties; they are not server faults, so avoid ERROR +
+            # traceback. Other exceptions keep ERROR regardless of any ``status``.
+            status = getattr(ex, "status", None)
+            if (
+                isinstance(ex, SupersetException)
+                and isinstance(status, int)
+                and 400 <= status < 500
+            ):
+                logger.warning(
+                    "Task %s (uuid=%s) failed with client error: %s",
+                    task_type,
+                    task_uuid,
+                    str(ex),
+                )
+            else:
+                logger.error(
+                    "Task %s (uuid=%s) failed with error: %s",
+                    task_type,
+                    task_uuid,
+                    str(ex),
+                    exc_info=True,
+                )
 
             stats_logger = current_app.config["STATS_LOGGER"]
             stats_logger.incr("gtf.task.failure")

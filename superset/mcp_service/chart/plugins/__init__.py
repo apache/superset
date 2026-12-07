@@ -39,6 +39,7 @@ from superset.mcp_service.chart.plugins.geographic import (
     WorldMapChartPlugin,
 )
 from superset.mcp_service.chart.plugins.handlebars import HandlebarsChartPlugin
+from superset.mcp_service.chart.plugins.heatmap import HeatmapChartPlugin
 from superset.mcp_service.chart.plugins.histogram import HistogramChartPlugin
 from superset.mcp_service.chart.plugins.interactive_pivot import (
     InteractivePivotChartPlugin,
@@ -48,6 +49,7 @@ from superset.mcp_service.chart.plugins.mixed_timeseries import (
 )
 from superset.mcp_service.chart.plugins.pie import PieChartPlugin
 from superset.mcp_service.chart.plugins.pivot_table import PivotTableChartPlugin
+from superset.mcp_service.chart.plugins.radar import RadarChartPlugin
 from superset.mcp_service.chart.plugins.sunburst import SunburstChartPlugin
 from superset.mcp_service.chart.plugins.table import TableChartPlugin
 from superset.mcp_service.chart.plugins.treemap import TreemapChartPlugin
@@ -62,6 +64,7 @@ register(TableChartPlugin())
 register(PieChartPlugin())
 register(SunburstChartPlugin())
 register(GaugeChartPlugin())
+register(RadarChartPlugin())
 register(TreemapChartPlugin())
 register(BubbleChartPlugin())
 register(PivotTableChartPlugin())
@@ -71,6 +74,7 @@ register(HandlebarsChartPlugin())
 register(BigNumberChartPlugin())
 register(HistogramChartPlugin())
 register(BoxPlotChartPlugin())
+register(HeatmapChartPlugin())
 register(WaterfallChartPlugin())
 register(GanttChartPlugin())
 
@@ -85,10 +89,12 @@ __all__ = [
     "WorldMapChartPlugin",
     "DeckScatterChartPlugin",
     "HandlebarsChartPlugin",
+    "HeatmapChartPlugin",
     "HistogramChartPlugin",
     "InteractivePivotChartPlugin",
     "MixedTimeseriesChartPlugin",
     "PieChartPlugin",
+    "RadarChartPlugin",
     "PivotTableChartPlugin",
     "SunburstChartPlugin",
     "TableChartPlugin",
