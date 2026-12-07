@@ -111,6 +111,7 @@ def resolve_trusted_secondary_for_save(
     raise_for_chart_datasource_access(datasource)
     return declared
 
+
 def raise_for_saved_query_ownership(datasource: Any) -> None:
     """
     Refuse a saved query the caller could not read through the saved-query API.
