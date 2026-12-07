@@ -108,6 +108,25 @@ def test_every_row_limit_the_endpoint_can_queue_is_accepted(
     assert source.kind == KIND_CHART
 
 
+def test_a_chart_export_reestablishes_the_charts_form_data(
+    mocker: MockerFixture,
+) -> None:
+    """A worker has no request, and the Jinja helpers a virtual dataset may
+    use (``url_param``, ``filter_values``, ``get_filters``) read form data
+    from ``g``. Without it they render their defaults, so the export runs SQL
+    the chart never ran. The async chart task does the same thing."""
+    query_context = MagicMock()
+    query_context.queries = [MagicMock(row_limit=None)]
+    query_context.datasource.id = 3
+    query_context.datasource.type = "table"
+    mocker.patch(f"{MODULE}.load_serialized_query", return_value=query_context)
+    set_form_data = mocker.patch(f"{MODULE}.set_query_context_form_data")
+
+    resolve_source(KIND_CHART, _chart_payload(), 1000, _noop)
+
+    set_form_data.assert_called_once_with(query_context, 3, "table")
+
+
 def test_a_chart_export_command_fails_loudly_rather_than_truncating(
     mocker: MockerFixture,
 ) -> None:
