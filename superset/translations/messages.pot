@@ -64,6 +64,12 @@ msgstr ""
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
@@ -6357,9 +6363,6 @@ msgid "Duration"
 msgstr ""
 
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. Set to -1 to bypass the cache. Note this defaults to the dataset's timeout if undefined."
 msgstr ""
 
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
@@ -15663,9 +15666,6 @@ msgid "The distance between cells, in pixels"
 msgstr ""
 
 msgid "The draft changed since your revision; reload it."
-msgstr ""
-
-msgid "The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache."
 msgstr ""
 
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
