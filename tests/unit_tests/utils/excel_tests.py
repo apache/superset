@@ -220,6 +220,24 @@ def test_quote_formulas_leaves_other_braced_text_alone(value: str) -> None:
     assert cell.data_type == "s"
 
 
+def test_df_to_excel_keeps_url_like_strings_verbatim() -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    df = pd.DataFrame({"cell": values})
+
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == values
+    assert all(row[0].hyperlink is None for row in sheet.iter_rows(min_row=2))
+
+
 def test_document_properties_are_neutral() -> None:
     """
     Test that exported workbooks do not carry identifying document properties.
