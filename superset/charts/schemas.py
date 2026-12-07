@@ -1433,6 +1433,7 @@ class ChartDataDatasourceSchema(Schema):
     )
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 

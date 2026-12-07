@@ -26,6 +26,7 @@ import {
   within,
   act,
 } from '@superset-ui/core/spec';
+import { supersetTheme } from '@apache-superset/core/theme';
 import { AsyncSelect } from '.';
 
 const ARIA_LABEL = 'Test';
@@ -438,7 +439,7 @@ test('should sort selected to the top when in multi mode', async () => {
 
 test('searches for label or value', async () => {
   useFakeClock();
-  const option = OPTIONS[11];
+  const [, , , , , , , , , , , option] = OPTIONS;
   render(<AsyncSelect {...defaultProps} />);
   const search = option.value;
   await type(search.toString());
@@ -802,8 +803,8 @@ test('changes the selected item in single mode', async () => {
 test('deselects an item in multiple mode', async () => {
   render(<AsyncSelect {...defaultProps} mode="multiple" />);
   await open();
-  const option3 = OPTIONS[2];
-  const option8 = OPTIONS[7];
+  const [, , option3] = OPTIONS;
+  const [, , , , , , , option8] = OPTIONS;
   await user.click(await findSelectOption(option8.label));
   await user.click(await findSelectOption(option3.label));
 
@@ -2701,3 +2702,11 @@ test('renders the option label directly in the option content without a Space wr
  - Requests the correct page and page size
  - Sets the page to zero when a new search is made
  */
+
+test('AsyncSelect border uses colorTextTertiary for non-text contrast', async () => {
+  const { container } = render(<AsyncSelect {...defaultProps} />);
+  const root = container.querySelector('.ant-select') as Element;
+  expect(getComputedStyle(root).getPropertyValue('--ant-color-border')).toBe(
+    supersetTheme.colorTextTertiary,
+  );
+});
