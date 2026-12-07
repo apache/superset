@@ -136,6 +136,26 @@ class SqliteEngineSpec(BaseEngineSpec):
         return "datetime({col}, 'unixepoch')"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Floor-divide to whole seconds in integer arithmetic. Plain
+        # ``{col}/1000`` truncates toward zero, rounding pre-1970
+        # timestamps up into the next bucket (ts=-1, i.e.
+        # 1969-12-31 23:59:59.999, became 1970-01-01); a fractional
+        # ``{col}/1000.0`` 'unixepoch' value would floor correctly for
+        # milliseconds but cannot represent the last ~40 microseconds
+        # before the epoch (Julian-day double precision), which
+        # epoch_us values can land in. Subtracting the non-negative
+        # remainder first makes the division exact at every magnitude.
+        return "datetime(({col} - (({col} % 1000) + 1000) % 1000) / 1000, 'unixepoch')"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return (
+            "datetime(({col} - (({col} % 1000000) + 1000000) % 1000000) "
+            "/ 1000000, 'unixepoch')"
+        )
+
+    @classmethod
     def year_to_dttm(cls) -> str:
         # SQLite's date functions parse a 'YYYY-01-01' string just fine, but won't
         # accept a bare integer/real year (it's read as a Julian day number instead).

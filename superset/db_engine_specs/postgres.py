@@ -549,6 +549,23 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
     engine_name = "PostgreSQL"
     engine_aliases = {"postgres"}
 
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Scale by interval rather than dividing by 1000: for integer
+        # columns ``{col}/1000`` is integer division, which truncates
+        # toward zero and rounds pre-1970 timestamps up into the next
+        # bucket (ts=-1, i.e. 1969-12-31 23:59:59.999, became
+        # 1970-01-01). Interval multiplication is exact for negatives
+        # and keeps millisecond resolution. These overrides live on
+        # the Postgres spec rather than the shared base because other
+        # base subclasses (HANA, Netezza, Vertica) speak different
+        # SQL dialects; HANA cannot use this expression at all.
+        return "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "(timestamp 'epoch' + {col} * interval '1 microsecond')"
+
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
 
