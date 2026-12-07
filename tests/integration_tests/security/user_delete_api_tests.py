@@ -100,6 +100,28 @@ class TestUserApiDelete(SupersetTestCase):
             self.logout()
             self._remove_users(admin_id)
 
+    def test_refuses_to_delete_the_cache_warmup_user(self) -> None:
+        user = self.create_user(
+            "api_warmup_user", "general", "Gamma", email="api_warmup_user@a.org"
+        )
+        user_id = user.id
+
+        try:
+            self.login(ADMIN_USERNAME)
+            # Spelled differently: the warm-up task finds it case-insensitively.
+            with patch.dict(
+                current_app.config, {"SUPERSET_CACHE_WARMUP_USER": "API_Warmup_User"}
+            ):
+                response = self.client.delete(f"/api/v1/security/users/{user_id}")
+
+            assert response.status_code == 422
+            assert "SUPERSET_CACHE_WARMUP_USER" in response.json["message"]
+            db.session.expire_all()
+            assert db.session.get(security_manager.user_model, user_id) is not None
+        finally:
+            self.logout()
+            self._remove_users(user_id)
+
     def test_deleting_both_users_of_a_report_at_once_deactivates_it(self) -> None:
         if db.session.get_bind().dialect.name == "sqlite":
             self.skipTest("SQLite has no row locks to make the deletes take turns")

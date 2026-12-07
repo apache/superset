@@ -146,21 +146,23 @@ class UserDAO(BaseDAO[User]):
             deleting every administrator at once is caught too
         :raises UserDeletionBlockedError: with the reason
         """
-        from superset.tasks.types import FixedExecutor
         from superset.utils.core import get_user_id
 
         if get_user_id() == user.id:
             raise UserDeletionBlockedError("You cannot delete your own account.")
-        for setting in _FIXED_EXECUTOR_SETTINGS:
-            for executor in current_app.config.get(setting) or []:
-                if (
-                    isinstance(executor, FixedExecutor)
-                    and executor.username == user.username
-                ):
-                    raise UserDeletionBlockedError(
-                        f"{user.username} is the fixed executor in {setting}; "
-                        "change that setting before deleting the account."
-                    )
+        # Flask-AppBuilder finds users case-insensitively unless
+        # AUTH_USERNAME_CI is off, so "Admin" in a setting means "admin".
+        case_insensitive = current_app.config.get("AUTH_USERNAME_CI", True)
+
+        def fold(username: str) -> str:
+            return username.lower() if case_insensitive else username
+
+        for setting, username in cls._service_accounts():
+            if fold(username) == fold(user.username):
+                raise UserDeletionBlockedError(
+                    f"{user.username} is named in {setting}; "
+                    "change that setting before deleting the account."
+                )
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
         if admin_role_name not in {role.name for role in user.roles}:
             return
@@ -185,6 +187,20 @@ class UserDAO(BaseDAO[User]):
                 "Superset needs at least one active administrator, and this "
                 "is the last one."
             )
+
+    @staticmethod
+    def _service_accounts() -> Iterator[tuple[str, str]]:
+        """Yield ``(setting, username)`` for each account Superset runs work as."""
+        from superset.tasks.types import FixedExecutor
+
+        for setting in _FIXED_EXECUTOR_SETTINGS:
+            for executor in current_app.config.get(setting) or []:
+                if isinstance(executor, FixedExecutor):
+                    yield setting, executor.username
+        # The cache warm-up task logs in as this user rather than resolving an
+        # executor, so CACHE_WARMUP_EXECUTORS does not cover it.
+        if warmup_user := current_app.config.get("SUPERSET_CACHE_WARMUP_USER"):
+            yield "SUPERSET_CACHE_WARMUP_USER", warmup_user
 
     @classmethod
     def prepare_delete(cls, user: User) -> None:
