@@ -52,6 +52,12 @@ msgstr ""
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
+msgid "Cached %s, expires %s"
+msgstr ""
+
+msgid "Cached %s, no expiry set"
+msgstr ""
+
 msgid "Curve smoothness"
 msgstr ""
 
