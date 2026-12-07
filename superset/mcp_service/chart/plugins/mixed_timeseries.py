@@ -235,13 +235,11 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         config: Any,
     ) -> dict[str, Any]:
         from superset.mcp_service.chart.chart_utils import (
-            retain_mixed_timeseries_secondary_update_state,
+            finalize_mixed_timeseries_update_form_data,
         )
 
         if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
-            merged.update(
-                retain_mixed_timeseries_secondary_update_state(
-                    existing_form_data, new_form_data
-                )
+            return finalize_mixed_timeseries_update_form_data(
+                existing_form_data, new_form_data, merged, config
             )
         return merged

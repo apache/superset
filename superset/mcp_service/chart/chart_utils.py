@@ -2273,6 +2273,10 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "comparison_type": (("comparison_type",),),
     },
     "MixedTimeseriesChartConfig": {
+        "zoomable": (),
+        "rich_tooltip": (),
+        "yAxisIndex": (),
+        "yAxisIndexB": (),
         "groupby": (("group_by",),),
         "groupby_b": (("group_by_secondary",),),
         "seriesType": (("primary_kind",),),
@@ -2609,6 +2613,7 @@ def overlay_update_form_data(
 def retain_mixed_timeseries_secondary_update_state(
     existing_form_data: Mapping[str, Any],
     new_form_data: Mapping[str, Any],
+    config: MixedTimeseriesChartConfig | None = None,
 ) -> Dict[str, Any]:
     """Return saved query-B controls a same-viz Mixed Timeseries update keeps.
 
@@ -2622,8 +2627,27 @@ def retain_mixed_timeseries_secondary_update_state(
         MIXED_TIMESERIES_SECONDARY_QUERY_KEYS,
     )
 
+    fields_set = config.model_fields_set if config is not None else set()
+    replaced: set[str] = set()
+    for fields, keys in (
+        (
+            {"group_by_secondary"},
+            {"groupby_b", "columns_b", "all_columns_b", "series_columns_b"},
+        ),
+        (
+            {"filters_secondary", "adhoc_filters_b"},
+            {"adhoc_filters_b", "filters_b", "extra_filters_b", "where_b", "having_b"},
+        ),
+        ({"orderby_b"}, {"orderby_b", "order_by_cols_b"}),
+        (
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+        ),
+    ):
+        if fields & fields_set:
+            replaced.update(keys)
     retained: Dict[str, Any] = {}
-    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS:
+    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS - replaced:
         if key in new_form_data or key not in existing_form_data:
             continue
         value = existing_form_data[key]
@@ -2639,6 +2663,23 @@ def retain_mixed_timeseries_secondary_update_state(
             "annotation_layers_b",
             "time_compare_b",
         } and isinstance(value, list)
+        is_valid_native_control = (
+            key in {"truncate_metric_b", "group_others_when_limit_reached_b"}
+            and isinstance(value, bool)
+            or key in {"where_b", "having_b"}
+            and isinstance(value, str)
+            or key
+            in {
+                "series_columns_b",
+                "columns_b",
+                "order_by_cols_b",
+                "filters_b",
+                "extra_filters_b",
+            }
+            and isinstance(value, list)
+            or key in {"custom_params_b", "extra_form_data_b"}
+            and isinstance(value, dict)
+        )
         is_valid_modeled_control = False
         if field := MixedTimeseriesChartConfig.model_fields.get(
             {"groupby_b": "group_by_secondary"}.get(key, key)
@@ -2660,9 +2701,77 @@ def retain_mixed_timeseries_secondary_update_state(
             or is_valid_comparison
             or is_valid_list_state
             or is_valid_modeled_control
+            or is_valid_native_control
         ):
             retained[key] = value
     return retained
+
+
+def finalize_mixed_timeseries_update_form_data(
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> Dict[str, Any]:
+    """Retain omitted native roles without reviving replaced alias families."""
+    merged.update(
+        retain_mixed_timeseries_secondary_update_state(existing, mapped, config)
+    )
+    fields_set = config.model_fields_set
+    primary_families: tuple[tuple[set[str], set[str]], ...] = (
+        ({"group_by"}, {"columns", "series_columns", "series"}),
+        (
+            set(),
+            {
+                "orderby",
+                "order_by_cols",
+                "series_limit_metric",
+                "timeseries_limit_metric",
+            },
+        ),
+    )
+    for fields, keys in primary_families:
+        if not fields & fields_set:
+            for key in keys & existing.keys():
+                merged[key] = existing[key]
+
+    # Axis inference is useful for creation, not for rewriting an unchanged
+    # native axis binding. Preserve absence as well as false/null values.
+    if (
+        config.x.name == existing.get("x_axis")
+        and not {"time_grain", "temporal_column", "time_range"} & fields_set
+    ):
+        for key in (
+            "granularity_sqla",
+            "time_grain_sqla",
+            "x_axis_sort_series_type",
+            "x_axis_sort_series_ascending",
+        ):
+            if key in existing:
+                merged[key] = existing[key]
+            else:
+                merged.pop(key, None)
+
+    for key in ("metrics", "metrics_b"):
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        merged[key] = [
+            next((old for old in previous if _same_native_metric(old, metric)), metric)
+            for metric in merged.get(key, [])
+        ]
+    return merged
+
+
+def _same_native_metric(previous: Any, requested: Any) -> bool:
+    """Compare query identity and label provenance, not generated UI metadata."""
+    if not isinstance(previous, dict) or not isinstance(requested, dict):
+        return isinstance(previous, str) and previous == requested
+    keys = ("expressionType", "aggregate", "sqlExpression", "label", "hasCustomLabel")
+    return all(previous.get(key) == requested.get(key) for key in keys) and (
+        (previous.get("column") or {}).get("column_name")
+        == (requested.get("column") or {}).get("column_name")
+    )
 
 
 def finalize_sunburst_update_form_data(  # noqa: C901
