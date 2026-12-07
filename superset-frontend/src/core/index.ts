@@ -40,6 +40,7 @@ export * from './models';
 export * from './navigation';
 export * from './sqlLab';
 export * from './storage';
+export * from './toasts';
 export * from './utils';
 export * from './views';
 export * from './viewLocations';
