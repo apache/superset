@@ -1349,9 +1349,12 @@ class SemanticLayerRestApi(BaseSupersetApi):
         runtime_key = json.dumps(runtime_data or {}, sort_keys=True)
 
         result: list[dict[str, Any]] = []
-        for v in sorted(views, key=lambda v: v.name):
-            twin: SemanticView | None = existing_views.get((v.name, runtime_key))
-            item: dict[str, Any] = {"name": v.name, "already_added": twin is not None}
+        for view in sorted(views, key=lambda v: v.name):
+            twin: SemanticView | None = existing_views.get((view.name, runtime_key))
+            item: dict[str, Any] = {
+                "name": view.name,
+                "already_added": twin is not None,
+            }
             if (
                 twin is not None
                 and twin.deleted_at is not None
