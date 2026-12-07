@@ -611,6 +611,26 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
 
+    @classmethod
+    def _log_update_failed(cls, ex: DatabaseUpdateFailedError) -> None:
+        # A transient connection drop during commit (e.g. SSL connection
+        # closed unexpectedly) isn't a Superset bug - it's already
+        # reported to the client as a 422, so don't page Sentry for it.
+        if isinstance(ex.__cause__, OperationalError):
+            logger.warning(
+                "Transient error updating model %s: %s",
+                cls.__name__,
+                str(ex),
+                exc_info=True,
+            )
+        else:
+            logger.error(
+                "Error updating model %s: %s",
+                cls.__name__,
+                str(ex),
+                exc_info=True,
+            )
+
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
     @safe
@@ -690,12 +710,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         except DatabaseConnectionFailedError as ex:
             return self.response_422(message=str(ex))
         except DatabaseUpdateFailedError as ex:
-            logger.error(
-                "Error updating model %s: %s",
-                self.__class__.__name__,
-                str(ex),
-                exc_info=True,
-            )
+            self._log_update_failed(ex)
             return self.response_422(message=str(ex))
         except (
             SSHTunnelingNotEnabledError,

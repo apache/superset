@@ -1534,6 +1534,45 @@ class TestDatabaseApi(SupersetTestCase):
         db.session.delete(model)
         db.session.commit()
 
+    def test_update_database_transient_connection_drop(self):
+        """
+        Database API: Test update logs a warning (not an error) when the
+        underlying failure is a transient OperationalError, since the
+        client already gets a typed 422 for it.
+        """
+        from sqlalchemy.exc import OperationalError
+
+        from superset.commands.database.exceptions import DatabaseUpdateFailedError
+
+        example_db = get_example_database()
+        test_database = self.insert_database(
+            "test-database-transient", example_db.sqlalchemy_uri_decrypted
+        )
+        self.login(ADMIN_USERNAME)
+        database_data = {"database_name": "test-database-transient-updated"}
+        uri = f"api/v1/database/{test_database.id}"
+
+        try:
+            raise OperationalError("SSL connection has been closed unexpectedly")
+        except OperationalError as cause:
+            update_failed_error = DatabaseUpdateFailedError()
+            update_failed_error.__cause__ = cause
+
+        with mock.patch(
+            "superset.databases.api.UpdateDatabaseCommand.run",
+            side_effect=update_failed_error,
+        ):
+            with mock.patch("superset.databases.api.logger") as mock_logger:
+                rv = self.client.put(uri, json=database_data)
+                assert rv.status_code == 422
+                mock_logger.warning.assert_called_once()
+                mock_logger.error.assert_not_called()
+
+        # Cleanup
+        model = db.session.query(Database).get(test_database.id)
+        db.session.delete(model)
+        db.session.commit()
+
     def test_update_database_conn_fail(self):
         """
         Database API: Test update fails connection
