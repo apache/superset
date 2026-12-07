@@ -393,8 +393,10 @@ class _Validator:
                 layout["rowSpan"] = min(rows, MAX_GRID_ROW_SPAN)
             elif rows and current > rows and node_id in self.shrink:
                 layout["rowSpan"] = rows
-                # What sat below it moves up into the rows it gave back.
+                # What sat below it moves up into the rows it gave back, and a
+                # container holding it may now be taller than its content.
                 self.compact.add(parent_id)
+                self.shrink.add(parent_id)
 
     def _resolve_children(
         self,

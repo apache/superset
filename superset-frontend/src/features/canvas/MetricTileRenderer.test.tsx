@@ -49,7 +49,10 @@ beforeEach(() =>
 
 test('a metric is shortened, with the full figure kept for its tooltip', () => {
   expect(formatMetric(1234567)).toEqual({ short: '1.23M', full: '1,234,567' });
-  expect(formatMetric(1234.5, 2).full).toBe('1,234.50');
+  expect(formatMetric(1234.5, 2)).toEqual({
+    short: '1,234.50',
+    full: '1,234.50',
+  });
 });
 
 test('a missing metric reads as a dash, not "null"', () => {

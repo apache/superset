@@ -290,6 +290,18 @@ def test_drop_into_row_keeps_the_rows_tallest_moving_along_it() -> None:
     assert drop_into_row(siblings, tall, nudged, 24, SpanLimits()) == nudged
 
 
+def test_drop_into_row_only_into_a_gap() -> None:
+    siblings = [
+        {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 6},
+        {"col": 9, "row": 1, "colSpan": 4, "rowSpan": 6},
+    ]
+    onto_a = {"col": 3, "row": 1, "colSpan": 4, "rowSpan": 2}
+    into_gap = {**onto_a, "col": 5}
+
+    assert drop_into_row(siblings, None, onto_a, 12, SpanLimits()) == onto_a
+    assert drop_into_row(siblings, None, into_gap, 12, SpanLimits())["rowSpan"] == 6
+
+
 def test_shared_swap_cases_match_this_implementation() -> None:
     """
     Two children changing places, which the client mirrors in

@@ -204,7 +204,8 @@ const clampRows = (rowSpan: number, limits?: SpanConstraints): number =>
  * Only a drop: a new position at the size it had (`previous` is its layout
  * before, `undefined` when it comes from another grid); a resize keeps the
  * height it asked for. The row is the siblings that start where its top
- * lands, and it joins them if all fit side by side, taking the tallest.
+ * lands, and it joins them if it fits in a gap between them, taking the
+ * tallest.
  */
 export function dropIntoRow(
   siblingLayouts: GridLayout[],
@@ -213,7 +214,8 @@ export function dropIntoRow(
   columns: number,
   limits?: SpanConstraints,
 ): GridLayout {
-  if (layout.col === undefined || layout.col === null) return layout;
+  const { col } = layout;
+  if (col === undefined || col === null) return layout;
   const [colSpan, rowSpan] = sizeOf(layout, columns);
   if (previous) {
     const [prevCols, prevRows] = sizeOf(previous, columns);
@@ -226,6 +228,10 @@ export function dropIntoRow(
   );
   const width = row.reduce((total, rect) => total + rect.colSpan, 0);
   if (row.length === 0 || width + colSpan > columns) return layout;
+  // It has to land in a gap: on top of one of them it pushes that one down.
+  const end = col + colSpan;
+  if (row.some(rect => rect.col < end && col < rect.col + rect.colSpan))
+    return layout;
   const spans = row.map(rect => rect.rowSpan);
   // Moving along its own row: it is one of the heights the row has.
   if (previous && previous.row === layout.row) spans.push(rowSpan);

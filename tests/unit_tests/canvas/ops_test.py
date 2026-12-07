@@ -742,6 +742,40 @@ def test_a_container_shrinks_when_a_child_is_moved_out_of_it() -> None:
     assert result["nodes"]["kpis"]["layout"]["rowSpan"] == 4
 
 
+def test_a_container_shrinks_when_a_container_inside_it_does() -> None:
+    doc = build(
+        add(
+            "group",
+            id="outer",
+            layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 9},
+        ),
+        add(
+            "group",
+            id="inner",
+            parent="outer",
+            layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 8},
+        ),
+        add(
+            "chart-1",
+            id="a",
+            parent="inner",
+            layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 4},
+        ),
+        add(
+            "chart-2",
+            id="b",
+            parent="inner",
+            layout={"col": 1, "row": 5, "colSpan": 6, "rowSpan": 4},
+        ),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    # No empty band in the outer group where the inner one gave rows back.
+    assert result["nodes"]["inner"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["outer"]["layout"]["rowSpan"] == 4
+
+
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
     doc = build(
         add(

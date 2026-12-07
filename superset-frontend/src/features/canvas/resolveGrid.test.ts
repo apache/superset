@@ -700,3 +700,16 @@ test('a widget arriving from another grid takes the height of its row', () => {
     ).rowSpan,
   ).toBe(4);
 });
+
+test('a widget dropped on top of one in the row keeps its own height', () => {
+  const siblings = [
+    { col: 1, row: 1, colSpan: 4, rowSpan: 6 },
+    { col: 9, row: 1, colSpan: 4, rowSpan: 6 },
+  ];
+  const ontoA = { col: 3, row: 1, colSpan: 4, rowSpan: 2 };
+
+  expect(dropIntoRow(siblings, undefined, ontoA, 12)).toBe(ontoA);
+  expect(
+    dropIntoRow(siblings, undefined, { ...ontoA, col: 5 }, 12).rowSpan,
+  ).toBe(6);
+});

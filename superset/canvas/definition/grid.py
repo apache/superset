@@ -272,7 +272,7 @@ def drop_into_row(
     Only a drop: a new position at the size it had (``previous`` is its
     layout before, ``None`` when it comes from another grid). A resize keeps
     the height it asked for. The row is the siblings that start where its top
-    lands; it joins them if all fit side by side, taking the tallest of them,
+    lands; it joins them if it fits in a gap between them, taking the tallest of them,
     or its own height if it was on that row already and is taller.
     """
     if layout.get("col") is None:
@@ -286,6 +286,10 @@ def drop_into_row(
     rects, _ = resolve_grid(sibling_layouts, columns)
     row = [rect for rect in rects if rect.row == layout["row"]]
     if not row or sum(rect.col_span for rect in row) + col_span > columns:
+        return layout
+    # It has to land in a gap: on top of one of them it pushes that one down.
+    end = layout["col"] + col_span
+    if any(rect.col < end and layout["col"] < rect.col + rect.col_span for rect in row):
         return layout
     spans = [rect.row_span for rect in row]
     # Moving along its own row: it is one of the heights the row has.

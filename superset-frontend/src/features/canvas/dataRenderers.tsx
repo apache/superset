@@ -61,7 +61,10 @@ const metricLabels = (binding: unknown): string[] => {
     .filter((label): label is string => typeof label === 'string');
 };
 
-/** The metric as a compact number, with the full figure in a tooltip. */
+/**
+ * The metric as a compact number, with the full figure in a tooltip. Asking
+ * for decimal places shows the full figure instead.
+ */
 export function formatMetric(
   value: number | null | undefined,
   decimals = 0,
@@ -69,9 +72,13 @@ export function formatMetric(
   if (value === null || value === undefined || Number.isNaN(value)) {
     return { short: NO_VALUE, full: NO_VALUE };
   }
+  const full = getNumberFormatter(decimals > 0 ? `,.${decimals}f` : ',')(value);
   return {
-    short: getNumberFormatter(NumberFormats.SMART_NUMBER)(value),
-    full: getNumberFormatter(decimals > 0 ? `,.${decimals}f` : ',')(value),
+    short:
+      decimals > 0
+        ? full
+        : getNumberFormatter(NumberFormats.SMART_NUMBER)(value),
+    full,
   };
 }
 
