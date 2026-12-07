@@ -16,6 +16,7 @@
 # under the License.
 from contextlib import contextmanager
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import call, patch, PropertyMock
 
@@ -24,15 +25,16 @@ import pytest
 from flask_appbuilder.security.sqla.models import User
 from pandas import DataFrame
 from pandas.errors import DataError
+from pytest_mock import MockerFixture
 
 from superset.common.query_object import QueryObject
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.exceptions import InvalidPostProcessingError, QueryObjectValidationError
 from superset.models.core import Database
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import Metric
 from superset.utils import pandas_postprocessing
-from superset.utils.core import override_user
+from superset.utils.core import FilterOperator, override_user
 from superset.utils.pandas_postprocessing.density import estimate_density
 
 
@@ -417,6 +419,343 @@ def test_cache_key_sensitive_to_orderby_order():
         row_limit=1, orderby=[(metric_b, False), (metric_a, True)]
     )
     assert query_object1.cache_key() != query_object2.cache_key()
+
+
+def _template_processing_on(mocker: MockerFixture) -> None:
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+
+
+def _table(
+    sql: str | None = None,
+    columns: list[TableColumn] | None = None,
+    metrics: list[SqlMetric] | None = None,
+) -> SqlaTable:
+    return SqlaTable(
+        table_name="sales",
+        sql=sql,
+        columns=columns or [],
+        metrics=metrics or [],
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+
+
+def _filtered_query_object(
+    datasource: Any, op: str, val: Any, **kwargs: Any
+) -> QueryObject:
+    return QueryObject(
+        datasource=datasource,
+        row_limit=1,
+        filters=[{"col": "country", "op": op, "val": val}],
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize("op", ["IN", "NOT IN", "in", "not in"])
+def test_cache_key_ignores_in_filter_value_order(
+    mocker: MockerFixture, op: str
+) -> None:
+    """
+    IN / NOT IN are set membership, so ``IN [a, b]`` and ``IN [b, a]`` return
+    the same rows and must share a cache entry.
+    """
+    _template_processing_on(mocker)
+    table = _table()
+    picked_first = _filtered_query_object(table, op, ["US", "KR", 3, "3"])
+    picked_last = _filtered_query_object(table, op, ["3", 3, "KR", "US"])
+    assert picked_first.cache_key() == picked_last.cache_key()
+
+
+def test_cache_key_keeps_in_filter_value_order_without_datasource() -> None:
+    """Without a datasource the templates cannot be checked, so keep the order."""
+    picked_first = _filtered_query_object(None, "IN", ["US", "KR"])
+    picked_last = _filtered_query_object(None, "IN", ["KR", "US"])
+    assert picked_first.cache_key() != picked_last.cache_key()
+
+
+def test_cache_key_ignores_in_filter_value_order_when_templating_off(
+    mocker: MockerFixture,
+) -> None:
+    """Templates are not rendered, so a Jinja-looking dataset reads nothing."""
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled", return_value=False
+    )
+    table = _table("SELECT * FROM t WHERE c = '{{ filter_values('country')[0] }}'")
+    picked_first = _filtered_query_object(table, "IN", ["US", "KR"])
+    picked_last = _filtered_query_object(table, "IN", ["KR", "US"])
+    assert picked_first.cache_key() == picked_last.cache_key()
+
+
+def test_cache_key_differs_for_different_in_filter_values(
+    mocker: MockerFixture,
+) -> None:
+    _template_processing_on(mocker)
+    table = _table()
+    assert (
+        _filtered_query_object(table, "IN", ["US", "KR"]).cache_key()
+        != _filtered_query_object(table, "IN", ["US", "JP"]).cache_key()
+    )
+    assert (
+        _filtered_query_object(table, "IN", ["US", "KR"]).cache_key()
+        != _filtered_query_object(table, "NOT IN", ["US", "KR"]).cache_key()
+    )
+
+
+def test_cache_key_keeps_value_order_for_other_operators(
+    mocker: MockerFixture,
+) -> None:
+    """Only set membership is normalized; any other operator keeps its order."""
+    _template_processing_on(mocker)
+    table = _table()
+    assert (
+        _filtered_query_object(table, "TEMPORAL_RANGE", ["a", "b"]).cache_key()
+        != _filtered_query_object(table, "TEMPORAL_RANGE", ["b", "a"]).cache_key()
+    )
+
+
+def test_cache_key_leaves_scalar_in_filter_value_as_is(
+    mocker: MockerFixture,
+) -> None:
+    """A scalar ``val`` is not a list to sort, so the guard is not even asked."""
+    _template_processing_on(mocker)
+    spy = mocker.spy(SqlaTable, "get_templatable_statements")
+    plain = _filtered_query_object(_table(), "IN", "US").cache_key()
+    templated = _filtered_query_object(_table("SELECT '{{ 1 }}'"), "IN", "US")
+    assert templated.cache_key() == plain
+    assert spy.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "picked_first, picked_last",
+    [
+        ([None, "a"], ["a", None]),
+        ([True, False], [False, True]),
+        (
+            [datetime(2020, 1, 1), datetime(2019, 1, 1)],
+            [datetime(2019, 1, 1), datetime(2020, 1, 1)],
+        ),
+        # 1 == 1.0 == True, so reordering must be detected on the sort keys.
+        ([1, 1.0, "1"], ["1", 1.0, 1]),
+        ([["x", 1], ["y"]], [["y"], ["x", 1]]),
+    ],
+)
+def test_cache_key_ignores_in_filter_value_order_for_any_value_type(
+    mocker: MockerFixture, picked_first: list[Any], picked_last: list[Any]
+) -> None:
+    _template_processing_on(mocker)
+    table = _table()
+    assert (
+        _filtered_query_object(table, "IN", picked_first).cache_key()
+        == _filtered_query_object(table, "IN", picked_last).cache_key()
+    )
+
+
+def test_cache_key_ignores_in_filter_value_order_for_enum_operator(
+    mocker: MockerFixture,
+) -> None:
+    _template_processing_on(mocker)
+    table = _table()
+    assert (
+        _filtered_query_object(table, FilterOperator.IN, ["US", "KR"]).cache_key()
+        == _filtered_query_object(table, FilterOperator.IN, ["KR", "US"]).cache_key()
+    )
+
+
+def test_cache_key_normalizes_every_in_filter(mocker: MockerFixture) -> None:
+    _template_processing_on(mocker)
+    table = _table()
+
+    def query_object(first: list[str], second: list[str]) -> QueryObject:
+        return QueryObject(
+            datasource=table,
+            row_limit=1,
+            filters=[
+                {"col": "country", "op": "IN", "val": first},
+                {"col": "city", "op": "IN", "val": second},
+            ],
+        )
+
+    assert (
+        query_object(["KR", "US"], ["Seoul", "Austin"]).cache_key()
+        == query_object(["US", "KR"], ["Austin", "Seoul"]).cache_key()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, kwargs",
+    [
+        # Dataset SQL reading the first picked value.
+        ("SELECT '{{ filter_values('country')[0] }}' AS c", {}),
+        # The ``filter`` context variable, no macro name at all.
+        ("SELECT '{{ filter[0]['val'][0] }}' AS c", {}),
+        # Jinja in the query's own custom SQL, not the dataset.
+        (None, {"extras": {"where": "c = '{{ get_filters('country')[0].val[0] }}'"}}),
+        (
+            None,
+            {
+                "metrics": [
+                    {
+                        "expressionType": "SQL",
+                        "sqlExpression": "MAX('{% for v in filter_values('c') %}"
+                        "{{ v }}{% endfor %}')",
+                        "label": "m",
+                    }
+                ]
+            },
+        ),
+    ],
+)
+def test_cache_key_keeps_in_filter_value_order_when_jinja_may_read_it(
+    mocker: MockerFixture, sql: str | None, kwargs: dict[str, Any]
+) -> None:
+    """
+    A template can read the value order (``filter_values('x')[0]``), so two
+    orders may render different SQL and must not share a cache entry.
+    """
+    _template_processing_on(mocker)
+    table = _table(sql)
+    picked_first = _filtered_query_object(table, "IN", ["US", "KR"], **kwargs)
+    picked_last = _filtered_query_object(table, "IN", ["KR", "US"], **kwargs)
+    assert picked_first.cache_key() != picked_last.cache_key()
+
+
+def test_cache_key_keeps_in_filter_value_order_when_calculated_column_reads_it(
+    mocker: MockerFixture,
+) -> None:
+    """The filter column is a calculated column whose expression has Jinja."""
+    _template_processing_on(mocker)
+    table = _table(
+        columns=[
+            TableColumn(
+                column_name="country",
+                expression="CASE WHEN '{{ filter_values('country')[0] }}' = 'US' "
+                "THEN 1 END",
+            )
+        ]
+    )
+    assert (
+        _filtered_query_object(table, "IN", ["US", "KR"]).cache_key()
+        != _filtered_query_object(table, "IN", ["KR", "US"]).cache_key()
+    )
+
+
+def test_cache_key_keeps_in_filter_value_order_when_saved_metric_reads_it(
+    mocker: MockerFixture,
+) -> None:
+    _template_processing_on(mocker)
+    table = _table(
+        metrics=[
+            SqlMetric(
+                metric_name="first_country",
+                expression="MAX('{{ filter_values('country')[0] }}')",
+            )
+        ]
+    )
+    assert (
+        _filtered_query_object(
+            table, "IN", ["US", "KR"], metrics=["first_country"]
+        ).cache_key()
+        != _filtered_query_object(
+            table, "IN", ["KR", "US"], metrics=["first_country"]
+        ).cache_key()
+    )
+
+
+def test_cache_key_keeps_in_filter_value_order_when_rls_clause_reads_it(
+    mocker: MockerFixture,
+) -> None:
+    _template_processing_on(mocker)
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[
+            SimpleNamespace(clause="c = '{{ filter_values('country')[0] }}'")
+        ],
+    )
+    table = _table()
+    assert (
+        _filtered_query_object(table, "IN", ["US", "KR"]).cache_key()
+        != _filtered_query_object(table, "IN", ["KR", "US"]).cache_key()
+    )
+
+
+@pytest.mark.parametrize("source_type", ["line", "table"])
+def test_cache_key_keeps_in_filter_value_order_with_chart_annotation_layer(
+    mocker: MockerFixture, source_type: str
+) -> None:
+    """
+    A chart-backed annotation layer runs its source chart inside this request,
+    where ``filter_values()`` reads this request's form data, and its records
+    are cached on this entry, so its template may read the order.
+    """
+    _template_processing_on(mocker)
+    table = _table()
+    layers = [
+        {
+            "annotationType": "EVENT",
+            "sourceType": source_type,
+            "name": "events",
+            "value": 42,
+        }
+    ]
+    assert (
+        _filtered_query_object(
+            table, "IN", ["US", "KR"], annotation_layers=layers
+        ).cache_key()
+        != _filtered_query_object(
+            table, "IN", ["KR", "US"], annotation_layers=layers
+        ).cache_key()
+    )
+
+
+def test_cache_key_keeps_in_filter_value_order_when_guard_fails(
+    mocker: MockerFixture,
+) -> None:
+    _template_processing_on(mocker)
+    mocker.patch.object(
+        SqlaTable, "get_templatable_statements", side_effect=RuntimeError("boom")
+    )
+    table = _table()
+    assert (
+        _filtered_query_object(table, "IN", ["US", "KR"]).cache_key()
+        != _filtered_query_object(table, "IN", ["KR", "US"]).cache_key()
+    )
+
+
+def test_cache_key_keeps_in_filter_value_order_for_custom_template_processor(
+    mocker: MockerFixture,
+) -> None:
+    """A custom processor may read the filters through its own syntax."""
+    _template_processing_on(mocker)
+    mocker.patch(
+        "superset.connectors.sqla.models.get_template_processors",
+        return_value={"sqlite": object},
+    )
+    table = _table("SELECT '$FIRST_COUNTRY()' AS c")
+    picked_first = _filtered_query_object(table, "IN", ["US", "KR"])
+    picked_last = _filtered_query_object(table, "IN", ["KR", "US"])
+    assert picked_first.cache_key() != picked_last.cache_key()
+
+
+def test_cache_key_keeps_in_filter_value_order_for_unknown_datasource() -> None:
+    """A datasource that cannot tell whether it templates keeps the order."""
+    datasource = SimpleNamespace(uid="1__unknown", database=None)
+    picked_first = _filtered_query_object(datasource, "IN", ["US", "KR"])
+    picked_last = _filtered_query_object(datasource, "IN", ["KR", "US"])
+    assert picked_first.cache_key() != picked_last.cache_key()
+
+
+def test_cache_key_does_not_reorder_executed_filter(mocker: MockerFixture) -> None:
+    _template_processing_on(mocker)
+    query_object = _filtered_query_object(_table(), "IN", ["US", "KR"])
+    query_object.cache_key()
+    assert query_object.filter == [{"col": "country", "op": "IN", "val": ["US", "KR"]}]
+    assert query_object.to_dict()["filter"][0]["val"] == ["US", "KR"]
 
 
 def test_cache_key_changes_for_new_query_object_same_params():

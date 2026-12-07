@@ -114,8 +114,11 @@ from superset.exceptions import (
 from superset.explorables.base import TimeGrainDict
 from superset.jinja_context import (
     BaseTemplateProcessor,
+    DEFAULT_PROCESSORS,
     ExtraCache,
     get_template_processor,
+    get_template_processors,
+    JinjaTemplateProcessor,
 )
 from superset.models.annotations import Annotation
 from superset.models.core import Database
@@ -3175,7 +3178,7 @@ class SqlaTable(
     def default_query(qry: Query) -> Query:
         return qry.filter_by(is_sqllab_view=False)
 
-    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:  # noqa: C901
+    def has_extra_cache_key_calls(self, query_obj: QueryObjectDict) -> bool:
         """
         Detects the presence of calls to `ExtraCache` methods in items in query_obj that
         can be templated. If any are present, the query must be evaluated to extract
@@ -3185,6 +3188,49 @@ class SqlaTable(
 
         :param query_obj: query object to analyze (QueryObjectDict structure expected)
         :return: True if there are call(s) to an `ExtraCache` method, False otherwise
+        """
+        return any(
+            ExtraCache.regex.search(statement)
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def filter_value_order_may_matter(self, query_obj: QueryObjectDict) -> bool:
+        """
+        Whether the rendered SQL of query_obj could depend on the order of a
+        filter's values, e.g. ``{{ filter_values('country')[0] }}``. Only a
+        template can read that order, so this is False when templating is off
+        or when no templatable statement contains a Jinja tag. A custom
+        template processor may use its own syntax, so it is always True there.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: True unless the value order provably cannot reach the SQL
+        """
+        if not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+            return False
+        processor = get_template_processors().get(
+            self.database.backend, JinjaTemplateProcessor
+        )
+        if processor not in (JinjaTemplateProcessor, *DEFAULT_PROCESSORS.values()):
+            return True
+        return any(
+            "{{" in statement or "{%" in statement
+            for statement in self.get_templatable_statements(query_obj)
+        )
+
+    def get_templatable_statements(  # noqa: C901
+        self, query_obj: QueryObjectDict
+    ) -> list[str]:
+        """
+        The SQL snippets of query_obj that the template processor renders.
+
+        Both cache-key checks rely on this list being complete:
+        ``has_extra_cache_key_calls`` (per-user macros) and
+        ``filter_value_order_may_matter`` (whether IN values may be keyed in
+        sorted order). Any new templated site must be added here, otherwise
+        two requests that render different SQL can share a cache entry.
+
+        :param query_obj: query object to analyze (QueryObjectDict structure expected)
+        :return: the templatable statements
         """
         templatable_statements: list[str] = []
         if self.sql:
@@ -3332,10 +3378,7 @@ class SqlaTable(
             # macros they contain (e.g. get_guest_user_attribute) must also
             # trigger extra cache key extraction.
             templatable_statements += security_manager.get_guest_rls_filters_str(self)
-        for statement in templatable_statements:
-            if ExtraCache.regex.search(statement):
-                return True
-        return False
+        return templatable_statements
 
     @reuse_discovered_default_schema()
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:

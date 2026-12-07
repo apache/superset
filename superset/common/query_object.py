@@ -44,7 +44,9 @@ from superset.superset_typing import Column, Metric, OrderBy, QueryObjectDict
 from superset.utils import json, pandas_postprocessing
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
+    ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
     DTTM_ALIAS,
+    FilterOperator,
     find_duplicates,
     format_list,
     get_column_names,
@@ -739,6 +741,9 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         cache_dict: dict[str, Any] = dict(self.to_dict())
         cache_dict.update(extra)
 
+        def sort_key(value: Any) -> tuple[str, str]:
+            return type(value).__name__, str(value)
+
         if "extra_cache_keys" in cache_dict:
             # Order carries no meaning here (an unordered set of opaque
             # Jinja url_param()-derived values), but hash_from_dict only
@@ -751,9 +756,29 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             # differ in type (e.g. 1 and "1") still sort deterministically
             # instead of falling back to input order.
             cache_dict["extra_cache_keys"] = sorted(
-                cache_dict["extra_cache_keys"],
-                key=lambda value: (type(value).__name__, str(value)),
+                cache_dict["extra_cache_keys"], key=sort_key
             )
+
+        # IN / NOT IN are set membership, so ``IN [a, b]`` and ``IN [b, a]``
+        # return the same rows; key them alike so a value picked in another
+        # order still hits the cache. Copies only: the executed filter keeps
+        # its order. A template can read that order (``filter_values('x')[0]``),
+        # so skip this when the datasource cannot rule that out. Reordering is
+        # detected on the sort keys, not ``==``, since ``1 == 1.0 == True``.
+        set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
+        normalized_filter: list[Any] = []
+        reordered = False
+        for flt in self.filter:
+            val = flt.get("val")
+            if str(flt.get("op")).upper() in set_ops and isinstance(val, list):
+                keys = [sort_key(value) for value in val]
+                if keys != sorted(keys):
+                    reordered = True
+                    normalized_filter.append({**flt, "val": sorted(val, key=sort_key)})
+                    continue
+            normalized_filter.append(flt)
+        if reordered and not self._filter_value_order_may_matter():
+            cache_dict["filter"] = normalized_filter
 
         # Force refresh and timeout control cache reads and retention, not the
         # logical result identity.
@@ -836,6 +861,32 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                 sorted(cache_dict.keys()),
             )
         return cache_key
+
+    def _filter_value_order_may_matter(self) -> bool:
+        """
+        Whether a template could read the order of the filter values. True
+        unless the datasource can rule it out, and always True with a
+        chart-backed annotation layer: its source chart runs inside this
+        request, where ``filter_values()`` reads this request's form data, and
+        its records are cached on this entry.
+        """
+        if any(
+            layer.get("sourceType") in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+            for layer in self.annotation_layers
+        ):
+            return True
+        may_matter = getattr(self.datasource, "filter_value_order_may_matter", None)
+        if may_matter is None:
+            return True
+        try:
+            return bool(may_matter(self.to_dict()))
+        except Exception:  # noqa: BLE001  pylint: disable=broad-except
+            logger.warning(
+                "Could not check whether filter value order matters; "
+                "keeping it in the cache key",
+                exc_info=True,
+            )
+            return True
 
     def exec_post_processing(self, df: DataFrame) -> DataFrame:
         """
