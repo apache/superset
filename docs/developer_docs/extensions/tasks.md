@@ -462,7 +462,7 @@ Passing the `Task` object is the canonical pattern. For convenience, a prerequis
 **Scheduling model (non-blocking defer).** All tasks in a DAG are enqueued immediately. When a dependent is dequeued before its prerequisites are terminal, it does **not** hold its worker slot: it is re-enqueued via a Celery retry with a short, growing backoff (roughly 1s, 3s, 5s… capped) and the worker moves on to other work. While waiting, the task remains `PENDING` (shown as "waiting on N prerequisites" in the Task List). Each defer emits the `gtf.task.dag_deferred` metric.
 
 :::note
-A deferred dependent carries no heartbeat and no Celery job id until it is actually claimed (its prerequisites met), so the orphan reaper never mistakes a waiting task for abandoned work.
+A deferred dependent carries no heartbeat and no Celery job id until it is actually claimed (its prerequisites met), so the orphan reaper never mistakes a waiting task for abandoned work. The `GTF_QUEUED_TASK_TIMEOUT` clock for a dependent only starts once all its prerequisites have finished.
 :::
 
 Cycles (including self-dependencies) are rejected at schedule time. Dependency edges are removed automatically when either endpoint task is pruned.
@@ -534,6 +534,7 @@ A task whose worker dies mid-execution (OOM kill, crash, lost broker message) wo
 
 - **Heartbeat** — every `GTF_TASK_HEARTBEAT_INTERVAL` seconds (default 15) the executing worker refreshes `tasks.last_heartbeat`. This write is deliberately out-of-band and does not update `changed_on`.
 - **Reaping** — `reap_orphaned_tasks` marks any active task whose heartbeat is older than `GTF_ORPHAN_TASK_TIMEOUT` (default 60) as `FAILURE` so waiters and dependents unblock, revokes its Celery job so a redelivered copy (with `task_acks_late`) will not run, and — on engines that support query cancellation, when the dead worker had captured a cancel handle — cancels the abandoned warehouse query out-of-band. The handle names the operation the worker was running and is cleared when that operation ends, so the reaper never cancels an operation that is already over. A task still being worked on keeps a fresh heartbeat and is never reaped, so this never interferes with a live worker's cooperative abort/cleanup.
+- **Unclaimed tasks** — the same job also fails a `PENDING` task that no worker ever picked up (no heartbeat and no Celery job id, e.g. its Celery message was lost or never sent) once it has been queued longer than `GTF_QUEUED_TASK_TIMEOUT` (default 3600 seconds), so its dedup key is freed. Time a DAG dependent spends waiting on prerequisites does not count, and a worker that claims the task at the same moment wins. Set it above the longest broker backlog you expect, or to `None` or `0` to disable this. Each such task emits the `gtf.task.unclaimed_reaped` metric.
 - **Self-fencing** — the reaper handles a *dead* worker, but a worker that is alive yet cut off from the metastore (network partition, metastore outage) would keep running a query the reaper has already marked `FAILURE`. To avoid that wasted work, if a worker's heartbeat writes keep failing for longer than `GTF_ORPHAN_TASK_TIMEOUT` — the same window the reaper uses — the worker fails the task from the inside, cancelling any in-flight query. A single failed write is tolerated; only a sustained outage spanning the orphan window fences, so a transient blip never kills a healthy task. There is no handover to another worker: the task simply fails.
 
 Enable the `reap_orphaned_tasks` beat schedule on a short interval (e.g. every minute) so orphaned tasks — and their warehouse queries — do not linger; it is separate from `prune_tasks` (a heavier retention delete that runs infrequently). Keep `GTF_ORPHAN_TASK_TIMEOUT` comfortably larger than the heartbeat interval (≥ ~3×) so a brief pause or CPU-bound stretch is not mistaken for a dead worker.
@@ -546,7 +547,7 @@ CELERY_CONFIG.beat_schedule["reap_orphaned_tasks"] = {
 }
 ```
 
-Unlike `prune_tasks`, the reaper takes no kwargs — it reads `GTF_ORPHAN_TASK_TIMEOUT` from config.
+Unlike `prune_tasks`, the reaper takes no kwargs — it reads `GTF_ORPHAN_TASK_TIMEOUT` and `GTF_QUEUED_TASK_TIMEOUT` from config.
 
 :::note Cancelling the underlying query
 For long-running work backed by an external query, register an `on_abort` handler that cancels it (this is how async chart-data query tasks cancel the warehouse query on engines that support cancellation). Without such a handler an abort/timeout frees the task but cannot stop the external work. Abort handlers run once, so when the external work spans several operations, or an operation's handle only exists once it has started, have the handler record the abort and cancel the current operation if there is one; the task then cancels an operation it starts afterwards itself and stops before the next one. The chart-data query task does this for Impala, which only identifies a statement's operation once the statement has been submitted.
