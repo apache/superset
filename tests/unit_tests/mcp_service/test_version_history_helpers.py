@@ -225,3 +225,17 @@ def test_version_fields_are_carried_over() -> None:
     assert version.version_uuid == str(_uuid(0))
     assert version.operation_type == "baseline"
     assert version.issued_at == datetime(2026, 12, 1, 12, 0)
+
+
+def test_redaction_keeps_only_the_kind_operation_and_top_level_field() -> None:
+    change = _change("adhoc_filters", "CA", "US")
+    page = summarise_versions(
+        [_row(0, changes=[change])], page=1, page_size=20, redact_data_model=True
+    )
+
+    rendered = page.versions[0].changes[0]
+    assert rendered.kind == "field"
+    assert rendered.operation == "edit"
+    assert rendered.path == ["params"]
+    assert rendered.from_value is None
+    assert rendered.to_value is None

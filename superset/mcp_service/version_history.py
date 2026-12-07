@@ -137,6 +137,14 @@ class Refusal:
             "permission_denied": self.permission_denied,
         }
 
+    def list_response(self) -> VersionListResponse:
+        return VersionListResponse(**self.fields())
+
+    def restore_response(self, **identity: Any) -> RestoreVersionResponse:
+        return RestoreVersionResponse(
+            **self.fields(), **identity, retryable=self.retryable
+        )
+
 
 def _rollback() -> None:
     from superset import db
@@ -173,7 +181,7 @@ def version_history_gate() -> Refusal | None:
     return None
 
 
-def resolve_editable(obj: VersionedObject, identifier: int | str) -> Any:
+def resolve_editable(obj: VersionedObject, identifier: int | str) -> Refusal | Any:
     """Return the live object the caller may edit, or a :class:`Refusal`.
 
     The lookup applies the normal RBAC base filter and hides soft-deleted
@@ -206,7 +214,7 @@ def resolve_editable(obj: VersionedObject, identifier: int | str) -> Any:
     return entity
 
 
-def _gate_and_resolve(obj: VersionedObject, identifier: int | str) -> Any:
+def _gate_and_resolve(obj: VersionedObject, identifier: int | str) -> Refusal | Any:
     if refusal := version_history_gate():
         return refusal
     return resolve_editable(obj, identifier)
@@ -259,8 +267,29 @@ def _path(path: Any) -> list[str | int]:
     return [part if isinstance(part, (str, int)) else str(part) for part in path]
 
 
+def _change(record: dict[str, Any], redact_data_model: bool) -> VersionChange:
+    """Render one change record.
+
+    Change values and nested paths can name datasets, columns, metrics and
+    filter values. For a caller who may not view data-model metadata (the
+    rule the other chart and dashboard tools apply), keep only the kind,
+    operation and top-level field, failing closed for every change.
+    """
+    path = _path(record.get("path"))
+    return VersionChange(
+        kind=record.get("kind") or "field",
+        operation=record.get("operation") or "edit",
+        path=path[:1] if redact_data_model else path,
+        from_value=None if redact_data_model else _compact(record.get("from_value")),
+        to_value=None if redact_data_model else _compact(record.get("to_value")),
+    )
+
+
 def _summarise(
-    row: dict[str, Any], previous_uuid: str | None, is_current: bool
+    row: dict[str, Any],
+    previous_uuid: str | None,
+    is_current: bool,
+    redact_data_model: bool,
 ) -> VersionSummary:
     restored_from: VersionRef | None = None
     field_changes: list[dict[str, Any]] = []
@@ -280,13 +309,7 @@ def _summarise(
         restored_from=restored_from,
         previous_version_uuid=previous_uuid,
         changes=[
-            VersionChange(
-                kind=record.get("kind") or "field",
-                operation=record.get("operation") or "edit",
-                path=_path(record.get("path")),
-                from_value=_compact(record.get("from_value")),
-                to_value=_compact(record.get("to_value")),
-            )
+            _change(record, redact_data_model)
             for record in field_changes[:MAX_CHANGES_PER_VERSION]
         ],
         changes_omitted=max(0, len(field_changes) - MAX_CHANGES_PER_VERSION),
@@ -294,12 +317,18 @@ def _summarise(
 
 
 def summarise_versions(
-    rows: list[dict[str, Any]], page: int, page_size: int
+    rows: list[dict[str, Any]],
+    page: int,
+    page_size: int,
+    *,
+    redact_data_model: bool = False,
 ) -> VersionPage:
     """Page ``VersionDAO.list_versions`` rows (oldest first) newest first.
 
     ``previous_version_uuid`` is taken from the full list, so it is right at
-    page boundaries. Only the requested page is summarised.
+    page boundaries. Only the requested page is summarised. With
+    ``redact_data_model`` each change keeps its kind, operation and top-level
+    field only (see :func:`_change`).
     """
     page = max(1, page)
     page_size = max(1, min(page_size, MAX_PAGE_SIZE))
@@ -311,6 +340,7 @@ def summarise_versions(
             rows[index],
             str(rows[index - 1]["version_uuid"]) if index > 0 else None,
             is_current=index == total - 1,
+            redact_data_model=redact_data_model,
         )
         for index in newest_first
     ]
@@ -331,7 +361,7 @@ def list_object_versions(
 
     resolved = _gate_and_resolve(obj, identifier)
     if isinstance(resolved, Refusal):
-        return VersionListResponse(**resolved.fields())
+        return resolved.list_response()
     entity = resolved
 
     try:
@@ -344,15 +374,17 @@ def list_object_versions(
             error="Reading the version history failed due to a database error.",
             error_type="LookupFailed",
         )
-    if rows is None:
-        return VersionListResponse(
-            success=False,
-            error=f"No {obj.noun} found with identifier: {identifier}.",
-            error_type="NotFound",
-        )
+    from superset.mcp_service.privacy import user_can_view_data_model_metadata
 
-    result = summarise_versions(rows, page, page_size)
+    redact = not user_can_view_data_model_metadata()
+    # ``None`` only means "no entity", and the entity is passed in.
+    result = summarise_versions(rows or [], page, page_size, redact_data_model=redact)
     message = None
+    if redact:
+        message = (
+            "Change values and field details are hidden because your role "
+            "cannot view dataset details."
+        )
     if result.total_count == 0:
         message = (
             f"This {obj.noun} has no saved versions yet; versions appear after "
@@ -520,19 +552,23 @@ def _describe_committed_restore(
     plan: _RestorePlan,
     result: Any,
 ) -> RestoreVersionResponse:
-    """Add the new version and membership changes to a committed restore.
+    """Add the name, new version and membership changes to a committed restore.
 
-    Failures here only lose detail: the restore has committed, so they must
-    not report it as failed.
+    The restore has committed, so every read here, including the name on the
+    expired entity, only adds detail: a failure must not report the restore
+    as failed, or an agent would retry and restore twice. These reads run
+    after the command released its lock, so a save that lands in between can
+    show up in ``new_version`` or the chart-id lists.
     """
     # pylint: disable=import-outside-toplevel
     from superset.versioning.api_helpers import current_entity_version_info
 
     entity_id = response.object_id
-    message = (
-        f"Restored {obj.noun} '{response.object_name}' to version {plan.target_number}."
-    )
+    response.object_name = plan.name_before
     try:
+        response.object_name = getattr(result.entity, obj.name_attr, None) or (
+            plan.name_before
+        )
         info = current_entity_version_info(
             obj.model_cls, entity_id, UUID(str(response.object_uuid))
         )
@@ -545,16 +581,21 @@ def _describe_committed_restore(
             response.removed_chart_ids = sorted(plan.members_before - members_after)
             response.reattached_chart_ids = sorted(members_after - plan.members_before)
             response.skipped_chart_ids = sorted(result.skipped_slice_ids)
-            message += _membership_message(
-                response.removed_chart_ids,
-                response.reattached_chart_ids,
+        detail = ""
+        if response.skipped_chart_ids is not None:
+            detail = _membership_message(
+                response.removed_chart_ids or [],
+                response.reattached_chart_ids or [],
                 response.skipped_chart_ids,
             )
-    except SQLAlchemyError:
+    except Exception:  # pylint: disable=broad-except
         _rollback()
         logger.exception("Post-restore read failed for %s id=%s", obj.noun, entity_id)
-        message += " The restore was saved, but its details could not be read."
-    response.message = message
+        detail = " The restore was saved, but its details could not be read."
+    response.message = (
+        f"Restored {obj.noun} '{response.object_name}' to version "
+        f"{plan.target_number}.{detail}"
+    )
     return response
 
 
@@ -567,7 +608,7 @@ def restore_object_version(
 
     resolved = _gate_and_resolve(obj, identifier)
     if isinstance(resolved, Refusal):
-        return RestoreVersionResponse(**resolved.fields())
+        return resolved.restore_response()
     entity = resolved
     identity: dict[str, Any] = {
         "object_id": entity.id,
@@ -576,26 +617,23 @@ def restore_object_version(
 
     plan = _plan_restore(obj, entity, version_uuid)
     if isinstance(plan, Refusal):
-        return RestoreVersionResponse(
-            **plan.fields(), **identity, retryable=plan.retryable
-        )
+        return plan.restore_response(**identity)
     restored_to = VersionRef(
         version_uuid=str(plan.target_uuid), version_number=plan.target_number
     )
 
     # The try/except sits inside log_context so failed attempts are logged
     # too: the context manager does not log when an exception escapes it.
-    with event_logger.log_context(action=f"mcp.restore_{obj.noun}_version"):
+    # best_effort: the log is written after the restore commits, and a logging
+    # failure must not turn a saved restore into an error.
+    with event_logger.log_context(
+        action=f"mcp.restore_{obj.noun}_version", best_effort=True
+    ):
         try:
             result = obj.command_cls(entity.uuid, plan.target_uuid).run()
         except Exception as ex:  # pylint: disable=broad-except
             if refusal := _restore_refusal(obj, ex):
-                return RestoreVersionResponse(
-                    **refusal.fields(),
-                    **identity,
-                    restored_to=restored_to,
-                    retryable=refusal.retryable,
-                )
+                return refusal.restore_response(**identity, restored_to=restored_to)
             _rollback()
             return internal_error_response(
                 RestoreVersionResponse,
@@ -607,10 +645,5 @@ def restore_object_version(
                 **identity,
             )
 
-    response = RestoreVersionResponse(
-        success=True,
-        **identity,
-        object_name=getattr(result.entity, obj.name_attr, None) or plan.name_before,
-        restored_to=restored_to,
-    )
+    response = RestoreVersionResponse(success=True, **identity, restored_to=restored_to)
     return _describe_committed_restore(obj, response, plan, result)

@@ -225,6 +225,8 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_chart_version",
+    "restore_dashboard_version",
     "update_chart",
     "update_dashboard",
     "update_dataset",

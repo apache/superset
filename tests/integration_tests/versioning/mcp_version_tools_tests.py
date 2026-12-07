@@ -70,10 +70,15 @@ class TestMcpVersionTools(SupersetTestCase):
         super().tearDown()
 
     @contextmanager
+    def _as_user(self, username: str) -> Iterator[None]:
+        user: User | None = security_manager.find_user(username)
+        assert user is not None
+        with self.app.test_request_context(), override_user(user):
+            yield
+
+    @contextmanager
     def _as_admin(self) -> Iterator[None]:
-        admin: User | None = security_manager.find_user("admin")
-        assert admin is not None
-        with self.app.test_request_context(), override_user(admin):
+        with self._as_user("admin"):
             yield
 
     def _add(self, obj: object) -> object:
@@ -254,3 +259,32 @@ class TestMcpVersionTools(SupersetTestCase):
         assert {c.id for c in restored.slices} == {kept.id, unlinked.id}
         restored.slices = []
         db.session.commit()
+
+    def test_visible_chart_needs_editorship_and_hidden_chart_is_not_found(
+        self,
+    ) -> None:
+        """The real RBAC filter and editorship check, not mocks: Alpha sees
+        every chart but edits none it does not own; Gamma has no access to
+        this dataset, so the chart reads exactly like a missing id."""
+        chart, target_uuid = self._chart_with_two_edits()
+
+        with self._as_user("alpha"):
+            listed = list_object_versions(chart_versions(), chart.id, 1, 20)
+            restored = restore_object_version(chart_versions(), chart.id, target_uuid)
+        with self._as_user("gamma"):
+            hidden = list_object_versions(chart_versions(), chart.id, 1, 20)
+            missing = list_object_versions(chart_versions(), 987654321, 1, 20)
+
+        for refused in (listed, restored):
+            assert refused.error_type == "Forbidden"
+            assert refused.permission_denied is True
+            assert refused.object_name is None
+            assert chart.slice_name not in (refused.error or "")
+        assert listed.versions == []
+        assert hidden.error_type == "NotFound"
+        assert hidden.object_name is None
+        assert (hidden.error or "").replace(str(chart.id), "N") == (
+            missing.error or ""
+        ).replace("987654321", "N")
+        db.session.expire_all()
+        assert db.session.get(Slice, chart.id).description == "v2"

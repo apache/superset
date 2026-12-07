@@ -36,7 +36,7 @@ from superset.mcp_service.version_history import (
     annotations=ToolAnnotations(
         title="Restore chart version",
         readOnlyHint=False,
-        destructiveHint=False,
+        destructiveHint=True,
         idempotentHint=False,
         openWorldHint=False,
     ),

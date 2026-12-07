@@ -45,9 +45,11 @@ async def list_chart_versions(
     Identify the chart by numeric ID or UUID (not name). Only editors of the
     chart (owners and Admins) can see its history, and only when version
     history is enabled. Pass a version's ``version_uuid`` to
-    restore_chart_version. ``previous_version_uuid`` is the version just
-    before it: restoring that undoes this version's changes. A null
-    ``changed_by`` is a system change.
+    restore_chart_version. A restore replaces the whole chart, so restoring
+    a version's ``previous_version_uuid`` discards that version and every
+    later one; to undo only the latest save, use the ``is_current``
+    version's ``previous_version_uuid``. A null ``changed_by`` is a system
+    change.
 
     Example:
     ```json

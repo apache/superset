@@ -27,12 +27,14 @@ import pytest
 from fastmcp import Client
 
 from superset.mcp_service.app import mcp
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 _FIND = "superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid"
 _LIST = "superset.daos.version.VersionDAO.list_versions"
 _FLAG = "superset.mcp_service.version_history.is_feature_enabled"
 _IS_EDITOR = "superset.security_manager.is_editor"
 _IS_GUEST = "superset.security_manager.is_guest_user"
+_DATA_MODEL = "superset.mcp_service.privacy.user_can_view_data_model_metadata"
 
 _UUID = UUID("11111111-2222-3333-4444-555555555555")
 
@@ -40,7 +42,7 @@ _UUID = UUID("11111111-2222-3333-4444-555555555555")
 @pytest.fixture(autouse=True)
 def mock_auth() -> Iterator[Mock]:
     with patch("superset.mcp_service.auth.get_user_from_request") as get_user:
-        get_user.return_value = Mock(id=1, username="admin")
+        get_user.return_value = regular_user(id=1, username="admin")
         yield get_user
 
 
@@ -51,8 +53,14 @@ def gates() -> Iterator[dict[str, Mock]]:
         patch(_FLAG, return_value=True) as flag,
         patch(_IS_GUEST, return_value=False) as guest,
         patch(_IS_EDITOR, return_value=True) as editor,
+        patch(_DATA_MODEL, return_value=True) as data_model,
     ):
-        yield {"flag": flag, "guest": guest, "editor": editor}
+        yield {
+            "flag": flag,
+            "guest": guest,
+            "editor": editor,
+            "data_model": data_model,
+        }
 
 
 def _dashboard() -> Mock:
@@ -236,3 +244,20 @@ async def test_identifier_must_be_an_id_or_uuid(
     with patch(_FIND) as find, pytest.raises(ToolError):
         await _call({"identifier": identifier})
     find.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_values_are_hidden_without_data_model_access(
+    gates: dict[str, Mock],
+) -> None:
+    gates["data_model"].return_value = False
+    with patch(_FIND, return_value=_dashboard()), patch(_LIST, return_value=[_row(0)]):
+        content = await _call({"identifier": 10})
+
+    change = content["versions"][0]["changes"][0]
+    assert content["success"] is True
+    assert change["path"] == ["params"]
+    assert change["from_value"] is None
+    assert change["to_value"] is None
+    assert "country" not in str(content)
+    assert "hidden" in content["message"]

@@ -40,6 +40,7 @@ from superset.versioning.restore import (
     RecycledChildIdentityError,
     RestoreResult,
 )
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 _FIND = "superset.daos.chart.ChartDAO.find_by_id_or_uuid"
 _FLAG = "superset.mcp_service.version_history.is_feature_enabled"
@@ -60,7 +61,7 @@ _NEW = "bbbbbbbb-0000-0000-0000-000000000007"
 @pytest.fixture(autouse=True)
 def mock_auth() -> Iterator[Mock]:
     with patch("superset.mcp_service.auth.get_user_from_request") as get_user:
-        get_user.return_value = Mock(id=1, username="admin")
+        get_user.return_value = regular_user(id=1, username="admin")
         yield get_user
 
 
@@ -148,7 +149,9 @@ async def test_restore_runs_the_command_and_reports_the_new_version(
     assert "version 3" in content["message"]
     env["command"].assert_called_once_with(_CHART_UUID, _TARGET)
     env["command"].return_value.run.assert_called_once()
-    log_context.assert_called_once_with(action="mcp.restore_chart_version")
+    log_context.assert_called_once_with(
+        action="mcp.restore_chart_version", best_effort=True
+    )
 
 
 @pytest.mark.asyncio
@@ -270,6 +273,8 @@ async def test_externally_managed_chart_is_forbidden(env: dict[str, Mock]) -> No
         (ChartPurgedDuringRestoreError([5]), "RetryableConflict", True, True),
         (ChartNotFoundError(), "VersionNotFound", False, False),
         (ChartUpdateFailedError(), "InternalError", False, False),
+        # The real command wraps SQLAlchemy errors in failed_exc; this case
+        # guards the fallback for any exception it does not wrap.
         (
             OperationalError("x", {}, Exception("secret dsn")),
             "InternalError",
@@ -326,3 +331,39 @@ async def test_failed_read_after_commit_still_reports_success(
     assert content["success"] is True
     assert content["new_version"] is None
     assert "saved" in content["message"]
+
+
+class _ExpiredChart:
+    """Stands in for the committed, expired ORM entity whose reload fails."""
+
+    @property
+    def slice_name(self) -> str:
+        raise OperationalError("SELECT", {}, Exception("connection lost"))
+
+
+@pytest.mark.asyncio
+async def test_failed_name_reload_after_commit_still_reports_success(
+    env: dict[str, Mock],
+) -> None:
+    env["command"].return_value.run.return_value = RestoreResult(entity=_ExpiredChart())
+
+    content = await _call()
+
+    assert content["success"] is True
+    assert content["object_name"] == "Revenue by region"
+    assert "saved" in content["message"]
+    assert "connection lost" not in content["message"]
+
+
+@pytest.mark.asyncio
+async def test_event_log_failure_after_commit_still_reports_success(
+    env: dict[str, Mock],
+) -> None:
+    with patch(
+        "superset.extensions.event_logger.log_with_context",
+        side_effect=RuntimeError("log sink down"),
+    ):
+        content = await _call()
+
+    assert content["success"] is True
+    env["command"].return_value.run.assert_called_once()

@@ -37,6 +37,7 @@ from superset.versioning.restore import (
     ChartPurgedDuringRestoreError,
     RestoreResult,
 )
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 _FIND = "superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid"
 _FLAG = "superset.mcp_service.version_history.is_feature_enabled"
@@ -58,7 +59,7 @@ _NEW = "bbbbbbbb-0000-0000-0000-000000000007"
 @pytest.fixture(autouse=True)
 def mock_auth() -> Iterator[Mock]:
     with patch("superset.mcp_service.auth.get_user_from_request") as get_user:
-        get_user.return_value = Mock(id=1, username="admin")
+        get_user.return_value = regular_user(id=1, username="admin")
         yield get_user
 
 
@@ -146,7 +147,9 @@ async def test_restore_reports_chart_membership_changes(
     )
     env["command"].assert_called_once_with(_DASHBOARD_UUID, _TARGET)
     env["members"].assert_called_with(42)
-    log_context.assert_called_once_with(action="mcp.restore_dashboard_version")
+    log_context.assert_called_once_with(
+        action="mcp.restore_dashboard_version", best_effort=True
+    )
 
 
 @pytest.mark.asyncio

@@ -65,8 +65,9 @@ class VersionSummary(BaseModel):
     previous_version_uuid: str | None = Field(
         None,
         description=(
-            "The version just before this one; restore it to undo this "
-            "version's changes. Null for the oldest kept version."
+            "The version just before this one. Restoring it replaces the whole "
+            "object, discarding this and all later versions. Null for the "
+            "oldest kept version."
         ),
     )
     changes: list[VersionChange] = Field(
@@ -160,7 +161,14 @@ class VersionObjectRequest(BaseModel):
 class ListVersionsRequestFields(VersionObjectRequest):
     """Paging fields shared by the list version tools."""
 
-    page: int = Field(1, ge=1, description="1-based page number, newest first")
+    page: int = Field(
+        1,
+        ge=1,
+        description=(
+            "1-based page number, newest first. If total_count changes between "
+            "pages, a save happened: list again from page 1."
+        ),
+    )
     page_size: int = Field(20, ge=1, le=50, description="Versions per page (max 50)")
 
 
