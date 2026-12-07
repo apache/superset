@@ -45,6 +45,25 @@ export function formatNodeName(value: unknown): string {
 }
 
 /**
+ * Ascending comparator for raw dimension values: numbers compare as
+ * numbers, everything else as strings, and null/undefined sort lowest.
+ */
+export function compareSortKeys(a: unknown, b: unknown): number {
+  const aMissing = a === null || a === undefined;
+  const bMissing = b === null || b === undefined;
+  if (aMissing || bMissing) {
+    return Number(bMissing) - Number(aMissing);
+  }
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a - b;
+  }
+  const aText = String(a);
+  const bText = String(b);
+  if (aText === bText) return 0;
+  return aText > bText ? 1 : -1;
+}
+
+/**
  * Escape text for the tooltip markup. The tooltip HTML goes through
  * sanitizeHtml, which would otherwise strip labels such as <NULL> as
  * unknown tags.
@@ -77,6 +96,8 @@ export interface PartitionNode extends HierarchyNode<PartitionDataNode> {
   weight: number;
   sum: number;
   name: string;
+  // Raw (unformatted) leaf dimension value, used to break sort ties.
+  sortKey: unknown;
   disp: string | number;
   color: string;
   children?: PartitionNode[];
@@ -285,6 +306,7 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
         ? n.data.name[n.data.name.length - 1]
         : n.data.name;
       n.name = formatNodeName(leafName);
+      n.sortKey = leafName;
       // If the parent is a metric and we still have
       // the time column, perform a date-time format
       if (n.parent && hasDateNode(n.parent)) {
@@ -303,7 +325,7 @@ function Icicle(element: HTMLElement, props: IcicleProps): void {
     root.sort((a, b) => {
       const v = b.value - a.value;
       if (v === 0) {
-        return b.name > a.name ? 1 : -1;
+        return compareSortKeys(b.sortKey, a.sortKey);
       }
 
       return v;

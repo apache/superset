@@ -18,6 +18,7 @@
  */
 import { hierarchy } from 'd3-hierarchy';
 import Partition, {
+  compareSortKeys,
   formatNodeName,
   init,
   NULL_STRING,
@@ -300,4 +301,38 @@ test('renders dimension names as text in the tooltip', () => {
   expect(tooltip.querySelector('tbody')?.textContent).toContain(
     '<b>boy</b> & co',
   );
+});
+
+test('breaks equal-weight ties between numeric groups in numeric order', () => {
+  Partition(container, {
+    ...props,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // Numeric dimension values arrive as numbers in the chart data.
+        children: [
+          { name: 2, val: 50 },
+          { name: 10, val: 50 },
+        ],
+      } as unknown as PartitionDataNode,
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  // Ties sort by the raw value, descending: 10 before 2, not "2" before "10".
+  expect(labels.slice(1)).toEqual(['10: 50', '2: 50']);
+});
+
+test.each([
+  { a: 2, b: 10, sign: -1 },
+  { a: 'b', b: 'a', sign: 1 },
+  { a: 'x', b: 'x', sign: 0 },
+  { a: null, b: 0, sign: -1 },
+  { a: 'a', b: undefined, sign: 1 },
+  { a: null, b: undefined, sign: 0 },
+])('compareSortKeys($a, $b) has sign $sign', ({ a, b, sign }) => {
+  expect(Math.sign(compareSortKeys(a, b))).toBe(sign);
 });
