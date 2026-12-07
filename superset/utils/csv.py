@@ -260,41 +260,52 @@ def get_chart_dataframe(
     return chart_data_to_dataframe(get_chart_csv_data(chart_url, auth_cookies, timeout))
 
 
+def _convert_temporal_columns(df: pd.DataFrame, coltypes: list[Any]) -> None:
+    """Cast columns reported as TEMPORAL to datetime64[ms] in place."""
+    if GenericDataType.TEMPORAL not in coltypes:
+        return
+    for i, coltype in enumerate(coltypes):
+        if coltype == GenericDataType.TEMPORAL and i < len(df.columns):
+            try:
+                df.isetitem(i, df.iloc[:, i].astype("datetime64[ms]"))
+            except (ValueError, TypeError, OverflowError) as err:
+                logger.warning(
+                    "Failed to parse column %s as datetime: %s",
+                    df.columns[i],
+                    err,
+                )
+
+
 def chart_data_to_dataframe(content: bytes | None) -> pd.DataFrame | None:
     """Convert chart-data JSON into the existing notification table representation."""
-    # pylint: disable=unnecessary-lambda
     if content is None:
         return None
 
     result: dict[str, Any] = json.loads(content.decode("utf-8"))
-    # need to convert float value to string to show full long number
-    pd.set_option("display.float_format", lambda x: str(x))
-    df: pd.DataFrame = pd.DataFrame.from_dict(result["result"][0]["data"])
+    results = result.get("result")
+    if not results or not isinstance(results, list):
+        return None
+    query_result = results[0]
+    data = query_result.get("data")
+    if not data:
+        return None
 
+    df: pd.DataFrame = pd.DataFrame(data)
     if df.empty:
         return None
 
-    i: int
-    err: BaseException
-    try:
-        # if any column type is equal to 2, need to convert data into
-        # datetime timestamp for that column.
-        if GenericDataType.TEMPORAL in result["result"][0]["coltypes"]:
-            for i in range(len(result["result"][0]["coltypes"])):
-                if result["result"][0]["coltypes"][i] == GenericDataType.TEMPORAL:
-                    df[result["result"][0]["colnames"][i]] = df[
-                        result["result"][0]["colnames"][i]
-                    ].astype("datetime64[ms]")
-    except BaseException as err:
-        logger.error(err)
+    if colnames := query_result.get("colnames", []):
+        df.columns = pd.MultiIndex.from_tuples(
+            tuple(colname) if isinstance(colname, (list, tuple)) else (colname,)
+            for colname in colnames
+        )
 
-    # rebuild hierarchical columns and index
-    df.columns = pd.MultiIndex.from_tuples(
-        tuple(colname) if isinstance(colname, list) else (colname,)
-        for colname in result["result"][0]["colnames"]
-    )
-    df.index = pd.MultiIndex.from_tuples(
-        tuple(indexname) if isinstance(indexname, list) else (indexname,)
-        for indexname in result["result"][0]["indexnames"]
-    )
+    _convert_temporal_columns(df, query_result.get("coltypes", []))
+
+    if indexnames := query_result.get("indexnames"):
+        df.index = pd.MultiIndex.from_tuples(
+            tuple(indexname) if isinstance(indexname, (list, tuple)) else (indexname,)
+            for indexname in indexnames
+        )
+
     return df

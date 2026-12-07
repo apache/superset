@@ -26,10 +26,10 @@ import pyarrow as pa
 import pytest
 from pandas.api.types import is_datetime64_any_dtype
 from pytest_mock import MockerFixture
-
 from superset.utils import csv, json
 from superset.utils.core import GenericDataType
 from superset.utils.csv import (
+    chart_data_to_dataframe,
     df_to_escaped_csv,
     get_chart_csv_data,
     get_chart_dataframe,
@@ -945,3 +945,142 @@ def test_csv_export_duplicate_labels_preserve_mixed_types(
         f"{second_amount};;False;8;keep.this\n"
     )
     pd.testing.assert_frame_equal(frame, original)
+
+
+def test_chart_data_to_dataframe_hierarchical_temporal_columns() -> None:
+    """Hierarchical columns with GenericDataType.TEMPORAL are cast correctly."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [
+                        {"dept": "Sales", "hire_date": "2024-01-01", "salary": 50000},
+                        {
+                            "dept": "Engineering",
+                            "hire_date": "2024-02-01",
+                            "salary": 60000,
+                        },
+                    ],
+                    "colnames": [
+                        ["Employee Info", "dept"],
+                        ["Employee Info", "hire_date"],
+                        ["Metrics", "salary"],
+                    ],
+                    "coltypes": [
+                        GenericDataType.STRING,
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.NUMERIC,
+                    ],
+                    "indexnames": [0, 1],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert isinstance(df.columns, pd.MultiIndex)
+    assert df.columns.tolist() == [
+        ("Employee Info", "dept"),
+        ("Employee Info", "hire_date"),
+        ("Metrics", "salary"),
+    ]
+    assert df[("Employee Info", "hire_date")].dtype == "datetime64[ms]"
+    assert df[("Employee Info", "hire_date")].iloc[0] == pd.Timestamp("2024-01-01")
+
+
+def test_chart_data_to_dataframe_missing_indexnames() -> None:
+    """Missing or empty indexnames does not raise KeyError and keeps default index."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"a": 1, "d": "2024-01-01"}],
+                    "colnames": ["a", "d"],
+                    "coltypes": [GenericDataType.NUMERIC, GenericDataType.TEMPORAL],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df[("d",)].dtype == "datetime64[ms]"
+    assert isinstance(df.index, pd.RangeIndex)
+
+
+def test_chart_data_to_dataframe_isolated_temporal_parse_failure() -> None:
+    """An unparseable date in one column does not abort conversion of other columns."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [
+                        {"d1": "not-a-valid-date", "d2": "2024-01-01", "d3": 10**20}
+                    ],
+                    "colnames": ["d1", "d2", "d3"],
+                    "coltypes": [
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.TEMPORAL,
+                    ],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df[("d2",)].dtype == "datetime64[ms]"
+    assert df[("d1",)].dtype != "datetime64[ms]"
+    assert df[("d3",)].dtype != "datetime64[ms]"
+
+
+def test_chart_data_to_dataframe_duplicate_colnames_positional_casting() -> None:
+    """Duplicate column names are cast positionally without touching other columns."""
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"created": "2024-01-01", "created_1": "not_temporal"}],
+                    "colnames": ["created", "created"],
+                    "coltypes": [
+                        GenericDataType.TEMPORAL,
+                        GenericDataType.STRING,
+                    ],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    df = chart_data_to_dataframe(payload)
+    assert df is not None
+    assert df.iloc[:, 0].dtype == "datetime64[ms]"
+    assert df.iloc[:, 1].dtype != "datetime64[ms]"
+
+
+def test_chart_data_to_dataframe_empty_result_list() -> None:
+    """Empty result list returns None safely."""
+    assert chart_data_to_dataframe(b'{"result": []}') is None
+
+
+def test_chart_data_to_dataframe_does_not_mutate_float_format() -> None:
+    """Calling chart_data_to_dataframe must not mutate pd float_format."""
+    orig_format = pd.get_option("display.float_format")
+    payload = json.dumps(
+        {
+            "result": [
+                {
+                    "data": [{"val": 1.2345}],
+                    "colnames": ["val"],
+                    "coltypes": [GenericDataType.NUMERIC],
+                    "indexnames": [0],
+                }
+            ]
+        }
+    ).encode("utf-8")
+
+    chart_data_to_dataframe(payload)
+    assert pd.get_option("display.float_format") == orig_format
