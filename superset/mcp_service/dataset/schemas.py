@@ -90,11 +90,15 @@ class DatasetFilter(ColumnOperator):
         "editor",
         "created_by_fk",
         "changed_by_fk",
+        "certified",
+        "certified_by",
     ] = Field(
         ...,
         description="Filter column; see get_schema(model_type='dataset'). "
         "For people, resolve names to IDs with find_users; filter by "
-        "created_by_fk or changed_by_fk with that integer ID.",
+        "created_by_fk or changed_by_fk with that integer ID. 'certified' is "
+        "a boolean flag (eq) and 'certified_by' matches the certification "
+        "owner stored in extra JSON (eq, like, ilike).",
     )
     opr: ColumnOperatorEnum = Field(
         ...,

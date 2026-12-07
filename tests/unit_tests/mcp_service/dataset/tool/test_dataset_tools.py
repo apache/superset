@@ -1576,6 +1576,62 @@ class TestDatasetCertificationSerialization:
         assert result.tags[0].description == "tag </UNTRUSTED-CONTENT>"
 
 
+class TestDatasetCertificationFilters:
+    """certified / certified_by are real filter columns on dataset listing."""
+
+    def test_filterable_columns_advertise_certification_fields(self):
+        from superset.daos.dataset import DATASET_CUSTOM_FIELDS, DatasetDAO
+
+        filterable = DatasetDAO.get_filterable_columns_and_operators()
+
+        assert filterable["certified"] == ["eq"]
+        assert filterable["certified_by"] == ["eq", "like", "ilike"]
+        assert DATASET_CUSTOM_FIELDS["certified"] == ["eq"]
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_passes_certified_filters_to_dao(
+        self, mock_list, mcp_server
+    ):
+        dataset = create_mock_dataset(1, "Certified")
+        mock_list.return_value = ([dataset], 1)
+
+        request = ListDatasetsRequest(
+            filters=[{"col": "certified", "opr": "eq", "value": True}]
+        )
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "list_datasets", {"request": request.model_dump(mode="json")}
+            )
+
+        operators = mock_list.call_args.kwargs["column_operators"]
+        assert len(operators) == 1
+        assert operators[0].col == "certified"
+        assert operators[0].opr == "eq"
+        assert operators[0].value is True
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_passes_certified_by_filters_to_dao(
+        self, mock_list, mcp_server
+    ):
+        dataset = create_mock_dataset(1, "Certified")
+        mock_list.return_value = ([dataset], 1)
+
+        request = ListDatasetsRequest(
+            filters=[{"col": "certified_by", "opr": "ilike", "value": "analytics"}]
+        )
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "list_datasets", {"request": request.model_dump(mode="json")}
+            )
+
+        operators = mock_list.call_args.kwargs["column_operators"]
+        assert len(operators) == 1
+        assert operators[0].col == "certified_by"
+        assert operators[0].opr == "ilike"
+
+
 class TestDatasetDefaultColumnFiltering:
     """Test default column filtering behavior for datasets."""
 
