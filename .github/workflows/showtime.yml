@@ -9,6 +9,8 @@ name: 🎪 Superset Showtime
 # showtime-trigger.yml, so the `resolve` job trusts only what GitHub records
 # for that run (head commit, head repository and branch, actor, creation time)
 # and checks the rest through the API:
+# - the run comes from showtime-trigger.yml, and for a fork PR that file is
+#   the same as the default branch's, so the run name holds the real event;
 # - the PR is the one whose head is that commit in that repository;
 # - the actor has write or admin access;
 # - for a label event, the actor's last label change on the PR before the
@@ -124,6 +126,11 @@ jobs:
             }
 
             const run = context.payload.workflow_run;
+            const TRIGGER = '.github/workflows/showtime-trigger.yml';
+            if (run.path !== TRIGGER) {
+              core.notice(`Trigger run ${run.html_url} comes from ${run.path}, not ${TRIGGER}; nothing to do.`);
+              return;
+            }
             // The run name ("...: <action> #<number>") comes from the PR's
             // copy of showtime-trigger.yml, so it only picks which checks
             // apply; each of them is verified below.
@@ -157,6 +164,32 @@ jobs:
             const fromFork = pr.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`;
             const authorized = await isAuthorized(actor);
             core.info(`Trigger run ${run.html_url}: ${action} on PR #${pr.number} (${pr.state}) by ${actor}`);
+
+            // A fork's trigger run uses the fork's copy of showtime-trigger.yml,
+            // which decides which events start a run and what the run name
+            // says. Only take the run name as the event when that copy is the
+            // same file as the default branch's.
+            if (fromFork) {
+              const blobOf = async (ref) => {
+                const { data } = await github.rest.repos.getContent({ ...context.repo, path: TRIGGER, ref });
+                return data.sha;
+              };
+              const [ours, theirs] = await Promise.all([
+                blobOf(context.sha),
+                blobOf(run.head_sha).catch(error => {
+                  if (error.status === 404) return null;
+                  throw error;
+                }),
+              ]);
+              if (theirs !== ours) {
+                if (pr.state === 'open' && labels.some(name => name.startsWith(MARK))) {
+                  await block(pr, `PR #${pr.number}'s ${TRIGGER} differs from the default branch's (rebase it, or use workflow_dispatch)`);
+                } else {
+                  core.notice(`PR #${pr.number}'s ${TRIGGER} differs from the default branch's; nothing to do.`);
+                }
+                return;
+              }
+            }
 
             if (action === 'closed') {
               if (pr.state !== 'closed' || !labels.some(name => name.startsWith(MARK))) {
