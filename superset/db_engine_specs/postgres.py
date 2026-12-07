@@ -232,7 +232,9 @@ def _named_schemas(search_path: str, user: str) -> list[str]:
 
 
 #: Python ``strftime`` directives and the PostgreSQL ``TO_TIMESTAMP`` template
-#: patterns that read the same text.
+#: patterns that read the same text. One known difference: ``YY`` and ``%y``
+#: pivot two-digit years differently at ``69`` (PostgreSQL reads 2069, Python
+#: 1969); every other two-digit year parses the same.
 PYTHON_TO_POSTGRES_DATE_FORMAT = {
     "%Y": "YYYY",
     "%y": "YY",
@@ -459,8 +461,12 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         SQL template converting a temporal string column (``{col}``) to
         ``TIMESTAMP``, honoring its ``python_date_format`` when ``CAST`` cannot.
 
-        ``TO_TIMESTAMP`` returns ``TIMESTAMP WITH TIME ZONE``; the outer ``CAST``
-        keeps the wall-clock value and the type a plain ``CAST`` would give.
+        ``TO_TIMESTAMP`` returns ``TIMESTAMP WITH TIME ZONE`` and reads the text in
+        the session time zone, where a wall-clock time inside a DST gap (e.g.
+        02:30 on a spring-forward night in Europe/Paris) doesn't exist and moves
+        an hour. The text is parsed as UTC instead (``+00`` read by ``TZH``) and
+        converted back with ``AT TIME ZONE 'UTC'``, which keeps the wall-clock
+        value and gives the ``TIMESTAMP`` type a plain ``CAST`` would.
         """
         if (
             pdf
@@ -468,7 +474,9 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
             and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
-            return f"CAST(TO_TIMESTAMP({{col}}, '{template}') AS TIMESTAMP)"
+            return (
+                f"TO_TIMESTAMP({{col}} || ' +00', '{template} TZH') AT TIME ZONE 'UTC'"
+            )
         return "CAST({col} AS TIMESTAMP)"
 
     @classmethod

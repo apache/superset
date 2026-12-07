@@ -548,12 +548,16 @@ def test_get_timestamp_expr_string_column_parses_python_date_format(
     ``CAST`` cannot read is parsed with ``TO_TIMESTAMP`` and the matching mask.
 
     ``CAST('25/12/2024' AS TIMESTAMP)`` fails under the default ``DateStyle``
-    and ``CAST('05/12/2024' AS TIMESTAMP)`` reads it as May 12th.
+    and ``CAST('05/12/2024' AS TIMESTAMP)`` reads it as May 12th. The text is
+    parsed as UTC, so a time inside a DST gap of the session time zone (02:30 on
+    a spring-forward night in Europe/Paris) keeps its value instead of moving to
+    03:30.
     """
     col = column("event_timestamp", type_=types.String())
     expr = spec.get_timestamp_expr(col, pdf, "P1D")
     assert _compile(expr) == (
-        f"DATE_TRUNC('day', CAST(TO_TIMESTAMP(event_timestamp, '{mask}') AS TIMESTAMP))"
+        "DATE_TRUNC('day', TO_TIMESTAMP(event_timestamp || ' +00',"
+        f" '{mask} TZH') AT TIME ZONE 'UTC')"
     )
 
 
