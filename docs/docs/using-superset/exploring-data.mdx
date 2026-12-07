@@ -58,12 +58,6 @@ if recording the target-committed marker fails after the target commit, changes
 can also persist without that marker. A stopped state is therefore not a general
 promise that database changes were rolled back.
 
-### Google Cloud Spanner time grains
-
-Charts on a Spanner GoogleSQL dataset can use Day, Month, and Year on native DATE
-and TIMESTAMP columns. Timestamp buckets start at midnight UTC. A DATE column keeps
-its calendar date type after grouping.
-
 ### Semantic Table time grains
 
 For a Table chart backed by a semantic view, Time Grain applies when grouping by
