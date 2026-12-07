@@ -1204,7 +1204,11 @@ class BaseTemplateProcessor:
             self._schema = query.schema
         elif table:
             self._schema = table.schema
-        self._catalog = query.catalog if query and query.catalog else None
+        self._catalog = None
+        if query and query.catalog:
+            self._catalog = query.catalog
+        elif table:
+            self._catalog = table.catalog
         self._table = table
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters

@@ -4419,3 +4419,20 @@ def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None
     assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
         "t", "selected", "warehouse"
     )
+
+
+def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> None:
+    """
+    A dataset's catalog and schema are the default location, since its query
+    runs there.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    table = SqlaTable(table_name="dataset", catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, table=table)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
