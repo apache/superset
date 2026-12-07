@@ -27,6 +27,30 @@ from tests.unit_tests.conftest import with_feature_flags
 
 
 @with_feature_flags(ALERT_REPORTS=True)
+def test_create_report_with_log_retention_none(
+    mocker: Any, client: Any, full_api_access: None
+) -> None:
+    """Log retention "None" (0) is accepted on create."""
+    create = mocker.patch("superset.reports.api.CreateReportScheduleCommand")
+    create.return_value.run.return_value = mocker.MagicMock(id=1)
+
+    response = client.post(
+        "/api/v1/report/",
+        json={
+            "type": "Report",
+            "name": "A report",
+            "crontab": "0 9 * * *",
+            "timezone": "UTC",
+            "dashboard": 1,
+            "log_retention": 0,
+        },
+    )
+
+    assert response.status_code == 201
+    assert create.call_args.args[0]["log_retention"] == 0
+
+
+@with_feature_flags(ALERT_REPORTS=True)
 @patch("superset.reports.api.get_channels_with_search")
 def test_slack_channels_success(
     mock_search: Any,
