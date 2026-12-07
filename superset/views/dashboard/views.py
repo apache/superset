@@ -16,6 +16,7 @@
 # under the License.
 import builtins
 from typing import Callable, Union
+from uuid import UUID
 
 from flask import g, redirect, Response, url_for
 from flask_appbuilder import expose
@@ -144,9 +145,25 @@ class DashboardBuilderV2View(BaseSupersetView):
 
     route_base = "/dashboard/v2"
     class_permission_name = "Dashboard"
-    method_permission_name = MODEL_VIEW_RW_METHOD_PERMISSION_MAP
+    method_permission_name = {
+        **MODEL_VIEW_RW_METHOD_PERMISSION_MAP,
+        "print_view": "read",
+    }
 
     @has_access
     @expose("/new/")
     def new(self) -> FlaskResponse:
+        return super().render_app_template()
+
+    @has_access
+    @expose("/print/<uuid:key>/")
+    def print_view(self, key: UUID) -> FlaskResponse:
+        """SPA shell for the print route opened by the PDF rendering browser.
+
+        The client page loads the snapshot from
+        ``GET /api/v1/canvas_print/snapshot/<key>``, which enforces ownership
+        and expiry, and renders it with ``CanvasPrintView``.
+        """
+        if not is_feature_enabled("CANVAS_PDF_EXPORT"):
+            return Response(status=404)
         return super().render_app_template()

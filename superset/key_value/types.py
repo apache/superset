@@ -47,6 +47,7 @@ class KeyValueResource(StrEnum):
     LOCK = "lock"
     PKCE_CODE_VERIFIER = "pkce_code_verifier"
     SQLLAB_PERMALINK = "sqllab_permalink"
+    CANVAS_PRINT_SNAPSHOT = "canvas_print_snapshot"
 
 
 class SharedKey(StrEnum):
