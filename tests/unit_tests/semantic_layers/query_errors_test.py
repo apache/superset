@@ -848,7 +848,7 @@ def test_time_refusals_give_actionable_client_messages(
 def test_result_limit_refusal_is_an_expected_command_error(
     app_context: None,
 ) -> None:
-    """A query past the provider's result limit is a user-facing warning, not a fault."""
+    """A query past the provider's result limit is a user warning, not a fault."""
     from superset_core.semantic_layers.errors import SemanticQueryErrorCode
 
     from superset.errors import ErrorLevel, SupersetErrorType
