@@ -94,6 +94,7 @@ class ValidateSQLCommand(BaseCommand):
             # ValidatorSQLError or ValidatorSQL400Error with appropriate error
             # messages.
             template_processor = get_template_processor(self._model)
+            template_processor.set_default_location(catalog, schema)
             # process_template() renders Jinja2 templates and always returns a
             # new string (does not mutate the input SQL). May raise
             # SupersetSyntaxErrorException for template syntax errors or

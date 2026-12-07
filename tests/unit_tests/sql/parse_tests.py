@@ -7358,6 +7358,75 @@ def test_extract_tables_from_jinja_sql_fails_closed(
         )
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize(
+    "backend, namespace",
+    [
+        ("presto", "presto"),
+        ("hive", "hive"),
+        ("trino", "trino"),
+        # Trino and Spark also expose their macros under the engine they
+        # replace.
+        ("trino", "presto"),
+        ("spark", "spark"),
+        ("spark", "hive"),
+    ],
+)
+@pytest.mark.parametrize(
+    "macro",
+    [
+        "latest_partition",
+        "latest_partitions",
+        "first_latest_partition",
+        "latest_sub_partition",
+    ],
+)
+def test_process_jinja_sql_does_not_run_partition_macros_by_subscript(
+    mocker: MockerFixture,
+    backend: str,
+    namespace: str,
+    macro: str,
+) -> None:
+    """
+    A partition macro called through a subscript is not found by the static
+    scan, so its table is not collected. The validation render must not run
+    it, whichever namespace it is read from; it fails closed instead.
+    """
+    database = mocker.MagicMock(backend=backend)
+    database.db_engine_spec.engine = backend
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+
+    with pytest.raises(SupersetParseError):
+        process_jinja_sql(
+            sql=f"SELECT '{{{{ {namespace}['{macro}']('other.t') }}}}'",
+            database=database,
+        )
+
+    database.db_engine_spec.latest_partition.assert_not_called()
+    database.db_engine_spec.latest_sub_partition.assert_not_called()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_keeps_partition_named_template_params(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Only callables are stubbed: a template parameter that happens to use a
+    partition macro name renders as given.
+    """
+    database = mocker.MagicMock(backend="trino")
+    database.db_engine_spec.engine = "trino"
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ params['latest_partition'] }}",
+        database=database,
+        template_params={"params": {"latest_partition": "t"}},
+    )
+
+    assert result.tables == {Table("t")}
+
+
 def test_sqlscript_unmodeled_sqlglot_exception_raises_parse_error(
     mocker: MockerFixture,
 ) -> None:

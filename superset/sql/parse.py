@@ -4582,20 +4582,24 @@ def process_jinja_sql(
             globals=processor.env.globals,
         )
         # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
+        # neutralization (e.g. via a subscript or dynamic attribute lookup)
+        # does not execute during this render. Every namespace holding them
+        # is stubbed, not only the processor's own: some processors expose
+        # the same macros under a second name (``presto`` on Trino, ``hive``
+        # on Spark).
         context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
+        for name, value in list(context.items()):
+            if isinstance(value, dict) and any(
+                callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+            ):
+                context[name] = {
+                    key: (
+                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
+                        if key in PARTITION_MACRO_NAMES and callable(macro)
+                        else macro
+                    )
+                    for key, macro in value.items()
+                }
         rendered_sql = template.render(context)
 
     parsed_script = SQLScript(

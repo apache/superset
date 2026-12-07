@@ -561,6 +561,10 @@ def execute_sql_statements(  # noqa: C901
     # execution path instead of a schema that may never apply.
     effective_schema = ""
     if disallowed_tables or rls_enabled:
+        # ``get_default_schema_for_query`` renders ``query.sql`` without the
+        # request's template parameters, so also check the rendered query,
+        # which is what runs.
+        db_engine_spec.raise_for_default_schema_change(parsed_script)
         effective_schema = database.get_default_schema_for_query(query)
 
     # A query without a schema still reads unqualified tables through the

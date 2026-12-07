@@ -1204,6 +1204,11 @@ class BaseTemplateProcessor:
             self._schema = query.schema
         elif table:
             self._schema = table.schema
+        self._catalog = None
+        if query and query.catalog:
+            self._catalog = query.catalog
+        elif table:
+            self._catalog = table.catalog
         self._table = table
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
@@ -1219,6 +1224,22 @@ class BaseTemplateProcessor:
     def set_context(self, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
+
+    def set_default_location(self, catalog: str | None, schema: str | None) -> None:
+        """
+        Set the catalog and schema that macros resolve unqualified table names
+        against (e.g. ``latest_partition('t')``).
+
+        Callers without a ``Query`` pass the catalog and schema the request runs
+        in, so a macro reads the same table the access check qualified. These
+        are not constructor arguments because constructor keyword arguments are
+        template variables.
+
+        :param catalog: The catalog the request runs in
+        :param schema: The schema the request runs in
+        """
+        self._catalog = catalog
+        self._schema = schema
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1541,11 +1562,15 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             "latest_partition": partial(safe_proxy, self.latest_partition),
         }
 
-    @staticmethod
-    def _schema_table(table_name: str, schema: str | None) -> tuple[str, str | None]:
+    def _partition_table(self, table_name: str) -> Table:
+        """
+        The table a partition macro reads: ``schema.table`` as given, or an
+        unqualified name in the processor's catalog and schema.
+        """
+        schema = self._schema
         if "." in table_name:
             schema, table_name = table_name.split(".")
-        return table_name, schema
+        return Table(table_name, schema, self._catalog)
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """
@@ -1570,21 +1595,20 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
-        table_name, schema = self._schema_table(table_name, self._schema)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
-            database=self._database, table=Table(table_name, schema)
+            database=self._database, table=self._partition_table(table_name)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
-        table_name, schema = self._schema_table(table_name, self._schema)
-
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
         return cast(
             PrestoEngineSpec, self._database.db_engine_spec
         ).latest_sub_partition(
-            database=self._database, table=Table(table_name, schema), **kwargs
+            database=self._database,
+            table=self._partition_table(table_name),
+            **kwargs,
         )
 
     latest_partition = first_latest_partition
