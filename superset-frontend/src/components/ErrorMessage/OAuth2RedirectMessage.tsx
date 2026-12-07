@@ -156,8 +156,8 @@ export function OAuth2RedirectMessage({
   };
 
   useEffect(() => {
-    // Guard against duplicate dispatches if both the BroadcastChannel and the
-    // storage fallback ever deliver the same completion.
+    // Guard against duplicate dispatches across completion signals and the
+    // cross-origin return fallback.
     let handled = false;
     // Re-runs the failed operation; returns false if state isn't ready yet.
     const rerun = (): boolean => {
@@ -256,12 +256,10 @@ export function OAuth2RedirectMessage({
       ) {
         return;
       }
-      // A proxy-style redirect URI can still deliver the normal signal.
+      // A proxy-style redirect URI can still deliver the normal signal,
+      // before or after this return. Share its deduplication state.
+      handleOAuthComplete(extra.tab_id);
       if (handled) {
-        awaitingReturnRef.current = false;
-        return;
-      }
-      if (rerun()) {
         awaitingReturnRef.current = false;
         leftAfterClick = false;
       }
