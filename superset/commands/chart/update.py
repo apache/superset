@@ -237,6 +237,8 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
 
     def _resolve_secondary(self, exceptions: list[ValidationError]) -> None:
         """Set the trusted secondary columns from the effective params (see SIP)."""
+        if self._model is None:
+            raise ChartNotFoundError()
         params = self._properties.get("params", self._model.params)
         viz_type = self._properties.get("viz_type", self._model.viz_type)
         try:
