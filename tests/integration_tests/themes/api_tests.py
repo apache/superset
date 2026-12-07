@@ -454,7 +454,7 @@ class TestThemeApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "Theme imported successfully"}
+        assert response == {"message": "Theme imported successfully", "warnings": []}
 
         theme = db.session.query(Theme).filter_by(uuid=theme_config["uuid"]).one()
         assert theme.theme_name == "imported_theme"
@@ -491,7 +491,7 @@ class TestThemeApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "Theme imported successfully"}
+        assert response == {"message": "Theme imported successfully", "warnings": []}
 
         # Import again without overwrite flag - should fail with structured error
         buf = self.create_theme_import_zip(theme_config)
@@ -522,7 +522,7 @@ class TestThemeApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "Theme imported successfully"}
+        assert response == {"message": "Theme imported successfully", "warnings": []}
 
         # Cleanup
         theme = db.session.query(Theme).filter_by(uuid=theme_config["uuid"]).one()

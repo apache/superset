@@ -184,6 +184,11 @@ class ImportExportRestApi(BaseSupersetApi):
                         only those changes and answers a new 422 if they changed
                         since; without it, whatever changes are needed.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Assets import result
@@ -194,6 +199,13 @@ class ImportExportRestApi(BaseSupersetApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -228,6 +240,9 @@ class ImportExportRestApi(BaseSupersetApi):
         # Defaults to True for backwards compatibility: historically this
         # endpoint always overwrote existing assets.
         overwrite = parse_boolean_string(request.form.get("overwrite", "true"))
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
 
         passwords = parse_json_form_field("passwords")
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -245,6 +260,7 @@ class ImportExportRestApi(BaseSupersetApi):
             time_range_adjustments_fingerprint=request.form.get(
                 "time_range_adjustments_fingerprint"
             ),
+            ignore_unknown_fields=ignore_unknown_fields,
             passwords=passwords,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
@@ -252,4 +268,4 @@ class ImportExportRestApi(BaseSupersetApi):
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)

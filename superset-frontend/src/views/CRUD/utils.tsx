@@ -57,6 +57,7 @@ import {
   EncryptedExtraField,
   FileEncryptedExtraFields,
   Filter,
+  ImportError,
   TableTab,
 } from './types';
 
@@ -662,21 +663,41 @@ export const getEncryptedExtraFieldsNeeded = (
       })),
   );
 
+// Key of a failed import's `extra` listing the fields the server does not
+// recognise, beside the per-file keys and `issue_codes`.
+const UNKNOWN_FIELDS_KEY = 'unknown_fields';
+
+const NON_FILE_EXTRA_KEYS = new Set([
+  'issue_codes',
+  UNKNOWN_FIELDS_KEY,
+  TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY,
+]);
+
+/**
+ * Lists the fields a failed import does not recognise, as `<file>: <field path>`.
+ */
+export const getUnknownFields = (errors: ImportError[]): string[] =>
+  errors.flatMap(
+    error => (error.extra?.[UNKNOWN_FIELDS_KEY] as string[] | undefined) ?? [],
+  );
+
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
-    const noIssuesCodes = Object.entries(error.extra || {}).filter(
-      ([key]) =>
-        key !== 'issue_codes' && key !== TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY,
+    const extra = error.extra || {};
+    const fileErrors = Object.entries(extra).filter(
+      ([key]) => !NON_FILE_EXTRA_KEYS.has(key),
     );
 
-    if (noIssuesCodes.length === 0) {
+    // Unknown fields alone are fixable: the user can choose to skip them.
+    // A time range adjustment fingerprint alone asks the user to confirm.
+    if (fileErrors.length === 0) {
       return (
-        typeof error.extra?.[TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY] !==
-        'string'
+        !(UNKNOWN_FIELDS_KEY in extra) &&
+        typeof extra[TIME_RANGE_ADJUSTMENTS_FINGERPRINT_KEY] !== 'string'
       );
     }
 
-    return !noIssuesCodes.every(
+    return !fileErrors.every(
       ([, payload]) =>
         isNeedsPassword(payload) ||
         isAlreadyExists(payload) ||

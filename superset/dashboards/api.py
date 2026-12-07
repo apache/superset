@@ -3621,6 +3621,11 @@ class DashboardRestApi(
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dashboard import result
@@ -3631,6 +3636,13 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -3664,6 +3676,9 @@ class DashboardRestApi(
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
 
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -3677,6 +3692,7 @@ class DashboardRestApi(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             overwrite_all=overwrite_all,
             adjust_time_ranges=request.form.get("adjust_time_ranges") == "true",
             time_range_adjustments_fingerprint=request.form.get(
@@ -3693,7 +3709,7 @@ class DashboardRestApi(
             # Return the same well-formed error body as the global
             # CommandException handler for expected, client-caused failures.
             return command_exception_response(ex)
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<id_or_slug>/embedded", methods=("GET",))
     @protect()

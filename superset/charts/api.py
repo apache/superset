@@ -141,7 +141,11 @@ from superset.subjects.filters import (
 from superset.tasks.thumbnails import cache_chart_thumbnail
 from superset.tasks.utils import get_current_user
 from superset.utils import json
-from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
 from superset.utils.screenshots import (
     ChartScreenshot,
     DEFAULT_CHART_WINDOW_SIZE,
@@ -1890,6 +1894,11 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Chart import result
@@ -1900,6 +1909,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1922,6 +1938,9 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
@@ -1933,6 +1952,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
@@ -1944,7 +1964,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             # Return the same well-formed error body as the global
             # CommandException handler for expected, client-caused failures.
             return command_exception_response(ex)
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<uuid_str>/versions/", methods=("GET",))
     @protect()
