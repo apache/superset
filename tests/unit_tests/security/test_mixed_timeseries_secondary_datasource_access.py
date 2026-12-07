@@ -16,12 +16,15 @@
 # under the License.
 """Authorization boundaries for Mixed Timeseries secondary datasources."""
 
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from flask import current_app
 from pytest_mock import MockerFixture
 
+from superset.common.chart_data import ChartDataResultType
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
@@ -30,6 +33,7 @@ from superset.models.slice import Slice
 from superset.security.guest_token import GuestToken, GuestUser
 from superset.security.manager import (
     _matches_chart_datasource_or_secondary,
+    query_context_modified,
     SupersetSecurityManager,
 )
 from superset.semantic_layers.models import SemanticView
@@ -480,3 +484,274 @@ def test_drill_to_detail_does_not_inherit_secondary_grant(
             datasource=source,
             dashboard=dashboard,
         )
+
+
+PRIMARY_METRIC = "sum__revenue"
+SECONDARY_METRIC = "sum__spend"
+PRIMARY_AXIS = "sold_at"
+SECONDARY_AXIS = "spent_at"
+PRIMARY_GROUP = "region"
+SECONDARY_GROUP = "channel"
+PRIMARY_FILTER = {
+    "clause": "WHERE",
+    "expressionType": "SQL",
+    "sqlExpression": "region = 'North America'",
+}
+SECONDARY_FILTER = {
+    "clause": "WHERE",
+    "expressionType": "SQL",
+    "sqlExpression": "channel = 'Search'",
+}
+SHARED_ANNOTATION = {
+    "annotationType": "EVENT",
+    "name": "Campaign",
+    "sourceType": "NATIVE",
+    "value": 7,
+}
+
+
+def _tamper_check_context(
+    target: str,
+    *,
+    form_overrides: dict[str, Any] | None = None,
+    query_overrides: dict[str, Any] | None = None,
+    datasource_id: int | None = None,
+) -> MagicMock:
+    """Build a distinct A/B payload for the guest anti-tamper comparator."""
+    chart = _chart()
+    chart.params = json.dumps(
+        {
+            "viz_type": "mixed_timeseries",
+            "use_secondary_dataset": True,
+            "datasource_b": "2__table",
+            "metrics": [PRIMARY_METRIC],
+            "metrics_b": [SECONDARY_METRIC],
+            "x_axis": PRIMARY_AXIS,
+            "x_axis_b": SECONDARY_AXIS,
+            "groupby": [PRIMARY_GROUP],
+            "groupby_b": [SECONDARY_GROUP],
+            "series_limit_metric": PRIMARY_METRIC,
+            "series_limit_metric_b": SECONDARY_METRIC,
+            "orderby": [[PRIMARY_METRIC, False]],
+            "orderby_b": [[SECONDARY_METRIC, False]],
+            "adhoc_filters": [PRIMARY_FILTER],
+            "adhoc_filters_b": [SECONDARY_FILTER],
+            "annotation_layers": [SHARED_ANNOTATION],
+        }
+    )
+    chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "metrics": ["primary_snapshot_only"],
+                    "columns": ["primary_snapshot_column"],
+                }
+            ]
+        }
+    )
+
+    if target == "A":
+        metric = PRIMARY_METRIC
+        axis = PRIMARY_AXIS
+        group = PRIMARY_GROUP
+        sql_filter = PRIMARY_FILTER
+        source_id = 1
+    else:
+        metric = SECONDARY_METRIC
+        axis = SECONDARY_AXIS
+        group = SECONDARY_GROUP
+        sql_filter = SECONDARY_FILTER
+        source_id = 2
+
+    form_data: dict[str, Any] = {
+        "slice_id": chart.id,
+        "metrics": [metric],
+        "x_axis": axis,
+        "groupby": [group],
+        "series_limit_metric": metric,
+        "orderby": [[metric, False]],
+        "adhoc_filters": [sql_filter],
+        "annotation_layers": [SHARED_ANNOTATION],
+    }
+    form_data.update(form_overrides or {})
+
+    query_data: dict[str, Any] = {
+        "metrics": [metric],
+        "columns": [axis, group],
+        "series_limit_metric": metric,
+        "orderby": [[metric, False]],
+        "annotation_layers": [SHARED_ANNOTATION],
+    }
+    query_data.update(query_overrides or {})
+
+    context = MagicMock()
+    context.datasource = _datasource("table", datasource_id or source_id)
+    context.form_data = form_data
+    context.queries = [QueryObject(**query_data)]
+    context.result_type = ChartDataResultType.FULL
+    context.slice_ = chart
+    context._from_cache_replay = False
+    return context
+
+
+@pytest.mark.parametrize("target", ["A", "B"])
+def test_guest_tamper_check_accepts_saved_target_controls(target: str) -> None:
+    assert query_context_modified(_tamper_check_context(target)) is False
+
+
+@pytest.mark.parametrize(
+    "form_overrides,query_overrides",
+    [
+        pytest.param(
+            {"metrics": [PRIMARY_METRIC]},
+            {"metrics": [PRIMARY_METRIC]},
+            id="metric",
+        ),
+        pytest.param(
+            {"x_axis": PRIMARY_AXIS},
+            {"columns": [PRIMARY_AXIS, SECONDARY_GROUP]},
+            id="x-axis",
+        ),
+        pytest.param(
+            {"groupby": [PRIMARY_GROUP]},
+            {"columns": [SECONDARY_AXIS, PRIMARY_GROUP]},
+            id="groupby",
+        ),
+        pytest.param(
+            {"series_limit_metric": PRIMARY_METRIC},
+            {"series_limit_metric": PRIMARY_METRIC},
+            id="series-limit-metric",
+        ),
+        pytest.param(
+            {"orderby": [[PRIMARY_METRIC, False]]},
+            {"orderby": [[PRIMARY_METRIC, False]]},
+            id="orderby",
+        ),
+        pytest.param(
+            {"adhoc_filters": [PRIMARY_FILTER]},
+            {},
+            id="sql-filter",
+        ),
+    ],
+)
+def test_guest_tamper_check_rejects_query_b_controls_from_query_a(
+    form_overrides: dict[str, Any],
+    query_overrides: dict[str, Any],
+) -> None:
+    context = _tamper_check_context(
+        "B",
+        form_overrides=form_overrides,
+        query_overrides=query_overrides,
+    )
+
+    assert query_context_modified(context) is True
+
+
+def test_guest_tamper_check_rejects_novel_query_b_annotation() -> None:
+    injected = {**SHARED_ANNOTATION, "value": 8}
+    context = _tamper_check_context(
+        "B",
+        form_overrides={"annotation_layers": [injected]},
+        query_overrides={"annotation_layers": [injected]},
+    )
+
+    assert query_context_modified(context) is True
+
+
+def test_guest_tamper_check_rejects_novel_query_b_sql_extras() -> None:
+    context = _tamper_check_context(
+        "B",
+        query_overrides={"extras": {"where": "(1 = 1)"}},
+    )
+
+    assert query_context_modified(context) is True
+
+
+@pytest.mark.parametrize(
+    "form_overrides,query_overrides",
+    [
+        pytest.param(
+            {"metrics": ["primary_snapshot_only"]},
+            {"metrics": ["primary_snapshot_only"]},
+            id="metric",
+        ),
+        pytest.param(
+            {"x_axis": "primary_snapshot_column"},
+            {"columns": ["primary_snapshot_column", SECONDARY_GROUP]},
+            id="column",
+        ),
+    ],
+)
+def test_guest_tamper_check_does_not_authorize_query_b_from_primary_snapshot(
+    form_overrides: dict[str, Any],
+    query_overrides: dict[str, Any],
+) -> None:
+    context = _tamper_check_context(
+        "B",
+        form_overrides=form_overrides,
+        query_overrides=query_overrides,
+    )
+
+    assert query_context_modified(context) is True
+
+
+def test_guest_tamper_check_rejects_datasource_not_saved_on_chart() -> None:
+    context = _tamper_check_context("B", datasource_id=3)
+
+    assert query_context_modified(context) is True
+
+
+def _enable_guest(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+    context: MagicMock,
+) -> None:
+    """Bind a target-aware query context to an authorized guest dashboard."""
+    dashboard = Dashboard(id=20, slices=[context.slice_])
+    context.form_data["dashboardId"] = dashboard.id
+    lookup = mocker.patch.object(manager.session, "query")
+    lookup.side_effect = lambda model: MagicMock(
+        **{
+            "filter.return_value.one_or_none.return_value": dashboard
+            if model is Dashboard
+            else context.slice_
+        }
+    )
+    guest = GuestUser(
+        token={
+            "user": {},
+            "resources": [],
+            "rls_rules": [],
+            "iat": 0,
+            "exp": 1,
+        },
+        roles=[],
+    )
+    mocker.patch.object(manager, "is_guest_user", return_value=True)
+    mocker.patch.object(manager, "is_viewer", return_value=False)
+    mocker.patch.object(manager, "get_current_guest_user_if_guest", return_value=guest)
+
+
+def test_guest_can_execute_saved_query_b_controls(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+) -> None:
+    context = _tamper_check_context("B")
+    _enable_guest(manager, mocker, context)
+
+    manager.raise_for_access(query_context=context)
+
+
+def test_guest_cannot_execute_query_b_with_query_a_metric(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+) -> None:
+    context = _tamper_check_context(
+        "B",
+        form_overrides={"metrics": [PRIMARY_METRIC]},
+        query_overrides={"metrics": [PRIMARY_METRIC]},
+    )
+    _enable_guest(manager, mocker, context)
+
+    with pytest.raises(SupersetSecurityException):
+        manager.raise_for_access(query_context=context)
