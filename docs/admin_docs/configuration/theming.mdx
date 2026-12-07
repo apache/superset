@@ -89,12 +89,12 @@ THEME_DARK = {
 # - OS preference detection is automatically enabled
 ```
 
-Setting `THEME_DARK = None` leaves no dark theme to switch to, so the theme mode
-selector (Light / Dark / Match system) disappears from the navigation bar, OS
-preference detection is disabled, and a user who had previously selected dark
-mode is returned to light mode on their next page load. This takes precedence
-over a system dark theme set through the UI, so dark mode stays off even on a
-deployment where one was designated earlier.
+Setting `THEME_DARK = None`, or to an empty dict, leaves no dark theme to switch
+to, so the theme mode selector (Light / Dark / Match system) disappears from the
+navigation bar, OS preference detection is disabled, and a user who had
+previously selected dark mode is returned to light mode on their next page load.
+This takes precedence over a system dark theme set through the UI, so dark mode
+stays off even on a deployment where one was designated earlier.
 
 ### Default Theme Mode
 
