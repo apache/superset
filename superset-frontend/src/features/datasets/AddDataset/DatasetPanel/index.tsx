@@ -176,7 +176,7 @@ const DatasetPanelWrapper = ({
 
   useEffect(() => {
     const schemaRequired = supportsSchemas !== false;
-    if (tableName && dbId && (schema || !schemaRequired)) {
+    if (tableName && dbId && (schema != null || !schemaRequired)) {
       const request = {
         tableName,
         dbId,
@@ -212,6 +212,7 @@ const DatasetPanelWrapper = ({
       columnList={columnList}
       error={error}
       errorMitigationFunction={retryGetTableMetadata}
+      oauth2RetryKey={JSON.stringify([dbId, catalog, schema, tableName])}
       loading={loading}
       tableName={tableName}
       datasets={datasets}

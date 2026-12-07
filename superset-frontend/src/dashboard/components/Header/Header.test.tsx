@@ -409,6 +409,16 @@ test('should have correct redo button structure', () => {
   expect(redoButton).toBeDisabled();
 });
 
+test('names the undo and redo buttons after their actions', () => {
+  setup(editableState);
+  expect(
+    screen.getByRole('button', { name: 'Undo the action' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Redo the action' }),
+  ).toBeInTheDocument();
+});
+
 test('should enable undo button when past actions exist', async () => {
   setup(undoState);
 
@@ -623,7 +633,7 @@ test('should block saving and surface the size, limit, and config key when the l
   await userEvent.click(screen.getByText('Save'));
   expect(onSave).not.toHaveBeenCalled();
   expect(addDangerToast).toHaveBeenCalledTimes(1);
-  const message = addDangerToast.mock.calls[0][0];
+  const [[message]] = addDangerToast.mock.calls;
   expect(message).toContain('too large to save');
   expect(message).toContain('the limit is 1');
   expect(message).toContain('SUPERSET_DASHBOARD_POSITION_DATA_LIMIT');
@@ -852,7 +862,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   post.mockRestore();
 });
 
-test('auto-refresh uses onRefresh with skipped filters and toggles refresh state', async () => {
+test('auto-refresh uses onRefresh with filters and toggles refresh state', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   onRefresh.mockResolvedValue(undefined);
 
@@ -877,7 +887,15 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith(
+        [1, 2],
+        true,
+        2000,
+        1,
+        false,
+        false,
+        expect.any(Function),
+      ),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();

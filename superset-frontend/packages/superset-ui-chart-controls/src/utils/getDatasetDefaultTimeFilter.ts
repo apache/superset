@@ -16,35 +16,25 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { Dataset } from '../types';
+
 /**
- * View locations for SQL Lab extension integration.
- *
- * These define the locations where extensions can contribute views and menus.
- * The nested structure mirrors the extension.json contribution schema.
- *
- * @example
- * // In extension.json:
- * {
- *   "contributions": {
- *     "views": {
- *       "sqllab": {
- *         "panels": [{ "id": "my-ext.panel", "name": "My Panel" }]
- *       }
- *     }
- *   }
- * }
- *
- * // In component code:
- * <ViewListExtension viewId={ViewLocations.sqllab.panels} />
+ * Returns the dataset's `extra.default_time_filter`, which Explore uses instead
+ * of the instance `DEFAULT_TIME_FILTER` when it adds a time filter. Unparseable
+ * metadata counts as unset.
  */
-export const ViewLocations = {
-  sqllab: {
-    leftSidebar: 'sqllab.leftSidebar',
-    rightSidebar: 'sqllab.rightSidebar',
-    panels: 'sqllab.panels',
-    editor: 'sqllab.editor',
-    statusBar: 'sqllab.statusBar',
-    results: 'sqllab.results',
-    queryHistory: 'sqllab.queryHistory',
-  },
-} as const;
+export function getDatasetDefaultTimeFilter(
+  dataset?: Pick<Dataset, 'extra'> | null,
+): string | undefined {
+  let range: unknown;
+  try {
+    const extra =
+      typeof dataset?.extra === 'string'
+        ? JSON.parse(dataset.extra)
+        : dataset?.extra;
+    range = extra?.default_time_filter;
+  } catch {
+    return undefined;
+  }
+  return typeof range === 'string' && range ? range : undefined;
+}

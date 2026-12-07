@@ -1073,7 +1073,7 @@ test('renders the initial load of Step 1 correctly', async () => {
   // ---------- Components ----------
   // <TabHeader> - AntD header
   const closeButtons = await screen.findAllByLabelText('Close');
-  const closeButton = closeButtons[0];
+  const [closeButton] = closeButtons;
   const step1Header = screen.getByRole('heading', {
     name: /connect a database/i,
   });
@@ -1421,7 +1421,7 @@ test('renders the "Advanced" - SQL LAB tab correctly (unexpanded)', async () => 
   // <Tabs> - Basic/Advanced tabs
   const basicTab = screen.getByRole('tab', { name: /basic/i });
   const advancedTab = screen.getByRole('tab', { name: /advanced/i });
-  const advancedTabPanel = screen.getAllByRole('tabpanel')[0];
+  const [advancedTabPanel] = screen.getAllByRole('tabpanel');
   // <ExtraOptions> - Advanced tabs
   const sqlLabTab = screen.getByTestId('sql-lab-label-test');
   // These are the checkbox SVGs that cover the actual checkboxes
@@ -2149,13 +2149,13 @@ test('enters form credentials and runs fetchResource when "Connect" is clicked',
   expect(await screen.findByText(/step 2 of 3/i)).toBeInTheDocument();
 
   const textboxes = await screen.findAllByRole('textbox');
-  const hostField = textboxes[0];
+  const [hostField] = textboxes;
   const portField = screen.getByRole('spinbutton');
   // textboxes[1] is the connection `database` field; the engine display
   // name (`database_name`) auto-fills and is asserted separately.
-  const databaseField = textboxes[1];
-  const usernameField = textboxes[2];
-  const passwordField = textboxes[3];
+  const [, databaseField] = textboxes;
+  const [, , usernameField] = textboxes;
+  const [, , , passwordField] = textboxes;
   const connectButton = screen.getByRole('button', { name: 'Connect' });
 
   expect(hostField).toHaveValue('');
@@ -2320,7 +2320,7 @@ test('does not fire redundant validation on blur when db has not changed', async
   expect(await screen.findByText(/step 2 of 3/i)).toBeInTheDocument();
 
   const textboxes = await screen.findAllByRole('textbox');
-  const hostField = textboxes[0];
+  const [hostField] = textboxes;
 
   // Type a value and blur - should trigger validation
   fireEvent.change(hostField, { target: { value: 'localhost' } });
@@ -2363,11 +2363,11 @@ test('keeps Connect disabled when blur validation fails without a usable respons
   expect(await screen.findByText(/step 2 of 3/i)).toBeInTheDocument();
 
   const textboxes = await screen.findAllByRole('textbox');
-  const hostField = textboxes[0];
+  const [hostField] = textboxes;
   const portField = screen.getByRole('spinbutton');
-  const databaseField = textboxes[1];
-  const usernameField = textboxes[2];
-  const passwordField = textboxes[3];
+  const [, databaseField] = textboxes;
+  const [, , usernameField] = textboxes;
+  const [, , , passwordField] = textboxes;
   const connectButton = screen.getByRole('button', { name: 'Connect' });
 
   fireEvent.change(hostField, { target: { value: 'localhost' } });
@@ -2408,6 +2408,7 @@ test('imports a file', async () => {
   // jsdom does not implement scrollIntoView, which the modal calls
   // once the importing filename renders
   Element.prototype.scrollIntoView = jest.fn();
+  fetchMock.post(IMPORT_DB_ENDPOINT, { message: 'OK' });
 
   setup();
 
@@ -2428,6 +2429,9 @@ test('imports a file', async () => {
   expect(fileInput.files?.[0]).toStrictEqual(testFile);
   expect(fileInput.files?.item(0)).toStrictEqual(testFile);
   expect(fileInput.files).toHaveLength(1);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(IMPORT_DB_ENDPOINT)).toHaveLength(1),
+  );
 });
 
 test('keeps the newlines of a private key asked for by an import', async () => {
@@ -2497,6 +2501,98 @@ test('keeps the newlines of a private key asked for by an import', async () => {
       [passphrasePath]: 'passphrase',
     },
   });
+});
+
+const unknownFieldsImportError = (extra: Record<string, unknown>) => ({
+  status: 422,
+  body: {
+    errors: [
+      {
+        message: 'Error importing database',
+        error_type: 'GENERIC_COMMAND_ERROR',
+        level: 'warning',
+        extra: { ...extra, issue_codes: [] },
+      },
+    ],
+  },
+});
+
+const uploadDatabaseExport = async () => {
+  // jsdom does not implement scrollIntoView, which the modal calls
+  // once the importing filename renders
+  Element.prototype.scrollIntoView = jest.fn();
+  setup();
+  await screen.findByTestId('import-database-btn');
+  fireEvent.change(
+    document.querySelector('input[type="file"]') as HTMLInputElement,
+    {
+      target: { files: [new File([new ArrayBuffer(1)], 'db_export.zip')] },
+    },
+  );
+};
+
+test('shows the unknown fields checkbox with the overwrite and password prompts from one import response', async () => {
+  fetchMock.post(
+    IMPORT_DB_ENDPOINT,
+    unknownFieldsImportError({
+      'databases/examples.yaml': {
+        _schema: ['Must provide a password for the database'],
+      },
+      'databases/existing.yaml':
+        'Database already exists and `overwrite=true` was not passed',
+      unknown_fields: ['databases/examples.yaml: cluster'],
+    }),
+  );
+
+  await uploadDatabaseExport();
+
+  expect(await screen.findByTestId('unknown-fields-list')).toHaveTextContent(
+    'databases/examples.yaml: cluster',
+  );
+  expect(
+    screen.getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).not.toBeChecked();
+  expect(screen.getByText('Type "OVERWRITE" to confirm')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="confirm_overwrite"]'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="password_needed"]'),
+  ).toBeInTheDocument();
+});
+
+test('enables Connect only after unknown fields are ignored, then resends with ignore_unknown_fields', async () => {
+  fetchMock.post(
+    IMPORT_DB_ENDPOINT,
+    unknownFieldsImportError({
+      unknown_fields: ['databases/examples.yaml: cluster'],
+    }),
+  );
+
+  await uploadDatabaseExport();
+
+  const checkbox = await screen.findByRole('checkbox', {
+    name: /Ignore unrecognized fields/,
+  });
+  const connect = screen.getByRole('button', { name: 'Connect' });
+  expect(connect).toBeDisabled();
+
+  await userEvent.click(checkbox);
+  expect(connect).toBeEnabled();
+
+  const ignoreFlags = () =>
+    fetchMock.callHistory
+      .calls(IMPORT_DB_ENDPOINT)
+      .map(call =>
+        (call.options.body as FormData).get('ignore_unknown_fields'),
+      );
+  expect(ignoreFlags()).not.toContain('true');
+
+  await userEvent.click(connect);
+  // Assert on the resend's flag, not the call count: the upload can fire
+  // more than one request on a slow runner.
+  await waitFor(() => expect(ignoreFlags()).toContain('true'));
 });
 
 test('resets the upload entry after an invalid file error', async () => {

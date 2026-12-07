@@ -139,8 +139,9 @@ test.each([QueryMode.Aggregate, QueryMode.Raw])(
         }),
       );
     });
-    const query = buildTreeQuery(treeFormData, { ownState: captured.ownState })
-      .queries[0];
+    const [query] = buildTreeQuery(treeFormData, {
+      ownState: captured.ownState,
+    }).queries;
     expect(query.row_limit).toBe(20);
     expect(query.orderby?.[0]).toEqual(['value', false]);
     const form = {
