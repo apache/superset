@@ -718,13 +718,15 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
         Return all catalogs.
 
         In Snowflake, a catalog is called a "database".
+
+        ``information_schema.databases`` requires the session to already have a
+        current database selected, which isn't the case for connections that
+        omit a database (eg, when listing catalogs to populate the picker).
+        ``SHOW DATABASES`` works regardless of the session's current database.
         """
         with inspector.engine.connect() as conn:
             return {
-                catalog
-                for (catalog,) in conn.execute(
-                    text("SELECT DATABASE_NAME from information_schema.databases")
-                )
+                row.name for row in conn.execute(text("SHOW DATABASES"))
             }
 
     @classmethod
