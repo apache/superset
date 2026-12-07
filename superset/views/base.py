@@ -433,14 +433,22 @@ def get_theme_bootstrap_data() -> dict[str, Any]:
     if enable_ui_admin:
         # Try to load themes from database
         default_theme_model = ThemeDAO.find_system_default()
-        dark_theme_model = ThemeDAO.find_system_dark()
 
         # Parse theme JSON from database models
         default_theme = _load_theme_from_model(
             default_theme_model, config_theme_default, ThemeMode.DEFAULT
         )
-        dark_theme = _load_theme_from_model(
-            dark_theme_model, config_theme_dark, ThemeMode.DARK
+        # ``THEME_DARK = None`` is the documented way to force a single theme on
+        # all users, so it also has to win over a system dark theme set through
+        # the UI: the frontend derives "dark mode is unavailable" from an empty
+        # dark slot, and a leftover system dark theme would otherwise keep the
+        # theme mode selector and OS preference detection alive.
+        dark_theme = (
+            _load_theme_from_model(
+                ThemeDAO.find_system_dark(), config_theme_dark, ThemeMode.DARK
+            )
+            if config_theme_dark
+            else None
         )
     else:
         # UI theme administration disabled - use config-based themes

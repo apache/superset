@@ -39,6 +39,7 @@ When `ENABLE_UI_THEME_ADMINISTRATION = True` is configured, administrators can m
 - **System Default Theme**: Click the sun icon on any theme to set it as the system-wide default
 - **System Dark Theme**: Click the moon icon on any theme to set it as the system dark mode theme
 - **Automatic OS Detection**: When both default and dark themes are set, Superset automatically detects and applies the appropriate theme based on OS preferences
+- **Dark mode disabled in configuration**: A system dark theme has no effect while `THEME_DARK = None` is configured; see [Python Configuration](#python-configuration) for forcing a single theme on all users
 
 #### Managing System Themes
 
@@ -87,6 +88,13 @@ THEME_DARK = {
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 ```
+
+Setting `THEME_DARK = None` leaves no dark theme to switch to, so the theme mode
+selector (Light / Dark / Match system) disappears from the navigation bar, OS
+preference detection is disabled, and a user who had previously selected dark
+mode is returned to light mode on their next page load. This takes precedence
+over a system dark theme set through the UI, so dark mode stays off even on a
+deployment where one was designated earlier.
 
 ### Default Theme Mode
 
