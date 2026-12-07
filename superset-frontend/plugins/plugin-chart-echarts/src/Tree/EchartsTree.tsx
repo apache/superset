@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ContextMenuFilters } from '@superset-ui/core';
 import { TreeTransformedProps } from './types';
 import Echart from '../components/Echart';
@@ -62,27 +62,35 @@ export default function EchartsTree(props: TreeTransformedProps) {
       filterState?.selectedValues,
     );
   }, [filterState?.selectedValues]);
-  const [collapsedFlags, setCollapsedFlags] = useState(
-    () => new Map<string, boolean>(),
-  );
-  // A new initial depth must win over flags captured from an earlier click.
-  // Filter updates do not change this value, so those flags stay.
-  useEffect(() => {
-    setCollapsedFlags(new Map());
-  }, [initialTreeDepth]);
+  // A ref, not state: writing it must not render. A render calls setOption
+  // with notMerge and drops roam pan and zoom. The flags are applied only
+  // when the chart options change for another reason, such as a filter.
+  const collapsedFlagsRef = useRef(new Map<string, boolean>());
+  const flagsDepthRef = useRef(initialTreeDepth);
   const echartRef = useRef<EchartsHandler | null>(null);
 
   const rememberCollapsed = useCallback(() => {
     const chart = echartRef.current?.getEchartInstance();
     if (chart) {
-      setCollapsedFlags(readCollapsedFlags(chart as unknown as CollapsedChart));
+      collapsedFlagsRef.current = readCollapsedFlags(
+        chart as unknown as CollapsedChart,
+      );
     }
   }, []);
 
-  const options = useMemo(
-    () => withCollapsedFlags(echartOptions, collapsedFlags),
-    [collapsedFlags, echartOptions],
-  );
+  const options = useMemo(() => {
+    // A new initial depth must win over flags captured from an earlier click.
+    // The ref is read here on purpose: it must not be state, or opening a
+    // branch would render and reset roam.
+    /* eslint-disable react/refs */
+    if (flagsDepthRef.current !== initialTreeDepth) {
+      flagsDepthRef.current = initialTreeDepth;
+      collapsedFlagsRef.current = new Map();
+    }
+    const next = withCollapsedFlags(echartOptions, collapsedFlagsRef.current);
+    /* eslint-enable react/refs */
+    return next;
+  }, [echartOptions, initialTreeDepth]);
 
   const eventHandlers: EventHandlers = useMemo(() => {
     const crossFilterFor = (datum: TreeNodeDatum) =>

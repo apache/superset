@@ -77,6 +77,27 @@ export function applyCollapsedFlags<T extends CollapsibleNode>(
   };
 }
 
+/** A wrapper root has no id. Its children still carry collapsed flags. */
+function applyToDataItem(
+  item: unknown,
+  collapsed: ReadonlyMap<string, boolean>,
+): unknown {
+  if (isCollapsibleNode(item)) {
+    return applyCollapsedFlags(item, collapsed);
+  }
+  if (!item || typeof item !== 'object' || !('children' in item)) {
+    return item;
+  }
+  const { children } = item as { children?: unknown[] };
+  if (!children) {
+    return item;
+  }
+  return {
+    ...item,
+    children: children.map(child => applyToDataItem(child, collapsed)),
+  };
+}
+
 /**
  * `collapsed` on each node, taken from the live tree. ECharts keeps the open
  * and closed state on the model (`isExpand`) and drops it on the next
@@ -112,17 +133,12 @@ export function withCollapsedFlags(
     return options;
   }
   const data = (first as { data?: unknown[] }).data ?? [];
-  if (!data.some(isCollapsibleNode)) {
-    return options;
-  }
   return {
     ...options,
     series: [
       {
         ...first,
-        data: data.map(item =>
-          isCollapsibleNode(item) ? applyCollapsedFlags(item, collapsed) : item,
-        ),
+        data: data.map(item => applyToDataItem(item, collapsed)),
       },
       ...rest,
     ],

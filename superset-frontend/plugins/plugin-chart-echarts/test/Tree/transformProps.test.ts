@@ -600,8 +600,22 @@ describe('EchartsTree transformProps', () => {
     const { echartOptions } = transformProps(
       chartProps as EchartsTreeChartProps,
     );
-    const [series] = echartOptions.series as { data: { name?: string }[] }[];
+    const [series] = echartOptions.series as {
+      initialTreeDepth?: number;
+      data: {
+        name?: string;
+        symbol?: string;
+        children?: { name?: string }[];
+      }[];
+    }[];
 
-    expect(series.data.map(node => node.name)).toEqual(['Sales', 'Support']);
+    expect(series.data).toHaveLength(1);
+    expect(series.data[0].name).toBe('');
+    expect(series.data[0].symbol).toBe('none');
+    expect(series.data[0].children?.map(node => node.name)).toEqual([
+      'Sales',
+      'Support',
+    ]);
+    expect(series.initialTreeDepth).toBe(3);
   });
 });

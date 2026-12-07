@@ -289,6 +289,24 @@ export default function transformProps(
   }
 
   const styledTrees = trees.map(applyCrossFilterStyle);
+  // ECharts lays out only the first child of its virtual root. Several roots
+  // (a filtered forest, or one id split by drill by) have to sit under one node.
+  const seriesData =
+    styledTrees.length > 1
+      ? [
+          {
+            name: '',
+            symbol: 'none',
+            label: { show: false },
+            children: styledTrees,
+          },
+        ]
+      : styledTrees;
+  // The wrapper is an extra level. -1 already expands every node.
+  const seriesDepth =
+    styledTrees.length > 1 && initialTreeDepth >= 0
+      ? initialTreeDepth + 1
+      : initialTreeDepth;
   // Disable animation during refresh to prevent expand/collapse layout animation
   const seriesAnimation = isRefreshing
     ? false
@@ -298,7 +316,7 @@ export default function transformProps(
     {
       type: 'tree',
       cursor: emitCrossFilters ? 'pointer' : 'default',
-      data: styledTrees.length ? styledTrees : [{}],
+      data: seriesData.length ? seriesData : [{}],
       label: {
         ...DEFAULT_TREE_SERIES_OPTION.label,
         position: nodeLabelPosition,
@@ -317,7 +335,7 @@ export default function transformProps(
       },
       select: DEFAULT_TREE_SERIES_OPTION.select,
       leaves: { label: { position: childLabelPosition } },
-      initialTreeDepth,
+      initialTreeDepth: seriesDepth,
     },
   ];
 

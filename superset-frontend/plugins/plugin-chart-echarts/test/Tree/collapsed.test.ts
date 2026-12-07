@@ -67,6 +67,32 @@ test('an open node past the initial depth stays open', () => {
   expect(series[0].data[0].children[1].collapsed).toBeUndefined();
 });
 
+test('collapsed flags apply under a root that has no id', () => {
+  const options: EChartsCoreOption = {
+    series: [
+      {
+        type: 'tree',
+        data: [
+          {
+            name: '',
+            children: [
+              { nodeId: '7', name: 'Sales', children: [] },
+              { nodeId: '8', name: 'Support', children: [] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const next = withCollapsedFlags(options, new Map([['["8"]', true]]));
+  const series = next.series as {
+    data: { children: { collapsed?: boolean }[] }[];
+  }[];
+
+  expect(series[0].data[0].children[0].collapsed).toBeUndefined();
+  expect(series[0].data[0].children[1].collapsed).toBe(true);
+});
+
 test('collapsed flags apply to every root', () => {
   const options: EChartsCoreOption = {
     series: [
