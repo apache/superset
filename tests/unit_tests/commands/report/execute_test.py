@@ -4757,6 +4757,34 @@ def test_working_state_timeout_resets_to_noop_and_retries(
     assert retry_context.execution_claimed is True
     assert retry_cls.call_args.args[2] == state._execution_id
     retry_cls.return_value.next.assert_called_once_with()
+    assert state.took_over_stuck_execution is True
+
+
+def test_working_state_takeover_flag_waits_for_reset_commit(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The takeover only counts once the NOOP reset commits it. If that commit
+    fails the UPDATE rolls back, so a same-id copy may own the live retry and
+    the boundary must not treat this run as its owner.
+    """
+    state, _, _, _ = _make_stuck_working_state(
+        mocker, previous_window=datetime.utcnow() - timedelta(days=1)
+    )
+    mocker.patch.object(
+        state,
+        "create_log",
+        side_effect=ReportScheduleUnexpectedError("commit failed"),
+    )
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    with pytest.raises(ReportScheduleUnexpectedError):
+        state.next()
+
+    assert state.took_over_stuck_execution is False
+    retry_cls.assert_not_called()
 
 
 def test_working_state_timeout_retry_after_reset_succeeds(

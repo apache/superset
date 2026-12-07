@@ -2712,7 +2712,6 @@ class ReportWorkingState(BaseReportState):
             if recovered != 1:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 raise ReportSchedulePreviousWorkingError()
-            self.took_over_stuck_execution = retry_context is not None
             elapsed_seconds = (
                 (naive_utcnow() - last_working.end_dttm).total_seconds()
                 if last_working and last_working.end_dttm
@@ -2736,6 +2735,9 @@ class ReportWorkingState(BaseReportState):
                     log_state=ReportState.NOOP,
                     reuse_working_log=False,
                 )
+                # create_log commits the takeover UPDATE. Until it does, a
+                # same-id copy may still own the retry, so the flag waits.
+                self.took_over_stuck_execution = True
                 ReportNotTriggeredErrorState(
                     self._report_schedule,
                     self._scheduled_dttm,
