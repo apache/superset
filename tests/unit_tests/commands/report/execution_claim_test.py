@@ -413,3 +413,69 @@ def test_stale_retry_recovers_at_max_delay(
             stale_retry_seconds=3600,
         )
         assert (result is not None) is eligible
+
+
+def test_same_id_takeover_loser_leaves_the_live_retry_alone(
+    sessions: sessionmaker, mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    Two deliveries of one task id race to take over a stuck execution. The copy
+    whose takeover UPDATE misses must not write Error over the winner's retry,
+    even though the winner's owner is the same id as its own.
+    """
+    from superset.commands.report.exceptions import ReportSchedulePreviousWorkingError
+    from superset.commands.report.execute import (
+        AsyncExecuteReportScheduleCommand,
+        BaseReportState,
+    )
+    from superset.reports.models import ReportExecutionLog
+
+    engine = sessions.kw["bind"]
+    with engine.begin() as connection:
+        connection.execute(
+            sa.schema.CreateTable(
+                ReportExecutionLog.__table__, include_foreign_key_constraints=[]
+            )
+        )
+    task_id = uuid4()
+    now = utc_now().replace(microsecond=0)
+    stuck_since = now - timedelta(hours=2)
+    with sessions() as session:
+        schedule = session.query(ReportSchedule).one()
+        schedule.last_state = ReportState.WORKING
+        schedule.execution_owner = str(uuid4())
+        schedule.execution_window = normalize_window(stuck_since)
+        schedule.last_eval_dttm = stuck_since
+        schedule.working_timeout = 60
+        session.commit()
+        # The losing copy read the stuck row before the winner's takeover
+        # committed.
+        assert schedule.last_state == ReportState.WORKING
+        with sessions() as winner:
+            winner.query(ReportSchedule).filter_by(id=1).update(
+                {
+                    "execution_owner": str(task_id),
+                    "execution_window": normalize_window(now),
+                    "last_eval_dttm": now,
+                }
+            )
+            winner.commit()
+
+        mocker.patch("superset.commands.report.execute.db.session", session)
+        mocker.patch(
+            "superset.commands.report.execute.get_executor_user",
+            return_value=(None, "admin"),
+        )
+        send_error = mocker.patch.object(BaseReportState, "send_error")
+        command = AsyncExecuteReportScheduleCommand(str(task_id), 1, now)
+        command._model = schedule
+        mocker.patch.object(command, "validate")
+        with pytest.raises(ReportSchedulePreviousWorkingError):
+            command.run()
+
+    with sessions() as check:
+        row = check.query(ReportSchedule).one()
+        assert row.last_state == ReportState.WORKING
+        assert row.execution_owner == str(task_id)
+        assert not check.query(ReportExecutionLog).count()
+    send_error.assert_not_called()
