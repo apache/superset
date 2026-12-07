@@ -266,7 +266,9 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     mocker.patch("superset.commands.chart.create.populate_subjects")
     created = await _save_copy_via_tool(
         source,
-        mixed_yoy_percentage_config(**({"time_range_b": time_edit} if time_edit else {}))
+        mixed_yoy_percentage_config(
+            **({"time_range_b": time_edit} if time_edit else {})
+        )
         if override
         else None,
         mocker,

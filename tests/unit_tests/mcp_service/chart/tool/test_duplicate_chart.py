@@ -245,7 +245,9 @@ async def test_copy_disabled_plugin_uses_creation_gate(
     mocker.patch.object(module, "get_registry").return_value.get.return_value = None
     response = await module.duplicate_chart(
         DuplicateChartRequest(
-            identifier=42, config=mixed_yoy_percentage_config() if override else None, save_chart=save
+            identifier=42,
+            config=mixed_yoy_percentage_config() if override else None,
+            save_chart=save,
         ),
         AsyncMock(),
     )
@@ -539,7 +541,8 @@ async def test_copy_semantic_incomplete_reselection_refused(
     target.explorable.columns = []
     mocker.patch.object(module, "resolve_semantic_view", return_value=target)
     response = await module.duplicate_chart(
-        DuplicateChartRequest(identifier=42, config=mixed_yoy_percentage_config()), AsyncMock()
+        DuplicateChartRequest(identifier=42, config=mixed_yoy_percentage_config()),
+        AsyncMock(),
     )
     assert not response.success
     assert response.error.message == "Complete semantic reselection is required"
@@ -665,7 +668,9 @@ async def test_copy_query_b_replacement_blocks_primary_aliases(
         value = None if clear else {"name": "new_secondary_rank", "saved_metric": True}
     response = await module.duplicate_chart(
         DuplicateChartRequest(
-            identifier=42, config=mixed_yoy_percentage_config(**{field: value}), save_chart=save
+            identifier=42,
+            config=mixed_yoy_percentage_config(**{field: value}),
+            save_chart=save,
         ),
         AsyncMock(),
     )
@@ -733,7 +738,8 @@ async def test_copy_post_commit_failure_never_loses_identity(
 async def test_copy_override_compiles_once(copy_env: dict[str, Any]) -> None:
     """Static update validation precedes a single final creation compilation."""
     response = await module.duplicate_chart(
-        DuplicateChartRequest(identifier=42, config=mixed_yoy_percentage_config()), AsyncMock()
+        DuplicateChartRequest(identifier=42, config=mixed_yoy_percentage_config()),
+        AsyncMock(),
     )
     assert response.success
     assert copy_env["validation"].call_args.kwargs == {"run_compile_check": False}

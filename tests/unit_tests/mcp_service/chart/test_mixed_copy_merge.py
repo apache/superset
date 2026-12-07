@@ -41,7 +41,7 @@ from superset.utils import json
 
 
 def mixed_yoy_percentage_form_data() -> dict[str, Any]:
-    """Load the public Explore export plus documented synthetic YoY mixed chart controls."""
+    """Load the public Explore export plus synthetic YoY comparison controls."""
     return yaml.safe_load(
         (Path(__file__).parent / "fixtures/mixed_yoy_percentage.yaml").read_text()
     )
@@ -75,7 +75,9 @@ def mixed_yoy_percentage_config(**overrides: Any) -> MixedTimeseriesChartConfig:
 
 @pytest.mark.parametrize("preview", [False, True])
 @pytest.mark.parametrize("absent", [False, True])
-def test_update_mixed_yoy_percentage_full_native_diff(preview: bool, absent: bool) -> None:
+def test_update_mixed_yoy_percentage_full_native_diff(
+    preview: bool, absent: bool
+) -> None:
     """Both update paths change only requested metrics and operation identity."""
     original = mixed_yoy_percentage_form_data()
     if absent:

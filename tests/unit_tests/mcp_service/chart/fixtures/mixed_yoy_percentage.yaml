@@ -16,7 +16,8 @@
 # under the License.
 # Provenance: native saved export superset/examples/featured_charts/charts/Mixed.yaml
 # at 0966aa6cf70451fb518c2f3fc636f1c65857195b. Not a new browser capture.
-# Synthetic YoY mixed chart controls and public metric/column names added for regression coverage;
+# Synthetic YoY comparison controls and public metric/column names added for
+# regression coverage;
 # all original native controls and the untouched adhoc metric metadata retained.
 adhoc_filters:
 - clause: WHERE
