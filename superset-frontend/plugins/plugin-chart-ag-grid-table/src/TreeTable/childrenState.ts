@@ -114,34 +114,26 @@ export function toEntries(
 }
 
 /**
- * The depths (parent path lengths) where at least two parents have answered
- * and none has a child, which suggests a wrong link column. A depth with any
- * child, a pending or failed answer, or the child date filter is left out, and
- * so is a depth where a visible row (`visible[depth - 1]`) has no answer.
+ * The depths (parent path lengths) where at least two visible parents have
+ * answered and none has a child, which suggests a wrong link column. A depth
+ * with any visible child, a pending or failed answer, or the child date filter
+ * is left out, and so is a depth where a visible row (`visible[depth - 1]`) has
+ * no answer. Entries kept for rows hidden under a closed ancestor don't count.
  */
 export function depthsWithoutChildren(
   entries: Map<string, ChildrenEntry>,
   visible: string[][][],
 ): Set<number> {
-  const counts = new Map<number, number>();
-  const excluded = new Set<number>();
-  entries.forEach((entry, key) => {
-    const depth = (JSON.parse(key) as string[]).length;
-    if (entry.status !== 'empty' || entry.inRange) excluded.add(depth);
-    else counts.set(depth, (counts.get(depth) ?? 0) + 1);
+  const depths = new Set<number>();
+  visible.forEach((paths, index) => {
+    const answers = paths.map(path => entries.get(JSON.stringify(path)));
+    if (
+      answers.length > 1 &&
+      answers.every(entry => entry?.status === 'empty' && !entry.inRange)
+    )
+      depths.add(index + 1);
   });
-  return new Set(
-    [...counts]
-      .filter(
-        ([depth, count]) =>
-          count > 1 &&
-          !excluded.has(depth) &&
-          (visible[depth - 1] ?? []).every(path =>
-            entries.has(JSON.stringify(path)),
-          ),
-      )
-      .map(([depth]) => depth),
-  );
+  return depths;
 }
 
 /** Append a Load more answer to the entry's rows, in order, and clear `more`. */

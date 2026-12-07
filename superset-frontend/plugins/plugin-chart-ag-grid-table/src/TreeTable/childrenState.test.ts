@@ -423,13 +423,13 @@ test('a level with a visible parent that has no answer is not reported', () => {
 test('an empty parent beside one with children is not reported', () => {
   const entries = batch([['S1'], ['S2']], answer(rowsOf('S1', 2), [['S1', 2]]));
   expect(entries.get(one('S2'))?.status).toBe('empty');
-  expect(depthsWithoutChildren(entries, []).size).toBe(0);
+  expect(depthsWithoutChildren(entries, [[['S1'], ['S2']]]).size).toBe(0);
 });
 
 test('a single empty parent is not reported: one parent proves nothing', () => {
-  expect(depthsWithoutChildren(batch([['S1']], answer([], [])), []).size).toBe(
-    0,
-  );
+  expect(
+    depthsWithoutChildren(batch([['S1']], answer([], [])), [[['S1']]]).size,
+  ).toBe(0);
 });
 
 test('empty parents under the child date filter are not reported', () => {
@@ -439,7 +439,7 @@ test('empty parents under the child date filter are not reported', () => {
     levelsWith(100),
     true,
   );
-  expect(depthsWithoutChildren(entries, []).size).toBe(0);
+  expect(depthsWithoutChildren(entries, [[['S1'], ['S2']]]).size).toBe(0);
 });
 
 test('a parent with children in a later batch keeps the earlier empty batch unreported', () => {
@@ -453,14 +453,15 @@ test('a parent with children in a later batch keeps the earlier empty batch unre
       ]),
   );
   entries.set(JSON.stringify(steps[1000]), loadingEntry);
-  expect(depthsWithoutChildren(entries, []).size).toBe(0);
+  const visible = [[['S1']], steps];
+  expect(depthsWithoutChildren(entries, visible).size).toBe(0);
   entries.set(JSON.stringify(steps[1000]), {
     ...loadingEntry,
     status: 'loaded',
     rows: [{ event_id: 'E1' }],
     total: 1,
   });
-  expect(depthsWithoutChildren(entries, []).size).toBe(0);
+  expect(depthsWithoutChildren(entries, visible).size).toBe(0);
 });
 
 test('each depth is judged on its own parents', () => {
@@ -470,7 +471,57 @@ test('each depth is judged on its own parents', () => {
     [JSON.stringify(['S1', 'T1']), { ...loadingEntry, status: 'empty' }],
     [JSON.stringify(['S1', 'T2']), { ...loadingEntry, status: 'empty' }],
   ]);
-  expect(depthsWithoutChildren(entries, [])).toEqual(new Set([2]));
+  expect(
+    depthsWithoutChildren(entries, [
+      [['S1'], ['S2']],
+      [
+        ['S1', 'T1'],
+        ['S1', 'T2'],
+      ],
+    ]),
+  ).toEqual(new Set([2]));
+});
+
+test('an empty parent hidden under a closed ancestor does not make a single visible empty parent reported', () => {
+  const entries = new Map<string, ChildrenEntry>([
+    [one('S1'), { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 }],
+    [one('S2'), { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 }],
+    [JSON.stringify(['S1', 'T1']), { ...loadingEntry, status: 'empty' }],
+    [JSON.stringify(['S2', 'T2']), { ...loadingEntry, status: 'empty' }],
+  ]);
+  const bothOpen = [
+    [['S1'], ['S2']],
+    [
+      ['S1', 'T1'],
+      ['S2', 'T2'],
+    ],
+  ];
+  expect(depthsWithoutChildren(entries, bothOpen)).toEqual(new Set([2]));
+  expect(
+    depthsWithoutChildren(entries, [[['S1'], ['S2']], [['S1', 'T1']]]).size,
+  ).toBe(0);
+});
+
+test('a parent with children hidden under a closed ancestor does not hide two visible empty parents', () => {
+  const entries = new Map<string, ChildrenEntry>([
+    [one('S1'), { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 }],
+    [one('S2'), { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 }],
+    [JSON.stringify(['S1', 'T1']), { ...loadingEntry, status: 'empty' }],
+    [JSON.stringify(['S1', 'T2']), { ...loadingEntry, status: 'empty' }],
+    [
+      JSON.stringify(['S2', 'T3']),
+      { ...loadingEntry, status: 'loaded', rows: [{}], total: 1 },
+    ],
+  ]);
+  expect(
+    depthsWithoutChildren(entries, [
+      [['S1'], ['S2']],
+      [
+        ['S1', 'T1'],
+        ['S1', 'T2'],
+      ],
+    ]),
+  ).toEqual(new Set([2]));
 });
 
 test('short rows across many paths need repair, never a false empty', () => {

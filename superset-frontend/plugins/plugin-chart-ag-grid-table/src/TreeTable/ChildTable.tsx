@@ -175,22 +175,18 @@ export default function ChildTable({
     treeTable!.childGridMaxHeight,
     levelIndex,
   );
-  const [measuredCapped, setMeasuredCapped] = useState<boolean>();
+  const [measuredHeight, setMeasuredHeight] = useState<number>();
   const capped =
     maxHeight !== undefined &&
-    (measuredCapped ??
-      (rowData.length + 1) * ESTIMATED_LINE_HEIGHT > maxHeight);
-  const measure = useCallback(
-    (api: GridApi) => {
-      if (maxHeight === undefined) return;
-      let content = api.getSizesForCurrentTheme().headerHeight;
-      api.forEachNode(node => {
-        content += node.rowHeight ?? 0;
-      });
-      setMeasuredCapped(content > maxHeight);
-    },
-    [maxHeight],
-  );
+    (measuredHeight ?? (rowData.length + 1) * ESTIMATED_LINE_HEIGHT) >
+      maxHeight;
+  const measure = useCallback((api: GridApi) => {
+    let content = api.getSizesForCurrentTheme().headerHeight;
+    api.forEachNode(node => {
+      content += node.rowHeight ?? 0;
+    });
+    setMeasuredHeight(content);
+  }, []);
   return (
     <div style={capped ? { height: maxHeight } : undefined}>
       <ThemedAgGridReact
