@@ -195,6 +195,7 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
                     }
                     for obj in DashboardDAO.find_by_ids(tagged_dashboards)
                 )
@@ -218,6 +219,7 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": obj.editors,
+                        "viewers": obj.viewers,
                     }
                     for obj in ChartDAO.find_by_ids(tagged_charts)
                 )
@@ -241,6 +243,7 @@ class TagDAO(BaseDAO[Tag]):
                         "creator": obj.creator(),
                         "tags": obj.tags,
                         "editors": [],
+                        "viewers": [],
                     }
                     for obj in SavedQueryDAO.find_by_ids(tagged_queries)
                 )

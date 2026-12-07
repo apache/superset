@@ -85,6 +85,7 @@ const mockObjectsWithTags = {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  window.featureFlags = {};
 });
 
 test('renders when empty with button to tag if user has perm', () => {
@@ -168,4 +169,59 @@ test('Only list asset types that have entities', () => {
   expect(screen.getByText('Charts')).toBeInTheDocument();
   expect(screen.getByText('Monthly Revenue')).toBeInTheDocument();
   expect(screen.queryByText('Queries')).not.toBeInTheDocument();
+});
+
+test('shows a Last modified column', () => {
+  render(
+    <AllEntitiesTable
+      search=""
+      setShowTagModal={mockSetShowTagModal}
+      objects={mockObjectsWithTags}
+      canEditTag
+    />,
+    { useRouter: true },
+  );
+
+  expect(
+    screen.getAllByRole('columnheader', { name: 'Last modified' }),
+  ).toHaveLength(3);
+});
+
+const renderWithViewers = (enableViewers: boolean) => {
+  window.featureFlags = { ENABLE_VIEWERS: enableViewers };
+  render(
+    <AllEntitiesTable
+      search=""
+      setShowTagModal={mockSetShowTagModal}
+      objects={{
+        dashboard: [
+          {
+            ...mockObjectsWithTags.dashboard[0],
+            viewers: [{ id: 4, label: 'Bob Viewer', type: SubjectType.User }],
+          },
+        ],
+        chart: [],
+        query: [],
+      }}
+      canEditTag
+    />,
+    { useRouter: true },
+  );
+};
+
+test('shows a Viewers column when ENABLE_VIEWERS is on', () => {
+  renderWithViewers(true);
+
+  expect(
+    screen.getByRole('columnheader', { name: 'Viewers' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('BV')).toBeInTheDocument();
+});
+
+test('hides the Viewers column when ENABLE_VIEWERS is off', () => {
+  renderWithViewers(false);
+
+  expect(
+    screen.queryByRole('columnheader', { name: 'Viewers' }),
+  ).not.toBeInTheDocument();
 });

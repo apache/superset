@@ -14793,6 +14793,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse"
+            },
+            "type": "array"
           }
         },
         "type": "object"
