@@ -16,6 +16,12 @@
         "description": "Enables experimental tabs UI for Alerts and Reports"
       },
       {
+        "name": "CANVAS_PDF_EXPORT",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enables backend PDF generation for Dashboard v2 (Canvas) print export"
+      },
+      {
         "name": "CHART_PLUGINS_EXPERIMENTAL",
         "default": false,
         "lifecycle": "development",
