@@ -173,7 +173,9 @@ function UsersList({ user }: UsersListProps) {
           })
           .catch(async error => {
             const { error: errMsg } = await getClientErrorObject(error);
-            addDangerToast(t('Error deleting %s: %s', user.username, errMsg));
+            addDangerToast(
+              t('There was an issue deleting %s: %s', user.username, errMsg),
+            );
           }),
       ),
     )
