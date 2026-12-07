@@ -188,6 +188,18 @@ const PropertiesModal = ({
     addDangerToast(String(errorText));
   };
 
+  const normalizeCustomPresets = (cur: unknown): string[] =>
+    Array.isArray(cur)
+      ? Array.from(
+          new Set(
+            cur
+              .filter((p): p is string => typeof p === 'string')
+              .map(p => p.trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
+
   const handleDashboardData = useCallback(
     (dashboardData: Record<string, any>) => {
       const {
@@ -252,11 +264,7 @@ const PropertiesModal = ({
       setShowChartTimestamps(metadata?.show_chart_timestamps ?? false);
       originalDashboardMetadata.current = metadata;
       setCustomTimePresets(
-        Array.isArray(metadata?.custom_time_presets)
-          ? metadata.custom_time_presets.filter(
-              (preset: unknown): preset is string => typeof preset === 'string',
-            )
-          : [],
+        normalizeCustomPresets(metadata?.custom_time_presets),
       );
     },
     [form],
@@ -626,11 +634,9 @@ const PropertiesModal = ({
     setJsonMetadata(value);
     try {
       const parsedValue = value?.length ? JSON.parse(value) : {};
-      if (Array.isArray(parsedValue.custom_time_presets)) {
-        setCustomTimePresets(parsedValue.custom_time_presets);
-      } else if (!('custom_time_presets' in parsedValue)) {
-        setCustomTimePresets([]);
-      }
+      setCustomTimePresets(
+        normalizeCustomPresets(parsedValue?.custom_time_presets),
+      );
     } catch (_) {
       // mid-edit invalid JSON: leave the Select state alone
     }
