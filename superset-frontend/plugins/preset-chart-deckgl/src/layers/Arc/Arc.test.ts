@@ -100,3 +100,19 @@ test('scales arc widths by the width metric up to the stroke width', () => {
   const getWidth = layer.props.getWidth as unknown as (d: unknown) => number;
   expect(features.map(getWidth)).toEqual([1, 5, 9]);
 });
+
+test('scales arc widths on result sets too large to spread into Math.min', () => {
+  const features = Array.from({ length: 500_000 }, (_, i) => ({
+    sourcePosition: [0, 0],
+    targetPosition: [1, 1],
+    width: i,
+  }));
+  const layer = getLayer({
+    ...baseArgs,
+    payload: { data: { features } },
+    formData: { width_metric: 'count', stroke_width: 9 } as any,
+  });
+  const getWidth = layer.props.getWidth as unknown as (d: unknown) => number;
+  expect(getWidth(features[0])).toBe(1);
+  expect(getWidth(features[features.length - 1])).toBe(9);
+});

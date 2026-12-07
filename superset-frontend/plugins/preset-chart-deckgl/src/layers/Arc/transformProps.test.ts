@@ -202,3 +202,29 @@ test('Arc transformProps should set width from the width metric', () => {
   expect(features[0]?.width).toBe(7);
   expect(features[1]?.width).toBeUndefined();
 });
+
+test('Arc transformProps should not take the width from a column named width when the metric is NULL', () => {
+  const props = {
+    ...mockChartProps,
+    rawFormData: { ...mockChartProps.rawFormData, width_metric: 'count' },
+    queriesData: [
+      {
+        data: [
+          {
+            START_LAT: 1,
+            START_LON: 2,
+            END_LAT: 3,
+            END_LON: 4,
+            count: null,
+            width: 99,
+          },
+        ],
+      },
+    ],
+  };
+  const result = transformProps(props as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    width?: number;
+  })[];
+  expect(features[0]?.width).toBeUndefined();
+});

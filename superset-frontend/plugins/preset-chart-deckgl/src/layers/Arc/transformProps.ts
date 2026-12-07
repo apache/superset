@@ -86,11 +86,10 @@ function processArcData(
       }
       if (widthMetricLabel) {
         const raw = record[widthMetricLabel];
-        // NULL metric values leave the arc at the minimum width.
+        // NULL metric values leave the arc at the minimum width. Always assign,
+        // so a source column named `width` copied above cannot stand in for it.
         const width = raw == null || raw === '' ? NaN : Number(raw);
-        if (Number.isFinite(width)) {
-          arcPoint.width = width;
-        }
+        arcPoint.width = Number.isFinite(width) ? width : undefined;
       }
       return arcPoint;
     })

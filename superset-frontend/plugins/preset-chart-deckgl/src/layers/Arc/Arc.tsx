@@ -72,8 +72,15 @@ export function getArcWidth(
     return strokeWidth || DEFAULT_ARC_WIDTH;
   }
   const maxWidth = strokeWidth || DEFAULT_MAX_ARC_WIDTH;
-  const min = Math.min(...widths);
-  const range = Math.max(...widths) - min;
+  // A single pass instead of spreading into Math.min/max, which throws a
+  // RangeError once the result set exceeds the engine's argument limit.
+  let min = Infinity;
+  let max = -Infinity;
+  widths.forEach(w => {
+    if (w < min) min = w;
+    if (w > max) max = w;
+  });
+  const range = max - min;
   return (d: ArcDataItem) => {
     if (typeof d.width !== 'number' || !Number.isFinite(d.width)) {
       return MIN_ARC_WIDTH;
