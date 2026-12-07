@@ -208,6 +208,15 @@ const SwitchContainer = ({
   </StyledSwitchContainer>
 );
 
+export const UploadDataModalTitle: FC<{ type: UploadType }> = ({ type }) => {
+  const uploadTitles = {
+    csv: t('CSV upload'),
+    excel: t('Excel upload'),
+    columnar: t('Columnar upload'),
+  };
+  return <ModalTitleWithIcon title={uploadTitles[type] || t('Upload')} />;
+};
+
 const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
   addDangerToast,
   addSuccessToast,
@@ -584,17 +593,6 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
     return Promise.resolve();
   };
 
-  const uploadTitles = {
-    csv: t('CSV upload'),
-    excel: t('Excel upload'),
-    columnar: t('Columnar upload'),
-  };
-
-  const UploadTitle: FC = () => {
-    const title = uploadTitles[type] || t('Upload');
-    return <ModalTitleWithIcon title={title} />;
-  };
-
   return (
     <Modal
       css={(theme: SupersetTheme) => [
@@ -611,7 +609,7 @@ const UploadDataModal: FunctionComponent<UploadDataModalProps> = ({
       primaryButtonName={t('Upload')}
       centered
       show={show}
-      title={<UploadTitle />}
+      title={<UploadDataModalTitle type={type} />}
     >
       <Form
         form={form}

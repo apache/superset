@@ -18,6 +18,7 @@
  */
 import fetchMock from 'fetch-mock';
 import UploadDataModal, {
+  UploadDataModalTitle,
   validateUploadFileExtension,
 } from 'src/features/databases/UploadDataModel';
 import {
@@ -148,6 +149,25 @@ test('CSV renders correctly', () => {
     common.inputTableName,
     common.inputSchema,
   ]);
+});
+
+test('upload modal title shows the title for each upload type', () => {
+  const { rerender } = render(<UploadDataModalTitle type="csv" />, {
+    useRedux: true,
+  });
+  expect(
+    screen.getByRole('heading', { name: /csv upload/i }),
+  ).toBeInTheDocument();
+
+  rerender(<UploadDataModalTitle type="excel" />);
+  expect(
+    screen.getByRole('heading', { name: /excel upload/i }),
+  ).toBeInTheDocument();
+
+  rerender(<UploadDataModalTitle type="columnar" />);
+  expect(
+    screen.getByRole('heading', { name: /columnar upload/i }),
+  ).toBeInTheDocument();
 });
 
 test('Excel renders correctly', () => {
