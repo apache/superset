@@ -24,6 +24,7 @@
  */
 export * from './Input';
 export { AntdThemeProvider } from './AntdThemeProvider';
+export { useNonTextContrastColor } from './AntdThemeProvider/NonTextContrastProvider';
 export {
   ConfirmStatusChange,
   type ConfirmStatusChangeProps,
@@ -111,6 +112,7 @@ export {
 } from './DropdownContainer';
 export {
   DynamicEditableTitle,
+  DYNAMIC_EDITABLE_TITLE_MAX_LENGTH,
   type DynamicEditableTitleProps,
 } from './DynamicEditableTitle';
 export { EditableTitle, type EditableTitleProps } from './EditableTitle';

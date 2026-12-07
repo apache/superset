@@ -306,6 +306,13 @@ test('should render the title', () => {
   );
 });
 
+test('should render the title as a screen-reader page heading', () => {
+  setup();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
+});
+
 test('should render the editable title', () => {
   setup(editableState);
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
@@ -400,6 +407,16 @@ test('should have correct redo button structure', () => {
   expect(redoButton).toBeInTheDocument();
   expect(redo).toBeInTheDocument();
   expect(redoButton).toBeDisabled();
+});
+
+test('names the undo and redo buttons after their actions', () => {
+  setup(editableState);
+  expect(
+    screen.getByRole('button', { name: 'Undo the action' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Redo the action' }),
+  ).toBeInTheDocument();
 });
 
 test('should enable undo button when past actions exist', async () => {
@@ -845,7 +862,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   post.mockRestore();
 });
 
-test('auto-refresh uses onRefresh with skipped filters and toggles refresh state', async () => {
+test('auto-refresh uses onRefresh with filters and toggles refresh state', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   onRefresh.mockResolvedValue(undefined);
 
@@ -870,7 +887,15 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith(
+        [1, 2],
+        true,
+        2000,
+        1,
+        false,
+        false,
+        expect.any(Function),
+      ),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();
@@ -1438,7 +1463,10 @@ test('shows the localized title while it still names the current title', () => {
     },
   });
 
-  expect(screen.getByText('Tableau de bord')).toBeInTheDocument();
+  expect(screen.getAllByText('Tableau de bord').length).toBeGreaterThan(0);
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Tableau de bord' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText('Dashboard Title')).not.toBeInTheDocument();
 });
 
@@ -1454,7 +1482,9 @@ test('falls back to the canonical title once a rename outdates the translation',
     },
   });
 
-  expect(screen.getByText('Dashboard Title')).toBeInTheDocument();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText('Tableau de bord')).not.toBeInTheDocument();
 });
 

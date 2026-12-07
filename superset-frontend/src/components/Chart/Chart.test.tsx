@@ -18,7 +18,11 @@
  */
 import { render, screen, fireEvent } from 'spec/helpers/testing-library';
 import '@testing-library/jest-dom';
-import { DatasourceType } from '@superset-ui/core';
+import {
+  ChartMetadata,
+  DatasourceType,
+  getChartMetadataRegistry,
+} from '@superset-ui/core';
 import { PLACEHOLDER_DATASOURCE } from 'src/dashboard/constants';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import Chart from './Chart';
@@ -86,6 +90,58 @@ test('shows loading spinner for client-side errors without errors array when dat
 
   expect(screen.getByRole('status')).toBeInTheDocument();
   expect(screen.queryByText(/Some client-side error/)).not.toBeInTheDocument();
+});
+
+test('renders a failed query error as the only chart container', () => {
+  const { container } = render(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      queriesResponse={[{ message: 'Unknown identifier no_such_column' }]}
+    />,
+  );
+
+  const chartContainers = container.querySelectorAll('.chart-container');
+  expect(chartContainers).toHaveLength(1);
+  expect(chartContainers[0]).toHaveTextContent(
+    'Unknown identifier no_such_column',
+  );
+});
+
+test.each([
+  ['null', null],
+  ['empty', []],
+])('renders the alert of a failed chart with %s responses', (_, responses) => {
+  const { container } = render(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      chartAlert="An error occurred while rendering the visualization"
+      queriesResponse={responses}
+    />,
+  );
+
+  const chartContainers = container.querySelectorAll('.chart-container');
+  expect(chartContainers).toHaveLength(1);
+  expect(chartContainers[0]).toHaveTextContent(
+    'An error occurred while rendering the visualization',
+  );
+});
+
+test('keeps a single chart container while a failed chart waits for its datasource', () => {
+  const { container } = render(
+    <Chart
+      {...baseProps}
+      chartStatus="failed"
+      chartAlert="Some client-side error"
+      datasource={PLACEHOLDER_DATASOURCE}
+      datasetsStatus={ResourceStatus.Loading}
+      queriesResponse={[{}]}
+    />,
+  );
+
+  expect(screen.getByRole('status')).toBeInTheDocument();
+  expect(container.querySelectorAll('.chart-container')).toHaveLength(1);
 });
 
 test('shows the stop message and a re-run affordance when the query was stopped', () => {
@@ -180,6 +236,7 @@ test('shows a dataset metadata error and clears it after datasource replacement'
     />,
   );
   expect(screen.getByText(message)).toBeInTheDocument();
+  expect(screen.getByText(message).closest('.chart-container')).not.toBeNull();
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   rerender(
     <Chart
@@ -348,4 +405,39 @@ test('replaces an Explore chart with the spinner while it refreshes', () => {
   );
   expect(screen.queryByTestId('slice-container')).not.toBeInTheDocument();
   expect(screen.getByText('Waiting on database...')).toBeInTheDocument();
+});
+
+test('labels the rendered chart with its name without hiding its content', () => {
+  render(
+    <Chart
+      {...baseProps}
+      sliceName="Revenue by region"
+      chartStatus="rendered"
+      queriesResponse={previousResponse}
+    />,
+  );
+  // A named region rather than a leaf role such as img, so interactive
+  // chart content (table cells, links) stays reachable.
+  const region = screen.getByRole('region', { name: 'Revenue by region' });
+  expect(region).toContainElement(screen.getByTestId('slice-container'));
+});
+
+test('labels an unsaved chart with the name of its chart type', () => {
+  getChartMetadataRegistry().registerValue(
+    'accessible-name-test',
+    new ChartMetadata({ name: 'Accessible name test', thumbnail: '' }),
+  );
+  render(
+    <Chart
+      {...baseProps}
+      formData={{ datasource: '1__table', viz_type: 'accessible-name-test' }}
+      vizType="accessible-name-test"
+      chartStatus="rendered"
+      queriesResponse={previousResponse}
+    />,
+  );
+  expect(
+    screen.getByRole('region', { name: 'Accessible name test' }),
+  ).toBeInTheDocument();
+  getChartMetadataRegistry().remove('accessible-name-test');
 });

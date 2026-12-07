@@ -33,6 +33,7 @@ import pytest
 from unittest.mock import Mock
 
 from sqlalchemy.engine.url import make_url  # noqa: F401
+from shillelagh.exceptions import Error as ShillelaghError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql import func, text
 
@@ -2069,6 +2070,47 @@ class TestDatabaseApi(SupersetTestCase):
         rv = self.client.get(uri)
         assert rv.status_code == 404
 
+    def test_get_table_metadata_reflection_error(self):
+        """
+        Database API: Test get table metadata returns 422, not 500, when the
+        target database's reflection (pk/fk/index/comment introspection) raises
+        a SQLAlchemyError, e.g. a postgres-wire-protocol engine missing catalog
+        columns SQLAlchemy's postgres dialect queries.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=SQLAlchemyError("Binder Error: Referenced table not found"),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 422
+
+    def test_get_table_metadata_shillelagh_error(self):
+        """
+        Database API: Test get table metadata returns 422, not 500, when a
+        shillelagh-backed table (Google Sheets, CSV, etc.) raises its own
+        DB-API error, e.g. no adapter matches the requested table name.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=ShillelaghError('Unsupported table: "birth_names"'),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 422
+
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_table_extra_metadata_deprecated(self):
         """
@@ -2641,7 +2683,7 @@ class TestDatabaseApi(SupersetTestCase):
         rv = self.client.get(uri)
         assert rv.status_code == 404
         logger_mock.warning.assert_called_once_with(
-            "Database not found.", exc_info=True
+            "Database not found.", exc_info=False
         )
 
     def test_database_tables_unknown_schema(self):
@@ -2726,7 +2768,7 @@ class TestDatabaseApi(SupersetTestCase):
             f"api/v1/database/{database.id}/tables/?q={rison.dumps({'schema_name': schema_name})}"  # noqa: E501
         )
         assert rv.status_code == 422
-        logger_mock.warning.assert_called_once_with("Test Error", exc_info=True)
+        logger_mock.warning.assert_called_once_with("Test Error", exc_info=False)
 
     @with_config({"PREVENT_UNSAFE_DB_CONNECTIONS": False})
     def test_test_connection(self):
