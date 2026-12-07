@@ -19,8 +19,12 @@
 These model columns are declared as ``MediumText``, but on MySQL they were
 created as ``TEXT`` (64 KB) and were left out of 17fcea065655, so larger
 virtual dataset SQL, calculated column expressions and metric expressions fail
-to save. This widens them to ``MEDIUMTEXT`` on MySQL. Other dialects already
-store unbounded text, so the migration does nothing there.
+to save. This widens them to ``MEDIUMTEXT`` on MySQL and MariaDB. Other
+dialects already store unbounded text, so the migration does nothing there.
+
+The MySQL ``MEDIUMTEXT`` type is used rather than ``MediumText``, which maps
+to ``MEDIUMTEXT`` only for the ``mysql`` dialect and would leave MariaDB at
+``TEXT``.
 
 Revision ID: 8e42487476ee
 Revises: e399e0f6519e
@@ -33,7 +37,6 @@ from alembic import op
 from sqlalchemy.dialects.mysql import MEDIUMTEXT, TEXT
 
 from superset.migrations.shared.utils import get_table_column, is_mysql
-from superset.utils.core import MediumText
 
 # revision identifiers, used by Alembic.
 revision = "8e42487476ee"
@@ -63,7 +66,7 @@ def upgrade() -> None:
                 batch_op.alter_column(
                     column_name,
                     existing_type=sa.Text(),
-                    type_=MediumText(),
+                    type_=MEDIUMTEXT(),
                     existing_nullable=column["nullable"],
                 )
 
@@ -82,7 +85,7 @@ def downgrade() -> None:
             with op.batch_alter_table(table_name) as batch_op:
                 batch_op.alter_column(
                     column_name,
-                    existing_type=MediumText(),
+                    existing_type=MEDIUMTEXT(),
                     type_=sa.Text(),
                     existing_nullable=column["nullable"],
                 )
