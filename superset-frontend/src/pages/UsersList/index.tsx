@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
+import { getClientErrorObject } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ActionsBar, ActionProps } from 'src/components/ListView/ActionsBar';
@@ -156,7 +157,8 @@ function UsersList({ user }: UsersListProps) {
       setUserCurrentlyDeleting(null);
       addSuccessToast(t('Deleted user: %s', username));
     } catch (error) {
-      addDangerToast(t('There was an issue deleting %s', username));
+      const { error: errMsg } = await getClientErrorObject(error);
+      addDangerToast(t('There was an issue deleting %s: %s', username, errMsg));
     }
   };
 
@@ -169,8 +171,9 @@ function UsersList({ user }: UsersListProps) {
           .then(() => {
             deletedUserNames.push(user.username);
           })
-          .catch(() => {
-            addDangerToast(t('Error deleting %s', user.username));
+          .catch(async error => {
+            const { error: errMsg } = await getClientErrorObject(error);
+            addDangerToast(t('Error deleting %s: %s', user.username, errMsg));
           }),
       ),
     )
