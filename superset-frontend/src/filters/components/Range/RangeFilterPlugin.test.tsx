@@ -19,12 +19,14 @@
 import { AppSection, type ChartProps } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import userEvent from '@testing-library/user-event';
+import { supersetTheme } from '@apache-superset/core/theme';
 import {
   render,
   screen,
   fireEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import { AntdThemeProvider } from '@superset-ui/core/components';
 import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
@@ -120,12 +122,35 @@ test('should render two numerical inputs and a slider by default', () => {
   expect(sliders.length).toBeGreaterThan(0);
 });
 
+test('should draw the min/max separator with 3:1 non-text contrast', () => {
+  getWrapper();
+
+  expect(screen.getByText('-')).toHaveStyle({
+    color: supersetTheme.colorTextTertiary,
+  });
+});
+
+test("should keep a theme's own colorSplit on the min/max separator", () => {
+  render(
+    <AntdThemeProvider theme={{ token: { colorSplit: '#ff0000' } }}>
+      <RangeFilterPlugin
+        {...(transformProps(
+          rangeProps as unknown as ChartProps,
+        ) as PluginFilterRangeProps)}
+        setDataMask={setDataMask}
+      />
+    </AntdThemeProvider>,
+  );
+
+  expect(screen.getByText('-')).toHaveStyle({ color: '#ff0000' });
+});
+
 test('should set the data mask to error when the range is incorrect', async () => {
   getWrapper({ filterState: { value: [null, null] } });
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
-  const toInput = inputs[1];
+  const [fromInput] = inputs;
+  const [, toInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '20');
@@ -447,7 +472,7 @@ test('should allow decimal input via keyboard', async () => {
   getWrapper(decimalProps);
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
+  const [fromInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '2.5');
@@ -489,50 +514,50 @@ test('clears a filter still sitting at its default value', () => {
       validateMessage: '',
     },
   });
+});
 
-  test('required range cascade clear keeps the validation error instead of re-applying the stale value', async () => {
-    const setDataMaskMock = jest.fn();
-    const renderWith = (filterState: PluginFilterRangeProps['filterState']) => (
-      <RangeFilterPlugin
-        {...(transformProps({
-          ...rangeProps,
-          formData: { ...rangeProps.formData, enableEmptyFilter: true },
-          filterState,
-        } as unknown as ChartProps) as PluginFilterRangeProps)}
-        setDataMask={setDataMaskMock}
-      />
+test('required range cascade clear keeps the validation error instead of re-applying the stale value', async () => {
+  const setDataMaskMock = jest.fn();
+  const renderWith = (filterState: PluginFilterRangeProps['filterState']) => (
+    <RangeFilterPlugin
+      {...(transformProps({
+        ...rangeProps,
+        formData: { ...rangeProps.formData, enableEmptyFilter: true },
+        filterState,
+      } as unknown as ChartProps) as PluginFilterRangeProps)}
+      setDataMask={setDataMaskMock}
+    />
+  );
+
+  // Required range sitting at its selected value.
+  const { rerender } = render(renderWith({ value: [10, 70] }));
+  setDataMaskMock.mockClear();
+
+  // A parent filter change stages the canonical [null, null] clear with an
+  // 'error' status for required filters.
+  rerender(renderWith({ value: [null, null], validateStatus: 'error' }));
+
+  // The stale [10, 70] value must never be re-applied.
+  await waitFor(() => {
+    expect(setDataMaskMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: [10, 70] }),
+      }),
     );
+  });
 
-    // Required range sitting at its selected value.
-    const { rerender } = render(renderWith({ value: [10, 70] }));
-    setDataMaskMock.mockClear();
-
-    // A parent filter change stages the canonical [null, null] clear with an
-    // 'error' status for required filters.
-    rerender(renderWith({ value: [null, null], validateStatus: 'error' }));
-
-    // The stale [10, 70] value must never be re-applied.
-    await waitFor(() => {
-      expect(setDataMaskMock).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          filterState: expect.objectContaining({ value: [10, 70] }),
+  // The required error mask is emitted with no clauses.
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: expect.objectContaining({
+          value: null,
+          validateStatus: 'error',
+          validateMessage: 'Please provide a valid min or max value',
         }),
-      );
-    });
-
-    // The required error mask is emitted with no clauses.
-    await waitFor(() => {
-      expect(setDataMaskMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          extraFormData: {},
-          filterState: expect.objectContaining({
-            value: null,
-            validateStatus: 'error',
-            validateMessage: 'Please provide a valid min or max value',
-          }),
-        }),
-      );
-    });
+      }),
+    );
   });
 });
 

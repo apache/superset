@@ -258,7 +258,7 @@ describe('Echarts Gauge transformProps', () => {
     expect(result.height).toBe(600);
 
     // Test axisLine intervals
-    const { axisLine } = (result.echartOptions as any).series[0];
+    const [{ axisLine }] = (result.echartOptions as any).series;
     expect(axisLine.roundCap).toBe(false);
     expect(axisLine.lineStyle.width).toBe(14);
     expect(axisLine.lineStyle.color).toEqual([
@@ -311,7 +311,7 @@ describe('Echarts Gauge transformProps', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const { axisLine } = (result.echartOptions as any).series[0];
+    const [{ axisLine }] = (result.echartOptions as any).series;
 
     expect(axisLine.lineStyle.color).toEqual([
       [0.5, '#ff0000'],
@@ -349,7 +349,7 @@ describe('Echarts Gauge transformProps', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const { axisLine } = (result.echartOptions as any).series[0];
+    const [{ axisLine }] = (result.echartOptions as any).series;
 
     expect(axisLine.lineStyle.color).toEqual([
       [0.5, '#1f77b4'],
@@ -404,7 +404,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(10);
     expect(series.max).toBe(100);
@@ -432,7 +432,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(100);
@@ -460,7 +460,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(160);
@@ -488,7 +488,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(90);
@@ -516,7 +516,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(200);
@@ -544,7 +544,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(150);
@@ -572,7 +572,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(-40);
     expect(series.max).toBe(80);
@@ -601,7 +601,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(100);
@@ -634,7 +634,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.axisLabel).toBeDefined();
     expect(series.axisLabel.formatter).toBeDefined();
@@ -665,7 +665,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(100);
@@ -700,7 +700,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(0);
     expect(series.max).toBe(0);
@@ -728,7 +728,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(10);
     expect(series.max).toBe(200);
@@ -757,9 +757,68 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.splitNumber).toBe(20);
+  });
+
+  test('should use the widest bound metric values across groups', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      groupby: ['region'],
+      minMetric: 'floor',
+      maxMetric: 'quota',
+    };
+    const queriesData = [
+      {
+        colnames: ['region', 'count', 'floor', 'quota'],
+        data: [
+          { region: 'West', count: 84, floor: 10, quota: 90 },
+          { region: 'East', count: 70, floor: 5, quota: 75 },
+        ],
+      },
+    ];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.min).toBe(5);
+    expect(series.max).toBe(90);
+  });
+
+  test('should keep a usable axis when the max metric is at or below the min', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxMetric: 'quota',
+    };
+    const queriesData = [
+      {
+        colnames: ['count', 'quota'],
+        data: [{ count: 5, quota: 0 }],
+      },
+    ];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.max).toBeGreaterThan(series.min);
   });
 });
 
@@ -891,6 +950,26 @@ describe('getIntervalBoundsAndColors', () => {
     ).toEqual([
       [0.4, '#ff7f0e'],
       [1, '#1f77b4'],
+    ]);
+  });
+
+  test('reads relative interval bounds as percentages of the axis', () => {
+    const colorFn = CategoricalColorNamespace.getScale(
+      'supersetColors' as string,
+    );
+    expect(
+      getIntervalBoundsAndColors(
+        '50, 100',
+        '1, 2',
+        undefined,
+        colorFn,
+        0,
+        90000,
+        true,
+      ),
+    ).toEqual([
+      [0.5, '#1f77b4'],
+      [1, '#ff7f0e'],
     ]);
   });
 });

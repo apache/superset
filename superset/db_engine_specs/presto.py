@@ -92,6 +92,9 @@ CONNECTION_PORT_CLOSED_REGEX = re.compile(
 CONNECTION_UNKNOWN_DATABASE_ERROR = re.compile(
     r"line (?P<location>.+?): Catalog '(?P<catalog_name>.+?)' does not exist"
 )
+SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX = re.compile(
+    r"result of sequence function must not have more than \d+ entries"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1048,6 +1051,14 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
             SupersetErrorType.CONNECTION_UNKNOWN_DATABASE_ERROR,
             {},
         ),
+        SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX: (
+            _(
+                "The query used a function (e.g. sequence()) that generated more "
+                "entries than the engine allows. Reduce the range or step size."
+            ),
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            {},
+        ),
     }
 
     @classmethod
@@ -1091,7 +1102,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
 
         Note that PyHive's Hive and Presto SQLAlchemy dialects do not adhere to the
         specification where the `get_table_names` method returns both real tables and
-        views. Futhermore the dialects wrongfully infer the request as schema agnostic
+        views. Furthermore the dialects wrongfully infer the request as schema agnostic
         when the schema is omitted.
 
         :param database: The database to inspect
@@ -1118,7 +1129,7 @@ class PrestoEngineSpec(PrestoBaseEngineSpec):
         schema is used, however some dialects infer the request as schema agnostic.
 
         Note that PyHive's Presto SQLAlchemy dialect does not adhere to the
-        specification as the `get_view_names` method is not defined. Futhermore the
+        specification as the `get_view_names` method is not defined. Furthermore the
         dialect wrongfully infers the request as schema agnostic when the schema is
         omitted.
 

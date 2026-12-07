@@ -389,22 +389,10 @@ test('Should not render click to edit prompt and run onExploreChart on click if 
   expect(history.location.pathname).toMatch('/superset/dashboard');
 });
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('mobile consumption mode', () => {
-  let restoreMatchMedia: () => void;
-  let restoreFlag: () => void;
-
-  beforeEach(() => {
-    restoreMatchMedia = mockMobileMatchMedia();
-    restoreFlag = enableMobileConsumptionFlag();
-  });
-
-  afterEach(() => {
-    restoreMatchMedia();
-    restoreFlag();
-  });
-
-  test('Should not render click to edit prompt or SliceHeaderControls on mobile', async () => {
+test('Should not render click to edit prompt or SliceHeaderControls on mobile', async () => {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  const restoreFlag = enableMobileConsumptionFlag();
+  try {
     const props = createProps();
     const history = createMemoryHistory({
       initialEntries: ['/superset/dashboard/1/'],
@@ -424,7 +412,10 @@ describe('mobile consumption mode', () => {
     expect(history.location.pathname).toMatch('/superset/dashboard');
 
     expect(screen.queryByTestId('SliceHeaderControls')).not.toBeInTheDocument();
-  });
+  } finally {
+    restoreMatchMedia();
+    restoreFlag();
+  }
 });
 
 test('Should render "annotationsLoading"', () => {
@@ -1047,6 +1038,61 @@ test('Should show row count warning for non-table chart when row limit is reache
   });
 
   expect(screen.getByTestId('warning')).toBeInTheDocument();
+
+  mockUseUiConfig.mockRestore();
+});
+
+test.each([
+  ['warns when the parent count reaches the limit', 1000, true],
+  ['hides the warning when the parent count is below the limit', 120, false],
+] as const)('Tree mode %s', (_label, total, warned) => {
+  const treeTable = {
+    ...createProps().formData,
+    viz_type: VizType.TableAgGrid,
+    query_mode: 'tree',
+    row_limit: 1000,
+  };
+  const props = createProps({
+    formData: treeTable,
+    slice: {
+      ...createProps().slice,
+      form_data: { ...createProps().slice.form_data, ...treeTable },
+      viz_type: VizType.TableAgGrid,
+      query_mode: 'tree',
+    },
+  });
+  const treeTableState = {
+    ...initialState,
+    charts: {
+      [props.slice.slice_id]: {
+        id: MOCKED_CHART_ID,
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { sql_rowcount: 50, data: Array(50).fill({}) },
+          { data: [{ rowcount: total }] },
+        ],
+      },
+    },
+  };
+  const mockUseUiConfig = useUiConfig as jest.MockedFunction<
+    typeof useUiConfig
+  >;
+  mockUseUiConfig.mockReturnValue({
+    hideTitle: false,
+    hideTab: false,
+    hideNav: false,
+    hideChartControls: false,
+    emitDataMasks: false,
+    showRowLimitWarning: true,
+  });
+
+  render(<SliceHeader {...props} />, {
+    useRedux: true,
+    useRouter: true,
+    initialState: treeTableState,
+  });
+
+  expect(screen.queryByTestId('warning') !== null).toBe(warned);
 
   mockUseUiConfig.mockRestore();
 });

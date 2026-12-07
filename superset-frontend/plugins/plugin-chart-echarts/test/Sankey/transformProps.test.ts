@@ -23,12 +23,8 @@ import transformProps, {
   DIMMED_LINK_OPACITY,
   SELECTED_LINK_OPACITY,
 } from '../../src/Sankey/transformProps';
-import { NULL_STRING, OpacityEnum } from '../../src/constants';
-import {
-  EMPTY_STRING,
-  sankeyNodeKey,
-  sankeyValueId,
-} from '../../src/Sankey/crossFilter';
+import { EMPTY_STRING, NULL_STRING, OpacityEnum } from '../../src/constants';
+import { sankeyNodeKey, sankeyValueId } from '../../src/Sankey/crossFilter';
 
 const formData = {
   datasource: '1__table',

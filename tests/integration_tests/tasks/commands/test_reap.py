@@ -15,13 +15,18 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
+from flask import current_app
 from superset_core.tasks.types import TaskScope, TaskStatus
 
 from superset import db
-from superset.commands.tasks.reap import ORPHAN_ERROR_MESSAGE, ReapOrphanedTasksCommand
+from superset.commands.tasks.reap import (
+    ORPHAN_ERROR_MESSAGE,
+    ReapOrphanedTasksCommand,
+    UNCLAIMED_ERROR_MESSAGE,
+)
 from superset.daos.tasks import TaskDAO
 from superset.models.tasks import Task
 from superset.tasks.utils import naive_utcnow
@@ -134,6 +139,38 @@ def test_reap_marks_orphan_failed_and_revokes(app_context, get_user, login_as) -
         assert orphan.properties_dict["error_message"] == ORPHAN_ERROR_MESSAGE
     finally:
         _cleanup(orphan)
+
+
+def test_reap_fails_task_never_picked_up_after_queue_timeout(
+    app_context, get_user, login_as
+) -> None:
+    """A PENDING task whose message was lost is failed once the queue timeout ends.
+
+    One that a worker has started claiming (Celery id written) is left alone.
+    """
+    login_as("admin")
+    admin = get_user("admin")
+    lost = _make_task(admin, "lost_message", TaskStatus.PENDING)
+    claiming = _make_task(
+        admin, "claiming", TaskStatus.PENDING, celery_task_id="celery-late"
+    )
+    for task in (lost, claiming):
+        task.created_on = datetime.now() - timedelta(days=1)
+    db.session.commit()
+    try:
+        with (
+            patch.dict(current_app.config, {"GTF_QUEUED_TASK_TIMEOUT": 300}),
+            patch("superset.commands.tasks.reap.celery_app"),
+        ):
+            ReapOrphanedTasksCommand().run()
+
+        db.session.refresh(lost)
+        db.session.refresh(claiming)
+        assert lost.status == TaskStatus.FAILURE.value
+        assert lost.properties_dict["error_message"] == UNCLAIMED_ERROR_MESSAGE
+        assert claiming.status == TaskStatus.PENDING.value
+    finally:
+        _cleanup(lost, claiming)
 
 
 def test_reap_cancels_orphaned_query_when_handle_present(
