@@ -170,8 +170,8 @@ def scope_sql(
     script, catalog, schema = _parse_script(database, sql, catalog, schema)
     method = database.db_engine_spec.get_rls_method()
     if method != RLSMethod.AS_SUBQUERY:
-        # The predicate form only attaches to a table read directly under FROM
-        # or JOIN, so a parenthesised read would run unfiltered.
+        # Dashboard filters are only applied with the sub-query form, which
+        # swaps each read for a filtered sub-query whatever join it sits in.
         raise MCPDashboardScopeError(
             "this database cannot run the sub-query form the dashboard filters "
             "are applied with.",

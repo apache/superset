@@ -5854,9 +5854,8 @@ WHERE
   tbl_a.id = 42
             """.strip(),
         ),
-        # A table heading a parenthesised join is a read, but its parent is the wrapping
-        # ``Subquery``, not a ``From``/``Join``, so the predicate method leaves it --
-        # fail-closed (the subquery method filters it). Pinned to catch a shape change.
+        # A table heading a parenthesised join group sits under the wrapping
+        # ``Subquery``; its predicate goes where the group sits.
         (
             "SELECT * FROM (some_table JOIN other_table "
             "ON some_table.id = other_table.id)",
@@ -5869,6 +5868,8 @@ FROM (
     JOIN other_table
       ON some_table.id = other_table.id
 )
+WHERE
+  some_table.id = 42
             """.strip(),
         ),
     ],
@@ -5889,6 +5890,129 @@ def test_rls_predicate_transformer(
         RLSMethod.AS_PREDICATE,
     )
     assert statement.format() == expected
+
+
+@pytest.mark.parametrize("engine", ["base", "mysql", "pinot", "couchbase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM (a)",
+            "SELECT * FROM (a) WHERE a.r = 1",
+            id="parenthesised-table",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a))",
+            "SELECT * FROM ((a)) WHERE a.r = 1",
+            id="double-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a AS t) WHERE t.v > 0",
+            "SELECT * FROM (a AS t) WHERE t.r = 1 AND (t.v > 0)",
+            id="alias-inside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM (a) AS t",
+            "SELECT * FROM (a) AS t WHERE t.r = 1",
+            id="alias-outside-parentheses",
+        ),
+        pytest.param(
+            "SELECT * FROM ((a AS x) AS y) AS t",
+            "SELECT * FROM ((a AS x) AS y) AS t WHERE t.r = 1",
+            id="outermost-alias",
+        ),
+        pytest.param(
+            "SELECT * FROM b JOIN (a) ON a.id = b.id",
+            "SELECT * FROM b JOIN (a) ON a.r = 1 AND (a.id = b.id)",
+            id="parenthesised-join-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id)",
+            "SELECT * FROM (a JOIN b ON a.id = b.id) WHERE a.r = 1",
+            id="join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON c.id = b.id",
+            "SELECT * FROM c JOIN (a JOIN b ON a.id = b.id) ON a.r = 1 "
+            "AND (c.id = b.id)",
+            id="join-group-operand",
+        ),
+        pytest.param(
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a))",
+            "SELECT * FROM c WHERE c.id IN (SELECT id FROM (a) WHERE a.r = 1)",
+            id="parenthesised-table-in-subquery",
+        ),
+        pytest.param(
+            "WITH w AS (SELECT * FROM (a)) SELECT * FROM w",
+            "WITH w AS (SELECT * FROM (a) WHERE a.r = 1) SELECT * FROM w",
+            id="parenthesised-table-in-cte",
+        ),
+    ],
+)
+def test_rls_predicate_parenthesised_table(
+    sql: str,
+    expected: str,
+    engine: str,
+) -> None:
+    """
+    ``AS_PREDICATE`` applies to a table wrapped in parentheses, and to the table
+    heading a parenthesised join group, as it does to a bare table.
+    """
+    statement = SQLStatement(sql, engine)
+    assert statement.apply_rls(
+        None,
+        None,
+        {Table("a"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+    assert _compact_sql(statement) == expected
+
+
+def test_rls_predicate_parenthesised_table_matches_subquery_reads() -> None:
+    """
+    ``AS_PREDICATE`` and ``AS_SUBQUERY`` filter the same parenthesised reads.
+    """
+    sql = "SELECT * FROM ((a)) JOIN (b JOIN (a) AS c ON b.id = c.id) ON a.id = b.id"
+    predicates = {Table("a"): [parse_one("r = 1")]}
+    as_predicate = SQLStatement(sql)
+    as_predicate.apply_rls(None, None, predicates, RLSMethod.AS_PREDICATE)
+    as_subquery = SQLStatement(sql)
+    as_subquery.apply_rls(None, None, predicates, RLSMethod.AS_SUBQUERY)
+
+    assert _compact_sql(as_predicate).count("r = 1") == 2
+    assert _compact_sql(as_subquery).count("r = 1") == 2
+
+
+@pytest.mark.parametrize(
+    "sql, engine, message",
+    [
+        pytest.param(
+            "SELECT * FROM (a JOIN b ON a.id = b.id) AS j",
+            "postgresql",
+            "aliased join group",
+            id="aliased-join-group-head",
+        ),
+        pytest.param(
+            "SELECT * FROM x CROSS APPLY (a)",
+            "mssql",
+            "outside FROM or JOIN",
+            id="table-under-cross-apply",
+        ),
+    ],
+)
+def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) -> None:
+    """
+    A predicate that has no clause to go in, or no name to qualify it with, is
+    an error rather than a read left without its rule.
+    """
+    statement = SQLStatement(sql, engine)
+    with pytest.raises(ValueError, match=message):
+        statement.apply_rls(
+            None,
+            None,
+            {Table("a"): [parse_one("r = 1")]},
+            RLSMethod.AS_PREDICATE,
+        )
 
 
 @pytest.mark.parametrize(
