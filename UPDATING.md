@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Mixed Timeseries charts can persist a trusted secondary datasource for
+  dashboard- and chart-scoped chart-data authorization. A migration adds the
+  nullable `slices.secondary_datasource_id` and
+  `slices.secondary_datasource_type` columns without a backfill. Existing
+  charts therefore keep their primary-only authorization behavior until they
+  are saved again with a valid secondary dataset. The server derives these
+  columns from validated chart parameters and clears them when the secondary
+  dataset is disabled; clients must not write them directly. Deploy the
+  migration before serving chart-data requests with this feature, and re-save
+  imported or existing multi-dataset charts that should receive the scoped
+  secondary-dataset grant.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
