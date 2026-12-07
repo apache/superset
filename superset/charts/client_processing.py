@@ -517,6 +517,17 @@ def _apply_show_values_as(  # pylint: disable=too-many-arguments
     return numeric / denominator.replace(0, np.nan)
 
 
+def _holds_text_or_objects(dtype: Any) -> bool:
+    """
+    Whether a metric column can hold non-numeric literals.
+
+    pandas 3 stores a column of plain strings with the dedicated ``str`` dtype
+    instead of ``object``, so an object-only check misses an all-text metric
+    column and its values get concatenated instead of summed.
+    """
+    return pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
+
+
 def _numeric_guarded(
     reducer: Callable[[pd.Series], Any],
 ) -> Callable[[pd.Series], Any]:
@@ -535,7 +546,7 @@ def _numeric_guarded(
     """
 
     def reduce(series: pd.Series) -> Any:
-        if len(series) > 1 and series.dtype == object:
+        if len(series) > 1 and _holds_text_or_objects(series.dtype):
             series = pd.to_numeric(series, errors="coerce")
         return reducer(series)
 
@@ -615,7 +626,7 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             pivot_aggfunc = {
                 metric: (
                     _numeric_guarded(pivot_aggfunc)
-                    if df[metric].dtype == object
+                    if _holds_text_or_objects(df[metric].dtype)
                     else pivot_aggfunc
                 )
                 for metric in metrics

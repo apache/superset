@@ -20,7 +20,6 @@ import datetime
 from collections.abc import Collection
 from typing import Any, Literal, TYPE_CHECKING
 
-import numpy as np
 import pandas as pd
 from pandas.api.types import infer_dtype
 
@@ -70,9 +69,13 @@ def df_metrics_to_num(df: pd.DataFrame, query_object: QueryObject) -> None:
 
 
 def df_columns_to_num(df: pd.DataFrame, columns: Collection[str]) -> None:
-    """Soft-convert the named object columns to numeric, in place."""
+    """Soft-convert the named object or string columns to numeric, in place."""
     for col, dtype in df.dtypes.items():
-        if dtype.type == np.object_ and col in columns:
+        # pandas 3 gives text columns the dedicated ``str`` dtype rather than
+        # ``object``, so numeric strings arrive as a ``StringDtype`` column.
+        if col in columns and (
+            pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
+        ):
             # soft-convert a metric column to numeric only if all
             # non-null values look numeric (e.g. ClickHouse returns
             # SUM() results as strings). Leaves truly non-numeric
