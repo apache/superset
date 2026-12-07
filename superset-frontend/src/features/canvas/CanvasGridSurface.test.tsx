@@ -364,7 +364,7 @@ test('a gesture too small to reach the next cell changes nothing', () => {
 
 test('a cancelled gesture is not persisted', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: COL_PITCH * 4, clientY: 0 });
@@ -375,7 +375,7 @@ test('a cancelled gesture is not persisted', () => {
 
 test('a drag shows where the widget would land', () => {
   renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   expect(screen.queryByTestId('canvas-drop-preview')).not.toBeInTheDocument();
 
@@ -425,7 +425,7 @@ test('arrow keys on the resize corner resize a cell at a time', () => {
 
 test('a non-primary button does not start a gesture', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 2, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: COL_PITCH * 4, clientY: 0 });
@@ -448,7 +448,7 @@ test('a view-only surface renders the widgets with no handles', () => {
 
 test('the drop lands where the pointer was released, not where it last moved', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: COL_PITCH, clientY: 0 });
@@ -469,7 +469,7 @@ test('the drop lands where the pointer was released, not where it last moved', (
 
 test('a cancel from a different pointer leaves the gesture alone', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', {
     button: 0,
@@ -504,7 +504,7 @@ test('a cancel from a different pointer leaves the gesture alone', () => {
 
 test('a write landing mid-gesture does not move the ground under the pointer', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   // Grab 'kpi' at row 1 and drag two rows down: it is heading for row 3.
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
@@ -534,7 +534,7 @@ test('a write landing mid-gesture does not move the ground under the pointer', (
 
 test('a click on a handle does not revert a write that landed mid-hold', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   // Pressed and released with no movement, so the gesture resolves back to
   // where 'kpi' was grabbed.
@@ -910,7 +910,7 @@ test('a drag follows the content when it scrolls under the pointer', () => {
   // the chat panel open -- which Canvas does by default -- the shell is locked
   // and it is the content box that scrolls.
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   scrollTo(ROW_PITCH * 2);
@@ -949,7 +949,7 @@ test('a drop onto one widget exchanges places with it, before the drop', () => {
   // nothing jumps once it lands. Landing squarely on one widget is a swap --
   // it takes the slot the dragged one came from.
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   expect(rowOf(onPlace.container, 'trend')).toContain('9');
 
@@ -983,7 +983,7 @@ test('a pointer resting on a boundary does not flicker the whole grid', () => {
   // tremor. The reading in hand keeps it across a quarter of a cell, which is
   // what makes holding still look like holding still.
   renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   const previewCol = () =>
     getComputedStyle(screen.getByTestId('canvas-drop-preview')).gridColumn;
 
@@ -1016,7 +1016,7 @@ test('a release inside the sticky band lands on the cell that was shown', () => 
   // disagreeing with the write, which is the whole thing this is built to
   // rule out.
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   const boundary = COL_PITCH * 2.5;
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
@@ -1050,7 +1050,7 @@ test('a drop that only partly covers a widget still trades with it', () => {
   // until the last runs out of room and wraps onto a row of its own.
   const onSwap = jest.fn();
   const onPlace = renderSurface({ onSwap });
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   // 'kpi' is 4 rows tall at row 1; seven rows down reaches into 'trend' at
   // row 9 without landing squarely on it.
@@ -1105,7 +1105,7 @@ test('a drop straddling two widgets pushes them down instead', () => {
   );
 
   // 'a' is two rows tall; two rows down straddles 'b' and 'c'.
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   drag(handle, 0, ROW_PITCH * 3);
 
   expect(onPlace).toHaveBeenCalledWith(
@@ -1122,7 +1122,7 @@ test('a drop straddling two widgets pushes them down instead', () => {
 
 test('neighbours go back when a gesture is abandoned', () => {
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   const before = rowOf(onPlace.container, 'trend');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
@@ -1135,7 +1135,7 @@ test('neighbours go back when a gesture is abandoned', () => {
 test('the drop outline no longer carries an error state', () => {
   // Overlap is shown by the neighbours moving, not by colouring this red.
   renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 4 });
@@ -1568,7 +1568,7 @@ test("a widget's own layering cannot escape over the handles", () => {
   expect(getComputedStyle(content).isolation).toBe('isolate');
 
   // And the handles still sit above that box, as siblings of it.
-  const grip = handles('Move widget')[0];
+  const [grip] = handles('Move widget');
   expect(Number(getComputedStyle(grip).zIndex)).toBeGreaterThan(0);
   expect(grip.parentElement).toBe(content.parentElement);
 });
@@ -1577,7 +1577,7 @@ test('the handles are not inside the scrolling area', () => {
   // They are siblings of the content, so they stay pinned to the widget's
   // corners instead of scrolling away with it.
   const onPlace = renderSurface();
-  const handle = corners(onPlace.container, 'se')[0];
+  const [handle] = corners(onPlace.container, 'se');
 
   expect(handle.parentElement).toHaveClass('canvas-interactive');
 });
@@ -1628,7 +1628,7 @@ test('a resize does not unclip the containers around it', () => {
   // widget render at full height for the length of the gesture: a table
   // spills its rows, and its sticky header, over whatever is below.
   const onPlace = renderSurface();
-  const corner = corners(onPlace.container, 'se')[0];
+  const [corner] = corners(onPlace.container, 'se');
   const item = onPlace.container.querySelector('[data-node-id="kpi"]');
 
   pointer(corner, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
@@ -1719,7 +1719,7 @@ test('the preview follows a scroll made without moving the pointer', () => {
   // otherwise the outline shows the pre-scroll cells and the drop saves the
   // scrolled ones, and the widget lands where nothing was ever previewed.
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
 
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   // Armed by a pointer move, then scrolled with the pointer held still.
@@ -1778,7 +1778,7 @@ test('the grid cannot shrink while a gesture is running', () => {
 
   expect(floor()).toBe('');
 
-  const handle = handles('Move widget')[1];
+  const [, handle] = handles('Move widget');
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: 0, clientY: -ROW_PITCH * 2 });
 
@@ -1816,10 +1816,10 @@ test('a widget is offered a chrome node beside its content', () => {
   const onPlace = renderSurface({ renderNode: () => <PortalProbe /> });
 
   // Hidden while editing: in a plan the top right belongs to the remove button.
-  const probe = screen.getAllByRole('button', {
+  const [probe] = screen.getAllByRole('button', {
     name: 'probe',
     hidden: true,
-  })[0];
+  });
   const chrome = probe.parentElement as HTMLElement;
   const wrapper = chrome.parentElement as HTMLElement;
 
@@ -1899,7 +1899,7 @@ test('the preview resolves auto-placed siblings from their stored layouts', () =
   expect(rowOfNode('second')).toBe('2/span 1');
 
   // Drag the first widget down to row 3, without releasing.
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(handle, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 2 });
 
@@ -1951,7 +1951,7 @@ test('every widget shows its edges while a drag is running', () => {
 
   hidden('trend');
 
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   pointer(handle, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
 
   // Including the widgets the pointer is nowhere near.
@@ -2004,7 +2004,7 @@ test('a resize that grows over a neighbour is not an offer to trade places', () 
   const onPlace = renderSurface({ onSwap });
 
   // 'kpi' is 4 rows tall at row 1; eight more rows reaches 'trend' at row 9.
-  const corner = corners(onPlace.container, 'se')[0];
+  const [corner] = corners(onPlace.container, 'se');
   pointer(corner, 'pointerdown', { button: 0, clientX: 0, clientY: 0 });
   pointer(corner, 'pointermove', { clientX: 0, clientY: ROW_PITCH * 8 });
 
@@ -2295,7 +2295,7 @@ test('a resize changes the widget itself, not a box drawn beside it', () => {
   // and drawing the answer as a dashed rectangle makes you read the outline
   // and imagine the result, when the result is the thing you are pointing at.
   const onPlace = renderSurface();
-  const corner = corners(onPlace.container, 'se')[0];
+  const [corner] = corners(onPlace.container, 'se');
   const item = onPlace.container.querySelector(
     '[data-node-id="kpi"]',
   ) as HTMLElement;
@@ -2317,7 +2317,7 @@ test('a move still carries the widget rather than re-placing it', () => {
   // would move it twice -- and the dashed outline is what answers "where
   // would this land" for a gesture whose widget is in the air.
   const onPlace = renderSurface();
-  const handle = handles('Move widget')[0];
+  const [handle] = handles('Move widget');
   const item = onPlace.container.querySelector(
     '[data-node-id="kpi"]',
   ) as HTMLElement;

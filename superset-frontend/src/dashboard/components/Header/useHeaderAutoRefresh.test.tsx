@@ -208,8 +208,7 @@ test('forceRefresh passes the default stagger interval (5000ms) when no config i
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
   // onRefresh signature: (chartIds, force, interval, dashboardId, skipFiltersRefresh?)
-  const [chartIds, force, interval, dashboardId] =
-    props.onRefresh.mock.calls[0];
+  const [[chartIds, force, interval, dashboardId]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2]);
   expect(force).toBe(true);
   expect(interval).toBe(5000);
@@ -225,7 +224,7 @@ test('forceRefresh uses the server config value when one is provided', async () 
     await result.current.forceRefresh();
   });
 
-  const [, , interval] = props.onRefresh.mock.calls[0];
+  const [[, , interval]] = props.onRefresh.mock.calls;
   expect(interval).toBe(12000);
   expect(props.logEvent).toHaveBeenCalledWith(
     LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -242,7 +241,7 @@ test('forceRefresh keeps the older unstaggered behavior when the config value is
     await result.current.forceRefresh();
   });
 
-  const [, , interval] = props.onRefresh.mock.calls[0];
+  const [[, , interval]] = props.onRefresh.mock.calls;
   expect(interval).toBe(0);
   expect(props.logEvent).toHaveBeenCalledWith(
     LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -259,7 +258,7 @@ test('forceRefresh normalizes a negative config value to 0 (unstaggered)', async
     await result.current.forceRefresh();
   });
 
-  const [, , interval] = props.onRefresh.mock.calls[0];
+  const [[, , interval]] = props.onRefresh.mock.calls;
   expect(interval).toBe(0);
   expect(props.logEvent).toHaveBeenCalledWith(
     LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -275,8 +274,8 @@ test('a silent refresh reports only the affected chart ids to startAutoRefresh, 
     { chartIds: [1, 2], timedRefreshImmuneSlices: [2] },
   );
 
-  const { onRefresh: handleTabVisibilityRefresh } =
-    mockUseAutoRefreshTabPause.mock.calls[0][0];
+  const [[{ onRefresh: handleTabVisibilityRefresh }]] =
+    mockUseAutoRefreshTabPause.mock.calls;
 
   await act(async () => {
     await handleTabVisibilityRefresh();
@@ -295,8 +294,8 @@ test('a silent refresh excludes charts with no previous query data from both sta
     { chartIds: [1, 2, 3], timedRefreshImmuneSlices: [2] },
   );
 
-  const { onRefresh: handleTabVisibilityRefresh } =
-    mockUseAutoRefreshTabPause.mock.calls[0][0];
+  const [[{ onRefresh: handleTabVisibilityRefresh }]] =
+    mockUseAutoRefreshTabPause.mock.calls;
 
   await act(async () => {
     await handleTabVisibilityRefresh();
@@ -305,7 +304,7 @@ test('a silent refresh excludes charts with no previous query data from both sta
   expect(mockStartAutoRefresh).toHaveBeenCalledTimes(1);
   expect(mockStartAutoRefresh).toHaveBeenCalledWith([1]);
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [refreshedChartIds] = props.onRefresh.mock.calls[0];
+  const [[refreshedChartIds]] = props.onRefresh.mock.calls;
   expect(refreshedChartIds).toEqual([1]);
 });
 
@@ -436,8 +435,8 @@ test('a periodic tick asks onRefresh to skip charts that start loading during th
 
   await advance(10000);
 
-  const [chartIds, , interval, , , , onSkipLoadingChart] =
-    props.onRefresh.mock.calls[0];
+  const [[chartIds, , interval, , , , onSkipLoadingChart]] =
+    props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2]);
   expect(interval).toBe(2000);
   expect(onSkipLoadingChart).toEqual(expect.any(Function));
@@ -543,8 +542,8 @@ test('the browser-tab visibility refresh skips a loading chart and refreshes the
   mockUseAutoRefreshTabPause.mockClear();
   const { props } = renderWithChartsStore([2]);
 
-  const { onRefresh: handleTabVisibilityRefresh } =
-    mockUseAutoRefreshTabPause.mock.calls[0][0];
+  const [[{ onRefresh: handleTabVisibilityRefresh }]] =
+    mockUseAutoRefreshTabPause.mock.calls;
   await act(async () => {
     await handleTabVisibilityRefresh();
   });
@@ -655,8 +654,8 @@ test('coming back to the browser tab while every chart is loading clears the pau
       autoRefreshPaused: false,
       autoRefreshPausedByTab: true,
     });
-  const { onRefresh: handleTabVisibilityRefresh } =
-    mockUseAutoRefreshTabPause.mock.calls[0][0];
+  const [[{ onRefresh: handleTabVisibilityRefresh }]] =
+    mockUseAutoRefreshTabPause.mock.calls;
 
   await act(async () => {
     store.dispatch(setAutoRefreshPausedByTab(false));
@@ -738,7 +737,7 @@ test('forceRefresh refreshes only charts on the active tab', async () => {
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2]);
   expect(props.logEvent).toHaveBeenCalledWith(
     LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -762,7 +761,7 @@ test('forceRefresh refreshes every chart on a dashboard without tabs', async () 
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2, 4]);
 });
 
@@ -777,7 +776,7 @@ test('forceRefresh falls back to every chart when the layout or active tabs are 
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2, 4]);
 });
 
@@ -797,7 +796,7 @@ test('forceRefresh still refreshes a chart shared by the active and a hidden tab
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2, 4]);
 });
 
@@ -817,7 +816,7 @@ test('forceRefresh refreshes a chart that is not under any tab', async () => {
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2, 4]);
 });
 
@@ -880,7 +879,7 @@ test('forceRefresh skips charts on a hidden nested tab', async () => {
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([1, 2]);
   expect(props.logEvent).toHaveBeenCalledWith(
     LOG_ACTIONS_FORCE_REFRESH_DASHBOARD,
@@ -904,6 +903,6 @@ test('forceRefresh refreshes charts on the active nested tab', async () => {
   });
 
   expect(props.onRefresh).toHaveBeenCalledTimes(1);
-  const [chartIds] = props.onRefresh.mock.calls[0];
+  const [[chartIds]] = props.onRefresh.mock.calls;
   expect(chartIds).toEqual([4]);
 });

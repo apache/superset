@@ -1019,7 +1019,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       );
       if (!filter || isSemanticViewFilter(filter)) return;
 
-      const { datasetId } = filter.targets[0];
+      const [{ datasetId }] = filter.targets;
       const filterName = filter.name;
       const columnName = filter.targets[0].column?.name || filterName;
       const dashboardId = currentAlert?.dashboard?.value;

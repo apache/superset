@@ -544,7 +544,7 @@ test.each(
       .calls[0][0] as TableChartFormData;
     const build =
       vizType === VizType.Table ? buildTableQuery : buildInteractiveQuery;
-    const query = build(request).queries[0];
+    const [query] = build(request).queries;
     if (is_dttm) {
       expect(query.extras?.time_grain_sqla).toBe(TimeGranularity.MONTH);
       expect(query.columns?.[0]).toMatchObject({

@@ -85,7 +85,7 @@ export function MetricTileRenderer(widget: Props) {
   if (loading && rows.length === 0) return <WidgetSkeleton shape="metric" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
   if (rows.length === 0) return <WidgetNoData filtered={filters.length > 0} />;
-  const row = rows[0];
+  const [row] = rows;
   // The binding's own metric first: a dimension can be numeric too.
   const column =
     metricLabels(props?.dataBinding).find(label => label in row) ??

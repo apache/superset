@@ -245,7 +245,7 @@ test('gives tables a header and alternating rows that read well on paper, then r
 test('keeps the background of a cell that already has one, such as conditional formatting', () => {
   const { root, table } = buildTable(2, 2);
   const [row0, row1] = Array.from(table.tBodies[0].rows);
-  const highlighted = row1.cells[0];
+  const [highlighted] = row1.cells;
   highlighted.style.backgroundColor = 'rgb(255, 0, 0)';
   const before = root.innerHTML;
 

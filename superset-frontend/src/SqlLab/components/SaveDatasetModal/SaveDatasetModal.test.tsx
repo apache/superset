@@ -200,7 +200,7 @@ test('renders the overwrite button as disabled until an existing dataset is sele
   });
 
   // Select the first "existing dataset" from the listbox
-  const option = screen.getAllByText('schema 0.coolest table 0')[0];
+  const [option] = screen.getAllByText('schema 0.coolest table 0');
   await userEvent.click(option);
 
   // Overwrite button should now be enabled
@@ -231,7 +231,7 @@ test('renders a confirm overwrite screen when overwrite is clicked', async () =>
   });
 
   // Select the first "existing dataset" from the listbox
-  const option = screen.getAllByText('schema 0.coolest table 0')[0];
+  const [option] = screen.getAllByText('schema 0.coolest table 0');
   await userEvent.click(option);
 
   // Click the overwrite button to access the confirmation screen
