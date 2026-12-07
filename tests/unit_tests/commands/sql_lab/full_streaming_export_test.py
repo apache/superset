@@ -389,3 +389,39 @@ def test_a_script_unsafe_to_rerun_is_refused_rather_than_served_from_storage() -
         command.run()
 
     assert excinfo.value.status == 400
+
+
+@pytest.mark.parametrize(
+    "authored",
+    [
+        "SELECT a FROM t FETCH FIRST 10 PERCENT ROWS ONLY",
+        "SELECT a FROM t FETCH FIRST 10 ROWS WITH TIES",
+        "SELECT a FROM t LIMIT 10 * 500",
+    ],
+)
+def test_a_bound_that_is_not_a_fixed_count_is_refused(authored: str) -> None:
+    """The parser reports these as no limit at all, which is the one reading
+    that must not be acted on: taking Superset's cap off would run the query
+    unbounded, against the documented promise that a limit the user wrote is
+    kept."""
+    command = _command(sql=authored, executed_sql="SELECT a FROM t LIMIT 100001")
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    assert excinfo.value.status == 400
+    assert "cannot be read" in str(excinfo.value.error.message)
+
+
+@pytest.mark.parametrize(
+    "authored",
+    ["SELECT a FROM t", "SELECT a FROM t LIMIT ALL", "SELECT limit_amount FROM t"],
+)
+def test_sql_that_bounds_nothing_still_exports(authored: str) -> None:
+    """``LIMIT ALL`` bounds nothing and a column called ``limit_amount`` is not
+    a limit, so neither should be mistaken for one and refused."""
+    command = _command(sql=authored, executed_sql="SELECT a FROM t LIMIT 100001")
+
+    sql, *_ = command._get_sql_and_database()  # noqa: SLF001
+
+    assert "LIMIT" not in sql.upper()
