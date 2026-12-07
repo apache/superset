@@ -32,6 +32,7 @@ from flask_appbuilder.security.sqla.models import Role
 from tests.integration_tests.test_app import app
 from superset import db, sql_lab
 from superset.common.db_query_status import QueryStatus
+from superset.db_engine_specs.base import BaseEngineSpec
 from superset.models.core import Database  # noqa: F401
 from superset.utils.database import (
     get_example_database,
@@ -256,7 +257,9 @@ class TestSqlLabApi(SupersetTestCase):
         ]
 
         db_mock = mock.Mock()
-        db_mock.db_engine_spec = mock.Mock()
+        db_mock.db_engine_spec = mock.Mock(
+            wraps=BaseEngineSpec, engine=BaseEngineSpec.engine
+        )
         db_mock.db_engine_spec.estimate_query_cost = mock.Mock(return_value=100)
         db_mock.db_engine_spec.query_cost_formatter = mock.Mock(
             return_value=formatter_response

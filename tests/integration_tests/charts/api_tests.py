@@ -2805,7 +2805,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -2843,7 +2843,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("chart")
@@ -2875,7 +2875,45 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
+
+        # clean up
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        dataset = database.tables[0]
+        chart = db.session.query(Slice).filter_by(uuid=chart_config["uuid"]).one()
+
+        db.session.delete(chart)
+        db.session.commit()
+        db.session.delete(dataset)
+        db.session.commit()
+        db.session.delete(database)
+        db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_chart_ignore_unknown_fields(self, mock_add_permissions):
+        """
+        Chart API: Test import skips unknown fields with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/chart/import/"
+
+        buf = self.create_import_v1_zip_file(
+            "chart", databases=[{**database_config, "cluster": "test"}]
+        )
+        form_data = {
+            "formData": (buf, "chart_export.zip"),
+            "ignore_unknown_fields": "true",
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {
+            "message": "OK",
+            "warnings": ["databases/chart_1.yaml: cluster"],
+        }
 
         # clean up
         database = (

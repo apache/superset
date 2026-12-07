@@ -510,7 +510,7 @@ const FiltersConfigForm = (
       isDynamicGroupBy &&
       defaultBinding?.type === DatasourceType.SemanticView
     ) {
-      const dataset = ordinaryDatasets[0];
+      const [dataset] = ordinaryDatasets;
       return dataset
         ? { id: dataset.id, type: DatasourceType.Table }
         : undefined;

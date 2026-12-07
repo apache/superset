@@ -66,6 +66,37 @@ const StyledHeader = styled.div`
   `}
 `;
 
+// Defined at module scope so the actions cell keeps a stable component type
+// across renders; a nested definition would remount the cell on every render
+// (see #45312).
+function AnnotationActionsCell({
+  annotation,
+  onEdit,
+  onDelete,
+}: {
+  annotation: AnnotationObject;
+  onEdit: (annotation: AnnotationObject) => void;
+  onDelete: (annotation: AnnotationObject) => void;
+}) {
+  const actions = [
+    {
+      label: 'edit-action',
+      tooltip: t('Edit annotation'),
+      placement: 'bottom',
+      icon: 'EditOutlined',
+      onClick: () => onEdit(annotation),
+    },
+    {
+      label: 'delete-action',
+      tooltip: t('Delete annotation'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => onDelete(annotation),
+    },
+  ];
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
+
 function AnnotationList({
   addDangerToast,
   addSuccessToast,
@@ -94,10 +125,13 @@ function AnnotationList({
     useState<AnnotationObject | null>(null);
   const [annotationCurrentlyDeleting, setAnnotationCurrentlyDeleting] =
     useState<AnnotationObject | null>(null);
-  const handleAnnotationEdit = (annotation: AnnotationObject | null) => {
-    setCurrentAnnotation(annotation);
-    setAnnotationModalOpen(true);
-  };
+  const handleAnnotationEdit = useCallback(
+    (annotation: AnnotationObject | null) => {
+      setCurrentAnnotation(annotation);
+      setAnnotationModalOpen(true);
+    },
+    [],
+  );
 
   const fetchAnnotationLayer = useCallback(
     async function fetchAnnotationLayer() {
@@ -158,6 +192,19 @@ function AnnotationList({
   }, [fetchAnnotationLayer]);
 
   const initialSort = [{ id: 'short_descr', desc: true }];
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: AnnotationObject } }) => (
+      <AnnotationActionsCell
+        annotation={original}
+        onEdit={handleAnnotationEdit}
+        onDelete={setAnnotationCurrentlyDeleting}
+      />
+    ),
+    [handleAnnotationEdit],
+  );
+
   const columns = useMemo<ListViewColumn<AnnotationObject>[]>(
     () => [
       {
@@ -199,33 +246,7 @@ function AnnotationList({
         layout: 'dateRelative',
       },
       {
-        Cell: ({
-          row: { original },
-        }: {
-          row: { original: AnnotationObject };
-        }) => {
-          const handleEdit = () => handleAnnotationEdit(original);
-          const handleDelete = () => setAnnotationCurrentlyDeleting(original);
-          const actions = [
-            {
-              label: 'edit-action',
-              tooltip: t('Edit annotation'),
-              placement: 'bottom',
-              icon: 'EditOutlined',
-              onClick: handleEdit,
-            },
-            {
-              label: 'delete-action',
-              tooltip: t('Delete annotation'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: handleDelete,
-            },
-          ];
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actions',
