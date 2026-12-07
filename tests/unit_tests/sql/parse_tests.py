@@ -10261,6 +10261,57 @@ def test_tsql_reads_mentioning_write_keywords_are_read_only(
     assert not SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON DISABLE TRIGGER ALL ON t",
+        "BEGIN DISABLE TRIGGER ALL ON t END",
+        "BEGIN ENABLE TRIGGER trg ON t END",
+        "BEGIN ADD SIGNATURE TO p BY CERTIFICATE c END",
+        "SET NOCOUNT ON ADD SIGNATURE TO p BY CERTIFICATE c",
+        "BEGIN SEND ON CONVERSATION @h (N'x') END",
+        "BEGIN BEGIN DIALOG @h FROM SERVICE a TO SERVICE 'b' END",
+        "BEGIN BEGIN CONVERSATION TIMER (@h) TIMEOUT = 60 END",
+        "BEGIN END CONVERSATION @h END",
+        "BEGIN MOVE CONVERSATION @h TO @g END",
+        "BEGIN RECEIVE TOP (1) * FROM q END",
+        "BEGIN RECEIVE message_body FROM q END",
+        "BEGIN TRY RECEIVE message_body FROM q END TRY BEGIN CATCH SELECT 1 END CATCH",
+        "BEGIN WAITFOR (RECEIVE message_body FROM q), TIMEOUT 5 END",
+        "BEGIN COPY INTO t FROM 'x' END",
+        "SET NOCOUNT ON RENAME OBJECT t TO u",
+    ],
+)
+def test_has_mutation_in_tsql_batch_with_unreserved_head(engine: str, sql: str) -> None:
+    """Nested writes whose leading word is not a reserved keyword are mutations."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a disable, b enable FROM t",
+        "SELECT receive FROM t",
+        "SELECT receive x FROM t",
+        "SELECT COUNT(receive) FROM t",
+        "SELECT CASE WHEN a = 1 THEN 1 ELSE receive END FROM t",
+        "SELECT CASE WHEN a = 1 THEN 1 END conversation FROM t",
+        "SELECT a FROM t JOIN u send ON t.x = u.x",
+        "SELECT * FROM t AS copy",
+        "SELECT a rename FROM t",
+        "SELECT 'DISABLE TRIGGER x', [receive] FROM t",
+        "SELECT DATEADD(day, 1, a) FROM t",
+    ],
+)
+def test_tsql_names_matching_unreserved_heads_are_read_only(
+    engine: str, sql: str
+) -> None:
+    """Columns and aliases named like unreserved statement heads are not writes."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
 def test_sybase_is_parsed_as_tsql() -> None:
     """SAP ASE (Sybase) statements are classified with T-SQL rules."""
     assert SQLScript("SELECT * INTO new_t FROM t", "sybase").has_mutation()

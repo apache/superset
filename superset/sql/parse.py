@@ -2376,8 +2376,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # data, change schema or permissions, or administer the server. Being
     # reserved, none of them can be an unquoted identifier or alias, so finding
     # one outside a literal or quoted name means the batch runs such a statement.
+    # SAP ASE does not reserve BACKUP, DENY, RESTORE or UPDATETEXT; there an
+    # unquoted column with one of those names is classified as a write, which
+    # errs toward blocking.
     _TSQL_MUTATING_KEYWORDS: frozenset[str] = frozenset(
         {
+            # ADD SIGNATURE, ADD COUNTERSIGNATURE, ADD SENSITIVITY CLASSIFICATION
+            "ADD",
             "ALTER",
             "BACKUP",
             "CHECKPOINT",
@@ -2406,6 +2411,26 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "UPDATETEXT",
             "WRITETEXT",
         }
+    )
+
+    # Writes whose leading word is not reserved, so it can also be a name. Each
+    # is matched only when followed by words that cannot come after a name.
+    _TSQL_MUTATING_PHRASES: tuple[tuple[str, ...], ...] = (
+        ("DISABLE", "TRIGGER"),
+        ("ENABLE", "TRIGGER"),
+        # Service Broker: sending a message, opening or ending a conversation
+        # and receiving (which removes messages from the queue) all write.
+        ("SEND", "ON", "CONVERSATION"),
+        ("BEGIN", "DIALOG"),
+        ("BEGIN", "CONVERSATION", "TIMER"),
+        ("END", "CONVERSATION", "@"),
+        ("MOVE", "CONVERSATION"),
+        ("RECEIVE", "TOP"),
+        ("RECEIVE", "*"),
+        # Azure Synapse and Fabric bulk load and rename.
+        ("COPY", "INTO"),
+        ("RENAME", "OBJECT"),
+        ("RENAME", "DATABASE"),
     )
 
     # Tokens whose text is a literal or a quoted name rather than a keyword.
@@ -2449,8 +2474,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             return True
 
         tokens = _TSQLBatchTokenizer().tokenize(self.format(comments=False))
-        for index, token in enumerate(tokens):
-            if token.token_type in self._LITERAL_TOKEN_TYPES:
+        # Multi-word keywords such as `UPDATE STATISTICS` are one token. Literals
+        # and quoted names get no word, so they never match a keyword.
+        words = [
+            token.text.split(maxsplit=1)[0].upper()
+            if token.text and token.token_type not in self._LITERAL_TOKEN_TYPES
+            else ""
+            for token in tokens
+        ]
+        for index, word in enumerate(words):
+            if not word:
                 continue
             previous = tokens[index - 1] if index else None
             # `t.update`, `@update` and `#update` are names, not keywords.
@@ -2460,8 +2493,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 TokenType.HASH,
             }:
                 continue
-            # Multi-word keywords such as `UPDATE STATISTICS` are one token.
-            word = token.text.split(maxsplit=1)[0].upper() if token.text else ""
+            if self._starts_tsql_mutating_phrase(words, index):
+                return True
             if word not in self._TSQL_MUTATING_KEYWORDS:
                 continue
             following = tokens[index + 1] if index + 1 < len(tokens) else None
@@ -2475,6 +2508,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 continue
             return True
         return False
+
+    @classmethod
+    def _starts_tsql_mutating_phrase(cls, words: list[str], index: int) -> bool:
+        """
+        Check whether a write with an unreserved leading word starts at a token.
+
+        ``RECEIVE`` with a column list cannot be told apart from a column named
+        ``receive`` that has an alias, so it is matched only where a statement
+        starts: first in the text, or after ``;``, ``BEGIN``, ``BEGIN TRY``,
+        ``BEGIN CATCH`` or ``WAITFOR (``.
+
+        :param words: The upper-cased first word of each token, empty for
+            literals and quoted names
+        :param index: The position of the candidate leading word
+        :return: True if a write that starts with an unreserved word starts here
+        """
+        if any(
+            words[index : index + len(phrase)] == list(phrase)
+            for phrase in cls._TSQL_MUTATING_PHRASES
+        ):
+            return True
+        if words[index] != "RECEIVE":
+            return False
+        before = words[max(index - 2, 0) : index] if index else []
+        return (
+            not before
+            or before[-1] in {";", "BEGIN"}
+            or before in (["BEGIN", "TRY"], ["BEGIN", "CATCH"], ["WAITFOR", "("])
+        )
 
     def is_mutating(self) -> bool:  # noqa: C901
         """
