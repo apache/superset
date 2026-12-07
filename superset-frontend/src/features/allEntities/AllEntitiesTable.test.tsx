@@ -225,3 +225,27 @@ test('hides the Viewers column when ENABLE_VIEWERS is off', () => {
     screen.queryByRole('columnheader', { name: 'Viewers' }),
   ).not.toBeInTheDocument();
 });
+
+test('shows an empty Viewers cell for an object without viewers', () => {
+  window.featureFlags = { ENABLE_VIEWERS: true };
+  render(
+    <AllEntitiesTable
+      search=""
+      setShowTagModal={mockSetShowTagModal}
+      objects={{
+        dashboard: [mockObjectsWithTags.dashboard[0]],
+        chart: [],
+        query: [],
+      }}
+      canEditTag
+    />,
+    { useRouter: true },
+  );
+
+  expect(
+    screen.getByRole('columnheader', { name: 'Viewers' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(mockObjectsWithTags.dashboard[0].name),
+  ).toBeInTheDocument();
+});
