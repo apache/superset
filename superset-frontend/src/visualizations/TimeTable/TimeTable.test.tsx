@@ -280,3 +280,11 @@ test('should sort grouped rows ascending when orderDesc is false', () => {
   render(<TimeTable {...groupedProps} orderDesc={false} />);
   expect(firstRowLabel()).toBe('low');
 });
+
+test('should re-sort grouped rows when orderDesc changes without a remount', () => {
+  const { rerender } = render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+
+  rerender(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
+});
