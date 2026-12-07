@@ -163,6 +163,108 @@ def test_merge_bubble_preserves_omitted_defaults(
     assert {key: merged[key] for key in expected} == expected
 
 
+@pytest.mark.parametrize(
+    "updates,expected",
+    [
+        ({}, {"row_limit": 42}),
+        ({"row_limit": 200}, {"row_limit": 200}),
+    ],
+)
+def test_merge_heatmap_preserves_omitted_row_limit(
+    updates: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Normalizing a heatmap config must not mark unsent fields as set.
+
+    ``merge_chart_form_data`` keeps an omitted row limit only when the field
+    is absent from ``model_fields_set``. Dumping the config without
+    ``exclude_unset`` hands back one where every field is set, so an update
+    that never mentions the row limit still resets it. (Heatmap has no
+    ``color_scheme`` control, so only the row limit applies here.)
+    """
+    from superset.mcp_service.chart.chart_utils import map_heatmap_config
+    from superset.mcp_service.chart.schemas import HeatmapChartConfig
+    from superset.mcp_service.common.error_schemas import DatasetContext
+
+    config = HeatmapChartConfig(
+        chart_type="heatmap_v2",
+        x_axis=ColumnRef(name="product"),
+        y_axis=ColumnRef(name="revenue"),
+        metric=ColumnRef(name="revenue", aggregate="SUM"),
+        **updates,
+    )
+    config = DatasetValidator.normalize_column_names(
+        config,
+        dataset_id=1,
+        dataset_context=DatasetContext(
+            id=1,
+            table_name="sales",
+            database_name="db",
+            available_columns=[{"name": "Product"}, {"name": "Revenue"}],
+            available_metrics=[],
+        ),
+    )
+    new_form_data = map_heatmap_config(config)
+    existing = {"viz_type": new_form_data["viz_type"], "row_limit": 42}
+
+    merged = merge_chart_form_data(existing, new_form_data, config)
+
+    assert {key: merged[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    "updates,expected",
+    [
+        ({}, {"color_scheme": "lyftColors", "row_limit": 42}),
+        (
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+        ),
+    ],
+)
+def test_merge_radar_preserves_omitted_defaults(
+    updates: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Normalizing a radar config must not mark unsent fields as set.
+
+    ``merge_chart_form_data`` keeps an omitted color scheme or row limit only
+    when the field is absent from ``model_fields_set``. A plugin that dumps
+    without ``exclude_unset`` hands back a config where every field is set, so
+    an update that mentions neither still resets both.
+    """
+    from superset.mcp_service.chart.chart_utils import map_radar_config
+    from superset.mcp_service.chart.schemas import RadarChartConfig
+
+    config = RadarChartConfig(
+        chart_type="radar",
+        metrics=[ColumnRef(name="revenue", aggregate="SUM")],
+        groupby=[ColumnRef(name="product")],
+        **updates,
+    )
+    config = DatasetValidator.normalize_column_names(
+        config,
+        dataset_id=1,
+        dataset_context=DatasetContext(
+            id=1,
+            table_name="sales",
+            database_name="db",
+            available_columns=[{"name": "Product"}, {"name": "Revenue"}],
+            available_metrics=[],
+        ),
+    )
+    assert config.groupby is not None
+    assert config.groupby[0].name == "Product"
+    new_form_data = map_radar_config(config)
+    existing = {
+        "viz_type": new_form_data["viz_type"],
+        "color_scheme": "lyftColors",
+        "row_limit": 42,
+    }
+
+    merged = merge_chart_form_data(existing, new_form_data, config)
+
+    assert {key: merged[key] for key in expected} == expected
+
+
 @pytest.mark.parametrize("dataset_rebind", [False, True])
 def test_merge_chart_defaults_on_viz_change_or_dataset_rebind(
     dataset_rebind: bool,
@@ -2370,6 +2472,25 @@ class TestValidateChartDataset:
         assert result.dataset_id == 42
         assert "deleted" in (result.error or "").lower()
 
+    @patch("superset.mcp_service.auth.has_dataset_access")
+    @patch("superset.daos.dataset.DatasetDAO.find_by_id")
+    def test_validate_chart_dataset_database_error_hides_exception_text(
+        self, mock_find: MagicMock, mock_access: MagicMock
+    ) -> None:
+        """A database failure returns a host message, not the driver text."""
+        from sqlalchemy.exc import OperationalError
+
+        mock_find.side_effect = OperationalError(
+            "password=hunter2 host=db.internal", None, Exception("boom")
+        )
+        result = validate_chart_dataset(42)
+        assert not result.is_valid
+        assert result.dataset_id == 42
+        assert "hunter2" not in (result.error or "")
+        assert "db.internal" not in (result.error or "")
+        assert "Error validating dataset (ID: 42)" in (result.error or "")
+        assert "A database error occurred" in (result.error or "")
+
     @patch("superset.mcp_service.auth.has_dataset_access", return_value=True)
     @patch("superset.daos.dataset.DatasetDAO.find_by_id")
     def test_validate_chart_dataset_valid(
@@ -2467,6 +2588,22 @@ class TestAdhocFiltersToQueryFilters:
         ]
         result = adhoc_filters_to_query_filters(adhoc)
         assert result == [{"col": "genre", "op": "==", "val": "Action"}]
+
+    def test_keeps_the_grain_of_a_drilled_bucket(self) -> None:
+        """A chart saved from a Drill by compares its time bucket by grain."""
+        adhoc = [
+            {
+                "clause": "WHERE",
+                "expressionType": "SIMPLE",
+                "subject": "order_date",
+                "operator": "==",
+                "comparator": 1072915200000,
+                "timeGrain": "P1M",
+            }
+        ]
+        assert adhoc_filters_to_query_filters(adhoc) == [
+            {"col": "order_date", "op": "==", "val": 1072915200000, "grain": "P1M"}
+        ]
 
     def test_converts_multiple_filters(self) -> None:
         adhoc = [

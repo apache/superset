@@ -28,6 +28,7 @@ The suite runs with ``ENABLE_VERSIONING_CAPTURE=True`` (see
 autouse fixture clears the version tables around each test.
 """
 
+import gzip
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
@@ -530,6 +531,202 @@ class TestDatasetVersionsApi(SupersetTestCase):
                 f"/api/v1/dataset/{ds_id}",
                 json={"description": original},
             )
+
+    def _read_dataset(self, ds_id: int, etag: str | None = None) -> TestResponse:
+        """Read the dataset the way a browser does. The 304 comes from
+        Flask-Compress, which only evaluates ``If-None-Match`` on a response
+        it compresses, so the request has to accept a compressed body."""
+        headers = {"Accept-Encoding": "gzip"}
+        if etag:
+            headers["If-None-Match"] = etag
+        return self.client.get(f"/api/v1/dataset/{ds_id}", headers=headers)
+
+    @staticmethod
+    def _result(rv: TestResponse) -> dict[str, Any]:
+        data = rv.data
+        if rv.headers.get("Content-Encoding") == "gzip":
+            data = gzip.decompress(data)
+        return json.loads(data.decode("utf-8"))["result"]
+
+    @staticmethod
+    def _dataset_version_rows(ds_id: int) -> int:
+        return db.session.scalar(
+            sa.text("SELECT count(*) FROM tables_version WHERE id = :id"),
+            {"id": ds_id},
+        )
+
+    def _give_dataset_history(self, ds_id: int) -> None:
+        """Save the dataset twice so it has version history and its original
+        description back."""
+        original = self._dataset().description
+        for description in ("has history", original):
+            rv = self.client.put(
+                f"/api/v1/dataset/{ds_id}", json={"description": description}
+            )
+            assert rv.status_code == 200, rv.data
+
+    def _assert_child_only_save_moves_etag(
+        self, ds_id: int, payload: dict[str, Any], added: Callable[[Any], bool]
+    ) -> None:
+        """Save *payload*, whose only change is one new child row, and check
+        that it adds exactly one dataset version and moves the ETag.
+
+        The dataset editor re-reads the dataset after saving. If the ETag
+        stays the same, the browser revalidates its cached read, gets a 304,
+        and keeps showing the dataset without the new row; the editor's next
+        save then sends that stale list and deletes the row.
+        """
+        self._give_dataset_history(ds_id)
+        etag = self._read_dataset(ds_id).headers["ETag"]
+        assert self._read_dataset(ds_id, etag).status_code == 304
+        versions = self._dataset_version_rows(ds_id)
+
+        rv = self.client.put(f"/api/v1/dataset/{ds_id}", json=payload)
+        assert rv.status_code == 200, rv.data
+        body = json.loads(rv.data.decode("utf-8"))
+        assert body["new_version_uuid"] != body["old_version_uuid"]
+        assert self._dataset_version_rows(ds_id) == versions + 1
+
+        rv = self._read_dataset(ds_id, etag)
+        assert rv.status_code == 200, rv.status_code
+        assert added(self._result(rv))
+
+    def test_adding_only_a_metric_moves_the_etag(self) -> None:
+        dataset = self._dataset()
+        ds_id = dataset.id
+        metrics = [
+            {
+                "id": metric.id,
+                "metric_name": metric.metric_name,
+                "expression": metric.expression,
+            }
+            for metric in dataset.metrics
+        ]
+        self.login(ADMIN_USERNAME)
+        try:
+            self._assert_child_only_save_moves_etag(
+                ds_id,
+                {
+                    "metrics": metrics
+                    + [{"metric_name": "new_metric", "expression": "COUNT(*)"}]
+                },
+                lambda result: "new_metric"
+                in {metric["metric_name"] for metric in result["metrics"]},
+            )
+        finally:
+            rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"metrics": metrics})
+            assert rv.status_code == 200, rv.data
+
+    def test_adding_only_a_calculated_column_moves_the_etag(self) -> None:
+        dataset = self._dataset()
+        ds_id = dataset.id
+        columns = [
+            {"id": column.id, "column_name": column.column_name}
+            for column in dataset.columns
+        ]
+        self.login(ADMIN_USERNAME)
+        try:
+            self._assert_child_only_save_moves_etag(
+                ds_id,
+                {
+                    "columns": columns
+                    + [{"column_name": "new_column", "expression": "num * 2"}]
+                },
+                lambda result: "new_column"
+                in {column["column_name"] for column in result["columns"]},
+            )
+        finally:
+            rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"columns": columns})
+            assert rv.status_code == 200, rv.data
+
+    def test_first_save_baselines_the_dataset_without_the_new_metric(self) -> None:
+        """On a dataset with no history, a metric-only save writes the
+        baseline (the state before the save) and then the save's own version;
+        the new metric belongs only to the latter."""
+        dataset = self._dataset()
+        ds_id = dataset.id
+        metrics = [
+            {
+                "id": metric.id,
+                "metric_name": metric.metric_name,
+                "expression": metric.expression,
+            }
+            for metric in dataset.metrics
+        ]
+        clear_version_tables()
+        self.login(ADMIN_USERNAME)
+        assert self._dataset_version_rows(ds_id) == 0
+        try:
+            rv = self.client.put(
+                f"/api/v1/dataset/{ds_id}",
+                json={
+                    "metrics": metrics
+                    + [{"metric_name": "new_metric", "expression": "COUNT(*)"}]
+                },
+            )
+            assert rv.status_code == 200, rv.data
+
+            rows = db.session.execute(
+                sa.text(
+                    "SELECT transaction_id, operation_type FROM tables_version "
+                    "WHERE id = :id ORDER BY transaction_id"
+                ),
+                {"id": ds_id},
+            ).all()
+            assert [op for _, op in rows] == [0, 1]
+            baseline_tx, save_tx = rows[0][0], rows[1][0]
+
+            baseline_metrics = db.session.scalars(
+                sa.text(
+                    "SELECT metric_name FROM sql_metrics_version "
+                    "WHERE table_id = :id AND transaction_id = :tx"
+                ),
+                {"id": ds_id, "tx": baseline_tx},
+            ).all()
+            assert sorted(baseline_metrics) == sorted(
+                metric["metric_name"] for metric in metrics
+            )
+            new_metric_rows = db.session.execute(
+                sa.text(
+                    "SELECT transaction_id, operation_type FROM sql_metrics_version "
+                    "WHERE table_id = :id AND metric_name = 'new_metric'"
+                ),
+                {"id": ds_id},
+            ).all()
+            assert [tuple(row) for row in new_metric_rows] == [(save_tx, 0)]
+        finally:
+            rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"metrics": metrics})
+            assert rv.status_code == 200, rv.data
+
+    def test_dropping_a_metric_from_the_collection_moves_the_version(self) -> None:
+        """Replacing the collection (as ``update_from_object`` and
+        ``fetch_metadata`` do) leaves the dropped row with ``table`` unset and
+        ``table_id`` still set; that save must still add a dataset version."""
+        dataset = self._dataset()
+        ds_id = dataset.id
+        self.login(ADMIN_USERNAME)
+        db.session.add(
+            SqlMetric(metric_name="dropped_metric", expression="1", table_id=ds_id)
+        )
+        db.session.commit()
+        self._give_dataset_history(ds_id)
+        versions = self._dataset_version_rows(ds_id)
+
+        dataset = self._dataset()
+        dataset.metrics = [
+            metric
+            for metric in dataset.metrics
+            if metric.metric_name != "dropped_metric"
+        ]
+        db.session.commit()
+
+        assert self._dataset_version_rows(ds_id) == versions + 1
+        assert (
+            db.session.query(SqlMetric)
+            .filter_by(table_id=ds_id, metric_name="dropped_metric")
+            .count()
+            == 0
+        )
 
     def test_list_versions_denies_write_capable_non_editor_dataset(self) -> None:
         """The dataset endpoint refuses a write-capable non-editor.

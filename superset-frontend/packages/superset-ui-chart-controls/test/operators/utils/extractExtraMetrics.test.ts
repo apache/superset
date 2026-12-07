@@ -82,13 +82,24 @@ test('handles adhoc metrics correctly', () => {
   ).toEqual([]);
 });
 
-test('returns empty array if groupby populated', () => {
+test('returns the limit metric when groupby is populated so the chart can sort by its pivoted columns', () => {
   expect(
     extractExtraMetrics({
       ...baseFormData,
       groupby: ['bar'],
       timeseries_limit_metric: 'foo',
       x_axis_sort: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
+
+test('returns empty array with groupby when the axis is sorted by a series aggregate', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      groupby: ['bar'],
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'sum',
     }),
   ).toEqual([]);
 });
@@ -133,4 +144,85 @@ test('returns empty array if timeseries_limit_metric is an empty array', () => {
       timeseries_limit_metric: [],
     }),
   ).toEqual([]);
+});
+
+test('does not query a limit metric whose label collides with an aggregate sort when several series exist', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      groupby: ['dim'],
+      timeseries_limit_metric: 'sum',
+      x_axis_sort: 'sum',
+    }),
+  ).toEqual([]);
+});
+
+test('still queries a limit metric labeled like an aggregate for a single series', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      metrics: ['a'],
+      timeseries_limit_metric: 'sum',
+      x_axis_sort: 'sum',
+    }),
+  ).toEqual(['sum']);
+});
+
+test('does not query a limit metric whose label matches the x-axis column being sorted by', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      x_axis: 'genre',
+      groupby: ['platform'],
+      timeseries_limit_metric: 'genre',
+      x_axis_sort: 'genre',
+    }),
+  ).toEqual([]);
+});
+
+test('returns no extra metrics on a semantic view', () => {
+  // An extra metric can change a semantic-layer provider's row set, so the
+  // sort-only metric is not queried there.
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__semantic_view',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual([]);
+});
+
+test('keeps a sort target already queried as the dot size on a semantic view', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__semantic_view',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+      size: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
+
+test('still returns the sort-only metric on a dataset', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: '7__table',
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual(['foo']);
+});
+
+test('treats a non-string datasource as a dataset', () => {
+  expect(
+    extractExtraMetrics({
+      ...baseFormData,
+      datasource: 7 as unknown as string,
+      timeseries_limit_metric: 'foo',
+      x_axis_sort: 'foo',
+    }),
+  ).toEqual(['foo']);
 });

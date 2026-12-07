@@ -343,6 +343,90 @@ def test_abort_task_already_finished(session_with_task: Session) -> None:
     assert result is None
 
 
+def _move_status_after_lookup(
+    mocker: MockerFixture,
+    new_status: TaskStatus,
+    expected_status: TaskStatus,
+) -> None:
+    """Make the worker's status update land right after abort_task loads the task,
+    i.e. between the lookup and the status check."""
+    from superset.daos.tasks import TaskDAO
+
+    original_find = TaskDAO.find_one_or_none
+
+    def find_then_worker_update(*args, **kwargs):
+        found = original_find(*args, **kwargs)
+        assert TaskDAO.conditional_status_update(
+            task_uuid=TASK_UUID,
+            new_status=new_status,
+            expected_status=expected_status,
+        )
+        return found
+
+    mocker.patch.object(
+        TaskDAO, "find_one_or_none", side_effect=find_then_worker_update
+    )
+
+
+def _stored_status(session: Session) -> str:
+    from sqlalchemy import select
+
+    return session.execute(
+        select(Task.status).where(Task.uuid == TASK_UUID)
+    ).scalar_one()
+
+
+def test_abort_task_does_not_overwrite_concurrent_success(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that finishes after the cancel loaded it as PENDING is left as
+    SUCCESS instead of being rewritten to ABORTED."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="finishes-during-abort",
+        status=TaskStatus.PENDING,
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.SUCCESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is None
+    assert _stored_status(session_with_task) == TaskStatus.SUCCESS.value
+
+
+def test_abort_task_uses_concurrent_in_progress_status(
+    session_with_task: Session, mocker: MockerFixture
+) -> None:
+    """A task that a worker starts after the cancel loaded it as PENDING is moved
+    to ABORTING (so its abort handler runs), not straight to ABORTED while the
+    body keeps running."""
+    from superset.daos.tasks import TaskDAO
+
+    create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="starts-during-abort",
+        status=TaskStatus.PENDING,
+        properties={"is_abortable": True},
+    )
+    _move_status_after_lookup(
+        mocker, new_status=TaskStatus.IN_PROGRESS, expected_status=TaskStatus.PENDING
+    )
+
+    result = TaskDAO.abort_task(TASK_UUID, skip_base_filter=True)
+    session_with_task.flush()
+
+    assert result is not None
+    assert result.status == TaskStatus.ABORTING.value
+    assert _stored_status(session_with_task) == TaskStatus.ABORTING.value
+
+
 def test_add_subscriber(session_with_task: Session) -> None:
     """Test adding a subscriber to a task"""
     from superset.daos.tasks import TaskDAO
@@ -811,6 +895,40 @@ def test_set_properties_and_payload_preserves_subscription_state(
     private = fresh.properties_dict["private"]
     assert fresh.properties_dict["is_abortable"] is True
     assert private["task"] == {"cancel_query_id": "q1"}
+    assert private["subscription"] == {"consumers": ["user:1:tabA"]}
+
+
+def test_persist_cancellation_preserves_subscription_state(
+    session_with_task: Session,
+) -> None:
+    """Replacing or clearing a running task's cancel handle keeps its tab consumers.
+
+    The chart-data executor rewrites the handle as its query moves from one
+    operation to the next; a tab that joined the SHARED task after the worker
+    picked it up must survive those writes.
+    """
+    from superset.daos.tasks import TaskDAO
+    from superset.tasks.context import TaskContext
+
+    task = create_task(
+        session_with_task,
+        task_uuid=TASK_UUID,
+        task_key="persist-cancellation",
+        properties={"is_abortable": True},
+    )
+    ctx = TaskContext(task)  # worker pickup: no tabs yet
+
+    TaskDAO.merge_subscription_state(task, {"consumers": ["user:1:tabA"]})
+    session_with_task.flush()
+
+    ctx.persist_cancellation(7, "aaaaaaaaaaaaaaaa:0000000000000001")
+    ctx.persist_cancellation(7, None)
+
+    session_with_task.expire_all()
+    fresh = session_with_task.query(Task).filter(Task.uuid == TASK_UUID).one()
+    private = fresh.properties_dict["private"]
+    assert fresh.properties_dict["is_abortable"] is True
+    assert private["task"] == {"cancel_database_id": 7, "cancel_query_id": None}
     assert private["subscription"] == {"consumers": ["user:1:tabA"]}
 
 

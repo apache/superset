@@ -32,6 +32,7 @@ import {
   checkIsValidateError,
   checkIsMissingRequiredValue,
   clearedCustomizationTarget,
+  getAppliedFilterLogPayload,
   getOnlyExtraFormData,
   getFiltersToApply,
 } from './utils';
@@ -200,6 +201,27 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
   const filterState: FilterState = { value: null };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, null] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with empty array value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns false for a partially filled range', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, 70] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(false);
 });
 
 test('checkIsMissingRequiredValue returns false for required filter with valid value', () => {
@@ -745,6 +767,29 @@ test('CRITICAL: getFiltersToApply includes in-scope filters regardless of value'
   expect(result).toContain('in-scope-empty');
 });
 
+test('getFiltersToApply includes forced out-of-scope filters even without a value', () => {
+  const dataMaskSelected: DataMaskStateWithId = {
+    'cascade-cleared': {
+      id: 'cascade-cleared',
+      filterState: { value: null },
+      extraFormData: {},
+    },
+    'untouched-empty': {
+      id: 'untouched-empty',
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
+  };
+
+  const result = getFiltersToApply(
+    dataMaskSelected,
+    new Set(),
+    new Set(['cascade-cleared']),
+  );
+
+  expect(result).toEqual(['cascade-cleared']);
+});
+
 test('CRITICAL: getFiltersToApply includes out-of-scope filters ONLY if they have a value', () => {
   const dataMaskSelected: DataMaskStateWithId = {
     'in-scope': {
@@ -844,6 +889,32 @@ test('getFiltersToApply handles null dataMask entries', () => {
 
   expect(result).not.toContain('filter-1');
   expect(result).toContain('filter-2');
+});
+
+test('getAppliedFilterLogPayload records id, name, and whether a value is set', () => {
+  const dataMaskSelected = {
+    'filter-1': createDataMaskEntry('filter-1', { value: 'name@example.com' }),
+    'filter-2': createDataMaskEntry('filter-2', { value: null }),
+    'customization-1': createDataMaskEntry('customization-1', {
+      value: 'hidden',
+    }),
+  } as DataMaskStateWithId;
+
+  const result = getAppliedFilterLogPayload(
+    ['filter-1', 'filter-2', 'customization-1'],
+    {
+      'filter-1': { name: 'Customer' },
+      'filter-2': { name: 'Status' },
+    },
+    dataMaskSelected,
+  );
+
+  expect(result).toEqual([
+    { id: 'filter-1', name: 'Customer', hasValue: true },
+    { id: 'filter-2', name: 'Status', hasValue: false },
+  ]);
+  expect(JSON.stringify(result)).not.toContain('name@example.com');
+  expect(JSON.stringify(result)).not.toContain('hidden');
 });
 
 test('clearedCustomizationTarget preserves the datasourceType of a semantic view through a clear', () => {
