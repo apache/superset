@@ -58,3 +58,11 @@ def test_get_allows_alias_in_select(mocker: MockerFixture) -> None:
 
     database.get_extra.return_value = {"version": "24.0.0"}
     assert DremioEngineSpec.get_allows_alias_in_select(database) is False
+
+
+def test_epoch_to_dttm() -> None:
+    from superset.db_engine_specs.dremio import DremioEngineSpec as spec  # noqa: N813
+
+    # TO_DATE(<epoch seconds>) returns a DATE and loses the time of day
+    assert spec.epoch_to_dttm().format(col="ts") == "TO_TIMESTAMP(ts)"
+    assert spec.epoch_ms_to_dttm().format(col="ts") == "TO_TIMESTAMP((ts/1000))"
