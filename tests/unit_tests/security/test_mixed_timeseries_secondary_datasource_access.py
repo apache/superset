@@ -22,12 +22,14 @@ from unittest.mock import MagicMock
 import pytest
 from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine
 
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import QueryObject
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
+from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import GuestToken, GuestUser
@@ -193,6 +195,52 @@ def test_dashboard_viewer_can_query_saved_secondary(
     manager.raise_for_access(query_context=context)
 
     rls_guard.assert_called_once_with(source)
+
+
+def test_saved_secondary_query_preserves_generated_sql_rls(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+) -> None:
+    """A Dataset B dashboard grant does not bypass its normal RLS predicates."""
+    engine = create_engine("sqlite://")
+    database = Database(id=1, database_name="analytic", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "_get_sqla_engine", return_value=engine)
+    secondary = SqlaTable(
+        id=2,
+        table_name="secondary_rows",
+        schema="main",
+        database=database,
+        columns=[TableColumn(column_name="tenant_id", type="INTEGER")],
+    )
+    chart = _chart()
+    context = _dashboard_context(
+        mocker, manager, source=secondary, chart=chart, member=True
+    )
+    rls_rule = MagicMock(clause="tenant_id = 7", group_key=None)
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        side_effect=lambda datasource: [rls_rule] if datasource.id == 2 else [],
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
+        return_value=[],
+    )
+
+    try:
+        manager.raise_for_access(query_context=context)
+        sql = secondary.get_query_str(
+            {
+                "columns": ["tenant_id"],
+                "metrics": [],
+                "filter": [],
+                "is_timeseries": False,
+                "extras": {},
+            }
+        )
+    finally:
+        engine.dispose()
+
+    assert "tenant_id = 7" in sql
 
 
 @pytest.mark.parametrize(
