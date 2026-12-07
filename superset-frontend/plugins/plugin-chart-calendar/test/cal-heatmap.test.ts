@@ -18,7 +18,9 @@
  */
 
 import * as d3 from 'd3';
+import transformData from '../src/transformData';
 import CalHeatMapImport from '../src/vendor/cal-heatmap';
+import withTimeZone from './withTimeZone';
 
 type DateFormatter = (date: Date, format: string) => string;
 type FunctionalDateFormat = (date: Date) => string;
@@ -188,6 +190,59 @@ test('Month/Week domain gives every cell in a block a distinct, non-negative pos
   );
   expect(Math.min(...junePositions)).toBeGreaterThanOrEqual(0);
 });
+
+test.each([
+  [
+    'Australia/Sydney',
+    Date.UTC(2023, 9, 1),
+    Date.UTC(2024, 0, 1),
+    [Date.UTC(2023, 9, 1), Date.UTC(2023, 10, 1), Date.UTC(2023, 11, 1)],
+  ],
+  [
+    'America/Santiago',
+    Date.UTC(2024, 8, 1),
+    Date.UTC(2024, 9, 1),
+    [Date.UTC(2024, 8, 1)],
+  ],
+] as const)(
+  'draws each UTC day within the selected months across a DST transition in %s',
+  (timeZone, from, to, expectedMonths) => {
+    withTimeZone(timeZone, () => {
+      const dayMs = 86_400_000;
+      const timestamps = Array.from(
+        { length: (to - from) / dayMs },
+        (_, i) => from + i * dayMs,
+      );
+      const records = timestamps.map((__timestamp, i) => ({
+        __timestamp,
+        count: i + 1,
+      }));
+      const { data, range, start } = transformData(
+        records,
+        ['count'],
+        from,
+        to,
+        'month',
+        'day',
+      );
+      const calendar = new CalHeatMap();
+      calendar.options.domain = 'month';
+      calendar.options.subDomain = 'day';
+      calendar.options.range = range;
+      const months = calendar.getDomain(start);
+      const cells = months.flatMap(month => calendar.getSubDomain(month));
+      const placed = calendar.options.afterLoadData(
+        data.count as Record<string, number>,
+      );
+
+      expect(months.map(month => month.getTime())).toEqual(expectedMonths);
+      expect(cells.map(cell => cell.getTime())).toEqual(timestamps);
+      expect(cells.map(cell => placed[cell.getTime() / 1000])).toEqual(
+        records.map(record => record.count),
+      );
+    });
+  },
+);
 
 test('keeps UTC data keys and values unchanged across DST transitions', () => {
   const calendar = new CalHeatMap();

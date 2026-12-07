@@ -47,6 +47,7 @@ class ImportAnnotationLayersCommand(BaseCommand):
         self.contents = contents
         self.args = args
         self.kwargs = kwargs
+        self.warnings: list[str] = []
 
     def run(self) -> None:
         """
@@ -57,6 +58,7 @@ class ImportAnnotationLayersCommand(BaseCommand):
             command = version(self.contents, *self.args, **self.kwargs)
             try:
                 command.run()
+                self.warnings = command.warnings
                 return
             except IncorrectVersionError:
                 logger.debug("File not handled by command, skipping")

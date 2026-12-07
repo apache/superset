@@ -224,10 +224,11 @@ def test_create_semantic_view_success(mocker: MockerFixture) -> None:
     ).run()
 
     assert result == mock_model
-    assert (
-        dao_view.validate_uniqueness.call_args_list
-        == [mocker.call("orders", "layer-uuid", {"db": "prod"})] * 2
-    )
+    assert dao_view.validate_uniqueness.call_args_list == [
+        # The check before the provider call takes no lock.
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=False),
+        mocker.call("orders", "layer-uuid", {"db": "prod"}, lock=True),
+    ]
 
 
 def test_create_semantic_view_configuration_already_serialized(
@@ -325,6 +326,7 @@ def test_create_semantic_view_duplicate(mocker: MockerFixture) -> None:
         "superset.commands.semantic_layer.create.SemanticViewDAO",
     )
     dao_view.validate_uniqueness.return_value = False
+    dao_view.find_twin.return_value = None
 
     mocker.patch(
         "superset.commands.semantic_layer.create.current_user_can_modify_object",
@@ -528,6 +530,7 @@ def test_create_semantic_view_duplicate_added_during_lookup(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
     dao.validate_uniqueness.side_effect = [True, False]
+    dao.find_twin.return_value = None
 
     with pytest.raises(SemanticViewCreateFailedError):
         CreateSemanticViewCommand(

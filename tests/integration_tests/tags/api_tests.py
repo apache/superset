@@ -320,7 +320,15 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
     @pytest.mark.usefixtures("create_tags")
     def test_delete_tagged_objects(self):
         self.login(ADMIN_USERNAME)
-        dashboard_id = 1
+        # Use a dashboard that exists: removing a tag from an object that cannot
+        # be found (missing or archived) is refused, since there is nothing to
+        # authorize against.
+        dashboard_id: int = (
+            db.session.query(Dashboard)
+            .filter(Dashboard.dashboard_title == "World Bank's Data")
+            .one()
+            .id
+        )
         dashboard_type = ObjectType.dashboard
         tag_names = ["example_tag_1", "example_tag_2"]
         tags = db.session.query(Tag).filter(Tag.name.in_(tag_names))
@@ -790,6 +798,13 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
 
         assert rv.status_code == 400
 
+    def test_post_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/"  # noqa: F541
+        rv = self.client.post(uri, json={"description": "no name"})
+
+        assert rv.status_code == 400
+
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("create_tags")
     def test_put_tag(self):
@@ -818,6 +833,16 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         tag_to_update = db.session.query(Tag).first()
         uri = f"api/v1/tag/{tag_to_update.id}"
         rv = self.client.put(uri, json={"foo": "bar"})
+
+        assert rv.status_code == 400
+
+    @pytest.mark.usefixtures("create_tags")
+    def test_put_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+
+        tag_to_update = db.session.query(Tag).first()
+        uri = f"api/v1/tag/{tag_to_update.id}"
+        rv = self.client.put(uri, json={"description": "new description"})
 
         assert rv.status_code == 400
 
@@ -886,6 +911,26 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             )
         )
         assert tagged_objects.count() == 2
+
+    def test_post_bulk_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/bulk_create"
+        rv = self.client.post(uri, json={"tags": [{"description": "no name"}]})
+
+        assert rv.status_code == 400
+
+    def test_post_bulk_tag_name_only(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/bulk_create"
+        rv = self.client.post(uri, json={"tags": [{"name": "bulk_name_only"}]})
+
+        assert rv.status_code == 200
+        tag = (
+            db.session.query(Tag)
+            .filter(Tag.name == "bulk_name_only", Tag.type == TagType.custom)
+            .one_or_none()
+        )
+        assert tag is not None
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     def test_post_bulk_tag_skipped_tags_perm(self):
