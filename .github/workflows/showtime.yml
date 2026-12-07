@@ -1,0 +1,338 @@
+name: 🎪 Superset Showtime
+
+# Syncs a PR's ephemeral environment to its Showtime (🎪) labels.
+#
+# Pull requests reach this through showtime-trigger.yml, which runs on
+# `pull_request` and does nothing else. `workflow_run` runs this file from the
+# default branch with the secrets and a writable token, also for fork PRs.
+# Everything the trigger run carries comes from the PR's own copy of
+# showtime-trigger.yml, so the `resolve` job trusts only what GitHub records
+# for that run (head commit, head repository and branch, actor, creation time)
+# and checks the rest through the API:
+# - the PR is the one whose head is that commit in that repository;
+# - the actor has write or admin access;
+# - for a label event, the actor's last label change on the PR before the
+#   trigger run started is a 🎪 label;
+# - for a push, the PR comes from this repository (a push to a fork's branch
+#   gets the `🎪 🔒 showtime-blocked` label, as an unauthorized push always
+#   did, since its event name can't be trusted);
+# - for a fork PR whose head is a commit Showtime has not built yet, only
+#   starting, stopping or unblocking Showtime counts as approving it; any other
+#   🎪 label change blocks it instead of rebuilding.
+# PR code is only checked out and built in the `sync` job, after all of that.
+
+on: # zizmor: ignore[dangerous-triggers] - needs workflow_run for secrets on
+  # fork PRs; the PR, actor and event are re-checked through the API before
+  # PR code is checked out, and nothing from the trigger run is interpolated
+  # into a shell `run:`
+  workflow_run:
+    workflows: ["🎪 Superset Showtime Trigger"]
+    types: [completed]
+
+  # Manual testing
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to sync"
+        required: true
+        type: number
+      sha:
+        description: "Specific SHA to deploy (optional, defaults to latest)"
+        required: false
+        type: string
+
+# Common environment variables for all jobs (non-sensitive only)
+env:
+  AWS_REGION: us-west-2
+  GITHUB_ORG: ${{ github.repository_owner }}
+  GITHUB_REPO: ${{ github.event.repository.name }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: 🎪 Check the event
+    # The trigger job only succeeds for 🎪 label changes, and for pushes and
+    # closes on PRs that carry a 🎪 label. It runs from the PR's copy, so this
+    # job checks those conditions again.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      issues: read # to read the PR's label history
+      pull-requests: write # to add the showtime-blocked label
+    outputs:
+      number: ${{ steps.check.outputs.number }}
+      sha: ${{ steps.check.outputs.sha }}
+      actor: ${{ steps.check.outputs.actor }}
+    steps:
+      - name: Find the pull request and authorize the actor
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          INPUT_PR_NUMBER: ${{ github.event.inputs.pr_number }}
+          INPUT_SHA: ${{ github.event.inputs.sha }}
+        with:
+          script: |
+            const MARK = '🎪 ';
+            const BLOCKED = '🎪 🔒 showtime-blocked';
+            const START = '🎪 ⚡ showtime-trigger-start';
+            const STOP = '🎪 🛑 showtime-trigger-stop';
+
+            const accept = (pr, sha, actor) => {
+              core.info(`Syncing PR #${pr.number} for ${actor}${sha ? ` at ${sha}` : ''}`);
+              core.setOutput('number', String(pr.number));
+              core.setOutput('sha', sha);
+              core.setOutput('actor', actor);
+            };
+            const block = async (pr, reason) => {
+              core.notice(`${reason}; adding '${BLOCKED}' to PR #${pr.number}.`);
+              if (!pr.labels.some(label => label.name === BLOCKED)) {
+                await github.rest.issues.addLabels({
+                  ...context.repo,
+                  issue_number: pr.number,
+                  labels: [BLOCKED],
+                });
+              }
+            };
+            const isAuthorized = async (username) => {
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+                  ...context.repo,
+                  username,
+                });
+                core.info(`Permission level for ${username}: ${data.permission}`);
+                return ['write', 'admin'].includes(data.permission);
+              } catch (error) {
+                if (error.status === 404) return false;
+                throw error;
+              }
+            };
+
+            // Running this by hand already needs write access.
+            if (context.eventName === 'workflow_dispatch') {
+              const { data: pr } = await github.rest.pulls.get({
+                ...context.repo,
+                pull_number: Number(process.env.INPUT_PR_NUMBER),
+              });
+              accept(pr, process.env.INPUT_SHA ?? '', context.actor);
+              return;
+            }
+
+            const run = context.payload.workflow_run;
+            // The run name ("...: <action> #<number>") comes from the PR's
+            // copy of showtime-trigger.yml, so it only picks which checks
+            // apply; each of them is verified below.
+            const match = /: (\w+) #(\d+)$/.exec(run.display_title ?? '');
+            const action = match?.[1] ?? 'unknown';
+            const named = match ? Number(match[2]) : null;
+            const actor = run.actor?.login;
+            if (!actor || !run.head_repository || !run.head_branch) {
+              core.notice(`Trigger run ${run.html_url} has no actor or head repository; nothing to do.`);
+              return;
+            }
+
+            // GitHub sets the run's head commit, repository and branch, so
+            // the PR is the one whose head is that commit in that repository.
+            const listed = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'all',
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+              per_page: 100,
+            });
+            const candidates = listed.filter(each => each.head.sha === run.head_sha
+              && each.head.repo?.full_name === run.head_repository.full_name);
+            const found = candidates.find(each => each.number === named) ?? candidates[0];
+            if (!found) {
+              core.notice(`No PR has ${run.head_sha} from ${run.head_repository.full_name} as its head (run ${run.html_url}).`);
+              return;
+            }
+            // Read the PR again for its live state and labels.
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: found.number });
+            const labels = pr.labels.map(label => label.name);
+            const fromFork = pr.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`;
+            const authorized = await isAuthorized(actor);
+            core.info(`Trigger run ${run.html_url}: ${action} on PR #${pr.number} (${pr.state}) by ${actor}`);
+
+            if (action === 'closed') {
+              if (pr.state !== 'closed' || !labels.some(name => name.startsWith(MARK))) {
+                core.notice(`PR #${pr.number} is not closed or has no 🎪 label; nothing to do.`);
+              } else if (!authorized) {
+                core.notice(`${actor} can't sync Showtime; leaving cleanup of PR #${pr.number} to the scheduled job.`);
+              } else {
+                accept(pr, '', actor);
+              }
+              return;
+            }
+
+            if (pr.state !== 'open') {
+              core.notice(`PR #${pr.number} is ${pr.state}; nothing to do.`);
+              return;
+            }
+            // A newer commit has its own trigger run.
+            if (pr.head.sha !== run.head_sha) {
+              core.notice(`PR #${pr.number} moved past ${run.head_sha}; leaving it to the newer run.`);
+              return;
+            }
+
+            if (action === 'synchronize') {
+              if (!labels.some(name => name.startsWith(MARK))) {
+                core.notice(`PR #${pr.number} has no 🎪 label; nothing to do.`);
+              } else if (!authorized || fromFork) {
+                await block(pr, `Unreviewed push to PR #${pr.number} by ${actor}`);
+              } else {
+                accept(pr, run.head_sha, actor);
+              }
+              return;
+            }
+
+            if (action !== 'labeled' && action !== 'unlabeled') {
+              core.notice(`Trigger run ${run.html_url} names no event this workflow handles.`);
+              return;
+            }
+            if (!authorized) {
+              core.notice(`${actor} can't sync Showtime; ignoring the label change on PR #${pr.number}.`);
+              return;
+            }
+            // The actor's last label change before the trigger run started
+            // has to be a 🎪 label: a trigger run for some other label could
+            // otherwise be renamed into a Showtime one.
+            const startedAt = Date.parse(run.created_at);
+            const events = await github.paginate(github.rest.issues.listEvents, {
+              ...context.repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const last = events
+              .filter(each => ['labeled', 'unlabeled'].includes(each.event)
+                && each.actor?.login === actor
+                && Date.parse(each.created_at) <= startedAt)
+              .at(-1);
+            if (!last?.label?.name?.startsWith(MARK)) {
+              core.notice(`The last label change by ${actor} on PR #${pr.number} before ${run.created_at} is not a 🎪 label; nothing to do.`);
+              return;
+            }
+            // Showtime rebuilds a PR's environment on any new commit. On a
+            // fork, a push can skip the trigger run that would block it, so
+            // a commit no environment was built from is only deployed when
+            // the label change says to: starting, stopping or unblocking.
+            const built = labels.filter(name => /^🎪 [0-9a-f]{7} /.test(name));
+            const isNewCommit = built.length > 0
+              && !built.some(name => name.startsWith(`🎪 ${run.head_sha.slice(0, 7)} `));
+            const approves = (last.event === 'labeled' && [START, STOP].includes(last.label.name))
+              || (last.event === 'unlabeled' && last.label.name === BLOCKED);
+            if (fromFork && isNewCommit && !approves) {
+              await block(pr, `PR #${pr.number} has a commit Showtime has not built (${run.head_sha.slice(0, 7)})`);
+              return;
+            }
+            accept(pr, run.head_sha, actor);
+
+  sync:
+    name: 🎪 Sync PR to desired state
+    needs: resolve
+    if: needs.resolve.outputs.number
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    # Triggers on labeled/unlabeled/synchronize/closed -- far more events per PR than
+    # typical CI's synchronize-only trigger. Without this, every event queues its own
+    # run and nothing ever supersedes a stale one, so runs pile up indefinitely on
+    # active PRs and end up starved competing for the same runner pool as everything
+    # else. cancel-in-progress is correct here, not just a queue-relief hack: this
+    # job's whole purpose is reconciling to the *current* desired state, so a run
+    # still working toward an already-superseded state is wasted work regardless of
+    # whether it's queued or mid-sync.
+    concurrency:
+      group: showtime-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: true
+
+    permissions:
+      contents: read
+      pull-requests: write # Showtime keeps its state in the PR's 🎪 labels and comments there
+
+    env:
+      # Showtime checks this user's permission again before it acts.
+      GITHUB_ACTOR: ${{ needs.resolve.outputs.actor }}
+      PR_NUMBER: ${{ needs.resolve.outputs.number }}
+      TARGET_SHA_INPUT: ${{ needs.resolve.outputs.sha }}
+
+    steps:
+      - name: Install Superset Showtime
+        run: |
+          echo "::notice::Maintainer ${GITHUB_ACTOR} triggered deploy for PR ${PR_NUMBER}"
+          pip install --upgrade superset-showtime
+          showtime version
+
+      - name: Check what actions are needed
+        id: check
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "❌ No PR number found"
+            exit 1
+          fi
+
+          # Run sync check-only with optional SHA override
+          if [[ -n "${TARGET_SHA_INPUT}" ]]; then
+            OUTPUT=$(python -m showtime sync "$PR_NUMBER" --check-only --sha "${TARGET_SHA_INPUT}")
+          else
+            OUTPUT=$(python -m showtime sync "$PR_NUMBER" --check-only)
+          fi
+          echo "$OUTPUT"
+
+          # Extract the outputs we need for conditional steps
+          BUILD=$(echo "$OUTPUT" | grep "build_needed=" | cut -d'=' -f2)
+          SYNC=$(echo "$OUTPUT" | grep "sync_needed=" | cut -d'=' -f2)
+          PR_NUM_OUT=$(echo "$OUTPUT" | grep "pr_number=" | cut -d'=' -f2)
+          TARGET_SHA=$(echo "$OUTPUT" | grep "target_sha=" | cut -d'=' -f2)
+
+          {
+            echo "build_needed=$BUILD"
+            echo "sync_needed=$SYNC"
+            echo "pr_number=$PR_NUM_OUT"
+            echo "target_sha=$TARGET_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout PR code (only if build needed)
+        if: steps.check.outputs.build_needed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.check.outputs.target_sha }}
+          persist-credentials: false
+          # Building fork PR code is Showtime's purpose: this job only runs once
+          # the resolve job has authorized the actor and the commit, so this
+          # checkout is an explicit, authorized opt-in rather than an automatic one.
+          allow-unsafe-pr-checkout: true
+
+      - name: Setup Docker Environment (only if build needed)
+        if: steps.check.outputs.build_needed == 'true'
+        uses: $/.github/actions/setup-docker
+        with:
+          dockerhub-user: ${{ secrets.DOCKERHUB_USER }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+          build: "true"
+          install-docker-compose: "false"
+
+      - name: Execute sync (handles everything)
+        if: steps.check.outputs.sync_needed == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          CHECK_PR_NUMBER: ${{ steps.check.outputs.pr_number }}
+          CHECK_TARGET_SHA: ${{ steps.check.outputs.target_sha }}
+        run: |
+          if [[ -n "$CHECK_TARGET_SHA" ]]; then
+            python -m showtime sync "$CHECK_PR_NUMBER" --sha "$CHECK_TARGET_SHA"
+          else
+            python -m showtime sync "$CHECK_PR_NUMBER"
+          fi
