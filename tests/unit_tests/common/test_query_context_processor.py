@@ -17,7 +17,7 @@
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import numpy as np
@@ -36,7 +36,7 @@ from superset.common.query_context_processor import (
 from superset.connectors.sqla.models import SqlaTable
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import json as superset_json
-from superset.utils.core import GenericDataType
+from superset.utils.core import DatasourceType, GenericDataType
 from superset.utils.date_parser import get_past_or_future
 
 
@@ -75,6 +75,9 @@ def _wire_contribution_totals(mock_query_context: MagicMock) -> None:
     query: QueryObject
     for query in mock_query_context.queries:
         assert query.datasource is not None
+        query.datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = (
+            False
+        )
         query.datasource.database.extra = "{}"
         query.datasource.database.get_embedded_fallback_credentials.return_value = None
         query.datasource.database.embedded_fallback_applies.return_value = False
@@ -159,6 +162,141 @@ def test_query_cache_key_binds_annotation_data_to_requesting_user(processor):
         call.kwargs["annotation_context"] for call in query_obj.cache_key.call_args_list
     ]
     assert contexts[0] != contexts[1]
+
+
+@pytest.mark.parametrize(
+    ("result_format", "is_download", "engine_has_cap", "keyed_apart"),
+    [
+        (ChartDataResultFormat.CSV, False, True, True),
+        (ChartDataResultFormat.XLSX, False, True, True),
+        (ChartDataResultFormat.JSON, True, True, True),
+        (ChartDataResultFormat.JSON, False, True, False),
+        (ChartDataResultFormat.ARROW, False, True, False),
+        (ChartDataResultFormat.CSV, False, False, False),
+    ],
+)
+def test_query_cache_key_separates_uncapped_downloads(
+    processor: QueryContextProcessor,
+    result_format: ChartDataResultFormat,
+    is_download: bool,
+    engine_has_cap: bool,
+    keyed_apart: bool,
+) -> None:
+    """
+    Downloads skip the engine fetch memory cap, so on engines that have one
+    they must not share a cache entry with capped on-screen results.
+    """
+    processor._query_context.result_format = result_format
+    processor._query_context.is_download = is_download
+    datasource = cast(MagicMock, processor._qc_datasource)
+    db_engine_spec = datasource.database.db_engine_spec
+    db_engine_spec.has_fetch_memory_cap.return_value = engine_has_cap
+    query_obj = MagicMock()
+    query_obj.annotation_layers = []
+
+    with patch("superset.common.query_context_processor.security_manager"):
+        processor.query_cache_key(query_obj)
+
+    kwargs = query_obj.cache_key.call_args.kwargs
+    if keyed_apart:
+        assert kwargs["fetch_memory_cap"] is False
+    elif engine_has_cap:
+        assert kwargs["fetch_memory_cap"] == db_engine_spec.get_fetch_memory_cap()
+    else:
+        assert "fetch_memory_cap" not in kwargs
+
+
+@pytest.mark.parametrize(
+    ("result_format", "is_download", "engine_name", "expected_key_count"),
+    [
+        (ChartDataResultFormat.JSON, False, "bigquery", 4),
+        (ChartDataResultFormat.ARROW, False, "bigquery", 4),
+        (ChartDataResultFormat.CSV, False, "bigquery", 1),
+        (ChartDataResultFormat.XLSX, False, "bigquery", 1),
+        (ChartDataResultFormat.JSON, True, "bigquery", 1),
+        (ChartDataResultFormat.JSON, False, "base", 1),
+    ],
+)
+def test_query_cache_key_tracks_fetch_memory_budget(
+    processor: QueryContextProcessor,
+    app: Flask,
+    mocker: MockerFixture,
+    result_format: ChartDataResultFormat,
+    is_download: bool,
+    engine_name: str,
+    expected_key_count: int,
+) -> None:
+    """Changing the budget invalidates rendered results, but not downloads."""
+    from superset.common.query_object import QueryObject
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    processor._query_context.result_format = result_format
+    processor._query_context.is_download = is_download
+    datasource = cast(MagicMock, processor._qc_datasource)
+    datasource.database.db_engine_spec = (
+        BigQueryEngineSpec if engine_name == "bigquery" else BaseEngineSpec
+    )
+    datasource.uid = "table__1"
+    datasource.changed_on = None
+    datasource.get_extra_cache_keys.return_value = []
+    query_obj = QueryObject()
+    keys = []
+    with patch(
+        "superset.common.query_context_processor.security_manager",
+        new_callable=MagicMock,
+    ) as security:
+        security.get_rls_cache_key.return_value = []
+        for budget in (200, 100, 1, None, 0):
+            mocker.patch.dict(app.config, {"BQ_FETCH_MAX_MB": budget})
+            keys.append(processor.query_cache_key(query_obj))
+
+    assert len(set(keys)) == expected_key_count
+    assert keys[-2] == keys[-1]  # None and zero both disable the cap.
+
+
+@pytest.mark.parametrize(
+    ("result_format", "is_download", "cap_disabled"),
+    [
+        (ChartDataResultFormat.CSV, False, True),
+        (ChartDataResultFormat.XLSX, False, True),
+        # "Export to .JSON" is a download of a JSON result.
+        (ChartDataResultFormat.JSON, True, True),
+        (ChartDataResultFormat.JSON, False, False),
+        (ChartDataResultFormat.ARROW, False, False),
+    ],
+)
+def test_execute_query_object_skips_fetch_memory_cap_for_downloads(
+    processor: QueryContextProcessor,
+    result_format: ChartDataResultFormat,
+    is_download: bool,
+    cap_disabled: bool,
+) -> None:
+    """
+    Downloads are not rendered in the browser, so the datasource query runs
+    without the engine fetch memory cap; rendered results keep it.
+    """
+    from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
+
+    processor._query_context.result_format = result_format
+    processor._query_context.is_download = is_download
+    seen: list[bool] = []
+
+    def get_query_result(_: Any) -> MagicMock:
+        seen.append(is_fetch_memory_cap_disabled())
+        return MagicMock()
+
+    cast(
+        MagicMock, processor._qc_datasource
+    ).get_query_result.side_effect = get_query_result
+    with patch(
+        "superset.common.query_context_processor.chart_query_cancel_requested",
+        return_value=False,
+    ):
+        processor._execute_query_object(MagicMock())
+
+    assert seen == [cap_disabled]
+    assert is_fetch_memory_cap_disabled() is False
 
 
 def test_annotation_cache_key_binds_the_source_connection_embedded_identity(
@@ -1664,6 +1802,84 @@ def test_ensure_totals_available_updates_cache_values():
     )
 
 
+def test_ensure_totals_available_contribution_without_options():
+    """
+    A contribution entry with no ``options`` key is valid input, since
+    ``options`` is optional in the post-processing schema.
+    ensure_totals_available must create ``options`` rather than raising
+    ``KeyError``, which previously escaped as a 500.
+    """
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.uid = "test_datasource"
+    mock_datasource.database.db_engine_spec.engine = "postgresql"
+    mock_datasource.cache_timeout = None
+    mock_datasource.changed_on = None
+
+    # Main query carries a contribution operation with no options dict.
+    main_query = QueryObject(
+        datasource=mock_datasource,
+        columns=["brokerage"],
+        metrics=["Amount In"],
+        row_limit=50000,
+        post_processing=[{"operation": "contribution"}],
+    )
+    # Totals query: no columns, has metrics, no post-processing.
+    totals_query = QueryObject(
+        datasource=mock_datasource,
+        columns=[],
+        metrics=["Amount In"],
+        row_limit=50000,
+        post_processing=[],
+    )
+
+    mock_query_context = MagicMock()
+    mock_query_context.force = False
+    mock_query_context.datasource = mock_datasource
+    mock_query_context.queries = [main_query, totals_query]
+    mock_query_context.result_type = "full"
+    mock_query_context.cache_values = {
+        "datasource": {"type": "table", "id": 1},
+        "queries": [
+            {
+                "columns": ["brokerage"],
+                "metrics": ["Amount In"],
+                "row_limit": 50000,
+                "post_processing": [{"operation": "contribution"}],
+            },
+            {
+                "columns": [],
+                "metrics": ["Amount In"],
+                "row_limit": 50000,
+                "post_processing": [],
+            },
+        ],
+        "result_type": "full",
+        "result_format": "json",
+    }
+    mock_query_context.is_async_execution = False
+    _wire_contribution_totals(mock_query_context)
+
+    processor = QueryContextProcessor(mock_query_context)
+    processor._qc_datasource = mock_datasource
+
+    mock_query_result = MagicMock()
+    mock_query_result.df = pd.DataFrame({"Amount In": [40771550101.81883]})
+
+    with patch.object(
+        mock_query_context, "get_query_result", return_value=mock_query_result
+    ):
+        # Must not raise KeyError: 'options'.
+        processor.ensure_totals_available()
+
+    assert main_query.post_processing[0]["options"]["contribution_totals"] == {
+        "Amount In": 40771550101.81883
+    }
+
+
 def test_get_df_payload_validates_before_cache_key_generation():
     """
     Test that get_df_payload calls validate() before generating cache key.
@@ -1683,6 +1899,7 @@ def test_get_df_payload_validates_before_cache_key_generation():
     mock_datasource.uid = "test_datasource"
     mock_datasource.cache_timeout = None
     mock_datasource.database.db_engine_spec.engine = "postgresql"
+    mock_datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
     mock_datasource.database.extra = "{}"
     mock_datasource.database.get_embedded_fallback_credentials.return_value = None
     mock_datasource.database.embedded_fallback_applies.return_value = False
@@ -2458,9 +2675,11 @@ def test_grouping_sets_fallback_handles_adhoc_and_physical_columns() -> None:
     processor._qc_datasource = mock_datasource
 
     captured_columns: list[list[Any]] = []
+    captured_limits: list[int | None] = []
 
     def fake_get_query_result(sub_query: QueryObject) -> QueryResult:
         captured_columns.append(copy.copy(sub_query.columns))
+        captured_limits.append(sub_query.row_limit)
         return QueryResult(
             df=pd.DataFrame({"metric": [1]}),
             query="SELECT 1",
@@ -2478,6 +2697,7 @@ def test_grouping_sets_fallback_handles_adhoc_and_physical_columns() -> None:
     assert captured_columns[1] == [adhoc_col]
     # Grand total level has no groupby columns.
     assert captured_columns[2] == []
+    assert captured_limits == [None, None, None]
 
 
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
@@ -2529,6 +2749,136 @@ def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
     # ...and the requested offset is applied exactly once, to the combined
     # result: 2 + 1 = 3 total rows in, minus an offset of 1 = 2 rows out.
     assert len(result.df) == 2
+
+
+def test_semantic_grouping_sets_fallback_bounds_each_level(app: Flask) -> None:
+    """A semantic rollup must refuse incomplete levels before showing totals."""
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import QueryResult
+
+    datasource: MagicMock = MagicMock()
+    datasource.type = "semantic_view"
+    query: QueryObject = QueryObject(
+        datasource=datasource,
+        columns=["region"],
+        grouping_sets=[["region"], []],
+        row_limit=3,
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = datasource
+
+    def execute(sub_query: QueryObject) -> QueryResult:
+        assert sub_query.row_limit == 3
+        assert sub_query.row_offset == 0
+        return QueryResult(
+            df=pd.DataFrame({"sales": [1, 2]}),
+            query="SELECT sales",
+            duration=timedelta(0),
+        )
+
+    datasource.get_query_result.side_effect = execute
+    result: QueryResult = processor._grouping_sets_fallback(query)
+    assert len(result.df) == 4
+    assert datasource.get_query_result.call_count == 2
+
+    datasource.get_query_result.reset_mock()
+
+    def full_level(sub_query: QueryObject) -> QueryResult:
+        return QueryResult(
+            df=pd.DataFrame({"sales": [1, 2, 3]}),
+            query="SELECT sales",
+            duration=timedelta(0),
+        )
+
+    datasource.get_query_result.side_effect = full_level
+    with pytest.raises(QueryObjectValidationError, match="Pivot Table.*limit"):
+        processor._grouping_sets_fallback(query)
+    assert datasource.get_query_result.call_count == 1
+
+
+def test_semantic_grouping_sets_fallback_rejects_too_many_levels(app: Flask) -> None:
+    """The fallback must reject large rollups before any provider call."""
+    from superset.common.query_object import QueryObject
+
+    datasource: MagicMock = MagicMock()
+    datasource.type = "semantic_view"
+    query: QueryObject = QueryObject(
+        datasource=datasource,
+        columns=["region"],
+        grouping_sets=[["region"]] * 10,
+        row_limit=3,
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = datasource
+
+    with pytest.raises(QueryObjectValidationError, match="Pivot Table.*levels"):
+        processor._grouping_sets_fallback(query)
+    datasource.get_query_result.assert_not_called()
+
+
+def test_semantic_grouping_sets_fallback_caps_saved_limit(app: Flask) -> None:
+    """A saved high cell limit cannot bypass the per-level query bound."""
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import QueryResult
+
+    datasource: MagicMock = MagicMock()
+    datasource.type = "semantic_view"
+    query: QueryObject = QueryObject(
+        datasource=datasource,
+        columns=["region"],
+        grouping_sets=[["region"]],
+        row_limit=50000,
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = datasource
+
+    def execute(sub_query: QueryObject) -> QueryResult:
+        assert sub_query.row_limit == 10000
+        return QueryResult(
+            df=pd.DataFrame({"sales": [1]}),
+            query="SELECT sales",
+            duration=timedelta(0),
+        )
+
+    datasource.get_query_result.side_effect = execute
+    processor._grouping_sets_fallback(query)
+    datasource.get_query_result.assert_called_once()
+
+    with patch.dict(app.config, {"ROW_LIMIT": 5}):
+        datasource.get_query_result.reset_mock()
+
+        def config_capped(sub_query: QueryObject) -> QueryResult:
+            assert sub_query.row_limit == 5
+            return execute_result
+
+        execute_result: QueryResult = QueryResult(
+            df=pd.DataFrame({"sales": [1]}),
+            query="SELECT sales",
+            duration=timedelta(0),
+        )
+        datasource.get_query_result.side_effect = config_capped
+        processor._grouping_sets_fallback(query)
+        datasource.get_query_result.assert_called_once()
+
+
+def test_semantic_grouping_sets_fallback_refuses_saved_offset(app: Flask) -> None:
+    """A saved offset cannot remove totals from a semantic pivot."""
+    from superset.common.query_object import QueryObject
+
+    datasource: MagicMock = MagicMock()
+    datasource.type = "semantic_view"
+    query: QueryObject = QueryObject(
+        datasource=datasource,
+        columns=["region"],
+        grouping_sets=[["region"]],
+        row_offset=1,
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = datasource
+
+    with pytest.raises(QueryObjectValidationError, match="Pivot Table pagination"):
+        processor._grouping_sets_fallback(query)
+    datasource.get_query_result.assert_not_called()
 
 
 def test_grouping_sets_fallback_mixed_levels_exact() -> None:
@@ -3096,8 +3446,9 @@ def test_semantic_annotation_generation_versions_sql_parent(
     assert old == {
         "user_id": 42,
         "source_rls": {"7": ["scope"]},
-        "semantic_filter_protocol": "semantic-null-filters-v1",
+        "semantic_filter_protocol": "semantic-null-filters-v2",
         "source_versions": {"7": view.metadata_generation},
+        "semantic_series_rank": "first-metric-v1",
     }
     assert new != old
     assert new["user_id"] == old["user_id"]
@@ -3305,19 +3656,34 @@ def test_semantic_annotation_null_protocol_versions_parent_cache(
     assert current_key != legacy_key
     assert context == {
         **legacy_context,
-        "semantic_filter_protocol": "semantic-null-filters-v1",
+        "semantic_filter_protocol": "semantic-null-filters-v2",
         "source_versions": {"7": view.metadata_generation},
+        "semantic_series_rank": "first-metric-v1",
     }
 
 
-def test_get_df_payload_keeps_dataset_validation_type() -> None:
-    """A SQL dataset's run-time validation failure keeps its type in the payload."""
+@pytest.mark.parametrize(
+    "datasource_type, expected",
+    [
+        ("table", "Columns missing in dataset: ['missing']"),
+        (
+            DatasourceType.SEMANTIC_VIEW,
+            "Fields missing in semantic view: ['missing']. Reselect them from the "
+            "semantic view; they may have been renamed or removed.",
+        ),
+    ],
+)
+def test_get_df_payload_keeps_dataset_validation_type(
+    datasource_type: str, expected: str
+) -> None:
+    """A run-time validation failure keeps its type and names the source kind."""
     from superset.common.query_object import QueryObject
     from superset.exceptions import QueryObjectValidationMessage
 
     mock_query_context = MagicMock()
     mock_query_context.force = False
     mock_datasource = MagicMock()
+    mock_datasource.type = datasource_type
     mock_datasource.column_names = ["col1"]
     processor = QueryContextProcessor(mock_query_context)
     processor._qc_datasource = mock_datasource
@@ -3341,7 +3707,7 @@ def test_get_df_payload_keeps_dataset_validation_type() -> None:
         payload = processor.get_df_payload(query_obj)
 
     assert isinstance(payload["error"], QueryObjectValidationMessage)
-    assert payload["error"] == "Columns missing in dataset: ['missing']"
+    assert payload["error"] == expected
     cache.set_query_result.assert_not_called()
 
 

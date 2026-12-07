@@ -24,8 +24,6 @@ attrs==25.3.0
     #   requests-cache
 babel==2.17.0
     # via flask-babel
-backoff==2.2.1
-    # via apache-superset (pyproject.toml)
 backports-zstd==1.6.0
     # via flask-compress
 bcrypt==4.3.0
@@ -44,7 +42,7 @@ cachelib==0.17.0
     # via
     #   flask-caching
     #   flask-session
-cachetools==7.3.1
+cachetools==8.0.3
     # via apache-superset (pyproject.toml)
 cattrs==25.1.1
     # via requests-cache
@@ -103,7 +101,7 @@ email-validator==2.2.0
     # via flask-appbuilder
 et-xmlfile==2.0.0
     # via openpyxl
-filelock==3.20.3
+filelock==4.3.2
     # via -r requirements/base.in
 flask==3.1.3
     # via
@@ -168,11 +166,11 @@ greenlet==3.5.6
     #   apache-superset (pyproject.toml)
     #   shillelagh
     #   sqlalchemy
-gunicorn==26.2.0
+gunicorn==27.0.1
     # via apache-superset (pyproject.toml)
 hashids==1.3.1
     # via apache-superset (pyproject.toml)
-holidays==0.107
+holidays==0.109
     # via apache-superset (pyproject.toml)
 humanize==4.12.3
     # via apache-superset (pyproject.toml)
@@ -181,6 +179,8 @@ idna==3.20
     #   email-validator
     #   requests
     #   url-normalize
+invoke==3.0.3
+    # via paramiko
 isodate==0.7.2
     # via
     #   apache-superset (pyproject.toml)
@@ -193,7 +193,7 @@ jinja2==3.1.6
     # via
     #   flask
     #   flask-babel
-jsonpath-ng==1.13.0
+jsonpath-ng==1.17.0
     # via apache-superset (pyproject.toml)
 jsonschema==4.23.0
     # via
@@ -223,7 +223,7 @@ markupsafe==3.0.2
     #   mako
     #   werkzeug
     #   wtforms
-marshmallow==4.3.1
+marshmallow==4.4.0
     # via
     #   apache-superset (pyproject.toml)
     #   flask-appbuilder
@@ -237,8 +237,10 @@ marshmallow-union==0.1.15.post1
     # via apache-superset (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
-msgpack==1.2.3
-    # via apache-superset (pyproject.toml)
+msgpack==1.2.4
+    # via
+    #   -r requirements/base.in
+    #   apache-superset (pyproject.toml)
 msgspec==0.19.0
     # via flask-session
 nh3==0.3.7
@@ -268,7 +270,7 @@ packaging==25.0
     #   shillelagh
 pandas==3.1.1
     # via apache-superset (pyproject.toml)
-paramiko==3.5.1
+paramiko==5.1.0
     # via
     #   apache-superset (pyproject.toml)
     #   sshtunnel
@@ -287,17 +289,17 @@ pyarrow==26.0.1
     #   -r requirements/base.in
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
-pyasn1==0.6.4
+pyasn1==0.6.5
     # via pyasn1-modules
 pyasn1-modules==0.4.2
     # via google-auth
 pycparser==2.22
     # via cffi
-pydantic==2.14.3
+pydantic==2.14.4
     # via
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pygeohash==3.2.2
     # via apache-superset (pyproject.toml)
@@ -315,6 +317,8 @@ pyopenssl==26.4.0
     #   -r requirements/base.in
     #   shillelagh
 pyparsing==3.3.3
+    # via apache-superset (pyproject.toml)
+python-backoff==3.1.0
     # via apache-superset (pyproject.toml)
 python-calamine==0.8.2
     # via pandas
@@ -353,7 +357,9 @@ requests-cache==1.2.1
 rfc3339-validator==0.1.4
     # via openapi-schema-validator
 rich==13.9.4
-    # via flask-limiter
+    # via
+    #   apache-superset (pyproject.toml)
+    #   flask-limiter
 rison==2.0.1
     # via apache-superset (pyproject.toml)
 rpds-py==0.25.0
@@ -364,7 +370,7 @@ setuptools==84.0.0
     # via -r requirements/base.in
 shillelagh==1.4.5
     # via apache-superset (pyproject.toml)
-simplejson==4.2.0
+simplejson==4.3.0
     # via apache-superset (pyproject.toml)
 six==1.17.0
     # via
@@ -374,7 +380,7 @@ six==1.17.0
     #   wtforms-json
 slack-sdk==3.46.0
     # via apache-superset (pyproject.toml)
-sqlalchemy==2.0.55
+sqlalchemy==2.0.58
     # via
     #   apache-superset (pyproject.toml)
     #   alembic
@@ -392,7 +398,7 @@ sqlalchemy-utils==0.43.0
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
     #   flask-appbuilder
-sqlglot==30.24.0
+sqlglot==30.31.0
     # via
     #   apache-superset (pyproject.toml)
     #   apache-superset-core
@@ -433,7 +439,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-watchdog==6.0.0
+watchdog==7.1.0
     # via apache-superset (pyproject.toml)
 wcwidth==0.2.13
     # via prompt-toolkit
@@ -457,7 +463,7 @@ wtforms-json==0.3.5
     # via apache-superset (pyproject.toml)
 xlrd==2.0.2
     # via pandas
-xlsxwriter==3.3.1
+xlsxwriter==3.3.4
     # via
     #   apache-superset (pyproject.toml)
     #   pandas

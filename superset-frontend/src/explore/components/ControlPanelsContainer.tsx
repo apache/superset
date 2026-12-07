@@ -35,8 +35,8 @@ import {
   QueryFormData,
   DatasourceType,
   isDefined,
+  isAdhocColumn,
   JsonValue,
-  NO_TIME_RANGE,
   usePrevious,
   isFeatureEnabled,
   FeatureFlag,
@@ -74,6 +74,7 @@ import {
 import Tabs from '@superset-ui/core/components/Tabs';
 import { PluginContext } from 'src/components';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
 
 import { getSectionsToRender } from 'src/explore/controlUtils';
 import { ExploreActions } from 'src/explore/actions/exploreActions';
@@ -85,6 +86,7 @@ import { ExploreAlert } from './ExploreAlert';
 import { RunQueryButton } from './RunQueryButton';
 import { CONTROL_SECTIONS_ID, Operators } from '../constants';
 import { Clauses } from './controls/FilterControl/types';
+import { useDefaultTimeFilter } from './controls/DateFilterControl/utils';
 import StashFormDataContainer from './StashFormDataContainer';
 
 const TABS_KEYS = {
@@ -303,6 +305,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
   const theme = useTheme();
   const pluginContext = useContext(PluginContext);
   const { showConfirm, ConfirmModal } = useConfirmModal();
+  const { addWarningToast } = useToasts();
 
   const prevState = usePrevious(props.exploreState);
   const prevDatasource = usePrevious(props.exploreState.datasource);
@@ -318,13 +321,11 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     string[] | undefined
   >(state => state.explore.controlsTransferred);
 
-  const defaultTimeFilter = useSelector<ExplorePageState>(
-    state => state.common?.conf?.DEFAULT_TIME_FILTER || NO_TIME_RANGE,
-  );
+  const defaultTimeFilter = useDefaultTimeFilter(props.exploreState.datasource);
 
   const { form_data, actions } = props;
   const { setControlValue } = actions;
-  const { x_axis, adhoc_filters } = form_data;
+  const { x_axis, adhoc_filters, granularity_sqla } = form_data;
 
   const previousXAxis = usePrevious(x_axis);
 
@@ -436,6 +437,24 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     props.exploreState.datasource,
     showConfirm,
   ]);
+
+  useEffect(() => {
+    if (
+      x_axis &&
+      (previousXAxis === undefined || x_axis !== previousXAxis) &&
+      isAdhocColumn(x_axis) &&
+      !granularity_sqla
+    ) {
+      addWarningToast(
+        t(
+          `The X-axis is a SQL expression, so time range filtering is not ` +
+            `applied automatically. Without a time filter, queries may scan ` +
+            `the entire table. Add a filter on your dataset's time column in ` +
+            `the Filters section to limit the rows read.`,
+        ),
+      );
+    }
+  }, [x_axis, previousXAxis, granularity_sqla, addWarningToast]);
 
   useEffect(() => {
     let shouldUpdateControls = false;
@@ -612,8 +631,8 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
         if (!controls?.time_range?.value && isTemporalRange(valueToBeDeleted)) {
           const count = values.filter(isTemporalRange).length;
           if (count === 1) {
-            // if temporal filter's value is "No filter", prevent deletion
-            // otherwise reset the value to "No filter"
+            // if the temporal filter has the default time range, prevent
+            // deletion, otherwise reset it to the default time range
             if (valueToBeDeleted.comparator === defaultTimeFilter) {
               return t(
                 `You cannot delete the last temporal filter as it's used for time range filters in dashboards.`,
@@ -701,6 +720,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
         <span
           css={(theme: SupersetTheme) => css`
             font-size: ${theme.fontSize}px;
+            font-weight: ${theme.fontWeightStrong};
             line-height: 1.3;
           `}
         >

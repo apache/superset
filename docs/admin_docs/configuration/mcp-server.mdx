@@ -173,6 +173,29 @@ Chart configuration examples use plain number formats. Currency formatting shoul
 come from user instructions or verified source metadata, not a field name such
 as sales, revenue or CPC.
 
+## Metric discovery refusals
+
+An unscoped `list_metrics` call returns usable metrics even when a visible semantic
+view refuses discovery. Its response includes:
+
+- `incomplete`: `true` if any source could not be fully discovered. Clients must
+  disclose partial coverage and must not infer that omitted metrics do not exist.
+- `refused_views`: structured markers such as `[{"view_id": 5}]` for visible views
+  that refused discovery. Markers contain only the safe view ID, never provider
+  details, and apply to the whole scan regardless of the requested page.
+
+A view that refuses while loading metrics, columns or compatible dimensions
+contributes no metrics, including any collected before that refusal. `total_count`
+and `total_pages` describe only the usable subset. An entirely refused catalog
+returns no metrics with `incomplete: true`; it is not evidence of an empty catalog.
+Successful discovery with no failures returns `incomplete: false` and
+`refused_views: []`.
+
+Continue discovery using the returned sources, or use `dataset_id` or `view_id`
+to scope a request to a known source. A scoped semantic-view refusal still returns
+`AccessDenied`. Unexpected provider failures retain safe warnings and partial
+results from other sources, set `incomplete: true`, and do not create refusal markers.
+
 ## Bounding dashboard dataset metadata
 
 `get_dashboard_datasets` lists a dashboard's datasets and semantic views with
@@ -204,7 +227,8 @@ server's configured byte limit.
 ## Dashboard filter notifications
 
 `apply_dashboard_filters` supports exact-match select filters without inverse
-selection, time filters, numeric range filters, and time-grain filters. Range
+selection, time filters, numeric range filters, time-grain filters, and
+time-column filters. Range
 bounds must be finite numbers representable as floats, or null; booleans are
 rejected. Range permalink labels use the dashboard's smart number formatting
 with ASCII minus signs, falling back to plain numeric representations if
@@ -425,6 +449,100 @@ support ([#44169](https://github.com/apache/superset/pull/44169)). MCP delegates
 writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
+
+## Canvas authoring and recovery
+
+Canvas tools require the `CANVAS` feature flag and the caller's Canvas permissions.
+Agents change canvas content only through drafts, including one-off fixes, and
+publish a draft only when the user explicitly asks. `create_canvas` always publishes
+an empty canvas; initial `ops` are applied to a draft of it, and the response
+carries that draft's `token`, `draft_url` and `draft_revision`. If an initial
+operation fails, neither the canvas nor the draft is retained. To change an
+existing canvas, call `create_canvas_draft` and use the returned token and draft
+revision with `apply_canvas_draft_ops`. Only an explicit `commit_canvas_draft`
+publishes draft changes. The server's instructions to agents say the same: edit in a draft,
+hand the user the draft link, and call `commit_canvas_draft` only when the user
+asks to publish. That is guidance to the model, not a permission check; set
+`MCP_CANVAS_AGENT_PUBLISH = False` to remove `commit_canvas_draft` and keep
+publishing in the UI. The instructions then tell agents to hand drafts to the
+user to publish.
+
+`get_canvas_data` returns the data behind a canvas's widgets in one call (title,
+row count, columns and up to `max_rows` rows per placement, in layout order),
+for questions about what a canvas shows. Like `preview_widget`, it is refused
+while a conversation is scoped to dashboard filters.
+
+The native tool input schemas and `search_tools` results configured with
+`MCP_TOOL_SEARCH_CONFIG["include_schemas"] = True` expose the canonical operation
+grammar: `add`, `move`, `remove`, `set_props`, `place`, `set_scope`, and
+`set_settings`, selected by the required `op` field. Arguments remain flat
+(`token`, `revision`, `ops` for draft operations),
+and operation fields use camelCase. Draft operation batches must be nonempty.
+Native compact descriptions retain the input schema. Search results with
+`include_schemas=False` deliberately omit schemas; flat Canvas tools have no
+separate `request` instructions channel. Retrieve the full schema before
+authoring operations, rather than relying on a truncated description.
+
+An `add` operation supplies exactly one of `widgetId` (an existing widget) or
+`widgetType` (a new widget). New-widget fields such as `props` and `name` cannot
+be combined with `widgetId`. Use `get_widget_control_schema` for the selected
+widget type's props. Omitting `move.layout` preserves the existing placement
+layout when its parent is unchanged; moving to another parent allows reflow.
+`set_scope.scope` and `set_settings.value` are required fields that accept `null`
+to reset the specified override. Explicit resets survive a draft commit.
+
+Chart, table, and filter placements reference a `widgetId`. Their effective
+content is in the response's `widgets` map, including staged draft content.
+`set_props` replaces the entire props object. For a follow-up dimension edit,
+read `get_canvas_draft`, copy the effective props, update `dataBinding.dimensions`,
+and submit the complete replacement to preserve unrelated props. A new widget removed from all placements
+before commit is not published; any surviving placement keeps that widget.
+
+Canvas error results add an optional `error_type` while retaining `error`,
+validation `errors` with paths, and `operation` when an operation index is known.
+Top-level MCP argument/transport errors, permission denials, missing canvases, and
+unsupported definition versions retain their existing responses.
+
+| `error_type` | Meaning | Recovery |
+| --- | --- | --- |
+| `ValidationError` | Invalid canvas metadata, operations, or resulting definition. | Correct the reported fields; a rejected batch leaves the draft unchanged. |
+| `DraftUnavailable` | The token is malformed, unknown, expired, committed, discarded, or owned by another caller. These cases are intentionally indistinguishable. | Obtain an authorized fresh draft if needed; do not infer a reason or replay automatically. |
+| `DraftRevisionConflict` | The submitted draft revision differs from the loaded draft. | Reload the draft and base subsequent changes on its current revision. |
+| `CanvasRevisionConflict` | The published canvas changed before a mutating commit or conflicted with initial operations. | Start a fresh draft after a rejected mutating commit. |
+| `WidgetRevisionConflict` | A shared widget changed even though the canvas did not. `changed_widgets` identifies the conflicts and `canvas_changed` is `false`. | Start a fresh draft; the rejected commit publishes none of its changes. |
+
+Revision fields identify the state actually observed by the command:
+
+| Field | Meaning |
+| --- | --- |
+| `base_revision` | Published canvas revision from which the draft was forked. |
+| `draft_revision` | Current loaded draft revision, when available. Use a successful draft response's `revision` for its next write. |
+| `current_canvas_revision` | Published canvas revision observed at a canvas/widget conflict check, when available; never a widget revision. |
+| `canvas_revision` | Published revision returned by a successful commit, including an empty draft close. |
+| `revision` | Compatibility field: the draft revision for draft responses/revision conflicts, or the observed canvas revision for canvas/widget conflicts and direct canvas writes. Prefer the explicit fields when interpreting conflicts. |
+
+Unavailable revisions are omitted. Validation does not load a token merely to
+enrich an error, and `DraftUnavailable` reveals no revisions. A stale draft
+revision is checked before publishing or closing. For a mutating commit, a
+canvas conflict takes precedence over any widget conflicts; missing widget IDs
+must not be inferred from that response. An empty draft closes successfully
+without writing or incrementing the canvas, even if the published canvas changed
+since the fork, and reports the published revision observed by the command.
+A draft whose changes cancel out, for example adding a new widget and then
+removing it, is not empty: committing it publishes a new canvas revision, as
+publishing the same operations without a draft would, and returns
+`CanvasRevisionConflict` if the canvas changed since the fork.
+
+For ranked results, specify both ordering and a limit in `dataBinding`, for
+example `"orderBy": [{"field": "total_amount", "descending": true}], "rowLimit": 5`.
+Use a saved metric name or the equivalent ad hoc metric label as the sort field.
+Ascending order selects the smallest aggregates. A limit alone does not imply
+ordering. The canvas page and `preview_widget` execute the binding through the
+same chart-data pipeline, including dataset access checks. Preview rows, columns,
+and permitted query text are evidence of the query that ran; they do not establish
+that the binding answers a natural-language request. Query text requires
+`can_view_query` on `Dashboard`. Visual rendering is optional and separate from
+query execution.
 
 ## Quick Start
 
@@ -962,6 +1080,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_DEV_USERNAME`   | --            | Superset username for development mode (no auth)                                                                                                                                                                                                                             |
 | `MCP_STATELESS_HTTP` | `True`        | Streamable-HTTP session mode. `True` gives each request a fresh, ephemeral transport, torn down as soon as that request completes; a client disconnecting mid-tool-call can crash not just its own session but other concurrent sessions on the same worker. `False` keeps the transport alive for the session's lifetime, avoiding that crash, but requires session-affinity routing on `Mcp-Session-Id` for multi-pod deployments (see [Multi-Pod (Kubernetes)](#multi-pod-kubernetes)). |
 | `MCP_RBAC_ENABLED`   | `True`        | Enforce Superset's role-based access control on MCP tool calls. When `True`, each tool checks that the authenticated user has the required FAB permission before executing. Disable only for testing or trusted-network deployments.                                         |
+| `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvas drafts. `False` removes `commit_canvas_draft`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart`. Does not affect `get_chart_type_schema`. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
@@ -979,6 +1098,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_JWT_ISSUER`       | `None`    | Expected `iss` claim                                                                                                                                                                                                             |
 | `MCP_JWT_AUDIENCE`     | `None`    | Expected `aud` claim                                                                                                                                                                                                             |
 | `MCP_REQUIRED_SCOPES`  | `[]`      | Required JWT scopes                                                                                                                                                                                                              |
+| `MCP_IGNORED_SCOPES`   | `{}`      | Ignored JWT scopes. Can be used to enable RBAC-only behaviour for identity providers which require to request a scope.                                                                                                           |
 | `MCP_JWT_DEBUG_ERRORS` | `False`   | Log detailed JWT errors server-side (never exposed in HTTP responses per RFC 6750)                                                                                                                                               |
 | `MCP_AUTH_FACTORY`     | `None`    | Custom auth provider factory `(flask_app) -> auth_provider`. Takes precedence over built-in JWT                                                                                                                                  |
 | `MCP_USER_RESOLVER`    | `None`    | Custom function `(app, access_token) -> username` to extract a Superset username from a validated JWT token. Use `get_verifier_client_id(access_token)` from `superset.mcp_service.composite_token_verifier` instead of reading `access_token.client_id`: FastMCP 4 `MultiAuth` qualifies that field. The helper supports FastMCP 3 and 4 and identifies the originating verifier, not proof of bearer validity. When `None`, the default resolver checks `preferred_username`, `username`, `email`, and `sub` claims in that order. |
@@ -1069,12 +1189,35 @@ MCP_STORE_CONFIG = {
 }
 ```
 
-| Key                      | Default | Description                                              |
-| ------------------------ | ------- | -------------------------------------------------------- |
-| `enabled`                | `False` | Enable Redis-backed store                                |
-| `CACHE_REDIS_URL`        | `None`  | Redis connection URL (e.g., `redis://redis-host:6379/0`) |
-| `event_store_max_events` | `100`   | Maximum events retained per session                      |
-| `event_store_ttl`        | `3600`  | Event TTL in seconds                                     |
+| Key                                  | Default      | Description                                                                                                                                                  |
+| ------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`                            | `False`      | Enable Redis-backed store                                                                                                                                    |
+| `CACHE_REDIS_URL`                    | `None`       | Redis connection URL (e.g., `redis://redis-host:6379/0`). Use `rediss://` for TLS.                                                                           |
+| `CACHE_REDIS_SSL_CERT_REQS`          | `"required"` | TLS certificate verification for `rediss://` URLs: `"required"`, `"optional"`, `"none"`, or the equivalent Python `ssl.CERT_REQUIRED`, `ssl.CERT_OPTIONAL`, `ssl.CERT_NONE` constants (integers 2, 1, 0). Booleans and unknown values are rejected (logged, and the Redis store is not created). On the client side "optional" verifies the certificate like "required". `"none"` / `ssl.CERT_NONE` disables verification and should only be used knowingly. |
+| `CACHE_REDIS_SSL_CA_CERTS`           | `None`       | Path to a CA bundle (PEM) used to verify the Redis server certificate, e.g. for a private CA                                                                |
+| `CACHE_REDIS_SSL_CHECK_HOSTNAME`     | `True`       | Set `False` to verify the certificate chain but not the hostname, e.g. when connecting by IP address or through a name the certificate does not cover. Ignored when certificate verification is disabled |
+| `CACHE_REDIS_SOCKET_TIMEOUT`         | `5.0`        | Seconds per attempt before a Redis read or write is abandoned. redis-py retries timeouts; with redis-py 8 defaults a stalled Redis fails an operation after roughly a minute                                                                                                            |
+| `CACHE_REDIS_SOCKET_CONNECT_TIMEOUT` | `5.0`        | Seconds per attempt before a Redis connection attempt is abandoned                                                                                                       |
+| `event_store_max_events`             | `100`        | Maximum events retained per session                                                                                                                          |
+| `event_store_ttl`                    | `3600`       | Event TTL in seconds                                                                                                                                         |
+
+For a TLS-enabled Redis (for example a managed service that requires
+in-transit encryption), use a `rediss://` URL. The server certificate and
+hostname are verified against the system CA store by default; set
+`CACHE_REDIS_SSL_CA_CERTS` when the certificate is issued by a private CA:
+
+```python
+MCP_STORE_CONFIG = {
+    "enabled": True,
+    "CACHE_REDIS_URL": "rediss://:password@redis-host:6380/0",
+    "CACHE_REDIS_SSL_CA_CERTS": "/etc/superset/redis-ca.pem",
+}
+```
+
+TLS parameters in the URL query string (such as `?ssl_cert_reqs=none`) are
+ignored; use the `CACHE_REDIS_SSL_*` keys instead. Certificate verification
+errors occur on Redis use rather than store creation: requests using the
+response cache and Redis EventStore writes fail, even though the server starts.
 
 ### Tool discovery modes
 
@@ -1368,12 +1511,29 @@ because they may be intentional content.
 
 ### Error Sanitization
 
+MCP tool errors preserve actionable Superset validation and command messages for
+signed-in users, including when `EMBEDDED_SUPERSET` is enabled. Embedded guests
+receive sanitized errors under the same rules as the chart-data API. The error
+middleware uses the principal resolved by the tool worker even after its Flask
+context closes. If no principal was resolved, it falls back to the request's
+sanitization check and redacts details when the principal cannot be determined.
+
+When dashboard-scoped SQL cannot resolve its default catalog or schema, the
+tool refuses the query with a fixed message and logs the exception server-side.
+Driver hostnames, SQL statements, and parameters are not included in that refusal.
+
 The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information from all error messages before they reach the LLM client. The following are replaced with generic messages:
 
 - **Database connection strings** — replaced with a generic connection error message
 - **API keys and tokens** — redacted from error traces
 - **File system paths** — stripped to prevent information disclosure
 - **IP addresses** — removed from error context
+
+For signed-in callers, `get_chart_sql` preserves normalized schema-validation
+messages for malformed form data, and `query_dataset` preserves host-written
+time-range guidance. Embedded guests receive redacted messages in both tool
+results and notifications. Invalid chart form data is logged as a warning
+without a traceback.
 
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
@@ -1782,6 +1942,65 @@ can adjust the SQL comparisons. Use the applied filters and datasource settings
 as well when explaining such queries. `query_dataset.applied_filters` retains the
 original expressions so callers can compare the requested and resolved ranges.
 
+### Verifying filters and completeness
+
+`query_dataset` accepts at most one `TEMPORAL_RANGE` per column. Supplying
+multiple ranges for the same column, including a filter together with
+`time_range`, returns `ValidationError` before executing the query in both
+strict and non-strict modes. When `time_range` is set, an additional
+`TEMPORAL_RANGE` filter on any other column is also refused: the query engine
+can substitute that range for the primary bounds. Use one temporal range and
+explicit comparison filters for additional column constraints.
+
+`query_dataset` reports what the query engine did, not only what was requested:
+
+- `filter_status` lists every filter in `applied_filters` (including the
+  `TEMPORAL_RANGE` filter built from `time_range`) with a `status`:
+  `applied` when the engine reported it in the generated query, `rejected` when
+  the engine dropped it (`reason` is the engine's reason, for example
+  `not_in_datasource`), and `unresolved` when the engine did not confirm it or a
+  virtual dataset's Jinja template consumed it. A template can use a filter
+  value in any way, so a template-consumed filter is never reported as applied.
+  This also applies to primary time bounds when a template consumes another
+  filter on the time column: removing that column can remove both predicates.
+  `applied_filters` keeps listing the requested filters and is not proof that
+  they were enforced.
+- If `time_column` is not a datetime column, the engine uses the dataset's
+  main datetime column instead. The tool names that fallback in `warnings`
+  and reports the effective column in `applied_filters` and `filter_status`.
+  The engine uses a configured main column even when it is not marked as
+  datetime. With no main datetime column, the range is rejected.
+- If the dataset enables `always_filter_main_dttm` and a different datetime
+  column is selected, `warnings` also names the additional main-column time
+  bounds. If a template consumes the main column, the warning reports that
+  application of those additional bounds is unresolved.
+- Set `strict_filters: true` for reporting: the tool then returns a
+  `FilterNotApplied` error instead of rows when any filter is not `applied`.
+  Without it, rows are returned and every such filter is also listed in
+  `warnings`. Strict mode can block a templated virtual dataset that does apply
+  the filter, because the engine does not report how a template used it.
+- `truncated` is `true` when more rows matched than `row_limit` and only the
+  first `row_limit` rows are returned, `false` when every matching row is
+  returned, and `null` when the server's `SQL_MAX_ROW` cap or the response
+  validator's row cap left no room to check.
+  The tool asks the engine for one row more than `row_limit` to tell these apart.
+  `row_limit` in the response is the limit the query ran with; it is lower than
+  the request when `SQL_MAX_ROW` capped it. `total_rows` equals `row_count` when
+  `truncated` is `false` and is `null` otherwise. The response-size guard can
+  also drop rows after query execution: it sets `truncated: true`, clears
+  `total_rows` to `null`, and updates `summary` and `warnings` to identify the
+  truncation and returned row count. `row_limit` still describes the query limit,
+  not the smaller response-size allowance. The guard measures truncation metadata
+  as part of the size budget; when only metadata fits, it can return zero rows
+  with explicit truncation rather than a response-size error. Detailed row-limit
+  advice is in `_truncation_notes`, not repeated in `warnings`.
+
+Tool calls that fail return an error schema with an `error_type`. When response
+caching is enabled, these failed results are never cached, so a transient
+failure such as a warehouse timeout is not replayed after it clears. Dashboard
+results where every chart reports an error are also excluded from caching,
+unless every error is `NoData` (the chart's query ran and matched no rows).
+
 ### Overriding a saved chart's time grain
 
 Pass `extra_form_data={"time_grain_sqla": "P1M"}` to `get_chart_data` or
@@ -1973,6 +2192,9 @@ Finite SQL Decimal values retain their precision during chart validation and
 CSV export, but use the existing JSON number format in rows, query results,
 column samples, and statistics. As with other floating-point JSON numbers,
 clients should not rely on exact decimal precision in that projection.
+
+Excel exports write text values as text cells, so a value that starts with `=`
+keeps its text instead of becoming a formula.
 
 Rebuilt `get_chart_data` queries retrieve the requested row limit rather than
 a saved Table's server-pagination page size. CSV and Excel exports are not
@@ -2408,13 +2630,49 @@ latency.
 
 ### Managing and applying dashboard native filters
 
+Time-column and time-grain filters target a dataset, not a column. When adding
+one with `manage_native_filters`, omit `column`, `default_value`, and the
+select-only flags (`multi_select`, `default_to_first_item`, `sort_ascending`,
+`search_all_options`). Both add and update reject non-null fields that do not
+apply to the filter type, including `False` and empty lists. `default_value` is
+supported only by select filters, not time-range or numerical-range filters.
+Use `default_time_range` for time-range defaults. Updating
+`dataset_id` binds the filter to that SQL dataset, removing any semantic-view
+binding. Defaults from a semantic view are cleared; SQL temporal defaults are
+retained only when the replacement dataset supports them.
+
+For `apply_dashboard_filters`, pass `time_column` as a list containing one temporal
+column name or its unique filter-bar label (verbose name). An exact column name
+wins over case-insensitive names, which win over case-insensitive labels;
+ambiguous matches are rejected. The permalink stores the underlying column name.
+Pass `[]` to clear an optional time-column filter; required filters cannot be
+cleared. Callers without metadata access do not receive underlying column names
+in the result or available-column lists in errors.
+
 `manage_native_filters` requires a numeric dataset column when adding a
 `filter_range` filter or changing its dataset/column target. Select filters
 continue to accept nonnumeric columns.
 
-Dividers are visual separators and are always in scope. When updating a
-`divider` with `manage_native_filters`, use `name` to change its title and
-`description` to change its description; `scope_chart_ids` is rejected.
+A native filter can depend on other filters so that its choices are narrowed by
+their values. `get_dashboard_info` lists each filter's direct parents in
+`cascade_parent_ids`. With `manage_native_filters`, pass `cascade_parent_ids` when
+adding or updating a `filter_select`, `filter_range`, or `filter_time` filter;
+on update it replaces the current parents and `[]` clears them. Each parent must
+be an existing native filter on the same dashboard (not a time-grain filter,
+time-column filter, or divider), and a filter cannot depend on itself or create a cycle. Removing a filter also removes
+it from the parents of any filter that depended on it, and reports those children
+in `updated_filter_ids`. Reads omit parent IDs absent from the dashboard. When
+updating dependencies, already-stored absent parent IDs are silently dropped;
+genuinely new unknown IDs are rejected. Existing custom native filters can also
+be updated and used as parents. The backend cannot inspect frontend plugin
+capability metadata, so custom types use the native-filter cascade default.
+If dashboard metadata changes between validation and persistence, the tool
+rejects the write; re-read the dashboard and retry.
+
+Dividers are visual separators and are always in scope. When adding or updating
+a `divider` with `manage_native_filters`, use `name` for its title and
+`description` for its description; type-specific fields and `scope_chart_ids`
+are rejected when non-null.
 `apply_dashboard_filters` excludes dividers from its available-filter error lists.
 
 For `apply_dashboard_filters`, pass `time_grain` as a list containing at most

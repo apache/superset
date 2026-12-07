@@ -26,6 +26,7 @@ import {
   useSingleViewResource,
   useFavoriteStatus,
   useChartEditModal,
+  useImportResource,
   REALTIME_REFETCH_DEBOUNCE_MS,
 } from './hooks';
 import type Chart from 'src/types/Chart';
@@ -270,6 +271,43 @@ test('useListViewResource: fetchData filters out empty/null/undefined filter val
   expect(endpoint).not.toContain('col:empty');
   expect(endpoint).not.toContain('col:nullval');
   expect(endpoint).not.toContain('col:undef');
+});
+
+test('useListViewResource: fetchData sends the values of a multi-select filter', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [], count: 0 },
+  } as unknown as JsonResponse);
+
+  const { result } = renderHook(() =>
+    useListViewResource('dashboard', 'Dashboards', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.fetchData({
+      pageIndex: 0,
+      pageSize: 25,
+      sortBy: [{ id: 'name' }],
+      filters: [
+        {
+          id: 'tags',
+          operator: 'dashboard_tag_id',
+          value: [
+            { label: 'finance', value: 3 },
+            { label: 'kpi', value: 5 },
+          ],
+        },
+      ],
+    });
+  });
+
+  const endpoint = findEndpoint(getSpy, '/api/v1/dashboard/?q=');
+  const query = rison.decode(decodeURIComponent(endpoint.split('?q=')[1])) as {
+    filters: { col: string; opr: string; value: unknown }[];
+  };
+
+  expect(query.filters).toEqual([
+    { col: 'tags', opr: 'dashboard_tag_id', value: [3, 5] },
+  ]);
 });
 
 test('useListViewResource: fetchData sets loading to true then false', async () => {
@@ -737,9 +775,9 @@ test('useListViewResource: realtime reconciles displayed rows on reconnect', asy
   expect(endpoint).toContain('opr:in');
 });
 
-test('useListViewResource: realtime does NOT reconcile on a keepalive reconnect', async () => {
-  // A seamless keepalive token refresh must not trigger a full displayed-row
-  // re-fetch every cycle — only a real `reconnect` (drop recovery) reconciles.
+test('useListViewResource: realtime does NOT reconcile on the initial connect', async () => {
+  // The rows were just fetched, so the first connect must not trigger a full
+  // displayed-row re-fetch — only a real `reconnect` (drop recovery) reconciles.
   const initial = [{ id: 1, name: 'A' }];
   const getSpy = jest
     .spyOn(SupersetClient, 'get')
@@ -775,9 +813,9 @@ test('useListViewResource: realtime does NOT reconcile on a keepalive reconnect'
 
   const callsBefore = getSpy.mock.calls.length;
   act(() => {
-    emitRealtimeOpenForTests('keepalive');
+    emitRealtimeOpenForTests('initial');
   });
-  // No reconcile fetch for a keepalive reconnect.
+  // No reconcile fetch for the initial connect.
   await new Promise(resolve => {
     setTimeout(resolve, 50);
   });
@@ -1355,4 +1393,138 @@ test('useChartEditModal: handleChartUpdated leaves non-matching charts unchanged
     { id: 1, slice_name: 'A' },
     { id: 2, slice_name: 'B' },
   ]);
+});
+
+// useImportResource
+
+const importBundle = () => new File(['bundle'], 'bundle.zip');
+
+const importBodyOf = (spy: jest.SpyInstance): FormData =>
+  (spy.mock.calls[spy.mock.calls.length - 1][0] as { body: FormData }).body;
+
+const unknownFieldsResponse = () =>
+  new Response(
+    JSON.stringify({
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          level: 'warning',
+          extra: {
+            'dashboards/z.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+            'databases/x.yaml': {
+              _schema: ['Must provide a password for the database'],
+            },
+            unknown_fields: ['databases/x.yaml: extra.cluster'],
+            issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+          },
+        },
+      ],
+    }),
+    { status: 422, headers: { 'Content-Type': 'application/json' } },
+  );
+
+test('useImportResource: appends ignore_unknown_fields only when requested', async () => {
+  const postSpy = jest
+    .spyOn(SupersetClient, 'post')
+    .mockResolvedValue({ json: { message: 'OK' } } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(importBodyOf(postSpy).has('ignore_unknown_fields')).toBe(false);
+
+  await act(async () => {
+    await result.current.importResource(
+      importBundle(),
+      {},
+      {},
+      {},
+      {},
+      {},
+      true,
+      false,
+      true,
+    );
+  });
+  const body = importBodyOf(postSpy);
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+  expect(body.get('overwrite')).toBe('true');
+});
+
+test('useImportResource: populates unknownFields, alreadyExists and passwordsNeeded from one 422', async () => {
+  jest.spyOn(SupersetClient, 'post').mockRejectedValue(unknownFieldsResponse());
+  const handleErrorMsg = jest.fn();
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', handleErrorMsg),
+  );
+
+  let imported: boolean | undefined;
+  await act(async () => {
+    imported = await result.current.importResource(importBundle());
+  });
+
+  expect(imported).toBe(false);
+  expect(handleErrorMsg).not.toHaveBeenCalled();
+  expect(result.current.state.unknownFields).toEqual([
+    'databases/x.yaml: extra.cluster',
+  ]);
+  expect(result.current.state.alreadyExists).toEqual(['dashboards/z.yaml']);
+  expect(result.current.state.passwordsNeeded).toEqual(['databases/x.yaml']);
+  expect(result.current.state.failed).toBe(true);
+});
+
+test('useImportResource: reads warnings from a successful import', async () => {
+  const warnings = ['databases/x.yaml: extra.cluster'];
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { message: 'OK', warnings },
+  } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  let imported: boolean | undefined;
+  await act(async () => {
+    imported = await result.current.importResource(importBundle());
+  });
+
+  expect(imported).toBe(true);
+  expect(result.current.state.importWarnings).toEqual(warnings);
+  expect(result.current.state.unknownFields).toEqual([]);
+});
+
+test('useImportResource: resetImportState clears unknown fields and warnings', async () => {
+  const postSpy = jest
+    .spyOn(SupersetClient, 'post')
+    .mockRejectedValueOnce(unknownFieldsResponse())
+    .mockResolvedValueOnce({
+      json: { message: 'OK', warnings: ['databases/x.yaml: extra.cluster'] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() =>
+    useImportResource('dashboard', 'dashboard', jest.fn()),
+  );
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(result.current.state.unknownFields).toHaveLength(1);
+  act(() => {
+    result.current.resetImportState();
+  });
+  expect(result.current.state.unknownFields).toEqual([]);
+  expect(result.current.state.alreadyExists).toEqual([]);
+
+  await act(async () => {
+    await result.current.importResource(importBundle());
+  });
+  expect(postSpy).toHaveBeenCalledTimes(2);
+  expect(result.current.state.importWarnings).toHaveLength(1);
+  act(() => {
+    result.current.resetImportState();
+  });
+  expect(result.current.state.importWarnings).toEqual([]);
 });

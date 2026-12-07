@@ -104,7 +104,7 @@ from superset.commands.database.exceptions import DatasetValidationError
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.distributed_lock.acquire import AcquireDistributedLock
 from superset.commands.distributed_lock.release import ReleaseDistributedLock
-from superset.commands.exceptions import TagForbiddenError
+from superset.commands.exceptions import CommandException, TagForbiddenError
 from superset.commands.importers.exceptions import NoValidFilesFoundError
 from superset.commands.importers.v1.utils import (
     get_contents_from_bundle,
@@ -188,10 +188,11 @@ from superset.security.guest_token import GuestToken
 from superset.security.manager import (
     attach_extra_editors,
     attach_extra_editors_to_rows,
+    remember_view_access,
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
-    SemanticLayersDisabledError,
+    semantic_image_refusal_message,
 )
 from superset.semantic_layers.import_export import SemanticReferenceError
 from superset.semantic_layers.models import SemanticView
@@ -218,7 +219,15 @@ from superset.utils.core import (
     send_export_zip,
     write_zip_entry,
 )
+from superset.utils.download_reason import (
+    check_download_reason,
+    DownloadReasonRequiredError,
+)
 from superset.utils.file import get_filename
+from superset.utils.i18n import (
+    is_asset_translation_enabled,
+    translate_many,
+)
 from superset.utils.pdf import build_pdf_from_screenshots
 from superset.utils.screenshots import (
     DashboardScreenshot,
@@ -246,7 +255,11 @@ from superset.views.base_api import (
     validate_feature_flags,
 )
 from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+    json_error_response,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -344,6 +357,7 @@ BASE_LIST_COLUMNS = [
     "created_by.id",
     "created_by.last_name",
     "dashboard_title",
+    "localized_title",
     "editors.id",
     "editors.label",
     "editors.type",
@@ -740,6 +754,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @with_dashboard
     @event_logger.log_this_with_extra_payload
     # pylint: disable=arguments-differ,arguments-renamed
@@ -834,6 +849,7 @@ class DashboardRestApi(
     @protect()
     @handle_api_exception
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_datasets",
         log_to_statsd=False,
@@ -935,6 +951,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_tabs",
         log_to_statsd=False,
@@ -997,6 +1014,7 @@ class DashboardRestApi(
     @protect()
     @safe
     @statsd_metrics
+    @remember_view_access
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.get_charts",
         log_to_statsd=False,
@@ -1037,6 +1055,16 @@ class DashboardRestApi(
             dashboard_grant = security_manager.has_promiscuous_dashboard_access(
                 DashboardDAO.get_by_id_or_slug(id_or_slug)
             )
+            # This is the payload the dashboard actually renders from, so it is
+            # where batching has to happen: resolve every chart name up front and
+            # the per-chart ``localized_name`` lookups below read from the request
+            # memo instead of calling the translation hook once per chart.
+            if is_asset_translation_enabled():
+                translate_many(
+                    (chart.slice_name for chart in charts),
+                    model_name="Slice",
+                    field_name="slice_name",
+                )
             result = [
                 self._serialize_dashboard_chart(chart, dashboard_grant=dashboard_grant)
                 for chart in charts
@@ -1911,6 +1939,14 @@ class DashboardRestApi(
               type: integer
             name: pk
             description: The dashboard id
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             content:
               application/json:
@@ -1952,6 +1988,14 @@ class DashboardRestApi(
             )
         except ValidationError as error:
             return self.response_400(message=error.messages)
+
+        # Dashboard-wide Excel export is a data download like any other.
+        # ``@safe`` would turn the 400 SupersetErrorException into a generic 500,
+        # so render the SIP-40 envelope directly (same as ``requires_json``).
+        try:
+            check_download_reason()
+        except DownloadReasonRequiredError as ex:
+            return json_error_response([ex.error], status=ex.status)
 
         # Image exports require the screenshot feature flags; data exports do not.
         if payload.get("mode") == "images" and not (
@@ -2425,7 +2469,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         window_size = (
             kwargs["rison"].get("window_size") or DEFAULT_DASHBOARD_WINDOW_SIZE
@@ -2850,7 +2894,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         download_format = request.args.get("download_format", "png")
 
@@ -2957,7 +3001,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         current_user = get_current_user()
         dashboard_url = get_url_path(
@@ -3262,6 +3306,11 @@ class DashboardRestApi(
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dashboard import result
@@ -3272,6 +3321,13 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -3296,6 +3352,9 @@ class DashboardRestApi(
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
 
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -3309,14 +3368,20 @@ class DashboardRestApi(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             overwrite_all=overwrite_all,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # Return the same well-formed error body as the global
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<id_or_slug>/embedded", methods=("GET",))
     @protect()
