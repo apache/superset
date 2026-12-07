@@ -4533,8 +4533,12 @@ PARTITION_MACRO_NAMES = (
 )
 
 
-def process_jinja_sql(
-    sql: str, database: Database, template_params: Optional[dict[str, Any]] = None
+def process_jinja_sql(  # noqa: C901
+    sql: str,
+    database: Database,
+    template_params: Optional[dict[str, Any]] = None,
+    *,
+    already_rendered: bool = False,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4550,12 +4554,22 @@ def process_jinja_sql(
     :param sql: The Jinjafied SQL statement
     :param database: The database associated with the SQL statement
     :param template_params: Optional template parameters for Jinja templating
+    :param already_rendered: When True, ``sql`` is text that will be executed
+        as-is. Parse that text for table references and do not render Jinja
+        again. A second render can drop or rewrite text the engine will run.
     :returns: JinjaSQLResult containing the processed script and table references
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
     :raises SupersetParseError: If a partition macro references a table that
         cannot be determined statically
     """
+
+    if already_rendered:
+        parsed_script = SQLScript(sql, engine=database.db_engine_spec.engine)
+        tables: set[Table] = set()
+        for parsed_statement in parsed_script.statements:
+            tables |= parsed_statement.tables
+        return JinjaSQLResult(script=parsed_script, tables=tables)
 
     from superset.jinja_context import (  # pylint: disable=import-outside-toplevel
         get_template_processor,

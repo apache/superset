@@ -181,6 +181,7 @@ def test_validate_authorizes_the_sql_to_be_estimated(
         force_dataset_match=True,
         allow_editorship=False,
         reject_unscoped_sql=True,
+        already_rendered=False,
     )
 
 
@@ -237,6 +238,7 @@ def test_run_authorizes_rendered_sql_before_estimating(
     rendered_check = mock_security_manager.raise_for_access.call_args_list[1].kwargs
     assert rendered_check["sql"] == "SELECT * FROM secret_table"
     assert rendered_check["template_params"] is None
+    assert rendered_check["already_rendered"] is True
     mock_database.db_engine_spec.estimate_query_cost.assert_not_called()
 
 

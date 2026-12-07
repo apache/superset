@@ -7486,6 +7486,32 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
     assert Table("granted") in result.tables
 
 
+def test_process_jinja_sql_already_rendered_does_not_render(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A recheck of text that will be executed as-is must not render Jinja.
+
+    Rendering this text would treat the comment markers as a Jinja comment
+    and drop ``restricted`` from the statement the engine runs.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+
+    result = process_jinja_sql(
+        sql=("SELECT * FROM granted /*{#*/ UNION SELECT * FROM restricted /*#}*/"),
+        database=database,
+        already_rendered=True,
+    )
+
+    get_template_processor.assert_not_called()
+    assert Table("restricted") in result.tables
+    assert Table("granted") in result.tables
+
+
 @pytest.mark.parametrize(
     "sql, engine, expected",
     [

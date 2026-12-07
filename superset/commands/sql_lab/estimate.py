@@ -95,13 +95,18 @@ class QueryEstimationCommand(BaseCommand):
         # nondeterministic template can name different tables.
         self._authorize_sql(self._sql, self._template_params)
 
-    def _authorize_sql(self, sql: str, template_params: dict[str, Any] | None) -> None:
+    def _authorize_sql(
+        self,
+        sql: str,
+        template_params: dict[str, Any] | None,
+        *,
+        already_rendered: bool = False,
+    ) -> None:
         """Authorize ``sql`` for cost estimation.
 
-        Pass ``template_params=None`` when ``sql`` is already rendered so the
-        caller's parameters are not applied again. The access check still
-        runs the text through Jinja, so built-in macros and any remaining
-        ``{{ }}`` are expanded. It is not parsed as literal SQL.
+        ``already_rendered`` means ``sql`` is the text that will be estimated.
+        The check parses that text and does not render Jinja again.
+        ``template_params=None`` alone does not do that.
         """
         security_manager.raise_for_access(
             database=self._database,
@@ -112,6 +117,7 @@ class QueryEstimationCommand(BaseCommand):
             force_dataset_match=requires_dataset_match(),
             allow_editorship=False,
             reject_unscoped_sql=True,
+            already_rendered=already_rendered,
         )
 
     def _apply_sql_security(self, sql: str) -> str:
@@ -224,8 +230,9 @@ class QueryEstimationCommand(BaseCommand):
                     status=400,
                 ) from ex
             # ``validate()`` authorized a separate render of the source.
-            # Authorize the SQL that will actually be estimated.
-            self._authorize_sql(sql, None)
+            # Authorize the rendered text that will actually be estimated,
+            # parsed as-is so this check does not render it again.
+            self._authorize_sql(sql, None, already_rendered=True)
 
         # Apply the same SQL security controls used by the execution path
         # (sql_lab.execute_sql_statements) so cost estimation cannot be used to

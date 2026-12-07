@@ -451,10 +451,9 @@ class TestExecuteSql:
     ):
         """The executor must run the SQL the second access check authorized.
 
-        ``None`` template params are still rendered before that check. The
-        executor receives the rendered text with ``template_params=None`` so
-        the caller's parameters are not applied again. The access check
-        still renders Jinja.
+        That check parses the rendered text and does not render Jinja again.
+        The executor receives the same text with ``template_params=None``,
+        which also skips rendering.
         """
         mock_database = _mock_database()
         mock_database.execute.return_value = _create_select_result(
@@ -482,6 +481,7 @@ class TestExecuteSql:
         executed_params = mock_database.execute.call_args[0][1].template_params
         assert rendered_check["sql"] == executed_sql
         assert rendered_check["template_params"] is None
+        assert rendered_check["already_rendered"] is True
         assert rendered_check["allow_editorship"] is False
         assert rendered_check["force_dataset_match"] is True
         assert rendered_check["reject_unscoped_sql"] is True
@@ -537,6 +537,7 @@ class TestExecuteSql:
         rendered_check = mock_security_manager.raise_for_access.call_args.kwargs
         assert rendered_check["sql"] == "SELECT * FROM secret_table"
         assert rendered_check["template_params"] is None
+        assert rendered_check["already_rendered"] is True
         assert rendered_check["allow_editorship"] is False
         assert rendered_check["force_dataset_match"] is True
         assert rendered_check["reject_unscoped_sql"] is True

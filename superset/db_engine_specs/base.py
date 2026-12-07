@@ -1504,6 +1504,8 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         database: Database,
         query: Query,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        already_rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.

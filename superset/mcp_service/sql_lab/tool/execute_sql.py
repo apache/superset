@@ -117,10 +117,10 @@ async def _authorize_rendered_sql(
     """Render once and authorize that SQL.
 
     The source check renders independently. A template that does not always
-    produce the same SQL can name a table that check never saw. Returning
-    the rendered text, and passing ``template_params=None`` into the check,
-    keeps a later ``database.execute`` from applying the caller's parameters
-    again. The check still renders Jinja, so this is not a literal-SQL parse.
+    produce the same SQL can name a table that check never saw. The check
+    parses the rendered text with ``already_rendered`` and does not render
+    Jinja again. ``database.execute`` then runs that same text with
+    ``template_params=None``, which also skips rendering.
     """
     from superset.jinja_context import get_template_processor
     from superset.sqllab.utils import requires_dataset_match
@@ -143,6 +143,7 @@ async def _authorize_rendered_sql(
             force_dataset_match=requires_dataset_match(),
             allow_editorship=False,
             reject_unscoped_sql=True,
+            already_rendered=True,
         )
     except SupersetSecurityException as ex:
         await ctx.warning(

@@ -6110,6 +6110,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
         reject_unscoped_sql: bool = False,
+        already_rendered: bool = False,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -6184,6 +6185,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             that leave this False, including chart-data and Explore, keep
             the historical behavior: the same denials apply only when
             ``force_dataset_match`` is True.
+        :param already_rendered: When True, ``sql`` is the text that will be
+            executed as-is. The access check parses that text and does not
+            render Jinja again, so the tables it authorises are the tables
+            in the statement that runs. ``template_params`` is ignored.
+            Passing ``template_params=None`` alone does not do this: the
+            check still renders built-in macros and any remaining ``{{ }}``.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6357,7 +6364,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     else typed_query.sql
                 )
                 use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                # ``executed_sql`` and an explicit ``already_rendered`` are
+                # the statement that runs. Parsing them again through Jinja
+                # can authorise a different string than the engine executes.
+                parse_already_rendered = already_rendered or use_executed_sql
+                parse_template_params = (
+                    None if parse_already_rendered else template_params
+                )
                 parse_query: Any = (
                     SimpleNamespace(
                         sql=sql_for_parse,
@@ -6371,9 +6384,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    already_rendered=parse_already_rendered,
                 )
                 parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
+                    sql_for_parse,
+                    database,
+                    parse_template_params,
+                    already_rendered=parse_already_rendered,
                 )
                 # Under strict dataset matching, and on SQL Lab
                 # (``reject_unscoped_sql``), refuse any statement the parser
