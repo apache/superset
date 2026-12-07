@@ -27,7 +27,7 @@ from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
 
-from superset.exceptions import SupersetException
+from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
 from superset.utils import json
 from superset.utils.core import (
@@ -449,6 +449,66 @@ def test_normalize_dttm_col_with_time_shift() -> None:
     assert df["date_col"][0].strftime("%Y-%m-%d") == "2020-01-02"
     assert df["date_col"][1].strftime("%Y-%m-%d") == "2021-01-02"
     assert df["date_col"][2].strftime("%Y-%m-%d") == "2022-01-02"
+
+
+def test_normalize_dttm_col_with_month_time_shift() -> None:
+    """Month shifts are calendar operations, applied per row with clamping.
+
+    Measuring "1 month" once against the current date and applying the
+    resulting fixed timedelta lands rows on wrong dates (2024-01-31 became
+    2024-03-02 when the query ran in December).
+    """
+    df = pd.DataFrame(
+        {"date_col": ["2024-01-31", "2024-02-01", "2024-02-29", "2024-03-31"]}
+    )
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col", timestamp_format="%Y-%m-%d", time_shift="1 month"
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2024-02-29",
+        "2024-03-01",
+        "2024-03-29",
+        "2024-04-30",
+    ]
+
+
+def test_normalize_dttm_col_with_year_time_shift() -> None:
+    """Year shifts clamp leap days instead of drifting by a fixed day count."""
+    df = pd.DataFrame({"date_col": ["2024-02-29", "2024-03-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 year ago",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2023-02-28",
+        "2023-03-01",
+    ]
+
+
+def test_normalize_dttm_col_with_unparseable_time_shift() -> None:
+    """An unparseable shift must fail loudly instead of silently not shifting."""
+    df = pd.DataFrame({"date_col": ["2024-01-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="not a shift",
+        ),
+    )
+
+    with pytest.raises(QueryObjectValidationError):
+        normalize_dttm_col(df, dttm_cols)
 
 
 def test_normalize_dttm_col_with_offset_and_time_shift() -> None:
