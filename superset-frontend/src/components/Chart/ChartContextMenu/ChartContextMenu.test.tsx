@@ -211,6 +211,24 @@ test('tooltip is restored when user selects a menu item', async () => {
   });
 });
 
+test('dropdown wrapper renders the menu and keeps the same DOM node across re-renders', async () => {
+  const { rerender } = setup();
+
+  await userEvent.click(screen.getByTestId('open-context-menu'));
+
+  const wrapperBefore = await waitFor(() =>
+    screen.getByTestId('chart-context-menu'),
+  );
+  expect(
+    within(wrapperBefore as HTMLElement).getByText('Drill to detail'),
+  ).toBeInTheDocument();
+
+  rerender(<TestWrapper />);
+  const wrapperAfter = screen.getByTestId('chart-context-menu');
+
+  expect(wrapperAfter).toBe(wrapperBefore);
+});
+
 test('drill by modal uses the scope selected in the submenu over the raw context filters', async () => {
   setup({
     drillBy: {
