@@ -212,11 +212,14 @@ const settledBy = (
 ): {
   placements: Record<string, GridPlacement>;
   order: Record<string, string[]>;
+  /** Each placed node's layout as the server stores it; see `dropIntoRow`. */
+  layouts: Record<string, GridLayout>;
 } => {
   const parentOf = (nodeId: string) =>
     Object.keys(order).find(parent => order[parent].includes(nodeId));
   const places = new Map<string, PlaceOp[]>();
   const settled: Record<string, GridPlacement> = {};
+  const stored: Record<string, GridLayout> = {};
   // Copied only once a grid's order actually changes, so a write that
   // reorders nothing keeps the map's identity and re-renders no grid for it.
   let reordered: Record<string, string[]> | undefined;
@@ -259,9 +262,10 @@ const settledBy = (
       constraints,
     );
     Object.assign(settled, replayed.placements);
+    Object.assign(stored, replayed.layouts);
     reorder(parent, replayed.order);
   });
-  return { placements: settled, order: reordered ?? order };
+  return { placements: settled, order: reordered ?? order, layouts: stored };
 };
 
 /**
@@ -835,13 +839,15 @@ export function useCanvasLayout(
             },
             gone,
           ),
-          // The op sends this placement as the node's layout, so that is
-          // exactly what the server will store for it. The siblings it pushes
-          // keep their old stored layout until the response lands.
+          // What the server will store for each node the op sends: the
+          // placement asked for, taking its row's height on a drop. The
+          // siblings it pushes keep their old stored layout until the
+          // response lands.
           layouts: without(
             {
               ...(newer?.layouts ?? fetchedLayouts.current),
               ...moved,
+              ...pushed.layouts,
             },
             gone,
           ),

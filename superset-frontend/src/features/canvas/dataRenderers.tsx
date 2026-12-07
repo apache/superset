@@ -84,7 +84,12 @@ export function MetricTileRenderer(widget: Props) {
     useWidgetRows(widget, filters, refreshKey);
   if (loading && rows.length === 0) return <WidgetSkeleton shape="metric" />;
   if (error) return <WidgetError message={error} onRetry={retry} />;
-  if (rows.length === 0) return <WidgetNoData filtered={filters.length > 0} />;
+  if (rows.length === 0)
+    return (
+      <WithQuery query={query} language={language} datasource={datasource}>
+        <WidgetNoData filtered={filters.length > 0} />
+      </WithQuery>
+    );
   const [row] = rows;
   // The binding's own metric first: a dimension can be numeric too.
   const column =

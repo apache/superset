@@ -84,13 +84,12 @@ import {
   resizedPlacement,
   samePlacement,
 } from './gridGeometry';
-import { insertIndex, resolveGrid, withRoom } from './resolveGrid';
+import { insertIndex, previewGrid, resolveGrid, withRoom } from './resolveGrid';
 import {
   type Aim,
   changesAnything,
   chooseDrop,
   type GridState,
-  resolve,
 } from './dragStates';
 import type { LayoutGesture } from './useCanvasLayout';
 import { useCanvasDrag } from './useCanvasDrag';
@@ -1807,21 +1806,18 @@ export default function CanvasGridSurface({
   const shown = (() => {
     if (arriving) {
       // Settled with the incoming widget in place, so this grid's children
-      // make room for it before the drop rather than after. Through the same
-      // `resolve` every other reading goes through -- a widget arriving from
-      // elsewhere is a `place`, on a grid that has it as a child already.
-      const withIt = [...childIds];
-      withIt.splice(arriving.index, 0, arriving.nodeId);
-      return resolve(
-        {
-          childIds: withIt,
-          layouts: { ...layouts, [arriving.nodeId]: arriving.placement },
-          placements,
-          columns,
-        },
+      // make room for it before the drop rather than after. Replayed as the
+      // server's `move` is: with no layout of its own here, it takes the
+      // height of the row it lands on, within its limits.
+      return previewGrid(
+        childIds,
+        layouts,
+        placements,
         arriving.nodeId,
-        { id: 'place', kind: 'place', target: arriving.placement },
-      ).placements;
+        arriving.placement,
+        columns,
+        constraints,
+      );
     }
     if (leaving) {
       // Resolved without it: it belongs to another grid now.
@@ -1924,7 +1920,7 @@ export default function CanvasGridSurface({
       {/* The widget is arriving from another grid: show where it lands. */}
       {arriving && (
         <DropPreview
-          placement={arriving.placement}
+          placement={shown[arriving.nodeId] ?? arriving.placement}
           data-test="canvas-drop-preview"
         />
       )}

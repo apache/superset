@@ -226,7 +226,10 @@ export function dropIntoRow(
   );
   const width = row.reduce((total, rect) => total + rect.colSpan, 0);
   if (row.length === 0 || width + colSpan > columns) return layout;
-  const height = clampRows(Math.max(...row.map(rect => rect.rowSpan)), limits);
+  const spans = row.map(rect => rect.rowSpan);
+  // Moving along its own row: it is one of the heights the row has.
+  if (previous && previous.row === layout.row) spans.push(rowSpan);
+  const height = clampRows(Math.max(...spans), limits);
   return height === rowSpan ? layout : { ...layout, rowSpan: height };
 }
 
@@ -311,7 +314,12 @@ export function replayPlacements(
   columns: number,
   ops: PlaceOp[],
   constraints: Record<string, SpanConstraints> = {},
-): { order: string[]; placements: Record<string, GridPlacement> } {
+): {
+  order: string[];
+  placements: Record<string, GridPlacement>;
+  /** The layout each replayed node is stored with, its row's height taken. */
+  layouts: Record<string, GridLayout>;
+} {
   let order = [...childIds];
   const settled: Record<string, GridLayout> = { ...layouts };
 
@@ -347,6 +355,9 @@ export function replayPlacements(
     order,
     placements: Object.fromEntries(
       order.map((id, index) => [id, resolved[index]]),
+    ),
+    layouts: Object.fromEntries(
+      ops.map(({ nodeId }) => [nodeId, settled[nodeId]]),
     ),
   };
 }

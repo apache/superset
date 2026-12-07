@@ -20,6 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   compactGrid,
+  dropIntoRow,
   fitContainers,
   fitPlacements,
   insertIndex,
@@ -672,4 +673,30 @@ test('a container is measured at the height it is shown, not the one stored', ()
   expect(shown?.tab).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 8 });
   // Its sibling keeps the height it was shown at rather than its stored one.
   expect(shown?.other).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 5 });
+});
+
+test("a widget moved along its own row keeps the row's tallest height", () => {
+  const tall = { col: 1, row: 1, colSpan: 12, rowSpan: 6 };
+  const nudged = { ...tall, col: 2 };
+
+  expect(
+    dropIntoRow(
+      [{ col: 13, row: 1, colSpan: 8, rowSpan: 2 }],
+      tall,
+      nudged,
+      24,
+    ),
+  ).toBe(nudged);
+});
+
+test('a widget arriving from another grid takes the height of its row', () => {
+  expect(
+    dropIntoRow(
+      [{ col: 1, row: 1, colSpan: 12, rowSpan: 6 }],
+      undefined,
+      { col: 13, row: 1, colSpan: 8, rowSpan: 2 },
+      24,
+      { maxRowSpan: 4 },
+    ).rowSpan,
+  ).toBe(4);
 });
