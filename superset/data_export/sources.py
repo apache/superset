@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 from flask_babel import gettext as __
 
+from superset.charts.data.form_data import set_query_context_form_data
 from superset.commands.chart.data.streaming_export_command import (
     StreamingCSVExportCommand,
 )
@@ -90,6 +91,18 @@ def _chart_source(
     (see ``_authored_row_limit`` in ``superset.charts.data.api``).
     """
     query_context = load_serialized_query(payload["query_context"])
+    # Re-establish ``g.form_data`` from the payload, as the async chart task
+    # does (``superset.tasks.async_queries``). A worker has no request, and
+    # the Jinja helpers a virtual dataset may use (``url_param``,
+    # ``filter_values``, ``get_filters``) read form data from ``g``; without
+    # it they render their defaults and the export runs SQL the chart never
+    # ran. ``set_query_context_form_data`` builds the body-shaped dict those
+    # helpers expect, not just the top-level ``form_data``.
+    set_query_context_form_data(
+        query_context,
+        int(query_context.datasource.id),
+        query_context.datasource.type,
+    )
     queued_limit = payload["query_context"]["query"].get("row_limit")
     rebuilt_limit = query_context.queries[0].row_limit
     if queued_limit is None and rebuilt_limit is not None:
