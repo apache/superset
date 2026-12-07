@@ -1523,6 +1523,19 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return sqlalchemy_uri.database or None
 
     @classmethod
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
+        """
+        Reject a parsed script that rebinds how unqualified table names resolve,
+        for engines that do not allow it.
+
+        Checks the script as given, without rendering it again, so callers can
+        pass the exact SQL that executes. Allowed by default.
+
+        :param script: The parsed script to check
+        :raises SupersetSecurityException: If the engine rejects the script
+        """
+
+    @classmethod
     def get_default_schema_for_query(
         cls,
         database: Database,

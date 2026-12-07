@@ -175,6 +175,49 @@ const iconStyles = css`
   }
 `;
 
+function PanelHeader({
+  label,
+  description,
+  hasErrors,
+}: Pick<ControlPanelSectionConfig, 'label' | 'description'> & {
+  hasErrors: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <span data-test="collapsible-control-panel-header">
+      <span
+        css={(theme: SupersetTheme) => css`
+          font-size: ${theme.fontSize}px;
+          font-weight: ${theme.fontWeightStrong};
+          line-height: 1.3;
+        `}
+      >
+        {typeof label === 'function' ? (label as () => ReactNode)() : label}
+      </span>{' '}
+      {description && (
+        <Tooltip
+          id={String(label)}
+          title={
+            typeof description === 'function'
+              ? (description as () => ReactNode)()
+              : description
+          }
+        >
+          <Icons.InfoCircleOutlined css={iconStyles} />
+        </Tooltip>
+      )}
+      {hasErrors && (
+        <Tooltip
+          id={`${kebabCase('validation-errors')}-tooltip`}
+          title={t('This section contains validation errors')}
+        >
+          <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
+        </Tooltip>
+      )}
+    </span>
+  );
+}
+
 const actionButtonsContainerStyles = (theme: SupersetTheme) => css`
   display: flex;
   flex-direction: column;
@@ -862,40 +905,6 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       sectionHasHadNoErrors.current[sectionId] = true;
     }
 
-    const PanelHeader = () => (
-      <span data-test="collapsible-control-panel-header">
-        <span
-          css={(theme: SupersetTheme) => css`
-            font-size: ${theme.fontSize}px;
-            font-weight: ${theme.fontWeightStrong};
-            line-height: 1.3;
-          `}
-        >
-          {typeof label === 'function' ? (label as () => ReactNode)() : label}
-        </span>{' '}
-        {description && (
-          <Tooltip
-            id={sectionId}
-            title={
-              typeof description === 'function'
-                ? (description as () => ReactNode)()
-                : description
-            }
-          >
-            <Icons.InfoCircleOutlined css={iconStyles} />
-          </Tooltip>
-        )}
-        {hasErrors && (
-          <Tooltip
-            id={`${kebabCase('validation-errors')}-tooltip`}
-            title={t('This section contains validation errors')}
-          >
-            <Icons.ExclamationCircleOutlined iconColor={theme.colorError} />
-          </Tooltip>
-        )}
-      </span>
-    );
-
     let isInSubSection = false;
     const PanelChildren = (
       <>
@@ -998,7 +1007,13 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
 
     return {
       key: String(section.label),
-      label: <PanelHeader />,
+      label: (
+        <PanelHeader
+          label={label}
+          description={description}
+          hasErrors={hasErrors}
+        />
+      ),
       children: PanelChildren,
       className: section.label ? '' : 'hidden-collapse-header',
       style: { display: isVisible ? 'block' : 'none' },

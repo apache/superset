@@ -2621,11 +2621,13 @@ ENGINE_CONTEXT_MANAGER = engine_context_manager
 #   def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
 #       user = security_manager.find_user(username=username)
 #       if user and user.email:
-#           uri.username = user.email
+#           uri = uri.set(username=user.email)
 #       return uri, params
 #
-# Note that the returned uri and params are passed directly to sqlalchemy's
-# as such `create_engine(url, **params)`
+# SQLAlchemy's ``URL`` is immutable, so build a new one with ``uri.set(...)``
+# (or ``uri.update_query_dict(...)``) and return it; assigning to its
+# attributes raises an error. The returned uri and params are passed directly
+# to sqlalchemy as `create_engine(url, **params)`
 DB_CONNECTION_MUTATOR = None
 
 

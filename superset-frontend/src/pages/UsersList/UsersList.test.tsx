@@ -292,7 +292,7 @@ test('open edit modal when edit button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const editAction = within(table).queryAllByTestId('user-list-edit-action')[0];
+  const [editAction] = within(table).queryAllByTestId('user-list-edit-action');
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit User-modal')).toBeInTheDocument();

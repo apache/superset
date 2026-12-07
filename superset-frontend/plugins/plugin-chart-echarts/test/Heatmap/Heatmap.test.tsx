@@ -255,7 +255,7 @@ test('right-clicking a cell stops browser context menu and invokes onContextMenu
 
   expect(stop).toHaveBeenCalledTimes(1);
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [x, y, payload] = onContextMenu!.mock.calls[0];
+  const [[x, y, payload]] = onContextMenu!.mock.calls;
   expect(x).toBe(120);
   expect(y).toBe(240);
   expect(payload.drillToDetail).toEqual([
@@ -309,7 +309,7 @@ test('context menu reflects already-selected cell in crossFilter toggle payload'
 
   expect(stop).toHaveBeenCalledTimes(1);
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail).toEqual([
     { col: 'day_of_week', op: '==', val: 'Monday', formattedVal: 'Monday' },
     { col: 'hour', op: '==', val: 9, formattedVal: '9' },
@@ -345,7 +345,7 @@ test('context menu omits crossFilter when emitCrossFilters is false', () => {
 
   expect(stop).toHaveBeenCalledTimes(1);
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail).toEqual([
     { col: 'day_of_week', op: '==', val: 'Monday', formattedVal: 'Monday' },
     { col: 'hour', op: '==', val: 9, formattedVal: '9' },
@@ -372,7 +372,7 @@ test('context menu omits crossFilter when setDataMask is undefined', () => {
 
   expect(stop).toHaveBeenCalledTimes(1);
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail).toBeDefined();
   expect(payload.crossFilter).toBeUndefined();
   expect('crossFilter' in payload).toBe(false);
@@ -395,7 +395,7 @@ test('context menu drillToDetail emits IS NULL for null and undefined dimensions
   });
 
   expect(stop).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail).toEqual([
     { col: 'day_of_week', op: 'IS NULL', formattedVal: '<NULL>' },
     { col: 'hour', op: 'IS NULL', formattedVal: '<NULL>' },
@@ -426,7 +426,7 @@ test('context menu drillToDetail serializes bigint dimension values', () => {
   });
 
   expect(stop).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail[0]).toEqual({
     col: 'day_of_week',
     op: '==',
@@ -465,7 +465,7 @@ test('context menu emits drillBy with 2D scope filters and groupbyFieldName grou
   });
 
   expect(stop).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillBy).toEqual({
     filters: [{ col: 'hour', op: '==', val: 10, formattedVal: '10' }],
     xAxisFilters: [
@@ -639,7 +639,7 @@ test('context menu on temporal cell invokes onContextMenu with accurate temporal
 
   expect(stop).toHaveBeenCalledTimes(1);
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   const epoch = new Date('2024-01-01T00:00:00Z').getTime();
   const expectedRange = '2024-01-01T00:00:00 : 2024-02-01T00:00:00';
 
@@ -701,7 +701,7 @@ test('context menu with DTTM_ALIAS and granularitySqla resolves to real column i
   });
 
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
 
   expect(payload.drillToDetail[0].col).toBe('order_date');
   expect(payload.drillBy.xAxisFilters[0].col).toBe('order_date');
@@ -727,7 +727,7 @@ test('resolves x-axis column when formData only contains snake_case x_axis', () 
   });
 
   expect(setDataMask).toHaveBeenCalledTimes(1);
-  const [dataMask] = setDataMask!.mock.calls[0];
+  const [[dataMask]] = setDataMask!.mock.calls;
   expect(dataMask.extraFormData.filters).toEqual([
     { col: 'day_of_week', op: 'IN', val: ['Monday'] },
     { col: 'hour', op: 'IN', val: [9] },
@@ -747,7 +747,7 @@ test('resolves x-axis column when formData only contains snake_case x_axis', () 
   });
 
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const [, , payload] = onContextMenu!.mock.calls[0];
+  const [[, , payload]] = onContextMenu!.mock.calls;
   expect(payload.drillToDetail[0].col).toBe('day_of_week');
   expect(payload.drillBy.xAxisFilters[0].col).toBe('day_of_week');
   expect(payload.crossFilter.dataMask.extraFormData.filters[0].col).toBe(

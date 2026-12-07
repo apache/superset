@@ -82,6 +82,7 @@ import {
   clearedCustomizationTarget,
   getAppliedFilterLogPayload,
   getFiltersToApply,
+  isRequiredFirst,
   selectTimeFiltersKeptOnClear,
   stripLimitFlags,
   useServerMarks,
@@ -390,7 +391,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
           dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && filter.requiredFirst) ||
+          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
             needsAutoApply);
 
         if (shouldDispatch) {

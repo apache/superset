@@ -568,7 +568,7 @@ test('a removed unit keeps the rules editable under the failure, until removing'
     />,
   );
 
-  const alert = screen.getAllByRole('alert')[0];
+  const [alert] = screen.getAllByRole('alert');
   expect(alert).toHaveTextContent(
     'Configured time grain P2W is no longer available. Select a supported unit.',
   );

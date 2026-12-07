@@ -176,7 +176,7 @@ export default function transformProps(
     inContextMenu,
   } = chartProps;
   const refs: Refs = {};
-  const queryData = queriesData[0];
+  const [queryData] = queriesData;
   const data = queryData?.data ?? [];
   const coltypeMapping = getColtypesMapping({
     coltypes: queryData?.coltypes ?? [],

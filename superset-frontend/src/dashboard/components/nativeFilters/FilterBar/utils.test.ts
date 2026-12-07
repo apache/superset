@@ -37,6 +37,7 @@ import {
   getAppliedFilterLogPayload,
   getOnlyExtraFormData,
   getFiltersToApply,
+  isRequiredFirst,
   limitFailureMessage,
   selectFilterTimeRangeLimits,
   selectServerMarks,
@@ -989,6 +990,15 @@ test('cross-filter verbose maps use each chart own labels on a shared datasource
     '14': {},
   });
   expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+});
+
+test('isRequiredFirst is true only for requiredFirst === true', () => {
+  expect(isRequiredFirst({ requiredFirst: true })).toBe(true);
+  expect(isRequiredFirst({ requiredFirst: {} as unknown as boolean })).toBe(
+    false,
+  );
+  expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
+  expect(isRequiredFirst({})).toBe(false);
 });
 
 const UNSET = { max_span: null, max_look_back: null, max_look_forward: null };

@@ -345,6 +345,15 @@ assists people when migrating to a new version.
   for time series or Table with an explicit time dimension;
   use an explicit count metric in Bar/Table for frequencies. Ordinary datasets
   are unaffected.
+- An alert or report stuck in `Working` past its working timeout (its worker
+  died, for example from OOM or pod eviction) is no longer moved straight to
+  `Error`. The next scheduled run takes over the stuck execution, records a
+  `Not triggered` execution-log row with the message "Working timeout reached:
+  previous execution appears stuck ...", and runs the schedule immediately. If
+  that retried execution gets stuck too, the following run sets `Error` and
+  emails the schedule's editors (subject to the error grace period) rather than
+  retrying again. Monitoring that counted working-timeout `Error` rows should
+  also watch for the new log message.
 
 - Dashboard lookups by ID or slug return HTTP 403 when the dashboard exists but
   the caller cannot view it, rather than treating an access-filtered dashboard
@@ -1484,20 +1493,15 @@ A guest token RLS rule with no `dataset` key applies to every dataset. Such
 rules are now also injected into sub-queries of custom SQL expressions (with
 `ALLOW_ADHOC_SUBQUERY` enabled) and into SQL Lab queries, for every table that
 resolves to a dataset, instead of only into the chart's outer query. In a
-virtual dataset's SQL they are injected into the tables read inside an
-uncorrelated sub-query (scalar, `IN` or `EXISTS`, including CTEs such a sub-query
-reads). Tables whose rows reach the virtual dataset's output (`FROM`, joins,
-derived tables, `LATERAL`) or are keyed to them by a correlated sub-query (one
-that itself references an outer table or CTE by name or alias, such as
-`lookup.id = a.lid`; a sub-query nested in it doesn't count) are still left to
-the outer query, which already applies the rules. An
-unqualified outer reference (`WHERE id = lid`) can't be told apart from a local
-column, so that sub-query gets the rules; qualify it to keep a lookup without the
-column working. Like a join, a correlated sub-query over another multi-tenant
-table is not scoped by these rules; give such rules a `dataset` if needed. The
-virtual dataset's own RLS rules, which its outer query applies too, are
-injected into those uncorrelated sub-queries the same way, for every user, when
-a sub-query reads the table the virtual dataset is named after.
+virtual dataset's SQL they are injected into the tables read inside a sub-query
+(scalar, `IN` or `EXISTS`, correlated or not, including CTEs such a sub-query
+reads) and inside a `LATERAL`/`CROSS APPLY` body, whose rows the virtual
+dataset's outer query does not scope. Tables whose rows reach the virtual
+dataset's output through its `FROM`, joins, or derived tables are still left to
+the outer query, which already applies the rules. The virtual dataset's own RLS
+rules, which its outer query applies too, are injected into those sub-queries the
+same way, for every user, when a sub-query reads the table the virtual dataset is
+named after.
 
 If a sub-query reads a dataset that lacks a column the rule references, the
 query now fails with a column-not-found error instead of reading rows the rule

@@ -344,7 +344,7 @@ export function getHeatmapCrossFilterDataMask({
       );
       filters.push(clause.filter);
       if (clause.timeRange) {
-        timeRange = clause.timeRange;
+        ({ timeRange } = clause);
       }
     }
   } else {
@@ -352,7 +352,7 @@ export function getHeatmapCrossFilterDataMask({
       const clauseX = buildCrossFilterClause(resolvedXColumn, xValue, true);
       filters.push(clauseX.filter);
       if (clauseX.timeRange) {
-        timeRange = clauseX.timeRange;
+        ({ timeRange } = clauseX);
       }
     }
     if (resolvedYColumn) {

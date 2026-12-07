@@ -23,6 +23,7 @@ import subprocess
 import time
 from typing import Any, List, Optional
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 # The change detector gates the entire CI matrix, so a single transient GitHub
@@ -362,6 +363,46 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
+def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+    """The newest commit an earlier push run of this workflow covered.
+
+    Workflows that collapse queued push runs (a concurrency group without
+    cancel-in-progress) cancel a pending run when a newer push arrives, so the
+    surviving run must also cover the replaced pushes, not only its own
+    `before...sha`. Otherwise a frontend-only push that replaced a pending
+    Python push would skip the Python suites for the Python change.
+
+    Walks this workflow's push runs on the branch, newest first, and returns
+    the head of the first earlier run that was not cancelled (it ran, or is
+    running, against everything up to its head). Falls back to `before_sha`
+    when there is no such run or the API cannot answer, which is the diff a
+    run gets without collapsing.
+    """
+    workflow_ref = os.getenv("GITHUB_WORKFLOW_REF", "")
+    branch = os.getenv("GITHUB_REF_NAME", "")
+    run_id = os.getenv("GITHUB_RUN_ID", "")
+    if not (workflow_ref and branch and is_int(run_id)):
+        return before_sha
+    workflow = workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1]
+    url = (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?branch={quote(branch, safe='')}&event=push&per_page=30"
+    )
+    try:
+        runs = fetch_files_github_api(url)["workflow_runs"]
+    except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
+        print(f"Could not list earlier runs ({err}); diffing from {before_sha}")
+        return before_sha
+    for run in runs:
+        if run["id"] >= int(run_id) or run.get("conclusion") == "cancelled":
+            continue
+        if run["head_sha"] in (sha, before_sha):
+            return before_sha
+        print(f"Run {run['id']} last covered {run['head_sha']}; diffing from there")
+        return run["head_sha"]
+    return before_sha
+
+
 def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
@@ -377,6 +418,12 @@ def main(event_type: str, sha: str, repo: str) -> None:
     elif event_type == "push":
         event = get_push_event()
         before_sha = event.get("before")
+        if (
+            before_sha
+            and before_sha != ZERO_SHA
+            and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
+        ):
+            before_sha = last_evaluated_sha(repo, sha, before_sha)
         if event.get("forced") or before_sha == ZERO_SHA:
             # A force push rewrites history, so `before...after` diffs against
             # the merge base and can miss changes. A zero `before` (a new
