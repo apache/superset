@@ -181,25 +181,95 @@ def _guest_user(mocker: MockerFixture) -> GuestUser:
     return guest_user
 
 
+class _FakeResponse:
+    def __init__(self, status: int, location: str | None = None) -> None:
+        self.status = status
+        self.headers = {"location": location} if location else {}
+
+
+class _FakeBrowser:
+    """Loads URLs through the routes a browser context was given, the way
+    Playwright does, and records every request that reaches a server.
+
+    ``redirects`` maps a URL to the URL its server redirects to; any other URL
+    answers 200. As in Playwright, only the first request of a redirect chain
+    goes through the routes: headers given to ``route.continue_`` are applied to
+    every following hop, whatever its origin, while a redirect handed to
+    ``route.fulfill`` is followed by the browser with its own headers only.
+    """
+
+    def __init__(
+        self, browser_context: MagicMock, redirects: dict[str, str] | None = None
+    ) -> None:
+        self.browser_context = browser_context
+        self.redirects = redirects or {}
+        self.sent: list[tuple[str, dict[str, str]]] = []
+        cookies = [
+            cookie
+            for call in browser_context.add_cookies.call_args_list
+            for cookie in call.args[0]
+        ]
+        self.own_headers: dict[str, str] = {}
+        if cookies:
+            self.own_headers["Cookie"] = "; ".join(
+                f"{c['name']}={c['value']}" for c in cookies
+            )
+
+    def _send(self, url: str, headers: dict[str, str]) -> _FakeResponse:
+        self.sent.append((url, dict(headers)))
+        if url in self.redirects:
+            return _FakeResponse(302, self.redirects[url])
+        return _FakeResponse(200)
+
+    def _follow(self, url: str, headers: dict[str, str]) -> None:
+        response = self._send(url, headers)
+        while response.status == 302:
+            url = urljoin(url, response.headers["location"])
+            response = self._send(url, headers)
+
+    def load(self, url: str, method: str = "GET") -> list[tuple[str, dict[str, str]]]:
+        for call in self.browser_context.route.call_args_list:
+            matches, handler = call.args
+            if matches(url):
+                handler(self._route(url, method))
+                return self.sent
+        self._follow(url, self.own_headers)
+        return self.sent
+
+    def _route(self, url: str, method: str) -> MagicMock:
+        browser = self
+        route = MagicMock()
+        route.request.url = url
+        route.request.method = method
+        route.request.headers = dict(self.own_headers)
+
+        def fetch(
+            url: str | None = None,
+            headers: dict[str, str] | None = None,
+            max_redirects: int = 20,
+        ) -> _FakeResponse:
+            assert max_redirects == 0
+            return browser._send(url or route.request.url, headers or {})
+
+        def continue_(headers: dict[str, str] | None = None) -> None:
+            browser._follow(url, headers or browser.own_headers)
+
+        def fulfill(response: _FakeResponse) -> None:
+            if response.status == 302:
+                next_url = urljoin(url, response.headers["location"])
+                browser._follow(next_url, browser.own_headers)
+
+        route.fetch.side_effect = fetch
+        route.continue_.side_effect = continue_
+        route.fulfill.side_effect = fulfill
+        return route
+
+
 def _browser_request_headers(browser_context: MagicMock, url: str) -> dict[str, str]:
     """Headers a browser context set up by ``authenticate_browser_context`` sends
     with a request to ``url``: its cookies plus whatever its routes add."""
-    headers: dict[str, str] = {}
-    cookies = [
-        cookie
-        for call in browser_context.add_cookies.call_args_list
-        for cookie in call.args[0]
-    ]
-    if cookies:
-        headers["Cookie"] = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
-    for call in browser_context.route.call_args_list:
-        matches, handler = call.args
-        if matches(url):
-            route = MagicMock()
-            route.request.headers = dict(headers)
-            handler(route)
-            headers = route.continue_.call_args.kwargs["headers"]
-    return headers
+    sent = _FakeBrowser(browser_context).load(url)
+    return [headers for sent_url, headers in sent if sent_url == url][-1]
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)
@@ -279,6 +349,63 @@ def test_guest_token_matches_superset_with_an_explicit_default_port(
         "https://superset.example.com:8443/api/v1/chart/data",
     ):
         assert header_name not in _browser_request_headers(browser_context, other_url)
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_does_not_follow_redirects_off_the_superset_origin(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A Superset URL that redirects to another origin (e.g. ``/login/`` sending
+    an expired guest to an OAuth provider) does not take the token along, even
+    when the chain passes through other Superset URLs first."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+    mocker.patch.dict(app.config, {"WEBDRIVER_BASEURL": "http://superset:8088/"})
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    for other_origin in (
+        "https://idp.example.com/authorize",
+        "http://superset:9090/authorize",  # same host, other port
+        "https://superset:8088/authorize",  # same host and port, other scheme
+    ):
+        redirects = {
+            "http://superset:8088/superset/dashboard/1/": "/login/",
+            "http://superset:8088/login/": other_origin,
+        }
+        for method in ("GET", "POST"):
+            sent = _FakeBrowser(browser_context, redirects).load(
+                "http://superset:8088/superset/dashboard/1/", method
+            )
+            assert [url for url, _ in sent if url == other_origin], sent
+            for url, headers in sent:
+                if url == other_origin:
+                    assert header_name not in headers, (method, sent)
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_follows_redirects_within_the_superset_origin(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A redirect that stays on Superset, like a dashboard permalink resolving
+    to the dashboard, keeps the token on every hop."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+    mocker.patch.dict(app.config, {"WEBDRIVER_BASEURL": "http://superset:8088/"})
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    permalink = "http://superset:8088/superset/dashboard/p/k/"
+    dashboard = "http://superset:8088/superset/dashboard/1/?permalink_key=k"
+    sent = _FakeBrowser(browser_context, {permalink: dashboard}).load(permalink)
+
+    assert {url for url, _ in sent} == {permalink, dashboard}
+    assert all(header_name in headers for _, headers in sent)
+    assert sent[-1][0] == dashboard
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)
