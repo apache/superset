@@ -1167,6 +1167,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         if flask_app_mutator := self.config["FLASK_APP_MUTATOR"]:
             flask_app_mutator(self.superset_app)
 
+        # Runs after the mutator so keys it supplies are taken into account.
+        self._default_recaptcha_enabled()
+
         # Sync configuration to database (themes, etc.)
         # This can be called separately in multi-tenant environments
         self.superset_app.sync_config_to_db()
@@ -1829,17 +1832,28 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         if not event.contains(Session, "do_orm_execute", _add_soft_delete_filter):
             event.listen(Session, "do_orm_execute", _add_soft_delete_filter)
 
-    def configure_wtf(self) -> None:
-        # Flask-AppBuilder's self-registration form always carries a
-        # RecaptchaField, which Flask-WTF validates unless RECAPTCHA_ENABLED is
-        # False. The register page only renders the widget when
-        # RECAPTCHA_PUBLIC_KEY is set, so without a key every registration
-        # fails validation and the error response cannot render the widget
-        # either. Treat reCAPTCHA as disabled when no public key is configured,
-        # unless the operator set RECAPTCHA_ENABLED explicitly.
-        if not self.config.get("RECAPTCHA_PUBLIC_KEY"):
-            self.config.setdefault("RECAPTCHA_ENABLED", False)
+    def _default_recaptcha_enabled(self) -> None:
+        """
+        Default ``RECAPTCHA_ENABLED`` to False when no reCAPTCHA keys are set.
 
+        Flask-AppBuilder's self-registration form always carries a
+        RecaptchaField, which Flask-WTF validates unless RECAPTCHA_ENABLED is
+        False. The register page only renders the widget when
+        RECAPTCHA_PUBLIC_KEY is set, so without keys every registration fails
+        validation. When exactly one key is set, validation stays on and a
+        warning is logged. An explicit RECAPTCHA_ENABLED is always respected.
+        """
+        public = self.config.get("RECAPTCHA_PUBLIC_KEY")
+        private = self.config.get("RECAPTCHA_PRIVATE_KEY")
+        if not public and not private:
+            self.config.setdefault("RECAPTCHA_ENABLED", False)
+        elif not (public and private):
+            logger.warning(
+                "reCAPTCHA is half-configured: set both RECAPTCHA_PUBLIC_KEY and "
+                "RECAPTCHA_PRIVATE_KEY, or set RECAPTCHA_ENABLED = False"
+            )
+
+    def configure_wtf(self) -> None:
         if self.config["WTF_CSRF_ENABLED"]:
             csrf.init_app(self.superset_app)
             csrf_exempt_list = self.config["WTF_CSRF_EXEMPT_LIST"]
