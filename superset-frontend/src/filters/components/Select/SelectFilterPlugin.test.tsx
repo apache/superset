@@ -2093,6 +2093,67 @@ test('cascade clear re-seeds a defaultToFirstItem filter from the re-scoped opti
   });
 });
 
+test('cascade clear settles a defaultToFirstItem filter on null when the re-scoped options are empty', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { defaultToFirstItem: true, multiSelect: false },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+  const reduxState = {
+    useRedux: true,
+    initialState: {
+      nativeFilters: {
+        filters: { 'test-filter': { name: 'Test Filter' } },
+      },
+      dataMask: {
+        'test-filter': {
+          extraFormData: {
+            filters: [{ col: 'gender', op: 'IN', val: ['boy'] }],
+          },
+          filterState: { value: ['boy'] },
+        },
+      },
+    },
+  };
+
+  const { rerender } = render(<SelectFilterPlugin {...props} />, reduxState);
+  setDataMaskMock.mockClear();
+
+  const clearedProps = { ...props, filterState: { value: undefined } };
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  await act(async () => {});
+
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing
+    />,
+  );
+  await act(async () => {});
+
+  // The new parent selection has no rows for this filter: it must not stay
+  // pending (undefined), which would block the dashboard behind the
+  // required-first gate.
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing={false}
+      data={[]}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+});
+
 test('cascade clear publishes an empty server search after a settled search', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
@@ -2859,6 +2920,159 @@ test('renders select dropdown popup inside the "More filters" popover', async ()
   expect(setDataMask).toHaveBeenLastCalledWith(
     expect.objectContaining({
       filterState: expect.objectContaining({ value: ['boy', 'girl'] }),
+    }),
+  );
+});
+
+test('sets dataMask value to null when defaultToFirstItem is true and data is empty (#46166)', async () => {
+  const setDataMaskMock = jest.fn();
+  const testProps = {
+    ...selectMultipleProps,
+    formData: {
+      ...selectMultipleProps.formData,
+      nativeFilterId: 'filter-46166',
+      defaultToFirstItem: true,
+      defaultValue: undefined,
+      multiSelect: false,
+    },
+    filterState: { value: undefined },
+    queriesData: [
+      {
+        rowcount: 0,
+        colnames: ['gender'],
+        coltypes: [1],
+        data: [],
+        applied_filters: [],
+        rejected_filters: [],
+      },
+    ],
+  };
+
+  render(
+    // @ts-expect-error
+    <SelectFilterPlugin
+      // @ts-expect-error
+      {...transformProps(testProps)}
+      setDataMask={setDataMaskMock}
+      showOverflow={false}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        nativeFilters: {
+          filters: {
+            'filter-46166': {
+              name: 'Test Filter',
+            },
+          },
+        },
+        dataMask: {
+          'filter-46166': {
+            extraFormData: {},
+            filterState: { value: undefined },
+          },
+        },
+      },
+    },
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: null }),
+    }),
+  );
+});
+
+test('recovers and selects first value when data transitions from empty to populated (#46166)', async () => {
+  const setDataMaskMock = jest.fn();
+  const testProps = {
+    ...selectMultipleProps,
+    formData: {
+      ...selectMultipleProps.formData,
+      nativeFilterId: 'filter-46166-recover',
+      defaultToFirstItem: true,
+      defaultValue: undefined,
+      multiSelect: false,
+    },
+  };
+
+  const ControlledSelectFilter = ({ data }: { data: any[] }) => {
+    const [filterState, setFilterState] = useState<FilterState>({
+      value: undefined,
+    });
+    const handleDataMask = useCallback((dataMask: DataMask) => {
+      setDataMaskMock(dataMask);
+      setFilterState(prev => ({ ...prev, ...dataMask.filterState }));
+    }, []);
+    const propsWithData = {
+      ...testProps,
+      filterState,
+      queriesData: [
+        {
+          rowcount: data.length,
+          colnames: ['gender'],
+          coltypes: [1],
+          data,
+          applied_filters: [],
+          rejected_filters: [],
+        },
+      ],
+    };
+    return (
+      // @ts-expect-error
+      <SelectFilterPlugin
+        // @ts-expect-error
+        {...transformProps(propsWithData)}
+        setDataMask={handleDataMask}
+        showOverflow={false}
+      />
+    );
+  };
+
+  const { rerender } = render(<ControlledSelectFilter data={[]} />, {
+    useRedux: true,
+    initialState: {
+      nativeFilters: {
+        filters: {
+          'filter-46166-recover': {
+            name: 'Test Filter',
+          },
+        },
+      },
+      dataMask: {
+        'filter-46166-recover': {
+          extraFormData: {},
+          filterState: { value: undefined },
+        },
+      },
+    },
+  });
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: null }),
+    }),
+  );
+
+  rerender(
+    <ControlledSelectFilter data={[{ gender: 'boy' }, { gender: 'girl' }]} />,
+  );
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['boy'] }),
     }),
   );
 });

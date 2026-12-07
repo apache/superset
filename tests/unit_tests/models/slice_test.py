@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import copy
 import logging
 import uuid
 from datetime import datetime
@@ -30,9 +29,10 @@ from sqlalchemy.orm.session import Session
 from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 from superset.models.slice import id_or_uuid_filter, set_related_perm, Slice
+from superset.utils import json
 
-APPLY_TIME_RANGE_OVERRIDE = (
-    "superset.charts.data.dashboard_filter_context.apply_time_range_override"
+APPLY_DASHBOARD_WARM_UP_CONTEXT = (
+    "superset.charts.data.dashboard_filter_context.apply_dashboard_warm_up_context"
 )
 
 
@@ -551,46 +551,81 @@ def test_get_query_context_calls_factory_with_empty_queries() -> None:
     )
 
 
-def test_get_query_context_applies_time_range_override() -> None:
-    """A time range override is applied to the parsed payload before it reaches
-    the factory, and the chart's stored query_context is left unchanged."""
-    stored = (
-        '{"datasource": {"id": 1, "type": "table"}, '
-        '"queries": [{"time_range": "2000-01-01 : 2005-01-01"}]}'
+def test_get_query_context_applies_dashboard_overrides() -> None:
+    """The dashboard's filter clauses and its Time Range, Time Grain and Time
+    Column defaults are applied to the parsed payload before it reaches the
+    factory, and neither the chart's stored query_context nor the dashboard
+    context is changed."""
+    stored = json.dumps(
+        {
+            "datasource": {"id": 1, "type": "table"},
+            "queries": [
+                {
+                    "columns": [
+                        {
+                            "columnType": "BASE_AXIS",
+                            "sqlExpression": "ds",
+                            "label": "ds",
+                            "expressionType": "SQL",
+                            "timeGrain": "P1D",
+                        },
+                        "gender",
+                    ],
+                    "extras": {"time_grain_sqla": "P1D"},
+                    "filters": [
+                        {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter"}
+                    ],
+                    "granularity": "ds",
+                    "time_range": "No filter",
+                }
+            ],
+        }
     )
     slc = Slice(slice_name="override", query_context=stored)
     mock_factory = MagicMock()
     slc.query_context_factory = mock_factory
-    received: list[dict[str, Any]] = []
+    overrides = {
+        "time_range": "2005-01-01 : 2010-01-01",
+        "time_grain_sqla": "P1Y",
+        "granularity_sqla": "other_ds",
+    }
 
-    def apply_override(query_context: dict[str, Any], time_range: str) -> None:
-        received.append(copy.deepcopy(query_context))
-        query_context["queries"][0]["time_range"] = time_range
+    dashboard_clause = {"col": "ds", "op": "IS NOT NULL"}
 
-    with patch(APPLY_TIME_RANGE_OVERRIDE, side_effect=apply_override):
-        result = slc.get_query_context(time_range_override="2005-01-01 : 2010-01-01")
+    result = slc.get_query_context(
+        dashboard_overrides=overrides, dashboard_filters=[dashboard_clause]
+    )
 
     assert result is mock_factory.create.return_value
-    # The helper receives the stored payload, still holding the chart's range.
-    assert received == [
-        {
-            "datasource": {"id": 1, "type": "table"},
-            "queries": [{"time_range": "2000-01-01 : 2005-01-01"}],
-        }
+    mock_factory.create.assert_called_once()
+    (query,) = mock_factory.create.call_args.kwargs["queries"]
+    assert query["time_range"] == "2005-01-01 : 2010-01-01"
+    # The dashboard clause precedes the saved filters, as the dashboard sends it,
+    # and reaches the factory, which can drop it when the Time Column swaps
+    # the x-axis.
+    assert query["filters"] == [
+        {"col": "ds", "op": "IS NOT NULL", "isExtra": True},
+        {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter", "isExtra": True},
     ]
-    mock_factory.create.assert_called_once_with(
-        datasource={"id": 1, "type": "table"},
-        queries=[{"time_range": "2005-01-01 : 2010-01-01"}],
-        current_slice=slc,
-    )
+    assert dashboard_clause == {"col": "ds", "op": "IS NOT NULL"}
+    assert query["extras"] == {"time_grain_sqla": "P1Y"}
+    assert query["columns"][0]["timeGrain"] == "P1Y"
+    assert query["columns"][1] == "gender"
+    assert query["granularity"] == "other_ds"
+    assert mock_factory.create.call_args.kwargs["current_slice"] is slc
     assert slc.query_context == stored
+    assert overrides == {
+        "time_range": "2005-01-01 : 2010-01-01",
+        "time_grain_sqla": "P1Y",
+        "granularity_sqla": "other_ds",
+    }
 
 
-@pytest.mark.parametrize("time_range_override", [None, ""])
-def test_get_query_context_skips_empty_time_range_override(
-    time_range_override: str | None,
+@pytest.mark.parametrize("dashboard_overrides", [None, {}])
+def test_get_query_context_skips_empty_dashboard_overrides(
+    dashboard_overrides: dict[str, Any] | None,
 ) -> None:
-    """Without a time range override, the stored payload reaches the factory
+    """Without dashboard overrides, the stored payload reaches the factory
     as saved."""
     slc = Slice(
         slice_name="no-override",
@@ -602,11 +637,11 @@ def test_get_query_context_skips_empty_time_range_override(
     mock_factory = MagicMock()
     slc.query_context_factory = mock_factory
 
-    with patch(APPLY_TIME_RANGE_OVERRIDE) as mock_apply_override:
-        result = slc.get_query_context(time_range_override=time_range_override)
+    with patch(APPLY_DASHBOARD_WARM_UP_CONTEXT) as mock_apply_overrides:
+        result = slc.get_query_context(dashboard_overrides=dashboard_overrides)
 
     assert result is mock_factory.create.return_value
-    mock_apply_override.assert_not_called()
+    mock_apply_overrides.assert_not_called()
     mock_factory.create.assert_called_once_with(
         datasource={"id": 1, "type": "table"},
         queries=[{"time_range": "2000-01-01 : 2005-01-01"}],
@@ -617,19 +652,21 @@ def test_get_query_context_skips_empty_time_range_override(
 def test_get_query_context_skips_override_when_metadata_incomplete(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An incomplete stored query_context still returns None before the time
-    range override is applied."""
+    """An incomplete stored query_context still returns None before the
+    dashboard overrides are applied."""
     slc = Slice(slice_name="incomplete", query_context='{"queries": []}')
     slc.id = 7
     slc.query_context_factory = MagicMock()
 
     with (
-        patch(APPLY_TIME_RANGE_OVERRIDE) as mock_apply_override,
+        patch(APPLY_DASHBOARD_WARM_UP_CONTEXT) as mock_apply_overrides,
         caplog.at_level(logging.ERROR, logger="superset.models.slice"),
     ):
-        result = slc.get_query_context(time_range_override="2005-01-01 : 2010-01-01")
+        result = slc.get_query_context(
+            dashboard_overrides={"time_range": "2005-01-01 : 2010-01-01"}
+        )
 
     assert result is None
-    mock_apply_override.assert_not_called()
+    mock_apply_overrides.assert_not_called()
     slc.query_context_factory.create.assert_not_called()
     assert "missing required" in caplog.text
