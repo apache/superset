@@ -998,6 +998,22 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
+    def bounds_rows(self) -> bool:
+        """
+        Whether the statement carries any row-limiting clause at all.
+
+        ``get_limit_value`` answers ``None`` both for a statement that bounds
+        nothing and for one whose bound it cannot read as a fixed count -- a
+        percentage, ``WITH TIES``, or an expression. A caller deciding whether
+        it is safe to remove Superset's cap has to tell those apart: removing
+        it from the second kind lets the query run unbounded.
+
+        Defaults to ``False`` for dialects with no parsed representation to
+        inspect; they refuse the removal itself instead (see
+        :meth:`remove_limit_value`).
+        """
+        return False
+
     def cap_limit_value(
         self,
         limit: int,
@@ -3086,6 +3102,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 return True
 
         return False
+
+    def bounds_rows(self) -> bool:
+        """
+        Whether the statement carries any row-limiting clause at all.
+
+        Read off the parsed statement rather than its text, so a column named
+        `limit_amount` or the string `'LIMIT 5'` is not mistaken for one, and
+        `LIMIT ALL` -- which bounds nothing -- correctly reports False.
+        """
+        return any(
+            self._parsed.args.get(arg) is not None for arg in ("limit", "fetch", "top")
+        )
 
     def get_limit_value(self) -> int | None:
         """

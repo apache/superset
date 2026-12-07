@@ -411,7 +411,33 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # not a safe reading of that when it decides how many rows leave
             # the warehouse.
             return _UNREADABLE_LIMIT
+        if limit is None and self._bounds_rows(authored):
+            # They bounded their rows in a way that is not a fixed count --
+            # ``FETCH FIRST 10 PERCENT``, ``WITH TIES``, ``LIMIT 10 * 500``.
+            # The parser reports that as no limit, and acting on it would take
+            # Superset's cap off and run their query unbounded, against the
+            # documented promise that a limit they wrote is kept.
+            return _UNREADABLE_LIMIT
         return AuthoredLimit(known=True, value=limit)
+
+    def _bounds_rows(self, authored: str) -> bool:
+        """Whether the user's own SQL bounds its rows at all.
+
+        Unreadable text counts as bounded: the cost of being wrong here is
+        refusing an export that could have run, against running one that
+        returns far more than they asked for.
+        """
+        assert self._query is not None
+        try:
+            script = SQLScript(authored, self._query.database.db_engine_spec.engine)
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not parse the authored SQL of query %s",
+                self._query.client_id,
+                exc_info=True,
+            )
+            return True
+        return bool(script.statements) and script.statements[-1].bounds_rows()
 
     def _get_sql_and_database(self) -> tuple[str, Any, str | None, str | None]:
         sql, database, catalog, schema = super()._get_sql_and_database()
