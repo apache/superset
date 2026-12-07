@@ -23,7 +23,7 @@ the whole table is scanned. Including dashboard_id lets the warm-up query's
 dashboard count be answered from the index alone.
 
 Revision ID: c74a534819bf
-Revises: b8f3a2c91d64
+Revises: e399e0f6519e
 """
 
 import sqlalchemy as sa
@@ -32,7 +32,7 @@ from alembic import op
 from superset.migrations.shared.utils import create_index, drop_index
 
 revision: str = "c74a534819bf"
-down_revision: str = "b8f3a2c91d64"
+down_revision: str = "e399e0f6519e"
 
 TABLE_NAME = "logs"
 INDEX_NAME = "ix_logs_dttm_dashboard_id"
