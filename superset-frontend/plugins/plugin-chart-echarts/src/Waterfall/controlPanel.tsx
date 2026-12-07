@@ -48,7 +48,9 @@ const config: ControlPanelConfig = {
           {
             name: 'x_axis_sort',
             config: {
-              type: 'SelectControl',
+              // XAxisSortControl (rather than SelectControl) is what honors
+              // `shouldReset`, clearing the stored value when it goes stale.
+              type: 'XAxisSortControl',
               label: t('Sort by'),
               default: null,
               clearable: true,
@@ -79,10 +81,16 @@ const config: ControlPanelConfig = {
                 // Reset the stored value when it is no longer a valid column
                 // or metric (e.g. the referenced metric was changed) so a
                 // stale key cannot leak into the query as an unknown column.
-                const shouldReset = !(
-                  typeof controlState?.value === 'string' &&
-                  choices.some(([value]) => value === controlState.value)
-                );
+                // An empty value has nothing to reset.
+                const currentValue = controlState?.value;
+                const shouldReset =
+                  currentValue !== null &&
+                  currentValue !== undefined &&
+                  currentValue !== '' &&
+                  !(
+                    typeof currentValue === 'string' &&
+                    choices.some(([value]) => value === currentValue)
+                  );
                 return { choices, shouldReset };
               },
             },

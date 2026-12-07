@@ -66,3 +66,18 @@ test('x_axis_sort resets a stale value when the referenced metric changed', () =
     sortConfig.mapStateToProps(state, { value: 'SUM(old_metric)' }).shouldReset,
   ).toBe(true);
 });
+
+test('x_axis_sort uses XAxisSortControl so shouldReset is honored', () => {
+  // A plain SelectControl ignores `shouldReset`, which left a stale sort key
+  // in form_data after the metric changed.
+  expect(sortConfig.type).toBe('XAxisSortControl');
+});
+
+test('x_axis_sort does not reset an empty value', () => {
+  expect(sortConfig.mapStateToProps(state, { value: null }).shouldReset).toBe(
+    false,
+  );
+  expect(
+    sortConfig.mapStateToProps(state, { value: undefined }).shouldReset,
+  ).toBe(false);
+});
