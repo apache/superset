@@ -1871,6 +1871,7 @@ _STORED_METRIC_PARAMS = (
     "x",
     "y",
     "size",
+    "tooltip_metrics",
 )
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
