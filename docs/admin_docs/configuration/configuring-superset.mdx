@@ -97,6 +97,21 @@ for more information on how to configure it.
 
 At the very least, you'll want to change `SECRET_KEY` and `SQLALCHEMY_DATABASE_URI`. Continue reading for more about each of these.
 
+## Configuring disallowed SQL functions
+
+`DISALLOWED_SQL_FUNCTIONS` maps engine names to collections of function names.
+Each engine spec combines its own entry with the entries of its parent specs.
+For example, ClickHouse Connect (`clickhousedb`) applies both the `clickhouse`
+and `clickhousedb` entries. Sets, lists, and tuples are accepted as entries.
+
+To allow an inherited function, remove it from the parent engine's entry in
+`superset_config.py`. This affects all engines inheriting that entry. The default
+configuration also includes separate `mariadb` and `clickhousedb` entries, so
+allowing a function for either engine requires removing it from that engine's own
+entry as well. To disallow additional functions for one child engine, add them
+under that child's engine name. Setting the child's entry to an empty collection
+does not clear inherited entries.
+
 ## BigQuery fetch memory budget
 
 `BQ_FETCH_MAX_MB` limits the estimated size of BigQuery results fetched for

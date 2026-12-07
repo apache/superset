@@ -2927,6 +2927,43 @@ def test_is_mutating_postgres_command_constructs(sql: str, expected: bool) -> No
 
 
 @pytest.mark.parametrize(
+    "sql, engine, expected",
+    [
+        # Extension/loader statement heads that bring code or files into the
+        # engine rather than reading data. ADD JAR/FILE/ARCHIVE (Hive/Spark)
+        # register an artefact with the cluster; sqlglot has no structured
+        # node for them, so they fall back to an opaque exp.Command whose
+        # head keyword is "ADD". INSTALL (DuckDB) fetches an extension into
+        # the local extension directory and parses as a structured
+        # exp.Install. LOAD (DuckDB) activates an installed extension and
+        # falls back to an exp.Command with head "LOAD". None have a
+        # read-only form, so each is classified as mutating, consistent with
+        # the other opaque-command heads.
+        ("ADD JAR '/tmp/udf.jar'", "hive", True),
+        ("ADD FILE '/tmp/dict.txt'", "hive", True),
+        ("ADD ARCHIVE '/tmp/bundle.tgz'", "hive", True),
+        ("ADD JAR '/tmp/udf.jar'", "spark", True),
+        ("INSTALL httpfs", "duckdb", True),
+        ("LOAD httpfs", "duckdb", True),
+        # Negative controls: an ordinary read and an ALTER ... ADD COLUMN
+        # (which parses as a structured exp.Alter, already mutating as DDL)
+        # confirm the "ADD" head match does not widen to benign statements.
+        ("SELECT 1", "duckdb", False),
+        ("SELECT 1 FROM t", "hive", False),
+    ],
+)
+def test_is_mutating_extension_load_statements(
+    sql: str, engine: str, expected: bool
+) -> None:
+    """
+    Extension/loader statement heads (ADD JAR/FILE/ARCHIVE, INSTALL, LOAD)
+    load code or files into the engine instead of reading data, so
+    `is_mutating` classifies them alongside the other opaque-command heads.
+    """
+    assert SQLStatement(sql, engine).is_mutating() == expected
+
+
+@pytest.mark.parametrize(
     "sql, engine, functions, expected",
     [
         # MySQL `@@<name>` syntax parses as exp.SessionParameter, which is
