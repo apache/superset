@@ -194,6 +194,19 @@ beforeEach(async () => {
   mockIsEmbedded.mockReturnValue(false);
   useSelectorMock.mockReset();
   fetchMock.get(
+    'glob:*api/v1/database/?q=(filters:!((col:allow_file_upload,opr:eq,value:!t)),page:0,page_size:100)',
+    { result: [], count: 0 },
+  );
+  fetchMock.get('glob:*api/v1/database/upload_formats/', {
+    result: [
+      { id: 'csv', name: 'CSV', extensions: ['csv'] },
+      { id: 'excel', name: 'Excel', extensions: ['xls', 'xlsx'] },
+      { id: 'columnar', name: 'Columnar', extensions: ['parquet'] },
+      { id: 'acme.sqlite', name: 'SQLite', extensions: ['sqlite'] },
+      { id: 'acme.disabled', name: 'Disabled format', extensions: [] },
+    ],
+  });
+  fetchMock.get(
     getDatabaseWithFileFiterMockUrl,
     { result: [], count: 0 },
     { name: getDatabaseWithFileFiterMockUrl },
@@ -233,15 +246,7 @@ const resetUseSelectorMock = () => {
       username: 'admin',
     },
     dashboardInfo: { id: '1' },
-    // By default we get file extensions to be uploaded
-    common: {
-      conf: {
-        CSV_EXTENSIONS: ['csv'],
-        EXCEL_EXTENSIONS: ['xls', 'xlsx'],
-        COLUMNAR_EXTENSIONS: ['parquet', 'zip'],
-        ALLOWED_EXTENSIONS: ['parquet', 'zip', 'xls', 'xlsx', 'csv'],
-      },
-    },
+    common: { conf: {} },
   };
   useSelectorMock.mockImplementation(selector => selector(mockState));
 };
@@ -327,16 +332,14 @@ test('If more than just examples DB exist we must show the Create dataset option
   expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
 });
 
-test('If there is a DB with allow_file_upload set as True the option should be enabled', async () => {
+test('enabled upload formats are available when a database supports uploads', async () => {
   const mockedProps = createProps();
-  fetchMock.get(
-    'glob:*api/v1/database/?q=(filters:!((col:allow_file_upload,opr:upload_is_enabled,value:!t)))',
-    { result: [...mockNonExamplesDB], count: 2 },
-  );
-  fetchMock.get(
-    'glob:*api/v1/database/?q=(filters:!((col:database_name,opr:neq,value:examples)))',
-    { result: [...mockNonExamplesDB], count: 2 },
-  );
+  fetchMock.modifyRoute(getDatabaseWithFileFiterMockUrl, {
+    response: { result: [...mockNonExamplesDB], count: 2 },
+  });
+  fetchMock.modifyRoute(getDatabaseWithNameFilterMockUrl, {
+    response: { result: [...mockNonExamplesDB], count: 2 },
+  });
   resetUseSelectorMock();
   render(<RightMenu {...mockedProps} />, {
     useRedux: true,
@@ -355,6 +358,19 @@ test('If there is a DB with allow_file_upload set as True the option should be e
   ).toBeInTheDocument();
 
   expect(csvMenu).not.toHaveAttribute('aria-disabled', 'true');
+  expect(
+    screen.queryByText('Upload Disabled format to database'),
+  ).not.toBeInTheDocument();
+  const sqlite = await screen.findByRole('menuitem', {
+    name: 'Upload SQLite to database',
+  });
+  await waitFor(() =>
+    expect(sqlite).not.toHaveAttribute('aria-disabled', 'true'),
+  );
+  await userEvent.click(sqlite);
+  expect(
+    await screen.findByRole('heading', { name: 'SQLite upload' }),
+  ).toBeInTheDocument();
 });
 
 test('If there is NOT a DB with allow_file_upload set as True the option should be disabled', async () => {
