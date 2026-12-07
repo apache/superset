@@ -29,7 +29,6 @@ import { ToastType } from 'src/components/MessageToasts/types';
 
 const DEFAULT_DURATION = 8000;
 
-// Only `link` and `duration` are read, so HTML rendering and arbitrary callbacks stay unreachable.
 const show = (
   toastType: ToastType,
   text: string,
