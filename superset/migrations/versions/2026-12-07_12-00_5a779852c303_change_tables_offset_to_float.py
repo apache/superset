@@ -61,12 +61,12 @@ def _alter_offset(
             )
 
 
-def upgrade():
+def upgrade() -> None:
     """Widen tables.offset and tables_version.offset from integer to float."""
     _alter_offset(sa.Integer(), sa.Float())
 
 
-def downgrade():
+def downgrade() -> None:
     """
     Narrow tables.offset and tables_version.offset back to integer.
 

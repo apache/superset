@@ -159,7 +159,7 @@ class SqliteEngineSpec(BaseEngineSpec):
         if float(offset_hours).is_integer():
             modifier = f"{int(offset_hours):+d} hours"
         else:
-            modifier = f"{offset_hours:+g} hours"
+            modifier = f"{round(offset_hours * 3600):+d} seconds"
         return TimestampExpression(
             f"DATETIME({{col}}, '{modifier}')",
             col,

@@ -602,8 +602,8 @@ def test_dataset_offset_column_is_float() -> None:
         (24, "ts + INTERVAL '24' HOUR", "DATETIME(ts, '+24 hours')"),
         (-25, "ts + INTERVAL '-25' HOUR", "DATETIME(ts, '-25 hours')"),
         (3.0, "ts + INTERVAL '3' HOUR", "DATETIME(ts, '+3 hours')"),
-        (3.5, "ts + INTERVAL '12600' SECOND", "DATETIME(ts, '+3.5 hours')"),
-        (-5.75, "ts + INTERVAL '-20700' SECOND", "DATETIME(ts, '-5.75 hours')"),
+        (3.5, "ts + INTERVAL '12600' SECOND", "DATETIME(ts, '+12600 seconds')"),
+        (-5.75, "ts + INTERVAL '-20700' SECOND", "DATETIME(ts, '-20700 seconds')"),
     ],
 )
 def test_temporal_column_shift_expression_compiles_for_supported_guard_dialects(
