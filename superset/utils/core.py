@@ -94,6 +94,7 @@ from sqlalchemy.sql.type_api import Variant
 from sqlalchemy.types import TypeEngine
 from typing_extensions import TypeGuard
 
+from superset.commands.chart.exceptions import TimeDeltaAmbiguousError
 from superset.constants import (
     DEFAULT_USER_AGENT,
     EPOCH_FORMATS,
@@ -105,6 +106,7 @@ from superset.constants import (
 from superset.errors import ErrorLevel, SupersetErrorType
 from superset.exceptions import (
     CertificateException,
+    QueryObjectValidationError,
     SupersetException,
     SupersetTimeoutException,
 )
@@ -120,7 +122,11 @@ from superset.superset_typing import (
 )
 from superset.utils.backports import StrEnum
 from superset.utils.database import get_example_database
-from superset.utils.date_parser import parse_human_timedelta
+from superset.utils.date_parser import (
+    get_past_or_future,
+    is_parseable_human_timedelta,
+    normalize_time_delta,
+)
 from superset.utils.hashing import hash_from_dict, hash_from_str
 from superset.utils.pandas import detect_datetime_format
 
@@ -2192,6 +2198,45 @@ def _process_datetime_column(
                 )
 
 
+def _shift_dttm_series(series: pd.Series, time_shift: str) -> pd.Series:
+    """
+    Shift a datetime series by a human-readable delta, per row.
+
+    Month, quarter and year shifts are calendar operations, not fixed
+    durations: measuring the phrase once against the current date and
+    applying the resulting timedelta lands rows on wrong dates around
+    month and leap boundaries (2024-01-31 shifted by "1 month" became
+    2024-03-02 when the query ran in December). ``DateOffset`` arithmetic
+    applies the calendar shift to each value with clamping, matching the
+    time-comparison paths.
+
+    Phrases outside the ``<n> <unit> ago/later`` form are applied per
+    value through ``get_past_or_future``. A phrase nothing understands
+    raises instead of silently leaving the series unshifted, which would
+    present unshifted data as shifted.
+
+    :param series: Datetime series to shift.
+    :param time_shift: Human-readable shift, e.g. ``"1 month"``.
+    :return: The shifted series.
+    :raises QueryObjectValidationError: If the shift cannot be parsed.
+    """
+    try:
+        return series + pd.DateOffset(**normalize_time_delta(time_shift))
+    except TimeDeltaAmbiguousError:
+        pass
+
+    if not is_parseable_human_timedelta(time_shift):
+        raise QueryObjectValidationError(f"Invalid time shift: {time_shift!r}")
+
+    def shift(value: pd.Timestamp) -> pd.Timestamp:
+        if pd.isna(value):
+            return value
+        truncated = value.floor("s").to_pydatetime()
+        return value + (get_past_or_future(time_shift, truncated) - truncated)
+
+    return series.map(shift)
+
+
 def normalize_dttm_col(
     df: pd.DataFrame,
     dttm_cols: tuple[DateColumn, ...] = tuple(),  # noqa: C408
@@ -2243,7 +2288,7 @@ def normalize_dttm_col(
             df[_col.col_label] += timedelta(hours=_col.offset)
 
         if _col.time_shift is not None:
-            df[_col.col_label] += parse_human_timedelta(_col.time_shift)
+            df[_col.col_label] = _shift_dttm_series(df[_col.col_label], _col.time_shift)
 
 
 def parse_boolean_string(bool_str: str | None) -> bool:
