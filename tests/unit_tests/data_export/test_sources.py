@@ -72,17 +72,40 @@ def test_a_chart_export_is_rebuilt_with_no_row_limit(
     }
 
 
-def test_a_chart_export_that_kept_its_row_limit_is_refused(
+def test_a_chart_export_that_lost_its_null_row_limit_is_refused(
     mocker: MockerFixture,
 ) -> None:
-    """The whole point of the export. A limit surviving the broker would make
-    the file stop at that many rows and report success."""
+    """A limit queued as null must come back null. Coming back as ROW_LIMIT
+    means ``preserve_null_row_limit`` was lost crossing the broker, and the
+    file would stop at 50,000 rows and report success."""
     query_context = MagicMock()
     query_context.queries = [MagicMock(row_limit=50_000)]
     mocker.patch(f"{MODULE}.load_serialized_query", return_value=query_context)
 
-    with pytest.raises(SupersetException, match="row limit still applied"):
+    with pytest.raises(SupersetException, match="queued with no row limit"):
         resolve_source(KIND_CHART, _chart_payload(), 1000, _noop)
+
+
+@pytest.mark.parametrize("queued", [None, 10, 10_000])
+def test_every_row_limit_the_endpoint_can_queue_is_accepted(
+    queued: Any, mocker: MockerFixture
+) -> None:
+    """The endpoint queues ``None`` for an unbounded export and the chart's
+    own limit when it set one below the server cap (``_authored_row_limit``
+    in ``superset.charts.data.api``).
+
+    The worker has to accept both. Refusing every non-null limit failed any
+    chart with a Row limit -- the control's default is 10,000, so that was
+    most of them -- after the endpoint had already answered 202. Both sides
+    had tests; each mocked the other, so neither saw the contract break.
+    """
+    query_context = MagicMock()
+    query_context.queries = [MagicMock(row_limit=queued)]
+    mocker.patch(f"{MODULE}.load_serialized_query", return_value=query_context)
+
+    source = resolve_source(KIND_CHART, _chart_payload(queued), 1000, _noop)
+
+    assert source.kind == KIND_CHART
 
 
 def test_a_chart_export_command_fails_loudly_rather_than_truncating(
