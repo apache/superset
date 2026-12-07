@@ -363,13 +363,15 @@ def test_cell_bar_column_formatting_paints_target() -> None:
                 "objectFormatting": "CELL_BAR",
             }
         ],
+        show_cell_bars=True,
     )
     data_bars = [
         rng
         for rng, rule in _cf_rules(load_workbook(io.BytesIO(styled)).active)
         if rule.type == "dataBar"
     ]
-    assert data_bars == ["A3"]
+    # Custom bar on the target cell; sales still gets the default column bar.
+    assert set(data_bars) == {"A3", "B2:B3"}
 
 
 def test_cell_bar_object_writes_data_bar_only_on_matching_cells() -> None:
@@ -385,6 +387,7 @@ def test_cell_bar_object_writes_data_bar_only_on_matching_cells() -> None:
                 "objectFormatting": "CELL_BAR",
             }
         ],
+        show_cell_bars=True,
     )
     result = load_workbook(io.BytesIO(styled)).active
     rules = _cf_rules(result)
@@ -671,6 +674,7 @@ def test_cell_bar_range_operator_covers_contiguous_matches() -> None:
                 "colorScheme": "#5AC189",
             }
         ],
+        show_cell_bars=True,
     )
     data_bars = [
         rng
@@ -692,6 +696,7 @@ def test_cell_bar_without_operator_covers_full_column() -> None:
                 "colorScheme": "#5AC189",
             }
         ],
+        show_cell_bars=True,
     )
     data_bars = [
         rng
