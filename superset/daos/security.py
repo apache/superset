@@ -26,7 +26,6 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.base import BaseDAO
 from superset.extensions import db
-from superset.models.helpers import skip_visibility_filter
 
 
 class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
@@ -58,13 +57,22 @@ class RLSDAO(BaseDAO[RowLevelSecurityFilter]):
         :param rule_ids: RLS rule ids
         :return: the referenced datasets
         """
+        from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+            skip_visibility_filter,
+        )
+
         referenced = select(RLSFilterTables.c.table_id).where(
             RLSFilterTables.c.rls_filter_id.in_(rule_ids)
         )
         with skip_visibility_filter(db.session, SqlaTable):
             return (
-                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()
+                db.session.query(SqlaTable).filter(SqlaTable.id.in_(referenced)).all()  # type: ignore[attr-defined,unused-ignore]
             )
+
+    @staticmethod
+    def get_tables(rule: RowLevelSecurityFilter) -> list[SqlaTable]:
+        """Return every dataset bound to the rule, including archived ones."""
+        return RLSDAO.find_tables([rule.id])
 
     @classmethod
     def hard_delete(cls, items: list[RowLevelSecurityFilter]) -> None:

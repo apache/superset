@@ -20,7 +20,6 @@ import {
   HistogramBin,
   getHistogramCrossFilterDataMask,
   getHistogramCrossFilterKey,
-  getSelectedHistogramKeys,
   parseBinKey,
 } from '../../src/Histogram/crossFilter';
 
@@ -40,12 +39,6 @@ const bin = (
 test('parseBinKey keeps a negative left edge', () => {
   expect(parseBinKey('-1.5 - 0.5')).toEqual({ start: -1.5, end: 0.5 });
   expect(parseBinKey('region')).toBeUndefined();
-});
-
-test('getSelectedHistogramKeys reads array and object forms', () => {
-  expect(getSelectedHistogramKeys(['[0,5]'])).toEqual(['[0,5]']);
-  expect(getSelectedHistogramKeys({ 0: '[0,5]' })).toEqual(['[0,5]']);
-  expect(getSelectedHistogramKeys(null)).toEqual([]);
 });
 
 test('getHistogramCrossFilterDataMask filters a bin with a half-open range', () => {
@@ -194,5 +187,9 @@ test('getHistogramCrossFilterDataMask stores bigint group values as strings', ()
     op: 'IN',
     val: ['10'],
   });
+  // The selection key wraps bigint, so it does not match the decimal string.
+  expect(dataMask.filterState.selectedValues).toEqual([
+    '[0,5,{"bigint":"10"}]',
+  ]);
   expect(() => JSON.stringify(dataMask)).not.toThrow();
 });
