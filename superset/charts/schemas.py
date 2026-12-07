@@ -2189,6 +2189,47 @@ class ChartCacheWarmUpResponseSchema(Schema):
     )
 
 
+class ChartCacheUsageSchema(Schema):
+    loads = fields.Integer(
+        metadata={"description": "Chart renders in the period (full JSON results)"}
+    )
+    cache_hits = fields.Integer(
+        metadata={"description": "Renders where every query came from the cache"}
+    )
+    cache_misses = fields.Integer(
+        metadata={"description": "Renders where at least one query was run"}
+    )
+    hit_rate = fields.Float(
+        allow_none=True,
+        metadata={"description": "cache_hits / loads, null when there were no loads"},
+    )
+    median_query_ms = fields.Integer(
+        allow_none=True,
+        metadata={"description": "Median duration of the cache misses, in ms"},
+    )
+    p90_query_ms = fields.Integer(
+        allow_none=True,
+        metadata={"description": "90th percentile duration of the cache misses, in ms"},
+    )
+    sampled = fields.Boolean(
+        metadata={"description": "True when only the newest 10,000 log rows were read"}
+    )
+
+
+class ChartCacheUsageResponseSchema(Schema):
+    result = fields.Nested(
+        ChartCacheUsageSchema,
+        allow_none=True,
+        metadata={
+            "description": "Cache usage of the chart over the last 7 days, null "
+            "when the event log is not written to the database"
+        },
+    )
+    message = fields.String(
+        metadata={"description": "Why the usage is not available, if it is not"}
+    )
+
+
 class TagSchema(Schema):
     id = fields.Int()
     name = fields.String()
@@ -2238,6 +2279,7 @@ class ChartGetResponseSchema(Schema):
 CHART_SCHEMAS = (
     ChartCacheWarmUpRequestSchema,
     ChartCacheWarmUpResponseSchema,
+    ChartCacheUsageResponseSchema,
     ChartDataQueryContextSchema,
     DashboardFiltersResponseSchema,
     ChartDataResponseSchema,

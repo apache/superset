@@ -42,7 +42,7 @@ from flask_appbuilder.const import (
 )
 from flask_appbuilder.hooks import before_request
 from flask_appbuilder.models.sqla.interface import SQLAInterface
-from flask_babel import ngettext
+from flask_babel import gettext as _, ngettext
 from marshmallow import Schema, ValidationError
 from sqlalchemy import asc, case, desc
 from sqlalchemy.orm import Query
@@ -117,11 +117,13 @@ from superset.constants import (
     SKIP_VISIBILITY_FILTER_CLASSES,
 )
 from superset.daos.chart import ChartDAO
+from superset.daos.log import LogDAO
 from superset.dashboards.filters import DashboardAccessFilter
 from superset.exceptions import (
     ScreenshotImageNotAvailableException,
+    SupersetSecurityException,
 )
-from superset.extensions import db, event_logger, security_manager
+from superset.extensions import cache_manager, db, event_logger, security_manager
 from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.slice import Slice
 from superset.security.manager import (
@@ -146,6 +148,7 @@ from superset.utils.core import (
     send_export_zip,
     write_zip_entry,
 )
+from superset.utils.log import DBEventLogger
 from superset.utils.screenshots import (
     ChartScreenshot,
     DEFAULT_CHART_WINDOW_SIZE,
@@ -276,6 +279,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "favorite_status",
         "add_favorite",
         "remove_favorite",
+        "cache_usage",
         "thumbnail",
         "screenshot",
         "cache_screenshot",
@@ -298,6 +302,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "restore": "write",
         "restore_version": "write",
         "purge": "write",
+        # Usage stats are for whoever can edit the chart (and its cache timeout).
+        "cache_usage": "write",
         # Reuses the same "can_read on Chart" permission as ``get``, so any
         # principal (including an embedded guest) who can already fetch a
         # single chart's metadata can resolve a Multiple Layers container's
@@ -1752,6 +1758,66 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response_403()
 
         return self.response(200, result="OK")
+
+    @expose("/<int:pk>/cache_usage/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.cache_usage",
+        log_to_statsd=False,
+    )
+    def cache_usage(self, pk: int) -> Response:
+        """Summarize the chart's renders over the last 7 days.
+        ---
+        get:
+          summary: Summarize the chart's renders over the last 7 days
+          description: >-
+            Counts the chart's renders recorded in the event log, how many were
+            served from the cache, and how long the cache misses took (median and
+            p90), so chart editors can judge the cache timeout. Read-only and
+            advisory. The result is cached for 10 minutes. `result` is null, with
+            a `message`, when the event logger does not write to the database.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+          responses:
+            200:
+              description: Cache usage of the chart
+              content:
+                application/json:
+                  schema:
+                    $ref: "#/components/schemas/ChartCacheUsageResponseSchema"
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        chart = ChartDAO.find_by_id(pk)
+        if not chart:
+            return self.response_404()
+        try:
+            security_manager.raise_for_editorship(chart)
+        except SupersetSecurityException:
+            return self.response_403()
+        if not isinstance(event_logger, DBEventLogger):
+            return self.response(
+                200,
+                result=None,
+                message=_("Event logging to the database is disabled"),
+            )
+        cache_key = f"chart_cache_usage_{pk}"
+        usage = cache_manager.cache.get(cache_key)
+        if usage is None:
+            usage = LogDAO.get_chart_cache_usage(pk)
+            cache_manager.cache.set(cache_key, usage, timeout=600)
+        return self.response(200, result=usage)
 
     def _pre_related_check(self, column_name: str) -> Optional[Response]:
         """Restrict the editors related field to users with write access."""

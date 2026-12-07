@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import math
+import statistics
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,10 +24,12 @@ from sqlalchemy import and_, or_
 from sqlalchemy.sql import functions as func
 
 from superset import db
+from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.daos.base import BaseDAO
 from superset.models.core import Log
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
+from superset.utils import json
 from superset.utils.core import get_user_id
 from superset.utils.dates import datetime_to_epoch, naive_utcnow
 from superset.utils.i18n import (
@@ -33,6 +37,9 @@ from superset.utils.i18n import (
     translate,
     translate_many,
 )
+
+# Upper bound on the log rows read for one chart's cache usage summary.
+CHART_CACHE_USAGE_MAX_ROWS = 10_000
 
 
 class LogDAO(BaseDAO[Log]):
@@ -185,3 +192,100 @@ class LogDAO(BaseDAO[Log]):
                 }
             )
         return payload
+
+    @staticmethod
+    def get_chart_cache_usage(chart_id: int, days: int = 7) -> dict[str, Any]:
+        """
+        Summarize recent renders of one chart from the ``logs`` table.
+
+        Reads the newest ``CHART_CACHE_USAGE_MAX_ROWS`` ``ChartDataRestApi.data``
+        rows the ``DBEventLogger`` wrote for the chart and classifies each one from
+        the top-level keys of its JSON record:
+
+        - Requests for anything but a full JSON result (samples, drill detail,
+          "view query", exports, ...) are skipped. JSON POST bodies carry
+          ``result_type``/``result_format``, GET requests ``type``/``format``.
+          CSV/XLSX downloads from the UI are form posts whose rows have no
+          ``slice_id``, so they are not attributed to the chart at all.
+        - ``is_cached`` is a list with one value per query on the synchronous
+          path and a scalar when the async path answers from the cache. A render
+          is a hit when every query was served from the cache, otherwise a miss
+          (including ``null``, ``false`` and a missing value, e.g. an error).
+        - With ``GLOBAL_ASYNC_QUERIES`` a miss is answered with a 202 (an
+          ``async_mode`` row without ``is_cached``) and the client then repeats
+          the request without ``async_mode`` to read the warmed cache, which is
+          logged as a hit. Each 202 is counted as a miss and cancels one hit that
+          was sent without ``async_mode``, so one render counts once. This is a
+          heuristic: a task that fails or is cancelled leaves no repeat request.
+
+        Query time is the median and p90 ``duration_ms`` of the misses, which is
+        the time a render waits when the cache is cold. 202 rows only measure
+        submitting the job, so they have no query time.
+
+        :param chart_id: the chart (slice) id
+        :param days: how many days back to look
+        :returns: loads, cache hits and misses, hit rate, median and p90 query
+            time in milliseconds (``None`` when unknown) and whether the row cap
+            was reached (``sampled``)
+        """
+        # No index covers (slice_id, dttm), so this scans ``logs``; the
+        # API caches the result and the row cap bounds the Python side.
+        rows = (
+            db.session.query(Log.json, Log.duration_ms)
+            .filter(
+                Log.slice_id == chart_id,
+                Log.action == "ChartDataRestApi.data",
+                Log.dttm >= naive_utcnow() - timedelta(days=days),
+            )
+            .order_by(Log.dttm.desc())
+            .limit(CHART_CACHE_USAGE_MAX_ROWS)
+            .all()
+        )
+        renders = hit_rows = repeat_candidates = queued = 0
+        miss_durations: list[int] = []
+        for record_json, duration_ms in rows:
+            try:
+                record = json.loads(record_json or "{}")
+            except (TypeError, ValueError):
+                continue
+            if (
+                not isinstance(record, dict)
+                or any(
+                    record.get(key) not in (None, ChartDataResultType.FULL)
+                    for key in ("result_type", "type")
+                )
+                or any(
+                    record.get(key) not in (None, ChartDataResultFormat.JSON)
+                    for key in ("result_format", "format")
+                )
+            ):
+                continue
+            renders += 1
+            if "is_cached" not in record and record.get("async_mode"):
+                queued += 1
+                continue
+            is_cached = record.get("is_cached")
+            values = is_cached if isinstance(is_cached, list) else [is_cached]
+            if values and all(value is True for value in values):
+                hit_rows += 1
+                repeat_candidates += not record.get("async_mode")
+            elif duration_ms is not None:
+                miss_durations.append(duration_ms)
+
+        repeats = min(queued, repeat_candidates)
+        loads = renders - repeats
+        cache_hits = hit_rows - repeats
+        miss_durations.sort()
+        count = len(miss_durations)
+        return {
+            "loads": loads,
+            "cache_hits": cache_hits,
+            "cache_misses": loads - cache_hits,
+            "hit_rate": cache_hits / loads if loads else None,
+            "median_query_ms": statistics.median_low(miss_durations) if count else None,
+            # nearest-rank percentile
+            "p90_query_ms": miss_durations[math.ceil(0.9 * count) - 1]
+            if count
+            else None,
+            "sampled": len(rows) == CHART_CACHE_USAGE_MAX_ROWS,
+        }

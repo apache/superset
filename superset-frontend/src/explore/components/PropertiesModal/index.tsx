@@ -28,17 +28,22 @@ import {
 import {
   Input,
   AsyncSelect,
+  Button,
   Collapse,
   CollapseLabelInModal,
+  Typography,
 } from '@superset-ui/core/components';
 import rison from 'rison';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
+import { css, SupersetTheme } from '@apache-superset/core/theme';
 import {
   SupersetClient,
   isFeatureEnabled,
   FeatureFlag,
   getClientErrorObject,
   ensureIsArray,
+  getNumberFormatter,
+  NumberFormats,
 } from '@superset-ui/core';
 import { Chart, Slice } from 'src/types/Chart';
 import { useAppDispatch } from 'src/views/store';
@@ -56,6 +61,55 @@ import SubjectPicker, {
   mapSubjectsToPickerValues,
   type SubjectPickerValue,
 } from 'src/features/subjects/SubjectPicker';
+
+type CacheUsage = {
+  loads: number;
+  cache_hits: number;
+  cache_misses: number;
+  hit_rate: number | null;
+  median_query_ms: number | null;
+  p90_query_ms: number | null;
+  sampled: boolean;
+};
+
+const describeCacheUsage = (usage: CacheUsage | null) => {
+  if (!usage) {
+    return t(
+      'Usage data is not available: event logging to the database is disabled',
+    );
+  }
+  const {
+    loads,
+    hit_rate: hitRate,
+    median_query_ms: median,
+    p90_query_ms: p90,
+  } = usage;
+  if (!loads) {
+    return t('No chart loads in the last 7 days');
+  }
+  // registered in setupFormatters with the app locale, e.g. 1200 => 1s 200ms
+  const formatDuration = getNumberFormatter('DURATION_SUB');
+  const lines = [
+    t(
+      'Last 7 days: %s, %s from cache.',
+      tn('%s load', '%s loads', loads, loads),
+      getNumberFormatter(NumberFormats.PERCENT)(hitRate),
+    ),
+  ];
+  if (median != null && p90 != null) {
+    lines.push(
+      t(
+        'Queries that missed the cache took %s median, %s p90.',
+        formatDuration(median),
+        formatDuration(p90),
+      ),
+    );
+  }
+  if (usage.sampled) {
+    lines.push(t('Based on the latest 10,000 requests only.'));
+  }
+  return lines.join(' ');
+};
 
 export type PropertiesModalProps = {
   slice: Slice;
@@ -103,6 +157,8 @@ function PropertiesModal({
     SubjectPickerValue[] | null
   >(null);
   const [tags, setTags] = useState<TagType[]>([]);
+  // empty until the user asks for it: the lookup scans the event log
+  const [cacheUsageText, setCacheUsageText] = useState('');
 
   const chartId = slice.slice_id;
   const extraFields = useMemo(
@@ -276,6 +332,20 @@ function PropertiesModal({
       showError(clientError);
     }
     setSubmitting(false);
+  };
+
+  const loadCacheUsage = () => {
+    setCacheUsageText(t('Loading...'));
+    SupersetClient.get({
+      endpoint: `/api/v1/chart/${slice.slice_id}/cache_usage/`,
+    })
+      .then(({ json }) =>
+        setCacheUsageText(describeCacheUsage(json.result as CacheUsage | null)),
+      )
+      .catch(async response => {
+        const { error } = await getClientErrorObject(response);
+        setCacheUsageText(t('Could not load usage data: %s', error));
+      });
   };
 
   // get the editors of this slice
@@ -467,13 +537,44 @@ function PropertiesModal({
                 }
                 bottomSpacing={false}
               >
-                <Input
-                  aria-label={t('Cache timeout')}
-                  value={cacheTimeout}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                    setCacheTimeout(event.target.value ?? '')
-                  }
-                />
+                {/* one child, so the usage line sits under the input
+                    instead of beside it in the flex row */}
+                <div>
+                  <Input
+                    aria-label={t('Cache timeout')}
+                    value={cacheTimeout}
+                    onChange={(event: ChangeEvent<HTMLInputElement>) =>
+                      setCacheTimeout(event.target.value ?? '')
+                    }
+                  />
+                  {slice.slice_id ? (
+                    <div
+                      css={(theme: SupersetTheme) => css`
+                        margin-top: ${theme.sizeUnit * 2}px;
+                      `}
+                    >
+                      <Button
+                        buttonStyle="link"
+                        onClick={loadCacheUsage}
+                        data-test="cache-usage-link"
+                      >
+                        {t('Show last 7 days usage')}
+                      </Button>
+                      {/* implicit role "status", announced politely */}
+                      <output
+                        aria-live="polite"
+                        data-test="cache-usage"
+                        css={css`
+                          display: block;
+                        `}
+                      >
+                        <Typography.Text type="secondary">
+                          {cacheUsageText}
+                        </Typography.Text>
+                      </output>
+                    </div>
+                  ) : null}
+                </div>
               </ModalFormField>
             ),
           },
