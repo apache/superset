@@ -108,6 +108,7 @@ def resolve_trusted_secondary_for_save(
     from superset.commands.utils import get_datasource_by_id
 
     datasource = get_datasource_by_id(declared[0], declared[1])
+    raise_for_saved_query_ownership(datasource)
     raise_for_chart_datasource_access(datasource)
     return declared
 

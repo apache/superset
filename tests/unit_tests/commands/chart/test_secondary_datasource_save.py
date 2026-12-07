@@ -126,6 +126,27 @@ def test_resolve_trusted_secondary_authorizes_before_returning(
     authorize.assert_called_once_with(datasource)
 
 
+def test_resolve_trusted_secondary_rejects_unowned_saved_query(
+    mocker: MockerFixture,
+) -> None:
+    datasource = MagicMock()
+    mocker.patch(
+        "superset.commands.utils.get_datasource_by_id", return_value=datasource
+    )
+    mocker.patch(
+        "superset.commands.chart.utils.raise_for_saved_query_ownership",
+        side_effect=ChartForbiddenError(),
+    )
+    authorize = mocker.patch(
+        "superset.commands.chart.utils.raise_for_chart_datasource_access"
+    )
+
+    with pytest.raises(ChartForbiddenError):
+        resolve_trusted_secondary_for_save(_secondary_params(), "mixed_timeseries")
+
+    authorize.assert_not_called()
+
+
 def test_resolve_trusted_secondary_propagates_missing_datasource(
     mocker: MockerFixture,
 ) -> None:
