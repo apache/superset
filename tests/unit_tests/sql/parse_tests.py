@@ -2472,6 +2472,34 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
         ("TRUNCATE TABLE t REUSE STORAGE", "oracle"),
         ("TRUNCATE ALL TABLES FROM db", "clickhouse"),
         ("EXCHANGE TABLES a AND b", "clickhouse"),
+        ("ATTACH TABLE t", "clickhouse"),
+        ("OPTIMIZE TABLE t FINAL DEDUPLICATE", "clickhouse"),
+        ("MSCK REPAIR TABLE t", "hive"),
+        # A newline-separated T-SQL batch is classified statement by
+        # statement, so a write anywhere in it makes the batch mutating.
+        ("SET NOCOUNT ON\nDELETE FROM t", "mssql"),
+        ("DECLARE @d DATE = GETDATE()\nUPDATE t SET a = @d", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 AS a\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT * FROM t\nDROP TABLE t", "mssql"),
+        ("SET NOCOUNT ON\nINSERT INTO t\nSELECT 1", "mssql"),
+        ("SET NOCOUNT ON\nSELECT *\nINTO new_t\nFROM t", "mssql"),
+        ("SET NOCOUNT ON\nEXEC('DELETE FROM t')", "mssql"),
+        ("SET NOCOUNT ON\nGO\nDELETE FROM t", "mssql"),
+        # The keyword that starts a write is not lost to the line before it,
+        # whether a comment sits between them or the parser would read it as
+        # a column alias.
+        ("SET NOCOUNT ON\nSELECT 1 /* x\n*/ DELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 -- x\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nDELETE t", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nCOMMIT", "mssql"),
+        # A batch with a piece that cannot be parsed into a statement is
+        # refused as a whole.
+        ("SET STATISTICS IO ON\nSELECT 1", "mssql"),
+        ("PRINT 'x'\nSELECT 1", "mssql"),
+        ("BEGIN\nSELECT 1\nEND", "mssql"),
+        # Splitting a batch of many statements costs a quadratic number of
+        # parses, so past a budget the batch is refused instead.
+        ("SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 30, "mssql"),
     ],
 )
 def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
@@ -2495,6 +2523,48 @@ def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
 def test_has_mutation_tsql_reads(sql: str) -> None:
     """T-SQL reads that sqlglot models are still reads."""
     assert not SQLScript(sql, "mssql").has_mutation()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON\nSELECT 1 AS a",
+        "DECLARE @d DATE = GETDATE()\nSELECT @d AS d",
+        "DECLARE @x INT\nSET @x = 1\nSELECT @x AS x",
+        "SET NOCOUNT ON\nSELECT a\nFROM t\nWHERE b IN (\nSELECT x FROM y\n)",
+        "SET NOCOUNT ON\nWITH c AS (\nSELECT 1 AS a\n)\nSELECT a FROM c",
+        "SET NOCOUNT ON\nGO\nSELECT 1 AS a",
+        "SET NOCOUNT ON\nGO 2\nSELECT 1 AS a",
+        # Write text inside a string or a quoted name is not a statement.
+        "SET NOCOUNT ON\nSELECT 'a\nDELETE FROM t' AS x",
+        "SET NOCOUNT ON\nSELECT 1 AS [a\nDELETE FROM t]",
+        # One long statement costs one parse per line, well within budget.
+        "SET NOCOUNT ON\nSELECT a\n" + ", a\n" * 100 + "FROM t",
+    ],
+)
+def test_has_mutation_tsql_read_batches(sql: str) -> None:
+    """
+    A newline-separated T-SQL batch of reads parses as one opaque command, and
+    is classified statement by statement, so it stays a read.
+    """
+    assert not SQLScript(sql, "mssql").has_mutation()
+
+
+def test_tsql_batch_untokenizable_is_mutating(mocker: MockerFixture) -> None:
+    """An opaque T-SQL batch that cannot be re-tokenized counts as mutating."""
+    statement = SQLStatement("SET NOCOUNT ON\nSELECT 1 AS a", "mssql")
+    mocker.patch(
+        "superset.sql.parse.sqlglot.tokenize",
+        side_effect=sqlglot.errors.TokenError("boom"),
+    )
+    assert statement.is_mutating()
+
+
+def test_tsql_keeps_statement_keywords_dropped_keyword() -> None:
+    """A parse that drops a statement keyword is not trusted."""
+    piece = "SELECT 1\nDELETE FROM t"
+    parsed = [parse_one("SELECT 1", dialect="tsql")]
+    assert not SQLStatement._tsql_keeps_statement_keywords(piece, parsed)
 
 
 @pytest.mark.parametrize("engine", ["mysql", "sqlite"])
