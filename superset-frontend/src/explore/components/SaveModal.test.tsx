@@ -19,6 +19,7 @@
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import { bindActionCreators } from 'redux';
+import { act } from 'react';
 
 import {
   fireEvent,
@@ -159,6 +160,7 @@ const queryStore = mockStore({
 
 const fetchChartEndpoint = `glob:*/api/v1/chart/${1}*`;
 const fetchDashboardEndpoint = `glob:*/api/v1/dashboard/*`;
+const recentDashboardKey = 'save_chart_recent_dashboard';
 
 const registerDefaultRoutes = () => {
   fetchMock.get(fetchChartEndpoint, { id: 1, dashboards: [1] });
@@ -178,6 +180,7 @@ afterEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
   mockLoadDashboards = undefined;
+  sessionStorage.removeItem(recentDashboardKey);
 });
 
 const setup = (
@@ -431,6 +434,94 @@ test('does not preselect an externally managed dashboard on mount', async () => 
   expect(
     fetchMock.callHistory.calls(`glob:*/api/v1/dashboard/${dashboardId}/tabs`),
   ).toHaveLength(0);
+});
+
+test.each([
+  { hasDashboard: false, manualSelection: '', expected: '' },
+  { hasDashboard: true, manualSelection: '', expected: 'Current dashboard' },
+  {
+    hasDashboard: true,
+    manualSelection: 'New dashboard',
+    expected: 'New dashboard',
+  },
+])(
+  'recovers from a deleted recent dashboard with selection "$expected"',
+  async ({ hasDashboard, manualSelection, expected }) => {
+    const addDangerToast = jest.fn();
+    sessionStorage.setItem(recentDashboardKey, '25');
+    fetchMock.removeRoutes();
+    let finishLookup = () => {};
+    const pendingLookup = new Promise<void>(resolve => {
+      finishLookup = resolve;
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/25', async () => {
+      await pendingLookup;
+      return 404;
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/42', {
+      result: {
+        id: 42,
+        dashboard_title: 'Current dashboard',
+        editors: [{ id: 1 }],
+      },
+    });
+    fetchMock.get('glob:*/api/v1/dashboard/42/tabs', {
+      result: { tab_tree: [] },
+    });
+    const { getByRole, getByTestId } = setup(
+      { ...defaultProps, addDangerToast, sliceName: 'title' },
+      mockStore({
+        ...initialState,
+        user: {
+          ...initialState.user,
+          username: 'dashboard-editor',
+          permissions: {},
+          roles: { Alpha: [['can_write', 'Dashboard']] },
+        },
+        explore: {
+          ...initialState.explore,
+          datasource: { type: 'table' },
+          metadata: {
+            dashboards: hasDashboard
+              ? [{ id: 42, dashboard_title: 'Current dashboard' }]
+              : [],
+          },
+        },
+      }),
+    );
+
+    if (manualSelection) {
+      fireEvent.change(getByTestId('mock-async-select'), {
+        target: { value: manualSelection },
+      });
+    }
+
+    await act(async () => {
+      finishLookup();
+      await fetchMock.callHistory.flush(true);
+    });
+
+    expect(sessionStorage.getItem(recentDashboardKey)).toBeNull();
+    expect(getByTestId('mock-async-select')).toHaveValue(expected);
+    expect(addDangerToast).not.toHaveBeenCalled();
+    expect(getByRole('button', { name: 'Save' })).toBeEnabled();
+  },
+);
+
+test('reports server errors while loading the recent dashboard', async () => {
+  const addDangerToast = jest.fn();
+  sessionStorage.setItem(recentDashboardKey, '25');
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/dashboard/25', 500);
+
+  setup({ ...defaultProps, addDangerToast });
+
+  await waitFor(() =>
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'An error occurred while loading dashboard information.',
+    ),
+  );
+  expect(sessionStorage.getItem(recentDashboardKey)).toBe('25');
 });
 
 test('loadDashboards includes is_managed_externally filter', async () => {

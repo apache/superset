@@ -18,6 +18,7 @@
  */
 /* eslint camelcase: 0 */
 import {
+  useRef,
   ChangeEvent,
   FormEvent,
   useState,
@@ -252,6 +253,8 @@ const SaveModal = ({
   const [selectedTab, setSelectedTab] = useState<
     { label: string; value: string | number } | undefined
   >(undefined);
+  // Keep late dashboard and tab lookups from overwriting a user's selection.
+  const dashboardSelectionVersion = useRef(0);
 
   const isNewDashboard = useCallback(
     (): boolean => typeof dashboard?.value === 'string',
@@ -276,10 +279,14 @@ const SaveModal = ({
 
   const loadTabs = useCallback(
     async (dashboardId: number) => {
+      const selectionVersion = dashboardSelectionVersion.current;
       try {
         const response = await SupersetClient.get({
           endpoint: `/api/v1/dashboard/${dashboardId}/tabs`,
         });
+        if (selectionVersion !== dashboardSelectionVersion.current) {
+          return [];
+        }
 
         const { result } = response.json;
         if (!result || !Array.isArray(result.tab_tree)) {
@@ -334,7 +341,9 @@ const SaveModal = ({
         return treeData;
       } catch (error) {
         logging.error('Error loading tabs:', error);
-        setTabsData([]);
+        if (selectionVersion === dashboardSelectionVersion.current) {
+          setTabsData([]);
+        }
         return [];
       }
     },
@@ -343,9 +352,9 @@ const SaveModal = ({
 
   useEffect(() => {
     const initializeDashboard = async () => {
+      let lastDashboard: string | null = null;
       let dashboardId = dashboardIdProp;
       if (!dashboardId) {
-        let lastDashboard = null;
         try {
           lastDashboard = sessionStorage.getItem(SK_DASHBOARD_ID);
         } catch (error) {
@@ -357,6 +366,7 @@ const SaveModal = ({
         try {
           const result = (await loadDashboard(dashboardId)) as Dashboard;
           if (
+            dashboardSelectionVersion.current === 0 &&
             canUserEditDashboard(result, user) &&
             !result.is_managed_externally
           ) {
@@ -364,12 +374,28 @@ const SaveModal = ({
             await loadTabs(dashboardId);
           }
         } catch (error) {
-          logging.warn(error);
-          addDangerToast(
-            t('An error occurred while loading dashboard information.'),
-          );
+          if (
+            lastDashboard === null ||
+            !(error instanceof Response && error.status === 404)
+          ) {
+            logging.warn(error);
+            addDangerToast(
+              t('An error occurred while loading dashboard information.'),
+            );
+            return;
+          }
+
+          try {
+            if (sessionStorage.getItem(SK_DASHBOARD_ID) === lastDashboard) {
+              sessionStorage.removeItem(SK_DASHBOARD_ID);
+            }
+          } catch {
+            // A storage failure should not prevent dashboard fallback.
+          }
+          dashboardId = null;
         }
-      } else {
+      }
+      if (!dashboardId) {
         const metadataDashboards = metadata?.dashboards;
         if (metadataDashboards?.length) {
           // Fallback: the chart is already on one or more dashboards (from Explore API
@@ -389,7 +415,7 @@ const SaveModal = ({
                 break;
               }
             }
-            if (editable) {
+            if (editable && dashboardSelectionVersion.current === 0) {
               setDashboard({
                 label: editable.dashboard_title,
                 value: editable.id,
@@ -429,6 +455,7 @@ const SaveModal = ({
 
   const onDashboardChange = useCallback(
     async (value: SelectValue) => {
+      dashboardSelectionVersion.current += 1;
       // AsyncSelect's onChange is typed with the broad antd SelectValue, but
       // this Select is single-mode with labeled options, so the runtime value
       // is either a { label, value } object or null/undefined when cleared.
