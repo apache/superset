@@ -25,6 +25,10 @@ import {
   buildQueryObject,
 } from '@superset-ui/core';
 
+// The form data key of an MCP-generated chart's dashboard time filter column
+// (superset/constants.py ``MCP_DASHBOARD_TIME_FILTER_SUBJECT``).
+const MCP_DASHBOARD_TIME_FILTER_SUBJECT = '_mcp_dashboard_time_filter_subject';
+
 /**
  * The dashboard time range and temporal cross-filters of a chart, which the
  * backend needs to apply the range to the chart's time columns, as the chart.
@@ -58,6 +62,8 @@ export function getDrillPayload(
     ...ensureIsArray(drillFilters).map(f => omit(f, 'formattedVal')),
   ];
   const declinedXAxis: unknown = queryFormData.x_axis_time_filter_declined;
+  const mcpTimeFilterSubject: unknown =
+    queryFormData[MCP_DASHBOARD_TIME_FILTER_SUBJECT];
   const timeRangeContext = getTimeRangeContext(queryFormData.extra_form_data);
   return {
     viz_type: queryFormData.viz_type,
@@ -67,6 +73,11 @@ export function getDrillPayload(
     ...(typeof declinedXAxis === 'string' && {
       x_axis_time_filter_declined: declinedXAxis,
     }),
+    // The column an MCP-generated chart binds its dashboard time filter to.
+    ...(typeof mcpTimeFilterSubject === 'string' &&
+      mcpTimeFilterSubject !== '' && {
+        [MCP_DASHBOARD_TIME_FILTER_SUBJECT]: mcpTimeFilterSubject,
+      }),
     ...(timeRangeContext && { extra_form_data: timeRangeContext }),
     granularity: queryObject.granularity,
     time_range: queryObject.time_range,

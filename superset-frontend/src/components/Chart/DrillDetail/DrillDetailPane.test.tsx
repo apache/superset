@@ -616,6 +616,7 @@ test('export carries the time scope inputs the chart query uses', async () => {
           x_axis: 'ds',
           x_axis_time_filter_declined: 'ds',
           extra_form_data: extraFormData,
+          _mcp_dashboard_time_filter_subject: 'created_at',
         } as unknown as QueryFormData
       }
     />,
@@ -640,6 +641,7 @@ test('export carries the time scope inputs the chart query uses', async () => {
     x_axis: 'ds',
     x_axis_time_filter_declined: 'ds',
     extra_form_data: extraFormData,
+    _mcp_dashboard_time_filter_subject: 'created_at',
     dashboardId: 123,
   });
   postFormSpy.mockRestore();

@@ -1008,3 +1008,60 @@ def test_drill_samples_with_extra_form_data_equal_the_chart(
         B,
         B,
     ]
+
+
+def test_drill_samples_of_an_mcp_chart_equal_the_chart(app_context: None) -> None:
+    """Drill to Detail of an MCP-generated chart bounds the chart's time column.
+
+    The chart binds its dashboard time filter to ds, so created_at keeps its
+    saved range; the drill payload carries that binding to the form data.
+    """
+    from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
+    from superset.views.datasource.schemas import SamplesPayloadSchema
+    from superset.views.datasource.utils import _split_samples_form_data
+
+    filters: list[dict[str, Any]] = [
+        {"col": "ds", "op": TR, "val": NF},
+        {"col": "created_at", "op": TR, "val": R2},
+    ]
+    chart_form_data: dict[str, Any] = {
+        "x_axis": "country",
+        MCP_DASHBOARD_TIME_FILTER_SUBJECT: "ds",
+        "extra_form_data": {"time_range": R},
+    }
+    case = Case(AXES["categorical"], "none", (None, None, None), "none", False)
+    with _patched(case.dataset()):
+        chart = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[
+                    {
+                        "columns": AXES["categorical"].columns(),
+                        "metrics": [COUNT],
+                        "time_range": R,
+                        "filters": deepcopy(filters),
+                    }
+                ],
+                form_data=deepcopy(chart_form_data),
+            )
+            .queries[0]
+        )
+        payload = SamplesPayloadSchema().load(
+            {**deepcopy(chart_form_data), "time_range": R, "filters": deepcopy(filters)}
+        )
+        query, form_data = _split_samples_form_data(payload, None)
+        drill = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[{**(query or {}), "columns": [], "metrics": []}],
+                form_data=form_data,
+            )
+            .queries[0]
+        )
+    assert [(flt["col"], flt["val"]) for flt in chart.filter] == [
+        ("ds", R),
+        ("created_at", R2),
+    ]
+    assert drill.filter == chart.filter

@@ -267,6 +267,10 @@ export default function DrillDetailPane({
           ...(drillPayload.extra_form_data && {
             extra_form_data: drillPayload.extra_form_data,
           }),
+          ...(drillPayload._mcp_dashboard_time_filter_subject && {
+            _mcp_dashboard_time_filter_subject:
+              drillPayload._mcp_dashboard_time_filter_subject,
+          }),
           ...(dashboardId && { dashboardId }),
         },
       };

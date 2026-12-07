@@ -28,7 +28,7 @@ from superset.commands.dataset.exceptions import DatasetSamplesFailedError
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_context_factory import QueryContextFactory
 from superset.common.utils.query_cache_manager import QueryCacheManager
-from superset.constants import CacheRegion
+from superset.constants import CacheRegion, MCP_DASHBOARD_TIME_FILTER_SUBJECT
 from superset.daos.datasource import DatasourceDAO
 from superset.utils.core import (
     apply_max_row_limit,
@@ -130,10 +130,10 @@ def _split_samples_form_data(
     Separate the payload keys that describe the request from the query object.
 
     ``viz_type``, ``x_axis``, ``x_axis_time_filter_declined``,
-    ``extra_form_data`` and ``url_params`` belong on the form data: the first
-    drives result handling, the next three scope a time range to the chart's
-    time columns as the chart does, the last is what the ``url_param()`` Jinja
-    macro reads.
+    ``extra_form_data``, an MCP-generated chart's time filter subject and
+    ``url_params`` belong on the form data: the first drives result handling,
+    the next four scope a time range to the chart's time columns as the chart
+    does, the last is what the ``url_param()`` Jinja macro reads.
     """
     form_data: dict[str, Any] = {"dashboardId": dashboard_id} if dashboard_id else {}
     if payload:
@@ -143,6 +143,10 @@ def _split_samples_form_data(
         for key in ("x_axis", "x_axis_time_filter_declined", "extra_form_data"):
             if (value := payload.pop(key, None)) is not None:
                 form_data[key] = value
+        # Loaded under the schema's attribute name; the form data key is the
+        # one MCP-generated charts save.
+        if subject := payload.pop("mcp_dashboard_time_filter_subject", None):
+            form_data[MCP_DASHBOARD_TIME_FILTER_SUBJECT] = subject
         if url_params := payload.pop("url_params", None):
             form_data["url_params"] = url_params
     return payload, form_data or None

@@ -20,6 +20,7 @@ from flask import current_app as app
 from marshmallow import fields, post_load, pre_load, Schema, validate
 
 from superset.charts.schemas import ChartDataExtrasSchema, ChartDataFilterSchema
+from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
 from superset.utils.core import DatasourceType
 
 
@@ -102,6 +103,15 @@ class SamplesPayloadSchema(Schema):
         metadata={
             "description": "The dashboard time range and temporal cross-filters "
             "of the chart the samples are drilled from, as the chart applies them."
+        },
+        allow_none=True,
+    )
+    mcp_dashboard_time_filter_subject = fields.String(
+        data_key=MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+        metadata={
+            "description": "The column an MCP-generated chart the samples are "
+            "drilled from binds its dashboard time filter to, which is then its "
+            "time column."
         },
         allow_none=True,
     )

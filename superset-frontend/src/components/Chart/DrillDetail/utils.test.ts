@@ -118,3 +118,21 @@ test('carries the x-axis whose time filter the author declined', () => {
   } as QueryFormData);
   expect(payload?.x_axis_time_filter_declined).toBe('created_at');
 });
+
+test('carries the column an MCP-generated chart binds its time filter to', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'country_map',
+    _mcp_dashboard_time_filter_subject: 'ds',
+  } as QueryFormData);
+  expect(payload?._mcp_dashboard_time_filter_subject).toBe('ds');
+});
+
+test('omits an empty MCP time filter column', () => {
+  const payload = getDrillPayload({
+    datasource: '1__table',
+    viz_type: 'country_map',
+    _mcp_dashboard_time_filter_subject: '',
+  } as QueryFormData);
+  expect(payload).not.toHaveProperty('_mcp_dashboard_time_filter_subject');
+});
