@@ -52,6 +52,7 @@ from superset.commands.report.exceptions import (
 )
 from superset.commands.report.execute import (
     _should_build_execution_context,
+    _without_window_row_limit,
     AsyncExecuteReportScheduleCommand,
     BaseReportState,
     log_report_delivery_phase,
@@ -61,8 +62,12 @@ from superset.commands.report.execute import (
     ReportSuccessState,
     ReportWorkingState,
 )
+from superset.commands.report.execution_claim import normalize_window
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
-from superset.daos.report import REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER
+from superset.daos.report import (
+    REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+)
 from superset.dashboards.permalink.types import DashboardPermalinkState
 from superset.exceptions import SupersetException
 from superset.reports.models import (
@@ -1204,6 +1209,16 @@ def test_log_data_with_missing_values(mocker: MockerFixture) -> None:
             ["url1"],
             ["dashboard/p/url1/?force=false"],
         ),
+        # Regression: a non-string anchor (extra is an untyped marshmallow
+        # Dict, so anchor may be any JSON value) makes json.loads raise a raw
+        # TypeError, not JSONDecodeError. It must be caught and fall back to a
+        # single-tab permalink rather than crashing the report job (#44404
+        # follow-up).
+        (
+            42,
+            ["url1"],
+            ["dashboard/p/url1/?force=false"],
+        ),
     ],
 )
 @patch(
@@ -2191,6 +2206,72 @@ def test_get_chart_data_request_payload_prepares_server_paginated_export(
     assert payload["form_data"]["force"] is True
 
 
+def test_report_replay_strips_the_window_only_from_contribution() -> None:
+    """Only ``contribution`` declares a row-limit window; an operator-registered
+    operation with an option of the same name keeps it."""
+    custom = {"operation": "custom_op", "options": {"window_row_limit": 5}}
+    page = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "window_row_limit": 1000},
+    }
+
+    assert _without_window_row_limit([custom, page]) == [
+        custom,
+        {"operation": "contribution", "options": {"columns": ["count"]}},
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.JSON]
+)
+def test_server_paginated_report_drops_the_window_totals(
+    mocker: MockerFixture, result_format: ChartDataResultFormat
+) -> None:
+    """A report replays a paged chart as one query over the whole window, so the
+    page's declared window and its totals query go: the export is the same single
+    query, with the same percentages, it was before paged charts sent them."""
+    report_state: BaseReportState = BaseReportState(
+        create_report_schedule(mocker),
+        "January 1, 2021",
+        "execution_id_example",
+    )
+    contribution: dict[str, Any] = {
+        "operation": "contribution",
+        "options": {"columns": ["count"], "rename_columns": ["%count"]},
+    }
+    page_contribution: dict[str, Any] = {
+        **contribution,
+        "options": {**contribution["options"], "window_row_limit": 1000},
+    }
+    report_state._report_schedule.chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "row_limit": 25,
+                    "row_offset": 25,
+                    "post_processing": [page_contribution],
+                },
+                {"is_rowcount": True, "row_limit": 1000, "row_offset": 0},
+                {"is_window_totals": True, "row_limit": 1000, "row_offset": 0},
+            ],
+            "form_data": {
+                "server_pagination": True,
+                "server_page_length": 25,
+                "row_limit": 1000,
+            },
+            "result_format": "json",
+            "result_type": "full",
+        }
+    )
+
+    payload: dict[str, Any] = report_state._get_chart_data_request_payload(
+        result_format
+    )
+
+    assert len(payload["queries"]) == 1
+    assert payload["queries"][0]["post_processing"] == [contribution]
+
+
 def test_get_chart_data_request_payload_preserves_non_paginated_queries(
     mocker: MockerFixture,
 ) -> None:
@@ -2431,6 +2512,36 @@ def test_get_url_for_xlsx_report(mocker: MockerFixture) -> None:
         format=ChartDataResultFormat.XLSX.value,
         type=ChartDataResultType.POST_PROCESSED.value,
         force="false",
+    )
+
+
+def test_get_url_for_xlsx_report_sends_download_reason(
+    app: SupersetApp,
+    mocker: MockerFixture,
+) -> None:
+    """With REQUIRE_DOWNLOAD_REASON on, scheduled exports carry a reason."""
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": True})
+    report_schedule = create_report_schedule(mocker)
+    report_schedule.chart_id = 1
+    report_schedule.id = 7
+    report_schedule.force_screenshot = False
+    report_state = BaseReportState(
+        report_schedule, "January 1, 2021", "execution_id_example"
+    )
+    get_url_path = mocker.patch(
+        "superset.commands.report.execute.get_url_path",
+        return_value="/api/v1/chart/1/data/xlsx",
+    )
+
+    report_state._get_url(result_format=ChartDataResultFormat.XLSX)
+
+    get_url_path.assert_called_once_with(
+        "ChartDataRestApi.get_data",
+        pk=1,
+        format=ChartDataResultFormat.XLSX.value,
+        type=ChartDataResultType.POST_PROCESSED.value,
+        force="false",
+        download_reason="Scheduled report: Test Report (id=7)",
     )
 
 
@@ -4670,30 +4781,293 @@ def _make_state_instance(
     return instance
 
 
-def test_working_state_timeout_raises_timeout_error(mocker: MockerFixture) -> None:
-    """Working state past timeout should raise WorkingTimeoutError and log ERROR."""
-    state = _make_state_instance(mocker, ReportWorkingState)
+def _make_stuck_working_state(
+    mocker: MockerFixture,
+    *,
+    with_context: bool = True,
+    previous_window: datetime | None = None,
+    owner: str | None = None,
+    reset_log: Any = None,
+) -> tuple[ReportWorkingState, MagicMock, Mock, MagicMock]:
+    """A WORKING schedule whose execution is past its working timeout."""
+    state = _make_state_instance(
+        mocker,
+        ReportWorkingState,
+        schedule_type=ReportScheduleType.REPORT,
+        last_state=ReportState.WORKING,
+    )
+    assert isinstance(state, ReportWorkingState)
+    schedule = state._report_schedule
+    schedule.id = 11
+    schedule.execution_owner = owner
+    schedule.execution_window = previous_window
+    if with_context:
+        state._report_execution_context = ReportExecutionContext(
+            execution_id=state._execution_id,
+            report_schedule_id=11,
+            deadline=ReportExecutionDeadline(
+                total_seconds=3600, started_at=time.monotonic()
+            ),
+        )
     mocker.patch.object(state, "is_on_working_timeout", return_value=True)
-    mocker.patch(
-        "superset.commands.report.execute.db.session.query"
-    ).return_value.filter.return_value.update.return_value = 1
-
-    mock_log = mocker.Mock()
-    mock_log.end_dttm = datetime.utcnow() - timedelta(hours=2)
-    mock_log.uuid = uuid4()
+    query = mocker.patch("superset.commands.report.execute.db.session.query")
+    query.return_value.filter.return_value.update.return_value = 1
+    stuck_log = mocker.Mock(
+        end_dttm=datetime.utcnow() - timedelta(hours=2),
+        uuid=uuid4(),
+    )
     mocker.patch(
         "superset.commands.report.execute.ReportScheduleDAO.find_last_entered_working_log",
-        return_value=mock_log,
+        return_value=stuck_log,
     )
-    mocker.patch.object(state, "update_report_schedule_and_log")
+    find_reset = mocker.patch(
+        "superset.commands.report.execute.ReportScheduleDAO.find_stuck_reset_log",
+        return_value=reset_log,
+    )
+    return state, query.return_value.filter.return_value.update, stuck_log, find_reset
+
+
+def test_working_state_timeout_resets_to_noop_and_retries(
+    mocker: MockerFixture,
+) -> None:
+    """A stuck execution is taken over, logged as a NOOP reset and retried."""
+    state, cas_update, stuck_log, find_reset = _make_stuck_working_state(
+        mocker, previous_window=datetime.utcnow() - timedelta(days=1)
+    )
+    create_log = mocker.patch.object(state, "create_log")
+    update_and_log = mocker.patch.object(state, "update_report_schedule_and_log")
+    notify = mocker.patch.object(state, "_notify_working_timeout")
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    state.next()
+
+    find_reset.assert_called_once_with(state._report_schedule, stuck_log.uuid)
+    # Ownership moves to this invocation in the same compare-and-set that
+    # releases the stuck execution, so no other worker can claim in between.
+    assert cas_update.call_args.args[0] == {
+        ReportSchedule.execution_owner: str(state._execution_id),
+        ReportSchedule.execution_window: normalize_window(state._scheduled_dttm),
+        ReportSchedule.last_eval_dttm: mock.ANY,
+    }
+    create_log.assert_called_once_with(
+        REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+        include_execution_warnings=False,
+        log_state=ReportState.NOOP,
+        reuse_working_log=False,
+    )
+    update_and_log.assert_not_called()
+    notify.assert_not_called()
+    retry_cls.assert_called_once()
+    retry_context = retry_cls.call_args.args[3]
+    assert retry_context.execution_claimed is True
+    assert retry_cls.call_args.args[2] == state._execution_id
+    retry_cls.return_value.next.assert_called_once_with()
+    assert state.took_over_stuck_execution is True
+
+
+def test_working_state_takeover_flag_waits_for_reset_commit(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The takeover only counts once the NOOP reset commits it. If that commit
+    fails the UPDATE rolls back, so a same-id copy may own the live retry and
+    the boundary must not treat this run as its owner.
+    """
+    state, _, _, _ = _make_stuck_working_state(
+        mocker, previous_window=datetime.utcnow() - timedelta(days=1)
+    )
+    mocker.patch.object(
+        state,
+        "create_log",
+        side_effect=ReportScheduleUnexpectedError("commit failed"),
+    )
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    with pytest.raises(ReportScheduleUnexpectedError):
+        state.next()
+
+    assert state.took_over_stuck_execution is False
+    retry_cls.assert_not_called()
+
+
+def test_working_state_timeout_retry_after_reset_succeeds(
+    mocker: MockerFixture,
+) -> None:
+    """The immediate retry runs the normal execution and ends in SUCCESS."""
+    state, _, _, _ = _make_stuck_working_state(mocker)
+    schedule = state._report_schedule
+    create_log = mocker.patch.object(BaseReportState, "create_log")
+
+    def record_state(
+        new_state: ReportState, error_message: str | None = None, **kwargs: Any
+    ) -> None:
+        schedule.last_state = new_state
+
+    update_and_log = mocker.patch.object(
+        BaseReportState, "update_report_schedule_and_log", side_effect=record_state
+    )
+    send = mocker.patch.object(ReportNotTriggeredErrorState, "send")
+
+    state.next()
+
+    create_log.assert_called_once_with(
+        REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+        include_execution_warnings=False,
+        log_state=ReportState.NOOP,
+        reuse_working_log=False,
+    )
+    send.assert_called_once_with()
+    assert [call.args[0] for call in update_and_log.call_args_list] == [
+        ReportState.WORKING,
+        ReportState.SUCCESS,
+    ]
+    assert update_and_log.call_args.kwargs["error_message"] is None
+    assert schedule.last_state == ReportState.SUCCESS
+
+
+def test_working_state_timeout_after_failed_retry_falls_back_to_error(
+    mocker: MockerFixture,
+) -> None:
+    """A stuck execution that was itself a reset retry is not retried again."""
+    stuck_owner = uuid4()
+    state, cas_update, _, find_reset = _make_stuck_working_state(
+        mocker,
+        owner=str(stuck_owner),
+        reset_log=mocker.Mock(),
+    )
+    update_and_log = mocker.patch.object(state, "update_report_schedule_and_log")
+    notify = mocker.patch.object(state, "_notify_working_timeout")
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
 
     with pytest.raises(ReportScheduleWorkingTimeoutError):
         state.next()
 
-    state.update_report_schedule_and_log.assert_called_once_with(  # type: ignore[attr-defined]
+    # The owner claim identifies the stuck execution even without its log.
+    find_reset.assert_called_once_with(state._report_schedule, stuck_owner)
+    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    update_and_log.assert_called_once_with(
         ReportState.ERROR,
         error_message=str(ReportScheduleWorkingTimeoutError()),
     )
+    notify.assert_called_once_with(str(ReportScheduleWorkingTimeoutError()))
+    retry_cls.assert_not_called()
+
+
+def test_working_state_timeout_same_window_falls_back_to_error(
+    mocker: MockerFixture,
+) -> None:
+    """A redelivery of the stuck execution's own window is never re-executed."""
+    state, cas_update, _, find_reset = _make_stuck_working_state(mocker)
+    state._report_schedule.execution_window = normalize_window(state._scheduled_dttm)
+    update_and_log = mocker.patch.object(state, "update_report_schedule_and_log")
+    notify = mocker.patch.object(state, "_notify_working_timeout")
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    with pytest.raises(ReportScheduleWorkingTimeoutError):
+        state.next()
+
+    find_reset.assert_not_called()
+    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    update_and_log.assert_called_once_with(
+        ReportState.ERROR,
+        error_message=str(ReportScheduleWorkingTimeoutError()),
+    )
+    notify.assert_called_once()
+    retry_cls.assert_not_called()
+
+
+def test_working_state_timeout_same_execution_id_falls_back_to_error(
+    mocker: MockerFixture,
+) -> None:
+    """A redelivery carrying the stuck execution's own id is never re-executed."""
+    state, cas_update, _, find_reset = _make_stuck_working_state(mocker)
+    state._report_schedule.execution_owner = str(state._execution_id)
+    update_and_log = mocker.patch.object(state, "update_report_schedule_and_log")
+    notify = mocker.patch.object(state, "_notify_working_timeout")
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    with pytest.raises(ReportScheduleWorkingTimeoutError):
+        state.next()
+
+    # The id match short-circuits before the stuck-reset log lookup.
+    find_reset.assert_not_called()
+    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    update_and_log.assert_called_once_with(
+        ReportState.ERROR,
+        error_message=str(ReportScheduleWorkingTimeoutError()),
+    )
+    notify.assert_called_once()
+    retry_cls.assert_not_called()
+
+
+def test_working_state_timeout_lost_takeover_does_not_retry(
+    mocker: MockerFixture,
+) -> None:
+    """Another worker winning the compare-and-set leaves the retry to it."""
+    state, cas_update, _, _ = _make_stuck_working_state(mocker)
+    cas_update.return_value = 0
+    create_log = mocker.patch.object(state, "create_log")
+    retry_cls = mocker.patch(
+        "superset.commands.report.execute.ReportNotTriggeredErrorState"
+    )
+
+    with pytest.raises(ReportSchedulePreviousWorkingError):
+        state.next()
+
+    create_log.assert_not_called()
+    retry_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("in_grace_period", [False, True])
+def test_working_timeout_notification_respects_error_grace_period(
+    mocker: MockerFixture, in_grace_period: bool
+) -> None:
+    """Owners hear about a working timeout at most once per grace period."""
+    state = _make_state_instance(mocker, ReportWorkingState)
+    assert isinstance(state, ReportWorkingState)
+    mocker.patch.object(state, "is_in_error_grace_period", return_value=in_grace_period)
+    send_error = mocker.patch.object(state, "send_error")
+    create_log = mocker.patch.object(state, "create_log")
+
+    state._notify_working_timeout("timed out")
+
+    if in_grace_period:
+        send_error.assert_not_called()
+        create_log.assert_not_called()
+    else:
+        assert send_error.call_args.args[1] == "timed out"
+        create_log.assert_called_once_with(
+            REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+            log_state=ReportState.ERROR,
+            reuse_working_log=False,
+        )
+
+
+def test_working_timeout_notification_failure_is_swallowed(
+    mocker: MockerFixture,
+) -> None:
+    """A failed notification must not mask the working timeout itself."""
+    state = _make_state_instance(mocker, ReportWorkingState)
+    assert isinstance(state, ReportWorkingState)
+    mocker.patch.object(state, "is_in_error_grace_period", return_value=False)
+    mocker.patch.object(state, "send_error", side_effect=RuntimeError("smtp down"))
+    create_log = mocker.patch.object(state, "create_log")
+    mock_db = mocker.patch("superset.commands.report.execute.db")
+
+    state._notify_working_timeout("timed out")
+
+    mock_db.session.rollback.assert_called_once_with()
+    create_log.assert_not_called()
 
 
 def test_working_state_still_working_raises_previous_working(
@@ -4735,6 +5109,7 @@ def test_working_timeout_replay_delegates_single_terminal_update(
         "superset.commands.report.execute.ReportScheduleDAO.find_last_entered_working_log",
         return_value=working_log,
     )
+    mocker.patch.object(state, "_notify_working_timeout")
     update = mocker.patch.object(state, "update_report_schedule_and_log")
 
     with pytest.raises(ReportScheduleWorkingTimeoutError):
@@ -4771,6 +5146,7 @@ def test_stale_recovery_delegates_terminal_update_without_delivery(
         return_value=working_log,
     )
     recovered_next = mocker.patch.object(ReportNotTriggeredErrorState, "next")
+    mocker.patch.object(state, "_notify_working_timeout")
     update = mocker.patch.object(state, "update_report_schedule_and_log")
 
     with pytest.raises(ReportScheduleWorkingTimeoutError):
@@ -6370,6 +6746,50 @@ def test_embedded_data_keeps_get_fallback_without_saved_context(
     assert state._get_embedded_data() is expected
     get_frame.assert_called_once()
     post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("schedule_type", "custom_height", "expected"),
+    [
+        (ReportScheduleType.REPORT, None, True),
+        (ReportScheduleType.ALERT, None, True),
+        (ReportScheduleType.REPORT, 900, False),
+    ],
+)
+def test_dashboard_capture_is_trimmed_unless_the_schedule_pins_a_height(
+    mocker: MockerFixture,
+    schedule_type: ReportScheduleType,
+    custom_height: int | None,
+    expected: bool,
+) -> None:
+    """Reports and alerts end a dashboard capture at its content, but a schedule
+    that pins a height gets exactly that height."""
+    state = _make_notification_state(
+        mocker,
+        report_format=ReportDataFormat.PNG,
+        schedule_type=schedule_type,
+        has_chart=False,
+    )
+    state._report_schedule.custom_width = None
+    state._report_schedule.custom_height = custom_height
+    state._report_execution_context = _active_report_context()
+    mocker.patch(
+        "superset.commands.report.execute.resolve_executor_user",
+        return_value=(mocker.Mock(), "executor"),
+    )
+    mocker.patch.object(state, "get_dashboard_urls", return_value=["/dashboard/1"])
+    screenshot_class = mocker.patch(
+        "superset.commands.report.execute.DashboardScreenshot"
+    )
+    screenshot_class.return_value.get_screenshot.return_value = _valid_png()
+
+    state._get_screenshots()
+
+    screenshot_class.assert_called_once()
+    assert screenshot_class.call_args.kwargs.get("trim_to_content") is expected, (
+        "DashboardScreenshot is missing the trim_to_content opt-in "
+        f"(expected {expected})"
+    )
 
 
 REALISTIC_NATIVE_FILTERS: list[dict[str, Any]] = [

@@ -323,10 +323,11 @@ def _version_endpoint_models() -> tuple[type, ...]:
     """
     # pylint: disable=import-outside-toplevel
     from superset.connectors.sqla.models import SqlaTable
+    from superset.models.canvas import Canvas
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
-    return (Slice, Dashboard, SqlaTable)
+    return (Slice, Dashboard, SqlaTable, Canvas)
 
 
 class PathEntityResponseError(Exception):
@@ -568,7 +569,7 @@ def restore_version_endpoint(
     if result.skipped_slice_ids:
         message = (
             f"OK; {len(result.skipped_slice_ids)} chart(s) referenced by "
-            "the snapshot no longer exist and were not reattached"
+            "the snapshot are no longer available and were not reattached"
         )
     return set_version_etag_by_uuid(
         api.response(200, message=message),

@@ -90,6 +90,8 @@ class DashboardApi(BaseApi):
         # Implementation
 ```
 
+A list endpoint that backs a list view's global search registers a `BaseAllTextFilter` subclass in `search_filters`. See [List View Search and Filters](./frontend/list-view-search-and-filters.md).
+
 ### Commands Pattern
 
 Use commands for business logic:

@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { sanitizeUrl } from '@braintree/sanitize-url';
 import rison from 'rison';
 import {
   useCallback,
@@ -40,17 +39,14 @@ import {
 } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import { t } from '@apache-superset/core/translation';
-import {
-  css,
-  styled,
-  themeObject,
-  useTheme,
-} from '@apache-superset/core/theme';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import Tabs from '@superset-ui/core/components/Tabs';
 import WarningIconWithTooltip from '@superset-ui/core/components/WarningIconWithTooltip';
 import TableSelector from 'src/components/TableSelector';
 import CheckboxControl from 'src/explore/components/controls/CheckboxControl';
+import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
+import { getDatasetDefaultTimeFilter } from '@superset-ui/chart-controls';
 import TextControl from 'src/explore/components/controls/TextControl';
 import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
 import withToasts from 'src/components/MessageToasts/withToasts';
@@ -77,7 +73,7 @@ import {
   Label,
   Modal,
 } from '@superset-ui/core/components';
-import { FilterableTable } from 'src/components';
+import { FilterableTable, ListViewFilterOperator } from 'src/components';
 import {
   executeQuery,
   formatQuery,
@@ -85,8 +81,6 @@ import {
 } from 'src/database/actions';
 import Mousetrap from 'mousetrap';
 import { clearDatasetCache } from 'src/utils/cachedSupersetGet';
-import { makeUrl, openInNewTab } from 'src/utils/navigationUtils';
-import Subject from 'src/types/Subject';
 import SubjectPicker, {
   normalizeSubjectsToPickerValues,
   type SubjectPickerValue,
@@ -104,7 +98,7 @@ import {
   fetchSyncedColumns,
   updateColumns,
 } from '../../utils';
-import DatasetUsageTab from './components/DatasetUsageTab';
+import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
 import {
   PartitionColumnFields,
   PartitionMappingSection,
@@ -137,6 +131,7 @@ import { DatasourceFolder } from 'src/explore/components/DatasourcePanel/types';
 import {
   getDatasetCertification,
   isDatasetExtraValid,
+  parseExtra,
 } from './datasetCertification';
 
 const extensionsRegistry = getExtensionsRegistry();
@@ -326,28 +321,6 @@ interface DatabaseState {
 
 interface RootState {
   database?: DatabaseState;
-}
-
-interface ChartUsageData {
-  id: number;
-  slice_name: string;
-  url: string;
-  certified_by?: string;
-  certification_details?: string;
-  description?: string;
-  editors?: Subject[];
-  changed_on_delta_humanized?: string;
-  changed_on?: string;
-  changed_by?: {
-    first_name?: string;
-    last_name?: string;
-    id?: number;
-  };
-  dashboards?: Array<{
-    id: number;
-    dashboard_title: string;
-    url: string;
-  }>;
 }
 
 interface AbortControllers {
@@ -569,6 +542,14 @@ const FieldLabelWithTooltip = styled.div`
   `}
 `;
 
+const DefaultTimeFilterField = styled(Flex)`
+  ${({ theme }) => css`
+    button[name='default_time_filter'] {
+      height: ${theme.sizeXL + 2 * (theme.sizeUnit + theme.lineWidth)}px;
+    }
+  `}
+`;
+
 const StyledButtonWrapper = styled.span`
   ${({ theme }) => `
     margin-top: ${theme.sizeUnit * 3}px;
@@ -639,8 +620,9 @@ function CollectionTabTitle({
 }
 
 function FormContainer({ children }: FormContainerProps): JSX.Element {
+  const { colorBgLayout } = useTheme();
   return (
-    <Card padded style={{ backgroundColor: themeObject.theme.colorBgLayout }}>
+    <Card padded style={{ backgroundColor: colorBgLayout }}>
       {children}
     </Card>
   );
@@ -1177,7 +1159,7 @@ function DatasourceEditor({
       ? DATASOURCE_TYPES.virtual.key
       : DATASOURCE_TYPES.physical.key,
   );
-  const [usageCharts, setUsageCharts] = useState<ChartUsageData[]>([]);
+  const [usageCharts, setUsageCharts] = useState<UsageChart[]>([]);
   const [usageChartsCount, setUsageChartsCount] = useState(0);
   const [metricSearchTerm, setMetricSearchTerm] = useState('');
   const [columnSearchTerm, setColumnSearchTerm] = useState('');
@@ -1737,23 +1719,18 @@ function DatasourceEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [databaseColumns, calculatedColumns]);
 
-  const getSQLLabUrl = useCallback(() => {
-    const queryParams = new URLSearchParams({
-      dbid: String(datasource.database?.id ?? ''),
-      sql: datasource.sql ?? '',
-      name: datasource.datasource_name ?? '',
-      schema: datasource.schema ?? '',
-      autorun: 'true',
-      isDataset: 'true',
-    });
-    return makeUrl(`/sqllab/?${queryParams.toString()}`);
-  }, [datasource]);
-
   const openOnSqlLab = useCallback(() => {
-    // `getSQLLabUrl()` already runs the path through `makeUrl`; `openInNewTab`
-    // re-applies `ensureAppRoot`, which is idempotent on already-prefixed paths.
-    openInNewTab(getSQLLabUrl());
-  }, [getSQLLabUrl]);
+    SupersetClient.postForm('/sqllab/', {
+      form_data: JSON.stringify({
+        dbid: datasource.database?.id,
+        sql: datasource.sql,
+        name: datasource.datasource_name,
+        schema: datasource.schema,
+        autorun: true,
+        isDataset: true,
+      }),
+    });
+  }, [datasource]);
 
   const onQueryRun = useCallback(async () => {
     const databaseId = datasource.database?.id;
@@ -2060,7 +2037,6 @@ function DatasourceEditor({
             'changed_by.id',
             'dashboards.id',
             'dashboards.dashboard_title',
-            'dashboards.url',
           ],
           filters: [
             {
@@ -2073,7 +2049,19 @@ function DatasourceEditor({
               opr: 'eq',
               value: datasource.datasource_type || datasource.type,
             },
+            ...(isFeatureEnabled(FeatureFlag.SoftDelete)
+              ? [
+                  {
+                    col: 'id',
+                    opr: ListViewFilterOperator.ChartDeletedState,
+                    value: 'include',
+                  },
+                ]
+              : []),
           ],
+          ...(isFeatureEnabled(FeatureFlag.SoftDelete) && {
+            include_archived_dashboards: true,
+          }),
           order_column: sortColumn,
           order_direction: sortDirection,
           page: page - 1,
@@ -2089,7 +2077,7 @@ function DatasourceEditor({
         const ids = json?.ids || [];
 
         const chartsWithIds = charts.map(
-          (chart: Omit<ChartUsageData, 'id'>, index: number) => ({
+          (chart: Omit<UsageChart, 'id'>, index: number) => ({
             ...chart,
             id: ids[index],
           }),
@@ -2268,20 +2256,22 @@ function DatasourceEditor({
 
   const renderOpenInSqlLabLink = useCallback(
     (isError = false) => (
-      <a
-        href={sanitizeUrl(getSQLLabUrl())}
-        target="_blank"
-        rel="noopener noreferrer"
+      <Button
+        buttonStyle="link"
+        onClick={openOnSqlLab}
         css={themeParam => css`
           color: ${isError ? themeParam.colorErrorText : themeParam.colorText};
           font-size: ${themeParam.fontSizeSM}px;
+          font-weight: normal;
+          height: auto;
+          padding: 0;
           text-decoration: underline;
         `}
       >
         {t('Open in SQL lab')}
-      </a>
+      </Button>
     ),
-    [getSQLLabUrl],
+    [openOnSqlLab],
   );
 
   const renderSqlErrorMessage = useCallback(
@@ -2392,6 +2382,23 @@ function DatasourceEditor({
     const mainDttmColMissing =
       !!datasource.main_dttm_col &&
       !allColumns.some(col => col.column_name === datasource.main_dttm_col);
+    // An unset default time filter inherits the instance default. The field is
+    // hidden while the Extra JSON is malformed.
+    const extra = parseExtra(datasource.extra);
+    const showDefaultTimeFilter = isSqla && !!extra;
+    const defaultTimeFilter = getDatasetDefaultTimeFilter({ extra });
+    const setDefaultTimeFilter = (range?: string) => {
+      // An empty range is unset. Leave the Extra JSON as written when the
+      // range does not change.
+      const default_time_filter = range || undefined;
+      if (default_time_filter === defaultTimeFilter) return;
+      onDatasourceChange({
+        ...datasource,
+        extra: JSON.stringify({ ...extra, default_time_filter }),
+      });
+    };
+    const DateFilterComponent =
+      extensionsRegistry.get('filter.dateFilterControl') ?? DateFilterControl;
 
     return (
       <DefaultColumnSettingsContainer data-test="default-column-settings">
@@ -2399,36 +2406,72 @@ function DatasourceEditor({
           {t('Default Column Settings')}
         </DefaultColumnSettingsTitle>
         <Flex vertical gap={(theme?.sizeUnit ?? 4) * 3}>
-          <Flex vertical gap={theme?.sizeUnit ?? 4}>
-            <FieldLabelWithTooltip>
-              <span>{t('Default datetime column')}</span>
-              <InfoTooltip
-                tooltip={t(
-                  'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+          <Row gutter={[16, (theme?.sizeUnit ?? 4) * 3]}>
+            <Col xs={24} md={showDefaultTimeFilter ? 12 : 24}>
+              <Flex vertical gap={theme?.sizeUnit ?? 4}>
+                <FieldLabelWithTooltip>
+                  <span>{t('Default datetime column')}</span>
+                  <InfoTooltip
+                    tooltip={t(
+                      'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
+                    )}
+                  />
+                </FieldLabelWithTooltip>
+                <Select
+                  key={discardCancelCount}
+                  ariaLabel={t('Default datetime column')}
+                  options={datetimeColumns}
+                  value={datasource.main_dttm_col}
+                  onChange={value =>
+                    handleMainDttmColChange(value as string | undefined)
+                  }
+                  placeholder={t('Select datetime column')}
+                  allowClear
+                  data-test="default-datetime-column-select"
+                />
+                {mainDttmColMissing && (
+                  <Alert type="warning" closable={false}>
+                    {t(
+                      'The default datetime column "%s" is not a column of this dataset. Choose another default datetime column.',
+                      datasource.main_dttm_col,
+                    )}
+                  </Alert>
                 )}
-              />
-            </FieldLabelWithTooltip>
-            <Select
-              key={discardCancelCount}
-              ariaLabel={t('Default datetime column')}
-              options={datetimeColumns}
-              value={datasource.main_dttm_col}
-              onChange={value =>
-                handleMainDttmColChange(value as string | undefined)
-              }
-              placeholder={t('Select datetime column')}
-              allowClear
-              data-test="default-datetime-column-select"
-            />
-            {mainDttmColMissing && (
-              <Alert type="warning" closable={false}>
-                {t(
-                  'The default datetime column "%s" is not a column of this dataset. Choose another default datetime column.',
-                  datasource.main_dttm_col,
-                )}
-              </Alert>
+              </Flex>
+            </Col>
+            {showDefaultTimeFilter && (
+              <Col xs={24} md={12}>
+                <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
+                  <FieldLabelWithTooltip>
+                    <span id="filter-name-default_time_filter">
+                      {t('Default time filter')}
+                    </span>
+                    <InfoTooltip
+                      tooltip={t(
+                        'Time range of the time filters Explore adds for this dataset, such as on new charts.',
+                      )}
+                    />
+                  </FieldLabelWithTooltip>
+                  <DateFilterComponent
+                    name="default_time_filter"
+                    placeholder={t('Use instance default')}
+                    value={defaultTimeFilter}
+                    onChange={setDefaultTimeFilter}
+                  />
+                  {defaultTimeFilter && (
+                    <div>
+                      <Button
+                        buttonStyle="link"
+                        onClick={() => setDefaultTimeFilter()}
+                      >
+                        {t('Use instance default')}
+                      </Button>
+                    </div>
+                  )}
+                </DefaultTimeFilterField>
+              </Col>
             )}
-          </Flex>
+          </Row>
           <Flex vertical gap={theme?.sizeUnit ?? 4}>
             <FieldLabelWithTooltip>
               <span>{t('Currency code column')}</span>
@@ -2478,6 +2521,7 @@ function DatasourceEditor({
     theme?.sizeUnit,
     datasource,
     onDatasourceChange,
+    isSqla,
   ]);
 
   const renderCertificationFieldset = useCallback(() => {
@@ -3458,11 +3502,7 @@ function DatasourceEditor({
           <StyledTableTabWrapper>
             <DatasetUsageTab
               datasourceId={datasource.id ?? 0}
-              charts={
-                usageCharts as React.ComponentProps<
-                  typeof DatasetUsageTab
-                >['charts']
-              }
+              charts={usageCharts}
               totalCount={usageChartsCount}
               onFetchCharts={fetchUsageData}
               addDangerToast={addDangerToast}

@@ -145,6 +145,7 @@ from superset.exceptions import (
     SupersetErrorException,
     SupersetErrorsException,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
@@ -158,7 +159,6 @@ from superset.jinja_context import (
 )
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
-    has_aggregate,
     is_constant_expression,
     sanitize_clause,
     SQLScript,
@@ -754,6 +754,7 @@ SQLA_QUERY_KEYS = {
     "inner_to_dttm",
     "is_rowcount",
     "is_timeseries",
+    "is_window_totals",
     "metrics",
     "orderby",
     "order_desc",
@@ -2556,8 +2557,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # expression is incorporated into the final SQL. This complements
             # the same gate applied at query-execution time and gives the
             # adhoc-expression path defense in depth.
-            disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-                context.engine, set()
+            # Keep URL-backend entries as well as the spec's inherited entries;
+            # an alias such as `doris` has a different canonical engine name.
+            disallowed_functions = (
+                self.database.db_engine_spec.get_disallowed_sql_functions()
+            ) | set(
+                app.config.get("DISALLOWED_SQL_FUNCTIONS", {}).get(context.engine, ())
             )
             disallowed_tables = app.config["DISALLOWED_SQL_TABLES"].get(
                 context.engine, set()
@@ -2884,7 +2889,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         enforces so both query surfaces honour the same denylist.
         """
         engine = self.db_engine_spec.engine
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(engine, set())
+        disallowed_functions = self.db_engine_spec.get_disallowed_sql_functions()
         disallowed_tables = app.config["DISALLOWED_SQL_TABLES"].get(engine, set())
         if not (disallowed_functions or disallowed_tables):
             return
@@ -3869,16 +3874,47 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return None
 
     def _process_date_range_offset(
-        self, offset_df: pd.DataFrame, join_keys: list[str]
+        self,
+        offset_df: pd.DataFrame,
+        join_keys: list[str],
+        x_axis_label: str | None = None,
+        x_axis_is_temporal: bool = False,
     ) -> tuple[pd.DataFrame, list[str]]:
         """Process date range offset data and return modified DataFrame and keys."""
         temporal_cols = ["ds", "__timestamp", "dttm"]
+        if (
+            x_axis_label in join_keys
+            and x_axis_label in offset_df
+            and (
+                x_axis_is_temporal
+                or dataframe_utils.is_datetime_series(offset_df[x_axis_label])
+            )
+        ):
+            temporal_cols.append(cast(str, x_axis_label))
         non_temporal_join_keys = [key for key in join_keys if key not in temporal_cols]
+        metric_columns = [
+            col
+            for col in offset_df.columns
+            if col not in temporal_cols and col not in non_temporal_join_keys
+        ]
 
         if non_temporal_join_keys:
+            # The offset window spans many rows per series, so total it per series
+            # to keep a single comparison value for each row of the main frame.
+            if metric_columns:
+                offset_df = offset_df.groupby(
+                    non_temporal_join_keys, as_index=False, dropna=False
+                ).agg(
+                    {
+                        col: (
+                            (lambda values: values.sum(min_count=1))
+                            if pd.api.types.is_numeric_dtype(offset_df[col])
+                            else "first"
+                        )
+                        for col in metric_columns
+                    }
+                )
             return offset_df, non_temporal_join_keys
-
-        metric_columns = [col for col in offset_df.columns if col not in temporal_cols]
 
         if metric_columns:
             aggregated_values = {}
@@ -3971,7 +4007,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return offset_df, [column_name, *join_keys[1:]]
 
         elif is_date_range_offset:
-            return self._process_date_range_offset(offset_df, join_keys)
+            return self._process_date_range_offset(
+                offset_df, join_keys, x_axis_label, x_axis_is_temporal
+            )
 
         else:
             return self._align_offset_without_time_grain(
@@ -4245,10 +4283,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 df, offset, time_grain, join_keys, is_date_range_offset
             )
 
-            if not time_grain and not is_date_range_offset:
-                # The grain-less join indexes on the synthetic key plus the
-                # non-temporal join keys, which reset_index moves to the front;
-                # restore the original column order.
+            if not time_grain or is_date_range_offset:
+                # The grain-less and date-range joins index on the non-temporal
+                # join keys, which reset_index moves to the front; restore the
+                # original column order so the next offset's join column is still
+                # built from the time column.
                 df = df[
                     [col for col in original_columns if col in df.columns]
                     + [col for col in df.columns if col not in original_columns]
@@ -5298,7 +5337,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         :rtype: sqlalchemy.sql.column
         """
         expression_type = metric.get("expressionType")
-        label = utils.get_metric_name(metric)
+        try:
+            label = utils.get_metric_name(metric)
+        except ValueError as ex:
+            raise QueryObjectValidationError(str(ex)) from ex
 
         if expression_type == utils.AdhocMetricExpressionType.SIMPLE:
             aggregate: Any = metric.get("aggregate")
@@ -5307,7 +5349,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             sqla_column = sa.column(
                 self.db_engine_spec.prepare_identifier(
                     column_name,
-                    normalize_columns=bool(self.normalize_columns),
+                    # SQL Lab ``Query`` datasources carry exact cursor column names.
+                    exact_case=getattr(self, "is_virtual", True),
                 )
             )
 
@@ -6651,7 +6694,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return None
         return and_(True, *l)
 
-    def values_for_column(  # pylint: disable=too-many-locals
+    def values_for_column(  # pylint: disable=too-many-locals # noqa: C901
         self,
         column_name: str,
         limit: int = 10000,
@@ -6720,26 +6763,48 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             sql = self.database.mutate_sql_based_on_config(sql)
 
-            with engine.connect() as con:
+            try:
+                with engine.connect() as con:
 
-                def run_query(query_sql: str) -> pd.DataFrame:
-                    return pd.read_sql_query(sql=self.text(query_sql), con=con)
+                    def run_query(query_sql: str) -> pd.DataFrame:
+                        return pd.read_sql_query(sql=self.text(query_sql), con=con)
 
-                if not self.sql:
-                    # Physical-table dataset: the filter-values statement is
-                    # generated by Superset, so a read-limit rejection (e.g.
-                    # ClickHouse max_rows_to_read) is retried once with the
-                    # engine's bounded-read override. Virtual datasets embed
-                    # user-authored SQL and stay governed by operator read
-                    # limits.
-                    df = self.database.run_with_sampling_read_limit_retry(
-                        sql, run_query
-                    )
-                else:
-                    df = run_query(sql)
-                # replace NaN with None to ensure it can be serialized to JSON
-                df = df.replace({np.nan: None})
-                return df["column_values"].to_list()
+                    if not self.sql:
+                        # Physical-table dataset: the filter-values statement is
+                        # generated by Superset, so a read-limit rejection (e.g.
+                        # ClickHouse max_rows_to_read) is retried once with the
+                        # engine's bounded-read override. Virtual datasets embed
+                        # user-authored SQL and stay governed by operator read
+                        # limits.
+                        df = self.database.run_with_sampling_read_limit_retry(
+                            sql, run_query
+                        )
+                    else:
+                        df = run_query(sql)
+                    # replace NaN with None to ensure it can be serialized to JSON
+                    df = df.replace({np.nan: None})
+                    return df["column_values"].to_list()
+            except Exception as ex:
+                # Both the connection checkout (e.g. a broken semantic-layer
+                # backend failing its on-connect metadata query) and the
+                # query itself can raise a raw DBAPI/SQLAlchemy error here.
+                # Surface it as a typed, WARNING-level 4xx instead of letting
+                # it escape as an unhandled 500 -- the cause is almost always
+                # the datasource's own backend/config, not Superset's.
+                db_engine_spec = self.database.db_engine_spec
+                try:
+                    message = db_engine_spec.extract_errors(
+                        ex, database_name=self.database.unique_name
+                    )[0].message
+                except KeyError:
+                    # Some engines' connection-error templates interpolate
+                    # context (hostname, port, username) that only the
+                    # connection test supplies; a KeyError escaping here would
+                    # be reported as "Column name ... does not exist".
+                    message = db_engine_spec.extract_error_message(ex)
+                raise SupersetGenericDBErrorException(
+                    message, level=ErrorLevel.WARNING
+                ) from ex
 
     def validate_expression(
         self,
@@ -6955,11 +7020,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # SELECT/GROUP BY/ORDER BY, series-limit prequery, or JOIN ON.
             col = Grouping(literal_column(expression, type_=type_))
         else:
-            identifier = db_engine_spec.prepare_identifier(
-                cast(str, tbl_column.column_name),
-                normalize_columns=bool(self.normalize_columns),
+            col = sa.column(
+                db_engine_spec.prepare_identifier(
+                    cast(str, tbl_column.column_name),
+                    # SQL Lab ``Query`` datasources carry exact cursor column names.
+                    exact_case=getattr(self, "is_virtual", True),
+                ),
+                type_=type_,
             )
-            col = sa.column(identifier, type_=type_)
         col = self.make_sqla_column_compatible(col, label)
         return col
 
@@ -6978,6 +7046,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         inner_to_dttm: Optional[datetime] = None,
         is_rowcount: bool = False,
         is_timeseries: bool = True,
+        is_window_totals: bool = False,
         metrics: Optional[list[Metric]] = None,
         orderby: Optional[list[OrderBy]] = None,
         order_desc: bool = True,
@@ -7190,7 +7259,30 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if need_groupby:
             # dedup columns while preserving order
             columns = groupby or columns
-            for selected in columns:
+            # Series-limit columns the level does not group by (a rollup level
+            # of a grouping-sets fallback) still rank the join subquery, so
+            # every level is limited to the same top series. They are resolved
+            # like any column but neither selected nor grouped on.
+            selected_labels = {
+                db_engine_spec.make_label_compatible(name, self.database)
+                for name in utils.get_column_names(columns=columns)
+            }
+            join_only_series_columns = (
+                [
+                    col
+                    for col in series_columns or []
+                    if db_engine_spec.make_label_compatible(
+                        utils.get_column_name(col), self.database
+                    )
+                    not in selected_labels
+                ]
+                if series_limit and extras.get("series_limit_all_levels")
+                else []
+            )
+            for selected, joins_only in [
+                *((col, False) for col in columns),
+                *((col, True) for col in join_only_series_columns),
+            ]:
                 if isinstance(selected, str):
                     # if groupby field/expr equals granularity field/expr
                     if selected == granularity:
@@ -7224,6 +7316,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         apply_dataset_offset=True,
                         sql_shifted_temporal_labels=sql_shifted_temporal_labels,
                     )
+                if joins_only:
+                    groupby_series_columns[outer.name] = outer
+                    continue
                 groupby_all_columns[outer.name] = outer
                 if (
                     is_timeseries and not series_column_labels
@@ -7404,36 +7499,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             dttm_col.column_name,
                             inner_from_dttm or from_dttm,
                             inner_to_dttm or to_dttm,
-                        )
-
-        # Gate on `groupby_all_columns` rather than the raw dimensions: it is the
-        # real GROUP BY signal and also captures the timeseries time bucket. A
-        # non-aggregate Custom SQL metric under a GROUP BY is invalid SQL, so
-        # raise a clear error instead of a raw database one (#38913). Templated
-        # expressions may render to an aggregate at runtime, so leave them alone.
-        if groupby_all_columns:
-            for metric in metrics:
-                if (
-                    utils.is_adhoc_metric(metric)
-                    and metric.get("expressionType")
-                    == utils.AdhocMetricExpressionType.SQL
-                ):
-                    expression = metric.get("sqlExpression")
-                    if (
-                        isinstance(expression, str)
-                        and "{{" not in expression
-                        and "{%" not in expression
-                        and not has_aggregate(expression, self.database.backend)
-                    ):
-                        raise QueryObjectValidationError(
-                            _(
-                                'The Custom SQL metric "%(metric)s" is not an '
-                                "aggregate and can't be combined with a GROUP BY. "
-                                "Wrap it in an aggregate function, e.g. "
-                                "%(example)s.",
-                                metric=utils.get_metric_name(metric),
-                                example="MAX(%s)" % expression,
-                            )
                         )
 
         # Always remove duplicates by column name, as sometimes `metrics_exprs`
@@ -8559,6 +8624,39 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             col = self.make_sqla_column_compatible(literal_column("COUNT(*)"), label)
             qry = sa.select(col).select_from(qry.alias("rowcount_qry"))
             labels_expected = [label]
+        elif is_window_totals:
+            # The denominators of "Row limit" percentages on a paged chart: each
+            # metric summed over the same ordered, limited rows the pages are
+            # cut from. SUM skips NULLs, as the unpaged sum treats them as 0.
+            # The SUM keeps the engine's result type: on SQL Server an INT total
+            # above 2**31 - 1 raises an overflow error rather than a wrong value.
+            if not db_engine_spec.allows_subqueries:
+                raise QueryObjectValidationError(
+                    _("Database does not support subqueries")
+                )
+            if not db_engine_spec.get_allows_alias_in_select(self.database):
+                # The outer SUMs reference the inner metrics by their alias.
+                raise QueryObjectValidationError(
+                    _(
+                        "Percentages over the row limit of a paged table are "
+                        "not supported on this database."
+                    )
+                )
+            # Reference the inner metrics by their (engine-adjusted) alias, not
+            # through the derived table's column collection: engines that add
+            # ORDER BY expressions to SELECT can select a dimension twice under
+            # one name, which that collection refuses to build. A column bound
+            # to the derived table is quoted and escaped once by the compiler.
+            window = qry.alias("window_qry")
+            sums = [
+                self.make_sqla_column_compatible(
+                    sa.func.sum(sa.column(metric.name, _selectable=window)),
+                    metric.key,
+                )
+                for metric in metrics_exprs
+            ]
+            qry = sa.select(*sums).select_from(window)
+            labels_expected = [metric.key for metric in metrics_exprs]
 
         filter_columns = [flt.get("col") for flt in filter] if filter else []
         rejected_filter_columns = [

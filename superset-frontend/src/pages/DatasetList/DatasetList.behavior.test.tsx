@@ -291,6 +291,160 @@ test('single semantic view delete displays the counted dependency conflict', asy
   ).toHaveValue('');
 });
 
+test.each([
+  [0, 'will show an error until it is restored', false],
+  [1, 'An alert or report uses this semantic view', true],
+] as const)(
+  'single semantic view archive shows its impact (%s blocking reports)',
+  async (blockingTotal, expected, blocked) => {
+    window.featureFlags = {
+      ...window.featureFlags,
+      [FeatureFlag.SoftDelete]: true,
+    };
+    const view = {
+      ...mockDatasets[0],
+      id: 99,
+      table_name: 'orders_semantic',
+      kind: 'semantic_view',
+      can_modify: true,
+    };
+    const addSuccessToast = jest.fn();
+    mockDatasetListEndpoints({ result: [view], count: 1 });
+    fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', {
+      total: 2,
+      dependents: [],
+      inaccessible_count: 0,
+      archived_count: 0,
+      blocking_reports: {
+        total: blockingTotal,
+        dependents: blockingTotal
+          ? [{ type: 'report', id: 5, name: 'Weekly', archived: false }]
+          : [],
+        inaccessible_count: 0,
+      },
+    });
+    fetchMock.delete('glob:*/api/v1/semantic_view/99', { message: 'OK' });
+    renderDatasetList(mockAdminUser, {
+      addDangerToast: jest.fn(),
+      addSuccessToast,
+    });
+    await screen.findByText(view.table_name);
+    await userEvent.click(screen.getByTestId('dataset-row-delete'));
+    const modal = await screen.findByRole('dialog');
+    expect(modal).toHaveTextContent('moved to Recently Archived');
+    await within(modal).findByText(new RegExp(expected));
+    expect(
+      within(modal).queryByTestId('delete-modal-input'),
+    ).not.toBeInTheDocument();
+    const archive = within(modal).getByRole('button', { name: 'Archive' });
+    if (blocked) {
+      expect(archive).toBeDisabled();
+      return;
+    }
+    await userEvent.click(archive);
+    await waitFor(() =>
+      expect(addSuccessToast).toHaveBeenCalledWith(
+        expect.stringContaining('Archived: orders_semantic'),
+        { allowHtml: true },
+      ),
+    );
+    expect(getItem(LocalStorageKeys.LastArchivedType, null)).toBe(
+      'semantic_view',
+    );
+  },
+);
+
+test('a late impact answer for another view is ignored', async () => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.SoftDelete]: true,
+  };
+  const base = { ...mockDatasets[0], kind: 'semantic_view', can_modify: true };
+  const first = { ...base, id: 98, table_name: 'first_semantic' };
+  const second = { ...base, id: 99, table_name: 'second_semantic' };
+  const impact = (blockingTotal: number) => ({
+    total: 2,
+    dependents: [],
+    inaccessible_count: 0,
+    archived_count: 0,
+    blocking_reports: {
+      total: blockingTotal,
+      dependents: blockingTotal
+        ? [{ type: 'report', id: 5, name: 'Weekly', archived: false }]
+        : [],
+      inaccessible_count: 0,
+    },
+  });
+  mockDatasetListEndpoints({ result: [first, second], count: 2 });
+  let answerFirst: () => void = () => {};
+  const firstAnswer = new Promise<void>(resolve => {
+    answerFirst = resolve;
+  });
+  fetchMock.get('glob:*/api/v1/semantic_view/98/related_objects', () =>
+    firstAnswer.then(() => impact(1)),
+  );
+  fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', impact(0));
+  renderDatasetList(mockAdminUser, {
+    addDangerToast: jest.fn(),
+    addSuccessToast: jest.fn(),
+  });
+  await screen.findByText(first.table_name);
+  const deletes = screen.getAllByTestId('dataset-row-delete');
+
+  await userEvent.click(deletes[0]);
+  const firstModal = await screen.findByRole('dialog');
+  await userEvent.click(
+    within(firstModal).getByRole('button', { name: 'Cancel' }),
+  );
+  await userEvent.click(deletes[1]);
+  const modal = await screen.findByRole('dialog');
+  await within(modal).findByText(/will show an error until it is restored/);
+  await act(async () => {
+    answerFirst();
+    await fetchMock.callHistory.flush(true);
+  });
+
+  expect(modal).not.toHaveTextContent('An alert or report uses this');
+  expect(within(modal).getByRole('button', { name: 'Archive' })).toBeEnabled();
+});
+
+test('a failed impact check is said, and a server refusal blocks the retry', async () => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.SoftDelete]: true,
+  };
+  const view = {
+    ...mockDatasets[0],
+    id: 99,
+    table_name: 'orders_semantic',
+    kind: 'semantic_view',
+    can_modify: true,
+  };
+  mockDatasetListEndpoints({ result: [view], count: 1 });
+  fetchMock.get('glob:*/api/v1/semantic_view/99/related_objects', 500);
+  fetchMock.delete('glob:*/api/v1/semantic_view/99', {
+    status: 409,
+    body: { message: 'An alert uses this view', total: 1, archived_count: 0 },
+  });
+  renderDatasetList(mockAdminUser, {
+    addDangerToast: jest.fn(),
+    addSuccessToast: jest.fn(),
+  });
+  await screen.findByText(view.table_name);
+  await userEvent.click(screen.getByTestId('dataset-row-delete'));
+  const modal = await screen.findByRole('dialog');
+
+  await within(modal).findByText(
+    /could not check which charts and dashboards use this semantic view/i,
+  );
+  const archive = within(modal).getByRole('button', { name: 'Archive' });
+  expect(archive).toBeEnabled();
+  await userEvent.click(archive);
+
+  await within(modal).findByRole('alert');
+  expect(within(modal).getByRole('button', { name: 'Archive' })).toBeDisabled();
+});
+
 test('single semantic view delete names its blockers, including archived ones', async () => {
   const view = {
     ...mockDatasets[0],
@@ -345,7 +499,7 @@ test('single semantic view delete names its blockers, including archived ones', 
 });
 
 test('mixed bulk delete names refused semantic views and their conflict reason', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
   const semanticView = {
     ...mockDatasets[1],
     id: 99,
@@ -570,19 +724,16 @@ test.each([200, 409, 403, 404, 422, 'network'] as const)(
       }),
     );
     const bulkModal = await screen.findByRole('dialog');
-    expect(bulkModal).not.toHaveTextContent('moved to Recently Archived');
-    await userEvent.type(
-      within(bulkModal).getByTestId('delete-modal-input'),
-      'DELETE',
-    );
+    // Semantic views archive like datasets while soft delete is on.
+    expect(bulkModal).toHaveTextContent('moved to Recently Archived');
     await userEvent.click(
-      within(bulkModal).getByRole('button', { name: 'Delete' }),
+      within(bulkModal).getByRole('button', { name: 'Archive' }),
     );
     const retry = await screen.findByRole('dialog', {
-      name: 'Delete the other semantic views?',
+      name: 'Archive the other semantic views?',
     });
     expect(retry).toHaveTextContent(
-      'No semantic views were deleted because other assets depend on blocked_view. Delete the other semantic view, free_view?',
+      'No semantic views were archived because alerts or reports depend on blocked_view. Archive the other semantic view, free_view?',
     );
     expect(
       within(retry).getByRole('link', { name: 'Retry blocker' }),
@@ -591,24 +742,22 @@ test.each([200, 409, 403, 404, 422, 'network'] as const)(
       "1 dependent asset is one you can't see. Ask an admin for help.",
     );
     expect(addDangerToast).not.toHaveBeenCalled();
-    await userEvent.type(
-      within(retry).getByTestId('delete-modal-input'),
-      'DELETE',
-    );
     const listRequests = fetchMock.callHistory.calls(
       API_ENDPOINTS.DATASOURCE_COMBINED,
     ).length;
     expect(listRequests).toBeGreaterThan(0);
     await userEvent.click(
-      within(retry).getByRole('button', { name: 'Delete' }),
+      within(retry).getByRole('button', { name: 'Archive' }),
     );
     if (status === 200) {
       await waitFor(() =>
-        expect(addSuccessToast).toHaveBeenCalledWith('Deleted 1 semantic view'),
+        expect(addSuccessToast).toHaveBeenCalledWith(
+          'Archived 1 semantic view',
+        ),
       );
     } else if (status === 409) {
       const refusedAgain = await screen.findByRole('dialog', {
-        name: 'Cannot delete semantic views',
+        name: 'Cannot archive semantic views',
       });
       expect(
         within(refusedAgain).getByRole('region', { name: 'free_view' }),
@@ -623,12 +772,12 @@ test.each([200, 409, 403, 404, 422, 'network'] as const)(
       await waitFor(
         () =>
           expect(addDangerToast).toHaveBeenCalledWith(
-            expect.stringContaining('There was an issue deleting free_view:'),
+            expect.stringContaining('There was an issue archiving free_view'),
           ),
         { timeout: 5000 },
       );
       expect(
-        screen.queryByRole('dialog', { name: 'Cannot delete semantic views' }),
+        screen.queryByRole('dialog', { name: 'Cannot archive semantic views' }),
       ).not.toBeInTheDocument();
       expect(addSuccessToast).not.toHaveBeenCalled();
     }
@@ -651,7 +800,7 @@ test.each([false, true])(
       [FeatureFlag.SoftDelete]: softDelete,
     };
     localStorage.removeItem(LocalStorageKeys.LastArchivedType);
-    const dataset = mockDatasets[0];
+    const [dataset] = mockDatasets;
     const views = [
       {
         ...mockDatasets[1],
@@ -698,17 +847,27 @@ test.each([false, true])(
       }),
     );
     const bulkModal = await screen.findByRole('dialog');
-    await userEvent.type(
-      within(bulkModal).getByTestId('delete-modal-input'),
-      'DELETE',
-    );
+    if (!softDelete) {
+      await userEvent.type(
+        within(bulkModal).getByTestId('delete-modal-input'),
+        'DELETE',
+      );
+    }
     await userEvent.click(
-      within(bulkModal).getByRole('button', { name: 'Delete' }),
+      within(bulkModal).getByRole('button', {
+        name: softDelete ? 'Archive' : 'Delete',
+      }),
     );
     const retry = await screen.findByRole('dialog', {
-      name: 'Delete the other semantic views?',
+      name: softDelete
+        ? 'Archive the other semantic views?'
+        : 'Delete the other semantic views?',
     });
-    expect(retry).toHaveTextContent('No semantic views were deleted');
+    expect(retry).toHaveTextContent(
+      softDelete
+        ? 'No semantic views were archived'
+        : 'No semantic views were deleted',
+    );
     expect(retry).not.toHaveTextContent('Nothing was deleted');
     if (softDelete) {
       expect(addSuccessToast).toHaveBeenCalledWith(
@@ -924,7 +1083,7 @@ test('network timeout triggers danger toast', async () => {
 });
 
 test('clicking delete opens modal with related objects count', async () => {
-  const datasetToDelete = mockDatasets[0];
+  const [datasetToDelete] = mockDatasets;
 
   // Set up delete mocks
   setupDeleteMocks(datasetToDelete.id);
@@ -967,7 +1126,7 @@ test('clicking delete opens modal with related objects count', async () => {
 });
 
 test('clicking export calls handleResourceExport with dataset ID', async () => {
-  const datasetToExport = mockDatasets[0];
+  const [datasetToExport] = mockDatasets;
 
   mockDatasetListEndpoints({
     result: [datasetToExport],
@@ -1298,7 +1457,7 @@ test('dataset with warning shows icon and tooltip with markdown content', async 
 });
 
 test('dataset name links to Explore with correct URL and accessible label', async () => {
-  const dataset = mockDatasets[0];
+  const [dataset] = mockDatasets;
 
   mockDatasetListEndpoints({ result: [dataset], count: 1 });
 

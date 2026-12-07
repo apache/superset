@@ -20,6 +20,7 @@ import { render, screen, fireEvent, within } from '@superset-ui/core/spec';
 import { renderHook } from '@testing-library/react';
 import { TableInstance, useTable } from 'react-table';
 import TableCollection, { getColumnSpec } from '.';
+import { MAX_RESIZE_WIDTH } from './ColumnResizeHandle';
 import { mapColumns, type ListViewColumn } from './utils';
 
 let defaultProps: any;
@@ -139,7 +140,7 @@ test('Pagination should call onPageChange when page is changed', async () => {
   const { rerender } = render(<TableCollection {...paginationProps} />);
 
   // Simulate pagination change
-  await screen.findByTitle('Next Page');
+  await screen.findByRole('button', { name: 'Next Page' });
 
   // Verify onPageChange would be called with correct arguments
   // The actual AntD pagination will handle the click internally
@@ -236,7 +237,7 @@ test('should call setSortBy when clicking sortable column header', () => {
   render(<TableCollection {...sortingProps} />);
 
   // Target the nested field column (the column that needs the array-to-dot conversion)
-  const nestedFieldHeader = screen.getAllByText('Nested Field')[0];
+  const [nestedFieldHeader] = screen.getAllByText('Nested Field');
   expect(nestedFieldHeader).toBeInTheDocument();
 
   // Click on the nested field column header to trigger sorting
@@ -1080,7 +1081,7 @@ test('removes the scroll listener on unmount', () => {
     .map((call, index) => [add.mock.contexts[index] as unknown, call] as const)
     .filter(([context, [type]]) => context === wrapper && type === 'scroll');
   expect(added).toHaveLength(1);
-  const [, [, listener, options]] = added[0];
+  const [[, [, listener, options]]] = added;
   expect(options).toEqual({ capture: true, passive: true });
   unmount();
   expect(remove).toHaveBeenCalledWith('scroll', listener, { capture: true });
@@ -1107,4 +1108,156 @@ test('ends the right scroll fade before the pinned actions', () => {
   pinned.unmount();
   renderLayoutTable(1200, { managedColumnWidths: true }, scrollingColumns);
   expect(pinnedWidth()).toBe('0px');
+});
+
+// jsdom has no PointerEvent, so fireEvent.pointer* would drop clientX and
+// button; a MouseEvent subclass carries them.
+if (typeof window.PointerEvent === 'undefined') {
+  class TestPointerEvent extends MouseEvent {
+    pointerId: number;
+
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+    }
+  }
+  window.PointerEvent = TestPointerEvent as unknown as typeof PointerEvent;
+}
+
+const pxWidths = (table: HTMLTableElement) =>
+  Array.from(table.querySelectorAll('colgroup col')).map(col =>
+    parseInt((col as HTMLElement).style.width, 10),
+  );
+
+test('managed tables show a resize handle on flexible columns only', () => {
+  renderLayoutTable(1000, { managedColumnWidths: true });
+  const handles = screen.getAllByTestId('column-resize-handle');
+  // The title ("Name") and text ("Database") columns flex; the icon,
+  // legacy-size and actions columns are fixed.
+  expect(handles).toHaveLength(2);
+  expect(handles[0].closest('th')).toHaveTextContent('Name');
+  expect(handles[1].closest('th')).toHaveTextContent('Database');
+});
+
+test('unmanaged tables have no resize handles', () => {
+  render(<TableCollection {...defaultProps} />);
+  expect(screen.queryByTestId('column-resize-handle')).not.toBeInTheDocument();
+});
+
+test('arrow keys resize a column and Escape restores the automatic width', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const before = pxWidths(table);
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  const grown = pxWidths(table);
+  expect(grown[2]).toBe(before[2] + 32);
+  // Fixed columns keep their width and the table still fills the container.
+  expect([grown[0], grown[3], grown[4]]).toEqual([before[0], 100, 120]);
+  expect(grown.reduce((a, b) => a + b, 0)).toBe(1000);
+  expect(handle).toHaveAttribute('aria-valuenow', String(before[2] + 32));
+
+  fireEvent.keyDown(handle, { key: 'Escape' });
+  expect(pxWidths(table)).toEqual(before);
+});
+
+test('dragging a header edge resizes the column', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const before = pxWidths(table);
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(handle, { buttons: 1, clientX: 560, pointerId: 1 });
+  fireEvent.pointerUp(handle, { clientX: 560, pointerId: 1 });
+  expect(pxWidths(table)[2]).toBe(before[2] + 60);
+
+  // Moving after the pointer is released has no effect.
+  fireEvent.pointerMove(handle, { buttons: 1, clientX: 900, pointerId: 1 });
+  expect(pxWidths(table)[2]).toBe(before[2] + 60);
+});
+
+test('a column wider than the container makes the table scroll', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 0, pointerId: 1 });
+  fireEvent.pointerMove(handle, { buttons: 1, clientX: 900, pointerId: 1 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  const widths = pxWidths(table);
+  // The other flexible column falls back to its minimum.
+  expect(widths[1]).toBe(getColumnSpec('title').min);
+  expect(widths.reduce((a, b) => a + b, 0)).toBeGreaterThan(1000);
+});
+
+test('double-clicking a resize handle restores the automatic width', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const before = pxWidths(table);
+  const [handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+  expect(pxWidths(table)).not.toEqual(before);
+  fireEvent.doubleClick(handle);
+  expect(pxWidths(table)).toEqual(before);
+});
+
+test('using a resize handle does not sort the column', () => {
+  const setSortBy = jest.fn();
+  renderLayoutTable(1000, { managedColumnWidths: true, setSortBy });
+  const [handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 0, pointerId: 1 });
+  fireEvent.pointerUp(handle, { pointerId: 1 });
+  fireEvent.click(handle);
+  fireEvent.keyDown(handle, { key: 'Enter' });
+  expect(setSortBy).not.toHaveBeenCalled();
+});
+
+test('a column still shrinks once every flexible column has a user width', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const [title, text] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.keyDown(title, { key: 'ArrowLeft' });
+  const before = pxWidths(table);
+  fireEvent.keyDown(text, { key: 'ArrowLeft' });
+  fireEvent.keyDown(text, { key: 'ArrowLeft' });
+  const widths = pxWidths(table);
+
+  expect(widths[2]).toBe(before[2] - 32);
+  expect(widths[1]).toBe(before[1]);
+  // Fixed columns keep their width and the table just does not fill.
+  expect([widths[0], widths[3], widths[4]]).toEqual([48, 100, 120]);
+  expect(widths.reduce((a, b) => a + b, 0)).toBeLessThan(1000);
+  expect(table.closest('[data-underfilled]')).toBeInTheDocument();
+
+  fireEvent.keyDown(text, { key: 'Escape' });
+  expect(table.closest('[data-underfilled]')).not.toBeInTheDocument();
+});
+
+test('Space on a resize handle does not scroll the page', () => {
+  renderLayoutTable(1000, { managedColumnWidths: true });
+  const [handle] = screen.getAllByTestId('column-resize-handle');
+  // fireEvent returns false when the default action was prevented.
+  expect(fireEvent.keyDown(handle, { key: ' ' })).toBe(false);
+});
+
+test('a column wider than the resize maximum shrinks one step at a time', () => {
+  const { table } = renderLayoutTable(6000, { managedColumnWidths: true });
+  const [, before] = pxWidths(table);
+  const [title] = screen.getAllByTestId('column-resize-handle');
+  expect(before).toBeGreaterThan(MAX_RESIZE_WIDTH);
+  expect(title).toHaveAttribute('aria-valuemax', String(before));
+
+  fireEvent.keyDown(title, { key: 'ArrowLeft' });
+  expect(pxWidths(table)[1]).toBe(before - 16);
+});
+
+test('moving the pointer without a pressed button does not resize', () => {
+  const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
+  const before = pxWidths(table);
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(handle, { buttons: 0, clientX: 600, pointerId: 1 });
+  expect(pxWidths(table)).toEqual(before);
 });
