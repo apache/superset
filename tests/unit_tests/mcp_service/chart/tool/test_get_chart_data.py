@@ -730,6 +730,56 @@ class TestChartDataValuePreservation:
         assert isinstance(result, ChartData)
         assert result.csv_data == f"id\r\n{identifier}\r\n"
 
+    @pytest.mark.parametrize("engine", ["openpyxl", "xlsxwriter"])
+    def test_excel_export_keeps_formula_like_text_for_both_writers(
+        self, engine: str
+    ) -> None:
+        """
+        Text that a writer would otherwise store as a formula or a link stays a
+        text cell holding the same text, so it reads back as it was exported.
+        """
+        import base64
+        import io
+
+        from openpyxl import load_workbook
+
+        from superset.mcp_service.chart.tool.get_chart_data import (
+            _create_excel_with_openpyxl,
+            _create_excel_with_xlsxwriter,
+        )
+
+        chart = cast(
+            Any,
+            SimpleNamespace(id=12, slice_name="Formula export", viz_type="table"),
+        )
+        exporter = (
+            _create_excel_with_openpyxl
+            if engine == "openpyxl"
+            else _create_excel_with_xlsxwriter
+        )
+        texts = [
+            '=HYPERLINK("http://x","y")',
+            "=1+1",
+            "{=1+1}",
+            "-122.4,37.8",
+            "http://example.com",
+        ]
+
+        encoded = exporter(
+            chart,
+            [{"=HDR()": text, "n": 3} for text in texts] + [{"=HDR()": None, "n": 3}],
+            ["=HDR()", "n"],
+        )
+        content = io.BytesIO(base64.b64decode(encoded))
+        sheet = load_workbook(content).active
+        cells = [row[0] for row in sheet.iter_rows()]
+
+        assert [cell.value for cell in cells] == ["=HDR()", *texts, None]
+        assert [cell.data_type for cell in cells[:-1]] == ["s"] * (len(texts) + 1)
+        assert [cell.hyperlink for cell in cells] == [None] * (len(texts) + 2)
+        assert [cell.data_type for cell in sheet["B"][1:]] == ["n"] * (len(texts) + 1)
+        assert pd.read_excel(content)["=HDR()"].tolist()[:-1] == texts
+
 
 class _AsyncContext:
     async def report_progress(self, *args: Any, **kwargs: Any) -> None:
@@ -2522,8 +2572,8 @@ class TestChartDataCommandValidation:
                 preview_format="table",
             )
 
-            # SupersetSecurityException is caught by the broad except and
-            # returned as a ChartError
+            # SupersetSecurityException carries host-authored access-denied
+            # text and is returned as a ChartError
             assert isinstance(result, ChartError)
             assert "Access denied" in result.error
             mock_command.run.assert_not_called()
@@ -3941,16 +3991,9 @@ class TestOAuthErrorRouting:
 
 
 def _guest_rls_refusal() -> Exception:
-    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-    from superset.exceptions import SupersetSecurityException
+    from superset.exceptions import SemanticViewGuestRLSUnsupportedError
 
-    return SupersetSecurityException(
-        SupersetError(
-            message="Semantic views cannot enforce guest row-level security rules.",
-            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
-            level=ErrorLevel.WARNING,
-        )
-    )
+    return SemanticViewGuestRLSUnsupportedError()
 
 
 def _invalid_filter_rejection() -> Exception:
@@ -4045,36 +4088,39 @@ async def test_saved_chart_query_error_keeps_api_category(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "make_error,expected_level",
+    "make_error,client_sees_text",
     [
         pytest.param(
             lambda: ChartDataQueryFailedError(
-                'Error: SQL compilation error: invalid identifier "dealer_name"'
+                'Error: SQL compilation error: invalid identifier "dealer_name" '
+                "marker-7f3a"
             ),
-            logging.WARNING,
-            id="query-failed-warning",
+            True,
+            id="query-failed",
         ),
         pytest.param(
-            lambda: SupersetException("unexpected service failure"),
-            logging.ERROR,
-            id="superset-exception-error",
+            lambda: SupersetException("unexpected service failure marker-7f3a"),
+            True,
+            id="superset-exception",
         ),
         pytest.param(
-            lambda: ValueError("unexpected value failure"),
-            logging.ERROR,
-            id="value-error-error",
+            lambda: ValueError("unexpected value failure marker-7f3a"),
+            False,
+            id="value-error",
         ),
     ],
 )
-async def test_saved_chart_data_error_log_level(
+async def test_saved_chart_data_error_text_for_signed_in_user(
     mcp_server: Any,
     mock_auth: Any,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     make_error: Callable[[], Exception],
-    expected_level: int,
+    client_sees_text: bool,
 ) -> None:
-    """Database query failures log at WARNING; other failures stay at ERROR."""
+    """Superset's own error text reaches a signed-in user; other text is logged."""
+    from superset.mcp_service.utils.tool_errors import UNEXPECTED_ERROR_MESSAGE
+
     routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
     routing._patch_query_path(monkeypatch, routing._make_chart(), make_error())
     monkeypatch.setattr(
@@ -4082,23 +4128,42 @@ async def test_saved_chart_data_error_log_level(
         "ChartDataCommand",
         _raising_command("run", make_error()),
     )
+    notifications: list[str] = []
 
-    with caplog.at_level(
-        logging.WARNING, logger="superset.mcp_service.chart.tool.get_chart_data"
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=False,
+        ),
+        caplog.at_level(
+            logging.WARNING, logger="superset.mcp_service.utils.tool_errors"
+        ),
     ):
-        async with Client(mcp_server) as client:
+        async with Client(mcp_server, log_handler=log_handler) as client:
             result: Any = await client.call_tool(
                 "get_chart_data", {"request": {"identifier": 1}}
             )
-            data: dict[str, Any] = json.loads(result.content[0].text)
+            text: str = result.content[0].text
+            data: dict[str, Any] = json.loads(text)
 
     assert data["error_type"] == "DataError"
-    levels = {
-        record.levelno
+    assert data["error"].startswith("Error retrieving chart data: ")
+    assert any("Error retrieving chart data" in note for note in notifications)
+    if client_sees_text:
+        assert "marker-7f3a" in data["error"]
+    else:
+        assert UNEXPECTED_ERROR_MESSAGE in data["error"]
+        for client_text in [text, *notifications]:
+            assert "marker-7f3a" not in client_text
+    server_log = " ".join(
+        record.getMessage()
         for record in caplog.records
-        if record.name == "superset.mcp_service.chart.tool.get_chart_data"
-    }
-    assert levels == {expected_level}
+        if record.name == "superset.mcp_service.utils.tool_errors"
+    )
+    assert "marker-7f3a" in server_log
 
 
 @pytest.mark.asyncio
@@ -4151,6 +4216,175 @@ async def test_unsaved_chart_query_error_keeps_api_category(
 
     assert data["error_type"] == error_type
     assert message in data["error"]
+
+
+ENGINE_ERROR_TEXT = 'relation "secret_schema.orders" does not exist'
+
+
+def _engine_query_failure() -> Exception:
+    return ChartDataQueryFailedError(f"Error: {ENGINE_ERROR_TEXT}")
+
+
+def _engine_validation_failure() -> Exception:
+    from superset.exceptions import QueryObjectValidationError
+
+    return QueryObjectValidationError(f"Error: {ENGINE_ERROR_TEXT}")
+
+
+def _patch_unsaved_query_path(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Route the form_data_key path into a command whose run raises ``error``."""
+    chart_data_module: Any = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_data"
+    )
+    monkeypatch.setattr(
+        chart_data_module,
+        "get_cached_form_data",
+        lambda *args, **kwargs: json.dumps(
+            {
+                "datasource_id": 1,
+                "datasource_type": "table",
+                "viz_type": "table",
+                "metrics": ["count"],
+                "groupby": ["gender"],
+                "row_limit": 10,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        chart_data_module,
+        "build_query_context_from_form_data",
+        lambda *args, **kwargs: SimpleNamespace(queries=[], form_data={}),
+    )
+    monkeypatch.setattr(
+        importlib.import_module("superset.commands.chart.data.get_data_command"),
+        "ChartDataCommand",
+        _raising_command("run", error),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize(
+    "make_error,error_type",
+    [
+        pytest.param(_engine_query_failure, "DataError", id="query-failed"),
+        pytest.param(
+            _engine_validation_failure, "ValidationError", id="query-validation"
+        ),
+    ],
+)
+@pytest.mark.parametrize("path", ["saved", "unsaved"])
+async def test_chart_data_engine_error_is_redacted_for_guests(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    make_error: Callable[[], Exception],
+    error_type: str,
+    guest: bool,
+) -> None:
+    """Engine error text reaches a signed-in user but never an embedded guest.
+
+    This matches ``/api/v1/chart/data``, which passes the failure message
+    through ``sanitize_error_message``.
+    """
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    if path == "saved":
+        routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+        routing._patch_query_path(monkeypatch, routing._make_chart(), make_error())
+        monkeypatch.setattr(
+            importlib.import_module("superset.commands.chart.data.get_data_command"),
+            "ChartDataCommand",
+            _raising_command("run", make_error()),
+        )
+        request: dict[str, Any] = {"identifier": 1}
+    else:
+        _patch_unsaved_query_path(monkeypatch, make_error())
+        request = {"form_data_key": "cached-key"}
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result: Any = await client.call_tool("get_chart_data", {"request": request})
+            text: str = result.content[0].text
+            data: dict[str, Any] = json.loads(text)
+
+    assert data["error_type"] == error_type
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        for client_text in [text, *notifications]:
+            assert "secret_schema" not in client_text
+    else:
+        assert ENGINE_ERROR_TEXT in data["error"]
+
+
+class _ReversedTimeRangeCommand:
+    """ChartDataCommand stand-in whose run hits the date parser's own check."""
+
+    def __init__(self, query_context: object) -> None:
+        self.query_context: object = query_context
+
+    def validate(self) -> None:
+        pass
+
+    def run(self) -> dict[str, Any]:
+        from superset.utils.date_parser import get_since_until
+
+        get_since_until(time_range="2025-01-01 : 2024-01-01")
+        return {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize("path", ["saved", "unsaved"])
+async def test_chart_data_time_range_error_keeps_date_parser_guidance(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    guest: bool,
+) -> None:
+    """The date parser's text about the caller's time range reaches a signed-in
+    user, so the caller can fix the request; a guest gets the generic text."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    if path == "saved":
+        routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+        routing._patch_query_path(
+            monkeypatch, routing._make_chart(), _engine_query_failure()
+        )
+        request: dict[str, Any] = {"identifier": 1}
+    else:
+        _patch_unsaved_query_path(monkeypatch, _engine_query_failure())
+        request = {"form_data_key": "cached-key"}
+    monkeypatch.setattr(
+        importlib.import_module("superset.commands.chart.data.get_data_command"),
+        "ChartDataCommand",
+        _ReversedTimeRangeCommand,
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool("get_chart_data", {"request": request})
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "DataError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+    else:
+        assert "From date cannot be larger than to date" in data["error"]
 
 
 MISSING_VALUE_QUERY: dict[str, Any] = {
@@ -4242,6 +4476,34 @@ def _patch_refused_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> Mag
         processor_module.QueryContextProcessor, "get_cache_timeout", lambda self: -1
     )
     return provider
+
+
+@pytest.mark.asyncio
+async def test_semantic_chart_validation_text_is_redacted_for_guests(
+    app_context: None,
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A semantic query's validation text is redacted for an embedded guest,
+    as ``/api/v1/chart/data`` does through ``sanitize_error_message``."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    provider: MagicMock = _patch_refused_filter_semantic_chart(monkeypatch)
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=True,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool(
+                "get_chart_data", {"request": {"identifier": 1}}
+            )
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "ValidationError"
+    assert data["error"] == str(GENERIC_ERROR_MESSAGE)
+    provider.get_table.assert_not_called()
 
 
 @pytest.mark.asyncio

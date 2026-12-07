@@ -5,27 +5,23 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - "helm/**"
+      - ".github/workflows/superset-helm-lint-test.yml"
 
 permissions:
   contents: read
-  actions: read
 
-# Serialize runs per PR without cancelling: when a first-time contributor's
-# queued runs are approved together, cancel-in-progress lets an older run
-# cancel a newer one, leaving a permanently-cancelled required check on the
-# head SHA. Queued runs are cheap here, so let them all complete.
+# A newer push cancels the PR's earlier run. lint-test isn't a required check,
+# so the one hazard of cancelling (on a first-time contributor's PR, runs
+# approved together can start out of order and an older run can cancel the
+# newer one) leaves a cancelled check that blocks nothing; re-run it if needed.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   lint-test:
     runs-on: ubuntu-slim
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
-
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +30,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.21.3
 
@@ -42,6 +38,13 @@ jobs:
         uses: $/.github/actions/setup-backend/
         with:
           install-superset: "false"
+
+      # chart-testing-action v2.9.0 bundles the cosign installer, whose setup
+      # script calls envsubst. The ubuntu-slim runner image does not ship it,
+      # so the action's setup step exits 127 before any chart is linted.
+      # gettext-base provides envsubst.
+      - name: Install envsubst (gettext) for chart-testing-action
+        run: sudo apt-get update && sudo apt-get install -y gettext-base
 
       - name: Set up chart-testing
         uses: helm/chart-testing-action@720270857a28afd41e2426521a7801db09e9b510 # v2.9.0

@@ -549,6 +549,143 @@ test('threads labelPosition and labelPositionB to series A and B', () => {
   expect(seriesB?.label?.position).toBe(LabelPositionEnum.Bottom);
 });
 
+function formatFirstValueLabels(series: SeriesOption[]) {
+  const labels: Record<string, string | number | undefined> = {};
+  // ECharts passes each series' position in the rendered series array.
+  series.forEach((option, seriesIndex) => {
+    const formatter = (option as SeriesWithLabelFormatter).label?.formatter;
+    if (formatter) {
+      labels[String(option.name)] = formatter({
+        dataIndex: 0,
+        seriesIndex,
+        seriesName: String(option.name),
+        value: (option.data as [number, number][])[0],
+      });
+    }
+  });
+  return labels;
+}
+
+test('shows the Query B stack total on its topmost series', () => {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      showQueryIdentifiers: true,
+      stack: false,
+      showValueB: true,
+      onlyTotalB: true,
+    },
+    queriesData,
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toMatchObject({
+    'sum__num (Query B), girl': '',
+    'sum__num (Query B), boy': '3',
+  });
+});
+
+test('keeps the Query A stack total on its topmost series when annotations are shown', () => {
+  const formula: FormulaAnnotationLayer = {
+    name: 'My Formula',
+    annotationType: AnnotationType.Formula,
+    value: 'x*2',
+    style: AnnotationStyle.Solid,
+    show: true,
+    showLabel: false,
+  };
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      annotationLayers: [formula],
+      showQueryIdentifiers: true,
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      showValue: true,
+      onlyTotal: true,
+    },
+    queriesData,
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toMatchObject({
+    'sum__num (Query A), girl': '',
+    'sum__num (Query A), boy': '3',
+  });
+});
+
+test('keeps the stack total on the topmost series when confidence bands are dropped', () => {
+  const timestamp = 1704067200000;
+  const queryAData = createTestQueryData(
+    [
+      {
+        __timestamp: timestamp,
+        a: 1,
+        a__yhat_lower: 0.5,
+        a__yhat_upper: 1.5,
+        b: 2,
+      },
+    ],
+    {
+      colnames: ['__timestamp', 'a', 'a__yhat_lower', 'a__yhat_upper', 'b'],
+      coltypes: [
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+        GenericDataType.Numeric,
+      ],
+    },
+  );
+  const queryBData = createTestQueryData([{ __timestamp: timestamp, c: 5 }], {
+    colnames: ['__timestamp', 'c'],
+    coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+  });
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryAData, queryBData],
+    formData: {
+      ...formData,
+      groupby: [],
+      groupbyB: [],
+      metrics: ['a', 'a__yhat_lower', 'a__yhat_upper', 'b'],
+      metricsB: ['c'],
+      showValue: true,
+      showValueB: true,
+      onlyTotal: true,
+      onlyTotalB: true,
+      stack: true,
+      stackB: true,
+      x_axis: '__timestamp',
+    },
+    queriesData: [queryAData, queryBData],
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+
+  expect(
+    formatFirstValueLabels(echartOptions.series as SeriesOption[]),
+  ).toEqual({ a: '3', b: '', c: '5' });
+});
+
 describe('legend sorting', () => {
   const getChartProps = (overrides = {}) =>
     createEchartsTimeseriesTestChartProps<
@@ -1513,6 +1650,200 @@ test('regression #37921: multi-metric Query A with groupby does not duplicate fi
   for (const name of queryASeriesNames) {
     expect(name).not.toMatch(/score_one,\s+score_two/);
   }
+});
+
+// With "Truncate Metric", the backend returns dimension-only column names for
+// a single-metric query with dimensions, as in defaultQueryRows (#38190).
+function getSeriesNamesPerQuery(
+  formDataOverrides: Partial<EchartsMixedTimeseriesFormData>,
+  {
+    queryAData = createTestQueryData(defaultQueryRows, {
+      label_map: defaultLabelMap,
+    }),
+    queryBData = createTestQueryData(defaultQueryRows, {
+      label_map: defaultLabelMap,
+    }),
+  }: {
+    queryAData?: ChartDataResponseResult;
+    queryBData?: ChartDataResponseResult;
+  } = {},
+) {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryAData, queryBData],
+    formData: { ...formData, ...formDataOverrides },
+    queriesData: [queryAData, queryBData],
+  });
+  const transformed = transformProps(chartProps);
+  const names = (transformed.echartOptions.series as SeriesOption[]).map(
+    series => String(series.name),
+  );
+  return {
+    transformed,
+    namesA: names.slice(0, transformed.seriesBreakdown).sort(),
+    namesB: names.slice(transformed.seriesBreakdown).sort(),
+  };
+}
+
+test('truncate metric renders dimension-only series names when the queries do not share them', () => {
+  const stateQueryData = createTestQueryData(
+    [
+      { CA: 5, NY: 6, ds: 599616000000 },
+      { CA: 7, NY: 8, ds: 599916000000 },
+    ],
+    { label_map: { ds: ['ds'], CA: ['CA'], NY: ['NY'] } },
+  );
+  const { transformed, namesA, namesB } = getSeriesNamesPerQuery(
+    { groupbyB: ['state'], truncateMetric: true, truncateMetricB: true },
+    { queryBData: stateQueryData },
+  );
+
+  expect(namesA).toEqual(['boy', 'girl']);
+  expect(namesB).toEqual(['CA', 'NY']);
+  expect(transformed.labelMap).toEqual({ boy: ['boy'], girl: ['girl'] });
+  expect(transformed.labelMapB).toEqual({ CA: ['CA'], NY: ['NY'] });
+});
+
+test('truncate metric keeps only the query identifiers when they are shown', () => {
+  const { namesA, namesB } = getSeriesNamesPerQuery({
+    showQueryIdentifiers: true,
+    truncateMetric: true,
+    truncateMetricB: true,
+  });
+
+  expect(namesA).toEqual(['boy (Query A)', 'girl (Query A)']);
+  expect(namesB).toEqual(['boy (Query B)', 'girl (Query B)']);
+});
+
+test('truncate metric keeps the metric when both queries would render the same series names', () => {
+  const { namesA, namesB } = getSeriesNamesPerQuery({
+    metricsB: ['avg__num'],
+    truncateMetric: true,
+    truncateMetricB: true,
+  });
+
+  expect(namesA).toEqual(['sum__num, boy', 'sum__num, girl']);
+  expect(namesB).toEqual(['avg__num, boy', 'avg__num, girl']);
+});
+
+test('truncate metric applies to each query on its own', () => {
+  const untruncatedQueryData = createTestQueryData(
+    [
+      { 'avg__num, boy': 1, 'avg__num, girl': 2, ds: 599616000000 },
+      { 'avg__num, boy': 3, 'avg__num, girl': 4, ds: 599916000000 },
+    ],
+    {
+      label_map: {
+        ds: ['ds'],
+        'avg__num, boy': ['avg__num', 'boy'],
+        'avg__num, girl': ['avg__num', 'girl'],
+      },
+    },
+  );
+  const { namesA, namesB } = getSeriesNamesPerQuery(
+    { metricsB: ['avg__num'], truncateMetric: true, truncateMetricB: false },
+    { queryBData: untruncatedQueryData },
+  );
+
+  expect(namesA).toEqual(['boy', 'girl']);
+  expect(namesB).toEqual(['avg__num, boy', 'avg__num, girl']);
+});
+
+test('truncate metric keeps the metric on both queries when they share only some series names', () => {
+  const queryAData = createTestQueryData(
+    [
+      { CA: 1, NY: 2, ds: 599616000000 },
+      { CA: 3, NY: 4, ds: 599916000000 },
+    ],
+    { label_map: { ds: ['ds'], CA: ['CA'], NY: ['NY'] } },
+  );
+  const queryBData = createTestQueryData(
+    [
+      { NY: 5, TX: 6, ds: 599616000000 },
+      { NY: 7, TX: 8, ds: 599916000000 },
+    ],
+    { label_map: { ds: ['ds'], NY: ['NY'], TX: ['TX'] } },
+  );
+  const { namesA, namesB } = getSeriesNamesPerQuery(
+    {
+      groupby: ['state'],
+      groupbyB: ['state'],
+      metricsB: ['avg__num'],
+      truncateMetric: true,
+      truncateMetricB: true,
+    },
+    { queryAData, queryBData },
+  );
+
+  expect(namesA).toEqual(['sum__num, CA', 'sum__num, NY']);
+  expect(namesB).toEqual(['avg__num, NY', 'avg__num, TX']);
+});
+
+// With time comparison the backend keeps the metric and renames the comparison
+// columns to their offsets, so a truncated query renders those names as the
+// regular Timeseries chart does.
+const timeComparisonQueryData = createTestQueryData(
+  [
+    {
+      'sum__num, boy': 1,
+      'sum__num, girl': 2,
+      '1 year ago, boy': 3,
+      '1 year ago, girl': 4,
+      ds: 599616000000,
+    },
+    {
+      'sum__num, boy': 5,
+      'sum__num, girl': 6,
+      '1 year ago, boy': 7,
+      '1 year ago, girl': 8,
+      ds: 599916000000,
+    },
+  ],
+  {
+    label_map: {
+      ds: ['ds'],
+      'sum__num, boy': ['sum__num', 'boy'],
+      'sum__num, girl': ['sum__num', 'girl'],
+      '1 year ago, boy': ['1 year ago', 'boy'],
+      '1 year ago, girl': ['1 year ago', 'girl'],
+    },
+  },
+);
+const timeComparisonFormData = {
+  time_compare: ['1 year ago'],
+  comparison_type: ComparisonType.Values,
+  truncateMetric: true,
+  truncateMetricB: false,
+};
+
+test('truncate metric renders time comparison series names as the backend returns them', () => {
+  const { namesA } = getSeriesNamesPerQuery(timeComparisonFormData, {
+    queryAData: timeComparisonQueryData,
+  });
+
+  expect(namesA).toEqual([
+    '1 year ago, boy',
+    '1 year ago, girl',
+    'sum__num, boy',
+    'sum__num, girl',
+  ]);
+});
+
+test('truncate metric appends the query identifier to time comparison series names', () => {
+  const { namesA } = getSeriesNamesPerQuery(
+    { ...timeComparisonFormData, showQueryIdentifiers: true },
+    { queryAData: timeComparisonQueryData },
+  );
+
+  expect(namesA).toEqual([
+    '1 year ago, boy (Query A)',
+    '1 year ago, girl (Query A)',
+    'sum__num, boy (Query A)',
+    'sum__num, girl (Query A)',
+  ]);
 });
 
 test('y-axis title position: Left sets nameLocation to middle', () => {

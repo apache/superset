@@ -22,7 +22,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from contextlib import closing, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cache, partial
 from sys import getsizeof
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
@@ -74,6 +74,7 @@ from superset.sql.execution.utils import (
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
 from superset.sqllab.utils import write_ipc_buffer
+from superset.superset_typing import FetchedRows
 from superset.utils import json
 from superset.utils.core import (
     override_user,
@@ -261,7 +262,10 @@ def get_sql_results(  # pylint: disable=too-many-arguments
                     on_results_key=track_results_key,
                 )
             except Exception as ex:  # pylint: disable=broad-except
-                logger.exception("Query %d: %s", query_id, ex)
+                if isinstance(ex, OAuth2RedirectError):
+                    logger.debug("Query %d: OAuth2 authorization required", query_id)
+                else:
+                    logger.exception("Query %d: %s", query_id, ex)
                 stats_logger = app.config["STATS_LOGGER"]
                 stats_logger.incr("error_sqllab_unhandled")
                 try:
@@ -288,7 +292,10 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     Apply CTAS/CVAS.
     """
     if not query.tmp_table_name:
-        start_dttm = datetime.fromtimestamp(query.start_time)
+        # ``start_time`` holds epoch milliseconds, read back as a ``Decimal``.
+        start_dttm = datetime.fromtimestamp(
+            float(query.start_time) / 1000, tz=timezone.utc
+        )
         prefix = f"tmp_{query.user_id}_table"
         query.tmp_table_name = start_dttm.strftime(f"{prefix}_%Y_%m_%d_%H_%M_%S")
 
@@ -381,13 +388,24 @@ def _execute_query(
                     query.id,
                     str(query.to_dict()),
                 )
-                increased_limit = None if query.limit is None else query.limit + 1
+                increased_limit = query.limit + 1 if query.limit else None
                 data = db_engine_spec.fetch_data(cursor, increased_limit)
-                if query.limit is None or len(data) <= query.limit:
-                    query.limiting_factor = LimitingFactor.NOT_LIMITED
+                if query.limit and (
+                    len(data) > query.limit
+                    or (
+                        len(data) == query.limit
+                        and isinstance(data, FetchedRows)
+                        and data.truncated
+                    )
+                ):
+                    # All rows up to the limit are present, even if the engine
+                    # dropped the extra probe row to stay within its memory cap.
+                    data = data[: query.limit]
+                elif isinstance(data, FetchedRows) and data.truncated:
+                    # the engine dropped rows below the limit to save memory
+                    query.limiting_factor = LimitingFactor.MEMORY
                 else:
-                    # return 1 row less than increased_query
-                    data = data[:-1]
+                    query.limiting_factor = LimitingFactor.NOT_LIMITED
     except SoftTimeLimitExceeded as ex:
         query.status = QueryStatus.TIMED_OUT
 
@@ -522,10 +540,7 @@ def execute_sql_statements(  # noqa: C901
 
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
 
-    disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-        db_engine_spec.engine,
-        set(),
-    )
+    disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
     if disallowed_functions and parsed_script.check_functions_present(
         disallowed_functions
     ):
@@ -546,6 +561,10 @@ def execute_sql_statements(  # noqa: C901
     # execution path instead of a schema that may never apply.
     effective_schema = ""
     if disallowed_tables or rls_enabled:
+        # ``get_default_schema_for_query`` renders ``query.sql`` without the
+        # request's template parameters, so also check the rendered query,
+        # which is what runs.
+        db_engine_spec.raise_for_default_schema_change(parsed_script)
         effective_schema = database.get_default_schema_for_query(query)
 
     # A query without a schema still reads unqualified tables through the

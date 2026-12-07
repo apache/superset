@@ -53,6 +53,7 @@ import {
   useMemo,
   useRef,
   useState,
+  ReactNode,
   RefObject,
   memo,
 } from 'react';
@@ -133,11 +134,7 @@ import {
   semanticViewDimensionsToColumns,
   doesChartMatchFilterDatasource,
 } from './utils';
-import {
-  CHART_CUSTOMIZATION_SUPPORTED_TYPES,
-  FILTER_SUPPORTED_TYPES,
-  INPUT_WIDTH,
-} from './constants';
+import { FILTER_SUPPORTED_TYPES, INPUT_WIDTH } from './constants';
 import DependencyList from './DependencyList';
 import { datasetLabel } from 'src/features/semanticLayers/label';
 
@@ -149,6 +146,13 @@ const StyledSettings = styled.div`
       margin-bottom: ${theme.sizeUnit * 2}px;
     }
   `}
+`;
+const StartFieldSelectionButton = styled(Button)`
+  max-width: 100%;
+  height: auto;
+  min-height: ${({ theme }) => theme.controlHeight}px;
+  padding-block: ${({ theme }) => theme.sizeUnit}px;
+  white-space: normal;
 `;
 const StyledContainer = styled.div`
   ${({ theme }) => `
@@ -292,6 +296,22 @@ const getOptionDataTest = (
 ) =>
   `${prefix}-${String(value ?? 'undefined').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
+type TypeOption = { label?: ReactNode; value?: string | number };
+
+const renderCustomizationTypeOption = (option: TypeOption) => (
+  <span
+    data-test={getOptionDataTest('customization-type-option', option.value)}
+  >
+    {option.label || option.value}
+  </span>
+);
+
+const renderFilterTypeOption = (option: TypeOption) => (
+  <span data-test={getOptionDataTest('filter-type-option', option.value)}>
+    {option.label || option.value}
+  </span>
+);
+
 // TODO: Rename the filter plugins and remove this mapping
 const FILTER_TYPE_NAME_MAPPING = {
   [t('Select filter')]: t('Value'),
@@ -378,10 +398,19 @@ const FiltersConfigForm = (
     .filter(([, { value }]) =>
       value.behaviors?.includes(Behavior.ChartCustomization),
     )
-    .map(([key]) => key as keyof typeof CHART_CUSTOMIZATION_SUPPORTED_TYPES);
+    .map(([key]) => key as ChartCustomizationPlugins);
 
   const loadedDatasets = useSelector<RootState, DatasourcesState>(
     ({ datasources }) => datasources,
+  );
+  const loadedDatasourceValues = Object.values(loadedDatasets);
+  const ordinaryDatasets = loadedDatasourceValues.filter(
+    dataset =>
+      (dataset.datasource_type || dataset.type) !== DatasourceType.SemanticView,
+  );
+  const hasSemanticDataset = loadedDatasourceValues.some(
+    dataset =>
+      (dataset.datasource_type || dataset.type) === DatasourceType.SemanticView,
   );
 
   const charts = useSelector<RootState, ChartsState>(({ charts }) => charts);
@@ -446,12 +475,24 @@ const FiltersConfigForm = (
   // have independent id sequences, so a type taken from elsewhere would bind a
   // different object.
   const resolveBinding = (): DatasourceBinding | undefined => {
+    if (
+      isDynamicGroupBy &&
+      formSelection?.type === DatasourceType.SemanticView
+    ) {
+      return undefined;
+    }
     if (formSelection) {
       return formSelection;
     }
     const savedTarget = isChartCustomization
       ? customizationToEdit?.targets?.[0]
       : filterToEdit?.targets?.[0];
+    if (
+      isDynamicGroupBy &&
+      savedTarget?.datasourceType === DatasourceType.SemanticView
+    ) {
+      return undefined;
+    }
     // Customizations treat a legacy `0` id as unresolved; filters accept any id.
     const savedId = isChartCustomization
       ? savedTarget?.datasetId || undefined
@@ -464,7 +505,17 @@ const FiltersConfigForm = (
         type: savedTarget?.datasourceType || DatasourceType.Table,
       };
     }
-    return mostUsedDataset(loadedDatasets, charts);
+    const defaultBinding = mostUsedDataset(loadedDatasets, charts);
+    if (
+      isDynamicGroupBy &&
+      defaultBinding?.type === DatasourceType.SemanticView
+    ) {
+      const [dataset] = ordinaryDatasets;
+      return dataset
+        ? { id: dataset.id, type: DatasourceType.Table }
+        : undefined;
+    }
+    return defaultBinding;
   };
 
   const effectiveBinding = loadFailed ? undefined : resolveBinding();
@@ -492,7 +543,11 @@ const FiltersConfigForm = (
     [],
   );
 
-  const { controlItems = {}, mainControlItems = {} } = formFilter
+  const {
+    controlItems = {},
+    mainControlItems = {},
+    defaultControlValues = {},
+  } = formFilter
     ? getControlItemsMap({
         expanded,
         datasetId,
@@ -641,6 +696,61 @@ const FiltersConfigForm = (
     formFilter.semantic_selection_version !==
       (filterToEdit ?? customizationToEdit)?.targets?.[0]
         ?.semantic_selection_version;
+  // A control must not be saved against a versioned semantic view without the
+  // view's current selection version. This applies only when the editor
+  // changed the control in this session: a new control, a changed type,
+  // datasource or column, or a version that no longer matches the saved one (a
+  // datasource change clears it, even if the editor then returns to the saved
+  // binding). An untouched saved control is left to load as it always has, so
+  // opening it never blocks unrelated saves.
+  const initialTarget = (filterToEdit ?? customizationToEdit)?.targets?.[0];
+  const bindingEdited =
+    !initialTarget ||
+    // A type change clears the column and starts new member selections.
+    itemTypeField !== (filterToEdit ?? customizationToEdit)?.filterType ||
+    initialTarget.datasetId !== datasetId ||
+    (initialTarget.datasourceType || DatasourceType.Table) !== datasourceType ||
+    // Only a different chosen column counts. The column select clears a saved
+    // column the view no longer offers; an empty column is not a new selection
+    // (and a control that needs one is held by its required rule).
+    (formFilter?.column != null &&
+      formFilter.column !== initialTarget.column?.name) ||
+    (formFilter?.semantic_selection_version ?? undefined) !==
+      (initialTarget.semantic_selection_version ?? undefined);
+  const selectionVersionStale =
+    !!datasetDetails?.semantic_selection_version &&
+    formFilter?.semantic_selection_version !==
+      datasetDetails.semantic_selection_version;
+  // Until the view's structure loads, its version is unknown, so an edited
+  // binding waits rather than saving without one.
+  const selectionVersionBlocksSave =
+    !isRemoved &&
+    hasDataset &&
+    datasourceType === DatasourceType.SemanticView &&
+    bindingEdited &&
+    (!datasetDetails || selectionVersionStale);
+  // A save attempt leaves the rejection on the hidden field, and the modal keeps
+  // Save disabled while any field of this control has an error. Once Start, a
+  // datasource change or the saved column lifts the block, clear that error and
+  // re-enable Save unless another field of this control still has one.
+  useEffect(() => {
+    const versionPath: ['filters', string, 'semantic_selection_version'] = [
+      'filters',
+      filterId,
+      'semantic_selection_version',
+    ];
+    if (selectionVersionBlocksSave || !form.getFieldError(versionPath).length) {
+      return;
+    }
+    form.setFields([{ name: versionPath, errors: [] }]);
+    const otherErrors = form
+      .getFieldsError()
+      .some(field => field.name[1] === filterId && field.errors.length > 0);
+    if (!otherErrors) {
+      setErroredFilters(prev => prev.filter(id => id !== filterId));
+    }
+  }, [selectionVersionBlocksSave, filterId, form, setErroredFilters]);
+
   const [hasDefaultValue, isRequired, defaultValueTooltip, setHasDefaultValue] =
     useDefaultValue(
       formFilter,
@@ -953,6 +1063,30 @@ const FiltersConfigForm = (
             semantic_selection_version,
           }) => {
             if (!current) return;
+            const fields: Partial<ChartCustomizationsFormItem> | undefined =
+              form.getFieldValue(['filters', filterId]);
+            // Only a new, selection-free control can adopt the loaded format.
+            // Saved controls and selections carried from another datasource
+            // still require the explicit reset/reselection path.
+            if (
+              !filterToEdit &&
+              !customizationToEdit &&
+              semantic_selection_version &&
+              !fields?.semantic_selection_version &&
+              !fields?.column &&
+              !fields?.adhoc_filters?.length &&
+              !fields?.granularity_sqla &&
+              !fields?.time_grains?.length &&
+              !fields?.sortMetric &&
+              !fields?.controlValues?.sortMetric &&
+              !fields?.dependencies?.length &&
+              fields?.defaultValue == null &&
+              !Object.keys(fields?.defaultDataMask ?? {}).length
+            ) {
+              setNativeFilterFieldValues(form, filterId, {
+                semantic_selection_version,
+              });
+            }
             const columns = semanticViewDimensionsToColumns(dimensions);
             // The /structure wire carries no metric uuid, and this state's
             // consumers key on metric_name/verbose_name without reading
@@ -1198,49 +1332,82 @@ const FiltersConfigForm = (
               <FormItem
                 hidden
                 name={['filters', filterId, 'semantic_selection_version']}
+                rules={[
+                  {
+                    validator: () =>
+                      selectionVersionBlocksSave
+                        ? Promise.reject(
+                            new Error(
+                              t('Choose current semantic filter fields'),
+                            ),
+                          )
+                        : Promise.resolve(),
+                  },
+                ]}
                 initialValue={
                   (filterToEdit ?? customizationToEdit)?.targets?.[0]
                     ?.semantic_selection_version
                 }
               />
-              {datasetDetails?.semantic_selection_version &&
-                formFilter?.semantic_selection_version !==
-                  datasetDetails.semantic_selection_version && (
-                  <Alert
-                    type="warning"
-                    message={t('Choose current semantic filter fields')}
-                    description={t(
-                      'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
-                    )}
-                    action={
-                      <Button
-                        onClick={() => {
-                          setNativeFilterFieldValues(form, filterId, {
-                            semantic_selection_version:
-                              datasetDetails.semantic_selection_version,
-                            column: undefined,
-                            adhoc_filters: [],
-                            time_range: undefined,
-                            time_grains: [],
-                            preFilter: false,
-                            preFilterTimegrain: false,
-                            granularity_sqla: undefined,
-                            sortMetric: null,
-                            defaultDataMask: {},
-                            dependencies: [],
-                            defaultValue: undefined,
-                            controlValues: {},
-                          });
-                          setHasDefaultValue(false);
-                          forceUpdate();
-                          formChanged();
-                        }}
-                      >
-                        {t('Start field selection')}
-                      </Button>
-                    }
-                  />
-                )}
+              {selectionVersionStale && (
+                <Alert
+                  type="warning"
+                  styles={{
+                    root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
+                    section: { flex: '1 1 0%', minWidth: 0 },
+                    actions: {
+                      marginInlineStart: 0,
+                      minWidth: 0,
+                      maxWidth: '100%',
+                      flexBasis: '100%',
+                      order: 1,
+                    },
+                  }}
+                  message={t('Choose current semantic filter fields')}
+                  description={
+                    <>
+                      {selectionVersionBlocksSave && (
+                        <>
+                          {t(
+                            'This filter cannot be saved until you start field selection.',
+                          )}{' '}
+                        </>
+                      )}
+                      {t(
+                        'Start field selection using current member IDs. This clears any existing field selections, pre-filters, sorting, defaults and dependencies. Saved display titles cannot be recovered automatically.',
+                      )}
+                    </>
+                  }
+                  action={
+                    <StartFieldSelectionButton
+                      onClick={() => {
+                        setNativeFilterFieldValues(form, filterId, {
+                          semantic_selection_version:
+                            datasetDetails.semantic_selection_version,
+                          column: undefined,
+                          adhoc_filters: [],
+                          time_range: undefined,
+                          time_grains: [],
+                          preFilter: false,
+                          preFilterTimegrain: false,
+                          granularity_sqla: undefined,
+                          sortMetric: null,
+                          defaultDataMask: {},
+                          dependencies: [],
+                          defaultValue: undefined,
+                          // Plugin defaults, not blanks, for the mounted controls.
+                          controlValues: defaultControlValues,
+                        });
+                        setHasDefaultValue(false);
+                        forceUpdate();
+                        formChanged();
+                      }}
+                    >
+                      {t('Start field selection')}
+                    </StartFieldSelectionButton>
+                  }
+                />
+              )}
               <StyledSettings>
                 <StyledContainer>
                   <StyledFormItem
@@ -1284,33 +1451,51 @@ const FiltersConfigForm = (
                     >
                       <Select
                         ariaLabel={t('Customization type')}
-                        options={chartCustomizationVizTypes.map(pluginKey => {
-                          const name =
-                            // @ts-expect-error
-                            nativeFilterAndCustomizationItems[pluginKey]?.value
-                              ?.name;
-                          return {
-                            value: pluginKey,
-                            label: name || pluginKey,
-                          };
-                        })}
-                        optionRender={option => (
-                          <span
-                            data-test={getOptionDataTest(
-                              'customization-type-option',
-                              option.value,
-                            )}
-                          >
-                            {option.label || option.value}
-                          </span>
-                        )}
+                        options={chartCustomizationVizTypes
+                          .filter(
+                            pluginKey =>
+                              ordinaryDatasets.length > 0 ||
+                              !hasSemanticDataset ||
+                              customizationToEdit?.filterType === pluginKey ||
+                              pluginKey !==
+                                ChartCustomizationPlugins.DynamicGroupBy,
+                          )
+                          .map(pluginKey => {
+                            const item =
+                              nativeFilterAndCustomizationItems[pluginKey];
+                            const name =
+                              item && 'value' in item
+                                ? item.value.name
+                                : undefined;
+                            return {
+                              value: pluginKey,
+                              label: name || pluginKey,
+                            };
+                          })}
+                        optionRender={renderCustomizationTypeOption}
                         onChange={value => {
                           setNativeFilterFieldValues(form, filterId, {
                             filterType: value,
                             controlValues: {},
                             defaultDataMask: null,
                             column: null,
+                            ...(value ===
+                              ChartCustomizationPlugins.DynamicGroupBy &&
+                            datasourceType === DatasourceType.SemanticView
+                              ? {
+                                  dataset: undefined,
+                                  datasetInfo: undefined,
+                                  datasourceType: undefined,
+                                }
+                              : {}),
                           });
+                          if (
+                            value ===
+                              ChartCustomizationPlugins.DynamicGroupBy &&
+                            datasourceType === DatasourceType.SemanticView
+                          ) {
+                            setDatasetDetails(undefined);
+                          }
                           forceUpdate();
                           formChanged();
                         }}
@@ -1362,16 +1547,7 @@ const FiltersConfigForm = (
                             disabled: isDisabled,
                           };
                         })}
-                        optionRender={option => (
-                          <span
-                            data-test={getOptionDataTest(
-                              'filter-type-option',
-                              option.value,
-                            )}
-                          >
-                            {option.label || option.value}
-                          </span>
-                        )}
+                        optionRender={renderFilterTypeOption}
                         onChange={value => {
                           setNativeFilterFieldValues(form, filterId, {
                             filterType: value,
@@ -1396,7 +1572,7 @@ const FiltersConfigForm = (
                   <StyledRowContainer justify="space-between">
                     {showDataset ? (
                       <StyledFormItem
-                        key={datasetSelectKey}
+                        key={`${datasetSelectKey}-${isDynamicGroupBy}`}
                         expanded={expanded}
                         name={['filters', filterId, 'dataset']}
                         label={<StyledLabel>{datasetLabel()}</StyledLabel>}
@@ -1435,6 +1611,7 @@ const FiltersConfigForm = (
                         {...getFiltersConfigModalTestId('datasource-input')}
                       >
                         <DatasetSelect
+                          excludeSemanticViews={isDynamicGroupBy}
                           onChange={(value: {
                             label: string | React.ReactNode;
                             value: number;

@@ -51,7 +51,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import process_jinja_sql
+from superset.sql.parse import process_jinja_sql, SQLScript
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -900,7 +900,14 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         This method simply uses the parent method after checking that the query
         cannot rebind the schema used to resolve unqualified table names.
         """
-        script = process_jinja_sql(query.sql, database, template_params).script
+        cls.raise_for_default_schema_change(
+            process_jinja_sql(query.sql, database, template_params).script
+        )
+
+        return super().get_default_schema_for_query(database, query, template_params)
+
+    @classmethod
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
         if script.changes_default_schema():
             raise SupersetSecurityException(
                 SupersetError(
@@ -911,8 +918,6 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
                     level=ErrorLevel.ERROR,
                 )
             )
-
-        return super().get_default_schema_for_query(database, query, template_params)
 
     @classmethod
     def adjust_engine_params(
@@ -1140,6 +1145,15 @@ WHERE datistemplate = false;
         return set(inspector.get_table_names(schema)) | set(
             inspector.get_foreign_table_names(schema)
         )
+
+    @classmethod
+    def get_materialized_view_names(
+        cls, database: Database, inspector: PGInspector, schema: str | None
+    ) -> set[str]:
+        """
+        Materialized views are not returned by ``get_view_names`` in SQLAlchemy 2.0
+        """
+        return set(inspector.get_materialized_view_names(schema))
 
     @staticmethod
     def get_extra_params(

@@ -150,6 +150,34 @@ for how the column should be treated in the Explore workflow:
 
 <img src={useBaseUrl('/img/tutorial/tutorial_column_properties.png')} />
 
+In the dataset editor's **Columns** tab, use **Default time filter** beside
+**Default datetime column** to set the range of the time filters Explore adds
+for this dataset, for example on a new chart or when you add a datetime column
+to the filters. Opening a saved chart doesn't change its range.
+**Use instance default** inherits the administrator's setting, and **No filter**
+means an unbounded range. Chart authors can change the range before saving
+their charts.
+
+#### Snowflake column name casing
+
+For physical Snowflake datasets, Superset uses the dialect's automatic identifier
+quoting, regardless of **Normalize column names**. Lowercase metadata such as
+`species` is referenced unquoted and resolves to Snowflake's uppercase `SPECIES`.
+Uppercase and mixed-case names retain the dialect's quoting. If a physical column
+was created with a case-sensitive lowercase name, use a calculated column with an
+explicitly quoted expression such as `"species"`.
+
+For virtual datasets and SQL Lab query datasources, Superset quotes exact result
+column names in column references, adhoc metric fallbacks, and the `TableColumn`
+timestamp paths (column-based time grains, legacy timeseries, and temporal
+filters). This preserves case-sensitive aliases such as
+`SELECT species AS "species" FROM iris` in those paths.
+
+The Explore x-axis (`BASE_AXIS`) on a SQL Lab `Query` uses a separate path,
+`Query.adhoc_column_to_sqla`, which builds the expression with `literal_column`.
+That path is unchanged from master: a lowercase timestamp expression such as
+`ts` still compiles to unquoted `DATE_TRUNC('MONTH', ts)` for a monthly grain.
+
 ### Superset semantic layer
 
 Superset has a thin semantic layer that adds many quality of life improvements for analysts.
@@ -407,6 +435,12 @@ You can mark a dashboard as a favorite by clicking on the star icon next to the 
 
 ### Customizing dashboard
 
+Dashboard access errors distinguish missing dashboards (**404 Not Found**) from
+existing dashboards you cannot view (**403 Forbidden**). The dashboard page shows
+a separate permission message for a 403 response. Opening a dashboard directly
+in a browser renders the dashboard error page with the corresponding HTTP status;
+API requests return JSON error responses.
+
 The following URL parameters can be used to modify how the dashboard is rendered:
 
 - `standalone`:
@@ -429,6 +463,16 @@ Top Nav and remove the Filter Bar:
 ### Table Chart Features
 
 The **Table** chart type has several advanced capabilities worth knowing:
+
+#### Client-side Paging
+
+With server pagination disabled, sorting or searching a Table returns it to the first
+page. Changing query criteria, such as a dashboard filter, also returns it to the
+first page even if the returned rows are identical. Refreshing the same query,
+including changed values from auto-refresh, or updating cross-filter selection
+highlighting preserves the selected page (unless it is no longer in range).
+Server-paginated Tables also return to the first page on sort changes. This applies
+to both dataset and semantic-view Tables.
 
 #### Conditional Formatting
 
@@ -587,12 +631,23 @@ These menu items respect your permissions: the dashboard export menu only appear
 
 When a dashboard has tabs, each tab gets its own shareable URL. Navigate to the tab you want to share and copy the URL from your browser's address bar — the tab anchor is encoded in the URL so that anyone opening the link lands directly on that tab.
 
+When you return to a dashboard with selected native filters, those values apply to charts
+in each filter's configured scope. A filter scoped to one tab does not apply to charts
+outside that scope.
+
+### Retrying a Filter
+
+If a dashboard filter cannot load its options, select **Retry filter** below the
+error to load them again without reloading the dashboard. Wait for the options to
+load before you select values. If the error returns, check the connection or ask
+an administrator to check the filter's dataset.
+
 ### Auto-Refresh
 
 Dashboards can be configured to refresh automatically at a fixed interval without user interaction. Open a dashboard, click the **⋮** (more options) menu in the top-right, and select **Set auto-refresh interval**. Choose an interval (e.g., every 10 seconds, 1 minute, or 10 minutes). The setting is per-session and resets when you close the tab.
 
 :::note
-Auto-refresh triggers a full data reload for all charts on the dashboard. For dashboards with expensive queries, choose longer intervals to avoid overloading your database.
+Auto-refresh triggers a full data reload for all charts on the dashboard and re-fetches native filter options while preserving your filter selections. For dashboards with expensive queries, choose longer intervals to avoid overloading your database. A chart that is still loading when a refresh is due is left alone and refreshed at the next interval.
 :::
 
 ### Last Queried Timestamp

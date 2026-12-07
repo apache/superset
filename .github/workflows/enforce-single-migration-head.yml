@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   enforce-single-migration-head:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     permissions:
       contents: read
       pull-requests: read

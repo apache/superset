@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import numbers
 import re
+import string
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
@@ -38,13 +39,14 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import FORMULA_PREFIXES, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\[\]:*?/\\]")
 # Excel reserves the sheet name "History" (case-insensitive).
 _RESERVED_SHEET_NAME = "history"
+_STRIP_SHEET_NAME_CHARS = string.whitespace + "'"
 
 # A worksheet holds at most 1,048,576 rows; one is reserved for the header.
 MAX_DATA_ROWS_PER_SHEET = 1_048_576 - 1
@@ -58,12 +60,22 @@ def _quote_if_formula(text: str) -> str:
     Prefix formula-like text with an apostrophe so spreadsheet apps treat it as
     literal text (defense against formula injection).
 
-    Leading whitespace is ignored when detecting a formula, because spreadsheet
-    apps still evaluate a cell whose formula prefix is preceded by spaces or
-    tabs (e.g. ``" =cmd"`` or ``"\\t=cmd"``).
+    Headers and rows go out through ``write_row``, which picks each cell's type
+    from its value, so a string whose first character is ``=``, or one wrapped
+    in ``{=`` and ``}``, is stored as a formula cell unless it is quoted first.
+    Preventing that is what the quote is for, and dropping it would put a
+    formula in the workbook.
+
+    Leading whitespace is stripped before the prefix is read, so ``" =cmd"`` is
+    quoted like ``"=cmd"``. Whitespace in front of the prefix stops XlsxWriter
+    recognising a formula at all, so that value is stored as a plain string
+    cell either way; quoting it keeps this writer in step with the other two
+    export paths, which also strip before reading the prefix, and guards how a
+    downstream viewer or a re-import reads the text. ``csv.escape_value``
+    records a case of that: Google Sheets ignored a leading space on import and
+    evaluated the formula anyway.
     """
-    stripped = text.lstrip()
-    return f"'{text}" if stripped and stripped[0] in FORMULA_PREFIXES else text
+    return f"'{text}" if looks_like_formula(text) else text
 
 
 def _coerce_float_cell(value: Any) -> Any:
@@ -84,6 +96,25 @@ def _coerce_float_cell(value: Any) -> Any:
     return str(number) if abs(number) > _MAX_EXCEL_INT else number
 
 
+def _truncate_utf16(text: str, max_units: int) -> str:
+    """
+    Truncate ``text`` to at most ``max_units`` UTF-16 code units.
+
+    Excel and ``xlsxwriter`` measure the 31-character worksheet name limit in
+    UTF-16 code units, where supplementary characters (such as emojis,
+    ``ord(ch) > 0xFFFF``) occupy 2 code units (a surrogate pair). Slicing by
+    Python ``len()`` can therefore exceed 31 UTF-16 code units and raise
+    ``InvalidWorksheetName``.
+    """
+    units = 0
+    for idx, ch in enumerate(text):
+        char_units = 2 if ord(ch) > 0xFFFF else 1
+        if units + char_units > max_units:
+            return text[:idx]
+        units += char_units
+    return text
+
+
 # Room for a one-character name and its ``~N`` collision marker.
 MIN_SHEET_NAME_LEN = 4
 
@@ -99,13 +130,14 @@ def sanitize_sheet_name(
 
     Replaces forbidden characters (Excel only), strips surrounding
     apostrophes/whitespace, avoids the reserved name "History" (Excel only),
-    truncates to ``max_len`` characters, and disambiguates case-insensitive
-    collisions with ``~2``/``~3`` suffixes. The chosen name (lower-cased) is
-    added to ``used``.
+    truncates to ``max_len`` UTF-16 code units, and disambiguates
+    case-insensitive collisions with ``~2``/``~3`` suffixes. The chosen name
+    (lower-cased) is added to ``used``.
 
     :param raw: The desired sheet name (e.g. ``"42 - Sales by Region"``)
     :param used: Lower-cased names already taken; mutated with the result
-    :param max_len: Maximum name length, including any ``~N`` suffix
+    :param max_len: Maximum name length in UTF-16 code units, including any
+        ``~N`` suffix
     :param excel_rules: Apply Excel's forbidden-character and "History" rules
     :returns: A sanitized, unique sheet name no longer than ``max_len``
     :raises ValueError: If ``max_len`` is below ``MIN_SHEET_NAME_LEN``, or no
@@ -116,12 +148,14 @@ def sanitize_sheet_name(
             f"max_len must be at least {MIN_SHEET_NAME_LEN}, got {max_len}"
         )
     name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "") if excel_rules else (raw or "")
-    name = name.strip().strip("'").strip()
+    name = name.strip(_STRIP_SHEET_NAME_CHARS)
+    if not name:
+        name = "Sheet"
+    name = _truncate_utf16(name, max_len).strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
     if excel_rules and name.lower() == _RESERVED_SHEET_NAME:
         name = f"{name}_"
-    name = name[:max_len]
 
     if name.lower() not in used:
         used.add(name.lower())
@@ -132,7 +166,11 @@ def sanitize_sheet_name(
         marker = f"~{suffix}"
         if len(marker) > max_len:
             raise ValueError(f"No unique sheet name fits in {max_len} characters")
-        candidate = name[: max_len - len(marker)] + marker
+        room = max_len - len(marker)
+        base = _truncate_utf16(name, room).strip(
+            _STRIP_SHEET_NAME_CHARS
+        ) or _truncate_utf16("Sheet", room)
+        candidate = f"{base}{marker}"
         if candidate.lower() not in used:
             used.add(candidate.lower())
             return candidate
@@ -180,7 +218,12 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
-        self._workbook = xlsxwriter.Workbook(path, {"constant_memory": True})
+        # strings_to_urls=False writes URL-like text as plain strings: as links,
+        # values past Excel's per-sheet link limit or URL length are dropped, and
+        # mailto:/internal: values lose their prefix
+        self._workbook = xlsxwriter.Workbook(
+            path, {"constant_memory": True, "strings_to_urls": False}
+        )
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()

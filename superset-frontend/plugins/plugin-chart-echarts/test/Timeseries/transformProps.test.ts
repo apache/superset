@@ -365,7 +365,7 @@ describe('EchartsTimeseries transformProps', () => {
     const data = series.data as [number, number][];
     expect(Array.isArray(data)).toBe(true);
     expect(data.length).toBeGreaterThan(0);
-    const firstDataPoint = data[0];
+    const [firstDataPoint] = data;
     expect(firstDataPoint).toBeDefined();
     expect(firstDataPoint[1]).toBe(firstDataPoint[0] * 2);
   });
@@ -446,7 +446,7 @@ describe('EchartsTimeseries transformProps', () => {
     expect(formulaSeries).toBeDefined();
     const series = formulaSeries as SeriesOption;
     const data = series.data as [number, number][];
-    const firstDataPoint = data[0];
+    const [firstDataPoint] = data;
     expect(firstDataPoint).toBeDefined();
     expect(firstDataPoint[0]).toBe(firstDataPoint[1] * 2);
   });
@@ -5221,6 +5221,46 @@ test.each([
 });
 
 test.each([
+  [false, { minInterval: 60000, maxInterval: undefined }],
+  [true, { minInterval: 0, maxInterval: 60000 }],
+])(
+  'derives the x-axis interval from a minute time grain (forceMaxInterval: %s)',
+  (forceMaxInterval, expected) => {
+    const queriesData: ChartDataResponseResult[] = [
+      createTestQueryData(
+        createTestData([{ 'Series A': 1 }, { 'Series A': 2 }], {
+          intervalMs: 60000,
+        }),
+        {
+          colnames: ['Series A', '__timestamp'],
+          coltypes: [GenericDataType.Numeric, GenericDataType.Temporal],
+        },
+      ),
+    ];
+
+    const chartProps = createTestChartProps({
+      formData: {
+        ...baseFormDataHorizontalBar,
+        orientation: OrientationType.Vertical,
+        timeGrainSqla: TimeGranularity.MINUTE,
+        forceMaxInterval,
+      },
+      queriesData,
+    });
+
+    const { echartOptions } = transformProps(chartProps);
+    const xAxis = echartOptions.xAxis as {
+      type?: string;
+      minInterval?: number;
+      maxInterval?: number;
+    };
+    expect(xAxis.type).toBe('time');
+    expect(xAxis.minInterval).toBe(expected.minInterval);
+    expect(xAxis.maxInterval).toBe(expected.maxInterval);
+  },
+);
+
+test.each([
   ['a numeric string', '86400000', 86400000],
   ['a decimal value', 0.5, 0.5],
 ])('accepts %s as a minimum interval', (_label, value, expected) => {
@@ -5383,3 +5423,71 @@ test.each([0, 30])(
     ]);
   },
 );
+
+describe('stack total labels with forecast confidence bands', () => {
+  const rows = [
+    {
+      __timestamp: BASE_TIMESTAMP,
+      a: 1,
+      a__yhat: null,
+      a__yhat_lower: 0.5,
+      a__yhat_upper: 1.5,
+      b: 2,
+    },
+    {
+      __timestamp: BASE_TIMESTAMP + 300000000,
+      a: 3,
+      a__yhat: null,
+      a__yhat_lower: 2.5,
+      a__yhat_upper: 3.5,
+      b: 4,
+    },
+  ];
+
+  const totalLabels = (formData: Partial<EchartsTimeseriesFormData>) => {
+    const chartProps = createTestChartProps({
+      formData: {
+        x_axis: '__timestamp',
+        metrics: ['a', 'b'],
+        groupby: [],
+        stack: StackControlsValue.Stack,
+        showValue: true,
+        onlyTotal: true,
+        ...formData,
+      } as Partial<EchartsTimeseriesFormData>,
+      queriesData: [createTestQueryData(rows)],
+    });
+    const series = transformProps(chartProps).echartOptions.series as {
+      id?: string;
+      label?: { formatter?: (params: unknown) => string };
+      data: unknown[];
+    }[];
+    // ECharts passes each series' position in the rendered series array.
+    return rows.map((_, dataIndex) =>
+      series
+        .map((entry, seriesIndex) => ({
+          id: entry.id,
+          label: entry.label?.formatter?.({
+            value: entry.data[dataIndex],
+            dataIndex,
+            seriesIndex,
+          }),
+        }))
+        .filter(({ label }) => label !== '' && label !== undefined),
+    );
+  };
+
+  test('puts the stack total on the topmost series, not on one shifted by the dropped bands', () => {
+    expect(totalLabels({})).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+
+  test('keeps the total when the stacked chart is also an area', () => {
+    expect(totalLabels({ area: true })).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+});

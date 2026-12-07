@@ -16,19 +16,29 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useState } from 'react';
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 import { fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
-import { ImportResourceName } from 'src/views/CRUD/types';
+import { ADD_TOAST } from 'src/components/MessageToasts/actions';
+import { ToastType } from 'src/components/MessageToasts/types';
+import {
+  FileEncryptedExtraFields,
+  ImportResourceName,
+} from 'src/views/CRUD/types';
 import type { ImportModelsModalProps } from './types';
 import { ImportModal } from '.';
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 const DATABASE_IMPORT_URL = 'glob:*/api/v1/database/import/';
-fetchMock.post(DATABASE_IMPORT_URL, { result: 'OK' });
+fetchMock.post(
+  DATABASE_IMPORT_URL,
+  { result: 'OK' },
+  { name: 'database-import-default' },
+);
 
 const requiredProps = {
   resourceName: 'database' as ImportResourceName,
@@ -43,7 +53,13 @@ const requiredProps = {
 };
 
 afterEach(() => {
-  fetchMock.clearHistory();
+  fetchMock.clearHistory().removeRoutes();
+  fetchMock.post(
+    DATABASE_IMPORT_URL,
+    { result: 'OK' },
+    { name: 'database-import-default' },
+  );
+  store.clearActions();
   jest.clearAllMocks();
 });
 
@@ -206,4 +222,402 @@ test('should render multiple encrypted extra secret fields for multiple files', 
     ],
   });
   expect(getAllByTestId('encrypted_extra_secret')).toHaveLength(3);
+});
+
+test('shows recovery instructions and permits retry after an import failure', async () => {
+  const endpoint = 'glob:*/api/v1/dashboard/import/';
+  const recovery =
+    'Could not import databases/example.yaml. Check the database credentials, then retry. Reference: test-reference';
+  fetchMock.postOnce(endpoint, {
+    status: 400,
+    body: {
+      errors: [
+        {
+          message: recovery,
+          error_type: 'GENERIC_COMMAND_ERROR',
+          level: 'error',
+          extra: {},
+        },
+      ],
+    },
+  });
+  const onModelImport = jest.fn();
+  const { getByTestId, getByRole, findByText, queryByText } = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    onModelImport,
+  });
+  fireEvent.change(getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'dashboard.zip')] },
+  });
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  expect(
+    await findByText(
+      `An error occurred while importing dashboard: ${recovery}`,
+    ),
+  ).toBeInTheDocument();
+  expect(queryByText(/Please re-export/)).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  expect(getByTestId('model-file-input')).not.toBeDisabled();
+  expect(onModelImport).not.toHaveBeenCalled();
+
+  fetchMock.postOnce(endpoint, { result: 'OK' });
+  fireEvent.click(getByRole('button', { name: 'Import' }));
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+  expect(queryByText(/test-reference/)).not.toBeInTheDocument();
+});
+
+function StatefulImportModal() {
+  const [passwordFields, setPasswordFields] = useState<string[]>([]);
+  const [sshTunnelPasswordFields, setSSHTunnelPasswordFields] = useState<
+    string[]
+  >([]);
+  const [sshTunnelPrivateKeyFields, setSSHTunnelPrivateKeyFields] = useState<
+    string[]
+  >([]);
+  const [
+    sshTunnelPrivateKeyPasswordFields,
+    setSSHTunnelPrivateKeyPasswordFields,
+  ] = useState<string[]>([]);
+  const [encryptedExtraFields, setEncryptedExtraFields] = useState<
+    FileEncryptedExtraFields[]
+  >([]);
+  return (
+    <ImportModal
+      {...requiredProps}
+      resourceName="dashboard"
+      resourceLabel="dashboard"
+      {...{
+        passwordFields,
+        setPasswordFields,
+        sshTunnelPasswordFields,
+        setSSHTunnelPasswordFields,
+        sshTunnelPrivateKeyFields,
+        setSSHTunnelPrivateKeyFields,
+        sshTunnelPrivateKeyPasswordFields,
+        setSSHTunnelPrivateKeyPasswordFields,
+        encryptedExtraFields,
+        setEncryptedExtraFields,
+      }}
+    />
+  );
+}
+
+test.each(['replace', 'remove'])(
+  'clears credentials and overwrite state when the file changes: %s',
+  async action => {
+    const endpoint = 'glob:*/api/v1/dashboard/import/';
+    const prompt = {
+      errors: [
+        {
+          message: 'Validation failed',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'databases/examples.yaml': {
+              _schema: [
+                'Must provide a password for the database',
+                'Must provide a password for the ssh tunnel',
+                'Must provide a private key for the ssh tunnel',
+                'Must provide a private key password for the ssh tunnel',
+                'Must provide value for masked_encrypted_extra field: $.token (Token)',
+              ],
+            },
+            'dashboards/example.yaml':
+              'Dashboard already exists and `overwrite=true` was not passed',
+          },
+        },
+      ],
+    };
+    fetchMock.postOnce(endpoint, { status: 400, body: prompt });
+    const { getByTestId, getByRole, findByTestId, findByText, queryByText } =
+      render(<StatefulImportModal />, { store });
+    const selectFile = (name: string) =>
+      fireEvent.change(getByTestId('model-file-input'), {
+        target: { files: [new File(['bundle'], name)] },
+      });
+    selectFile('first.zip');
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+    );
+    fireEvent.click(getByRole('button', { name: 'Import' }));
+    await findByTestId('ssh_tunnel_password');
+    const password = document.querySelector(
+      'input[name="password-databases/examples.yaml"]',
+    )!;
+    fireEvent.change(password, { target: { value: 'old-password' } });
+    for (const id of [
+      'ssh_tunnel_password',
+      'ssh_tunnel_private_key',
+      'ssh_tunnel_private_key_password',
+      'encrypted_extra_secret',
+    ]) {
+      fireEvent.change(getByTestId(id), { target: { value: 'old-secret' } });
+    }
+    fireEvent.change(getByTestId('overwrite-modal-input'), {
+      target: { value: 'OVERWRITE' },
+    });
+    fetchMock.postOnce(endpoint, {
+      status: 400,
+      body: {
+        errors: [
+          { message: 'Connection failed. Check credentials.', extra: {} },
+        ],
+      },
+    });
+    fireEvent.click(getByRole('button', { name: 'Overwrite' }));
+    await findByText(/Connection failed. Check credentials./);
+    expect(
+      queryByText(/Database driver for importing/),
+    ).not.toBeInTheDocument();
+    if (action === 'remove') {
+      fireEvent.click(getByRole('button', { name: /remove file/i }));
+      await waitFor(() =>
+        expect(getByRole('button', { name: 'Import' })).toBeDisabled(),
+      );
+    }
+    selectFile('second.zip');
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+    );
+    expect(queryByText(/Connection failed/)).not.toBeInTheDocument();
+    expect(
+      document.querySelector('input[name="password-databases/examples.yaml"]'),
+    ).not.toBeInTheDocument();
+    fetchMock.postOnce(endpoint, { result: 'OK' });
+    fireEvent.click(getByRole('button', { name: 'Import' }));
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(3),
+    );
+    const body = fetchMock.callHistory.lastCall(endpoint)?.options
+      .body as FormData;
+    for (const key of [
+      'passwords',
+      'ssh_tunnel_passwords',
+      'ssh_tunnel_private_keys',
+      'ssh_tunnel_private_key_passwords',
+      'encrypted_extra_secrets',
+    ]) {
+      expect(JSON.parse((body.get(key) as string) || '{}')).toEqual({});
+    }
+    expect(body.get('overwrite')).not.toBe('true');
+    expect(body.get('overwrite_all')).not.toBe('true');
+  },
+);
+
+test.each(['database', 'dataset', 'saved_query'] as ImportResourceName[])(
+  'keeps recovery guidance for %s imports',
+  async resourceName => {
+    const endpoint = `glob:*/api/v1/${resourceName}/import/`;
+    fetchMock.removeRoute('database-import-default');
+    fetchMock.postOnce(endpoint, {
+      status: 500,
+      body: {
+        errors: [{ message: 'Import failed for an unknown reason', extra: {} }],
+      },
+    });
+    const { getByTestId, getByRole, findByText } = setup({ resourceName });
+    fireEvent.change(getByTestId('model-file-input'), {
+      target: { files: [new File(['bundle'], 'bundle.zip')] },
+    });
+    await waitFor(() =>
+      expect(getByRole('button', { name: 'Import' })).toBeEnabled(),
+    );
+    fireEvent.click(getByRole('button', { name: 'Import' }));
+    await findByText(
+      /Check the import file and destination connection settings/,
+    );
+  },
+);
+
+const DASHBOARD_IMPORT_URL = 'glob:*/api/v1/dashboard/import/';
+const UNKNOWN_FIELD_ERRORS = {
+  errors: [
+    {
+      message: 'Error importing dashboard',
+      error_type: 'GENERIC_COMMAND_ERROR',
+      extra: {
+        'dashboards/example.yaml':
+          'Dashboard already exists and `overwrite=true` was not passed',
+        unknown_fields: ['databases/examples.yaml: cluster'],
+        issue_codes: [{ code: 1010, message: 'Issue 1010' }],
+      },
+    },
+  ],
+};
+
+const selectAndImport = async (
+  utils: ReturnType<typeof render>,
+  fileName = 'dashboard.zip',
+) => {
+  fireEvent.change(utils.getByTestId('model-file-input'), {
+    target: { files: [new File(['bundle'], fileName)] },
+  });
+  await waitFor(() =>
+    expect(utils.getByRole('button', { name: 'Import' })).toBeEnabled(),
+  );
+  fireEvent.click(utils.getByRole('button', { name: 'Import' }));
+};
+
+const importDashboard = async (props: Partial<ImportModelsModalProps> = {}) => {
+  const utils = setup({
+    resourceName: 'dashboard',
+    resourceLabel: 'dashboard',
+    ...props,
+  });
+  await selectAndImport(utils);
+  return utils;
+};
+
+test('shows unknown fields, the overwrite prompt and password fields from one response', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          ...UNKNOWN_FIELD_ERRORS.errors[0],
+          extra: {
+            ...UNKNOWN_FIELD_ERRORS.errors[0].extra,
+            'databases/examples.yaml': {
+              _schema: ['Must provide a password for the database'],
+            },
+          },
+        },
+      ],
+    },
+  });
+  // Password fields live in the parent's state, so render the stateful wrapper.
+  const utils = render(<StatefulImportModal />, { store });
+  await selectAndImport(utils);
+  const { findByTestId, getByTestId, getByRole, getByText, queryByText } =
+    utils;
+
+  expect(await findByTestId('unknown-fields-list')).toHaveTextContent(
+    'databases/examples.yaml: cluster',
+  );
+  expect(
+    getByText(
+      'This file contains fields this version of Superset does not recognize',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).toBeInTheDocument();
+  expect(getByTestId('overwrite-modal-input')).toBeInTheDocument();
+  expect(getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    document.querySelector('input[name="password-databases/examples.yaml"]'),
+  ).toBeInTheDocument();
+  expect(
+    queryByText(/An error occurred while importing/),
+  ).not.toBeInTheDocument();
+});
+
+test('keeps the button disabled until unknown fields are ignored and OVERWRITE is typed, then resubmits with both flags', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const { findByTestId, getByTestId, getByRole } = await importDashboard();
+  await findByTestId('unknown-fields-list');
+  const overwriteButton = () => getByRole('button', { name: 'Overwrite' });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.change(getByTestId('overwrite-modal-input'), {
+    target: { value: 'OVERWRITE' },
+  });
+  expect(overwriteButton()).toBeDisabled();
+
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+  expect(overwriteButton()).toBeEnabled();
+
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings: [] });
+  fireEvent.click(overwriteButton());
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBe('true');
+  expect(body.get('overwrite')).toBe('true');
+});
+
+test.each([
+  { warnings: [], toasts: [] },
+  {
+    warnings: [
+      'databases/examples.yaml: cluster',
+      'databases/examples.yaml: python_date_format_by_column_name',
+    ],
+    toasts: [
+      'Imported, but skipped fields not recognized by this version of Superset: databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
+    ],
+  },
+])(
+  'shows a warning toast only for skipped fields: $warnings',
+  async ({ warnings, toasts }) => {
+    const onModelImport = jest.fn();
+    fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings });
+    await importDashboard({ onModelImport });
+    await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+
+    const added = store
+      .getActions()
+      .filter(action => action.type === ADD_TOAST)
+      .map(action => action.payload);
+    expect(added.map(toast => toast.text)).toEqual(toasts);
+    added.forEach(toast => expect(toast.toastType).toBe(ToastType.Warning));
+  },
+);
+
+test('treats unknown fields alongside a real error in a file as fatal', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: {
+      errors: [
+        {
+          message: 'Error importing dashboard',
+          error_type: 'GENERIC_COMMAND_ERROR',
+          extra: {
+            'databases/examples.yaml': { uuid: ['Not a valid UUID.'] },
+            unknown_fields: ['databases/examples.yaml: cluster'],
+          },
+        },
+      ],
+    },
+  });
+  const { findByText, queryByTestId } = await importDashboard();
+  expect(
+    await findByText(/An error occurred while importing dashboard/),
+  ).toBeInTheDocument();
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+});
+
+test('clears the ignore checkbox when a different file is selected', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const utils = await importDashboard();
+  const { findByTestId, getByRole, queryByTestId } = utils;
+  await findByTestId('unknown-fields-list');
+  fireEvent.click(
+    getByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  );
+
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK' });
+  await selectAndImport(utils, 'other.zip');
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(DASHBOARD_IMPORT_URL)).toHaveLength(2),
+  );
+  const body = fetchMock.callHistory.lastCall(DASHBOARD_IMPORT_URL)?.options
+    .body as FormData;
+  expect(body.get('ignore_unknown_fields')).toBeNull();
 });

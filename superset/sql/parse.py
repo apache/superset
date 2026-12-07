@@ -22,7 +22,7 @@ import enum
 import logging
 import re
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from string import ascii_lowercase, ascii_uppercase
@@ -32,6 +32,7 @@ import sqlglot
 from flask import current_app, has_app_context
 from jinja2 import nodes, Template
 from sqlglot import exp
+from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.dialect import (
     Dialect,
     Dialects,
@@ -40,7 +41,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
     pushdown_predicates,
@@ -49,8 +50,8 @@ from sqlglot.optimizer.scope import (
     Scope,
     ScopeType,
     traverse_scope,
-    walk_in_scope,
 )
+from sqlglot.tokens import Token, Tokenizer, TokenType
 
 from superset.exceptions import QueryClauseValidationException, SupersetParseError
 from superset.sql.dialects import (
@@ -70,6 +71,73 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
+    """Expose scripting bodies instead of swallowing them as command strings."""
+
+    COMMANDS: set[TokenType] = set()
+
+    def statement_heads(  # noqa: C901
+        self, sql: str, at_statement_start: bool = True
+    ) -> Iterator[Token]:
+        """Yield possible statement heads, not CASE-expression branch values.
+
+        This is a mutation hint for opaque bodies, not proof that SQL is safe
+        to replay. Export safety must still reject bodies without a full AST.
+        CASE at a statement boundary has statement lists in its branches;
+        elsewhere it is an expression, including in control-flow predicates.
+        """
+        tokens = self.tokenize(sql)
+        expression_cases: list[bool] = []
+        expression_depth = 0
+        skip_next = False
+        for index, token in enumerate(tokens):
+            word = token.text.upper()
+            if skip_next:
+                skip_next = False
+                continue
+            if (
+                at_statement_start
+                and index + 1 < len(tokens)
+                and tokens[index + 1].token_type == TokenType.COLON
+            ):
+                # Labels prefix blocks/loops; they are not statements themselves.
+                skip_next = True
+                continue
+            if token.token_type in {TokenType.STRING, TokenType.IDENTIFIER} or (
+                index > 0 and tokens[index - 1].token_type == TokenType.DOT
+            ):
+                at_statement_start = False
+                continue
+            if word == "END":
+                suffix = tokens[index + 1] if index + 1 < len(tokens) else None
+                skip_next = bool(
+                    suffix
+                    and suffix.token_type
+                    not in {TokenType.STRING, TokenType.IDENTIFIER}
+                    and suffix.text.upper()
+                    in {"IF", "LOOP", "WHILE", "REPEAT", "FOR", "CASE"}
+                )
+                if expression_cases and (
+                    not skip_next or (suffix and suffix.text.upper() == "CASE")
+                ):
+                    expression_depth -= expression_cases.pop()
+                at_statement_start = False
+            elif word == "CASE":
+                expression_cases.append(not at_statement_start)
+                expression_depth += not at_statement_start
+                at_statement_start = False
+            elif token.token_type == TokenType.SEMICOLON:
+                at_statement_start = True
+            elif expression_depth == 0 and word in {"THEN", "ELSE", "DO"}:
+                at_statement_start = True
+            elif at_statement_start and word in {"BEGIN", "LOOP", "REPEAT"}:
+                continue
+            else:
+                if at_statement_start:
+                    yield token
+                at_statement_start = False
 
 
 def _check_script_length(script: str, engine: str | None) -> None:
@@ -113,7 +181,6 @@ def _check_script_length(script: str, engine: str | None) -> None:
 # mapping between DB engine specs and sqlglot dialects
 SQLGLOT_DIALECTS = {
     "base": Dialects.DIALECT,
-    "ascend": Dialects.HIVE,
     "awsathena": Dialects.ATHENA,
     "bigquery": Dialects.BIGQUERY,
     "datastore": Dialects.BIGQUERY,
@@ -144,6 +211,7 @@ SQLGLOT_DIALECTS = {
     "impala": Dialects.HIVE,
     # "kustosql": ???
     # "kylin": ???
+    "materialize": Dialects.MATERIALIZE,
     "mariadb": Dialects.MYSQL,
     "motherduck": Dialects.DUCKDB,
     "mssql": Dialects.TSQL,
@@ -152,6 +220,7 @@ SQLGLOT_DIALECTS = {
     "oceanbase": Dialects.MYSQL,
     # "ocient": ???
     "odelasticsearch": OpenSearch,
+    "openobserve": Dialects.POSTGRES,
     "oracle": Dialects.ORACLE,
     "parseable": Dialects.POSTGRES,
     "pinot": Pinot,
@@ -483,15 +552,32 @@ class RLSAsPredicateTransformer(RLSTransformer):
         if not predicate:
             return node
 
+        # A table in parentheses, ``(tbl)`` or ``((tbl)) AS t``, and the table heading
+        # a parenthesised join group, ``(tbl JOIN other ON ...)``, parse as a
+        # ``Subquery`` wrapping the table. Attach the predicate where the outermost
+        # wrapper sits, as for a bare table, qualified by the name visible there.
+        table_alias = node.args.get("alias")
+        target: exp.Expression = node
+        while isinstance(target.parent, exp.Subquery) and target.arg_key == "this":
+            target = target.parent
+            if wrapper_alias := target.args.get("alias"):
+                if node.args.get("joins"):
+                    # The alias names the whole join group and hides the table's
+                    # own name, so no qualifier reaches only this table's columns.
+                    raise ValueError(
+                        "Cannot apply a predicate to a table heading an aliased "
+                        "join group"
+                    )
+                table_alias = wrapper_alias
+
         # Qualify with the parsed alias node, not the ``node.alias`` string (which drops
         # quoting and could inject SQL); use the table when the alias has no name.
-        table_alias = node.args.get("alias")
         qualifier = (table_alias and table_alias.this) or node.this
         for column in predicate.find_all(exp.Column):
             column.set("table", qualifier.copy())
 
-        if isinstance(node.parent, exp.From):
-            select = node.parent.parent
+        if isinstance(target.parent, exp.From):
+            select = target.parent.parent
             if where := select.args.get("where"):
                 predicate = exp.And(
                     this=predicate,
@@ -499,14 +585,19 @@ class RLSAsPredicateTransformer(RLSTransformer):
                 )
             select.set("where", exp.Where(this=predicate))
 
-        elif isinstance(node.parent, exp.Join):
-            join = node.parent
+        elif isinstance(target.parent, exp.Join):
+            join = target.parent
             if on := join.args.get("on"):
                 predicate = exp.And(
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
             join.set("on", predicate)
+
+        else:
+            raise ValueError(
+                "Cannot apply a predicate to a table read outside FROM or JOIN"
+            )
 
         return node
 
@@ -770,7 +861,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -985,8 +1076,9 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -1176,6 +1268,31 @@ def _comment_re_for(dialect: Dialects | None) -> re.Pattern[str]:
     )
 
 
+def find_unmatched_parenthesis(sql: str, engine: str) -> int | None:
+    """
+    Locate an unmatched parenthesis, ignoring quoted text and comments.
+
+    :param sql: The SQL text to scan
+    :param engine: The engine whose dialect tokenizes the text
+    :return: The 1-based position of the first unmatched closing parenthesis,
+        or of the innermost unclosed opening one; ``None`` when they balance
+        or the text cannot be tokenized (so the parser can explain it)
+    """
+    try:
+        tokens = sqlglot.tokenize(sql, read=SQLGLOT_DIALECTS.get(engine))
+    except sqlglot.errors.TokenError:
+        return None
+    openings: list[int] = []
+    for token in tokens:
+        if token.token_type == TokenType.L_PAREN:
+            openings.append(token.start + 1)
+        elif token.token_type == TokenType.R_PAREN:
+            if not openings:
+                return token.start + 1
+            openings.pop()
+    return openings[-1] if openings else None
+
+
 # Oracle 11g and older cap identifiers at 30 bytes.
 ORACLE_LEGACY_MAX_IDENTIFIER_LENGTH = 30
 
@@ -1259,6 +1376,34 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.replace(exp.alias_(projection.copy(), alias))
 
 
+def _strip_db_link(name: str) -> str:
+    """Drop an Oracle database-link suffix (``REQUEST@lnk`` -> ``REQUEST``)."""
+    return name.split("@", 1)[0]
+
+
+def _is_dotted_call(function: exp.Expression) -> bool:
+    """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
+    parent = function.parent
+    return isinstance(parent, exp.Dot) and parent.expression is function
+
+
+def _call_path(node: exp.Expression) -> list[str]:
+    """
+    Return the upper-cased dotted path of a call, e.g. ``["SYS", "UTL_HTTP",
+    "REQUEST"]``.
+
+    The parser folds an Oracle database link (``REQUEST@lnk.example.com``) into
+    the chain, so the path is cut at the first part carrying ``@``.
+    """
+    parts = node.flatten() if isinstance(node, exp.Dot) else node.parts
+    names: list[str] = []
+    for part in parts:
+        names.append(_strip_db_link(part.name).upper())
+        if "@" in part.name:
+            break
+    return names
+
+
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     """
     Return the leaves of a chain of `AND`s, looking through parentheses.
@@ -1327,6 +1472,27 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "PG_LOGICAL_EMIT_MESSAGE",
             "PG_CREATE_RESTORE_POINT",
             "PG_DROP_REPLICATION_SLOT",
+            # pg_terminate_backend forcibly ends another session (same admin
+            # class as pg_cancel_backend, which cancels its current query).
+            "PG_TERMINATE_BACKEND",
+            # Advisory-lock functions acquire or release a server-side lock that
+            # outlives the statement and is visible to every other session, so
+            # the call changes shared state even though it reads like a boolean
+            # probe. The session-level forms hold until explicitly released (or
+            # the session ends); the pg_try_* forms differ only in returning
+            # instead of waiting; the _xact_ forms scope the lock to the current
+            # transaction. _shared takes the lock in shared mode.
+            "PG_ADVISORY_LOCK",
+            "PG_ADVISORY_LOCK_SHARED",
+            "PG_ADVISORY_UNLOCK",
+            "PG_ADVISORY_UNLOCK_SHARED",
+            "PG_ADVISORY_UNLOCK_ALL",
+            "PG_ADVISORY_XACT_LOCK",
+            "PG_ADVISORY_XACT_LOCK_SHARED",
+            "PG_TRY_ADVISORY_LOCK",
+            "PG_TRY_ADVISORY_LOCK_SHARED",
+            "PG_TRY_ADVISORY_XACT_LOCK",
+            "PG_TRY_ADVISORY_XACT_LOCK_SHARED",
         }
     )
 
@@ -1756,11 +1922,24 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     def _parse(cls, script: str, engine: str) -> list[exp.Expression]:
         """
         Parse helper.
+        """
+        return cls._parse_with_dialect(script, engine)[0]
+
+    @classmethod
+    def _parse_with_dialect(
+        cls,
+        script: str,
+        engine: str,
+    ) -> tuple[list[exp.Expression], DialectType]:
+        """
+        Parse helper that also returns the dialect the successful parse used.
 
         When the base dialect (engine="base" or unknown engines) fails to parse SQL
         containing backtick-quoted identifiers, we fall back to MySQL dialect which
         supports backticks natively. This handles cases like "Other" database type
         where users may have MySQL-compatible syntax with backtick-quoted table names.
+        The returned dialect is the MySQL one in that case, so callers that need to
+        read the text the way the parser did can do so.
         """
         _check_script_length(script, engine)
         dialect = SQLGLOT_DIALECTS.get(engine)
@@ -1778,11 +1957,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 )
                 try:
                     statements = sqlglot.parse(script, dialect=Dialects.MYSQL)
-                except sqlglot.errors.ParseError:
-                    # If MySQL dialect also fails, raise the original error
-                    pass
+                except Exception:  # pylint: disable=broad-except
+                    # If MySQL dialect also fails (including bare, unmodeled
+                    # exceptions that escape sqlglot), raise the original error
+                    logger.debug("MySQL dialect fallback also failed", exc_info=True)
                 else:
-                    return _collect_sql_statements(statements)
+                    return _collect_sql_statements(statements), Dialects.MYSQL
 
             kwargs = (
                 {
@@ -1800,8 +1980,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 engine,
                 message="Unable to parse script",
             ) from ex
+        except Exception as ex:
+            # Some dialect-specific sqlglot transforms (e.g. Snowflake's
+            # DATE_TRUNC handling) raise bare exceptions like AttributeError
+            # instead of a SqlglotError subclass on malformed input, which
+            # would otherwise propagate as an unhandled 500.
+            raise SupersetParseError(
+                script,
+                engine,
+                message="Unable to parse script",
+            ) from ex
 
-        return _collect_sql_statements(statements)
+        return _collect_sql_statements(statements), dialect
 
     @classmethod
     def split_script(
@@ -1831,6 +2021,32 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
 
         return statements[0]._parsed  # pylint: disable=protected-access
+
+    @classmethod
+    def _parse_statement_with_dialect(
+        cls,
+        statement: str,
+        engine: str,
+    ) -> tuple[exp.Expression, DialectType]:
+        """
+        Parse a single SQL statement and return it with the dialect that parsed it.
+
+        Validates exactly as ``_parse_statement`` does. The tree returned is a copy
+        taken before the statement is built: building it normalizes the tree it
+        holds (for example, the catalog names of Snowflake tables), so the copy is
+        what the text parses to.
+        """
+        statements, dialect = cls._parse_with_dialect(statement, engine)
+        snapshots = [ast.copy() for ast in statements if ast]
+        parsed = [cls(ast=ast, engine=engine) for ast in statements if ast]
+        if len(parsed) != 1:
+            raise SupersetParseError(
+                statement,
+                engine,
+                message="SQLStatement should have exactly one statement",
+            )
+
+        return snapshots[0], dialect
 
     @classmethod
     def _extract_tables_from_statement(
@@ -2099,7 +2315,67 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         except SupersetParseError:
             return True
 
-    def is_mutating(self) -> bool:
+    # Control-flow commands can carry an unparsed body that hides writes.
+    # Keep this separate from mutation detection: an opaque read-only block
+    # is not a detected mutation, but still cannot safely be rerun for export.
+    _SCRIPTING_COMMAND_NAMES: frozenset[str] = frozenset(
+        {
+            "BEGIN",
+            "IF",
+            "ELSEIF",
+            "ELSE",
+            "WHILE",
+            "LOOP",
+            "REPEAT",
+            "FOR",
+            "EXCEPTION",
+        }
+    )
+
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for control-flow bodies the AST cannot fully represent."""
+        return any(
+            command.name.upper() in self._SCRIPTING_COMMAND_NAMES
+            for command in self._parsed.find_all(exp.Command)
+        )
+
+    def _has_mutating_bigquery_script_body(self) -> bool:
+        """Inspect opaque control-flow bodies without mistaking quoted text for SQL."""
+        if self._dialect != Dialects.BIGQUERY:
+            return False
+        for command in self._parsed.find_all(exp.Command):
+            if command.name.upper() not in self._SCRIPTING_COMMAND_NAMES:
+                continue
+            body = command.expression
+            text = body.name if isinstance(body, exp.Literal) else str(body or "")
+            if self._bigquery_body_has_mutation(
+                text,
+                at_statement_start=command.name.upper()
+                not in {"IF", "ELSEIF", "WHILE", "FOR"},
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _bigquery_body_has_mutation(
+        cls, sql: str, at_statement_start: bool = True
+    ) -> bool:
+        """Detect write heads without interpreting branch expressions as SQL."""
+        mutating_names = cls._MUTATING_COMMAND_NAMES | {
+            "INSERT",
+            "UPDATE",
+            "MERGE",
+            "TRUNCATE",
+            "COMMIT",
+        }
+        return any(
+            token.text.upper() in mutating_names
+            for token in _BigQueryScriptTokenizer().statement_heads(
+                sql, at_statement_start
+            )
+        )
+
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -2118,6 +2394,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # PostgreSQL and other dialects; without them an opaque exp.Command
             # check would still miss the structured-parse path.
             exp.Copy,  # COPY <table> FROM/TO (server-side file ingest)
+            exp.LoadData,  # LOAD DATA INTO/OVERWRITE ingests external files
             exp.Grant,
             exp.Revoke,
             # COMMENT ON TABLE/COLUMN/etc. writes to system catalog pg_description.
@@ -2150,10 +2427,41 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # INSTALL <extension> (DuckDB) fetches an extension and writes it
+            # into the local extension directory; it loads code rather than
+            # reading data and has no read-only form. sqlglot models it as a
+            # structured exp.Install, so the exp.Command fallback never sees
+            # it (unlike the sibling LOAD, which has no structured node and is
+            # caught by the "LOAD" entry in _MUTATING_COMMAND_NAMES below).
+            exp.Install,
+            # `LOAD DATA ... INTO TABLE` (Hive/Spark) writes rows into a table
+            # from a file. Structured as its own node, so the exp.Command
+            # fallback below never sees it.
+            exp.LoadData,
         )
 
         if self._parsed.find(*mutating_nodes):
             return True
+
+        if self._has_mutating_bigquery_script_body():
+            return True
+        # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
+        # scripts written by `EXPORT DATABASE`, writing those tables into the
+        # current database. `PRAGMA copy_database(src, dst)` likewise copies the
+        # tables and data of one attached database into another. sqlglot models
+        # both as an `exp.Pragma` wrapping a function-call body (`exp.Anonymous`)
+        # rather than a structured write node, so they are matched by name here.
+        # The name is what matters, not the node type: argument-taking read-only
+        # pragmas such as `table_info('t')` parse to the same `exp.Anonymous`
+        # shape and must be left untouched, while bare read-only pragmas such as
+        # `database_list` parse their body as an `exp.Column` instead.
+        if isinstance(self._parsed, exp.Pragma):
+            pragma_body = self._parsed.this
+            if isinstance(pragma_body, exp.Anonymous) and pragma_body.name.upper() in {
+                "IMPORT_DATABASE",
+                "COPY_DATABASE",
+            }:
+                return True
 
         # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
         # `into` arg (Postgres-style CTAS variant). It creates a new table and
@@ -2377,7 +2685,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     except AttributeError:
                         pass
             else:
-                present.add(function.name.upper())
+                if _is_dotted_call(function):
+                    present.add(_call_path(function.parent)[-1])
+                else:
+                    present.add(_strip_db_link(function.name).upper())
+
+        if self._dialect == Dialects.ORACLE:
+            present |= self._get_oracle_package_calls()
 
         # MySQL `@@<name>` syntax (also Oracle/SQL-Server `@@name`) parses as
         # `exp.SessionParameter`, which is *not* a subclass of `exp.Func`, so
@@ -2387,6 +2701,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             present.add(param.name.upper())
 
         return {function for function in functions if function.upper() in present}
+
+    def _get_oracle_package_calls(self) -> set[str]:
+        """
+        Return the package and ``PACKAGE.FUNCTION`` of each Oracle package call.
+
+        A call without parentheses (``UTL_INADDR.GET_HOST_NAME``) parses as a
+        column; it is told apart from a column reference by a qualifier that
+        names no table, alias or CTE in the statement.
+        """
+        sources = {
+            node.alias_or_name.upper()
+            for node in self._parsed.find_all(exp.Table, exp.TableAlias)
+        }
+        paths = [
+            _call_path(node.parent)
+            for node in self._parsed.find_all(exp.Anonymous)
+            if _is_dotted_call(node)
+        ]
+        paths += [
+            path
+            for column in self._parsed.find_all(exp.Column)
+            if len(path := _call_path(column)) > 1 and path[-2] not in sources
+        ]
+        return {
+            name
+            for *qualifiers, leaf in paths
+            if qualifiers and qualifiers[-1]
+            for name in (qualifiers[-1], f"{qualifiers[-1]}.{leaf}")
+        }
 
     def check_tables_present(
         self, tables: set[str], default_schema: str | None = None
@@ -3039,6 +3382,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 self.engine,
                 message="Unable to parse predicate",
             ) from ex
+        except Exception as ex:
+            # Same as `_parse`: dialect-specific sqlglot transforms can raise
+            # bare exceptions (AttributeError, IndexError, ...) on malformed
+            # input instead of a SqlglotError subclass.
+            raise SupersetParseError(
+                predicate,
+                self.engine,
+                message="Unable to parse predicate",
+            ) from ex
 
     def apply_rls(
         self,
@@ -3056,8 +3408,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
-            (scalar, ``IN`` or ``EXISTS``), whose rows don't reach the statement's
-            output. Defaults to ``predicates``.
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -3188,7 +3541,11 @@ def tokenize_kql(kql: str) -> list[tuple[KQLTokenType, str]]:
                     else KQLSplitState.INSIDE_DOUBLE_QUOTED_STRING
                 )
                 buffer = ch
-            elif ch == "`" and script[i - 2 : i] == "``":
+            elif ch == "`" and buffer.endswith("``"):
+                # the first two backticks were buffered as plain text; flush
+                # whatever precedes them before starting the string literal
+                if buffer[:-2]:
+                    tokens.extend(classify_non_string_kql(buffer[:-2]))
                 state = KQLSplitState.INSIDE_MULTILINE_STRING
                 buffer = "```"
             else:
@@ -3208,8 +3565,8 @@ def tokenize_kql(kql: str) -> list[tuple[KQLTokenType, str]]:
                 )
                 or (
                     state == KQLSplitState.INSIDE_MULTILINE_STRING
-                    and ch == "`"
-                    and script[i - 2 : i] == "``"
+                    and len(buffer) >= 6
+                    and buffer.endswith("```")
                 )
             )
             if end_str:
@@ -3359,7 +3716,7 @@ class KustoKQLStatement(BaseSQLStatement[str]):
         """
         return not self._parsed.startswith(".")
 
-    def is_mutating(self) -> bool:
+    def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
 
@@ -3514,6 +3871,13 @@ class SQLScript:
         statement_class = self.special_engines.get(engine, SQLStatement)
         self.engine = engine
         self.statements = statement_class.split_script(script, engine)
+        # BigQuery's AST can silently omit ELSE branches and trailing writes.
+        # Preserve the source for mutation hints, never for proving replay safe.
+        self._opaque_bigquery_source = (
+            script
+            if engine == "bigquery" and self.has_opaque_scripting_body()
+            else None
+        )
 
     def format(self, comments: bool = True) -> str:
         """
@@ -3555,6 +3919,14 @@ class SQLScript:
                 return True
         return False
 
+    def has_opaque_scripting_body(self) -> bool:
+        """Check for opaque SQL control flow, excluding metadata and KQL reads."""
+        return any(
+            isinstance(statement, SQLStatement)
+            and statement.has_opaque_scripting_body()
+            for statement in self.statements
+        )
+
     def get_settings(self) -> dict[str, str | bool]:
         """
         Return the settings for the SQL script.
@@ -3576,7 +3948,10 @@ class SQLScript:
 
         :return: True if the script contains mutating statements
         """
-        return any(statement.is_mutating() for statement in self.statements)
+        return any(statement.is_mutating() for statement in self.statements) or bool(
+            self._opaque_bigquery_source
+            and SQLStatement._bigquery_body_has_mutation(self._opaque_bigquery_source)
+        )
 
     def get_client_file_transfer_commands(self) -> list[str]:
         """
@@ -3800,6 +4175,11 @@ def _find_table_sources(
         # A `DESCRIBE` query has no sources in sqlglot, so we need to explicitly
         # query for all tables.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.LoadData):
+        # `LOAD DATA ... INTO TABLE <t>` (Hive/Spark) writes rows into its
+        # target table but builds no SELECT scope for scope traversal to walk,
+        # so the target table is read directly off the node.
+        return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Command):
         # Commands, like `SHOW COLUMNS FROM foo`, have to be converted into a
         # `SELECT` statetement in order to extract tables.
@@ -3973,32 +4353,32 @@ def _count_weighted_table_references(statement: exp.Expression) -> int:
 
 def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
     """
-    Find the scopes whose rows only reach a statement through a sub-query.
+    Find the scopes whose rows the enclosing query's own predicates don't reach.
 
-    That is every uncorrelated ``SUBQUERY`` scope (a scalar, ``IN`` or ``EXISTS``
-    sub-query), every scope nested inside one, and every CTE one of them reads from,
-    including the scopes nested inside that CTE. Only a CTE named in the sub-query's
-    own ``FROM`` or joins counts, not every CTE in lexical scope (which
-    ``Scope.sources`` holds), so a CTE only joined in the main ``FROM`` keeps the
-    outer query's rules. A CTE read both from a sub-query and
+    That is every ``SUBQUERY`` scope -- a scalar, ``IN`` or ``EXISTS`` sub-query,
+    correlated or not, and the body of a ``LATERAL``/``CROSS APPLY`` (sqlglot wraps
+    it in a ``SUBQUERY`` scope under the ``UDTF``) -- every scope nested inside one,
+    and every CTE one of them reads from, including the scopes nested inside that
+    CTE. Only a CTE named in the sub-query's own ``FROM`` or joins counts, not every
+    CTE in lexical scope (which ``Scope.sources`` holds), so a CTE only joined in the
+    main ``FROM`` keeps the outer query's rules. A CTE read both from a sub-query and
     from the statement's ``FROM`` counts as a sub-query, so its reads get the stricter
-    rules. The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the output like a join,
-    so it is left out. A correlated sub-query is left out too: it is typically a
-    lookup keyed to the enclosing rows, often over a table without the rule's
-    columns, which the rules would break the same way they would break a join. The
-    outer query doesn't scope such a sub-query's tables either (UPDATING.md).
+    rules. The wrapping ``UDTF`` scope itself is left out: it re-reads the enclosing
+    table a correlated ``LATERAL`` references, which the outer query already covers.
+
+    A correlated sub-query and a ``LATERAL`` body are included for the same reason as
+    an uncorrelated one: the enclosing query's predicate application targets the
+    tables read in its own ``FROM`` and joins, never a table read inside the nested
+    scope, so a rule keyed to a table referenced there is applied only when this set
+    routes it the completing predicates. A table that carries no rule of its own
+    receives nothing (``get_predicate`` returns ``None``), so a lookup table whose
+    columns a rule never names is left as written.
 
     :param scopes: The scopes of the statement, as returned by ``traverse_scope``
     :returns: The ``id`` of each scope found
     """
     found: set[int] = set()
-    pending = [
-        scope
-        for scope in scopes
-        if scope.scope_type == ScopeType.SUBQUERY
-        and not (scope.parent and scope.parent.scope_type == ScopeType.UDTF)
-        and not _is_correlated(scope)
-    ]
+    pending = [scope for scope in scopes if scope.scope_type == ScopeType.SUBQUERY]
     while pending:
         scope = pending.pop()
         if id(scope) in found:
@@ -4011,49 +4391,6 @@ def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
             if isinstance(source, Scope) and source.scope_type == ScopeType.CTE
         )
     return found
-
-
-def _is_correlated(scope: Scope) -> bool:
-    """
-    Does a sub-query reference a table of an enclosing query?
-
-    Only a column qualified with an enclosing table's name or alias counts, when the
-    sub-query has no table of its own under that name. An unqualified column can't
-    be told apart from one of the sub-query's own, so it is treated as local, which
-    errs toward the sub-query getting the stricter rules. (``Scope``'s own
-    ``is_correlated_subquery`` treats every unqualified column as external.) An
-    unaliased source, such as a derived table without an alias, is keyed ``''`` in
-    ``Scope.selected_sources``, the same as an unqualified column's table, so the
-    column must be qualified for the names to be compared at all.
-
-    Only the sub-query's own columns count, not those of a sub-query nested in it
-    (which ``Scope.columns`` includes): a nested correlated sub-query doesn't key the
-    wrapping sub-query's tables to the enclosing rows.
-
-    Names are the ones each query reads in its ``FROM`` and joins
-    (``Scope.selected_sources``), not every CTE in lexical scope, so a reference to
-    a CTE the enclosing query reads counts as external. They are compared ignoring
-    letter-case, since most engines fold unquoted names. On one that doesn't, a
-    qualifier matching only when case is ignored either names one of the
-    sub-query's own tables, which errs toward the stricter rules, or names no table
-    at all and the engine rejects the query.
-
-    :param scope: A ``SUBQUERY`` scope
-    :returns: True if the sub-query is correlated
-    """
-    enclosing: set[str] = set()
-    parent = scope.parent
-    while parent:
-        enclosing.update(name.lower() for name in parent.selected_sources)
-        parent = parent.parent
-    local = {name.lower() for name in scope.selected_sources}
-    return any(
-        isinstance(node, exp.Column)
-        and node.table
-        and node.table.lower() in enclosing
-        and node.table.lower() not in local
-        for node in walk_in_scope(scope.expression)
-    )
 
 
 def is_cte(
@@ -4267,20 +4604,24 @@ def process_jinja_sql(
             globals=processor.env.globals,
         )
         # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
+        # neutralization (e.g. via a subscript or dynamic attribute lookup)
+        # does not execute during this render. Every namespace holding them
+        # is stubbed, not only the processor's own: some processors expose
+        # the same macros under a second name (``presto`` on Trino, ``hive``
+        # on Spark).
         context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
+        for name, value in list(context.items()):
+            if isinstance(value, dict) and any(
+                callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+            ):
+                context[name] = {
+                    key: (
+                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
+                        if key in PARTITION_MACRO_NAMES and callable(macro)
+                        else macro
+                    )
+                    for key, macro in value.items()
+                }
         rendered_sql = template.render(context)
 
     parsed_script = SQLScript(
@@ -4293,9 +4634,422 @@ def process_jinja_sql(
     return JinjaSQLResult(script=parsed_script, tables=tables)
 
 
+# Context a clause is re-parsed in when, parsed on its own, it is an opaque command.
+_EXPRESSION_CONTEXT = "SELECT 1 WHERE "
+_EXPRESSION_CONTEXT_TOKENS = 3  # SELECT, 1, WHERE
+
+_WHITESPACE_RE = re.compile(r"\s*")
+
+# String literals: STRING and its prefixed forms (national, raw, byte, hex, ...).
+_STRING_TOKEN_TYPES = frozenset(
+    token_type for token_type in TokenType if token_type.name.endswith("STRING")
+)
+
+# A piece of the text between two tokens: (is_comment, text). For a comment the
+# text is its body in the input and the whole ``/* ... */`` in the output.
+_GapItem = tuple[bool, str]
+
+
+class _CommentRewriteError(Exception):
+    """The comments of a clause cannot be normalized, leaving the rest as written."""
+
+
+def _public_comment_table(tokenizer: type[Tokenizer]) -> dict[str, str | None]:
+    """
+    The comment openers in a tokenizer's public ``COMMENTS``, mapped to their
+    closers (``None`` for a comment that runs to the end of the line).
+    """
+    table: dict[str, str | None] = {}
+    for comment in tokenizer.COMMENTS:
+        if isinstance(comment, str):
+            table[comment] = None
+        else:
+            table[comment[0]] = comment[1]
+    return table
+
+
+def _comment_table(tokenizer: type[Tokenizer]) -> dict[str, str | None]:
+    """
+    The comment openers a tokenizer recognizes, mapped to their closers.
+
+    ``_COMMENTS`` is the table the lexer itself uses: the public ``COMMENTS`` plus
+    the hint opener and ``{#``. Without it the public list is used, and a comment
+    with an opener it lacks is not found in the text, which rejects the clause.
+    """
+    return getattr(tokenizer, "_COMMENTS", None) or _public_comment_table(tokenizer)
+
+
+def _skip_whitespace(text: str, index: int) -> int:
+    match = _WHITESPACE_RE.match(text, index)
+    return match.end() if match else index
+
+
+def _comment_bodies(tokens: list[Token], hint_start: str) -> list[str]:
+    """
+    The bodies of the comments the lexer found, in source order.
+
+    The lexer attaches a comment to the token before it if they share a line and
+    to the token after it otherwise. A hint token also carries the hint's own text
+    among its comments; that is part of the token, not a comment.
+    """
+    bodies: list[str] = []
+    for token in tokens:
+        comments = list(token.comments or [])
+        if token.token_type == TokenType.HINT:
+            body = token.text[len(hint_start) : -len("*/")]
+            if not token.text.startswith(hint_start) or body not in comments:
+                raise _CommentRewriteError("unrecognized optimizer hint")
+            comments.remove(body)
+        bodies.extend(comments)
+    return bodies
+
+
+def _token_gaps(text: str, tokens: list[Token]) -> list[str]:
+    """
+    The text before each token, followed by the text after the last one.
+    """
+    gaps: list[str] = []
+    previous_end = 0
+    for token in tokens:
+        if (
+            token.start < previous_end
+            or token.end < token.start
+            or token.end >= len(text)
+        ):
+            raise _CommentRewriteError("tokens do not tile the text")
+        gaps.append(text[previous_end : token.start])
+        previous_end = token.end + 1
+    gaps.append(text[previous_end:])
+    return gaps
+
+
+def _comment_length(
+    text: str,
+    index: int,
+    body: str,
+    openers: list[tuple[str, str | None]],
+) -> int:
+    """
+    The length of the comment with the given body that starts at ``index``.
+    """
+    for opener, closer in openers:
+        comment = opener + body + (closer or "")
+        if text.startswith(comment, index):
+            return len(comment)
+    raise _CommentRewriteError("text between tokens")
+
+
+def _block_comment_items(gap: str) -> list[_GapItem]:
+    """
+    Split a gap that must hold only whitespace and block comments of the form
+    ``_CommentWriter`` writes: ``/*``, a whitespace character, text without a
+    comment delimiter, a whitespace character, ``*/``.
+    """
+    items: list[_GapItem] = []
+    index = 0
+    while index < len(gap):
+        if (end := _skip_whitespace(gap, index)) > index:
+            items.append((False, gap[index:end]))
+            index = end
+            continue
+        close = gap.find("*/", index + 2) if gap.startswith("/*", index) else -1
+        inner = gap[index + 2 : close]
+        if (
+            close < 0
+            or not inner
+            or not inner[0].isspace()
+            or not inner[-1].isspace()
+            or "/*" in inner
+        ):
+            raise _CommentRewriteError("unexpected text between tokens")
+        items.append((True, gap[index : close + 2]))
+        index = close + 2
+    return items
+
+
+class _CommentWriter:
+    """
+    Builds the rewritten clause, with every comment as a block comment.
+
+    A comment body is padded and stripped of comment delimiters by sqlglot's
+    ``sanitize_comment``, so it cannot open an executable or hint comment
+    (``/*!``, ``/*M!``, ``/*+``). A space is added where a comment would
+    otherwise touch the text next to it.
+    """
+
+    def __init__(self, generator: Generator) -> None:
+        self._generator = generator
+        self._pieces: list[str] = []
+        self._after_comment = False
+
+    def write(self, text: str, comment: bool = False) -> None:
+        if not text:
+            return
+        last = self._pieces[-1][-1] if self._pieces else " "
+        if (comment or self._after_comment) and not (
+            last.isspace() or text[0].isspace()
+        ):
+            self._pieces.append(" ")
+        self._pieces.append(text)
+        self._after_comment = comment
+
+    def block_comment(self, body: str) -> str:
+        body = self._generator.sanitize_comment(body) if body else " "
+        return f"/*{body}*/"
+
+    def gap(self, items: list[_GapItem], relocate: bool = False) -> list[str]:
+        """
+        Write the whitespace and comments of a gap.
+
+        With ``relocate``, the comments are returned (as block comments) instead
+        of written, and a space stands in if the gap had no whitespace.
+        """
+        comments = [
+            self.block_comment(text) for is_comment, text in items if is_comment
+        ]
+        relocate = relocate and bool(comments)
+        for is_comment, text in items:
+            if not is_comment:
+                self.write(text)
+            elif not relocate:
+                self.write(self.block_comment(text), comment=True)
+        if relocate and all(is_comment for is_comment, _ in items):
+            self.write(" ")
+        return comments if relocate else []
+
+    def text(self) -> str:
+        return "".join(self._pieces).rstrip()
+
+
+class _CommentNormalizer:
+    """
+    Rewrites the comments of a clause and checks that nothing else changed.
+
+    ``parsed`` and ``dialect`` are what the clause was validated with. With a
+    ``prefix`` they are those of ``prefix + clause``, which the lexer then reads;
+    token offsets stay relative to the clause.
+    """
+
+    def __init__(
+        self,
+        clause: str,
+        engine: str,
+        dialect: DialectType,
+        parsed: exp.Expression,
+        prefix: str = "",
+    ) -> None:
+        self._clause = clause
+        self._engine = engine
+        self._parsed = parsed
+        self._prefix = prefix
+        self._lexer = Dialect.get_or_raise(dialect)
+        self._tokens, self._bodies = self._lex(clause)
+        self._kept = len(self._tokens)
+        while self._kept and self._tokens[self._kept - 1].token_type == (
+            TokenType.SEMICOLON
+        ):
+            self._kept -= 1
+
+    def _lex(self, text: str) -> tuple[list[Token], list[str]]:
+        """
+        The tokens of ``text`` and its comment bodies, in source order.
+
+        A comment on the line of the prefix is attached to the prefix's last
+        token, so the comments of the prefix tokens belong to the clause.
+        """
+        try:
+            tokens = self._lexer.tokenize(self._prefix + text)
+        except SqlglotError as ex:
+            raise _CommentRewriteError("text does not tokenize") from ex
+        carried: list[str] = []
+        if self._prefix:
+            head = 0
+            while head < len(tokens) and tokens[head].start < len(self._prefix):
+                if tokens[head].end >= len(self._prefix):
+                    raise _CommentRewriteError("token spans the clause boundary")
+                carried.extend(tokens[head].comments or [])
+                head += 1
+            if head != _EXPRESSION_CONTEXT_TOKENS:
+                raise _CommentRewriteError("unexpected tokens before the clause")
+            tokens = tokens[head:]
+            for token in tokens:
+                token.start -= len(self._prefix)
+                token.end -= len(self._prefix)
+        hint_start = self._lexer.tokenizer_class.HINT_START
+        return tokens, carried + _comment_bodies(tokens, hint_start)
+
+    def normalize(self) -> str:
+        """
+        The clause with its comments rewritten; the clause itself if it has none.
+        """
+        if not self._bodies:
+            return self._clause.rstrip().rstrip(";").rstrip()
+        # A backtick is not an identifier quote in this lexer, so a comment marker
+        # inside one reads as a comment, and where that comment ends is unknown.
+        if any(
+            token.token_type == TokenType.UNKNOWN and token.text == "`"
+            for token in self._tokens
+        ):
+            raise _CommentRewriteError("ambiguous backtick")
+        gap_items = self._scan_gaps()
+        output = self._rewrite(gap_items)
+        self._verify(output, gap_items)
+        return output
+
+    def _scan_gaps(self) -> list[list[_GapItem]]:
+        """
+        Split each gap between tokens into whitespace and comments.
+
+        The lexer reports how many comments there are and what each says, in
+        order, which fixes where each ends (a line comment ends at ``\\n``, and in
+        some dialects at a lone ``\\r``). A gap with anything else in it, or a
+        comment the lexer did not report, is an error.
+        """
+        table = _comment_table(self._lexer.tokenizer_class)
+        openers = sorted(table.items(), key=lambda item: -len(item[0]))
+        scanned: list[list[_GapItem]] = []
+        position = 0
+        for gap in _token_gaps(self._clause, self._tokens):
+            items: list[_GapItem] = []
+            index = 0
+            while index < len(gap):
+                if (end := _skip_whitespace(gap, index)) > index:
+                    items.append((False, gap[index:end]))
+                    index = end
+                    continue
+                if position >= len(self._bodies):
+                    raise _CommentRewriteError("text between tokens")
+                body = self._bodies[position]
+                items.append((True, body))
+                index += _comment_length(gap, index, body, openers)
+                position += 1
+            scanned.append(items)
+        if position != len(self._bodies):
+            raise _CommentRewriteError("comment not found in the text")
+        return scanned
+
+    def _rewrite(self, gap_items: list[list[_GapItem]]) -> str:
+        """
+        The clause with each comment replaced by a block comment.
+
+        Everything else is copied as written, in place: whitespace (including the
+        newline that ends a line comment), tokens, engine-specific syntax.
+        Trailing statement terminators are dropped.
+
+        Adjacent string literals (``'a' 'b'``) are one value, and PostgreSQL
+        accepts a comment between them only if it is a line comment followed by a
+        newline. So the comments of such a gap are moved, in order, to just after
+        the last literal of the run, and the whitespace stays where it was.
+        """
+        writer = _CommentWriter(self._lexer.generator())
+        is_string = [token.token_type in _STRING_TOKEN_TYPES for token in self._tokens]
+        held: list[str] = []
+        for index, token in enumerate(self._tokens):
+            in_run = (
+                0 < index < self._kept and is_string[index] and is_string[index - 1]
+            )
+            held += writer.gap(gap_items[index], relocate=in_run)
+            text = self._clause[token.start : token.end + 1]
+            if index >= self._kept:
+                if text != ";":
+                    raise _CommentRewriteError("dropped token is not a terminator")
+                continue
+            writer.write(text)
+            continues = (
+                index + 1 < self._kept and is_string[index] and is_string[index + 1]
+            )
+            if held and not continues:
+                for comment in held:
+                    writer.write(comment, comment=True)
+                held = []
+        writer.gap(gap_items[-1])
+        return writer.text()
+
+    def _verify(self, output: str, gap_items: list[list[_GapItem]]) -> None:
+        """
+        Check that ``output`` differs from the clause only in its comments.
+
+        None of this shares code with the rewrite, and it reads the output with
+        the dialect the clause was parsed with:
+
+        1. the tokens are the clause's, without trailing terminators;
+        2. between tokens there is only whitespace and well-formed block comments,
+           so no line comment, executable comment or hint is left;
+        3. whitespace other than spaces is unchanged, gap by gap;
+        4. there are as many comments as in the clause, by text and by the lexer;
+        5. no comment sits between two adjacent string literals;
+        6. the output parses to exactly the statement the clause parsed to.
+        """
+        tokens, bodies = self._lex(output)
+
+        def signature(token_list: list[Token]) -> list[tuple[TokenType, str]]:
+            return [(token.token_type, token.text) for token in token_list]
+
+        if signature(tokens) != signature(self._tokens[: self._kept]):
+            raise _CommentRewriteError("tokens changed")
+        items = [_block_comment_items(gap) for gap in _token_gaps(output, tokens)]
+        if len(bodies) != len(self._bodies) or len(self._bodies) != sum(
+            is_comment for gap in items for is_comment, _ in gap
+        ):
+            raise _CommentRewriteError("comments added or lost")
+
+        def spacing(gap: list[_GapItem]) -> str:
+            return "".join(text for is_comment, text in gap if not is_comment).replace(
+                " ", ""
+            )
+
+        for index in range(self._kept):
+            if spacing(gap_items[index]) != spacing(items[index]):
+                raise _CommentRewriteError("whitespace changed")
+            if (
+                index
+                and tokens[index].token_type in _STRING_TOKEN_TYPES
+                and tokens[index - 1].token_type in _STRING_TOKEN_TYPES
+                and any(is_comment for is_comment, _ in items[index])
+            ):
+                raise _CommentRewriteError("comment between adjacent string literals")
+        try:
+            _check_script_length(self._prefix + output, self._engine)
+            reparsed = [
+                statement
+                for statement in _collect_sql_statements(
+                    sqlglot.parse(self._prefix + output, dialect=self._lexer)
+                )
+                if statement
+            ]
+        except (SqlglotError, SupersetParseError) as ex:
+            raise _CommentRewriteError("output does not parse") from ex
+        if len(reparsed) != 1 or reparsed[0] != self._parsed:
+            raise _CommentRewriteError("parse tree changed")
+
+
+def _parse_in_expression_context(
+    clause: str,
+    engine: str,
+) -> tuple[exp.Expression, DialectType] | None:
+    """
+    The syntax tree and dialect of ``clause`` read as an expression, if it is one.
+
+    A statement keyword at the start can make sqlglot parse a clause as an opaque
+    command (a ``REPLACE(...)`` call in MySQL, a column named ``explain`` in
+    PostgreSQL) although it is an ordinary expression wherever it is embedded.
+    Parsing it after ``SELECT 1 WHERE`` tells the two apart.
+    """
+    try:
+        statements, dialect = SQLStatement._parse_with_dialect(
+            _EXPRESSION_CONTEXT + clause, engine
+        )
+    except SupersetParseError:
+        return None
+    parsed = [statement for statement in statements if statement]
+    if len(parsed) != 1 or isinstance(parsed[0], exp.Command):
+        return None
+    return parsed[0], dialect
+
+
 def sanitize_clause(clause: str, engine: str) -> str:
     """
-    Validate a SQL clause and return it unchanged.
+    Validate a SQL clause and return it with its comments normalized.
 
     The clause is parsed to ensure it is a single, well-formed statement. We
     intentionally return the *original* text rather than a re-rendered version:
@@ -4303,34 +5057,44 @@ def sanitize_clause(clause: str, engine: str) -> str:
     alter semantics. For example, the Postgres dialect (borrowed by several
     engines) rewrites ``ROUND(AVG(x), n)`` to ``ROUND(CAST(AVG(x) AS DECIMAL),
     n)``, which rounds the value to an integer before the explicit ``ROUND`` on
-    engines whose unqualified ``DECIMAL`` defaults to scale 0 (see #36113).
+    engines whose unqualified ``DECIMAL`` defaults to scale 0 (see #36113), and
+    the base dialect rewrites engine syntax such as Postgres ``ARRAY[...]`` and
+    ``->>`` or MySQL backtick identifiers.
 
-    Comments are the one exception: a trailing line comment can comment out
-    surrounding SQL once the clause is embedded into a larger query (e.g.
-    wrapped in parentheses), so any clause that contains comments is re-rendered
-    to normalize them into a safe form. That re-rendering uses the *base* dialect
-    rather than the engine dialect, so it normalizes comments without re-applying
-    the engine-specific rewrites (e.g. the Postgres ``ROUND``/``CAST`` rewrite
-    from #36113) that we deliberately avoid above. A trailing statement
-    terminator is likewise stripped, since callers embed the clause inside a
+    Comments are the one thing that changes: a trailing line comment can comment
+    out surrounding SQL once the clause is embedded into a larger query (e.g.
+    wrapped in parentheses), so each comment is rewritten in place as a block
+    comment with the same text. Everything else, including whitespace and
+    engine-specific syntax, is kept as written. Comments are located with the
+    lexer of the dialect the clause was parsed with, the result is checked to
+    differ from the input only in its comments, and a clause for which that
+    cannot be established is rejected rather than re-rendered. A trailing
+    statement terminator is stripped, since callers embed the clause inside a
     larger fragment (``WHERE (...)``) where a stray ``;`` would produce invalid
     SQL.
+
+    A clause that starts with a statement keyword can be parsed on its own as an
+    opaque command although it is an expression (a ``REPLACE(...)`` call in MySQL,
+    a column named ``explain`` in PostgreSQL); it is then read as an expression.
+    Whatever remains an opaque command is handled as before: returned as written,
+    or re-rendered if it carries comments.
     """
     try:
-        statement = SQLStatement(clause, engine)
-        parsed = statement._parsed  # pylint: disable=protected-access
-        if not any(node.comments for node in parsed.walk()):
-            return clause.rstrip().rstrip(";").rstrip()
-
-        return _normalized_generator(
-            None,
-            pretty=False,
-            comments=True,
-        ).generate(
-            parsed,
-            copy=True,
-        )
-    except SupersetParseError as ex:
+        parsed, dialect = SQLStatement._parse_statement_with_dialect(clause, engine)
+        prefix = ""
+        if isinstance(parsed, exp.Command):
+            if (expression := _parse_in_expression_context(clause, engine)) is None:
+                if not any(node.comments for node in parsed.walk()):
+                    return clause.rstrip().rstrip(";").rstrip()
+                return _normalized_generator(
+                    None,
+                    pretty=False,
+                    comments=True,
+                ).generate(parsed, copy=True)
+            parsed, dialect = expression
+            prefix = _EXPRESSION_CONTEXT
+        return _CommentNormalizer(clause, engine, dialect, parsed, prefix).normalize()
+    except (SupersetParseError, _CommentRewriteError) as ex:
         raise QueryClauseValidationException(f"Invalid SQL clause: {clause}") from ex
 
 

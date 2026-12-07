@@ -29,6 +29,8 @@ import {
 import { RouteComponentProps, useHistory } from 'react-router-dom';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import { t } from '@apache-superset/core/translation';
+import { resolveView, useViews } from 'src/core/views';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   Behavior,
   isFeatureEnabled,
@@ -80,7 +82,7 @@ const RefreshTooltip = styled.div`
     height: auto;
     margin: ${theme.sizeUnit}px 0;
     color: ${theme.colorTextLabel};
-    line-height: 21px;
+    line-height: 1.5;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -90,6 +92,19 @@ const RefreshTooltip = styled.div`
 
 const getScreenshotNodeSelector = (chartId: string | number) =>
   `.dashboard-chart-id-${chartId}`;
+
+// A bare button around the exit icon, so it keeps the icon's footprint and
+// inherited color while staying focusable and keyboard-operable.
+const ExitFullscreenButton = styled.button`
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  line-height: 0;
+`;
 
 const VerticalDotsTrigger = () => (
   <Icons.EllipsisOutlined
@@ -110,6 +125,11 @@ export interface SliceHeaderControlsProps {
     description: string;
     viz_type: string;
     slice_name: string;
+    // The name as rendered in the header: the localized value, or the panel's
+    // own title override. Used for strings the viewer reads; slice_name stays
+    // the canonical value for edits, filenames and extension payloads.
+    // Kept in step with the copy of this interface in ./types.ts.
+    display_name?: string;
     slice_id: number;
     slice_description: string;
     datasource: string;
@@ -506,6 +526,9 @@ const SliceHeaderControls = (
     animationDuration: '0s',
   };
 
+  // Subscribed, not read once: an extension may register later.
+  const contributedItems = useViews(ViewLocations.dashboard.chartActions);
+
   const newMenuItems: MenuItem[] = [
     {
       key: MenuKeys.ForceRefresh,
@@ -568,7 +591,11 @@ const SliceHeaderControls = (
     newMenuItems.push({
       key: MenuKeys.ExploreChart,
       label: (
-        <Tooltip title={getSliceHeaderTooltip(props.slice.slice_name)}>
+        <Tooltip
+          title={getSliceHeaderTooltip(
+            props.slice.display_name ?? props.slice.slice_name,
+          )}
+        >
           {t('Edit chart')}
         </Tooltip>
       ),
@@ -623,7 +650,10 @@ const SliceHeaderControls = (
             <div data-test="view-query-menu-item">{t('View as table')}</div>
           }
           modalRef={resultsMenuRef}
-          modalTitle={t('Chart Data: %s', slice.slice_name)}
+          modalTitle={t(
+            'Chart Data: %s',
+            slice.display_name ?? slice.slice_name,
+          )}
           modalBody={
             <ResultsPaneOnDashboard
               queryFormData={props.formData}
@@ -686,7 +716,9 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.ExportCsv,
                 label: t('Export to .CSV'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]),
         ...(isPivotTable
@@ -694,12 +726,16 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.ExportPivotCsv,
                 label: t('Export to Pivoted .CSV'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
               {
                 key: MenuKeys.ExportPivotXlsx,
                 label: t('Export to Pivoted Excel'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]
           : []),
@@ -709,7 +745,9 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.ExportXlsx,
                 label: t('Export to Excel'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]),
         ...(isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
@@ -719,25 +757,33 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.ExportFullCsv,
                 label: t('Export to full .CSV'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
               {
                 key: MenuKeys.ExportFullXlsx,
                 label: t('Export to full Excel'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]
           : []),
         {
           key: MenuKeys.DownloadAsImage,
           label: t('Export screenshot (jpeg)'),
-          icon: <Icons.FileImageOutlined css={dropdownIconsStyles} />,
+          icon: (
+            <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
+          ),
         },
         {
           type: 'submenu',
           key: 'download_as_png_submenu',
           label: t('Export screenshot (png)'),
-          icon: <Icons.FileImageOutlined css={dropdownIconsStyles} />,
+          icon: (
+            <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
+          ),
           children: [
             {
               key: MenuKeys.DownloadAsPngTransparent,
@@ -755,10 +801,24 @@ const SliceHeaderControls = (
               {
                 key: MenuKeys.DownloadAsPdf,
                 label: t('Export as PDF'),
-                icon: <Icons.FileOutlined css={dropdownIconsStyles} />,
+                icon: (
+                  <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
+                ),
               },
             ]),
       ],
+    });
+  }
+
+  // The contributed component is the item's label, so it owns its own click
+  // handling without this menu knowing what it does.
+  if (contributedItems?.length) {
+    newMenuItems.push({ type: 'divider' });
+    contributedItems.forEach(view => {
+      newMenuItems.push({
+        key: view.id,
+        label: resolveView(view.id, { assetId: props.slice.slice_id }),
+      });
     });
   }
 
@@ -779,11 +839,22 @@ const SliceHeaderControls = (
     };
   }, [isFullSize, props.chartHolderRef, props.handleToggleFullSize]);
 
+  const sliceMenu = (
+    <Menu
+      onClick={handleMenuClick}
+      data-test={`slice_${slice.slice_id}-menu`}
+      id={`slice_${slice.slice_id}-menu`}
+      selectable={false}
+      items={newMenuItems}
+    />
+  );
+
   return (
     <>
       {isFullSize && (
-        <Icons.FullscreenExitOutlined
-          style={{ fontSize: 22 }}
+        <ExitFullscreenButton
+          type="button"
+          aria-label={t('Exit fullscreen')}
           onClick={() => {
             if (document.fullscreenElement) {
               exitChartFullscreen();
@@ -792,18 +863,15 @@ const SliceHeaderControls = (
               queueChartResize();
             }
           }}
-        />
+        >
+          <Icons.FullscreenExitOutlined
+            style={{ fontSize: `${theme.fontSizeXL / theme.fontSize}em` }}
+            aria-hidden
+          />
+        </ExitFullscreenButton>
       )}
       <NoAnimationDropdown
-        popupRender={() => (
-          <Menu
-            onClick={handleMenuClick}
-            data-test={`slice_${slice.slice_id}-menu`}
-            id={`slice_${slice.slice_id}-menu`}
-            selectable={false}
-            items={newMenuItems}
-          />
-        )}
+        popupRender={() => sliceMenu}
         overlayStyle={dropdownOverlayStyle}
         trigger={['click']}
         placement="bottomRight"

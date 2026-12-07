@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import threading
 import time
 from abc import ABC, abstractmethod
 from enum import Enum
@@ -34,12 +35,16 @@ from superset.utils.report_execution import (
     TERMINAL_CHART_HOLDER_STATES,
 )
 from superset.utils.screenshot_utils import (
+    _stable_readiness_js,
     CHART_CONTAINER_HAS_RENDERED_CONTENT_JS,
     CHART_CONTAINER_READY_JS,
     CHART_CONTAINER_STATE_JS,
     CHART_HOLDERS_READY_JS,
+    ChartHoldersNeverMountedError,
     DASHBOARD_ALL_CHART_HOLDERS_READY_JS,
     DASHBOARD_LAYOUT_READY_JS,
+    EXPAND_CHART_TABLE_CLIP_JS,
+    expand_chart_table_max_pixels,
     EXPAND_SCROLLABLE_CONTENT_JS,
     EXPAND_SCROLLABLE_CONTENT_MAX_WAIT_SECONDS,
     FIND_ALL_CHART_HOLDER_STATES_JS,
@@ -47,16 +52,18 @@ from superset.utils.screenshot_utils import (
     FIND_CHART_HOLDER_STATES_JS,
     FORCE_ALL_CHART_HOLDERS_IN_VIEW_JS,
     get_screenshot_blankness_metrics,
-    REPORT_ALL_CHART_HOLDERS_READY_JS,
+    raise_if_dashboard_crashed,
     REPORT_CAPTURE_READINESS_STABILITY_MS,
     REPORT_HAS_RENDERED_CHART_HOLDERS_JS,
+    REPORT_LAYOUT_READY_JS,
+    report_mounted_js,
+    report_ready_js,
     resolve_screenshot_task_budget_seconds,
     ScreenshotBlankCaptureError,
     ScreenshotCaptureReadinessChangedError,
     ScreenshotTaskBudgetExceededError,
     STABLE_CHART_CONTAINER_READY_JS,
     STABLE_DASHBOARD_ALL_CHART_HOLDERS_READY_JS,
-    STABLE_REPORT_ALL_CHART_HOLDERS_READY_JS,
     take_tiled_screenshot,
     TILED_SCREENSHOT_MAX_CAPTURE_ATTEMPTS,
     validate_report_screenshot,
@@ -93,14 +100,15 @@ try:
 except ImportError:
     from typing import Any
 
-    # Define dummy classes when playwright is not available
+    # Define dummy classes when playwright is not available. The exception
+    # types are shared with screenshot_utils so subclasses raised there are
+    # caught by handlers here.
     BrowserContext = Any
 
-    class PlaywrightError(Exception):  # type: ignore[no-redef]
-        """Fallback Playwright error that does not swallow unrelated failures."""
-
-    class PlaywrightTimeout(PlaywrightError):  # type: ignore[no-redef]  # noqa: N818
-        """Fallback matching Playwright's timeout error hierarchy."""
+    from superset.utils.screenshot_utils import (  # noqa: F401
+        PlaywrightError,
+        PlaywrightTimeout,
+    )
 
     Locator = Any
     Page = Any
@@ -122,39 +130,86 @@ class _PlaywrightBrowserManager:
     so a single browser instance per process is safe and avoids the overhead
     of launching/destroying Chromium on every screenshot task. Each task
     creates a lightweight, isolated browser context instead of a full browser.
+
+    Playwright's sync API drives one asyncio event loop per OS thread and this
+    manager keeps one Playwright instance per process, so neither tolerates
+    concurrent use. On green-thread pools (gevent, eventlet) every task shares
+    the thread, and without serialization a second screenshot fails at once
+    with "Playwright Sync API inside the asyncio loop", or a cache warmup's
+    cleanup closes the browser under a report that is still capturing. The
+    lock below makes those callers wait for each other; on the prefork pool it
+    is never contended.
     """
 
     def __init__(self) -> None:
         self._playwright: Any = None
         self._browser: Any = None
+        self._lock = threading.RLock()
+        # Greenlet that started Playwright: only it can stop it (see _cleanup).
+        self._owner: Any = None
+
+    def exclusive(self) -> threading.RLock:
+        """Lock to hold around any use of the browser or of Playwright."""
+        return self._lock
 
     def get_browser(self, browser_args: list[str]) -> Any:
         """Return a reusable browser, creating one if needed."""
-        if self._browser is not None and self._browser.is_connected():
+        with self._lock:
+            if self._browser is not None and self._browser.is_connected():
+                return self._browser
+
+            self._cleanup()
+            if self._playwright is not None:
+                # Kept by a cleanup from another greenlet; reuse the driver.
+                try:
+                    self._browser = self._playwright.chromium.launch(args=browser_args)
+                    return self._browser
+                except Exception:  # noqa: BLE001
+                    self._playwright = None
+            from greenlet import getcurrent
+
+            self._playwright = sync_playwright().start()
+            self._owner = getcurrent()
+            self._browser = self._playwright.chromium.launch(args=browser_args)
             return self._browser
 
-        self._cleanup()
-        self._playwright = sync_playwright().start()
-        self._browser = self._playwright.chromium.launch(args=browser_args)
-        return self._browser
-
     def _cleanup(self) -> None:
-        if self._browser is not None:
-            try:
-                self._browser.close()
-            except Exception:  # noqa: S110
-                pass
-            self._browser = None
-        if self._playwright is not None:
-            try:
-                self._playwright.stop()
-            except Exception:  # noqa: S110
-                pass
-            self._playwright = None
+        with self._lock:
+            if self._browser is not None:
+                try:
+                    self._browser.close()
+                except Exception:  # noqa: S110
+                    pass
+                self._browser = None
+            if self._playwright is not None:
+                from greenlet import getcurrent
+
+                # stop() returns through the greenlet that started Playwright.
+                # On green-thread pools that is usually a finished task, so a
+                # stop() from any other greenlet never returns and this lock
+                # stays held. Only the starting greenlet stops the driver;
+                # get_browser reuses a kept one.
+                if self._owner is getcurrent():
+                    try:
+                        self._playwright.stop()
+                    except Exception:  # noqa: S110
+                        pass
+                    self._playwright = None
+                    self._owner = None
+
+    def _cleanup_at_exit(self, timeout: float = 30) -> None:
+        """Cleanup for interpreter shutdown: never hang on a lock that an
+        abandoned task still holds; the OS reclaims the browser anyway."""
+        if not self._lock.acquire(timeout=timeout):
+            return
+        try:
+            self._cleanup()
+        finally:
+            self._lock.release()
 
 
 _browser_manager = _PlaywrightBrowserManager()
-atexit.register(_browser_manager._cleanup)
+atexit.register(_browser_manager._cleanup_at_exit)
 
 
 class DashboardStandaloneMode(Enum):
@@ -334,6 +389,11 @@ class WebDriverPlaywright(WebDriverProxy):
                 stable_timeout = (
                     report_execution_context.deadline.timeout_seconds(
                         "capture_readiness_stability",
+                        requested_seconds=(
+                            load_wait_seconds
+                            if report_execution_context.empty_tab_pane_suffix
+                            else None
+                        ),
                         reserve_seconds=(
                             report_execution_context.readiness_reserve_seconds
                         ),
@@ -352,8 +412,13 @@ class WebDriverPlaywright(WebDriverProxy):
                     capture_readiness_predicate = DASHBOARD_ALL_CHART_HOLDERS_READY_JS
                     stable_predicate = STABLE_DASHBOARD_ALL_CHART_HOLDERS_READY_JS
                 else:
-                    capture_readiness_predicate = REPORT_ALL_CHART_HOLDERS_READY_JS
-                    stable_predicate = STABLE_REPORT_ALL_CHART_HOLDERS_READY_JS
+                    capture_readiness_predicate = report_ready_js(
+                        True,
+                        report_execution_context.empty_tab_pane_suffix
+                        if report_execution_context
+                        else None,
+                    )
+                    stable_predicate = _stable_readiness_js(capture_readiness_predicate)
                 try:
                     waited_for_stability = wait_for_stable_readiness(
                         page,
@@ -544,12 +609,20 @@ class WebDriverPlaywright(WebDriverProxy):
         page: Page,
         log_context: str | None = None,
         report_execution_context: ReportExecutionContext | None = None,
+        element_name: str | None = None,
     ) -> None:
         """
         Un-clip chart content that is fully present in the DOM but visually
         cropped by a fixed height + internal scrollbar (e.g. a table taller
         than the space its dashboard tile gives it) before the page is
         captured.
+
+        When the capture target is a single chart (`element_name` is
+        "chart-container"), table content clipped by class-styled containers
+        is un-clipped as well, up to `expand_chart_table_max_pixels()` device
+        pixels -- content past that height is truncated by design, because an
+        unbounded capture is rejected outright as a decompression bomb.
+        Dashboard captures never run that extra step.
 
         The ag-Grid branch of this step polls for a stable row count, so it
         is bounded by the report's own deadline the same way every other
@@ -572,6 +645,16 @@ class WebDriverPlaywright(WebDriverProxy):
         except PlaywrightError:
             logger.warning(
                 "Failed to expand scrollable chart content before screenshot%s",
+                f" [{log_context}]" if log_context else "",
+                exc_info=True,
+            )
+        if element_name != "chart-container":
+            return
+        try:
+            page.evaluate(EXPAND_CHART_TABLE_CLIP_JS, expand_chart_table_max_pixels())
+        except PlaywrightError:
+            logger.warning(
+                "Failed to expand clipped table content before screenshot%s",
                 f" [{log_context}]" if log_context else "",
                 exc_info=True,
             )
@@ -683,9 +766,15 @@ class WebDriverPlaywright(WebDriverProxy):
                 context_suffix,
                 initial_unready_chart_holders,
             )
+        empty_tab_suffix = (
+            report_execution_context.empty_tab_pane_suffix
+            if report_execution_context
+            else None
+        )
         if report_execution_context:
             effective_load_wait = report_execution_context.deadline.timeout_seconds(
                 "chart_readiness",
+                requested_seconds=float(load_wait) if empty_tab_suffix else None,
                 reserve_seconds=report_execution_context.readiness_reserve_seconds,
             )
             task_budget = report_execution_context.deadline.total_seconds
@@ -750,8 +839,63 @@ class WebDriverPlaywright(WebDriverProxy):
             # viewport-scoped predicate because it scrolls each region into view
             # before capturing it.
             page.evaluate(FORCE_ALL_CHART_HOLDERS_IN_VIEW_JS)
+            if report_execution_context:
+                # Bootstrap (dashboard/charts APIs, native filters that select
+                # their first value) gates the layout and keeps the remaining
+                # budget. Only "layout rendered, nothing mounted" is bounded,
+                # so a layout we cannot reason about never holds a worker for
+                # the whole budget. Mounted charts keep the full budget below.
+                layout_wait = report_execution_context.deadline.timeout_seconds(
+                    "dashboard_layout",
+                    reserve_seconds=report_execution_context.readiness_reserve_seconds,
+                )
+                try:
+                    layout_state = page.wait_for_function(
+                        REPORT_LAYOUT_READY_JS,
+                        timeout=layout_wait * 1000,
+                    )
+                except PlaywrightTimeout:
+                    logger.warning(
+                        "report_readiness_terminal url=%s terminal_reason="
+                        "layout_timeout effective_wait_seconds=%.2f%s; "
+                        "aborting before capture or delivery",
+                        url,
+                        layout_wait,
+                        context_suffix,
+                    )
+                    raise
+                raise_if_dashboard_crashed(layout_state, url, context_suffix)
+                mount_wait = report_execution_context.deadline.timeout_seconds(
+                    "chart_holder_mount",
+                    requested_seconds=float(load_wait),
+                    reserve_seconds=report_execution_context.readiness_reserve_seconds,
+                )
+                try:
+                    page.wait_for_function(
+                        report_mounted_js(empty_tab_suffix),
+                        timeout=mount_wait * 1000,
+                    )
+                except PlaywrightTimeout:
+                    logger.warning(
+                        "report_readiness_terminal url=%s terminal_reason="
+                        "zero_holders_timeout effective_wait_seconds=%.2f%s; "
+                        "aborting before capture or delivery",
+                        url,
+                        mount_wait,
+                        context_suffix,
+                    )
+                    raise ChartHoldersNeverMountedError(
+                        f"No chart holder mounted within {mount_wait:.0f}s"
+                    ) from None
+                # Re-derive the readiness wait: the stages above consumed part
+                # of the budget it was computed from.
+                effective_load_wait = report_execution_context.deadline.timeout_seconds(
+                    "chart_readiness",
+                    requested_seconds=float(load_wait) if empty_tab_suffix else None,
+                    reserve_seconds=report_execution_context.readiness_reserve_seconds,
+                )
             readiness_predicate = (
-                REPORT_ALL_CHART_HOLDERS_READY_JS
+                report_ready_js(True, empty_tab_suffix)
                 if report_execution_context
                 else DASHBOARD_ALL_CHART_HOLDERS_READY_JS
             )
@@ -922,7 +1066,40 @@ class WebDriverPlaywright(WebDriverProxy):
                 context_suffix,
             )
 
-    def get_screenshot(  # pylint: disable=too-many-locals, too-many-statements  # noqa: C901
+    def get_screenshot(
+        self,
+        url: str,
+        element_name: str,
+        user: User | None = None,
+        log_context: str | None = None,
+        report_execution_context: ReportExecutionContext | None = None,
+    ) -> bytes | None:
+        # One screenshot at a time per browser manager; see the manager's doc.
+        # The clock is only read when the lock is contended, so an uncontended
+        # capture (the prefork pool) runs exactly as before.
+        lock = self._browser_manager.exclusive()
+        waited_from: float | None = None
+        if not lock.acquire(blocking=False):
+            waited_from = time.monotonic()
+            lock.acquire()
+        try:
+            if waited_from is not None:
+                logger.info(
+                    "Waited %.1fs for another screenshot in this process to finish%s",
+                    time.monotonic() - waited_from,
+                    f" [{log_context}]" if log_context else "",
+                )
+            return self._get_screenshot_locked(
+                url,
+                element_name,
+                user=user,
+                log_context=log_context,
+                report_execution_context=report_execution_context,
+            )
+        finally:
+            lock.release()
+
+    def _get_screenshot_locked(  # pylint: disable=too-many-locals, too-many-statements  # noqa: C901
         self,
         url: str,
         element_name: str,
@@ -1131,6 +1308,7 @@ class WebDriverPlaywright(WebDriverProxy):
                     page,
                     log_context=log_context,
                     report_execution_context=report_execution_context,
+                    element_name=element_name,
                 )
 
                 # Detect large dashboards and use tiled screenshots if enabled
@@ -1151,6 +1329,7 @@ class WebDriverPlaywright(WebDriverProxy):
                     expected_chart_count = (
                         report_execution_context.expected_chart_count
                         if report_execution_context
+                        and not report_execution_context.empty_tab_pane_suffix
                         else None
                     )
                     chart_count = max(
@@ -1213,11 +1392,22 @@ class WebDriverPlaywright(WebDriverProxy):
                     # region into view and waits per tile; worst case it is a
                     # single tile. The tiled decision for thumbnails is
                     # unchanged.
-                    use_tiled = likely_large_dashboard and (
-                        height_unknown
-                        or dashboard_height > tile_height
-                        or report_execution_context is not None
-                        or require_complete_capture
+                    # The strict tiled path gates on dashboard chart holders
+                    # and the dashboard grid, which a chart-only page never
+                    # renders, so a tall single-chart capture would time out
+                    # there. The standard path has chart-container readiness.
+                    strict_chart_capture = element_name == "chart-container" and (
+                        report_execution_context is not None or require_complete_capture
+                    )
+                    use_tiled = (
+                        likely_large_dashboard
+                        and not strict_chart_capture
+                        and (
+                            height_unknown
+                            or dashboard_height > tile_height
+                            or report_execution_context is not None
+                            or require_complete_capture
+                        )
                     )
 
                     if use_tiled:
@@ -1304,6 +1494,7 @@ class WebDriverPlaywright(WebDriverProxy):
                             page,
                             log_context=log_context,
                             report_execution_context=report_execution_context,
+                            element_name=element_name,
                         )
                         if selenium_animation_wait > 0:
                             if report_execution_context:
@@ -1376,6 +1567,7 @@ class WebDriverPlaywright(WebDriverProxy):
                         page,
                         log_context=log_context,
                         report_execution_context=report_execution_context,
+                        element_name=element_name,
                     )
                     if selenium_animation_wait > 0:
                         if report_execution_context:
