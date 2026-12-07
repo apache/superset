@@ -34,6 +34,21 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -50,6 +65,9 @@ msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "Cached data: up to %s old"
 msgstr ""
 
 msgid "Curve smoothness"
