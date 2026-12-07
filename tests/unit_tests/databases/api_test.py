@@ -4465,3 +4465,33 @@ def test_schemas_and_catalogs_unmarked_dbapi_error_not_masked(
 
     assert response.status_code == 500
     assert "error connecting to the database" not in response.get_data(as_text=True)
+
+
+def test_schemas_dialect_initialize_error_is_marked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A real failure in `dialect.initialize()` on first connect (no pre-set marker)
+    is marked by the engine's `handle_error` listener and returns the 422.
+    """
+    from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    initialize = SQLiteDialect_pysqlite.initialize
+
+    def failing_initialize(self: Any, connection: Any) -> None:
+        initialize(self, connection)
+        connection.exec_driver_sql("SHOW standard_conforming_strings")
+
+    mocker.patch.object(SQLiteDialect_pysqlite, "initialize", failing_initialize)
+    database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get("/api/v1/database/1/schemas/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}

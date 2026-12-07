@@ -878,9 +878,7 @@ class ChartDataRestApi(ChartRestApi):
                 "Database error while acquiring chart data payload", exc_info=True
             )
             return self.response_422(
-                message=sanitize_error_message(
-                    _("There was an error connecting to the database")
-                )
+                message=_("There was an error connecting to the database")
             )
 
             # Log is_cached if extra payload callback is provided
