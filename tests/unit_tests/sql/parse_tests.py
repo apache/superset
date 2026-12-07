@@ -12570,3 +12570,25 @@ def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     with pytest.raises(SupersetParseError, match="Invalid table name"):
         partition_macro_table(name)
+
+
+@pytest.mark.parametrize(
+    "engine,sql,expected",
+    [
+        ("postgresql", "SELECT a FROM t LIMIT 500", True),
+        ("postgresql", "SELECT a FROM t FETCH FIRST 10 PERCENT ROWS ONLY", True),
+        ("postgresql", "SELECT a FROM t FETCH FIRST 10 ROWS WITH TIES", True),
+        ("postgresql", "SELECT a FROM t LIMIT 10 * 500", True),
+        ("mssql", "SELECT TOP 10 PERCENT a FROM t", True),
+        # Bounds nothing, so it is not a limit.
+        ("postgresql", "SELECT a FROM t LIMIT ALL", False),
+        ("postgresql", "SELECT a FROM t", False),
+        # Neither of these is a limit, however much they look like one.
+        ("postgresql", "SELECT limit_amount FROM t", False),
+        ("postgresql", "SELECT a FROM t WHERE x = 'LIMIT 5'", False),
+    ],
+)
+def test_bounds_rows(engine: str, sql: str, expected: bool) -> None:
+    """Separates "bounds nothing" from "bounds something we cannot read as a
+    number", which ``get_limit_value`` reports identically as ``None``."""
+    assert SQLStatement(sql, engine).bounds_rows() is expected
