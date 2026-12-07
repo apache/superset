@@ -1367,7 +1367,11 @@ export function setDatasetsStatus(
 // Color persistence
 // ---------------------------------------------------------------------------
 
-const LOCKED_SAVE_CODES = new Set(['auto_refresh_prohibited', 'below_minimum']);
+const LOCKED_SAVE_CODES = new Set([
+  'auto_refresh_prohibited',
+  'below_minimum',
+  'invalid_boundary',
+]);
 
 const storeDashboardColorConfig = async (
   id: number,

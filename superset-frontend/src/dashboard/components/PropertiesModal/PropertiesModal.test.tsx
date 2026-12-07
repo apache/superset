@@ -1456,6 +1456,86 @@ test("a saved default below the administrator minimum shows the minimum on the d
   expect(body.auto_refresh_policy).toEqual(ALLOWED);
 });
 
+const openDropdown = async (name: string) => {
+  const before = new Set(document.querySelectorAll('.ant-select-dropdown'));
+  await userEvent.click(screen.getByRole('combobox', { name }));
+  return waitFor(() => {
+    const element = Array.from(
+      document.querySelectorAll<HTMLElement>('.ant-select-dropdown'),
+    ).find(candidate => !before.has(candidate));
+    expect(element).toBeTruthy();
+    return element!;
+  });
+};
+
+test('a saved shortest interval below the administrator minimum shows the minimum on it and focuses it on Save until No limit is picked', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const error =
+    "The interval must be at least the administrator's minimum of 1 minute.";
+  const policy = { ...ALLOWED, minimum_refresh_interval: 30 };
+  await renderRefreshModal(
+    { refresh_frequency: 300, auto_refresh_policy: policy },
+    {
+      refreshLimit: 60,
+      intervals: REFRESH_INTERVALS.filter(([value]) => value !== 30),
+    },
+  );
+  await openRefresh();
+
+  expect(await screen.findByText(error)).toBeInTheDocument();
+  expect(shortestSelect()).toHaveAttribute('aria-invalid', 'true');
+  expect(selectValue('Shortest interval')).toBe('30 seconds');
+  await saveFocusesInvalidField(put, shortestSelect);
+
+  const dropdown = await openDropdown('Shortest interval');
+  const options = Array.from(
+    dropdown.querySelectorAll('.ant-select-item-option-content'),
+  ).map(option => option.textContent);
+  expect(options).toContain('30 seconds');
+  expect(options).not.toContain('30');
+  await userEvent.click(within(dropdown).getByTitle('No limit'));
+  await waitFor(() =>
+    expect(selectValue('Shortest interval')).toBe('No limit'),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText(error)).not.toBeInTheDocument(),
+  );
+  const body = await save(put);
+  expect(body.auto_refresh_policy).toEqual({
+    ...ALLOWED,
+    minimum_refresh_interval: null,
+  });
+  expect(body.refresh_frequency).toBe(300);
+});
+
+test("a saved longest interval below the administrator minimum blocks Save even with Don't refresh until a longer one is picked", async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const error =
+    "The interval must be at least the administrator's minimum of 1 minute.";
+  const policy = { ...ALLOWED, maximum_refresh_interval: 30 };
+  await renderRefreshModal(
+    { refresh_frequency: 0, auto_refresh_policy: policy },
+    { refreshLimit: 60 },
+  );
+  await openRefresh();
+
+  expect(await screen.findByText(error)).toBeInTheDocument();
+  expect(selectValue('Longest interval')).toBe('30 seconds');
+  await saveFocusesInvalidField(put, () =>
+    screen.getByRole('combobox', { name: 'Longest interval' }),
+  );
+
+  await pickOption('Longest interval', '5 minutes');
+  await waitFor(() =>
+    expect(screen.queryByText(error)).not.toBeInTheDocument(),
+  );
+  const body = await save(put);
+  expect(body.auto_refresh_policy).toEqual({
+    ...ALLOWED,
+    maximum_refresh_interval: 300,
+  });
+});
+
 test('a saved default below the administrator minimum without a policy shows no policy error', async () => {
   await renderRefreshModal({ refresh_frequency: 60 }, { refreshLimit: 300 });
   await openRefresh();

@@ -264,7 +264,6 @@ const RefreshSection = ({
     const otherKey = key === MINIMUM_KEY ? MAXIMUM_KEY : MINIMUM_KEY;
     const bound = policyObject?.[key];
     const seconds = getBoundSeconds(bound);
-    const belowLimit = seconds !== null && seconds < refreshLimit;
     const otherSeconds = getBoundSeconds(policyObject?.[otherKey]);
     const isSet = bound !== undefined && bound !== null;
     const isStale =
@@ -291,7 +290,7 @@ const RefreshSection = ({
             option.value !== seconds &&
             fitsOther(option.value),
         ),
-        ...(seconds !== null && !belowLimit
+        ...(seconds !== null
           ? [
               {
                 value: seconds,
@@ -324,7 +323,6 @@ const RefreshSection = ({
             ariaLabel={label}
             options={options}
             value={value}
-            labelRender={belowLimit ? () => formatBound(seconds) : undefined}
             sortComparator={() => 0}
             disabled={!policyObject || !allowed}
             onChange={(next: number | string) =>

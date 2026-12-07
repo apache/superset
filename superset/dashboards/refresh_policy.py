@@ -366,6 +366,27 @@ def _admin_minimum() -> tuple[float, str]:
     )
 
 
+def _bounds_below_admin_minimum(policy: Any) -> list[RefreshPolicyError]:
+    """
+    One error per bound of a well-formed policy that allows auto-refresh and
+    keeps a bound under the administrator's minimum, with the feature flag on.
+    """
+    if (
+        not is_feature_enabled("AUTO_REFRESH_POLICY")
+        or not isinstance(policy, dict)
+        or is_malformed_policy(policy)
+        or policy.get("auto_refresh_allowed") is False
+    ):
+        return []
+    refresh_limit, limit_message = _admin_minimum()
+    return [
+        RefreshPolicyError(f"{POLICY_KEY}.{key}", "invalid_boundary", limit_message)
+        for key in BOUND_KEYS
+        if (seconds := _bound_seconds(policy.get(key))) is not None
+        and seconds < refresh_limit
+    ]
+
+
 def check_refresh_policy(  # noqa: C901
     metadata: dict[str, Any],
     stored_policy: Any = None,
@@ -381,7 +402,8 @@ def check_refresh_policy(  # noqa: C901
     against the standard interval list and the administrator minimum. A default
     refresh frequency is checked against the administrator minimum when the
     policy or the frequency differs from ``stored_policy`` and
-    ``stored_frequency``.
+    ``stored_frequency``. A bound under the administrator minimum fails
+    whenever the policy allows auto-refresh, changed or not.
     """
     shape_only = not is_feature_enabled("AUTO_REFRESH_POLICY")
     policy = metadata.get(POLICY_KEY)
@@ -433,7 +455,7 @@ def check_refresh_policy(  # noqa: C901
                 "invalid_boundary",
                 __("Use a whole number of seconds."),
             )
-        elif check_list and seconds < refresh_limit:
+        elif allowed and not shape_only and seconds < refresh_limit:
             add(field, "invalid_boundary", limit_message)
         elif check_list and seconds not in standard:
             add(
@@ -541,24 +563,29 @@ def check_refresh_policy_on_save(
     Unchanged ones only fail when, with the feature flag on, the policy
     prohibits auto-refresh or is malformed (viewers get no auto-refresh either
     way) and the default refresh frequency is anything but 0, or the policy
-    allows auto-refresh and the default is under the administrator's minimum;
-    other stale settings keep saving.
+    allows auto-refresh and the default or a bound is under the administrator's
+    minimum; other stale settings keep saving. A bound under the minimum fails
+    even with "Don't refresh"; setting it to a longer interval or no limit is
+    the way out.
     """
     frequency = metadata.get("refresh_frequency", 0)
     no_refresh = _is_number(frequency) and frequency == 0
     policy = metadata.get(POLICY_KEY)
     if no_refresh and same_stored_policy(policy, stored.get(POLICY_KEY)):
-        return []
+        return _bounds_below_admin_minimum(policy)
     if refresh_settings_changed(metadata, stored):
         return check_refresh_policy(metadata, stored.get(POLICY_KEY))
     if not is_feature_enabled("AUTO_REFRESH_POLICY") or policy is None or no_refresh:
         return []
     if is_malformed_policy(policy) or policy.get("auto_refresh_allowed") is False:
         return [_prohibited_error()]
+    errors = _bounds_below_admin_minimum(policy)
     refresh_limit, limit_message = _admin_minimum()
     if _is_number(frequency) and 0 < frequency < refresh_limit:
-        return [RefreshPolicyError("refresh_frequency", "below_minimum", limit_message)]
-    return []
+        errors.append(
+            RefreshPolicyError("refresh_frequency", "below_minimum", limit_message)
+        )
+    return errors
 
 
 @dataclass(frozen=True)

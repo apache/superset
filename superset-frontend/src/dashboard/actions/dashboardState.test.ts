@@ -1757,6 +1757,10 @@ test.each([
     'below_minimum',
     "The interval must be at least the administrator's minimum of 5 minutes.",
   ],
+  [
+    'invalid_boundary',
+    "The interval must be at least the administrator's minimum of 5 minutes.",
+  ],
 ])(
   'colors sync skips and logs a save refused with %s, without a toast',
   async (code, message) => {

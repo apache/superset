@@ -570,7 +570,7 @@ assists people when migrating to a new version.
   changing refresh settings. Unrelated saves preserve outdated settings, except
   that no save is accepted while the policy prohibits auto-refresh or is malformed
   and the default refresh frequency is not 0, or while the policy allows
-  auto-refresh and a positive default is below
+  auto-refresh and a positive default or a shortest or longest interval is below
   `SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT` (raising that limit can block
   saves of existing policy dashboards). A copy is checked as a new dashboard;
   when only the administrator's limits are broken, the copy endpoint returns

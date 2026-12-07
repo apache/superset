@@ -175,7 +175,6 @@ def test_api_enforces_administrator_minimum(
     if rejected:
         assert response.status_code == 422
         assert error_codes(response) == [(MAX, "invalid_boundary")]
-        assert put(client, dashboard, {}, dashboard_title="renamed").status_code == 200
         assert stored(dashboard)["auto_refresh_policy"] == VALID_POLICY
     else:
         assert response.status_code == (201 if method == "post" else 200)
@@ -370,6 +369,164 @@ def test_unrelated_save_keeps_a_low_default_without_policy_or_flag(
     )
     assert response.status_code == 200
     assert {key: stored(dashboard)[key] for key in saved} == saved
+
+
+BOUND_MINIMUM_MESSAGE = (
+    "The interval must be at least the administrator's minimum of 1 minute."
+)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        pytest.param({"minimum_refresh_interval": 30}, id="shortest"),
+        pytest.param({"maximum_refresh_interval": 30}, id="longest"),
+        pytest.param(
+            {"minimum_refresh_interval": 30, "maximum_refresh_interval": 30},
+            id="both",
+        ),
+    ],
+)
+@pytest.mark.parametrize("frequency", [0, 300])
+def test_api_refuses_stored_bounds_below_administrator_minimum(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    bounds: dict[str, int],
+    frequency: int,
+) -> None:
+    """Under a policy that allows auto-refresh, a stored bound below the
+    administrator's minimum fails every save, "Don't refresh" included, until
+    it is at least the minimum or has no limit; the stored value is kept."""
+    from superset.extensions import feature_flag_manager
+
+    fields = [f"json_metadata.auto_refresh_policy.{key}" for key in bounds]
+    saved = {
+        "auto_refresh_policy": {"auto_refresh_allowed": True, **bounds},
+        "refresh_frequency": frequency,
+    }
+    dashboard = make_dashboard(saved)
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    expected = [
+        {"field": field, "code": "invalid_boundary", "message": BOUND_MINIMUM_MESSAGE}
+        for field in fields
+    ]
+
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 422
+    assert response.json["errors"] == expected
+    response = put(client, dashboard, saved)
+    assert response.status_code == 422
+    assert response.json["errors"] == expected
+    response = put(client, dashboard, {"refresh_frequency": 0 if frequency else 300})
+    assert response.status_code == 422
+    assert response.json["errors"] == expected
+    assert dashboard.dashboard_title == "my dashboard"
+    assert stored(dashboard) == saved
+
+
+@pytest.mark.parametrize("fixed", [None, 60])
+def test_api_way_out_of_stored_bounds_below_administrator_minimum(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    fixed: int | None,
+) -> None:
+    """A bound set to no limit or at least the minimum saves."""
+    from superset.extensions import feature_flag_manager
+
+    dashboard = make_dashboard(
+        {
+            "auto_refresh_policy": {
+                "auto_refresh_allowed": True,
+                "minimum_refresh_interval": 30,
+                "maximum_refresh_interval": 30,
+            },
+            "refresh_frequency": 0,
+        }
+    )
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": True}
+    )
+    response = put(
+        client,
+        dashboard,
+        {
+            "auto_refresh_policy": {
+                "auto_refresh_allowed": True,
+                "minimum_refresh_interval": fixed,
+                "maximum_refresh_interval": 30,
+            }
+        },
+    )
+    assert response.status_code == 422
+    assert error_codes(response) == [(MAX, "invalid_boundary")]
+
+    policy = {
+        "auto_refresh_allowed": True,
+        "minimum_refresh_interval": fixed,
+        "maximum_refresh_interval": None if fixed is None else 3600,
+    }
+    response = put(
+        client, dashboard, {"auto_refresh_policy": policy}, dashboard_title="ok"
+    )
+    assert response.status_code == 200
+    assert stored(dashboard)["auto_refresh_policy"] == policy
+    assert dashboard.dashboard_title == "ok"
+
+
+@pytest.mark.parametrize(
+    "enabled, policy",
+    [
+        pytest.param(
+            True,
+            {"auto_refresh_allowed": False, "minimum_refresh_interval": 30},
+            id="prohibited",
+        ),
+        pytest.param(
+            False,
+            {"auto_refresh_allowed": True, "minimum_refresh_interval": 30},
+            id="flag-off",
+        ),
+    ],
+)
+def test_unrelated_save_keeps_a_low_bound_when_prohibited_or_flag_off(
+    make_dashboard: Callable[..., Any],
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    enabled: bool,
+    policy: dict[str, Any],
+) -> None:
+    """A low stored bound doesn't block unrelated saves while auto-refresh is
+    prohibited or the flag is off."""
+    from superset.extensions import feature_flag_manager
+
+    saved = {"auto_refresh_policy": policy, "refresh_frequency": 0}
+    dashboard = make_dashboard(saved)
+    mocker.patch.dict(
+        current_app.config, {"SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT": 60}
+    )
+    mocker.patch.dict(
+        feature_flag_manager._feature_flags, {"AUTO_REFRESH_POLICY": enabled}
+    )
+    response = client.put(
+        f"/api/v1/dashboard/{dashboard.id}", json={"dashboard_title": "renamed"}
+    )
+    assert response.status_code == 200
+    assert stored(dashboard) == saved
 
 
 @pytest.mark.parametrize("policy", [{}, {"auto_refresh_policy": None}])

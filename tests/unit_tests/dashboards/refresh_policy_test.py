@@ -63,7 +63,8 @@ def without(value: int) -> list[list[Any]]:
         (300, 300, True, False, False),
         (300, 1800, True, False, False),
         (300, 60, False, False, False),
-        (300, 60, True, True, False),
+        (300, 60, True, True, True),
+        (300, 60, False, True, False),
         (10000, 10, True, False, False),
         (60000, 30, True, False, True),
         (60000, 60, True, False, False),
@@ -78,7 +79,7 @@ def test_administrator_minimum(
     unchanged: bool,
     rejected: bool,
 ) -> None:
-    """Check both changed bounds against the configured minimum."""
+    """Check both bounds, changed or not, against the configured minimum."""
     mocker.patch(
         "superset.dashboards.refresh_policy.is_feature_enabled", return_value=enabled
     )

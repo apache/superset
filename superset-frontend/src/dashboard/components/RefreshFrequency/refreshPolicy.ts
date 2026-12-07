@@ -94,14 +94,47 @@ const getProhibitedError = (): RefreshPolicyError => ({
   ),
 });
 
+const getAdminMinimumMessage = (refreshLimit: number): string =>
+  t(
+    "The interval must be at least the administrator's minimum of %(interval)s.",
+    { interval: formatBound(Math.ceil(refreshLimit)) },
+  );
+
 /** Refuse a default under the administrator's minimum, as the server does. */
 const getAdminMinimumError = (refreshLimit: number): RefreshPolicyError => ({
   code: 'below_minimum',
-  message: t(
-    "The interval must be at least the administrator's minimum of %(interval)s.",
-    { interval: formatBound(Math.ceil(refreshLimit)) },
-  ),
+  message: getAdminMinimumMessage(refreshLimit),
 });
+
+/**
+ * Refuse each bound of an allowing policy under the administrator's minimum,
+ * changed or not, as the server does.
+ */
+const getBoundsBelowAdminMinimum = (
+  policy: unknown,
+  adminMinimum?: number,
+): Record<string, RefreshPolicyError> => {
+  if (
+    adminMinimum === undefined ||
+    !isPlainObject(policy) ||
+    isMalformedRefreshPolicy(policy) ||
+    policy[ALLOWED_KEY] === false
+  ) {
+    return {};
+  }
+  return Object.fromEntries(
+    BOUND_KEYS.filter(key => {
+      const seconds = getBoundSeconds(policy[key]);
+      return seconds !== null && seconds < adminMinimum;
+    }).map(key => [
+      `${POLICY_KEY}.${key}`,
+      {
+        code: 'invalid_boundary',
+        message: getAdminMinimumMessage(adminMinimum),
+      },
+    ]),
+  );
+};
 
 /** Validate policy fields and their effective default frequency. */
 export const getRefreshPolicyErrors = (
@@ -111,14 +144,15 @@ export const getRefreshPolicyErrors = (
   readFrequency?: unknown,
   refreshLimit?: number,
 ): Record<string, RefreshPolicyError> => {
+  const policy = metadata[POLICY_KEY];
+  const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit);
   if (
     readFrequency !== undefined &&
-    isEqual(metadata[POLICY_KEY], readPolicy) &&
+    isEqual(policy, readPolicy) &&
     (metadata.refresh_frequency ?? 0) === 0
   ) {
-    return {};
+    return getBoundsBelowAdminMinimum(policy, adminMinimum);
   }
-  const policy = metadata[POLICY_KEY];
   if (
     readFrequency !== undefined &&
     isEqual(policy, readPolicy) &&
@@ -131,14 +165,16 @@ export const getRefreshPolicyErrors = (
       return { refresh_frequency: getProhibitedError() };
     }
     const frequency = metadata.refresh_frequency ?? 0;
-    const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit);
-    return isPlainObject(policy) &&
-      adminMinimum !== undefined &&
-      typeof frequency === 'number' &&
-      frequency > 0 &&
-      frequency < adminMinimum
-      ? { refresh_frequency: getAdminMinimumError(adminMinimum) }
-      : {};
+    return {
+      ...getBoundsBelowAdminMinimum(policy, adminMinimum),
+      ...(isPlainObject(policy) &&
+        adminMinimum !== undefined &&
+        typeof frequency === 'number' &&
+        frequency > 0 &&
+        frequency < adminMinimum && {
+          refresh_frequency: getAdminMinimumError(adminMinimum),
+        }),
+    };
   }
   if (policy === undefined || policy === null) {
     return {};
@@ -191,6 +227,12 @@ export const getRefreshPolicyErrors = (
     const seconds = getBoundSeconds(policy[key]);
     if (seconds === null) {
       add(field, 'invalid_boundary', t('Use a whole number of seconds.'));
+    } else if (
+      allowed &&
+      adminMinimum !== undefined &&
+      seconds < adminMinimum
+    ) {
+      add(field, 'invalid_boundary', getAdminMinimumMessage(adminMinimum));
     } else if (checkList && !standard.includes(seconds)) {
       add(
         field,
