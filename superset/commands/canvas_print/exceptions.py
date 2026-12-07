@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import TypedDict
+
 from flask_babel import lazy_gettext as _
 
 from superset.commands.exceptions import CommandException, ForbiddenError
@@ -30,12 +32,24 @@ class CanvasPdfForbiddenError(ForbiddenError):
     message = _("PDF export is not available for this user.")
 
 
+class CanvasPdfBlockFailure(TypedDict):
+    """Safe block identifiers and failure categories, without query details."""
+
+    node_id: str
+    reason: str
+
+
 class CanvasPdfRenderError(CommandException):
     status = 422
     message = _("The Canvas could not be rendered to PDF.")
 
+    def __init__(self, blocks: list[CanvasPdfBlockFailure] | None = None) -> None:
+        """Retain structured diagnostics from the snapshot-backed print page."""
+        super().__init__()
+        self.blocks = blocks or []
 
-class CanvasPdfTimeoutError(CommandException):
+
+class CanvasPdfTimeoutError(CanvasPdfRenderError):
     status = 504
     message = _("PDF generation did not finish in time.")
 

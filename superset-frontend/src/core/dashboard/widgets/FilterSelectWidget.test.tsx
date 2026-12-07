@@ -36,7 +36,7 @@ const provider = DashboardProvider.getInstance();
 // request unconditionally (see its own comment), and an unmocked one would
 // otherwise fail noisily against jsdom's fetch.
 fetchMock.get(/\/api\/v1\/datasource\/table\/\d+\/column\/[^/]+\/values\/$/, {
-  result: [],
+  result: ['north'],
 });
 
 beforeAll(() => {
@@ -62,6 +62,18 @@ const createFilter = (parentId: string): string =>
   });
 
 const pickWest = () => selectOption('west', `Filter by ${COLUMN}`);
+
+test('an empty default options list uses dataset values', async () => {
+  const id = provider.addWidget(provider.getRoot().id, 0, {
+    type: 'filter.select',
+    props: { datasetId: 99, column: 'region', options: [] },
+  });
+  render(<FilterSelectWidget nodeId={id} />);
+  await selectOption('north', 'Filter by region');
+  expect(provider.getValue(id, dashboardApi.VALUE_CHANGED_EVENT)).toEqual(
+    expect.objectContaining({ selection: ['north'] }),
+  );
+});
 
 test('a standalone filter emits immediately on selection', async () => {
   const rootId = provider.getRoot().id;

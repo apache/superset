@@ -36,6 +36,7 @@ from typing import Any, TYPE_CHECKING
 from flask import current_app as app
 
 from superset.commands.canvas_print.exceptions import (
+    CanvasPdfBlockFailure,
     CanvasPdfBusyError,
     CanvasPdfRenderError,
     CanvasPdfTimeoutError,
@@ -69,6 +70,23 @@ LAYOUT_STABLE_JS = """() => {
 ERROR_SELECTOR = '.canvas-print-error, [role="alert"]'
 MAX_ERROR_DETAIL_CHARS = 500
 
+
+def _block_failures(page: Any) -> list[CanvasPdfBlockFailure]:
+    """Read bounded block diagnostics without returning raw renderer errors."""
+    try:
+        values = page.locator("[data-print-block-id]").evaluate_all(
+            """elements => elements.filter(el =>
+              el.dataset.printBlockStatus !== 'ready').slice(0, 50).map(el => ({
+                node_id: el.dataset.printBlockId,
+                reason: el.dataset.printBlockStatus === 'failed'
+                  ? 'render_failed' : 'not_ready'
+              }))"""
+        )
+        return values if isinstance(values, list) else []
+    except Exception:  # pylint: disable=broad-except
+        return []
+
+
 _render_slots: threading.BoundedSemaphore | None = None
 _render_slots_lock = threading.Lock()
 
@@ -97,13 +115,16 @@ def _print_page(page: Any, area: dict[str, Any], deadline: float) -> bytes:
     :raises CanvasPdfRenderError: the view reported failure or produced no PDF
     :raises CanvasPdfTimeoutError: the deadline passed
     """
-    status = page.wait_for_function(
-        PRINT_STATUS_JS, timeout=_remaining_ms(deadline)
-    ).json_value()
+    try:
+        status = page.wait_for_function(
+            PRINT_STATUS_JS, timeout=_remaining_ms(deadline)
+        ).json_value()
+    except (PlaywrightTimeout, CanvasPdfTimeoutError) as ex:
+        raise CanvasPdfTimeoutError(_block_failures(page)) from ex
     if status == "failed":
         details = "; ".join(page.locator(ERROR_SELECTOR).all_inner_texts())
         logger.warning("Canvas print view failed: %s", details[:MAX_ERROR_DETAIL_CHARS])
-        raise CanvasPdfRenderError()
+        raise CanvasPdfRenderError(_block_failures(page))
 
     page.wait_for_function(
         LAYOUT_STABLE_JS, polling="raf", timeout=_remaining_ms(deadline)
@@ -112,8 +133,11 @@ def _print_page(page: Any, area: dict[str, Any], deadline: float) -> bytes:
     pdf = page.pdf(
         width=f"{area['pageWidthPx']}px",
         height=f"{area['pageHeightPx']}px",
-        # Margins are applied by the print view's own padding.
-        margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
+        # Page margins repeat on every fragment, unlike document padding.
+        margin={
+            side: f"{area['marginsPx'][side]}px"
+            for side in ("top", "right", "bottom", "left")
+        },
         print_background=True,
         prefer_css_page_size=True,
     )

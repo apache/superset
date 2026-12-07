@@ -420,12 +420,8 @@ class EchartsControls(BaseModel):
     ``option`` edited as JSON, with ``$bind`` markers splicing in the queried
     data. The query itself is the standard ``dataBinding``.
 
-    ``chartType``/``customize`` are an optional structured layer on top:
-    when ``chartType`` is set, the frontend replaces `option.series` with one
+    ``chartType`` is required: the frontend replaces `option.series` with one
     generated series per ``dataBinding`` metric (styled per ``customize``).
-    Leaving ``chartType`` unset ("Custom") keeps ``echartsOptions.series``
-    fully authoritative, including mixed-series or non-Cartesian (e.g. pie)
-    shapes the structured layer doesn't cover.
 
     ``chrome`` is a second, independent structured layer — title, legend,
     tooltip, and axis labels — each leaf optional and applying (or not)
@@ -469,15 +465,13 @@ class EchartsControls(BaseModel):
             "x-hidden-in-form": True,
         },
     )
-    chart_type: Literal["bar", "line", "scatter"] | None = Field(
-        default=None,
+    chart_type: Literal["bar", "line", "scatter"] = Field(
         alias="chartType",
         title="Chart type",
         description=(
             "Renders a structured chart — one series per dataBinding metric — "
-            "layered on top of echartsOptions. Leave unset ('Custom') to use "
-            "echartsOptions exactly as authored, including mixed-series or "
-            "non-Cartesian (e.g. pie) configurations. Pie isn't offered here: "
+            "layered on top of echartsOptions. Select bar, line or scatter. "
+            "Pie isn't offered here: "
             "its data shape (one series, categories as data points) doesn't "
             "match the one-series-per-metric model this picker drives."
         ),

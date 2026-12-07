@@ -134,6 +134,23 @@ def test_export_maps_command_errors(
 
     assert resp.status_code == status
     assert resp.get_json()["message"]
+    assert resp.get_json()["reference_id"]
+
+
+@with_feature_flags(CANVAS_PDF_EXPORT=True)
+def test_export_returns_block_diagnostics_and_correlated_reference(
+    client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    """Render failures expose safe categories with a stable support reference."""
+    reference = str(uuid4())
+    blocks = [{"node_id": "chart-1", "reason": "render_failed"}]
+    mocker.patch(EXPORT_RUN, side_effect=CanvasPdfRenderError(blocks))
+    resp = client.post(
+        PDF_URL, json=valid_payload(), headers={"X-Canvas-Print-Reference": reference}
+    )
+    assert resp.status_code == 422
+    assert resp.get_json()["reference_id"] == reference
+    assert resp.get_json()["blocks"] == blocks
 
 
 @with_feature_flags(CANVAS_PDF_EXPORT=False)

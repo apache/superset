@@ -102,7 +102,10 @@ def test_ready_page_is_printed(pw: dict[str, MagicMock], area: dict[str, Any]) -
     page.pdf.assert_called_once_with(
         width=f"{area['pageWidthPx']}px",
         height=f"{area['pageHeightPx']}px",
-        margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
+        margin={
+            side: f"{area['marginsPx'][side]}px"
+            for side in ("top", "right", "bottom", "left")
+        },
         print_background=True,
         prefer_css_page_size=True,
     )
@@ -127,9 +130,13 @@ def test_failed_print_status_raises_render_error(
     page = pw["page"]
     page.wait_for_function.return_value.json_value.return_value = "failed"
     page.locator.return_value.all_inner_texts.return_value = ["Missing node"]
+    page.locator.return_value.evaluate_all.return_value = [
+        {"node_id": "chart-1", "reason": "render_failed"}
+    ]
 
-    with pytest.raises(CanvasPdfRenderError):
+    with pytest.raises(CanvasPdfRenderError) as failure:
         renderer.render_canvas_pdf(URL, MagicMock(), area, 30)
+    assert failure.value.blocks == [{"node_id": "chart-1", "reason": "render_failed"}]
 
     page.pdf.assert_not_called()
     pw["context"].close.assert_called_once()
@@ -141,9 +148,13 @@ def test_readiness_timeout_raises_timeout_error(
     pw: dict[str, MagicMock], area: dict[str, Any]
 ) -> None:
     pw["page"].wait_for_function.side_effect = PlaywrightTimeoutError("timed out")
+    pw["page"].locator.return_value.evaluate_all.return_value = [
+        {"node_id": "slow-chart", "reason": "not_ready"}
+    ]
 
-    with pytest.raises(CanvasPdfTimeoutError):
+    with pytest.raises(CanvasPdfTimeoutError) as failure:
         renderer.render_canvas_pdf(URL, MagicMock(), area, 30)
+    assert failure.value.blocks == [{"node_id": "slow-chart", "reason": "not_ready"}]
 
     pw["context"].close.assert_called_once()
     pw["browser"].close.assert_called_once()

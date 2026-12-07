@@ -16,11 +16,13 @@
 # under the License.
 """Tests for the `echarts` widget's structured chartType/customize layer —
 the backend half of the merge described in `EchartsControls`'s docstring:
-`chartType` unset keeps `echartsOptions` fully authoritative; set, it drives
+`chartType` is required for validation and drives
 one series per `dataBinding` metric, styled by `customize.series` (matched by
 stable metric label, not position)."""
 
 from __future__ import annotations
+
+import pytest
 
 from superset.utils import json
 from superset.widgets.builtin import _metric_key, Echarts
@@ -151,9 +153,8 @@ def test_valid_control_values_pass_strict_validation() -> None:
     assert errors == []
 
 
-def test_raw_only_widget_without_chart_type_still_validates() -> None:
-    # Pre-existing raw-only echarts widgets carry neither chartType nor
-    # customize — must still validate cleanly (no forced migration).
+def test_raw_only_widget_without_chart_type_requires_selection() -> None:
+    """Raw options do not substitute for an explicit chart type selection."""
     widget = registry.get("echarts")
     assert widget is not None
     errors = widget.validate_control_values(
@@ -162,7 +163,19 @@ def test_raw_only_widget_without_chart_type_still_validates() -> None:
             "echartsOptions": {"series": [{"type": "pie", "data": []}]},
         }
     )
-    assert errors == []
+    assert ("chartType",) in [tuple(error["loc"]) for error in errors]
+
+
+@pytest.mark.parametrize("chart_type", [None, "", "pie"])
+def test_invalid_chart_type_is_rejected(chart_type: str | None) -> None:
+    """Chart type cannot be cleared or set outside the supported choices."""
+    errors = Echarts().validate_control_values(
+        {
+            "dataBinding": {"datasetId": 1, "metrics": ["count"]},
+            "chartType": chart_type,
+        }
+    )
+    assert ("chartType",) in [tuple(error["loc"]) for error in errors]
 
 
 def test_control_schema_rest_endpoint_exposes_chart_type_and_customize(
@@ -175,6 +188,7 @@ def test_control_schema_rest_endpoint_exposes_chart_type_and_customize(
     assert resp.status_code == 200
     schema = resp.get_json()["result"]
     assert "chartType" in schema["properties"]
+    assert "chartType" in schema["required"]
     assert schema["properties"]["chartType"]["x-options"] == [
         "bar",
         "line",

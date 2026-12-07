@@ -21,6 +21,42 @@ import { mmToPx, resolvePrintableArea } from './units';
 
 const NO_MARGINS = { top: 0, right: 0, bottom: 0, left: 0 };
 
+test.each([-1, NaN, Infinity, -Infinity])(
+  'rejects invalid margin %s',
+  value => {
+    expect(() =>
+      resolvePrintableArea({
+        paper: 'A4',
+        orientation: 'portrait',
+        marginsMm: { ...NO_MARGINS, left: value },
+      }),
+    ).toThrow('finite and valid');
+  },
+);
+
+test.each([0, -1, NaN, Infinity])(
+  'rejects invalid paper dimension %s',
+  value => {
+    expect(() =>
+      resolvePrintableArea({
+        paper: { widthMm: value, heightMm: 100 },
+        orientation: 'portrait',
+        marginsMm: NO_MARGINS,
+      }),
+    ).toThrow('finite and valid');
+  },
+);
+
+test('rejects a positive remaining width that floors to zero pixels', () => {
+  expect(() =>
+    resolvePrintableArea({
+      paper: 'A4',
+      orientation: 'portrait',
+      marginsMm: { ...NO_MARGINS, left: 209.99 },
+    }),
+  ).toThrow('no printable area');
+});
+
 test('converts millimetres to CSS px at 96px per inch', () => {
   expect(mmToPx(25.4)).toBe(96);
   expect(mmToPx(254)).toBe(960);

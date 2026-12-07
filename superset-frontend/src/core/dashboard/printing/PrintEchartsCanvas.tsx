@@ -27,6 +27,7 @@ interface PrintEchartsCanvasProps {
   height: number;
   option: EChartsCoreOption;
   onFinished: () => void;
+  onError: (message: string) => void;
 }
 
 export default function PrintEchartsCanvas({
@@ -34,15 +35,18 @@ export default function PrintEchartsCanvas({
   height,
   option,
   onFinished,
+  onError,
 }: PrintEchartsCanvasProps) {
   const divRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ECharts>();
   const pendingRender = useRef(false);
   const onFinishedRef = useRef(onFinished);
+  const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onFinishedRef.current = onFinished;
-  }, [onFinished]);
+    onErrorRef.current = onError;
+  }, [onFinished, onError]);
 
   useEffect(() => {
     if (!divRef.current) return undefined;
@@ -66,7 +70,14 @@ export default function PrintEchartsCanvas({
 
   useEffect(() => {
     pendingRender.current = true;
-    chartRef.current?.setOption(option, true);
+    try {
+      chartRef.current?.setOption({ ...option, animation: false }, true);
+    } catch (error) {
+      pendingRender.current = false;
+      onErrorRef.current(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }, [option]);
 
   return <div ref={divRef} style={{ width, height }} />;

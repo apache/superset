@@ -73,6 +73,7 @@ const CONTENT_HEIGHT_TYPES: ReadonlySet<string> = new Set([
   'markdown',
   'ag-grid-table',
   'filter.select',
+  'balloons',
 ]);
 
 /** The shortest a fixed-height block (a chart) is ever printed, in CSS px. */

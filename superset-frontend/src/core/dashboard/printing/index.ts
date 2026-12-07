@@ -18,6 +18,8 @@
  */
 
 export * from './types';
+export { generateCanvasPdf, getCanvasPrintSnapshot } from './printApi';
+export type { GeneratedCanvasPdf } from './printApi';
 export { default as CanvasPrintView } from './CanvasPrintView';
 export {
   captureCanvasSnapshot,

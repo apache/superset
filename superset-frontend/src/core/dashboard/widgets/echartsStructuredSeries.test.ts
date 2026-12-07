@@ -147,3 +147,16 @@ test('unmanaged raw ECharts properties survive the merge — only series is repl
     },
   ]);
 });
+
+test('structured charts create missing axes from grouping dimensions', () => {
+  const result = applyStructuredEchartsSeries(
+    {},
+    'bar',
+    ['count'],
+    [{ region: 'West', count: 3 }],
+    undefined,
+    ['region'],
+  );
+  expect(result.xAxis).toEqual({ type: 'category', data: ['West'] });
+  expect(result.yAxis).toEqual({ type: 'value' });
+});

@@ -19,6 +19,32 @@ under the License.
 
 # Dashboard v2 printing
 
+## Preview and download
+
+Enable `CANVAS_PDF_EXPORT`, add content to Canvas, and select **Print / Export
+PDF** in the header. Preview captures the Canvas definition and applied filters
+once. Choose a paper size, orientation and margins; **Apply settings** transforms
+that same snapshot and requests a replacement PDF. Data queries run again, so
+database results can change. Editing settings never updates Canvas layouts.
+
+**Download PDF** saves the exact Blob displayed in the preview, without another
+generation request. Invalid settings, loading, errors, and unapplied changes
+disable download. Closing preview aborts its client request and releases Blob
+URLs. Reopening captures a new session. Client cancellation does not guarantee
+that a synchronous server render stops.
+
+`printApi.ts` submits `{ snapshot, layout, title }` to
+`POST /api/v1/canvas_print/pdf` and receives PDF bytes. The backend stores only
+the temporary snapshot, not a downloadable PDF resource. The authenticated
+render browser visits `/dashboard/v2/print/:key/`, whose frontend page retrieves
+`{ result: payload }` from the owner-scoped snapshot endpoint. This page omits
+navigation and chat UI and exposes exactly one `.canvas-print-document` marker.
+Fetch failures and rendering exceptions must signal `data-print-status="failed"`
+rather than leave Chromium waiting for readiness.
+
+See [Canvas PDF export setup and verification](../../../../../docs/developer_docs/canvas-pdf-export.md)
+for runtime requirements and manual pagination checks.
+
 Frontend helpers that freeze the live Canvas, derive a print layout, and
 render that layout for the browser's print engine. `CanvasPrintView` consumes
 the detached snapshot and never replaces or mutates the active dashboard
@@ -53,7 +79,7 @@ Query-bound widgets use the shared Canvas query client and the captured filter
 values/scopes. Tables are rendered as semantic HTML so rows can continue over
 page boundaries; successful empty results show an explicit empty state.
 
-Supported leaf widgets are Markdown, ECharts, AG Grid-backed tables, metric
+Supported leaf widgets are Markdown, ECharts, static labelled balloons, AG Grid-backed tables, metric
 tiles, and filter summaries. Other leaf widget types remain visible as an
 unsupported-widget error and mark the document failed rather than disappearing
 from the PDF.
@@ -61,6 +87,9 @@ from the PDF.
 Print CSS keeps ordinary blocks together where possible, lets long tables
 continue with repeated headers, and does not clip content-height widgets.
 Chromium decides final page breaks after the continuous layout is rendered.
+Margins use CSS `@page` rules and matching Chromium PDF options, not root padding,
+so top and bottom margins repeat on every page. The document width is the
+printable content width; margins must not be subtracted again inside it.
 
 ## Units
 

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from flask import current_app as app, request, Response
 from flask_appbuilder.api import expose, protect, safe
@@ -25,7 +25,10 @@ from marshmallow import ValidationError
 from werkzeug.utils import secure_filename
 
 from superset.canvas_print.schemas import CanvasPdfRequestSchema
-from superset.commands.canvas_print.exceptions import CanvasPdfSnapshotNotFoundError
+from superset.commands.canvas_print.exceptions import (
+    CanvasPdfRenderError,
+    CanvasPdfSnapshotNotFoundError,
+)
 from superset.commands.canvas_print.export_pdf import ExportCanvasPdfCommand
 from superset.commands.canvas_print.snapshot import GetCanvasPrintSnapshotCommand
 from superset.commands.exceptions import CommandException
@@ -73,7 +76,7 @@ class CanvasPrintRestApi(BaseSupersetApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.export_pdf",
         log_to_statsd=False,
         snapshot=None,
-        layout=None
+        layout=None,
     )
     def export_pdf(self) -> Response:
         """Generate a PDF from a Canvas print snapshot.
@@ -127,6 +130,12 @@ class CanvasPrintRestApi(BaseSupersetApi):
               description: PDF generation timed out
         """
         max_bytes = app.config["CANVAS_PDF_MAX_REQUEST_BYTES"]
+        try:
+            reference_id = str(
+                UUID(request.headers.get("X-Canvas-Print-Reference", ""))
+            )
+        except ValueError:
+            reference_id = str(uuid4())
         if request.content_length is None or request.content_length > max_bytes:
             return self.response(413, message="Request body is too large.")
         try:
@@ -134,9 +143,22 @@ class CanvasPrintRestApi(BaseSupersetApi):
         except ValidationError as ex:
             return self.response_400(message=ex.messages)
         try:
+            logger.info("Canvas PDF generation reference_id=%s", reference_id)
             pdf = ExportCanvasPdfCommand(payload).run()
         except CommandException as ex:
-            return self.response(ex.status, message=str(ex.message))
+            blocks = ex.blocks if isinstance(ex, CanvasPdfRenderError) else []
+            logger.warning(
+                "Canvas PDF failed reference_id=%s status=%s blocks=%s",
+                reference_id,
+                ex.status,
+                blocks,
+            )
+            return self.response(
+                ex.status,
+                message=str(ex.message),
+                reference_id=reference_id,
+                blocks=blocks,
+            )
 
         filename = secure_filename(payload.get("title") or "") or DEFAULT_FILENAME
         response = Response(pdf, mimetype="application/pdf")

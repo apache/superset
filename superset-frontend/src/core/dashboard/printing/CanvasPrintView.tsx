@@ -139,7 +139,7 @@ function PrintRows({
               return (
                 <section
                   className={`canvas-print-block ${
-                    item.type === 'ag-grid-table'
+                    item.type === 'ag-grid-table' || item.type === 'balloons'
                       ? 'canvas-print-table-block'
                       : ''
                   }`}
@@ -209,7 +209,7 @@ function printStyles(layout: PrintLayout): string {
   return `
     @page {
       size: ${area.pageWidthPx}px ${area.pageHeightPx}px;
-      margin: 0;
+      margin: ${top}px ${right}px ${bottom}px ${left}px;
     }
 
     html, body {
@@ -219,10 +219,9 @@ function printStyles(layout: PrintLayout): string {
 
     .canvas-print-document {
       box-sizing: border-box;
-      width: ${area.pageWidthPx}px;
-      min-height: ${area.pageHeightPx}px;
+      width: ${area.contentWidthPx}px;
       margin: 0 auto;
-      padding: ${top}px ${right}px ${bottom}px ${left}px;
+      padding: 0;
       overflow: visible;
       color: #1f1f1f;
       background: #fff;
@@ -278,7 +277,14 @@ function printStyles(layout: PrintLayout): string {
 
     .canvas-print-table {
       width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
+    }
+
+    .canvas-print-balloons {
+      display: flex;
+      flex-wrap: wrap;
+      overflow-wrap: anywhere;
     }
 
     .canvas-print-table th,
@@ -288,6 +294,10 @@ function printStyles(layout: PrintLayout): string {
       text-align: left;
       vertical-align: top;
       overflow-wrap: anywhere;
+    }
+
+    .canvas-print-table th {
+      overflow-wrap: break-word;
     }
 
     .canvas-print-table thead {
@@ -352,7 +362,7 @@ export default function CanvasPrintView({
     };
     const fontPromise = document.fonts?.ready;
     if (fontPromise) {
-      void fontPromise.then(settle);
+      fontPromise.then(settle);
     } else {
       settle();
     }
@@ -383,6 +393,15 @@ export default function CanvasPrintView({
       data-print-contract-version={layout.version}
     >
       <style>{printStyles(layout)}</style>
+      <div hidden data-print-diagnostics>
+        {leafIds.map(id => (
+          <span
+            key={id}
+            data-print-block-id={id}
+            data-print-block-status={statuses[id] ?? 'loading'}
+          />
+        ))}
+      </div>
       {invalidContract ? (
         <Typography.Text type="danger" role="alert">
           The Canvas print snapshot and layout use incompatible versions.
