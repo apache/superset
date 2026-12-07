@@ -278,6 +278,34 @@ def test_writer_writes_real_dates(tmp_path: Path) -> None:
     assert row[2] == time(3, 4, 5)
 
 
+def test_writer_keeps_pre_1900_dates_as_text(tmp_path: Path) -> None:
+    """Excel counts days from 1900-01-01. Written as a date, 1800-01-01 comes
+    back 1799-12-31 -- silently a day out -- and a 0001-01-01 sentinel becomes
+    a negative serial shown as #VALUE!. Text is accurate where a date is not."""
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["a", "b", "c", "d"],
+        [
+            [
+                datetime(1800, 1, 2),
+                datetime(1, 1, 1),
+                date(1899, 12, 31),
+                date(1900, 1, 1),
+            ]
+        ],
+    )
+    writer.close()
+
+    row = _read_workbook(path)["data"][1]
+    assert row[0] == "1800-01-02T00:00:00"
+    assert row[1] == "0001-01-01T00:00:00"
+    assert row[2] == "1899-12-31"
+    # The epoch itself is representable and stays a real date.
+    assert row[3] == datetime(1900, 1, 1, 0, 0)
+
+
 def test_writer_drops_the_timezone_of_an_aware_timestamp(tmp_path: Path) -> None:
     """xlsx has nowhere to put an offset. Dropping it keeps the cell a real
     date, which is what the buffered export does with its frame too."""
