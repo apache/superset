@@ -314,6 +314,24 @@ const groupedTooltipFormData = {
   tooltip_metrics: ['qux'],
 };
 
+test('should keep the series limit ordering by the first plotted metric', () => {
+  const formData = {
+    ...groupedTooltipFormData,
+    series_limit: 5,
+    order_desc: true,
+  };
+  const [withTooltip] = buildQuery(formData).queries;
+  const [withoutTooltip] = buildQuery({
+    ...formData,
+    tooltip_metrics: [],
+  }).queries;
+  expect(withTooltip.orderby).toEqual([['count', false]]);
+  expect(withTooltip.orderby).toEqual(withoutTooltip.orderby);
+  expect(withTooltip.series_limit_metric).toEqual(
+    withoutTooltip.series_limit_metric,
+  );
+});
+
 test('should keep tooltip-only metrics through the pivot', () => {
   const [query] = buildQuery(groupedTooltipFormData).queries;
   const pivot = (query.post_processing || []).find(isPostProcessingPivot);
