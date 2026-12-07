@@ -35,6 +35,7 @@ import {
   getSSHPrivateKeysNeeded,
   getSSHPrivateKeyPasswordsNeeded,
   getEncryptedExtraFieldsNeeded,
+  getUnknownFields,
 } from 'src/views/CRUD/utils';
 import type {
   ListViewFetchDataConfig as FetchDataConfig,
@@ -610,7 +611,16 @@ interface ImportResourceState {
   sshPrivateKeyNeeded: string[];
   sshPrivateKeyPasswordNeeded: string[];
   encryptedExtraFieldsNeeded: FileEncryptedExtraFields[];
+  /** Fields the server does not recognise, as `<file>: <field path>`. */
+  unknownFields: string[];
+  /** Fields skipped by the last successful import, as `<file>: <field path>`. */
+  importWarnings: string[];
   failed: boolean;
+}
+
+interface ImportResponseJson {
+  message?: string;
+  warnings?: string[];
 }
 
 export function useImportResource(
@@ -626,6 +636,8 @@ export function useImportResource(
     sshPrivateKeyNeeded: [],
     sshPrivateKeyPasswordNeeded: [],
     encryptedExtraFieldsNeeded: [],
+    unknownFields: [],
+    importWarnings: [],
     failed: false,
   });
 
@@ -643,11 +655,13 @@ export function useImportResource(
       encryptedExtraSecrets: Record<string, Record<string, string>> = {},
       overwrite = false,
       overwriteAll = false,
+      ignoreUnknownFields = false,
     ) => {
       // Set loading state
       updateState({
         loading: true,
         failed: false,
+        importWarnings: [],
       });
 
       const RECOVERY_TEXT = t(
@@ -711,13 +725,20 @@ export function useImportResource(
           JSON.stringify(encryptedExtraSecrets),
         );
       }
+      /* The import bundle may contain fields this Superset version does not
+       * recognise; the user can choose to skip them.
+       */
+      if (ignoreUnknownFields) {
+        formData.append('ignore_unknown_fields', 'true');
+      }
 
       return SupersetClient.post({
         endpoint: `/api/v1/${resourceName}/import/`,
         body: formData,
         headers: { Accept: 'application/json' },
       })
-        .then(() => {
+        .then(({ json }) => {
+          const { warnings = [] } = json as ImportResponseJson;
           updateState({
             passwordsNeeded: [],
             alreadyExists: [],
@@ -725,6 +746,8 @@ export function useImportResource(
             sshPrivateKeyNeeded: [],
             sshPrivateKeyPasswordNeeded: [],
             encryptedExtraFieldsNeeded: [],
+            unknownFields: [],
+            importWarnings: warnings,
             failed: false,
           });
           return true;
@@ -767,6 +790,7 @@ export function useImportResource(
                   error.errors,
                 ),
                 alreadyExists: getAlreadyExists(error.errors),
+                unknownFields: getUnknownFields(error.errors),
               });
             }
             return false;
@@ -789,6 +813,8 @@ export function useImportResource(
       sshPrivateKeyNeeded: [],
       sshPrivateKeyPasswordNeeded: [],
       encryptedExtraFieldsNeeded: [],
+      unknownFields: [],
+      importWarnings: [],
     });
   }, [updateState]);
 

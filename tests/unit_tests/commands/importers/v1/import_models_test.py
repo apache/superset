@@ -79,7 +79,12 @@ def test_validate_logs_non_mapping_errors_as_warning(
     fallback branch, which is also logged at WARNING."""
 
     def _load_configs(
-        contents: Any, schemas: Any, passwords: Any, exceptions: Any, *args: Any
+        contents: Any,
+        schemas: Any,
+        passwords: Any,
+        exceptions: Any,
+        *args: Any,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         exceptions.append(ValidationError("something is wrong"))
         return {}
