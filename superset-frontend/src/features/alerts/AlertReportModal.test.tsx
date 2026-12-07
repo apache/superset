@@ -699,7 +699,7 @@ test('percent change shows direction choices and Fixed value hides them', async 
     name: /compare against/i,
   });
   await comboboxSelect(compareAgainst, 'Percent change', () =>
-    screen.getByText('Percent change'),
+    document.querySelector(selectedValueSelector('Percent change')),
   );
 
   const direction = screen.getByRole('combobox', { name: /direction/i });
@@ -727,7 +727,7 @@ test('not null hides comparison, direction, and consecutive run controls', async
   await comboboxSelect(
     screen.getByRole('combobox', { name: /compare against/i }),
     'Percent change',
-    () => screen.getByText('Percent change'),
+    () => document.querySelector(selectedValueSelector('Percent change')),
   );
   expect(
     screen.getByRole('combobox', { name: /direction/i }),
