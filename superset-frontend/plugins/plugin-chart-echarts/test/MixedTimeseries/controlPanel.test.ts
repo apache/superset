@@ -16,8 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { ComponentType } from 'react';
+import { QueryFormData } from '@superset-ui/core';
+import { Dataset } from '@superset-ui/chart-controls';
 import { ControlPanelsContainerProps } from '@superset-ui/chart-controls/types';
 import controlPanel from '../../src/MixedTimeseries/controlPanel';
+import { datasetMetadataCache } from '../../src/MixedTimeseries/multiDataset/datasetMetadata';
 
 // Narrow shape of the controls under test: enough to exercise `visibility`
 // without reaching for `any`.
@@ -51,6 +55,11 @@ const getControl = (controlName: string) => {
   return null;
 };
 
+const mockStandardizedControls = {
+  columns: ['gender', 'country'] as string[],
+  metrics: ['count', 'sum__spend'] as (string | object)[],
+};
+
 // Mock getStandardizedControls
 jest.mock('@superset-ui/chart-controls', () => {
   const actual = jest.requireActual('@superset-ui/chart-controls');
@@ -59,8 +68,15 @@ jest.mock('@superset-ui/chart-controls', () => {
     getStandardizedControls: jest.fn(() => ({
       popAllMetrics: jest.fn(() => []),
       popAllColumns: jest.fn(() => []),
+      controls: mockStandardizedControls,
     })),
   };
+});
+
+beforeEach(() => {
+  datasetMetadataCache.clear();
+  mockStandardizedControls.columns = ['gender', 'country'];
+  mockStandardizedControls.metrics = ['count', 'sum__spend'];
 });
 
 test('should have correct visibility for label_position', () => {
@@ -178,6 +194,7 @@ type MappedControl = {
   name: string;
   config: {
     validationDependencies?: string[];
+    shouldMapStateToProps?: () => boolean;
     mapStateToProps: (
       state: unknown,
       controlState?: { value?: unknown },
@@ -259,6 +276,7 @@ type LockedControl = {
     disableStash?: boolean;
     visibility?: (props: ControlPanelsContainerProps) => boolean;
     validationDependencies?: string[];
+    shouldMapStateToProps?: () => boolean;
     mapStateToProps?: (state: unknown) => {
       disabled?: boolean;
       disabledReason?: string;
@@ -421,4 +439,211 @@ test('stack switches are free when Dataset B is off, even with a stale formula f
   expect(stackCtrl.config.mapStateToProps?.(state)).toMatchObject({
     disabled: false,
   });
+});
+
+/* --------------------------------------------------------------------------
+ * Dataset B loaded: X-axis map, shared time grain, Query B datasource wrap
+ * ------------------------------------------------------------------------ */
+
+const datasetB = {
+  type: 'table',
+  table_name: 'orders',
+  columns: [
+    {
+      column_name: 'order_date',
+      is_dttm: true,
+      groupby: true,
+      type_generic: 2,
+    },
+    {
+      column_name: 'region',
+      is_dttm: false,
+      groupby: true,
+      type_generic: 1,
+    },
+  ],
+  metrics: [{ metric_name: 'sum__spend', expression: 'SUM(spend)' }],
+  time_grain_sqla: [
+    ['P1D', 'Day'],
+    ['P1W', 'Week'],
+  ],
+} as unknown as Dataset;
+
+const secondaryState = (overrides: Record<string, unknown> = {}) =>
+  ({
+    datasource: datasetA,
+    controls: {},
+    form_data: {
+      use_secondary_dataset: true,
+      datasource_b: '42__table',
+      x_axis: 'ds',
+      x_axis_b: 'order_date',
+      ...overrides,
+    },
+  }) as unknown as ControlPanelsContainerProps;
+
+test('datasource_b is shown only when Use a different dataset is on', () => {
+  const datasourceBCtrl = getControl('datasource_b') as unknown as {
+    config: {
+      visibility: (props: ControlPanelsContainerProps) => boolean;
+      shouldMapStateToProps: () => boolean;
+      mapStateToProps: (state: unknown) => {
+        currentXAxisB?: unknown;
+        sharedXAxis?: unknown;
+        primaryDataset?: Dataset;
+      };
+    };
+  };
+  expect(
+    datasourceBCtrl.config.visibility({
+      controls: { use_secondary_dataset: { value: true } },
+      form_data: {},
+    } as unknown as ControlPanelsContainerProps),
+  ).toBe(true);
+  expect(
+    datasourceBCtrl.config.visibility({
+      controls: { use_secondary_dataset: { value: false } },
+      form_data: {},
+    } as unknown as ControlPanelsContainerProps),
+  ).toBe(false);
+  expect(datasourceBCtrl.config.shouldMapStateToProps()).toBe(true);
+  expect(
+    datasourceBCtrl.config.mapStateToProps(
+      secondaryState({ x_axis_b: 'order_date', x_axis: 'ds' }),
+    ),
+  ).toMatchObject({
+    currentXAxisB: 'order_date',
+    sharedXAxis: 'ds',
+  });
+});
+
+test('x_axis_b lists Dataset B columns and validates the shared axis once loaded', () => {
+  datasetMetadataCache.set('42__table', datasetB);
+  const xAxisBCtrl = getControl('x_axis_b') as unknown as MappedControl;
+  expect(xAxisBCtrl.config.shouldMapStateToProps?.()).toBe(true);
+
+  const valid = xAxisBCtrl.config.mapStateToProps(secondaryState(), {
+    value: 'order_date',
+  });
+  expect(valid.choices).toEqual([['order_date', 'order_date']]);
+  expect(valid.externalValidationErrors).toEqual([]);
+
+  const missing = xAxisBCtrl.config.mapStateToProps(
+    secondaryState({ x_axis_b: '' }),
+    { value: '' },
+  );
+  expect(missing.externalValidationErrors).toEqual([
+    'Select the Dataset B column for the X-axis.',
+  ]);
+
+  const incompatible = xAxisBCtrl.config.mapStateToProps(
+    secondaryState({ x_axis_b: 'region' }),
+    { value: 'region' },
+  );
+  expect(incompatible.externalValidationErrors?.[0]).toMatch(/temporal/i);
+});
+
+test('x_axis_b becomes visible once Dataset B metadata is ready', () => {
+  const xAxisBCtrl = getControl('x_axis_b') as unknown as VisibilityControl;
+  expect(xAxisBCtrl.config.visibility(secondaryState())).toBe(false);
+  datasetMetadataCache.set('42__table', datasetB);
+  expect(xAxisBCtrl.config.visibility(secondaryState())).toBe(true);
+});
+
+test('time grain narrows to grains shared with Dataset B', () => {
+  datasetMetadataCache.set('42__table', datasetB);
+  const timeGrainCtrl = getControl(
+    'time_grain_sqla',
+  ) as unknown as MappedControl;
+  expect(timeGrainCtrl.config.shouldMapStateToProps?.()).toBe(true);
+
+  const props = timeGrainCtrl.config.mapStateToProps(secondaryState(), {
+    value: 'P1W',
+  });
+  expect(props.choices).toEqual([
+    ['P1D', 'Day'],
+    ['P1W', 'Week'],
+  ]);
+  expect(props.externalValidationErrors).toEqual([]);
+
+  const unsupported = timeGrainCtrl.config.mapStateToProps(secondaryState(), {
+    value: 'P1M',
+  });
+  expect(unsupported.choices).toEqual(
+    expect.arrayContaining([
+      ['P1D', 'Day'],
+      ['P1W', 'Week'],
+      ['P1M', 'Month'],
+    ]),
+  );
+  expect(unsupported.externalValidationErrors?.length).toBeGreaterThan(0);
+});
+
+test('Query B groupby maps columns from Dataset B once its metadata is cached', () => {
+  datasetMetadataCache.set('42__table', datasetB);
+  const groupbyBCtrl = getControl('groupby_b') as unknown as {
+    config: {
+      disableStash?: boolean;
+      shouldMapStateToProps: () => boolean;
+      mapStateToProps: (state: unknown) => {
+        options?: unknown;
+        columns?: unknown;
+      };
+      visibility: (props: ControlPanelsContainerProps) => boolean;
+    };
+  };
+  expect(groupbyBCtrl.config.disableStash).toBe(true);
+  expect(groupbyBCtrl.config.shouldMapStateToProps()).toBe(true);
+  expect(groupbyBCtrl.config.visibility(secondaryState())).toBe(true);
+
+  const mapped = groupbyBCtrl.config.mapStateToProps(secondaryState());
+  expect(mapped).toEqual(
+    expect.objectContaining({
+      options: datasetB.columns,
+      savedMetrics: datasetB.metrics,
+    }),
+  );
+});
+
+test('formula_label visibility follows the formula switch', () => {
+  const labelCtrl = getControl('formula_label') as unknown as LockedControl;
+  expect(labelCtrl.config.shouldMapStateToProps?.()).toBeUndefined();
+  expect(
+    labelCtrl.config.visibility?.(formulaState({ formula_enabled: true })),
+  ).toBe(true);
+  expect(
+    labelCtrl.config.visibility?.(formulaState({ formula_enabled: false })),
+  ).toBe(false);
+});
+
+test('formula and stack shouldMapStateToProps always recompute', () => {
+  const formulaCtrl = getControl('formula_enabled') as unknown as LockedControl;
+  const formulaText = getControl('formula') as unknown as LockedControl;
+  const stackCtrl = getControl('stack') as unknown as LockedControl;
+  expect(formulaCtrl.config.shouldMapStateToProps?.()).toBe(true);
+  expect(formulaText.config.shouldMapStateToProps?.()).toBe(true);
+  expect(stackCtrl.config.shouldMapStateToProps?.()).toBe(true);
+});
+
+test('formDataOverrides keeps Query B metrics and columns out of Query A', () => {
+  const overrides = config.formDataOverrides!;
+  const result = overrides({
+    metrics_b: ['sum__spend'],
+    groupby_b: ['country'],
+  } as unknown as QueryFormData);
+
+  expect(result.metrics).toEqual(['count']);
+  expect(result.groupby).toEqual(['gender']);
+  expect(mockStandardizedControls.metrics).toEqual(['sum__spend']);
+  expect(mockStandardizedControls.columns).toEqual(['country']);
+});
+
+test('secondary dataset loading control is a React component', () => {
+  const loadingCtrl = getControl('secondary_dataset_loading') as unknown as {
+    config: { type: ComponentType };
+  };
+  expect(typeof loadingCtrl.config.type).toBe('function');
+  // Invoke the component function with a stubbed Loading child path covered by
+  // the secondary-dataset component suite; here we only assert wiring.
+  expect(loadingCtrl.config.type.name).toMatch(/SecondaryDatasetLoading/i);
 });

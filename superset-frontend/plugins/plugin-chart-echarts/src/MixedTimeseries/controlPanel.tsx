@@ -21,7 +21,6 @@ import { t } from '@apache-superset/core/translation';
 import {
   ensureIsArray,
   QueryFormData,
-  SupersetClient,
   validateNonEmpty,
 } from '@superset-ui/core';
 import { AsyncSelect, Loading } from '@superset-ui/core/components';
@@ -58,6 +57,7 @@ import {
 import {
   datasetMetadataCache,
   fetchDatasetMetadata,
+  loadSecondaryDatasetOptions,
 } from './multiDataset/datasetMetadata';
 import { EchartsTimeseriesSeriesType } from '../Timeseries/types';
 import {
@@ -104,41 +104,6 @@ const USE_SECONDARY_DATASET = 'use_secondary_dataset';
 const DATASOURCE_B = 'datasource_b';
 const X_AXIS_B = 'x_axis_b';
 const SECONDARY_DATASET_LOADING = 'secondary_dataset_loading';
-
-/** Minimal rison string encoding (always quoted) for the dataset search. */
-const risonString = (value: string) =>
-  `'${value.replace(/!/g, '!!').replace(/'/g, "!'")}'`;
-
-const loadSecondaryDatasetOptions = (
-  search: string,
-  page: number,
-  pageSize: number,
-) => {
-  const q =
-    '(columns:!(id,table_name,schema,datasource_type),' +
-    `filters:!((col:table_name,opr:ct,value:${risonString(search)})),` +
-    'order_column:table_name,order_direction:asc,' +
-    `page:${page},page_size:${pageSize})`;
-  return SupersetClient.get({
-    endpoint: `/api/v1/dataset/?q=${encodeURIComponent(q)}`,
-  }).then(({ json }) => ({
-    data: ensureIsArray(json?.result).map(
-      (item: {
-        id: number;
-        table_name: string;
-        schema?: string;
-        datasource_type?: string;
-      }) => ({
-        value: `${item.id}__${item.datasource_type || 'table'}`,
-        label: item.schema
-          ? `${item.table_name} (${item.schema})`
-          : item.table_name,
-        table_name: item.table_name,
-      }),
-    ),
-    totalCount: json?.count ?? 0,
-  }));
-};
 
 /**
  * Reads a control value, preferring form data. When the explore reducer

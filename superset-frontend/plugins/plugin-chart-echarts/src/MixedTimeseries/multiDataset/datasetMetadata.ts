@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { SupersetClient } from '@superset-ui/core';
+import { ensureIsArray, SupersetClient } from '@superset-ui/core';
 import { Dataset } from '@superset-ui/chart-controls';
 
 /**
@@ -25,6 +25,10 @@ import { Dataset } from '@superset-ui/chart-controls';
  */
 export const datasetMetadataCache = new Map<string, Dataset>();
 const datasetMetadataRequests = new Map<string, Promise<Dataset>>();
+
+/** Minimal rison string encoding (always quoted) for the dataset search. */
+const risonString = (value: string) =>
+  `'${value.replace(/!/g, '!!').replace(/'/g, "!'")}'`;
 
 /**
  * Loads dataset metadata from the explore API, caching the result and sharing
@@ -57,4 +61,39 @@ export function fetchDatasetMetadata(uid: string): Promise<Dataset> {
     });
   datasetMetadataRequests.set(uid, request);
   return request;
+}
+
+/**
+ * Async options loader for the Dataset B picker. Searches datasets by table
+ * name and returns uid values ("<id>__<type>") for the control.
+ */
+export function loadSecondaryDatasetOptions(
+  search: string,
+  page: number,
+  pageSize: number,
+) {
+  const q =
+    '(columns:!(id,table_name,schema,datasource_type),' +
+    `filters:!((col:table_name,opr:ct,value:${risonString(search)})),` +
+    'order_column:table_name,order_direction:asc,' +
+    `page:${page},page_size:${pageSize})`;
+  return SupersetClient.get({
+    endpoint: `/api/v1/dataset/?q=${encodeURIComponent(q)}`,
+  }).then(({ json }) => ({
+    data: ensureIsArray(json?.result).map(
+      (item: {
+        id: number;
+        table_name: string;
+        schema?: string;
+        datasource_type?: string;
+      }) => ({
+        value: `${item.id}__${item.datasource_type || 'table'}`,
+        label: item.schema
+          ? `${item.table_name} (${item.schema})`
+          : item.table_name,
+        table_name: item.table_name,
+      }),
+    ),
+    totalCount: json?.count ?? 0,
+  }));
 }
