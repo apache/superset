@@ -171,6 +171,13 @@ _TEMPORAL_NUM_FORMATS = {
 }
 
 
+# Excel counts days from 1900-01-01, so anything earlier has no serial to be
+# stored as. Written as a date, 1800-01-01 comes back a day out (1799-12-31)
+# and a 0001-01-01 sentinel becomes a negative serial Excel renders as
+# ``#VALUE!``. Text is accurate where a date cannot be.
+_EXCEL_EPOCH = datetime(1900, 1, 1)
+
+
 def _as_naive_temporal(value: Any) -> tuple[str, Any] | None:
     """``(kind, value)`` for a cell Excel can hold as a real date, else ``None``.
 
@@ -178,16 +185,20 @@ def _as_naive_temporal(value: Any) -> tuple[str, Any] | None:
     way to carry one; this is what the buffered Excel export does with its
     frame as well (``_drop_timezone`` in ``superset.utils.excel``), so the two
     exports of the same data agree.
+
+    ``None`` for a date Excel cannot represent, which leaves it as the ISO
+    text it was before: wrong-but-silent is worse than plain.
     """
     # bool is a subclass of int, not of date, but check it first so the
     # ordering of these branches never has to be reasoned about again.
     if isinstance(value, bool):
         return None
     if isinstance(value, datetime):
-        return "datetime", value.replace(tzinfo=None) if value.tzinfo else value
+        naive = value.replace(tzinfo=None) if value.tzinfo else value
+        return ("datetime", naive) if naive >= _EXCEL_EPOCH else None
     # datetime is a subclass of date, so this is reached only by plain dates.
     if isinstance(value, date):
-        return "date", value
+        return ("date", value) if value >= _EXCEL_EPOCH.date() else None
     if isinstance(value, time):
         return "time", value.replace(tzinfo=None) if value.tzinfo else value
     return None
