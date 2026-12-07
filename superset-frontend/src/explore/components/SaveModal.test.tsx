@@ -23,10 +23,12 @@ import { bindActionCreators } from 'redux';
 import {
   fireEvent,
   render,
+  userEvent,
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import RealAsyncSelect from '@superset-ui/core/components/Select/AsyncSelect';
 import type {
   SelectValue,
   SelectOptionsPagePromise,
@@ -214,6 +216,85 @@ test('renders the right footer buttons', () => {
       name: 'Save',
     }),
   ).toBeInTheDocument();
+});
+
+test('requires a non-blank chart name for both save actions', () => {
+  const { getByRole, getByTestId } = setup({}, queryStore);
+  fireEvent.click(getByRole('radio', { name: 'Save as...' }));
+  fireEvent.change(getByTestId('mock-async-select'), {
+    target: { value: 'New dashboard' },
+  });
+  const chartName = getByTestId('new-chart-name');
+  const save = getByRole('button', { name: 'Save' });
+  const saveAndGo = getByRole('button', { name: 'Save & go to dashboard' });
+
+  fireEvent.change(chartName, { target: { value: ' \u00A0\uFEFF' } });
+  expect(chartName).toHaveAttribute('aria-invalid', 'true');
+  expect(chartName).toHaveAccessibleDescription('Chart name is required');
+  expect(save).toBeDisabled();
+  expect(saveAndGo).toBeDisabled();
+
+  fireEvent.change(chartName, { target: { value: '  Chart name  ' } });
+  expect(save).toBeEnabled();
+  expect(saveAndGo).toBeEnabled();
+});
+
+test('requires a non-blank name for a pasted new dashboard', async () => {
+  const selectModule = jest.requireMock<
+    typeof import('@superset-ui/core/components/Select')
+  >('@superset-ui/core/components/Select');
+  const dashboardSelectMock = jest
+    .spyOn(selectModule, 'AsyncSelect')
+    .mockImplementation(props => <RealAsyncSelect {...props} />);
+
+  try {
+    fetchMock.removeRoutes();
+    fetchMock.get('glob:*/api/v1/dashboard/?q=*', {
+      result: [{ id: 1, dashboard_title: 'Existing dashboard' }],
+      count: 1,
+    });
+
+    const { getByRole, findByRole, getByTestId, getByLabelText, queryByText } =
+      setup({}, queryStore);
+    fireEvent.change(getByTestId('new-chart-name'), {
+      target: { value: 'Chart name' },
+    });
+    const dashboardSelect = getByRole('combobox', {
+      name: 'Select a dashboard',
+    });
+    const save = getByRole('button', { name: 'Save' });
+    const saveAndGo = getByRole('button', { name: 'Save & go to dashboard' });
+    expect(save).toBeEnabled();
+
+    await userEvent.click(dashboardSelect);
+    await findByRole('option', { name: 'Existing dashboard' });
+    fireEvent.paste(dashboardSelect, {
+      clipboardData: { getData: () => ' \u00A0\uFEFF' },
+    });
+    await waitFor(() =>
+      expect(dashboardSelect).toHaveAccessibleDescription(
+        'You must pick a name for the new dashboard',
+      ),
+    );
+    expect(dashboardSelect).toHaveAttribute('aria-invalid', 'true');
+    expect(
+      queryByText('A new dashboard will be created.'),
+    ).not.toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(saveAndGo).toBeDisabled();
+
+    await userEvent.click(getByLabelText('close-circle'));
+    expect(save).toBeEnabled();
+    expect(saveAndGo).toBeDisabled();
+
+    fireEvent.paste(dashboardSelect, {
+      clipboardData: { getData: () => 'New dashboard' },
+    });
+    await waitFor(() => expect(saveAndGo).toBeEnabled());
+    expect(save).toBeEnabled();
+  } finally {
+    dashboardSelectMock.mockRestore();
+  }
 });
 
 test('initializes chart name from current Explore slice name', () => {
