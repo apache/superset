@@ -30,7 +30,8 @@ import { CHART_TYPE, TAB_TYPE } from 'src/dashboard/util/componentTypes';
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
  * partial: done with failures; ready: all loaded; failed: the dashboard
- * itself could not load (e.g. a guest token without access).
+ * itself could not load (e.g. a guest token without access), or a filter it
+ * waits on before rendering failed.
  */
 export type DashboardLoadStatus = 'loading' | 'ready' | 'partial' | 'failed';
 
@@ -203,11 +204,30 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
   });
 }
 
+/**
+ * Returns true when a failed filter is holding the whole dashboard back. The
+ * dashboard waits for every `requiredFirst` filter (e.g. "Select first filter
+ * value by default") to have a value before it renders (`useNativeFilters`),
+ * so if that filter's query failed the charts never query and it can't
+ * recover on its own.
+ */
+function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
+  if (!state.failedNativeFilterIds?.size) return false;
+  return Object.values(state.nativeFilters?.filters ?? {}).some(
+    filter =>
+      filter?.type === NativeFilterType.NativeFilter &&
+      filter.requiredFirst === true &&
+      filter.filterType !== 'filter_time' &&
+      state.failedNativeFilterIds?.has(filter.id) &&
+      state.dataMask?.[filter.id]?.filterState?.value === undefined,
+  );
+}
+
 /** Counts the visible charts and works out the dashboard status. */
 export function summarizeLoadState(
   state: LoadTrackerInput,
 ): DashboardLoadState {
-  if (state.dashboardLoadFailed) {
+  if (state.dashboardLoadFailed || hasBlockingFailedFilter(state)) {
     return {
       status: 'failed',
       totalCharts: 0,

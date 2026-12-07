@@ -305,12 +305,11 @@ const FilterValue: FC<FilterValueProps> = ({
   // A filter whose query failed shows an error instead of its control, so
   // its value is never applied. Record that while the error is shown, so the
   // embedded load tracker does not wait on this filter forever.
-  const filterId = filter.id;
   useEffect(() => {
-    if (!error) return undefined;
-    markNativeFilterLoadError(filterId);
-    return () => clearNativeFilterLoadError(filterId);
-  }, [error, filterId]);
+    if (!error || isCustomization) return undefined;
+    markNativeFilterLoadError(id);
+    return () => clearNativeFilterLoadError(id);
+  }, [error, id, isCustomization]);
 
   useEffect(() => {
     if (!inViewFirstTime) {

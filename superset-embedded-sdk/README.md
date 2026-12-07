@@ -307,7 +307,7 @@ dashboard.observeChartFailure(({ chartId, chartName, errorMessage }) => {
 
 `ready` and `partial` wait for native filters with a default value to be applied, so the charts' results are already filtered. Without that wait, a dashboard with a default filter would go `ready`, then `loading` while the charts query again with the filter, then `ready` again.
 
-A filter that cannot apply its value is not waited for, so it never holds the status at `loading`. That covers every filter when the filter bar is turned off with `filters: { visible: false }`, and a filter whose own query fails (the filter bar shows an error in its place). In both cases the charts load without that filter's value.
+A filter that cannot apply its value is not waited for, so it never holds the status at `loading`. That covers every filter when the filter bar is turned off with `filters: { visible: false }`, and a filter whose own query fails (the filter bar shows an error in its place). In both cases the charts load without that filter's value. The exception is a filter set to "Select first filter value by default": the dashboard waits for it to pick a value before showing any charts, so if its query fails the status is `failed`.
 
 Only the charts in the tab or tabs the user is looking at are counted. Charts in other tabs are ignored until the user opens that tab. A dashboard without tabs counts every chart. A chart whose query was cancelled counts as loaded.
 

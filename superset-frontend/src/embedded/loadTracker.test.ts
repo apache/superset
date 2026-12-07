@@ -341,6 +341,26 @@ test('summarizeLoadState does not wait for a filter whose query failed', () => {
   ).toBe('loading');
 });
 
+test('summarizeLoadState is failed when a filter the dashboard waits on fails', () => {
+  // A requiredFirst filter (e.g. defaultToFirstItem) holds back the whole
+  // dashboard until it has a value, so if its query fails nothing renders.
+  const loaded = makeState({ charts: { 1: { status: 'success' } } });
+  const requiredFirst = (value: unknown) => {
+    const state = withFilter(loaded, value);
+    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+      requiredFirst: true,
+      filterType: 'filter_select',
+    });
+    return {
+      ...state,
+      failedNativeFilterIds: new Set(['NATIVE_FILTER-1']),
+    };
+  };
+  expect(summarizeLoadState(requiredFirst(undefined)).status).toBe('failed');
+  // It already has a value, so the dashboard rendered; just skip the filter.
+  expect(summarizeLoadState(requiredFirst(['CA'])).status).toBe('ready');
+});
+
 test('summarizeLoadState is failed when the dashboard failed to load', () => {
   const state = {
     ...makeState({ hydrated: false }),
