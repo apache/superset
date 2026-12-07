@@ -227,6 +227,25 @@ def test_writer_writes_one_sheet_per_chart(tmp_path: Path) -> None:
     assert sheets["20 - Second"] == [["c"], ["x"]]
 
 
+def test_writer_keeps_url_like_strings_verbatim(tmp_path: Path) -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["col"], [[value] for value in values])
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert [row[0] for row in sheets["data"][1:]] == values
+
+
 def test_writer_quotes_formula_cells(tmp_path: Path) -> None:
     path = str(tmp_path / "out.xlsx")
     writer = StreamingXlsxWriter(path)
