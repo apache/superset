@@ -85,6 +85,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
             rows: data.rows,
             theme: theme as unknown as Record<string, unknown>,
           },
+          option,
         );
         const palette =
           getCategoricalSchemeRegistry().get(scheme)?.colors ?? [];

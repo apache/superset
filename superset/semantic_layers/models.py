@@ -35,6 +35,7 @@ from sqlalchemy import Column, ForeignKey, Integer, String, Text
 from sqlalchemy.engine.base import Connection
 from sqlalchemy.orm import Mapped, object_session, relationship, Session
 from sqlalchemy.orm.mapper import Mapper
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy_utils import UUIDType
 from sqlalchemy_utils.types.json import JSONType
 from superset_core.semantic_layers.layer import (
@@ -60,7 +61,7 @@ from superset.exceptions import (
 )
 from superset.explorables.base import TimeGrainDict
 from superset.extensions import db, encrypted_field_factory
-from superset.models.helpers import AuditMixinNullable, QueryResult
+from superset.models.helpers import AuditMixinNullable, QueryResult, SoftDeleteMixin
 from superset.result_set import stringify_extension_columns
 from superset.semantic_layers.capabilities import supported_view_features
 from superset.semantic_layers.dimension_resolution import (
@@ -85,6 +86,11 @@ from superset.semantic_layers.mapper import get_results
 from superset.semantic_layers.registry import registry
 from superset.utils import json
 from superset.utils.core import GenericDataType, TIME_COMPARISON
+from superset.utils.sqlalchemy_events import (
+    DeleteListenerDeclaration,
+    DeleteListenerEffect,
+    register_delete_listener,
+)
 
 if TYPE_CHECKING:
     from superset.superset_typing import ExplorableData, QueryObjectDict
@@ -206,12 +212,13 @@ class SemanticLayer(AuditMixinNullable, Model):
     # Permission string for FAB's datasource_access PVM mechanism.
     perm = Column(String(1000), nullable=True)
 
-    # Semantic views relationship
+    # The database refuses to delete a layer that still has views, so the ORM
+    # must neither delete nor orphan them: ``passive_deletes="all"`` leaves loaded
+    # views untouched and lets the restrictive foreign key decide.
     semantic_views: Mapped[list[SemanticView]] = relationship(
         "SemanticView",
         back_populates="semantic_layer",
-        cascade="all, delete-orphan",
-        passive_deletes=True,
+        passive_deletes="all",
     )
 
     def __repr__(self) -> str:
@@ -262,16 +269,6 @@ class SemanticLayer(AuditMixinNullable, Model):
         security_manager.semantic_layer_before_update(mapper, connection, target)
 
     @staticmethod
-    def before_delete(
-        mapper: Mapper,
-        connection: Connection,
-        target: "SemanticLayer",
-    ) -> None:
-        from superset import security_manager
-
-        security_manager.semantic_layer_before_delete(mapper, connection, target)
-
-    @staticmethod
     def after_delete(
         mapper: Mapper,
         connection: Connection,
@@ -319,11 +316,12 @@ class SemanticLayer(AuditMixinNullable, Model):
         return SemanticBindingMemo.for_layer(self).bind(self)[0]
 
 
-class SemanticView(AuditMixinNullable, Model):
+class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
     """
     Semantic view model.
 
-    A semantic view represents a queryable view within a semantic layer.
+    A semantic view represents a queryable view within a semantic layer. With
+    ``SOFT_DELETE`` on, deleting a view archives it, like a dataset.
     """
 
     __tablename__ = "semantic_views"
@@ -359,7 +357,7 @@ class SemanticView(AuditMixinNullable, Model):
     # Semantic layer relationship
     semantic_layer_uuid = Column(
         UUIDType(binary=True),
-        ForeignKey("semantic_layers.uuid", ondelete="CASCADE"),
+        ForeignKey("semantic_layers.uuid"),
         nullable=False,
     )
     semantic_layer: SemanticLayer = relationship(
@@ -370,6 +368,20 @@ class SemanticView(AuditMixinNullable, Model):
 
     def __repr__(self) -> str:
         return self.name or str(self.uuid)
+
+    @classmethod
+    def restore_audience_clause(cls, user_id: int | None) -> ColumnElement[bool]:
+        """Match the archived views a non-admin may list and restore.
+
+        Semantic views have no editors, so the audience is the creator, the
+        same person who may delete the view. Guests and anonymous callers
+        never match, including views whose creator was deleted.
+        """
+        from superset import security_manager
+
+        if user_id is None or security_manager.is_guest_user():
+            return sa.false()
+        return cls.created_by_fk == user_id
 
     def get_perm(self, layer_name: str | None = None) -> str:
         """Compute the permission string for this semantic view."""
@@ -1054,9 +1066,17 @@ class SemanticView(AuditMixinNullable, Model):
 
 sa.event.listen(SemanticLayer, "after_insert", SemanticLayer.after_insert)
 sa.event.listen(SemanticLayer, "before_update", SemanticLayer.before_update)
-sa.event.listen(SemanticLayer, "before_delete", SemanticLayer.before_delete)
 sa.event.listen(SemanticLayer, "after_delete", SemanticLayer.after_delete)
 
 sa.event.listen(SemanticView, "after_insert", SemanticView.after_insert)
 sa.event.listen(SemanticView, "before_update", SemanticView.before_update)
-sa.event.listen(SemanticView, "after_delete", SemanticView.after_delete)
+# Declared so the purge registry knows this listener's permission effect;
+# purge deletes rows with Core, so its policy removes the permission itself.
+register_delete_listener(
+    DeleteListenerDeclaration(
+        SemanticView,
+        "datasource_permission_cleanup",
+        DeleteListenerEffect.PERMISSION_ARTIFACT,
+        SemanticView.after_delete,
+    )
+)

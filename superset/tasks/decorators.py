@@ -523,7 +523,7 @@ class TaskWrapper(Generic[P]):
     ) -> None:
         """After the inline body returned, write the terminal status via atomic
         conditional transitions: TIMED_OUT / ABORTED when an abort was detected, or
-        IN_PROGRESS → SUCCESS on normal completion (a no-op if concurrently aborted).
+        IN_PROGRESS/ABORTING → SUCCESS on normal completion.
         """
         from superset.commands.tasks.internal_update import (
             InternalStatusTransitionCommand,
@@ -546,12 +546,13 @@ class TaskWrapper(Generic[P]):
                 new_status.value,
             )
             return
-        # Normal completion - atomic IN_PROGRESS → SUCCESS (a no-op if the task was
-        # concurrently aborted).
+        # Normal completion - also allow ABORTING → SUCCESS for a cancel that
+        # landed after the body returned, so the caller never gets a nonterminal
+        # task (mirrors the async executor).
         if InternalStatusTransitionCommand(
             task_uuid=task_uuid,
             new_status=TaskStatus.SUCCESS,
-            expected_status=TaskStatus.IN_PROGRESS,
+            expected_status=[TaskStatus.IN_PROGRESS, TaskStatus.ABORTING],
             set_ended_at=True,
         ).run():
             logger.debug(
@@ -561,8 +562,8 @@ class TaskWrapper(Generic[P]):
             )
         else:
             logger.info(
-                "Task %s (uuid=%s) IN_PROGRESS → SUCCESS failed "
-                "(may have been aborted concurrently)",
+                "Task %s (uuid=%s) completion transition failed "
+                "(task may already be in terminal state)",
                 self.name,
                 task_uuid,
             )

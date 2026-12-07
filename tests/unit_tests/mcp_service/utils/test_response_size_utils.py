@@ -1275,13 +1275,8 @@ class TestTruncateQueryResult:
         assert result["row_count"] == len(result["rows"])
         assert result["row_count"] < 200
 
-    def test_single_oversized_row_is_kept_anyway(self) -> None:
-        """A single row that alone exceeds the limit is still returned.
-
-        ``truncate_query_result`` always keeps >=1 row when the original
-        list is non-empty; it is the caller's (middleware) job to reject
-        a still-oversized result rather than ship it silently.
-        """
+    def test_metadata_exceeding_limit_remains_for_caller_to_reject(self) -> None:
+        """The caller must reject a response when even empty-row metadata cannot fit."""
         response = {
             "status": "success",
             "rows": [{"col": "x" * 5000}] * 3,
@@ -1290,7 +1285,8 @@ class TestTruncateQueryResult:
         result, was_truncated, notes = truncate_query_result(response, 50)
         assert was_truncated is True
         assert isinstance(result, dict)
-        assert len(result["rows"]) == 1
+        assert result["rows"] == []
+        assert get_response_size_bytes(result) > 50
         assert notes
 
     @pytest.mark.parametrize("marker", ["", "\n[CSV truncated]"])
@@ -1428,3 +1424,34 @@ def test_dashboard_datasets_zero_caps_as_strings_have_honest_size_advice(
     assert "get_dataset_info" in error
     assert "'max_columns'" not in error
     assert "'max_metrics'" not in error
+
+
+@pytest.mark.parametrize(
+    "tool_name", ["execute_sql", "get_chart_data", "query_dataset"]
+)
+def test_zero_row_note_has_byte_limit_and_column_advice(tool_name: str) -> None:
+    """A row wider than the budget needs column advice, not only a row limit."""
+    field = "data" if tool_name == "query_dataset" else "rows"
+    result, truncated, notes = truncate_query_result(
+        {field: [{"value": "x" * 10_000}], "row_count": 1},
+        1000,
+        tool_name=tool_name,
+    )
+    assert truncated
+    assert isinstance(result, dict)
+    assert result[field] == []
+    assert "(limit ~1,000 bytes)" in notes[0]
+    assert "No single row fits; select fewer columns." in notes[0]
+
+
+def test_multi_query_zero_row_note_has_column_advice() -> None:
+    """Multi-query chart rows share the same zero-row recovery advice."""
+    result, truncated, notes = truncate_query_result(
+        {"data": [], "query_results": [{"data": [{"value": "x" * 10_000}]}]},
+        1000,
+        tool_name="get_chart_data",
+    )
+    assert isinstance(result, dict)
+    assert truncated
+    assert result["query_results"][0]["data"] == []
+    assert "No single row fits; select fewer columns." in notes[0]

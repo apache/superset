@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -25,6 +26,20 @@ from superset.commands.security.delete import DeleteRLSRuleCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.utils.core import RowLevelSecurityFilterType
+
+
+@pytest.fixture(autouse=True)
+def _rule_tables_from_mock() -> Iterator[None]:
+    """Serve a mocked rule's bindings from its ``tables`` attribute.
+
+    The lookup that includes archived datasets runs against a real ORM in
+    ``rls_archived_tables_test.py``.
+    """
+    with patch(
+        "superset.daos.security.RLSDAO.get_tables",
+        side_effect=lambda rule: rule.tables,
+    ):
+        yield
 
 
 def _mock_tables(*table_ids: int) -> list[MagicMock]:
