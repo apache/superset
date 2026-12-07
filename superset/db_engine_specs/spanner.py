@@ -20,7 +20,11 @@ from sqlalchemy.sql.elements import ColumnClause
 from sqlalchemy.types import NullType
 
 from superset.constants import TimeGrain
-from superset.db_engine_specs.base import BaseEngineSpec, TimestampExpression
+from superset.db_engine_specs.base import (
+    BaseEngineSpec,
+    DatabaseCategory,
+    TimestampExpression,
+)
 
 
 class SpannerEngineSpec(BaseEngineSpec):
@@ -30,6 +34,33 @@ class SpannerEngineSpec(BaseEngineSpec):
     engine_name = "Google Cloud Spanner"
     default_driver = "spanner"
     drivers = {"spanner": "Google Cloud Spanner"}
+
+    metadata = {
+        "description": (
+            "Google Cloud Spanner is a fully managed, globally distributed "
+            "relational database. Superset supports its GoogleSQL dialect."
+        ),
+        "homepage_url": "https://cloud.google.com/spanner",
+        "categories": [
+            DatabaseCategory.CLOUD_GCP,
+            DatabaseCategory.PROPRIETARY,
+        ],
+        "pypi_packages": ["sqlalchemy-spanner"],
+        "connection_string": (
+            "spanner+spanner:///projects/{project_id}/instances/{instance_id}"
+            "/databases/{database_id}"
+        ),
+        "install_instructions": (
+            'echo "sqlalchemy-spanner" >> ./docker/requirements-local.txt'
+        ),
+        "notes": (
+            "Credentials come from Google application default credentials, for "
+            "example the GOOGLE_APPLICATION_CREDENTIALS environment variable. "
+            "Time grains truncate in UTC, so buckets start at midnight UTC. A "
+            "DATE column keeps its DATE type after grouping."
+        ),
+        "docs_url": "https://github.com/googleapis/python-spanner-sqlalchemy",
+    }
 
     _time_grain_expressions = {
         None: "{col}",
