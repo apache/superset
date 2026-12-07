@@ -843,6 +843,16 @@ const config: Config = {
       },
       { name: 'twitter:site', content: '@ApacheSuperset' },
     ],
+    // Changing the id re-shows the bar to visitors who dismissed it.
+    announcementBar: {
+      id: 'github-star',
+      content:
+        'If you like Apache Superset, give it a ⭐️ on <a target="_blank" rel="noopener noreferrer" href="https://github.com/apache/superset">GitHub</a>!',
+      // Darker than the brand teal so white text keeps 4.5:1 contrast.
+      backgroundColor: '#157389',
+      textColor: '#ffffff',
+      isCloseable: true,
+    },
     colorMode: {
       defaultMode: 'dark',
       disableSwitch: false,
@@ -943,9 +953,8 @@ const config: Config = {
           position: 'right',
         },
         {
-          href: 'https://github.com/apache/superset',
+          type: 'custom-githubStars',
           position: 'right',
-          className: 'github-button',
         },
       ],
     },

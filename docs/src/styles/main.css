@@ -164,21 +164,17 @@ a > span > svg {
   padding: 0;
 }
 
-.navbar .github-button {
-  background-image: url('/img/github.png');
-  background-size: contain;
-  width: 30px;
-  height: 30px;
-  margin-right: 10px;
+.navbar-github-stars {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 0 10px;
+  line-height: 0;
 }
 
 .navbar--dark {
   background-color: transparent;
   border-bottom: 1px solid rgba(24, 115, 132, 0.4);
-}
-
-.navbar--dark .github-button {
-  background-image: url('/img/github-dark.png');
 }
 
 .navbar__logo {
@@ -200,7 +196,7 @@ a > span > svg {
   }
 
   .navbar .get-started-button,
-  .navbar .github-button {
+  .navbar-github-stars {
     display: none;
   }
 
