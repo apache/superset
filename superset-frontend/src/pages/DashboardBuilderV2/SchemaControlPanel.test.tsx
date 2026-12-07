@@ -121,6 +121,35 @@ const mount = (type: string, props?: Record<string, unknown>) => {
   return id;
 };
 
+test('required chart type shows a required label and cannot be cleared after selection', async () => {
+  mockPost({
+    type: 'object',
+    required: ['chartType'],
+    properties: {
+      chartType: {
+        type: 'string',
+        title: 'Chart type',
+        enum: ['bar', 'line', 'scatter'],
+        'x-control': 'select',
+        'x-options': ['bar', 'line', 'scatter'],
+      },
+    },
+  });
+  const id = mount('echarts', {});
+  const input = await screen.findByRole('combobox', { name: 'Chart type' });
+  expect(screen.getByText('Chart type').closest('label')).toHaveClass(
+    'ant-form-item-required',
+  );
+  expect(provider.getNode(id)?.props?.chartType).toBeUndefined();
+  await selectOption('bar', 'Chart type');
+  await waitFor(() =>
+    expect(provider.getNode(id)?.props?.chartType).toBe('bar'),
+  );
+  expect(
+    input.closest('.ant-select')?.querySelector('.ant-select-clear'),
+  ).toBeNull();
+});
+
 test('fetches the backend control schema for the widget type and renders it', async () => {
   mount('metric-tile', { dataBinding: { datasetId: 1, metrics: ['count'] } });
 

@@ -173,6 +173,7 @@ function EchartsCanvas({
 }) {
   const divRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ECharts>();
+  const [renderError, setRenderError] = useState<string>();
   // The click listener is bound once, in the same effect that creates the
   // chart instance — re-binding it on every `onPointClick` identity change
   // would mean adding/removing an ECharts listener on every render for no
@@ -206,10 +207,24 @@ function EchartsCanvas({
     // notMerge: true — an AI edit can change series/axis shapes drastically
     // between calls (e.g. pie -> bar), so stale config from the previous
     // option must not linger.
-    chartRef.current?.setOption(option, true);
+    try {
+      chartRef.current?.setOption(option, true);
+      setRenderError(undefined);
+    } catch (error) {
+      setRenderError(error instanceof Error ? error.message : String(error));
+    }
   }, [option]);
 
-  return <div ref={divRef} style={{ width, height }} />;
+  return (
+    <>
+      <div ref={divRef} style={{ width, height }} />
+      {renderError && (
+        <Typography.Text type="danger" role="alert">
+          {renderError}
+        </Typography.Text>
+      )}
+    </>
+  );
 }
 
 /**
@@ -328,10 +343,13 @@ export default function ChartWidget({ nodeId }: { nodeId: string }) {
   }, [bindingKey]);
 
   const chartType = node?.props?.chartType as
-    EchartsChartType | null | undefined;
+    | EchartsChartType
+    | null
+    | undefined;
   const customizeSeries = (
     node?.props?.customize as
-      { series?: Record<string, SeriesOverrideValue> } | undefined
+      | { series?: Record<string, SeriesOverrideValue> }
+      | undefined
   )?.series;
   const chrome = node?.props?.chrome as EchartsChromeValue | undefined;
 
@@ -347,6 +365,7 @@ export default function ChartWidget({ nodeId }: { nodeId: string }) {
       (dataBinding?.metrics ?? []) as QueryFormMetric[],
       rows,
       customizeSeries,
+      dataBinding?.dimensions,
     );
     const withStructuredChrome = applyStructuredChrome(
       withStructuredSeries,
@@ -370,6 +389,10 @@ export default function ChartWidget({ nodeId }: { nodeId: string }) {
   ]);
 
   if (!node) return null;
+  const missingSeries =
+    option &&
+    (!option.series ||
+      (Array.isArray(option.series) && option.series.length === 0));
 
   return (
     <div
@@ -437,14 +460,24 @@ export default function ChartWidget({ nodeId }: { nodeId: string }) {
           <Loading position="inline-centered" size="s" />
         </Flex>
       )}
-      {!error && option && size.width > 0 && size.height > 0 && (
-        <EchartsCanvas
-          width={size.width}
-          height={size.height}
-          option={option}
-          onPointClick={handlePointClick}
-        />
+      {!error && missingSeries && (
+        <Typography.Text type="secondary">
+          Choose a chart type and metric, or configure ECharts series in the
+          JSON editor.
+        </Typography.Text>
       )}
+      {!error &&
+        !missingSeries &&
+        option &&
+        size.width > 0 &&
+        size.height > 0 && (
+          <EchartsCanvas
+            width={size.width}
+            height={size.height}
+            option={option}
+            onPointClick={handlePointClick}
+          />
+        )}
     </div>
   );
 }

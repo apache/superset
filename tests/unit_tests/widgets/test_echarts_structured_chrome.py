@@ -92,6 +92,7 @@ def test_valid_chrome_control_values_pass_strict_validation() -> None:
     errors = widget.validate_control_values(
         {
             "dataBinding": {"datasetId": 1, "metrics": ["count"]},
+            "chartType": "bar",
             "chrome": {
                 "titleText": "Sales",
                 "legendShow": False,
@@ -137,7 +138,7 @@ def test_a_widget_without_any_chrome_still_validates_cleanly() -> None:
     widget = registry.get("echarts")
     assert widget is not None
     errors = widget.validate_control_values(
-        {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+        {"dataBinding": {"datasetId": 1, "metrics": ["count"]}, "chartType": "bar"}
     )
     assert errors == []
 
@@ -156,6 +157,7 @@ def test_validate_rest_endpoint_accepts_chrome_fields(client, full_api_access) -
             {
                 "control_values": {
                     "dataBinding": {"datasetId": 1, "metrics": ["count"]},
+                    "chartType": "bar",
                     "chrome": {"titleText": "Sales", "legendShow": False},
                 }
             }

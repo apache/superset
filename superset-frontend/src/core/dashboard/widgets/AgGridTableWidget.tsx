@@ -105,9 +105,12 @@ export default function AgGridTableWidget({ nodeId }: { nodeId: string }) {
 
   if (!node) return null;
 
-  const columnDefs =
-    (node.props?.columnDefs as ColDef[] | undefined) ??
-    (columns ? deriveColumnDefs(columns) : undefined);
+  const configuredColumns = node.props?.columnDefs as ColDef[] | undefined;
+  const columnDefs = configuredColumns?.length
+    ? configuredColumns
+    : columns
+      ? deriveColumnDefs(columns)
+      : undefined;
 
   return (
     <div

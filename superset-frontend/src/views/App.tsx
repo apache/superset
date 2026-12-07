@@ -23,6 +23,7 @@ import {
   Route,
   Redirect,
   useLocation,
+  matchPath,
 } from 'react-router-dom';
 import {
   createHtmlPortalNode,
@@ -53,6 +54,7 @@ import { ChatFloatingHost, ChatPanelHost, useChat } from 'src/core/chat';
 import useStoredSidebarWidth from 'src/components/ResizableSidebar/useStoredSidebarWidth';
 import { RootContextProviders } from './RootContextProviders';
 import { ScrollToTop } from './ScrollToTop';
+import { RoutePaths } from './routePaths';
 
 setupApp();
 setupPlugins();
@@ -225,7 +227,7 @@ const AppContent = ({
   );
 };
 
-const App = () => {
+const StandardAppLayout = () => {
   // OutPortal renders this node's bare DOM element in place of <RouteSwitch />.
   // Pages (e.g. SqlLab) rely on `flex: 1 1 auto` to stretch inside
   // Layout.Content, which only works if their direct parent is a flex
@@ -242,18 +244,37 @@ const App = () => {
   );
 
   return (
-    <Router basename={applicationRoot()}>
-      <ScrollToTop />
-      <LocationPathnameLogger />
-      <RootContextProviders>
-        <InPortal node={layoutPortalNode}>
-          <RouteSwitch />
-        </InPortal>
-        <AppContent layoutPortalNode={layoutPortalNode} />
-        <ToastContainer />
-      </RootContextProviders>
-    </Router>
+    <>
+      <InPortal node={layoutPortalNode}>
+        <RouteSwitch />
+      </InPortal>
+      <AppContent layoutPortalNode={layoutPortalNode} />
+      <ToastContainer />
+    </>
   );
 };
+
+/** Print documents must not inherit navigation, chat chrome or scroll clipping. */
+const AppLayout = () => {
+  const { pathname } = useLocation();
+  return matchPath(pathname, {
+    path: RoutePaths.DASHBOARD_V2_PRINT,
+    exact: true,
+  }) ? (
+    <RouteSwitch />
+  ) : (
+    <StandardAppLayout />
+  );
+};
+
+const App = () => (
+  <Router basename={applicationRoot()}>
+    <ScrollToTop />
+    <LocationPathnameLogger />
+    <RootContextProviders>
+      <AppLayout />
+    </RootContextProviders>
+  </Router>
+);
 
 export default App;

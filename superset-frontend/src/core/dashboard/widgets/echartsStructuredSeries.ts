@@ -24,8 +24,8 @@
  *   1. `echartsOptions` (already `$bind`-resolved) is the base.
  *   2. When `chartType` is set, `option.series` — and only `series` — is
  *      replaced with one generated series per `dataBinding` metric.
- *      Everything else the raw option authored (axes, legend, tooltip,
- *      title) survives unmanaged.
+ *      Missing axes are supplied from grouping dimensions; authored axes,
+ *      legend, tooltip and title survive unmanaged.
  *   3. `chartType` unset/null ("Custom") leaves the raw option untouched,
  *      including mixed-series or non-Cartesian (e.g. pie) shapes.
  *
@@ -102,8 +102,8 @@ export function buildStructuredSeries(
 
 /**
  * Layers the structured series on top of an already `$bind`-resolved raw
- * option. Returns `resolved` unchanged when `chartType` is unset — the only
- * key this ever touches is `series`.
+ * option. Returns `resolved` unchanged when `chartType` is unset. In structured
+ * mode, authored axes are preserved and missing axes receive Cartesian defaults.
  */
 export function applyStructuredEchartsSeries(
   resolved: Record<string, unknown>,
@@ -111,10 +111,18 @@ export function applyStructuredEchartsSeries(
   metrics: QueryFormMetric[],
   rows: DataRow[],
   overrides: Record<string, SeriesOverrideValue> | undefined,
+  dimensions: string[] = [],
 ): Record<string, unknown> {
   if (!chartType) return resolved;
   return {
     ...resolved,
+    xAxis: resolved.xAxis ?? {
+      type: 'category',
+      data: rows.map(row =>
+        dimensions.map(dimension => String(row[dimension] ?? '')).join(' · '),
+      ),
+    },
+    yAxis: resolved.yAxis ?? { type: 'value' },
     series: buildStructuredSeries(chartType, metrics, rows, overrides),
   };
 }

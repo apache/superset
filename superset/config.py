@@ -668,6 +668,9 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enables experimental tabs UI for Alerts and Reports
     # @lifecycle: development
     "ALERT_REPORT_TABS": False,
+    # Enables backend PDF generation for Dashboard v2 (Canvas) print export
+    # @lifecycle: development
+    "CANVAS_PDF_EXPORT": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,
@@ -2479,6 +2482,17 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
 # Time selenium will wait for the page to load and render for the email report.
 EMAIL_PAGE_RENDER_WAIT = int(timedelta(seconds=30).total_seconds())
 
+# Dashboard v2 (Canvas) PDF export, gated by the CANVAS_PDF_EXPORT feature flag.
+# Rendering happens synchronously inside the request, so the render deadline
+# must stay below the web server (e.g. GUNICORN_TIMEOUT) and proxy timeouts.
+CANVAS_PDF_RENDER_TIMEOUT = int(timedelta(seconds=45).total_seconds())
+# How long a temporary print snapshot stays readable by the rendering browser.
+CANVAS_PDF_SNAPSHOT_TTL = int(timedelta(minutes=2).total_seconds())
+# Largest accepted export request body, in bytes.
+CANVAS_PDF_MAX_REQUEST_BYTES = 2 * 1024 * 1024
+# Maximum simultaneous renders per web server process; each launches Chromium.
+CANVAS_PDF_MAX_CONCURRENT_RENDERS = 2
+
 # Send user to a link where they can report bugs
 BUG_REPORT_URL = None
 BUG_REPORT_TEXT = "Report a bug"
@@ -2598,6 +2612,8 @@ TALISMAN_CONFIG = {
             "https://cdn.document360.io",
         ],
         "worker-src": ["'self'", "blob:"],
+        # Canvas PDF preview embeds only same-origin resources and browser blobs.
+        "frame-src": ["'self'", "blob:"],
         "connect-src": [
             "'self'",
             "https://api.mapbox.com",
@@ -2645,6 +2661,7 @@ TALISMAN_DEV_CONFIG = {
             "https://cdn.document360.io",
         ],
         "worker-src": ["'self'", "blob:"],
+        "frame-src": ["'self'", "blob:"],
         "connect-src": [
             "'self'",
             "https://api.mapbox.com",

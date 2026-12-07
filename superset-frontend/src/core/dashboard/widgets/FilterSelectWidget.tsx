@@ -136,9 +136,10 @@ export default function FilterSelectWidget({ nodeId }: { nodeId: string }) {
   // `datasetId` being unset yet is handled inside the hook, not by
   // skipping the call.
   const queriedOptions = useDistinctColumnValues(datasetId, column);
-  const options = authoredOptions ?? queriedOptions;
+  const options = authoredOptions?.length ? authoredOptions : queriedOptions;
   const defaultSelection = node?.props?.defaultSelection as
-    string[] | undefined;
+    | string[]
+    | undefined;
 
   const parentId = provider.getParentId(nodeId);
   const inFilterBar =
