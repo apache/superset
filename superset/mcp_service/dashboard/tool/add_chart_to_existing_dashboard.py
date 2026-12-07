@@ -28,6 +28,7 @@ from fastmcp import Context
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.dashboard.exceptions import DashboardRefreshPolicyInvalidError
 from superset.commands.exceptions import CommandException
 from superset.extensions import event_logger, security_manager
 from superset.mcp_service.dashboard.constants import (
@@ -53,6 +54,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     save_error_reason,
 )
 from superset.mcp_service.privacy import user_can_view_data_model_metadata
+from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 
@@ -477,6 +479,21 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             error=None,
         )
 
+    except DashboardRefreshPolicyInvalidError as e:
+        from superset import db
+
+        try:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+        except SQLAlchemyError:
+            logger.warning(
+                "Database rollback failed during error handling", exc_info=True
+            )
+        return AddChartToDashboardResponse(
+            dashboard=None,
+            dashboard_url=None,
+            position=None,
+            error=f"Failed to add chart to dashboard: {save_error_reason(e)}",
+        )
     except (CommandException, SQLAlchemyError, KeyError, ValueError) as e:
         from superset import db
 
@@ -486,10 +503,11 @@ def add_chart_to_existing_dashboard(  # noqa: C901 — complexity is structural 
             logger.warning(
                 "Database rollback failed during error handling", exc_info=True
             )
-        logger.error("Error adding chart to dashboard: %s", e)
-        return AddChartToDashboardResponse(
+        return internal_error_response(
+            AddChartToDashboardResponse,
+            "Failed to add chart to dashboard",
+            e,
             dashboard=None,
             dashboard_url=None,
             position=None,
-            error=f"Failed to add chart to dashboard: {save_error_reason(e)}",
         )

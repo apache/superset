@@ -70,6 +70,8 @@ class ImportModelsCommand(BaseCommand):
         )
         self.overwrite: bool = kwargs.get("overwrite", False)
         self._configs: dict[str, Any] = {}
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
 
     @staticmethod
     # ruff: noqa: C901
@@ -110,6 +112,7 @@ class ImportModelsCommand(BaseCommand):
 
     def validate(self) -> None:  # noqa: F811
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -130,6 +133,8 @@ class ImportModelsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_model(exceptions)
 

@@ -639,9 +639,9 @@ class TaskManager:
         except Exception:  # noqa: BLE001
             logger.exception(
                 "Cleanup after failed enqueue of task %s (uuid=%s) also failed; it "
-                "is left PENDING with no heartbeat and will NOT be auto-reaped "
-                "(the reaper only reclaims tasks that have started). Its dedup key "
-                "stays occupied until it is manually cleared or its row is pruned",
+                "is left PENDING with no heartbeat until the reap_orphaned_tasks job, "
+                "if scheduled, fails it after GTF_QUEUED_TASK_TIMEOUT; its dedup key "
+                "stays occupied until then",
                 task_type,
                 task_uuid,
             )

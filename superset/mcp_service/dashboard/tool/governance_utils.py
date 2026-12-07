@@ -145,24 +145,22 @@ def refresh_policy_refusal(dashboard: "Dashboard") -> str | None:
     return None
 
 
-def save_error_reason(error: Exception) -> str:
-    """Return the refresh-policy refusal text, else ``str(error)``.
+def save_error_reason(error: DashboardRefreshPolicyInvalidError) -> str:
+    """Return the refresh-policy refusal text.
 
     ``DashboardRefreshPolicyInvalidError`` keeps its reason in ``errors``;
     its ``str()`` is the generic "Dashboard parameters are invalid.". Other
     validation errors raised with it are appended as ``field: message``.
     """
-    if isinstance(error, DashboardRefreshPolicyInvalidError) and error.errors:
-        policy_fields = {item["field"] for item in error.errors}
-        parts = [item["message"] for item in error.errors]
-        for field, messages in error.normalized_messages().items():
-            if field in policy_fields:
-                continue
-            text = (
-                " ".join(str(message) for message in messages)
-                if isinstance(messages, list)
-                else str(messages)
-            )
-            parts.append(f"{field}: {text}")
-        return "; ".join(parts)
-    return str(error)
+    policy_fields = {item["field"] for item in error.errors or []}
+    parts = [item["message"] for item in error.errors or []]
+    for field, messages in error.normalized_messages().items():
+        if field in policy_fields:
+            continue
+        text = (
+            " ".join(str(message) for message in messages)
+            if isinstance(messages, list)
+            else str(messages)
+        )
+        parts.append(f"{field}: {text}")
+    return "; ".join(parts)

@@ -160,6 +160,8 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
@@ -402,6 +404,7 @@ class ImportAssetsCommand(BaseCommand):
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -420,6 +423,8 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_assets(exceptions)
         if not exceptions:
