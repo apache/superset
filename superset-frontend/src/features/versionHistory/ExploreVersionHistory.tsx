@@ -34,6 +34,7 @@ import {
   clearVersionPreview,
   closeVersionHistoryPanel,
   openVersionHistoryPanel,
+  selectFocusVersionHistoryCloseOnOpen,
   selectIsVersionHistoryPanelOpen,
   selectVersionHistoryInclude,
   selectVersionPreview,
@@ -84,6 +85,7 @@ export default function ExploreVersionHistory() {
     [slice, user, canOverwrite],
   );
   const isPanelOpen = useSelector(selectIsVersionHistoryPanelOpen);
+  const focusCloseOnOpen = useSelector(selectFocusVersionHistoryCloseOnOpen);
   const include = useSelector(selectVersionHistoryInclude);
   const preview = useSelector(selectVersionPreview);
   const sessionLog = useSelector(selectVersionSessionLog);
@@ -337,6 +339,7 @@ export default function ExploreVersionHistory() {
         <VersionHistoryPanel
           entityType="chart"
           canRestore={canRestore}
+          focusCloseOnOpen={focusCloseOnOpen}
           activity={activity}
           include={include}
           onIncludeChange={handleIncludeChange}

@@ -43,6 +43,8 @@ interface CompactFilterTriggerProps {
   /** ARIA popup role for the trigger button. Use 'listbox' for option panels,
    *  'dialog' for form panels (date range, numerical range). */
   popupType?: 'listbox' | 'dialog';
+  /** Called when the panel is closed by anything other than the clear icon. */
+  onDismiss?: () => void;
 }
 
 const FilterPill = styled.button<{ $active: boolean }>`
@@ -105,6 +107,7 @@ export default function CompactFilterTrigger({
   children,
   tooltipTitle,
   popupType = 'listbox',
+  onDismiss,
 }: CompactFilterTriggerProps) {
   const [open, setOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
@@ -120,10 +123,13 @@ export default function CompactFilterTrigger({
   // itself on resize so the panel ends up detached from the pill.
   useEffect(() => {
     if (!open) return;
-    const handleResize = () => setOpen(false);
+    const handleResize = () => {
+      onDismiss?.();
+      setOpen(false);
+    };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [open]);
+  }, [open, onDismiss]);
 
   const handleClear = (e: MouseEvent) => {
     e.stopPropagation();
@@ -137,6 +143,8 @@ export default function CompactFilterTrigger({
     <Dropdown
       open={open}
       onOpenChange={visible => {
+        // Before closing, while the panel is still mounted.
+        if (!visible) onDismiss?.();
         setOpen(visible);
         if (!visible) {
           tooltipSuppressedRef.current = true;
