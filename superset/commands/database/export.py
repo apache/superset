@@ -26,7 +26,10 @@ from superset.commands.database.exceptions import DatabaseNotFoundError
 from superset.daos.database import DatabaseDAO
 from superset.commands.export.models import ExportModelsCommand
 from superset.models.core import Database
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.utils import json
@@ -75,11 +78,7 @@ class ExportDatabasesCommand(ExportModelsCommand):
         # this preserves key order, which is important
         payload = {replacements.get(key, key): value for key, value in payload.items()}
 
-        # ``force_ctas_schema`` is only written when set: the V1 import schema
-        # rejects unknown keys, so a ``null`` here would stop older versions from
-        # importing bundles that never used it.
-        if payload.get("force_ctas_schema") is None:
-            payload.pop("force_ctas_schema", None)
+        drop_unset_database_fields(payload)
 
         # TODO (betodealmeida): move this logic to export_to_dict once this
         # becomes the default export endpoint
