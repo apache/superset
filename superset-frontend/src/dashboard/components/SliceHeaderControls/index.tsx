@@ -141,6 +141,8 @@ export interface SliceHeaderControlsProps {
   chartStatus: string;
   isCached: boolean[];
   cachedDttm: string[] | null;
+  /** Resolved cache TTL in seconds for each query; 0 means it never expires. */
+  cacheTimeout?: (number | null)[] | null;
   queriedDttm?: string | null;
   isExpanded?: boolean;
   updatedDttm: number | null;
@@ -470,6 +472,7 @@ const SliceHeaderControls = (
     slice,
     isFullSize,
     cachedDttm = [],
+    cacheTimeout = [],
     queriedDttm = null,
     updatedDttm = null,
     addSuccessToast = () => {},
@@ -487,9 +490,29 @@ const SliceHeaderControls = (
   const updatedWhen = updatedDttm
     ? (extendedDayjs.utc(updatedDttm) as any).fromNow()
     : '';
+  // A TTL of 0 sets no expiry; an unknown, negative or already elapsed TTL
+  // leaves the plain "Cached ..." text.
+  const getCachedHitTitle = (index: number): string => {
+    const ttl = cacheTimeout?.[index];
+    const cachedAt = cachedDttm?.[index];
+    if (ttl === 0 && cachedAt) {
+      return t('Cached %s, no expiry set', cachedWhen[index]);
+    }
+    if (ttl != null && ttl > 0 && cachedAt) {
+      const expiresAt = extendedDayjs.utc(cachedAt).add(ttl, 'second');
+      if (expiresAt.isAfter(extendedDayjs())) {
+        return t(
+          'Cached %s, expires %s',
+          cachedWhen[index],
+          expiresAt.fromNow(),
+        );
+      }
+    }
+    return t('Cached %s', cachedWhen[index]);
+  };
   const getCachedTitle = (itemCached: boolean, index: number) => {
     if (itemCached) {
-      return t('Cached %s', cachedWhen[index]);
+      return getCachedHitTitle(index);
     }
     if (updatedWhen) {
       return t('Fetched %s', updatedWhen);

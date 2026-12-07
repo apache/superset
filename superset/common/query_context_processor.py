@@ -619,7 +619,14 @@ class QueryContextProcessor:
             "cache_key": cache_key,
             "cached_dttm": cache.cache_dttm,
             "queried_dttm": cache.queried_dttm,
-            "cache_timeout": self.get_cache_timeout(),
+            # The TTL the served value was stored with; it can differ from the
+            # timeout resolved for this request (async floor, per-request TTL,
+            # settings changed since the write).
+            "cache_timeout": (
+                cache.cache_timeout
+                if cache.cache_timeout is not None
+                else self.get_cache_timeout()
+            ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
             "applied_filter_columns": cache.applied_filter_columns,

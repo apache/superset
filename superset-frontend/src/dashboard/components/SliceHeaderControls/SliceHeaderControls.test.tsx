@@ -1132,6 +1132,99 @@ test('Should show single cached query tooltip with timestamp', async () => {
   expect(await screen.findByText(/Cached/)).toBeInTheDocument();
 });
 
+test('Should show when a cached query expires', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  // 5 minutes already elapsed, so 2 hours remain.
+  props.cacheTimeout = [2 * 3600 + 5 * 60];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, expires in 2 hours'),
+  ).toBeInTheDocument();
+});
+
+test('Should say no expiry is set when the cache timeout is 0', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  props.cacheTimeout = [0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test('Should show the expiry per query when queries differ', async () => {
+  const props = createProps(VizType.Table);
+  props.isCached = [true, true];
+  props.cachedDttm = [
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+  ];
+  props.cacheTimeout = [2 * 3600 + 5 * 60, 0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText(
+      'Query 1: Cached 5 minutes ago, expires in 2 hours',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Query 2: Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  ['unknown', [null]],
+  ['not passed', undefined],
+])(
+  'Should not show an expiry when the cache timeout is %s',
+  async (_case, cacheTimeout) => {
+    const props = createProps();
+    props.isCached = [true];
+    props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+    props.cacheTimeout = cacheTimeout;
+    props.updatedDttm = null;
+
+    renderWrapper(props);
+    await openMenu();
+
+    await userEvent.hover(screen.getByText('Force refresh'));
+    expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+    expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+  },
+);
+
+test('Should not show an expiry once the cached result has already expired', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 2 * 3600 * 1000).toISOString()];
+  props.cacheTimeout = [3600];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+  expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+});
+
 test('Should show multiple per-query tooltips when all queries are fetched', async () => {
   const cachedDttm1 = '';
   const cachedDttm2 = '';
