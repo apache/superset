@@ -27,10 +27,11 @@ import time
 from typing import Any
 
 from fastmcp import Context
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.commands.exceptions import CommandException
 from superset.common.tabular_query import (
     build_query_dict,
@@ -41,7 +42,6 @@ from superset.exceptions import OAuth2Error, OAuth2RedirectError, SupersetExcept
 from superset.extensions import event_logger
 from superset.mcp_service.chart.query_result import validate_query_result_envelope
 from superset.mcp_service.chart.response_preflight import (
-    bounded_exception_message,
     finalize_query_dataset_response,
 )
 from superset.mcp_service.chart.schemas import DataColumn, PerformanceMetadata
@@ -62,6 +62,7 @@ from superset.mcp_service.dataset.schemas import (
     QueryDatasetRequest,
     QueryDatasetResponse,
 )
+from superset.mcp_service.middleware import _is_user_error_for_reporting
 from superset.mcp_service.privacy import (
     DATA_MODEL_METADATA_ERROR_TYPE,
     requires_data_model_metadata_access,
@@ -70,15 +71,45 @@ from superset.mcp_service.privacy import (
 from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    raised_by_host_validation,
+    tool_error_message,
+)
 
 logger = logging.getLogger(__name__)
 
+
+_INVALID_QUERY_SUMMARY = (
+    "The query request was rejected. Check that filter values match their column types"
+)
 
 _NO_SAVED_METRICS_HINT = (
     "This dataset has no saved metrics, and query_dataset accepts saved "
     "metric names only (not ad-hoc expressions). Use execute_sql for "
     "ad-hoc aggregates, or add a saved metric to the dataset."
 )
+
+
+def _is_client_query_failure(exc: Exception) -> bool:
+    """Whether a command failure is the caller's query rather than a system fault.
+
+    ``ChartDataCommand.run`` reports a statement the warehouse rejected (bad
+    SQL, e.g. "window functions are not allowed in GROUP BY") as a bare
+    ``ChartDataQueryFailedError``, which inherits status 500 and so is not a
+    user error by ``_is_user_error_for_reporting``. Treat it as client-caused,
+    matching the chart-data API's 400, unless it wraps a database error other
+    than ``ProgrammingError`` (e.g. ``OperationalError`` while connecting),
+    which stays at ``error``.
+    """
+    if _is_user_error_for_reporting(exc):
+        return True
+    if isinstance(exc, ChartDataQueryFailedError):
+        cause = exc.__cause__
+        return not isinstance(cause, SQLAlchemyError) or isinstance(
+            cause, ProgrammingError
+        )
+    return False
 
 
 async def _query_dataset(  # noqa: C901
@@ -446,41 +477,72 @@ async def _query_dataset(  # noqa: C901
         )
 
     except OAuth2Error as exc:
-        error_text = bounded_exception_message(exc)
-        await ctx.error("OAuth2 error: %s" % (error_text,))
-        return DatasetError.create(
-            error=f"OAuth2 authentication error: {error_text}",
-            error_type="OAuth2Error",
+        return await _query_failure(
+            ctx, "OAuth2 authentication error", exc, "OAuth2Error", request.dataset_id
         )
 
     except (CommandException, SupersetException) as exc:
-        error_text = bounded_exception_message(exc)
-        await ctx.error("Query failed: %s" % (error_text,))
-        return DatasetError.create(
-            error=f"Query execution failed: {error_text}",
-            error_type="QueryError",
+        return await _query_failure(
+            ctx,
+            "Query execution failed",
+            exc,
+            "QueryError",
+            request.dataset_id,
+            query=True,
         )
 
     except SQLAlchemyError as exc:
-        error_text = bounded_exception_message(exc)
-        logger.error("Database error while querying dataset")
-        await ctx.error("Database error: %s" % (error_text,))
-        return DatasetError.create(
-            error=f"Database error: {error_text}",
-            error_type="DatabaseError",
+        return await _query_failure(
+            ctx,
+            "Database error",
+            exc,
+            "DatabaseError",
+            request.dataset_id,
         )
 
     except ValueError as exc:
-        # Expected user/agent-input validation (e.g. a reversed time_range where
-        # since > until raises "From date cannot be larger than to date" from
-        # date_parser.get_since_until). Return an actionable ValidationError
-        # without a full-traceback log — this is not a bug.
-        error_text = str(exc)
-        await ctx.error("Invalid request: %s" % (error_text,))
-        return DatasetError.create(
-            error=error_text,
-            error_type="ValidationError",
+        if raised_by_host_validation(exc):
+            # Expected caller-input guidance follows the principal's redaction rule.
+            error_text = tool_error_message("Invalid request", exc)
+            await ctx.warning(error_text)
+            return DatasetError.create(
+                error=error_text,
+                error_type="ValidationError",
+            )
+        # Any other ValueError (a driver, pandas, the query pipeline) can
+        # carry SQL or connection details, so its text stays in the log.
+        return await _query_failure(
+            ctx,
+            _INVALID_QUERY_SUMMARY,
+            exc,
+            "ValidationError",
+            request.dataset_id,
         )
+
+
+async def _query_failure(
+    ctx: Context,
+    summary: str,
+    exc: Exception,
+    error_type: str,
+    dataset_id: int | str,
+    *,
+    query: bool = False,
+) -> DatasetError:
+    """Log ``exc`` server-side and return a DatasetError with its safe message.
+
+    ``query=True`` marks a failed data query, which follows the chart-data
+    API's rule: engine text for a signed-in user, the generic message for an
+    embedded guest.
+    """
+    log_tool_exception(summary, exc, dataset_id=dataset_id)
+    message = tool_error_message(summary, exc, query=query)
+    log = ctx.warning if query and _is_client_query_failure(exc) else ctx.error
+    notification = (
+        tool_error_message("Query failed", exc, query=True) if query else message
+    )
+    await log("%s (dataset_id=%s)" % (notification, dataset_id))
+    return DatasetError.create(error=message, error_type=error_type)
 
 
 def _dataset_internal_error() -> DatasetError:

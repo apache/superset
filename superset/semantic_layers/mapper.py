@@ -99,6 +99,7 @@ from superset.superset_typing import (
 )
 from superset.utils.core import (
     FilterOperator,
+    get_base_axis_labels,
     QueryObjectFilterClause,
     TIME_COMPARISON,
 )
@@ -457,6 +458,32 @@ def _coerce_empty_result(
     )
 
 
+def _cast_datetime_postprocessing_axes(
+    table: pa.Table, query_object: QueryObject
+) -> pa.Table:
+    """Give resample and Prophet datetime axes without changing DATE series."""
+    if not any(
+        operation.get("operation") in {"resample", "prophet"}
+        for operation in query_object.post_processing
+    ):
+        return table
+
+    axis_labels: set[str | None] = {
+        *get_base_axis_labels(query_object.columns),
+        query_object.granularity,
+    }
+    index: int
+    field: pa.Field
+    for index, field in enumerate(table.schema):
+        if field.name in axis_labels and pa.types.is_date(field.type):
+            table = table.set_column(
+                index,
+                field.with_type(pa.timestamp("ms")),
+                table.column(index).cast(pa.timestamp("ms")),
+            )
+    return table
+
+
 def map_semantic_result_to_query_result(
     semantic_result: SemanticResult,
     query_object: ValidatedQueryObject,
@@ -497,9 +524,9 @@ def map_semantic_result_to_query_result(
 
     return QueryResult(
         # Core data
-        df=stringify_extension_columns(semantic_result.results).to_pandas(
-            integer_object_nulls=True,
-        ),
+        df=stringify_extension_columns(
+            _cast_datetime_postprocessing_axes(semantic_result.results, query_object)
+        ).to_pandas(integer_object_nulls=True),
         query=query_str,
         duration=duration,
         # Template filters - not applicable to semantic layers
@@ -547,7 +574,9 @@ def _normalize_column(column: str | AdhocColumn, dimension_names: set[str]) -> s
             return sql_expr
 
     raise SemanticQueryInputError(
-        "Adhoc dimensions are not supported in Semantic Views."
+        "Adhoc dimensions are not supported in Semantic Views. Choose a "
+        "dimension defined in the semantic view, or use a dataset for custom "
+        "SQL columns."
     )
 
 
@@ -750,7 +779,7 @@ def _get_adhoc_filters(
             replaced_time_axis is not None
             and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
             and filter_["col"] == replaced_time_axis
-            and (replace_all_axis_ranges or filter_["val"] == replaced_range)
+            and (replace_all_axis_ranges or filter_.get("val") == replaced_range)
         ):
             continue
         converted = _convert_query_object_filter(
@@ -975,42 +1004,21 @@ def _convert_query_object_filter(
 
     dimension = all_dimensions[col]
 
-    raw_value: QueryFilterValues | None = filter_["val"]
+    # Clients omit ``val`` for unary operators (IS NULL, IS NOT NULL); other
+    # operators treat a missing value as ``None``, as native datasets do.
+    raw_value: QueryFilterValues | None = filter_.get("val")
     dimension, raw_value = _resolve_filter_grain(
         dimension, raw_value, filter_.get("grain"), view_dimensions
     )
 
     # Special case for temporal range
     if operator_str == FilterOperator.TEMPORAL_RANGE.value:
-        if not isinstance(raw_value, str) or raw_value == NO_TIME_RANGE:
-            return None
-        start: datetime | None
-        end: datetime | None
-        start, end = _parse_time_input(
-            get_since_until_from_time_range,
-            time_range=raw_value,
-            time_shift=time_shift,
-        )
-        filters: set[FilterExpression] = set()
-        if start is not None:
-            filters.add(
-                Filter(
-                    type=PredicateType.WHERE,
-                    column=dimension,
-                    operator=Operator.GREATER_THAN_OR_EQUAL,
-                    value=_coerce_scalar_filter_value(start, dimension),
-                )
+        if "val" not in filter_:
+            # Dropping a range that was never sent would widen the results.
+            raise QueryObjectValidationError(
+                "Must specify a value for this comparison."
             )
-        if end is not None:
-            filters.add(
-                Filter(
-                    type=PredicateType.WHERE,
-                    column=dimension,
-                    operator=Operator.LESS_THAN,
-                    value=_coerce_scalar_filter_value(end, dimension),
-                )
-            )
-        return filters or None
+        return _convert_temporal_range_filter(raw_value, dimension, time_shift)
 
     operator: Operator | None = OPERATOR_MAP.get(operator_str)
     if not operator:
@@ -1019,15 +1027,7 @@ def _convert_query_object_filter(
 
     value: FilterValues | frozenset[FilterValues]
     if operator in {Operator.IN, Operator.NOT_IN}:
-        # Coerce before deduplicating: equal raw values (0 and False) may differ
-        # in validity for the selected dimension's type.
-        value = (
-            frozenset(
-                _coerce_scalar_filter_value(item, dimension) for item in raw_value
-            )
-            if isinstance(raw_value, (list, tuple))
-            else _coerce_scalar_filter_value(raw_value, dimension)
-        )
+        value = _coerce_list_filter_value(raw_value, dimension)
     elif operator in {Operator.IS_NULL, Operator.IS_NOT_NULL}:
         value = None
     else:
@@ -1043,7 +1043,7 @@ def _convert_query_object_filter(
                 "Must specify a value for this comparison."
             )
 
-    return _normalize_membership_filter(
+    return _normalize_user_filter(
         Filter(
             type=PredicateType.WHERE,
             column=dimension,
@@ -1053,8 +1053,65 @@ def _convert_query_object_filter(
     )
 
 
-def _normalize_membership_filter(filter_: Filter) -> set[FilterExpression]:
-    """Normalize NULL equality/membership; empty membership stays a SQL constant.
+def _convert_temporal_range_filter(
+    raw_value: QueryFilterValues | None,
+    dimension: Dimension,
+    time_shift: str | None,
+) -> set[FilterExpression] | None:
+    """Convert a TEMPORAL_RANGE value to bound filters; no range means none."""
+    if not isinstance(raw_value, str) or raw_value == NO_TIME_RANGE:
+        return None
+    start: datetime | None
+    end: datetime | None
+    start, end = _parse_time_input(
+        get_since_until_from_time_range,
+        time_range=raw_value,
+        time_shift=time_shift,
+    )
+    filters: set[FilterExpression] = set()
+    if start is not None:
+        filters.add(
+            Filter(
+                type=PredicateType.WHERE,
+                column=dimension,
+                operator=Operator.GREATER_THAN_OR_EQUAL,
+                value=_coerce_scalar_filter_value(start, dimension),
+            )
+        )
+    if end is not None:
+        filters.add(
+            Filter(
+                type=PredicateType.WHERE,
+                column=dimension,
+                operator=Operator.LESS_THAN,
+                value=_coerce_scalar_filter_value(end, dimension),
+            )
+        )
+    return filters or None
+
+
+def _coerce_list_filter_value(
+    raw_value: QueryFilterValues | None, dimension: Dimension
+) -> FilterValues | frozenset[FilterValues]:
+    """Coerce an IN / NOT IN value, rejecting a missing one like native datasets.
+
+    A missing list must not become IS NULL, which would narrow the results.
+    """
+    if raw_value is None:
+        raise QueryObjectValidationError(
+            "Filter value is required for the IN / NOT IN operator."
+        )
+    # Coerce before deduplicating: equal raw values (0 and False) may differ
+    # in validity for the selected dimension's type.
+    return (
+        frozenset(_coerce_scalar_filter_value(item, dimension) for item in raw_value)
+        if isinstance(raw_value, (list, tuple))
+        else _coerce_scalar_filter_value(raw_value, dimension)
+    )
+
+
+def _normalize_user_filter(filter_: Filter) -> set[FilterExpression]:
+    """Normalize user NULL selections and preserve NULL rows in exclusions.
 
     An empty ``IN`` is FALSE and an empty ``NOT IN`` is TRUE, NULL rows included,
     at the filter's position in the query. Providers render the constant.
@@ -1065,6 +1122,16 @@ def _normalize_membership_filter(filter_: Filter) -> set[FilterExpression]:
         operator=Operator.IS_NOT_NULL if negated else Operator.IS_NULL,
         value=None,
     )
+    if filter_.value is not None and filter_.operator in {
+        Operator.NOT_EQUALS,
+        Operator.NOT_LIKE,
+        Operator.NOT_ILIKE,
+    }:
+        return {
+            OrFilter(
+                frozenset({filter_, replace(null_filter, operator=Operator.IS_NULL)})
+            )
+        }
     if filter_.operator in {Operator.EQUALS, Operator.NOT_EQUALS}:
         return {null_filter} if filter_.value is None else {filter_}
     if filter_.operator not in {Operator.IN, Operator.NOT_IN}:
@@ -1078,6 +1145,16 @@ def _normalize_membership_filter(filter_: Filter) -> set[FilterExpression]:
     if not values:
         return {replace(filter_, value=values)}
     if None not in values:
+        # User exclusions keep unselected NULL rows, like ordinary datasets.
+        # Keep SDK NOT_IN leaf semantics intact for providers and cache reuse.
+        if filter_.operator == Operator.NOT_IN:
+            return {
+                OrFilter(
+                    frozenset(
+                        {filter_, replace(null_filter, operator=Operator.IS_NULL)}
+                    )
+                )
+            }
         return {filter_}
 
     non_null_values: frozenset[FilterValues] = values - {None}
@@ -1283,11 +1360,12 @@ def _get_group_limit_from_query_object(
         ranking_dimensions[dim_id] for dim_id in query_object.series_columns
     ]
     top = query_object.series_limit
-    metric = (
-        all_metrics[query_object.series_limit_metric]
-        if query_object.series_limit_metric
-        else None
+    # Like datasets, rank by the first chart metric when no "Sort by" metric is
+    # set; only a query with no metrics leaves the ranking to the provider.
+    rank_metric_name: str | None = query_object.series_limit_metric or next(
+        iter(query_object.metrics or []), None
     )
+    metric = all_metrics[rank_metric_name] if rank_metric_name else None
     direction = OrderDirection.DESC if query_object.order_desc else OrderDirection.ASC
     group_others = query_object.group_others_when_limit_reached
 
@@ -1557,7 +1635,9 @@ def _validate_metrics(
 
     if any(not isinstance(metric, str) for metric in (query_object.metrics or [])):
         raise SemanticQueryInputError(
-            "Adhoc metrics are not supported in Semantic Views."
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL "
+            "metrics."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
@@ -1755,7 +1835,8 @@ def _validate_group_limit(
 
     if any(not isinstance(col, str) for col in query_object.series_columns):
         raise SemanticQueryInputError(
-            "Adhoc dimensions are not supported in series columns."
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}

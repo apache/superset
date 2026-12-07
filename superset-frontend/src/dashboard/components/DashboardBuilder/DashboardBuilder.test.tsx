@@ -72,6 +72,7 @@ import {
   versionRestored,
 } from 'src/features/versionHistory/reducer';
 import * as useNativeFiltersModule from './state';
+import * as UiConfigContextModule from 'src/components/UiConfigContext';
 
 fetchMock.get('glob:*/csstemplateasyncmodelview/api/read', {});
 fetchMock.put('glob:*/api/v1/dashboard/*', {});
@@ -210,74 +211,78 @@ jest.mock('src/dashboard/util/isEmbedded', () => ({
   isEmbedded: jest.fn(() => false),
 }));
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('DashboardBuilder', () => {
-  let favStarStub: jest.Mock;
-  let activeTabsStub: jest.Mock;
+let favStarStub: jest.Mock;
+let activeTabsStub: jest.Mock;
 
-  beforeAll(() => {
-    // this is invoked on mount, so we stub it instead of making a request
-    favStarStub = (fetchFaveStar as jest.Mock).mockReturnValue({
-      type: 'mock-action',
-    });
-    activeTabsStub = (setActiveTab as jest.Mock).mockReturnValue({
-      type: 'mock-action',
-    });
-    (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
-      100,
-      jest.fn(),
-    ]);
+function installDashboardBuilderStubs() {
+  // Invoked on mount, so stub it instead of making a request.
+  favStarStub = (fetchFaveStar as jest.Mock).mockReturnValue({
+    type: 'mock-action',
   });
-
-  afterAll(() => {
+  activeTabsStub = (setActiveTab as jest.Mock).mockReturnValue({
+    type: 'mock-action',
+  });
+  (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
+    100,
+    jest.fn(),
+  ]);
+  return () => {
     favStarStub.mockReset();
     activeTabsStub.mockReset();
     (useStoredSidebarWidth as jest.Mock).mockReset();
+  };
+}
+
+function setup(overrideState = {}) {
+  return render(<DashboardBuilder />, {
+    useRedux: true,
+    store: storeWithState({
+      ...mockState,
+      dashboardLayout: undoableDashboardLayout,
+      ...overrideState,
+    }),
+    useDnd: true,
+    useRouter: true,
+    useTheme: true,
   });
+}
 
-  function setup(overrideState = {}) {
-    return render(<DashboardBuilder />, {
-      useRedux: true,
-      store: storeWithState({
-        ...mockState,
-        dashboardLayout: undoableDashboardLayout,
-        ...overrideState,
-      }),
-      useDnd: true,
-      useRouter: true,
-      useTheme: true,
-    });
-  }
-
-  test('should render a StickyContainer with class "dashboard"', () => {
+test('should render a StickyContainer with class "dashboard"', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { getByTestId } = setup();
     const stickyContainer = getByTestId('dashboard-content-wrapper');
     expect(stickyContainer).toHaveClass('dashboard');
-  });
-
-  // jsdom lays nothing out; report a height for the sticky header so the
-  // offset handed to the grid is distinguishable from "no offset".
-  function mockHeaderHeight(height: number) {
-    return jest
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockImplementation(function measure(this: HTMLElement) {
-        const size =
-          this.dataset.test === 'dashboard-header-wrapper' ? height : 0;
-        return {
-          x: 0,
-          y: 0,
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: size,
-          width: 0,
-          height: size,
-          toJSON: () => ({}),
-        } as DOMRect;
-      });
+  } finally {
+    restoreDashboardStubs();
   }
+});
 
-  test('hands the sticky header height to tab bars in the grid while viewing', async () => {
+// jsdom lays nothing out; report a height for the sticky header so the
+// offset handed to the grid is distinguishable from "no offset".
+function mockHeaderHeight(height: number) {
+  return jest
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function measure(this: HTMLElement) {
+      const size =
+        this.dataset.test === 'dashboard-header-wrapper' ? height : 0;
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: size,
+        width: 0,
+        height: size,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+}
+
+test('hands the sticky header height to tab bars in the grid while viewing', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const rectSpy = mockHeaderHeight(120);
     try {
       const { findByTestId } = setup();
@@ -288,9 +293,14 @@ describe('DashboardBuilder', () => {
     } finally {
       rectSpy.mockRestore();
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('mounts the version-history panel inside the dashboard content area, below the header, on every breakpoint', async () => {
+test('mounts the version-history panel inside the dashboard content area, below the header, on every breakpoint', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // sc-120489: the sc-119737 overflow fix had turned the panel into a
     // fixed, full-viewport overlay (z 101) that covered the global nav and
     // the dashboard's Share / Edit / ⋯ controls. It must instead live in the
@@ -338,9 +348,14 @@ describe('DashboardBuilder', () => {
       rectSpy.mockRestore();
       window.featureFlags = {};
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('resizes history below the visible header as the navigation scrolls away', async () => {
+test('resizes history below the visible header as the navigation scrolls away', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     window.featureFlags = { [FeatureFlag.VersionHistory]: true };
     const addListenerSpy = jest.spyOn(window, 'addEventListener');
     const removeListenerSpy = jest.spyOn(window, 'removeEventListener');
@@ -387,9 +402,14 @@ describe('DashboardBuilder', () => {
       removeListenerSpy.mockRestore();
       window.featureFlags = {};
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('does not measure history on scroll when its flag is off', async () => {
+test('does not measure history on scroll when its flag is off', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     window.featureFlags = { [FeatureFlag.VersionHistory]: false };
     const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
     try {
@@ -403,9 +423,14 @@ describe('DashboardBuilder', () => {
       rectSpy.mockRestore();
       window.featureFlags = {};
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('leaves tab bars in the grid unpinned in report mode (?standalone=3)', async () => {
+test('leaves tab bars in the grid unpinned in report mode (?standalone=3)', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Report screenshots of large dashboards are captured tile by tile while
     // scrolling the page; a pinned bar would repeat in every tile.
     const originalHref = window.location.href;
@@ -421,9 +446,14 @@ describe('DashboardBuilder', () => {
       rectSpy.mockRestore();
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('leaves tab bars in the grid unpinned while a chart is maximized', async () => {
+test('leaves tab bars in the grid unpinned while a chart is maximized', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const rectSpy = mockHeaderHeight(120);
     try {
       const { findByTestId } = setup({
@@ -436,9 +466,14 @@ describe('DashboardBuilder', () => {
     } finally {
       rectSpy.mockRestore();
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('leaves tab bars in the grid unpinned in the mobile viewport', async () => {
+test('leaves tab bars in the grid unpinned in the mobile viewport', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     (useIsMobile as jest.Mock).mockReturnValue(true);
     const rectSpy = mockHeaderHeight(120);
     try {
@@ -451,23 +486,38 @@ describe('DashboardBuilder', () => {
       rectSpy.mockRestore();
       (useIsMobile as jest.Mock).mockReturnValue(false);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should add the "dashboard--editing" class if editMode=true', () => {
+test('should add the "dashboard--editing" class if editMode=true', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { getByTestId } = setup({
       dashboardState: { ...mockState.dashboardState, editMode: true },
     });
     const stickyContainer = getByTestId('dashboard-content-wrapper');
     expect(stickyContainer).toHaveClass('dashboard dashboard--editing');
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a DragDroppable DashboardHeader', () => {
+test('should render a DragDroppable DashboardHeader', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { queryByTestId } = setup();
     const header = queryByTestId('dashboard-header-container');
     expect(header).toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should hide DashboardHeader when standalone mode hides nav and title (?standalone=2)', () => {
+test('should hide DashboardHeader when standalone mode hides nav and title (?standalone=2)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // React-level equivalent of the legacy `cy.get('#app-menu').should('not.exist')`
     // Cypress assertion. The `#app-menu` node lives in Flask's spa.html template,
     // gated by `{% if standalone_mode %}`, so RTL cannot reach it directly.
@@ -483,9 +533,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should mount HeadlessAutoRefresh when the header is hidden (?standalone=2)', () => {
+test('should mount HeadlessAutoRefresh when the header is hidden (?standalone=2)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Regression test for #25970: the auto-refresh timer lives in the header,
     // so hiding the header must swap in the headless driver — reverting the
     // conditional in DashboardBuilder would strand standalone dashboards with
@@ -501,15 +556,25 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should not mount HeadlessAutoRefresh when the header is visible', () => {
+test('should not mount HeadlessAutoRefresh when the header is visible', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { queryByTestId } = setup();
     expect(queryByTestId('dashboard-header-container')).toBeInTheDocument();
     expect(queryByTestId('mock-headless-auto-refresh')).not.toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should not start any auto-refresh in report mode (?standalone=3)', () => {
+test('should not start any auto-refresh in report mode (?standalone=3)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Report mode drives one-shot screenshot renders (email reports,
     // thumbnails); a live refresh timer there could re-fetch charts
     // mid-capture, so neither the header nor the headless driver may mount.
@@ -526,9 +591,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should keep the DashboardHeader when standalone mode only hides nav (?standalone=1)', () => {
+test('should keep the DashboardHeader when standalone mode only hides nav (?standalone=1)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // `?standalone=1` maps to DashboardStandaloneMode.HideNav, which only hides the
     // Flask-rendered global app menu (#app-menu) — it must NOT suppress the React-side
     // DashboardHeader. This pins the boundary against HideNavAndTitle (?standalone=2).
@@ -540,9 +610,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should keep the header hidden in standalone mode (?standalone=2) while editMode is active', () => {
+test('should keep the header hidden in standalone mode (?standalone=2) while editMode is active', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Orthogonality analogue of the legacy `?edit=true&standalone=true` Cypress mount.
     // editMode is sourced from Redux (state.dashboardState.editMode), not the URL —
     // DashboardBuilder only reads URL_PARAMS.standalone — so the legacy `edit=true`
@@ -564,9 +639,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a Sticky top-level Tabs if the dashboard has tabs', async () => {
+test('should render a Sticky top-level Tabs if the dashboard has tabs', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { findAllByTestId } = setup({
       dashboardLayout: undoableDashboardLayoutWithTabs,
     });
@@ -586,9 +666,14 @@ describe('DashboardBuilder', () => {
         expect.stringMatching(idMatcher),
       );
     });
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render one Tabs and two TabPane', async () => {
+test('should render one Tabs and two TabPane', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { findAllByRole } = setup({
       dashboardLayout: undoableDashboardLayoutWithTabs,
     });
@@ -596,9 +681,14 @@ describe('DashboardBuilder', () => {
     expect(tabs.length).toBe(1);
     const tabPanels = await findAllByRole('tabpanel');
     expect(tabPanels.length).toBe(2);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a TabPane and DashboardGrid for first Tab', async () => {
+test('should render a TabPane and DashboardGrid for first Tab', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { findByTestId } = setup({
       dashboardLayout: undoableDashboardLayoutWithTabs,
     });
@@ -612,9 +702,14 @@ describe('DashboardBuilder', () => {
     expect(
       within(tabPanels[0]).getAllByTestId('mock-dashboard-grid').length,
     ).toBe(1);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a TabPane and DashboardGrid for second Tab', async () => {
+test('should render a TabPane and DashboardGrid for second Tab', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { findByTestId } = setup({
       dashboardLayout: undoableDashboardLayoutWithTabs,
       dashboardState: {
@@ -633,23 +728,38 @@ describe('DashboardBuilder', () => {
     expect(
       within(tabPanels[0]).getAllByTestId('mock-dashboard-grid').length,
     ).toBe(1);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a BuilderComponentPane if editMode=false and user selects "Insert Components" pane', () => {
+test('should render a BuilderComponentPane if editMode=false and user selects "Insert Components" pane', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { queryAllByTestId } = setup();
     const builderComponents = queryAllByTestId('mock-builder-component-pane');
     expect(builderComponents.length).toBe(0);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render a BuilderComponentPane if editMode=true and user selects "Insert Components" pane', () => {
+test('should render a BuilderComponentPane if editMode=true and user selects "Insert Components" pane', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { queryAllByTestId } = setup({
       dashboardState: { ...mockState.dashboardState, editMode: true },
     });
     const builderComponents = queryAllByTestId('mock-builder-component-pane');
     expect(builderComponents.length).toBeGreaterThanOrEqual(1);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should change redux state if a top-level Tab is clicked', async () => {
+test('should change redux state if a top-level Tab is clicked', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     (setDirectPathToChild as jest.Mock).mockImplementation(arg0 => ({
       type: 'type',
       arg0,
@@ -667,23 +777,38 @@ describe('DashboardBuilder', () => {
       'TAB_ID2',
     ]);
     (setDirectPathToChild as jest.Mock).mockReset();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should not display a loading spinner when saving is not in progress', () => {
+test('should not display a loading spinner when saving is not in progress', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { queryByTestId } = setup();
 
     expect(queryByTestId('loading-indicator')).not.toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should display a loading spinner when saving is in progress', async () => {
+test('should display a loading spinner when saving is in progress', async () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const { findByTestId } = setup({
       dashboardState: { ...mockState.dashboardState, dashboardIsSaving: true },
     });
 
     expect(await findByTestId('loading-indicator')).toBeVisible();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should set FilterBar width by useStoredSidebarWidth', () => {
+test('should set FilterBar width by useStoredSidebarWidth', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const expectedValue = 200;
     const setter = jest.fn();
     (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
@@ -698,9 +823,14 @@ describe('DashboardBuilder', () => {
     });
     const filterbar = getByTestId('dashboard-filters-panel');
     expect(filterbar).toHaveStyleRule('width', `${expectedValue}px`);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('header is bounded by its grid track with an open filter bar', () => {
+test('header is bounded by its grid track with an open filter bar', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const expectedValue = 320;
     const setter = jest.fn();
     (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
@@ -728,9 +858,14 @@ describe('DashboardBuilder', () => {
     expect(header).toHaveStyleRule('min-width', '0');
 
     nativeFiltersSpy.mockRestore();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('header is bounded by its grid track with a collapsed filter bar', () => {
+test('header is bounded by its grid track with a collapsed filter bar', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const setter = jest.fn();
     (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
       OPEN_FILTER_BAR_WIDTH,
@@ -754,9 +889,14 @@ describe('DashboardBuilder', () => {
     expect(header).toHaveStyleRule('min-width', '0');
 
     nativeFiltersSpy.mockRestore();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('header is bounded by its grid track with no filter bar', () => {
+test('header is bounded by its grid track with no filter bar', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const setter = jest.fn();
     (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
       OPEN_FILTER_BAR_WIDTH,
@@ -780,9 +920,14 @@ describe('DashboardBuilder', () => {
     expect(header).toHaveStyleRule('min-width', '0');
 
     nativeFiltersSpy.mockRestore();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('filter panel state when featureflag is true', () => {
+test('filter panel state when featureflag is true', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     window.featureFlags = {
       [FeatureFlag.FilterBarClosedByDefault]: true,
     };
@@ -800,9 +945,14 @@ describe('DashboardBuilder', () => {
 
     const filterbar = getByTestId('dashboard-filters-panel');
     expect(filterbar).toHaveStyleRule('width', `${CLOSED_FILTER_BAR_WIDTH}px`);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('filter panel state when featureflag is false', () => {
+test('filter panel state when featureflag is false', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     window.featureFlags = {
       [FeatureFlag.FilterBarClosedByDefault]: false,
     };
@@ -820,9 +970,14 @@ describe('DashboardBuilder', () => {
 
     const filterbar = getByTestId('dashboard-filters-panel');
     expect(filterbar).toHaveStyleRule('width', `${OPEN_FILTER_BAR_WIDTH}px`);
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should not render the filter bar when nativeFiltersEnabled is false', () => {
+test('should not render the filter bar when nativeFiltersEnabled is false', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
       showDashboard: true,
       missingInitialFilters: [],
@@ -834,9 +989,14 @@ describe('DashboardBuilder', () => {
     const { queryByTestId } = setup();
 
     expect(queryByTestId('dashboard-filters-panel')).not.toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should render the filter bar when nativeFiltersEnabled is true and not in edit mode', () => {
+test('should render the filter bar when nativeFiltersEnabled is true and not in edit mode', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
       showDashboard: true,
       missingInitialFilters: [],
@@ -848,9 +1008,14 @@ describe('DashboardBuilder', () => {
     const { queryByTestId } = setup();
 
     expect(queryByTestId('dashboard-filters-panel')).toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should not render the filter bar when in edit mode even if nativeFiltersEnabled is true', () => {
+test('should not render the filter bar when in edit mode even if nativeFiltersEnabled is true', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
       showDashboard: true,
       missingInitialFilters: [],
@@ -864,9 +1029,14 @@ describe('DashboardBuilder', () => {
     });
 
     expect(queryByTestId('dashboard-filters-panel')).not.toBeInTheDocument();
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should keep the vertical filter bar reachable on a narrow standalone view (?standalone=2) even in mobile mode', () => {
+test('should keep the vertical filter bar reachable on a narrow standalone view (?standalone=2) even in mobile mode', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Regression test: standalone=2 (HideNavAndTitle) suppresses
     // DashboardHeader, which is the only place the mobile filter drawer's
     // trigger lives. Without excluding standalone views from mobile mode,
@@ -892,9 +1062,102 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should hide the vertical filter bar in report mode (?standalone=3)', () => {
+test('should use the mobile layout in mobile mode when the URL has no standalone param', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { queryByTestId } = setup();
+      expect(queryByTestId('dashboard-filters-panel')).not.toBeInTheDocument();
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+    }
+  } finally {
+    restoreDashboardStubs();
+  }
+});
+
+test('should keep the desktop filter bar in a narrow embedded dashboard', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    (isEmbedded as jest.Mock).mockReturnValue(true);
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { getByTestId } = setup();
+      expect(getByTestId('dashboard-filters-panel')).not.toHaveStyleRule(
+        'display',
+        'none',
+      );
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+      (isEmbedded as jest.Mock).mockReturnValue(false);
+    }
+  } finally {
+    restoreDashboardStubs();
+  }
+});
+
+test('should keep the desktop filter bar in mobile mode when uiConfig hides the title', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
+    (useIsMobile as jest.Mock).mockReturnValue(true);
+    const uiConfigSpy = jest
+      .spyOn(UiConfigContextModule, 'useUiConfig')
+      .mockReturnValue({
+        hideTitle: true,
+        hideTab: false,
+        hideNav: false,
+        hideChartControls: false,
+        emitDataMasks: false,
+        showRowLimitWarning: false,
+      });
+    jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+    try {
+      const { getByTestId } = setup();
+      expect(getByTestId('dashboard-filters-panel')).not.toHaveStyleRule(
+        'display',
+        'none',
+      );
+    } finally {
+      (useIsMobile as jest.Mock).mockReturnValue(false);
+      uiConfigSpy.mockRestore();
+    }
+  } finally {
+    restoreDashboardStubs();
+  }
+});
+
+test('should hide the vertical filter bar in report mode (?standalone=3)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const originalHref = window.location.href;
     window.history.replaceState({}, '', '/?standalone=3');
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
@@ -914,9 +1177,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should reveal the vertical filter bar in report mode when embedded ?show_filters=true is set (issue #30630)', () => {
+test('should reveal the vertical filter bar in report mode when embedded ?show_filters=true is set (issue #30630)', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     // Regression test for #30630: embedded dashboards use ?standalone=3 to hide
     // the title/tabs/nav, but that also forced isReport=true, which unconditionally
     // hid the filter bar even when the Embedded SDK's dashboardUiConfig.filters.visible
@@ -940,9 +1208,14 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
 
-  test('should keep the filter bar hidden in report mode when ?show_filters=false is set', () => {
+test('should keep the filter bar hidden in report mode when ?show_filters=false is set', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
     const originalHref = window.location.href;
     window.history.replaceState({}, '', '/?standalone=3&show_filters=false');
     jest.spyOn(useNativeFiltersModule, 'useNativeFilters').mockReturnValue({
@@ -962,7 +1235,50 @@ describe('DashboardBuilder', () => {
     } finally {
       window.history.replaceState({}, '', originalHref);
     }
-  });
+  } finally {
+    restoreDashboardStubs();
+  }
+});
+
+test('keeps the extension sidebar column out of the layout when nothing is contributed', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
+    setup();
+    const column = document.getElementById(
+      'superset-dashboard-extension-sidebar',
+    );
+    expect(column).toBeEmptyDOMElement();
+    // An empty column must take no grid track, or it narrows the chart grid
+    // for every dashboard, extensions or not.
+    expect(column).toHaveStyleRule('display', 'none', { target: ':empty' });
+    // A contributed column is capped so it cannot squeeze the 1fr chart area.
+    expect(column).toHaveStyleRule('max-width', 'min(400px, 33vw)');
+  } finally {
+    restoreDashboardStubs();
+  }
+});
+
+test('renders no extension sidebar column at all in report mode', () => {
+  const restoreDashboardStubs = installDashboardBuilderStubs();
+  try {
+    // A report renders the dashboard to a PNG that is emailed to recipients,
+    // and a full-height contributed column would be captured in it. Leaving
+    // the empty column behind would give anything that went looking for the
+    // element somewhere to render that the guard does not cover.
+    const originalHref = window.location.href;
+    window.history.replaceState({}, '', '/?standalone=3');
+    try {
+      setup();
+
+      expect(
+        document.getElementById('superset-dashboard-extension-sidebar'),
+      ).toBeNull();
+    } finally {
+      window.history.replaceState({}, '', originalHref);
+    }
+  } finally {
+    restoreDashboardStubs();
+  }
 });
 
 test('should render ParentSize wrapper with height 100% for tabs', async () => {
@@ -1595,5 +1911,81 @@ test('restored dashboard hydration survives entering edit mode', async () => {
       .mockImplementation(() => (
         <aside data-test="mock-dashboard-version-history" />
       ));
+  }
+});
+
+const renderWithFilterBar = (orientation: FilterBarOrientation) => {
+  const nativeFiltersSpy = jest
+    .spyOn(useNativeFiltersModule, 'useNativeFilters')
+    .mockReturnValue({
+      showDashboard: true,
+      missingInitialFilters: [],
+      dashboardFiltersOpen: true,
+      toggleDashboardFiltersOpen: jest.fn(),
+      nativeFiltersEnabled: true,
+      hasFilters: true,
+    });
+  (useStoredSidebarWidth as jest.Mock).mockImplementation(() => [
+    100,
+    jest.fn(),
+  ]);
+  (fetchFaveStar as jest.Mock).mockReturnValue({ type: 'mock-action' });
+  (setActiveTab as jest.Mock).mockReturnValue({ type: 'mock-action' });
+  const view = render(<DashboardBuilder />, {
+    useRedux: true,
+    store: storeWithState({
+      ...mockState,
+      dashboardInfo: {
+        ...mockState.dashboardInfo,
+        filterBarOrientation: orientation,
+      },
+      dashboardLayout: undoableDashboardLayout,
+    }),
+    useDnd: true,
+    useRouter: true,
+    useTheme: true,
+  });
+  return { ...view, restore: () => nativeFiltersSpy.mockRestore() };
+};
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'renders a single screen-reader Filters heading for the %s filter bar',
+  orientation => {
+    const { restore } = renderWithFilterBar(orientation);
+    try {
+      expect(
+        screen.getAllByRole('heading', { level: 2, name: 'Filters' }),
+      ).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  },
+);
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'renders no Filters heading for the hidden %s filter bar in report mode',
+  orientation => {
+    const originalHref = window.location.href;
+    window.history.replaceState({}, '', '/?standalone=3');
+    const { restore } = renderWithFilterBar(orientation);
+    try {
+      expect(
+        screen.queryByRole('heading', { level: 2, name: 'Filters' }),
+      ).not.toBeInTheDocument();
+    } finally {
+      restore();
+      window.history.replaceState({}, '', originalHref);
+    }
+  },
+);
+
+test('renders a screen-reader heading for the dashboard content', () => {
+  const { restore } = renderWithFilterBar(FilterBarOrientation.Vertical);
+  try {
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Dashboard content' }),
+    ).toBeInTheDocument();
+  } finally {
+    restore();
   }
 });

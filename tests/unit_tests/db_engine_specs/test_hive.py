@@ -16,7 +16,7 @@
 # under the License.
 
 
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from unittest.mock import Mock, patch
 
@@ -65,6 +65,18 @@ def test_convert_dttm(
             "CAST(from_unixtime(unix_timestamp(my_col),'u') as int)-1), "
             "'yyyy-MM-dd 00:00:00')",
         ),
+        (
+            TimeGrain.WEEK_ENDING_SATURDAY,
+            "date_format(date_add(my_col, "
+            "6-pmod(INT(from_unixtime(unix_timestamp(my_col), 'u')), 7)), "
+            "'yyyy-MM-dd 00:00:00')",
+        ),
+        (
+            TimeGrain.WEEK_STARTING_SUNDAY,
+            "date_format(date_add(my_col, "
+            "-pmod(INT(from_unixtime(unix_timestamp(my_col), 'u')), 7)), "
+            "'yyyy-MM-dd 00:00:00')",
+        ),
     ],
 )
 def test_time_grain_expressions(grain: TimeGrain, expected_expression: str) -> None:
@@ -77,16 +89,14 @@ def test_time_grain_expressions(grain: TimeGrain, expected_expression: str) -> N
     assert actual == expected_expression
 
 
-def test_week_time_grain_buckets_to_monday() -> None:
+def _hive_grain_buckets(grain: TimeGrain, days: list[date]) -> list[str]:
     """
-    Evaluate the Hive ``WEEK`` grain expression and check that every day of a
-    week maps to that week's Monday.
+    Evaluate a Hive time grain expression for each of ``days``.
 
     The expression runs on SQLite with Python stand-ins for the Hive functions
     it uses, following Hive's semantics (``'u'`` is the ISO day of week).
     """
     import sqlite3
-    from datetime import date, timedelta, timezone
 
     from superset.db_engine_specs.hive import HiveEngineSpec
 
@@ -104,6 +114,12 @@ def test_week_time_grain_buckets_to_monday() -> None:
     def date_sub(value: str, days: int) -> str:
         return (date.fromisoformat(value[:10]) - timedelta(days=days)).isoformat()
 
+    def date_add(value: str, days: int) -> str:
+        return (date.fromisoformat(value[:10]) + timedelta(days=days)).isoformat()
+
+    def pmod(dividend: int, divisor: int) -> int:
+        return dividend % divisor
+
     def date_format(value: str, fmt: str) -> str:
         day = date.fromisoformat(value[:10])
         return (
@@ -116,17 +132,52 @@ def test_week_time_grain_buckets_to_monday() -> None:
     connection.create_function("unix_timestamp", 1, unix_timestamp)
     connection.create_function("from_unixtime", 2, from_unixtime)
     connection.create_function("date_sub", 2, date_sub)
+    connection.create_function("date_add", 2, date_add)
+    connection.create_function("pmod", 2, pmod)
+    connection.create_function("INT", 1, int)
     connection.create_function("date_format", 2, date_format)
 
-    expression = HiveEngineSpec._time_grain_expressions[TimeGrain.WEEK].format(col="d")
-    monday = date(2025, 1, 6)
-    for offset in range(14):
-        day = monday + timedelta(days=offset)
-        (bucket,) = connection.execute(
+    expression = HiveEngineSpec._time_grain_expressions[grain].format(col="d")
+    return [
+        connection.execute(
             f"SELECT {expression} FROM (SELECT ? AS d)",  # noqa: S608
             (day.isoformat(),),
-        ).fetchone()
+        ).fetchone()[0]
+        for day in days
+    ]
+
+
+def test_week_time_grain_buckets_to_monday() -> None:
+    """
+    Check that every day of a week maps to that week's Monday with the Hive
+    ``WEEK`` grain.
+    """
+    monday = date(2025, 1, 6)
+    days = [monday + timedelta(days=offset) for offset in range(14)]
+    buckets = _hive_grain_buckets(TimeGrain.WEEK, days)
+    for offset, (day, bucket) in enumerate(zip(days, buckets, strict=True)):
         expected = monday + timedelta(days=(offset // 7) * 7)
+        assert bucket == f"{expected.isoformat()} 00:00:00", day
+
+
+@pytest.mark.parametrize(
+    ("grain", "first_bucket"),
+    [
+        # the week of Sunday 2025-01-05 starts on that Sunday
+        (TimeGrain.WEEK_STARTING_SUNDAY, date(2025, 1, 5)),
+        # and ends on Saturday 2025-01-11
+        (TimeGrain.WEEK_ENDING_SATURDAY, date(2025, 1, 11)),
+    ],
+)
+def test_sunday_week_time_grains(grain: TimeGrain, first_bucket: date) -> None:
+    """
+    Check that the Hive weeks running Sunday to Saturday include their Sunday.
+    """
+    sunday = date(2025, 1, 5)
+    days = [sunday + timedelta(days=offset) for offset in range(14)]
+    buckets = _hive_grain_buckets(grain, days)
+    for offset, (day, bucket) in enumerate(zip(days, buckets, strict=True)):
+        expected = first_bucket + timedelta(days=(offset // 7) * 7)
         assert bucket == f"{expected.isoformat()} 00:00:00", day
 
 
@@ -378,6 +429,86 @@ def test_the_partition_transform_default_is_not_inherited_by_presto() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     assert PrestoEngineSpec.partition_value_transform_default is None
+
+
+def test_hive_supports_partition_filter_mapping() -> None:
+    """
+    Hive tables are partition-directory laid out, so the editor offers the
+    mapping. Spark SQL inherits from Hive and shares the layout.
+    """
+    from superset.db_engine_specs.hive import HiveEngineSpec
+    from superset.db_engine_specs.spark import SparkEngineSpec
+
+    assert HiveEngineSpec.supports_partition_filter_mapping is True
+    assert SparkEngineSpec.supports_partition_filter_mapping is True
+
+
+def test_partition_filter_mapping_is_not_inherited_by_presto() -> None:
+    """
+    HiveEngineSpec extends PrestoEngineSpec, so pin that the capability did not
+    travel up: Presto/Trino tables are not partition-directory laid out.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+
+    assert PrestoEngineSpec.supports_partition_filter_mapping is False
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_extract_hive_strict_partition_error(quote: str, app_context: None) -> None:
+    """Thrift repr quoting must not obscure an actionable strict-mode error."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    detail = "SemanticException [Error 10056]: No partition predicate found"
+    error = Exception(
+        f"TExecuteStatementResp(status=TStatus(errorMessage={quote}{detail}{quote}))"
+    )
+    message = HiveEngineSpec.extract_error_message(error)
+    assert "Hive requires a partition filter" in message
+    assert "TExecuteStatementResp" not in message
+
+
+def test_extract_hive_structured_status() -> None:
+    """Use the driver's message without depending on its repr format."""
+    from types import SimpleNamespace
+
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    error = Exception(
+        SimpleNamespace(status=SimpleNamespace(errorMessage="Table 'events' not found"))
+    )
+    assert (
+        HiveEngineSpec.extract_error_message(error)
+        == "hive error: Table 'events' not found"
+    )
+
+
+@pytest.mark.parametrize("detail", ["ordinary database error", ""])
+def test_extract_hive_error_fallback(detail: str) -> None:
+    """Unstructured errors retain their original message."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert (
+        HiveEngineSpec.extract_error_message(Exception(detail))
+        == f"hive error: {detail}"
+    )
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (
+            "TExecuteStatementResp(status=TStatus("
+            "errorMessage=\"Table not found 'events'\"))",
+            "Table not found 'events'",
+        ),
+        ("plain failure", "plain failure"),
+    ],
+)
+def test_extract_hive_error_from_string(error: str, expected: str) -> None:
+    """SQL Lab hands `extract_errors` the stringified exception."""
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    assert HiveEngineSpec._extract_error_message(error) == expected  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
