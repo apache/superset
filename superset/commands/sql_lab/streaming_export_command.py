@@ -229,6 +229,20 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
     _UNRESOLVED = object()
     _resolved: Any = _UNRESOLVED
 
+    def run(self) -> Callable[[], Iterator[str]]:
+        """Stream the rows, never the stored ones.
+
+        The parent hands back ``SqlResultExportCommand``'s buffered results
+        for a script unsafe to rerun. Those rows carry the cap this export
+        exists to remove, and taking that path skips
+        ``_get_sql_and_database`` -- so the multi-statement and
+        ``validate_export_sql`` refusals never run and the file is silently
+        truncated, while the same query as xlsx (which goes through
+        ``run_rows``) is refused with a 400. Go straight to the streaming
+        implementation and let those refusals decide.
+        """
+        return BaseStreamingCSVExportCommand.run(self)
+
     def _uncapped(self) -> tuple[str | None, int | None]:
         """``(SQL to run, rows to stop at)`` with Superset's cap removed.
 
