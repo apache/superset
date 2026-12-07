@@ -89,4 +89,10 @@ contains `result.sources`, for example
 `[{"id": "orders", "name": "Orders"}]`. Send the file again to the upload
 endpoint with one of those IDs as `source_id`, along with the destination
 `table_name`. Superset writes the DataFrame and registers the dataset using
-the shared upload pipeline. Extension formats can be used through the API.
+the shared upload pipeline.
+
+When the format has an allowed suffix and a destination supports uploads,
+users with upload permission can choose the format under **+ → Data** or
+**Upload file to database** on the Databases page. Select a file, then pick
+one **Source** before uploading. The file's source and the destination table
+name are separate choices.

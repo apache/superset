@@ -49,13 +49,15 @@ const columnarProps = {
   type: 'columnar',
 };
 
+const metadataRoute = 'glob:*api/v1/database/upload_metadata/';
+
 // Helper function to setup common mocks
 const setupMocks = () => {
   fetchMock.post('glob:*api/v1/database/1/upload/', {});
   fetchMock.post('glob:*api/v1/database/csv_metadata/', {});
   fetchMock.post('glob:*api/v1/database/excel_metadata/', {});
   fetchMock.post('glob:*api/v1/database/columnar_metadata/', {});
-  fetchMock.post('glob:*api/v1/database/upload_metadata/', {});
+  fetchMock.post(metadataRoute, {}, { name: metadataRoute });
 
   fetchMock.get(
     'glob:*api/v1/database/?q=(filters:!((col:allow_file_upload,opr:eq,value:!t)),page:0,page_size:100)',
@@ -664,4 +666,91 @@ test('renders the collaps tab Columnar correctly and resets to default tab after
   rerender(<UploadDataModal {...columnarProps} show={false} />);
   rerender(<UploadDataModal {...columnarProps} />);
   expect(generalInfoTab).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('an extension upload submits the selected source from the current file', async () => {
+  fetchMock.modifyRoute(metadataRoute, {
+    response: ({ options }) => {
+      const body = options?.body as FormData | undefined;
+      const file = body?.get('file');
+      return {
+        result: {
+          sources:
+            file instanceof File && file.name === 'old.sqlite'
+              ? [{ id: 'old', name: 'Old source' }]
+              : [
+                  { id: 'table1', name: 'First table' },
+                  { id: 'table2', name: 'Second table' },
+                ],
+        },
+      };
+    },
+  });
+  render(
+    <UploadDataModal
+      show
+      onHide={() => {}}
+      type="acme.sqlite"
+      formatName="SQLite"
+      allowedExtensions={['sqlite']}
+    />,
+    { useRedux: true },
+  );
+
+  const input = screen.getByTestId('model-file-input');
+  expect(input).toHaveAttribute('accept', '.sqlite');
+  const uploadButton = screen.getByRole('button', { name: 'Upload' });
+  expect(uploadButton).toBeDisabled();
+
+  fireEvent.change(input, {
+    target: { files: [new File(['test'], 'old.sqlite')] },
+  });
+  const sourceSelect = screen.getByRole('combobox', {
+    name: 'Select a source',
+  });
+  await waitFor(() => expect(sourceSelect).toBeEnabled());
+  await userEvent.click(sourceSelect);
+  await userEvent.click(await screen.findByText('Old source'));
+
+  fireEvent.change(screen.getByTestId('model-file-input'), {
+    target: { files: [new File(['test'], 'new.sqlite')] },
+  });
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(metadataRoute)).toHaveLength(2);
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Select a database' }),
+  );
+  await userEvent.click(await screen.findByText('database1'));
+  await userEvent.type(
+    screen.getByRole('textbox', { name: /table name/i }),
+    'destination',
+  );
+  await waitFor(() => expect(uploadButton).toBeEnabled());
+  await userEvent.click(uploadButton);
+  expect(
+    await screen.findByText('Selecting a source is required'),
+  ).toBeVisible();
+  expect(fetchMock.callHistory.called('glob:*api/v1/database/1/upload/')).toBe(
+    false,
+  );
+
+  await userEvent.click(sourceSelect);
+  await userEvent.click(await screen.findByText('Second table'));
+  await userEvent.click(uploadButton);
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.called('glob:*api/v1/database/1/upload/'),
+    ).toBe(true);
+  });
+
+  const [upload] = fetchMock.callHistory.calls(
+    'glob:*api/v1/database/1/upload/',
+  );
+  const payload = upload.options?.body as FormData;
+  expect(payload.get('type')).toBe('acme.sqlite');
+  expect(payload.get('source_id')).toBe('table2');
+  expect(payload.get('table_name')).toBe('destination');
+  expect((payload.get('file') as File).name).toBe('new.sqlite');
+  expect(payload.has('sheet_name')).toBe(false);
 });
