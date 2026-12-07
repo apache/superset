@@ -99,7 +99,10 @@ type FilterControlsProps = {
   chartCustomizationValues: (ChartCustomization | ChartCustomizationDivider)[];
   clearAllTriggers?: Record<string, boolean>;
   onClearAllComplete?: (filterId: string) => void;
+  cascadeClearTriggers?: Record<string, boolean>;
+  onCascadeClearComplete?: (filterId: string) => void;
   hideHeader?: boolean;
+  orientation?: FilterBarOrientation;
 };
 
 const SectionHeader = styled.button`
@@ -155,13 +158,17 @@ const FilterControls: FC<FilterControlsProps> = ({
   chartCustomizationValues,
   clearAllTriggers,
   onClearAllComplete,
+  cascadeClearTriggers,
+  onCascadeClearComplete,
   hideHeader = false,
+  orientation,
 }) => {
   const theme = useTheme();
   const dispatch = useDispatch();
-  const filterBarOrientation = useSelector<RootState, FilterBarOrientation>(
+  const savedOrientation = useSelector<RootState, FilterBarOrientation>(
     ({ dashboardInfo }) => dashboardInfo.filterBarOrientation,
   );
+  const filterBarOrientation = orientation ?? savedOrientation;
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -190,6 +197,8 @@ const FilterControls: FC<FilterControlsProps> = ({
     onFilterSelectionChange,
     clearAllTriggers,
     onClearAllComplete,
+    cascadeClearTriggers,
+    onCascadeClearComplete,
   );
   const portalNodes = useMemo(
     () =>

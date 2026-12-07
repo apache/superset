@@ -69,12 +69,12 @@ const formData: PivotTableQueryFormData = {
 };
 
 test('semantic pivot drops a saved series limit without changing SQL pivots', () => {
-  const semanticQuery = buildQuery({
+  const [semanticQuery] = buildQuery({
     ...formData,
     datasource: '5__semantic_view',
     series_limit: 2,
-  }).queries[0];
-  const sqlQuery = buildQuery({ ...formData, series_limit: 2 }).queries[0];
+  }).queries;
+  const [sqlQuery] = buildQuery({ ...formData, series_limit: 2 }).queries;
 
   expect(semanticQuery.series_limit).toBe(0);
   expect(sqlQuery.series_limit).toBe(2);
@@ -83,12 +83,12 @@ test('semantic pivot drops a saved series limit without changing SQL pivots', ()
 test.each([false, true])(
   'semantic pivot marks a grained date as a column reference (transpose=%s)',
   transposePivot => {
-    const semanticQuery = buildQuery({
+    const [semanticQuery] = buildQuery({
       ...formData,
       datasource: '5__semantic_view',
       transposePivot,
-    }).queries[0];
-    const sqlQuery = buildQuery({ ...formData, transposePivot }).queries[0];
+    }).queries;
+    const [sqlQuery] = buildQuery({ ...formData, transposePivot }).queries;
 
     const semanticDate = semanticQuery.columns?.find(
       col => typeof col !== 'string' && col.sqlExpression === 'col1',
@@ -106,12 +106,12 @@ test.each([false, true])(
 );
 
 test('semantic pivot bounds its main query while SQL pivot keeps its limit', () => {
-  const semanticQuery = buildQuery({
+  const [semanticQuery] = buildQuery({
     ...formData,
     datasource: '5__semantic_view',
     row_limit: 0,
-  }).queries[0];
-  const sqlQuery = buildQuery({ ...formData, row_limit: 0 }).queries[0];
+  }).queries;
+  const [sqlQuery] = buildQuery({ ...formData, row_limit: 0 }).queries;
 
   expect(semanticQuery.row_limit).toBeGreaterThan(0);
   expect(sqlQuery.row_limit).toBe(0);

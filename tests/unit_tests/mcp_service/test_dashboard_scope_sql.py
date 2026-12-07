@@ -747,3 +747,58 @@ async def test_execute_sql_runs_only_the_scoped_statement(
                 )
     (sql,) = executed
     assert run(warehouse, sql) == [(30,)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "resolver", ["get_default_catalog", "resolve_query_default_schema"]
+)
+async def test_scoped_sql_default_resolution_failure_hides_driver_text(
+    database: Any, resolver: str
+) -> None:
+    """A scoped tool refusal must not wrap warehouse errors in trusted text."""
+    from superset.models.core import Database
+
+    error = sa.exc.OperationalError(
+        "SELECT private_column FROM private_table",
+        {"private_parameter": "private_value"},
+        Exception('could not connect to server at "warehouse.internal" port 5432'),
+    )
+    payload = scope_payload({"11": {"filters": [CLIENT_A]}})
+    with (
+        scope_header(encode(payload)),
+        dashboard([11]),
+        patch(
+            "superset.mcp_service.auth.get_user_from_request",
+            return_value=Mock(id=1, username="admin"),
+        ),
+        patch("superset.security_manager.raise_for_access"),
+        patch.object(Database, resolver, side_effect=error),
+        patch(
+            "superset.mcp_service.dashboard_scope_sql.log_tool_exception"
+        ) as log_error,
+        patch.object(Database, "execute") as execute,
+    ):
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as raised:
+                await client.call_tool(
+                    "execute_sql",
+                    {
+                        "request": {
+                            "database_id": database.id,
+                            "sql": "SELECT * FROM orders",
+                        }
+                    },
+                )
+    text = str(raised.value)
+    assert "the query's default schema could not be resolved." in text
+    for private_text in (
+        "warehouse.internal",
+        "5432",
+        "private_column",
+        "private_parameter",
+        "private_value",
+    ):
+        assert private_text not in text
+    execute.assert_not_called()
+    log_error.assert_called_once_with("Failed to resolve query default schema", error)

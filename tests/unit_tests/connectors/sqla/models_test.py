@@ -41,6 +41,8 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.dataset import DatasetDAO
 from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
@@ -360,10 +362,10 @@ def _query_obj() -> QueryObjectDict:
 
 
 def _build_sqla_table_for_query(
-    mocker: MockerFixture, sql: str, engine: str = "postgresql"
+    mocker: MockerFixture,
+    sql: str,
+    db_engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> SqlaTable:
-    db_engine_spec = mocker.MagicMock()
-    db_engine_spec.engine = engine
     database = mocker.MagicMock()
     database.db_engine_spec = db_engine_spec
     sqla_table = SqlaTable(
@@ -397,6 +399,32 @@ def test_query_blocks_disallowed_function_on_chart_data_path(
         clear=False,
     )
     sqla_table = _build_sqla_table_for_query(mocker, "SELECT version()")
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        sqla_table.query(_query_obj())
+    sqla_table.database.get_df.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_query_blocks_function_configured_for_parent_engine_spec(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` still applies to the chart-data path of a ``clickhousedb``
+    database.
+    """
+    mocker.patch.dict(
+        "flask.current_app.config",
+        {
+            "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}},
+            "DISALLOWED_SQL_TABLES": {},
+        },
+        clear=False,
+    )
+    sqla_table = _build_sqla_table_for_query(
+        mocker,
+        "SELECT * FROM remote('host', db, tbl)",
+        db_engine_spec=ClickHouseConnectEngineSpec,
+    )
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         sqla_table.query(_query_obj())
     sqla_table.database.get_df.assert_not_called()  # type: ignore[attr-defined]
@@ -1907,6 +1935,42 @@ def test_data_for_slices_handles_missing_datasource(
 
     assert [column["column_name"] for column in result["columns"]] == ["state"]
     mock_slice.get_query_context.assert_not_called()
+
+
+def test_data_for_slices_keeps_tree_id_and_link_formats_without_mirrors(
+    mocker: MockerFixture,
+) -> None:
+    """Supply storage formats for child queries from API-created Tree charts."""
+    database = mocker.MagicMock()
+    database.id = 1
+    table = SqlaTable(
+        table_name="video_game_sales",
+        database=database,
+        columns=[
+            TableColumn(column_name="platform"),
+            TableColumn(column_name="year", is_dttm=True, python_date_format="%Y"),
+            TableColumn(
+                column_name="year_link", is_dttm=True, python_date_format="%Y%m%d"
+            ),
+        ],
+        metrics=[],
+    )
+    chart = mocker.MagicMock()
+    chart.viz_type = "ag-grid-table"
+    chart.form_data = {
+        "viz_type": "ag-grid-table",
+        "query_mode": "tree",
+        "levels": [
+            {"id_column": "platform"},
+            {"id_column": "year"},
+            {"id_column": "game", "parent_column": "year_link"},
+        ],
+    }
+    chart.query_context = json.dumps({"queries": [{"columns": ["platform"]}]})
+    result = table.data_for_slices([chart])
+    columns = {column["column_name"]: column for column in result["columns"]}
+    assert columns["year"]["python_date_format"] == "%Y"
+    assert columns["year_link"]["python_date_format"] == "%Y%m%d"
 
 
 @pytest.mark.parametrize(
