@@ -2767,6 +2767,38 @@ def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
             cache.get_time_filter(default=nested)
 
 
+def test_get_time_filter_unparseable_default_raises_template_error() -> None:
+    """
+    A ``default`` that the date parser can't resolve into a range (e.g. a
+    bare string with no "since : until" separator) must surface as a
+    ``SupersetTemplateException``, not escape as an unhandled error when
+    ``strftime`` later calls ``.strftime()`` on a non-datetime value.
+    """
+    columns = [
+        TableColumn(column_name="dt", is_dttm=1, type="DATE"),
+        TableColumn(column_name="dttm", is_dttm=1, type="TIMESTAMP"),
+    ]
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=columns,
+        main_dttm_col="dt",
+        database=database,
+    )
+
+    with (
+        freeze_time("2024-09-03"),
+        current_app.test_request_context(json={"queries": None}),
+    ):
+        cache = ExtraCache(
+            database=database,
+            table=table,
+        )
+        with pytest.raises(SupersetTemplateException):
+            cache.get_time_filter(strftime="%Y-%m-%d", default="not a time range")
+
+
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     """Test TemplateSyntaxError handling with proper error message and 422 status"""
     from superset.errors import SupersetErrorType

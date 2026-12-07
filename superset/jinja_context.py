@@ -32,6 +32,7 @@ from jinja2 import DebugUndefined, Environment, TemplateSyntaxError, UndefinedEr
 from jinja2.defaults import DEFAULT_FILTERS, DEFAULT_NAMESPACE, DEFAULT_TESTS
 from jinja2.exceptions import SecurityError
 from jinja2.sandbox import safe_range, SandboxedEnvironment
+from marshmallow import ValidationError
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.expression import bindparam
@@ -832,19 +833,31 @@ class ExtraCache:
             time_range = default
         from_expr, to_expr = self._resolve_since_until(time_range)
 
-        def _format_dttm(dttm: datetime | None) -> str | None:
-            if strftime and dttm:
-                return dttm.strftime(strftime)
-            return (
-                self.database.db_engine_spec.convert_dttm(target_type or "", dttm)
-                if self.database and dttm
-                else None
-            )
-
         return TimeFilter(
-            from_expr=_format_dttm(from_expr),
-            to_expr=_format_dttm(to_expr),
+            from_expr=self._format_dttm(from_expr, strftime, target_type),
+            to_expr=self._format_dttm(to_expr, strftime, target_type),
             time_range=time_range,
+        )
+
+    def _format_dttm(
+        self,
+        dttm: datetime | None,
+        strftime: str | None,
+        target_type: str | None,
+    ) -> str | None:
+        if strftime and dttm:
+            if not isinstance(dttm, datetime):
+                raise SupersetTemplateException(
+                    _(
+                        "Unable to format time filter value as a date: %(value)s",
+                        value=dttm,
+                    )
+                )
+            return dttm.strftime(strftime)
+        return (
+            self.database.db_engine_spec.convert_dttm(target_type or "", dttm)
+            if self.database and dttm
+            else None
         )
 
     @staticmethod
@@ -856,7 +869,7 @@ class ExtraCache:
         # render as a 500.
         try:
             return get_since_until_from_time_range(time_range)
-        except ValueError as ex:
+        except (ValueError, ValidationError) as ex:
             raise SupersetTemplateException(str(ex)) from ex
 
 
