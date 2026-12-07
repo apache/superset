@@ -949,9 +949,16 @@ def _stamp_conditional_formatting(
 ) -> None:
     """Stamp rules and default data bars onto an already-open worksheet."""
     header_row = max(header_rows, 1)
+    rules = [
+        rule
+        for rule in rules
+        if isinstance(rule, dict)
+        and rule.get("boundUnit") != "percent"
+        and rule.get("colorScheme") not in ("Green", "Red")
+        and (show_cell_bars or rule.get("objectFormatting") != _OBJECT_CELL_BAR)
+    ]
     for rule in reversed(rules):
-        if isinstance(rule, dict):
-            _apply_rule(sheet, header_row, rule, verbose_map)
+        _apply_rule(sheet, header_row, rule, verbose_map)
     # Table Explore still paints default bars on numeric columns that do not
     # themselves have a background/CELL_BAR rule (valueRangeFlag is per-cell).
     # Per-column ``showCellBars`` overrides the global checkbox.
