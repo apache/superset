@@ -164,32 +164,15 @@ def get_since_until_from_temporal_filter(
 def get_since_until_from_query_object(
     query_object: QueryObject,
 ) -> tuple[datetime | None, datetime | None]:
-    """
-    this function will return since and until by tuple if
-    1) the time_range is in the query object.
-    2) the x-axis column is in the columns field
-       and its corresponding `temporal_range` filter is in the adhoc filters.
-    :param query_object: a valid query object
-    :return: since and until by tuple
-    """
-    if query_object.time_range:
-        return get_since_until_from_time_range(
-            time_range=query_object.time_range,
-            time_shift=query_object.time_shift,
-            extras=query_object.extras,
-            time_range_normalizer=get_time_range_normalizer(
-                query_object.datasource, query_object.granularity
-            ),
-        )
-
-    time_range = None
-    filter_column = None
-    for flt in query_object.filter:
-        if flt.get("op") == FilterOperator.TEMPORAL_RANGE and isinstance(
-            flt.get("val"), str
-        ):
-            time_range = cast(str, flt.get("val"))
-            filter_column = flt.get("col")
+    """Resolve the explicit range or the temporal filter used by the main query."""
+    time_range = query_object.time_range
+    selected = (
+        get_time_range_filter(query_object.filter, query_object.columns)
+        if time_range is None
+        else None
+    )
+    if selected is not None:
+        time_range = cast(str, selected["val"])
 
     return get_since_until_from_time_range(
         time_range=time_range,
@@ -198,6 +181,6 @@ def get_since_until_from_query_object(
         time_range_normalizer=get_time_range_normalizer(
             query_object.datasource,
             query_object.granularity,
-            filter_column=filter_column,
+            filter_column=selected.get("col") if selected is not None else None,
         ),
     )

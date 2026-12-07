@@ -3371,7 +3371,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
                 if column.col_label in df and column.col_label not in retained_labels
             )
-            self._retain_sql_time_columns(df, dttm_cols, sql_shifted_temporal_labels)
+            self._retain_sql_time_columns(
+                df, dttm_cols, sql_shifted_temporal_labels, format_map=format_map
+            )
 
         normalize_dttm_col(
             df=df,
@@ -3506,9 +3508,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 query_object
             )
         except (ValidationError, ValueError) as ex:
-            # The range comes from the last temporal filter, which is not
-            # necessarily the one the query context was built from and so is not
-            # necessarily one that has already been parsed and reported on.
             raise QueryObjectValidationError(str(ex)) from ex
         if not outer_from_dttm or not outer_to_dttm:
             raise QueryObjectValidationError(
@@ -4583,7 +4582,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def _retain_sql_time_columns(
-        df: pd.DataFrame, columns: list[DateColumn], shifted_labels: set[str]
+        df: pd.DataFrame,
+        columns: list[DateColumn],
+        shifted_labels: set[str],
+        *,
+        format_map: dict[str, str] | None = None,
     ) -> None:
         """Retain SQL bucket identities before applying dataset display settings."""
         retained = {}
@@ -4600,6 +4603,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         timestamp_format=date_column.timestamp_format,
                     ),
                 ),
+                format_map=format_map,
             )
             retained[name] = _SqlTimeColumn(
                 values=pd.Index(raw[name], copy=True),

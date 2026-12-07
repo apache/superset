@@ -1166,7 +1166,8 @@ def test_get_since_until_inherited_comparison_with_mixed_offset_bounds() -> None
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
 @pytest.mark.parametrize(
-    "duration", [timedelta(hours=4, minutes=30), timedelta(hours=36)]
+    "duration",
+    [timedelta(hours=4, minutes=30), timedelta(hours=12), timedelta(hours=36)],
 )
 def test_inherited_comparison_preserves_naive_duration(duration: timedelta) -> None:
     """An inherited comparison ends at the start and has the same duration."""

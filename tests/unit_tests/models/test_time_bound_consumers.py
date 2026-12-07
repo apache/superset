@@ -1351,6 +1351,27 @@ def test_review_day_bucket_metadata_is_shared_across_dataframe_copies(
     )
 
 
+def test_inherited_sql_buckets_use_detected_datetime_format(app: Flask) -> None:
+    """Raw SQL buckets and display values parse ambiguous dates the same way."""
+    table, column = _dataset('{"timezone": "Asia/Shanghai"}')
+    column.datetime_format = "%d/%m/%Y"
+    query = QueryObject(
+        datasource=table,
+        columns=["ts"],
+        granularity="ts",
+        extras={"time_grain_sqla": "P1D"},
+        from_dttm=datetime(2024, 4, 3, tzinfo=timezone.utc),
+        to_dttm=datetime(2024, 4, 4, tzinfo=timezone.utc),
+        time_offsets=["inherit"],
+    )
+    with app.app_context():
+        normalized = table.normalize_df(pd.DataFrame({"ts": ["03/04/2024"]}), query)
+
+    assert normalized["ts"].iloc[0] == pd.Timestamp("2024-04-03 08:00")
+    recovered = table._inherit_join_frame(normalized)
+    assert recovered["ts"].iloc[0] == pd.Timestamp("2024-04-03")
+
+
 @pytest.mark.parametrize("full_range", [False, True])
 @pytest.mark.parametrize(
     "offsets", [["1 week ago", "inherit"], ["inherit", "1 week ago"]]
@@ -1467,21 +1488,27 @@ def test_review_instant_inherited_prefers_main_timestamp_column(app: Flask) -> N
 
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
-@pytest.mark.parametrize("with_axis", [False, True])
+@pytest.mark.parametrize(
+    "filter_columns,with_axis",
+    [("d", False), ("d ts", False), ("d ts", True), ("ts d", True)],
+)
 def test_instant_inherited_uses_selected_date_filter_column(
-    app: Flask, with_axis: bool
+    app: Flask, filter_columns: str, with_axis: bool
 ) -> None:
     """A selected DATE filter uses calendar boundaries without a granularity."""
     table, _ = _dataset()
     table.columns.append(TableColumn(column_name="d", type="DATE", is_dttm=True))
-    time_range = "2024-04-01T00:00:00+08:00 : 2024-04-03T00:00:00+08:00"
-    filters = [{"col": "d", "op": "TEMPORAL_RANGE", "val": time_range}]
+    ranges = {
+        "d": "2024-04-01T00:00:00+08:00 : 2024-04-03T00:00:00+08:00",
+        "ts": "2024-05-01 : 2024-05-05",
+    }
+    filters = [
+        {"col": name, "op": "TEMPORAL_RANGE", "val": ranges[name]}
+        for name in filter_columns.split()
+    ]
     columns = []
     if with_axis:
         columns.append({"columnType": "BASE_AXIS", "label": "d", "sqlExpression": "d"})
-        filters.insert(
-            0, {"col": "ts", "op": "TEMPORAL_RANGE", "val": "2024-05-01 : 2024-05-05"}
-        )
 
     expected = (
         datetime(2024, 3, 30, tzinfo=timezone.utc),
