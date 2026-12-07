@@ -18,7 +18,7 @@
  */
 import fetchMock from 'fetch-mock';
 import ExecutionLog from 'src/pages/ExecutionLogList';
-import { render, screen} from 'spec/helpers/testing-library';
+import { render, screen } from 'spec/helpers/testing-library';
 
 const executionLogsEndpoint = 'glob:*/api/v1/report/*/log*';
 const reportEndpoint = 'glob:*/api/v1/report/*';

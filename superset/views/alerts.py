@@ -48,7 +48,6 @@ class BaseAlertReportView(BaseSupersetView):
 
         return super().render_app_template()
 
-
     @expose("/<pk>/log/", methods=("GET",))
     @has_access
     @permission_name("read")

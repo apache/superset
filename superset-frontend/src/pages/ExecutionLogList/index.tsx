@@ -212,7 +212,9 @@ function ExecutionLog({
             </span>
             {!isReportEnabled && (
               <span>
-                <Link to={`/alert/${alertId}/log/history/`}>{t('Alert History Chart')}</Link>
+                <Link to={`/alert/${alertId}/log/history/`}>
+                  {t('Alert History Chart')}
+                </Link>
               </span>
             )}
           </StyledHeader>

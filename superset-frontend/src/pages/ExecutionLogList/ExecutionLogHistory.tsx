@@ -175,7 +175,7 @@ function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
           </div>
         </StyledControls>
         {content}
-    </StyledContent>
+      </StyledContent>
     </>
   );
 }

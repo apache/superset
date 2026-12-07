@@ -2805,10 +2805,7 @@ class TestReportSchedulesApi(SupersetTestCase):
             "order_column": "start_dttm",
             "order_direction": "desc",
         }
-        uri = (
-            f"api/v1/report/{report_schedule.id}/log/"
-            f"?q={rison.dumps(arguments)}"
-        )
+        uri = f"api/v1/report/{report_schedule.id}/log/?q={rison.dumps(arguments)}"
         rv = self.get_assert_metric(uri, "get_list")
 
         assert rv.status_code == 200

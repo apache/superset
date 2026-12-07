@@ -50,15 +50,15 @@ export default function AlertResultHistoryChart({
         nameLocation: 'middle',
         nameGap: 32,
         axisLabel: {
-            formatter: '{MM}-{dd} {HH}:{mm}',
+          formatter: '{MM}-{dd} {HH}:{mm}',
         },
-     },
-      yAxis: { 
-        type: 'value', 
+      },
+      yAxis: {
+        type: 'value',
         name: t('Value'),
         nameLocation: 'middle',
-        nameGap: 48, 
-    },
+        nameGap: 48,
+      },
       tooltip: { trigger: 'axis' },
       series: [
         {

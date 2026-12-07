@@ -19,7 +19,9 @@
 
 import { init } from 'echarts';
 import { render } from 'spec/helpers/testing-library';
-import AlertResultHistoryChart, { HistoryPoint } from './AlertResultHistoryChart';
+import AlertResultHistoryChart, {
+  HistoryPoint,
+} from './AlertResultHistoryChart';
 
 jest.mock('echarts', () => ({
   init: jest.fn(),
@@ -73,9 +75,7 @@ afterEach(() => {
 });
 
 test('initializes an ECharts time-series chart with the supplied points', () => {
-  const { container } = render(
-    <AlertResultHistoryChart points={points} />,
-  );
+  const { container } = render(<AlertResultHistoryChart points={points} />);
 
   expect(
     container.querySelector('[data-test="alert-result-history-chart"]'),
@@ -100,11 +100,13 @@ test('initializes an ECharts time-series chart with the supplied points', () => 
 });
 
 test('shows symbols at 100 points and hides them above 100 points', () => {
-  const hundredPoints = Array.from({ length: 100 }, (_, index) =>
-    [index * 1000, index] as HistoryPoint,
+  const hundredPoints = Array.from(
+    { length: 100 },
+    (_, index) => [index * 1000, index] as HistoryPoint,
   );
-  const manyPoints = Array.from({ length: 101 }, (_, index) =>
-    [index * 1000, index] as HistoryPoint,
+  const manyPoints = Array.from(
+    { length: 101 },
+    (_, index) => [index * 1000, index] as HistoryPoint,
   );
 
   const { rerender } = render(
@@ -119,9 +121,7 @@ test('shows symbols at 100 points and hides them above 100 points', () => {
 });
 
 test('uses updated points when the supplied data changes', () => {
-  const { rerender } = render(
-    <AlertResultHistoryChart points={points} />,
-  );
+  const { rerender } = render(<AlertResultHistoryChart points={points} />);
   const updatedPoints: HistoryPoint[] = [
     [Date.parse('2026-02-01T00:00:00Z'), 30],
   ];
@@ -165,4 +165,3 @@ test('disposes the chart and disconnects resize observation on unmount', () => {
   expect(MockResizeObserver.disconnectMock).toHaveBeenCalled();
   expect(chart.dispose).toHaveBeenCalledTimes(1);
 });
-

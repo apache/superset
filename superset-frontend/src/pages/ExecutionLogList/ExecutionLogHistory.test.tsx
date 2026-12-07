@@ -44,18 +44,12 @@ jest.mock('src/features/home/SubMenu', () => ({
   default: ({ name }: { name: ReactNode }) => <div>{name}</div>,
 }));
 
-jest.mock(
-  'src/features/alerts/components/AlertResultHistoryChart',
-  () => ({
-    __esModule: true,
-    default: ({ points }: { points: Array<[number, number]> }) => (
-      <div
-        data-test="history-chart"
-        data-points={JSON.stringify(points)}
-      />
-    ),
-  }),
-);
+jest.mock('src/features/alerts/components/AlertResultHistoryChart', () => ({
+  __esModule: true,
+  default: ({ points }: { points: Array<[number, number]> }) => (
+    <div data-test="history-chart" data-points={JSON.stringify(points)} />
+  ),
+}));
 
 jest.mock('@superset-ui/core/components', () => ({
   Loading: () => <div>Loading</div>,
@@ -219,4 +213,3 @@ test('shows loading while execution logs are loading', () => {
 
   expect(screen.getByText('Loading')).toBeInTheDocument();
 });
-
