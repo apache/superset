@@ -42,7 +42,7 @@ const show = (
           try {
             openInNewTab(link.href);
           } catch (error) {
-            logging.error('Refused to open toast link', link.href, error);
+            logging.error('Refused to open toast link', error);
           }
         },
       }

@@ -64,6 +64,9 @@ test('a link that fails the navigation guard is refused and logged', () => {
   expect(() => toast.action!.onClick()).not.toThrow();
   expect(open).not.toHaveBeenCalled();
   expect(error).toHaveBeenCalled();
+  error.mock.calls.flat().forEach(arg => {
+    expect(String(arg)).not.toContain('secret');
+  });
   open.mockRestore();
   error.mockRestore();
 });
