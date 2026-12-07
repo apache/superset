@@ -76,3 +76,22 @@ test('one global search covers username, name and email', async () => {
     });
   });
 });
+
+test('actions cell opens the delete confirmation and stays mounted', async () => {
+  expect(await screen.findByText('User registrations')).toBeVisible();
+  await screen.findByText('user0');
+
+  const deleteButtons = screen.getAllByRole('button', {
+    name: 'Delete user registration',
+  });
+  expect(deleteButtons).toHaveLength(5);
+  const firstDeleteButton = deleteButtons[0];
+
+  await userEvent.click(firstDeleteButton);
+  expect(
+    await screen.findByText('Delete user registration?'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getAllByRole('button', { name: 'Delete user registration' })[0],
+  ).toBe(firstDeleteButton);
+});

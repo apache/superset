@@ -1412,7 +1412,7 @@ test('a Retry that fails again with the same error shows "Loading Steps" while p
   );
   const seen: string[] = [];
   const state = () => {
-    const item = statuses(container)[0];
+    const [item] = statuses(container);
     return `${item?.getAttribute('aria-live')} ${item?.textContent}`;
   };
   let last = state();

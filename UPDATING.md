@@ -24,6 +24,35 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The default Superset Docker image now uses Python 3.12.
+- The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
+  during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
+  for reconfiguration.
+
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
+
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. Exports keep the
+  reference to an archived view. A migration adds `semantic_views.deleted_at`.
+  Downgrading it, rolling back the release, or turning `SOFT_DELETE` off makes
+  archived views queryable again for everyone who holds their access
+  permission; independent of the flag, the Datasets list keeps hiding them. A
+  semantic layer whose only views are archived cannot be deleted until they are
+  deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+
 - With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
   contains semantic views is refused with HTTP 422; previously the delete also
   permanently deleted every view in the layer. Delete the views first, as for
@@ -32,6 +61,34 @@ assists people when migrating to a new version.
   `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
   restores the cascade. The dependent-asset check (HTTP 409) now applies only
   when deleting semantic views.
+- The `reap_orphaned_tasks` beat job now also fails GTF tasks that stay
+  `PENDING` with no worker ever picking them up (no heartbeat and no Celery
+  id, e.g. the Celery message was lost or never sent), so their dedup key is
+  freed. A task is failed once it has been queued longer than
+  `GTF_QUEUED_TASK_TIMEOUT` (default `3600` seconds); time a DAG dependent
+  spends waiting on prerequisites does not count. Set it above the longest
+  broker backlog you expect, or to `None` or `0` to keep the previous
+  behavior of never failing such tasks.
+
+- Disallowed SQL functions are combined across each engine spec's inheritance
+  hierarchy. ClickHouse Connect (`clickhousedb`) uses the ClickHouse list;
+  CockroachDB, Greenplum, Materialize, and RisingWave use the PostgreSQL list;
+  StarRocks, Doris, MariaDB, and OceanBase use the MySQL list; GSheets,
+  Shillelagh, Superset, and D1 use the SQLite list; and Sybase uses the MSSQL
+  list. Queries using these inherited functions may be refused after upgrading.
+  To customize this behavior, override `DISALLOWED_SQL_FUNCTIONS` in
+  `superset_config.py`: remove functions from the parent engine's entry to allow
+  them for engines inheriting that entry. The default configuration also includes
+  separate `mariadb` and `clickhousedb` entries, so allowing a function for either
+  engine requires removing it from that engine's own entry as well. Add functions
+  under the child engine's entry to disallow more. An empty child entry does not
+  clear the parent's list.
+- The Mixed Chart honors **Truncate Metric** (checked by default) on queries
+  with dimensions: series names show only the dimension values, as in the
+  Timeseries charts, unless both queries would render a series under the same
+  name with the query identifiers hidden. Saved Mixed Charts with a group by
+  render shorter series names; uncheck **Truncate Metric** to keep the metric in
+  them.
 
 - The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
   CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:
@@ -81,6 +138,17 @@ assists people when migrating to a new version.
   rollout, paged charts with percentage metrics can show per-page percentages
   or need a reload, and an older backend runs the window query as an ordinary
   query.
+
+- All `/api/v1/*/import/` endpoints (charts, dashboards, databases, datasets,
+  saved queries, themes and assets) accept an optional `ignore_unknown_fields`
+  form field, and the `import_dashboards`, `import_datasources` and
+  `import_directory` CLI commands a matching `--ignore-unknown-fields` flag. When
+  set, YAML fields this Superset version does not recognise are skipped and
+  listed as `<file>: <field path>` in a `warnings` array, which every successful
+  (200) import response includes. Without it the import still fails with a 422,
+  but unrecognised fields are listed under a top-level `unknown_fields` key of
+  `errors[].extra` instead of under each file's key, which holds only that
+  file's other errors (for example "already exists" or a missing password).
 
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
@@ -611,6 +679,16 @@ assists people when migrating to a new version.
   truncation is observed. Output row counts do not prove complete input coverage.
   `fetch_row_limit` reports the executed query limit, including server caps.
 
+- MCP `query_dataset` reports `total_rows=null` unless the result is known to be
+  complete. It previously copied the number of returned rows, so a result cut at
+  `row_limit` looked complete. New `truncated` (`true`, `false`, or `null` when a
+  server row cap leaves completeness unknown), `row_limit` and `filter_status`
+  fields report truncation and whether the engine applied each filter, and
+  `strict_filters: true` returns `FilterNotApplied` instead of rows when any
+  filter is not confirmed. The tool asks for `row_limit + 1` rows to detect
+  truncation, so cached chart-data results for these queries miss once after
+  upgrading.
+
 - MCP `duplicate_dashboard` deep-copies charts by default. Callers that intentionally
   share charts with the source dashboard must pass `duplicate_slices=false`.
   MCP `list_dashboards`, `list_charts`, `list_datasets`, `list_reports` and
@@ -943,14 +1021,23 @@ reattached to a reachable container by layout repair.
   `DBMS_XMLGEN` / `DBMS_XMLQUERY` calls that run a query handed to them as
   text, and the URI readers that name a table by path string -- `dburitype`,
   `xdburitype`, `httpuritype` and `geturi`, the last reached through
-  `URIFACTORY.GETURI(...)`. They are listed by bare name because that is what
-  the parser sees for a package-qualified call.
+  `URIFACTORY.GETURI(...)`. They are listed by bare name, which matches the
+  call whatever package or schema prefixes it.
 
   The denylist is shared with SQL Lab and Charts, so a
   deployment relying on any of these functions there will now see it refused --
   including a deployment that never enables `PARTITION_FILTER_MAPPING`, since
   the denylist is not gated on the feature flag. Override
   `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` if that is intended.
+
+- On Oracle, `DISALLOWED_SQL_FUNCTIONS` entries may name a package or a
+  dotted `package.function`, matched against package-qualified calls such as
+  `UTL_HTTP.REQUEST(...)`, including schema-qualified, quoted,
+  parenthesis-less and database-link (`@link`) spellings. The `oracle` entry
+  adds the file and network packages `utl_http`, `utl_tcp`, `utl_smtp`,
+  `utl_file`, `utl_inaddr` and `dbms_ldap`. Oracle queries calling these
+  packages are refused in SQL Lab and Charts; override
+  `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` to keep them.
 
 - A partition value transform is now refused if it changes data --
   `nextval(:value)`, a stored-procedure call, a PostgreSQL large-object writer.

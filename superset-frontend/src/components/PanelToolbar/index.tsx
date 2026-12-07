@@ -125,6 +125,19 @@ const PanelToolbar = ({
     }
   `;
 
+  // A plain element, not a nested component: creating it inline in
+  // `popupRender` would remount the menu on every render (see #45312).
+  const secondaryMenu = (
+    <Menu
+      css={css`
+        & .ant-dropdown-menu-title-content > div {
+          gap: ${theme.sizeUnit * 4}px;
+        }
+      `}
+      items={secondaryActions}
+    />
+  );
+
   return (
     <div css={toolbarStyles}>
       {hasPrimaryActions && (
@@ -135,19 +148,7 @@ const PanelToolbar = ({
       )}
       {hasPrimaryActions && hasSecondaryActions && <Divider type="vertical" />}
       {hasSecondaryActions && (
-        <Dropdown
-          popupRender={() => (
-            <Menu
-              css={css`
-                & .ant-dropdown-menu-title-content > div {
-                  gap: ${theme.sizeUnit * 4}px;
-                }
-              `}
-              items={secondaryActions}
-            />
-          )}
-          trigger={['click']}
-        >
+        <Dropdown popupRender={() => secondaryMenu} trigger={['click']}>
           <Button
             showMarginRight={false}
             color="default"

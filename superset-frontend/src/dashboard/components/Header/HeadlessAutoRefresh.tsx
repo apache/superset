@@ -21,6 +21,7 @@ import { bindActionCreators } from 'redux';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from 'src/dashboard/types';
 import { useChartIds } from 'src/dashboard/util/charts/useChartIds';
+import isDashboardLoading from 'src/dashboard/util/isDashboardLoading';
 import { onRefresh, setRefreshFrequency } from '../../actions/dashboardState';
 import { logEvent } from '../../../logger/actions';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
@@ -53,11 +54,7 @@ const HeadlessAutoRefresh = (): null => {
       state.dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_MODE,
   );
   const isLoading = useSelector((state: RootState) =>
-    Object.values(state.charts).some(chart => {
-      const start = chart.chartUpdateStartTime ?? 0;
-      const end = chart.chartUpdateEndTime ?? 0;
-      return start > end;
-    }),
+    isDashboardLoading(state.charts),
   );
 
   const boundActionCreators = useMemo(

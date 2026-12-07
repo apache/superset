@@ -40,7 +40,7 @@ Learn how to create and submit high-quality pull requests to Apache Superset.
 
 - [ ] Code follows [coding guidelines](../guidelines/design-guidelines.md)
 - [ ] Tests are passing locally
-- [ ] Linting passes (`pre-commit run --all-files`)
+- [ ] Linting passes (`prek run --all-files`)
 - [ ] Documentation is updated if needed
 
 ## Creating Your Pull Request
@@ -69,7 +69,7 @@ pytest tests/unit_tests/
 cd superset-frontend && npm run test
 
 # Run linting
-pre-commit run --all-files
+prek run --all-files
 
 # Commit with conventional format
 git add .
@@ -255,7 +255,7 @@ npm run test -- --coverage
 
 ```bash
 # Auto-fix many issues
-pre-commit run --all-files
+prek run --all-files
 
 # Manual fixes may be needed for:
 # - MyPy type errors
