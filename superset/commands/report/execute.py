@@ -506,6 +506,9 @@ class BaseReportState:
         self._execution_id = execution_id
         self._report_execution_context = report_execution_context
         self._delivery_started = False
+        # Set only by a working-timeout recovery whose own takeover UPDATE
+        # matched the stuck row, i.e. this instance now owns the execution.
+        self.took_over_stuck_execution = False
         self._execution_warnings: list[str] = []
         self._slack_v1_upgrade = SlackV1UpgradeCoordinator(
             report_schedule,
@@ -2709,6 +2712,7 @@ class ReportWorkingState(BaseReportState):
             if recovered != 1:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 raise ReportSchedulePreviousWorkingError()
+            self.took_over_stuck_execution = retry_context is not None
             elapsed_seconds = (
                 (naive_utcnow() - last_working.end_dttm).total_seconds()
                 if last_working and last_working.end_dttm
@@ -2950,6 +2954,12 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
         self._scheduled_dttm = scheduled_dttm
         self._report_execution_context = report_execution_context
         self._execution_claim = execution_claim
+        self._state: BaseReportState | None = None
+
+    @property
+    def took_over_stuck_execution(self) -> bool:
+        """Whether this run's own takeover of a stuck execution matched the row."""
+        return self._state is not None and self._state.took_over_stuck_execution
 
     @transaction()
     def run(self) -> None:
@@ -2962,12 +2972,14 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
             if (initial_state is None and state_cls.initial) or (
                 initial_state in state_cls.current_states
             ):
-                state_cls(
+                state = state_cls(
                     self._report_schedule,
                     self._scheduled_dttm,
                     self._execution_id,
                     self._report_execution_context,
-                ).next()
+                )
+                self._state = state
+                state.next()
                 break
         else:
             raise ReportScheduleStateNotFoundError()
@@ -3000,7 +3012,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         monotonic_started_at = time.monotonic()
         report_execution_context: ReportExecutionContext | None = None
         owns_working_state = False
-        recovery_prior_owner: str | None = None
+        state_machine: ReportScheduleStateMachine | None = None
         try:
             self.validate()
             if not self._model:
@@ -3160,24 +3172,17 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                         report_execution_context = replace(
                             report_execution_context, execution_claimed=True
                         )
-                elif (
-                    report_execution_context is not None
-                    and self._model.execution_owner != str(self._execution_id)
-                ):
-                    # Entering on WORKING: the state machine may take the
-                    # stuck execution over for an immediate retry. Remember
-                    # the owner it would replace so the boundary below can
-                    # tell a genuine takeover from a replayed UUID. A
-                    # redelivery of the running task itself (same id) never
-                    # takes over, so it must not reach the boundary write.
-                    recovery_prior_owner = self._model.execution_owner or ""
-                ReportScheduleStateMachine(
+                # Entering on WORKING, the state machine may take a stuck
+                # execution over for an immediate retry; the boundary below
+                # asks it whether this run's own takeover matched the row.
+                state_machine = ReportScheduleStateMachine(
                     self._execution_id,
                     self._model,
                     self._scheduled_dttm,
                     report_execution_context,
                     execution_claim,
-                ).run()
+                )
+                state_machine.run()
 
             elapsed_seconds: float = (naive_utcnow() - start_time).total_seconds()
             logger.info(
@@ -3187,7 +3192,10 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 self._execution_id,
             )
         except (CommandException, SoftTimeLimitExceeded) as ex:
-            if self._model and (owns_working_state or recovery_prior_owner is not None):
+            took_over = (
+                state_machine is not None and state_machine.took_over_stuck_execution
+            )
+            if self._model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
                     self._model.id,
                     self._execution_id,
@@ -3196,12 +3204,15 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                     self._boundary_context(
                         report_execution_context,
                         owns_working_state,
-                        recovery_prior_owner,
+                        took_over,
                     ),
                 )
             raise
         except Exception as ex:
-            if self._model and (owns_working_state or recovery_prior_owner is not None):
+            took_over = (
+                state_machine is not None and state_machine.took_over_stuck_execution
+            )
+            if self._model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
                     self._model.id,
                     self._execution_id,
@@ -3210,7 +3221,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                     self._boundary_context(
                         report_execution_context,
                         owns_working_state,
-                        recovery_prior_owner,
+                        took_over,
                     ),
                 )
             raise ReportScheduleUnexpectedError(str(ex)) from ex
@@ -3219,22 +3230,18 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         self,
         context: ReportExecutionContext | None,
         owns_working_state: bool,
-        recovery_prior_owner: str | None,
+        took_over: bool,
     ) -> ReportExecutionContext | None:
         """
         Context for the terminal-error write at the command boundary.
 
-        A recovery entered on WORKING owns the schedule only if its takeover
-        committed, which the terminal write verifies by comparing the owner to
-        this execution id. A replayed UUID never matches, since recovery
-        retries are refused when the stuck execution has the same id.
+        A recovery entered on WORKING owns the schedule only if its own
+        takeover UPDATE matched the stuck row. An owner read cannot tell two
+        deliveries of one task id apart: the copy that lost the takeover race
+        would see the winner's owner (the same id) and write Error over the
+        live retry.
         """
-        if (
-            context is not None
-            and not owns_working_state
-            and recovery_prior_owner is not None
-            and recovery_prior_owner != str(self._execution_id)
-        ):
+        if context is not None and not owns_working_state and took_over:
             return replace(context, execution_claimed=True)
         return context
 
