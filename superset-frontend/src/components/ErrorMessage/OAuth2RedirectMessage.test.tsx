@@ -20,7 +20,7 @@
 import * as reduxHooks from 'react-redux';
 import { Provider } from 'react-redux';
 import { createStore, Store } from 'redux';
-import { act, render, waitFor } from 'spec/helpers/testing-library';
+import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import { ErrorLevel, ErrorSource, ErrorTypeEnum } from '@superset-ui/core';
 import { reRunQuery } from 'src/SqlLab/actions/sqlLab';
 import { triggerQuery } from 'src/components/Chart/chartAction';
@@ -407,4 +407,128 @@ test('re-processes a later signal when the first arrived before state was ready'
   });
 
   addEventListenerSpy.mockRestore();
+});
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => state,
+  });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+function followAuthorizationLink(getByText: (text: RegExp) => HTMLElement) {
+  const link = getByText(/provide authorization/i).closest('a');
+  // jsdom doesn't open new tabs; stop the default so it doesn't try to navigate.
+  link?.addEventListener('click', event => event.preventDefault(), {
+    once: true,
+  });
+  fireEvent.click(link!);
+}
+
+describe('cross-origin OAuth2 callback', () => {
+  // The default fixture's redirect URI (https://redirect.example.com) is on a
+  // different origin than the page (jsdom's http://localhost), so the OAuth2
+  // tab's BroadcastChannel/storage signals can never reach this tab.
+  afterEach(() => {
+    // Drop the own-property override so the jsdom getter applies again.
+    delete (document as unknown as { visibilityState?: string })
+      .visibilityState;
+  });
+
+  test('refreshes the dashboard when the user returns from the authorization tab', async () => {
+    const { getByText } = render(setup({ source: 'dashboard' }));
+
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    expect(onRefresh).not.toHaveBeenCalled();
+    setVisibility('visible');
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 0, 'dashboard-id');
+    });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  test('re-runs the chart when the user returns from a separate authorization window', async () => {
+    const { getByText } = render(setup({ source: 'explore' }));
+
+    followAuthorizationLink(getByText);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(triggerQuery).toHaveBeenCalledWith(true, 123);
+    });
+  });
+
+  test('does not re-run on tab switches without following the authorization link', () => {
+    render(setup({ source: 'dashboard' }));
+
+    setVisibility('hidden');
+    setVisibility('visible');
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  test('does not re-run before the user has left the tab', () => {
+    const { getByText } = render(setup({ source: 'dashboard' }));
+
+    followAuthorizationLink(getByText);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  test('does not refresh twice when the completion signal also arrives', async () => {
+    const { getByText } = render(setup({ source: 'dashboard' }));
+
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    setVisibility('visible');
+
+    await waitFor(() => {
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('keeps waiting for the same-origin signal when the callback is on this origin', () => {
+    const { getByText } = render(
+      setup({
+        source: 'dashboard',
+        error: {
+          ...defaultProps.error,
+          extra: {
+            ...defaultProps.error.extra,
+            redirect_uri: `${window.location.origin}/api/v1/database/oauth2/`,
+          },
+        },
+      }),
+    );
+
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
 });
