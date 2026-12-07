@@ -54,13 +54,18 @@ def test_convert_dttm(
     assert_convert_dttm(spec, target_type, expected_result, dttm)
 
 
-def test_epoch_to_dttm(
-    dttm: datetime,  # noqa: F811
-) -> None:
-    assert isinstance(dttm, datetime)
-    assert (
-        spec.epoch_to_dttm().format(col="epoch_dttm") == "GETTIMEFROMMILLIS(epoch_dttm)"
-    )
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        # GETTIMEFROMMILLIS takes milliseconds since the epoch, so epoch
+        # seconds have to be scaled up before being passed in.
+        ("epoch_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm) * 1000)"),
+        ("epoch_ms_to_dttm", "GETTIMEFROMMILLIS(epoch_dttm)"),
+        ("epoch_us_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm/1000))"),
+    ],
+)
+def test_epoch_to_dttm(method: str, expected: str) -> None:
+    assert getattr(spec, method)().format(col="epoch_dttm") == expected
 
 
 @pytest.mark.parametrize(

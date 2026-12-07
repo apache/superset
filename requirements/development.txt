@@ -73,8 +73,6 @@ babel==2.17.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-babel
-backports-tarfile==1.2.0
-    # via jaraco-context
 backports-zstd==1.6.0
     # via
     #   -c requirements/base-constraint.txt
@@ -147,8 +145,6 @@ cffi==2.0.0
     #   -c requirements/base-constraint.txt
     #   cryptography
     #   pynacl
-cfgv==3.4.0
-    # via pre-commit
 charset-normalizer==3.4.2
     # via
     #   -c requirements/base-constraint.txt
@@ -247,8 +243,6 @@ deprecation==2.1.0
     #   apache-superset
 dill==0.4.0
     # via pylint
-distlib==0.3.8
-    # via virtualenv
 dnspython==2.7.0
     # via
     #   -c requirements/base-constraint.txt
@@ -296,9 +290,7 @@ fastmcp-slim==4.2.7
 filelock==4.3.2
     # via
     #   -c requirements/base-constraint.txt
-    #   python-discovery
     #   snowflake-connector-python
-    #   virtualenv
 firebird-base==2.0.3
     # via firebird-driver
 firebird-driver==2.0.3
@@ -492,8 +484,6 @@ humanize==4.12.3
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
-identify==2.5.36
-    # via pre-commit
 idna==3.20
     # via
     #   -c requirements/base-constraint.txt
@@ -665,8 +655,6 @@ nh3==0.3.7
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
-nodeenv==1.8.0
-    # via pre-commit
 numpy==2.4.6
     # via
     #   -c requirements/base-constraint.txt
@@ -737,7 +725,6 @@ packaging==25.0
     #   snowflake-connector-python
     #   sqlalchemy-bigquery
     #   sqlalchemy-firebird
-    #   virtualenv
     #   ydb
 pandas==3.1.1
     # via
@@ -776,12 +763,11 @@ platformdirs==4.3.8
     #   pylint
     #   requests-cache
     #   snowflake-connector-python
-    #   virtualenv
 pluggy==1.5.0
     # via pytest
 polib==1.2.0
     # via apache-superset
-pre-commit==4.1.0
+prek==0.6.0
     # via apache-superset
 prison==0.2.1
     # via
@@ -970,8 +956,6 @@ python-dateutil==2.9.0.post0
     #   pyhive
     #   shillelagh
     #   trino
-python-discovery==1.9.10
-    # via virtualenv
 python-dotenv==1.2.2
     # via
     #   -c requirements/base-constraint.txt
@@ -1005,7 +989,6 @@ pyyaml==6.0.3
     #   apispec
     #   fastmcp-slim
     #   jsonschema-path
-    #   pre-commit
 redis==8.1.0
     # via
     #   -c requirements/base-constraint.txt
@@ -1073,7 +1056,6 @@ semver==3.2.0
 setuptools==84.0.0
     # via
     #   -c requirements/base-constraint.txt
-    #   nodeenv
     #   pandas-gbq
     #   pydata-google-auth
     #   zope-event
@@ -1285,8 +1267,6 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-virtualenv==21.14.5
-    # via pre-commit
 watchdog==7.1.0
     # via
     #   -c requirements/base-constraint.txt
