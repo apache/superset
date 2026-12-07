@@ -20,13 +20,13 @@
 # all original native controls and the untouched adhoc metric metadata retained.
 adhoc_filters:
 - clause: WHERE
-  comparator: No filter
+  comparator: 'previous year : DATEADD(DATETIME("previous month"),1,month)'
   expressionType: SIMPLE
   operator: TEMPORAL_RANGE
   subject: order_date
 adhoc_filters_b:
 - clause: WHERE
-  comparator: No filter
+  comparator: 'previous year : DATEADD(DATETIME("previous month"),1,month)'
   expressionType: SIMPLE
   operator: TEMPORAL_RANGE
   subject: order_date
@@ -41,6 +41,8 @@ groupby: []
 groupby_b: []
 legendOrientation: top
 legendType: scroll
+markerEnable: true
+markerEnableB: false
 markerSize: 6
 markerSizeB: 6
 metrics:
@@ -68,6 +70,15 @@ metrics:
   hasCustomLabel: false
   label: SUM(sales)
   optionName: metric_b9hph4jr9i_nayy40sodwl
+  sqlExpression: null
+- aggregate: AVG
+  column:
+    column_name: sales
+    type: DOUBLE PRECISION
+  expressionType: SIMPLE
+  hasCustomLabel: true
+  label: Average sale
+  optionName: metric_synthetic_custom_label
   sqlExpression: null
 metrics_b:
 - old_secondary
@@ -104,7 +115,6 @@ y_axis_title_margin: 15
 y_axis_title_position: Left
 time_compare:
 - 1 year ago
-time_range: 'previous year : DATEADD(DATETIME("previous month"),1,month)'
 zoomable: false
 group_others_when_limit_reached_b: false
 orderby:
@@ -129,3 +139,4 @@ custom_params_b:
 extra_form_data_b: {}
 label_colors:
   SUM(sales): '#123456'
+  Average sale: '#abcdef'

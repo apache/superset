@@ -23,6 +23,7 @@ from typing import Annotated, Any
 
 from fastmcp import Context
 from pydantic import Field
+from sqlalchemy import inspect
 from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
@@ -135,6 +136,8 @@ async def duplicate_chart(  # noqa: C901
     Mixed preview; non-URL representations may render Query A only. Direct saves
     preserve description/cache_timeout; manual Explore Save does not carry them.
     """
+    chart_id: int | None = None
+    chart_uuid: str | None = None
     datasource_id: int | None = None
     chart_type: str | None = None
     try:
@@ -199,9 +202,9 @@ async def duplicate_chart(  # noqa: C901
             else (owner.chart_type if owner else None)
         )
         if chart_type is None or get_registry().get(chart_type) is None:
-            raise ValueError(
-                f"Unsupported config type: {type(request.config)} "
-                f"(chart_type={chart_type!r})"
+            raise MCPValidationError(
+                f"Chart type {chart_type or source.viz_type!r} is not available "
+                "for chart creation. Use an enabled MCP chart type."
             )
 
         warnings = list(request.sanitization_warnings)
@@ -251,7 +254,12 @@ async def duplicate_chart(  # noqa: C901
             if isinstance(candidate, GenerateChartResponse):
                 return finalize_generate_chart_response(candidate)
             validation = _validate_update_against_target(
-                parsed_config, candidate, source, None, source_type
+                parsed_config,
+                candidate,
+                source,
+                None,
+                source_type,
+                run_compile_check=False,
             )
             if validation is not None:
                 return finalize_generate_chart_response(validation)
@@ -287,8 +295,6 @@ async def duplicate_chart(  # noqa: C901
             )
         warnings.extend(compiled.warnings)
 
-        chart_id: int | None = None
-        chart_uuid: str | None = None
         context: dict[str, Any] | None = None
         if request.save_chart:
             context = build_query_context_config(
@@ -329,7 +335,10 @@ async def duplicate_chart(  # noqa: C901
                 bind_query_context=True,
             ).run()
             # Snapshot identity before awaits or optional rendering.
-            chart_id = created.id
+            # Read the allocated identity without refreshing an expired ORM row.
+            state = inspect(created, raiseerr=False)
+            identity = state.identity if state is not None else None
+            chart_id = identity[0] if isinstance(identity, tuple) else created.id
             chart_uuid = str(created.uuid) if created.uuid else None
             candidate = canonicalize_operation_form_data(
                 candidate,
@@ -352,7 +361,8 @@ async def duplicate_chart(  # noqa: C901
             ).run()
             if not form_data_key:
                 raise ValueError("Form data cache did not return a key")
-        except (CommandException, SQLAlchemyError, ValueError):
+        except Exception:  # pylint: disable=broad-except
+            # Cache backends may raise driver-specific errors after commit.
             if chart_id is None:
                 raise
             logger.warning(
@@ -438,30 +448,52 @@ async def duplicate_chart(  # noqa: C901
                         error=safe_error(ex).message, error_type="PreviewError"
                     )
         return finalize_generate_chart_response(response)
-    except SemanticLayersDisabledError:
-        return _error(
-            "SemanticLayersDisabledError", SemanticLayersDisabledError.message
-        )
-    except OAuth2RedirectError as ex:
-        return _error(
-            "OAUTH2_REDIRECT",
-            build_oauth2_redirect_message(ex),
-            "OAuth2 authentication required",
-        )
-    except OAuth2Error:
-        return _error(
-            "OAUTH2_REDIRECT_ERROR",
-            OAUTH2_CONFIG_ERROR_MESSAGE,
-            "OAuth2 configuration or provider error",
-        )
-    except (
-        CommandException,
-        SQLAlchemyError,
-        KeyError,
-        ValueError,
-        TypeError,
-        AttributeError,
-    ) as ex:
+    except Exception as ex:  # pylint: disable=broad-except
+        # No post-commit enrichment failure may turn a completed write into a
+        # failed mutation. A minimal response also avoids retrying the failing
+        # URL/cache/serialization machinery while preserving the new identity.
+        if chart_id is not None:
+            logger.warning(
+                "Chart %s saved but response enrichment failed", chart_id, exc_info=True
+            )
+            return GenerateChartResponse(
+                chart=ChartInfo(
+                    id=chart_id, uuid=chart_uuid, url=f"/explore/?slice_id={chart_id}"
+                ),
+                explore_url=f"/explore/?slice_id={chart_id}",
+                warnings=[
+                    "Chart saved, but optional response content could not be "
+                    "returned. Do not retry the write; retrieve the chart by ID."
+                ],
+            )
+        if isinstance(ex, SemanticLayersDisabledError):
+            return _error(
+                "SemanticLayersDisabledError", SemanticLayersDisabledError.message
+            )
+        if isinstance(ex, OAuth2RedirectError):
+            return _error(
+                "OAUTH2_REDIRECT",
+                build_oauth2_redirect_message(ex),
+                "OAuth2 authentication required",
+            )
+        if isinstance(ex, OAuth2Error):
+            return _error(
+                "OAUTH2_REDIRECT_ERROR",
+                OAUTH2_CONFIG_ERROR_MESSAGE,
+                "OAuth2 configuration or provider error",
+            )
+        if not isinstance(
+            ex,
+            (
+                CommandException,
+                SQLAlchemyError,
+                KeyError,
+                ValueError,
+                TypeError,
+                AttributeError,
+            ),
+        ):
+            raise
         from superset import db
 
         try:

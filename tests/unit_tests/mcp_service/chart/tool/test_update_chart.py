@@ -4260,7 +4260,7 @@ async def test_update_mixed_yoy_percentage_tool_preserves_complete_native_state(
     expected = deepcopy(original)
     expected.update(
         slice_id=42,
-        metrics=["new_primary", original["metrics"][1]],
+        metrics=["new_primary", *original["metrics"][1:]],
         metrics_b=["new_secondary"],
     )
     if preview:
@@ -4271,4 +4271,36 @@ async def test_update_mixed_yoy_percentage_tool_preserves_complete_native_state(
         assert json.loads(write.call_args.args[1]["params"]) == expected
         write.return_value.run.assert_called_once()
     assert validate.call_args.args[1] == expected
+    assert json.loads(chart.params) == original
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_update_uses_authoritative_viz_type_for_merge(preview: bool) -> None:
+    """A stale params viz_type cannot select a different update merge contract."""
+    from superset.mcp_service.chart.schemas import TableChartConfig
+
+    original = {
+        "viz_type": "ag-grid-table",
+        "datasource": "22__table",
+        "all_columns": ["region"],
+        "page_length": 37,
+    }
+    chart = Mock(
+        id=42,
+        datasource_id=22,
+        datasource_type="table",
+        viz_type="table",
+        slice_name="Table",
+        params=json.dumps(original),
+    )
+    config = TableChartConfig.model_validate({"columns": [{"name": "region"}]})
+    request = UpdateChartRequest(identifier=42, config=config, generate_preview=preview)
+    result = (
+        update_chart_module._build_preview_form_data
+        if preview
+        else update_chart_module._build_update_payload
+    )(request, chart, config)
+    actual = result if preview else json.loads(result["params"])
+    assert actual["viz_type"] == "table"
+    assert actual["page_length"] == 37
     assert json.loads(chart.params) == original

@@ -2707,7 +2707,7 @@ def retain_mixed_timeseries_secondary_update_state(
     return retained
 
 
-def finalize_mixed_timeseries_update_form_data(
+def finalize_mixed_timeseries_update_form_data(  # noqa: C901
     existing: Mapping[str, Any],
     mapped: Mapping[str, Any],
     merged: Dict[str, Any],
@@ -2718,6 +2718,15 @@ def finalize_mixed_timeseries_update_form_data(
         retain_mixed_timeseries_secondary_update_state(existing, mapped, config)
     )
     fields_set = config.model_fields_set
+    # Explicit B replacements must also block unsuffixed A aliases from
+    # filling the missing keys in retainFormDataSuffix at query time.
+    if "orderby_b" in fields_set:
+        merged["order_by_cols_b"] = []
+    if {"series_limit_metric_b", "timeseries_limit_metric_b"} & fields_set:
+        for key in ("series_limit_metric_b", "timeseries_limit_metric_b"):
+            if key not in fields_set:
+                merged[key] = None
+    _retain_mixed_temporal_filters(existing, mapped, merged, config)
     primary_families: tuple[tuple[set[str], set[str]], ...] = (
         ({"group_by"}, {"columns", "series_columns", "series"}),
         (
@@ -2761,6 +2770,50 @@ def finalize_mixed_timeseries_update_form_data(
             for metric in merged.get(key, [])
         ]
     return merged
+
+
+def _retain_mixed_temporal_filters(
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> None:
+    """Keep Explore's time window independent of ordinary predicate replacement."""
+    fields_set = config.model_fields_set
+    for suffix, filter_fields, time_fields in (
+        ("", {"filters"}, {"temporal_column", "time_range"}),
+        ("_b", {"filters_secondary", "adhoc_filters_b"}, {"time_range_b"}),
+    ):
+        key = f"adhoc_filters{suffix}"
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        replace_filters = bool(filter_fields & fields_set) and (
+            bool(suffix) or config.filters is not None
+        )
+        replace_time = bool(time_fields & fields_set)
+        if not replace_filters and not replace_time:
+            continue
+        temporal = [
+            filter_
+            for filter_ in previous
+            if isinstance(filter_, dict)
+            and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE.value
+        ]
+        if not temporal:
+            continue
+        generated = mapped.get(key) if replace_filters else None
+        # A supplied native temporal predicate is itself an explicit time edit.
+        replace_time = replace_time or any(
+            isinstance(filter_, dict)
+            and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE.value
+            for filter_ in generated or []
+        )
+        merged[key] = _merge_preserved_adhoc_filters(
+            {"adhoc_filters": temporal if replace_filters else previous},
+            {"adhoc_filters": generated},
+            drop_existing_temporal=replace_time,
+        )
 
 
 def _same_native_metric(previous: Any, requested: Any) -> bool:

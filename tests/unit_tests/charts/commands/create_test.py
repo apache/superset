@@ -16,11 +16,15 @@
 # under the License.
 """Transactional identity binding for caller-synthesized chart contexts."""
 
+import importlib
+from collections.abc import Awaitable, Callable
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from flask import g
 from flask_appbuilder.security.sqla.models import User
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -28,9 +32,69 @@ from sqlalchemy.orm import Session
 from superset.commands.chart.create import CreateChartCommand
 from superset.commands.chart.exceptions import ChartCreateFailedError
 from superset.commands.chart.query_context_builder import build_query_context_config
+from superset.mcp_service.chart.schemas import ChartConfig, DuplicateChartRequest
 from superset.models.slice import Slice
 from superset.utils import json
-from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import mixed_yoy_percentage_form_data
+from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
+    mixed_yoy_percentage_config,
+    mixed_yoy_percentage_form_data,
+)
+
+
+async def _save_copy_via_tool(
+    source: Slice,
+    config: ChartConfig | None,
+    mocker: MockerFixture,
+    session: Session,
+) -> Slice:
+    """Persist the real tool's payload, stubbing access, compilation and URL cache."""
+    from superset.mcp_service.chart.chart_utils import DatasetValidationResult
+    from superset.mcp_service.chart.compile import CompileResult
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.duplicate_chart")
+    mocker.patch("superset.mcp_service.auth.get_user_from_request", return_value=g.user)
+    mocker.patch("superset.mcp_service.auth.check_tool_permission", return_value=True)
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch.object(module, "find_chart_by_identifier", return_value=source)
+    mocker.patch.object(
+        module,
+        "check_chart_data_access",
+        return_value=DatasetValidationResult(True, source.datasource_id, "Data", []),
+    )
+    mocker.patch.object(
+        module, "_compile_chart", return_value=CompileResult(success=True)
+    )
+    mocker.patch.object(
+        module, "MCPCreateFormDataCommand"
+    ).return_value.run.return_value = "copy-key"
+    mocker.patch.object(
+        module, "get_superset_base_url", return_value="http://localhost:8088"
+    )
+    before = source.params
+
+    async def inline_worker(
+        func: Callable[..., Awaitable[Any]],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *worker_options: Any,
+    ) -> Any:
+        """Keep the real tool/auth on the SQLite fixture connection's thread."""
+        return await func(*args, **kwargs)
+
+    mocker.patch("superset.mcp_service.worker.run_in_worker", side_effect=inline_worker)
+    result = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=source.id, config=config, save_chart=True, generate_preview=False
+        ),
+        AsyncMock(),
+    )
+    assert result.success, result.error
+    assert result.chart.id != source.id
+    created = session.get(Slice, result.chart.id)
+    assert created is not None
+    assert source.params == before
+    assert result.api_endpoints["data"].endswith(f"/{created.id}/data/")
+    return created
 
 
 @pytest.mark.parametrize("bind", [False, True])
@@ -119,12 +183,14 @@ def test_context_binding_failure_rolls_back_creation(
     assert session.query(Slice).count() == 0
 
 
-def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
+@pytest.mark.parametrize("override", [False, True])
+async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     app: Any,
     session: Session,
     mocker: MockerFixture,
     tmp_path: Any,
     full_api_access: None,
+    override: bool,
 ) -> None:
     """Read a real saved two-query copy against a temporary SQLite datasource."""
     from unittest.mock import Mock
@@ -152,8 +218,8 @@ def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
         )
         connection.execute(
             text(
-                "INSERT INTO sales VALUES ('2025-01-01', 100, 'West'), "
-                "('2024-01-01', 80, 'West')"
+                "INSERT INTO sales VALUES ('2025-01-15 12:00:00', 100, 'West'), "
+                "('2024-01-15 12:00:00', 80, 'West')"
             )
         )
     engine.dispose()
@@ -167,7 +233,13 @@ def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
         ],
         metrics=[
             SqlMetric(metric_name=name, expression="SUM(sales)")
-            for name in ("old_primary", "old_secondary", "ranking")
+            for name in (
+                "old_primary",
+                "old_secondary",
+                "new_primary",
+                "new_secondary",
+                "ranking",
+            )
         ],
         main_dttm_col="order_date",
     )
@@ -177,43 +249,61 @@ def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     params = mixed_yoy_percentage_form_data()
     params.pop("dashboards", None)
     params["datasource"] = f"{dataset.id}__table"
-    context = build_query_context_config(params, "mixed_timeseries", dataset.id)
-    assert context is not None
-    command = CreateChartCommand(
-        {
-            "slice_name": "YoY mixed chart copy",
-            "datasource_id": dataset.id,
-            "datasource_type": "table",
-            "params": json.dumps(params),
-            "query_context": json.dumps(context),
-        },
-        bind_query_context=True,
+    source = Slice(
+        slice_name="YoY mixed chart",
+        viz_type="mixed_timeseries",
+        datasource_id=dataset.id,
+        datasource_type="table",
+        params=json.dumps(params),
     )
+    session.add(source)
+    session.flush()
     mocker.patch.object(security_manager, "raise_for_access")
     mocker.patch("superset.commands.chart.create.populate_subjects")
-    created = command.run()
+    created = await _save_copy_via_tool(
+        source, mixed_yoy_percentage_config() if override else None, mocker, session
+    )
     api = ChartDataRestApi()
     api.datamodel = Mock()
     api.datamodel.get.return_value = created
     api._base_filters = []
-    with app.test_request_context(f"/api/v1/chart/{created.id}/data/"):
+    with (
+        freeze_time("2026-02-15"),
+        app.test_request_context(f"/api/v1/chart/{created.id}/data/"),
+    ):
         g.user = user
         response = api.get_data(created.id)
     assert response.status_code == 200, response.get_json()
     payload = response.get_json()
     assert len(payload["result"]) == 2
+    assert all(result["data"] for result in payload["result"]), json.dumps(payload)
+    assert (
+        payload["result"][0]["data"][0]["new_primary" if override else "old_primary"]
+        == 100
+    )
     stored = json.loads(created.query_context)
     assert stored["form_data"]["slice_id"] == created.id
-    assert stored["queries"][0]["metrics"] == params["metrics"]
-    assert stored["queries"][1]["metrics"] == params["metrics_b"]
+    assert stored["queries"][0]["metrics"] == (
+        ["new_primary", *params["metrics"][1:]] if override else params["metrics"]
+    )
+    assert stored["queries"][1]["metrics"] == (
+        ["new_secondary"] if override else params["metrics_b"]
+    )
+    for query in stored["queries"]:
+        assert any(
+            f["op"] == "TEMPORAL_RANGE"
+            and f["val"] == params["adhoc_filters"][0]["comparator"]
+            for f in query["filters"]
+        )
     assert any(
         operator["operation"] == "compare"
+        and operator["options"]["compare_type"] == "percentage"
         for operator in stored["queries"][1]["post_processing"]
     )
 
 
 @pytest.mark.parametrize("override", [False, True])
-def test_bound_semantic_copy_saved_data_endpoint(
+async def test_bound_semantic_copy_saved_data_endpoint(
     app: Any,
     session: Session,
     mocker: MockerFixture,
@@ -228,13 +318,6 @@ def test_bound_semantic_copy_saved_data_endpoint(
     from superset_core.semantic_layers.types import Dimension, SemanticResult
 
     from superset.charts.data.api import ChartDataRestApi
-    from superset.mcp_service.chart.chart_helpers import (
-        _query_semantic_selection_version,
-    )
-    from superset.mcp_service.chart.chart_utils import (
-        map_config_to_form_data,
-        merge_form_data_for_update,
-    )
     from superset.mcp_service.chart.schemas import MixedTimeseriesChartConfig
     from superset.semantic_layers.models import SemanticView
     from tests.unit_tests.semantic_layers.selection_identity_test import IdentityView
@@ -284,6 +367,7 @@ def test_bound_semantic_copy_saved_data_endpoint(
         "metrics_b": ["Orders.b"],
         "semantic_selection_version": "cube-member-id-v1",
     }
+    config = None
     if override:
         config = MixedTimeseriesChartConfig.model_validate(
             {
@@ -297,27 +381,19 @@ def test_bound_semantic_copy_saved_data_endpoint(
             "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
             return_value=False,
         )
-        params = merge_form_data_for_update(
-            params, map_config_to_form_data(config), config
-        )
-    context = build_query_context_config(params, "mixed_timeseries", 7, "semantic_view")
-    assert context is not None
-    for query in context["queries"]:
-        query.setdefault("extras", {})["semantic_selection_version"] = (
-            _query_semantic_selection_version(params, None)
-        )
-    command = CreateChartCommand(
-        {
-            "slice_name": "Semantic copy",
-            "datasource_id": 7,
-            "datasource_type": "semantic_view",
-            "params": json.dumps(params),
-            "query_context": json.dumps(context),
-        },
-        bind_query_context=True,
+    source = Slice(
+        slice_name="Semantic source",
+        viz_type="mixed_timeseries",
+        datasource_id=7,
+        datasource_type="semantic_view",
+        params=json.dumps(params),
     )
-    mocker.patch.object(command, "validate")
-    created = command.run()
+    session.add(source)
+    session.flush()
+    mocker.patch.object(SemanticView, "raise_for_access")
+    mocker.patch("superset.security_manager.raise_for_access")
+    mocker.patch("superset.commands.chart.create.populate_subjects")
+    created = await _save_copy_via_tool(source, config, mocker, session)
     api = ChartDataRestApi()
     api.datamodel = Mock()
     api.datamodel.get.return_value = created

@@ -129,7 +129,7 @@ async def test_copy_complete_native_state(
         expected.pop(key, None)
     expected["slice_name"] = "Copy of YoY mixed chart"
     if override:
-        expected["metrics"] = ["new_primary", expected["metrics"][1]]
+        expected["metrics"] = ["new_primary", *expected["metrics"][1:]]
         expected["metrics_b"] = ["new_secondary"]
     if save:
         payload = env["create"].call_args.args[0]
@@ -610,3 +610,147 @@ async def test_copy_canonicalizes_source_envelope(
     assert response.form_data.get("slice_id") != 888
     assert "datasource_id" not in response.form_data
     assert "datasource_type" not in response.form_data
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("suffix", ["", "_b"])
+@pytest.mark.parametrize("clear", [False, True])
+async def test_copy_filter_edit_preserves_native_time_window(
+    copy_env: dict[str, Any], save: bool, suffix: str, clear: bool
+) -> None:
+    """Copy overrides preserve Explore's temporal comparator in both queries."""
+    field = "filters_secondary" if suffix else "filters"
+    config = mixed_yoy_percentage_config(
+        **{field: [] if clear else [{"column": "region", "op": "=", "value": "East"}]}
+    )
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42, config=config, save_chart=save),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    from superset.commands.chart.query_context_builder import build_query_context_config
+
+    context = build_query_context_config(response.form_data, "mixed_timeseries", 22)
+    assert context is not None
+    for query in context["queries"]:
+        assert any(
+            f["op"] == "TEMPORAL_RANGE"
+            and f["val"] == copy_env["data"]["adhoc_filters"][0]["comparator"]
+            for f in query["filters"]
+        )
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize(
+    "field", ["orderby_b", "series_limit_metric_b", "timeseries_limit_metric_b"]
+)
+@pytest.mark.parametrize("clear", [False, True])
+async def test_copy_query_b_replacement_blocks_primary_aliases(
+    copy_env: dict[str, Any], save: bool, field: str, clear: bool
+) -> None:
+    """Copied Query B ordering/ranking never revives Query A's competing alias."""
+    data = copy_env["data"]
+    data.update(
+        groupby_b=["region"],
+        series_limit_b=1,
+        series_limit_metric_b="old_secondary_rank",
+        timeseries_limit_metric_b="old_secondary_rank",
+        order_by_cols_b=['["sales", false]'],
+    )
+    copy_env["source"].params = json.dumps(data)
+    value: object
+    if field == "orderby_b":
+        value = [] if clear else [["new_secondary", True]]
+    else:
+        value = None if clear else {"name": "new_secondary_rank", "saved_metric": True}
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42, config=mixed_yoy_percentage_config(**{field: value}), save_chart=save
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    from superset.commands.chart.query_context_builder import build_query_context_config
+
+    context = build_query_context_config(response.form_data, "mixed_timeseries", 22)
+    assert context is not None
+    primary, secondary = context["queries"]
+    assert primary["series_limit_metric"] == "ranking"
+    if field == "orderby_b":
+        # The native builder defaults an empty ordering to B's own rank metric.
+        assert secondary["orderby"] == (
+            [["old_secondary_rank", False]] if clear else [["new_secondary", True]]
+        )
+    else:
+        assert secondary.get("series_limit_metric") == (
+            None if clear else "new_secondary_rank"
+        )
+
+
+@pytest.mark.parametrize("boundary", ["cache", "url", "finalize", "uuid"])
+async def test_copy_post_commit_failure_never_loses_identity(
+    copy_env: dict[str, Any], mocker: MockerFixture, boundary: str
+) -> None:
+    """Backend and response failures after commit must not invite a second write."""
+    from unittest.mock import PropertyMock
+
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    if boundary == "cache":
+        copy_env["cache"].return_value.run.side_effect = RedisConnectionError(
+            "private backend"
+        )
+    elif boundary == "uuid":
+        created = copy_env["create"].return_value.run.return_value
+        mocker.patch.object(
+            type(created),
+            "uuid",
+            new_callable=PropertyMock,
+            create=True,
+            side_effect=RuntimeError("private backend"),
+        )
+    else:
+        mocker.patch.object(
+            module,
+            "get_superset_base_url"
+            if boundary == "url"
+            else "finalize_generate_chart_response",
+            side_effect=RuntimeError("private backend"),
+        )
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42, save_chart=True, generate_preview=False),
+        AsyncMock(),
+    )
+    assert response.success
+    assert response.chart.id == 123
+    assert not response.chart.is_unsaved_state
+    assert response.explore_url.endswith("?slice_id=123")
+    assert response.warnings
+    assert "private backend" not in response.model_dump_json()
+    copy_env["create"].return_value.run.assert_called_once()
+
+
+async def test_copy_override_compiles_once(copy_env: dict[str, Any]) -> None:
+    """Static update validation precedes a single final creation compilation."""
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42, config=mixed_yoy_percentage_config()), AsyncMock()
+    )
+    assert response.success
+    assert copy_env["validation"].call_args.kwargs == {"run_compile_check": False}
+    copy_env["compile"].assert_called_once()
+
+
+async def test_copy_unmodeled_type_error_is_creation_guidance(
+    copy_env: dict[str, Any],
+) -> None:
+    """No-config refusal names the unsupported type, not Python's NoneType."""
+    copy_env["source"].viz_type = "word_cloud"
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    assert not response.success
+    assert "word_cloud" in response.error.message
+    assert "chart creation" in response.error.message
+    assert "NoneType" not in response.error.message
+    copy_env["create"].assert_not_called()
+    copy_env["cache"].assert_not_called()
