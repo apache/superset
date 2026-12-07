@@ -90,7 +90,7 @@ SESSION_COOKIE_SAMESITE = 'Lax'   # Provide protection against CSRF attacks
 
 > ##### Absolute vs. idle timeout
 >
-> With the default cookie-based sessions, `PERMANENT_SESSION_LIFETIME` is an absolute timeout counted from login: users are signed out when it elapses, whether or not they were active. To make it an idle timeout instead, mark the session permanent on every request so the cookie is refreshed each time:
+> With the default cookie-based sessions, `PERMANENT_SESSION_LIFETIME` is counted from the last time the session was written, not from the last request. That is normally login, though a few actions (such as changing the language) write to the session and restart the clock, so treat it as an approximate limit rather than a strict one. Ordinary browsing doesn't extend it, so users are signed out when it elapses even if they were active. To make it an idle timeout instead, mark the session permanent on every request so the cookie is refreshed each time:
 >
 > ```python
 > # superset_config.py
