@@ -789,3 +789,42 @@ test('matches each renamed comparison series when several time offsets are compa
     ['profit', '222'],
   ]);
 });
+
+test.each(['difference', 'percentage', 'ratio'])(
+  'shows the current-period tooltip value under a %s comparison series',
+  comparisonType => {
+    // the compare step drops the base columns, so the derived series is the
+    // only plotted one and stands for the current period
+    const transformed = transform({
+      formData: {
+        metrics: ['rev'],
+        tooltip_metrics: ['profit'],
+        groupby: ['state'],
+        time_compare: ['1 year ago'],
+        comparison_type: comparisonType,
+      },
+      data: [
+        {
+          ds: X,
+          '1 year ago, CA': 2,
+          'profit, CA': 333,
+          'profit__1 year ago, CA': 222,
+        },
+      ],
+      labelMap: {
+        '1 year ago, CA': ['1 year ago', 'CA'],
+        'profit, CA': ['profit', 'CA'],
+        'profit__1 year ago, CA': ['profit__1 year ago', 'CA'],
+      },
+    });
+
+    const rows = tooltipRows(transformed, [
+      { seriesName: '1 year ago, CA', value: [X, 2] },
+    ]);
+
+    expect(seriesNames(transformed)).toEqual(['1 year ago, CA']);
+    expect(rows).toHaveLength(2);
+    expect(rows[0][0]).toBe('1 year ago, CA');
+    expect(rows[1]).toEqual(['profit', '333']);
+  },
+);
