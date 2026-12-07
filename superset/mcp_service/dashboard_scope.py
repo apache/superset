@@ -639,8 +639,43 @@ def _validate_saved_chart_filters(
                 )
 
 
+def _applied_filter_columns(
+    chart_id: int, form_data: Mapping[str, Any], applied: list[Any]
+) -> set[str]:
+    """Return the columns of the temporal filters the dashboard range applies to.
+
+    Every temporal filter must name a dataset column, applied or not.
+    """
+    columns: set[str] = set()
+    for clause in form_data.get("adhoc_filters") or []:
+        if clause.get("operator") != TEMPORAL_RANGE:
+            continue
+        subject = clause.get("subject")
+        if (
+            clause.get("expressionType") != "SIMPLE"
+            or clause.get("clause") != "WHERE"
+            or not isinstance(subject, str)
+            or not subject
+        ):
+            raise MCPDashboardScopeError(
+                f"chart {chart_id} has a temporal filter that cannot be mapped "
+                "to a dataset column.",
+                _USE_CHART_TOOLS,
+            )
+        if any(clause is target for target in applied):
+            columns.add(subject)
+    return columns
+
+
 def _chart_time_column(chart: Slice | None, efd: Mapping[str, Any]) -> str:
-    """Resolve the temporal target after the chart's dashboard overrides."""
+    """Resolve the temporal target after the chart's dashboard overrides.
+
+    That is the column the chart query bounds with the dashboard time range:
+    with the chart's datasource, its time columns only, including a filter
+    the query adds on a temporal x-axis without one (#39681). Without it,
+    every temporal filter takes the range, as before.
+    """
+    from superset.mcp_service.chart.chart_helpers import resolve_datasource
     from superset.utils.core import merge_extra_form_data
 
     if chart is None:
@@ -654,24 +689,12 @@ def _chart_time_column(chart: Slice | None, efd: Mapping[str, Any]) -> str:
         form_data, chart_id=chart.id, append_filters=bool(efd.get("filters"))
     )
     form_data["extra_form_data"] = deepcopy(dict(efd))
-    merge_extra_form_data(form_data)
-    columns: set[str] = set()
-    for clause in form_data.get("adhoc_filters") or []:
-        if clause.get("operator") != TEMPORAL_RANGE:
-            continue
-        subject = clause.get("subject")
-        if (
-            clause.get("expressionType") != "SIMPLE"
-            or clause.get("clause") != "WHERE"
-            or not isinstance(subject, str)
-            or not subject
-        ):
-            raise MCPDashboardScopeError(
-                f"chart {chart.id} has a temporal filter that cannot be mapped "
-                "to a dataset column.",
-                _USE_CHART_TOOLS,
-            )
-        columns.add(subject)
+    applied = merge_extra_form_data(
+        form_data,
+        resolve_datasource(chart.datasource_id, chart.datasource_type),
+        insert_filters=True,
+    )
+    columns: set[str] = _applied_filter_columns(chart.id, form_data, applied)
     # Legacy charts carry their temporal target directly in form data. The
     # merge writes a granularity_sqla override to ``granularity``, which the
     # query object reads before the saved ``granularity_sqla``; that override

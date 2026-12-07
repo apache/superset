@@ -761,6 +761,51 @@ def test_dataset_time_window_uses_chart_temporal_column(tool_name: str) -> None:
 
 
 @pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_dataset_time_window_follows_the_column_the_chart_bounds(
+    tool_name: str,
+) -> None:
+    """An x-axis ds chart with only a saved created_at range is bounded on ds.
+
+    The chart query adds a ds filter carrying the dashboard range and keeps
+    created_at's saved range, so a dataset query windows ds as well (#39681).
+    """
+    chart_datasource = SimpleNamespace(
+        columns=[
+            SimpleNamespace(column_name="ds", is_dttm=True),
+            SimpleNamespace(column_name="created_at", is_dttm=True),
+        ],
+        main_dttm_col="ds",
+        always_filter_main_dttm=False,
+    )
+    saved_range = temporal_form_data("created_at")
+    saved_range["adhoc_filters"][0]["comparator"] = "2000-01-01 : 2001-01-01"
+    dataset = _dataset()
+    dataset.columns.append(_column("created_at", is_dttm=True))
+    request = (
+        QueryDatasetRequest(dataset_id=3, metrics=["count"])
+        if tool_name == "query_dataset"
+        else GetTableRequest(dataset_id=3, metrics=["count"])
+    )
+    with (
+        scope_header(encode(scope_payload({"11": {"time_range": "Last week"}}))),
+        dashboard([11], chart_form_data={11: {"x_axis": "ds", **saved_range}}),
+        patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource",
+            return_value=chart_datasource,
+        ) as resolve,
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+    ):
+        rewritten = _rewrite(tool_name, request)
+    resolve.assert_called_once_with(3, "table")
+    assert rewritten.time_column == "ds"
+    assert rewritten.time_range == "Last week"
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
 @pytest.mark.parametrize(
     "chart_form_data",
     [

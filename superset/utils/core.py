@@ -1305,7 +1305,7 @@ def merge_extra_form_data(  # noqa: C901
     datasource: Any = None,
     chart_form_data: dict[str, Any] | None = None,
     insert_filters: bool = False,
-) -> None:
+) -> list[AdhocFilterClause]:
     """
     Merge extra form data (appends and overrides) into the main payload
     and add applied time extras to the payload.
@@ -1316,6 +1316,8 @@ def merge_extra_form_data(  # noqa: C901
     :param insert_filters: also add the filters the query context factory adds
         (a temporal x-axis's, the main datetime column's), as the time macros
         need: ``remove_filter`` then keeps them out of the outer query
+    :returns: the temporal filters the time range applies to, including the
+        ones this merge adds
     """
     filter_keys = ["filters", "adhoc_filters"]
     extra_form_data = form_data.pop("extra_form_data", {})
@@ -1395,12 +1397,13 @@ def merge_extra_form_data(  # noqa: C901
             time_range,
             chart_has_granularity_sqla,
         )
+    applied: list[AdhocFilterClause] = list(targets)
     if insert_filters:
         for position, column in enumerate(inserts):
             # First, ahead of the chart's own filters, as the factory adds them.
-            adhoc_filters.insert(
-                position, _create_temporal_filter(column, cast(str, time_range))
-            )
+            inserted = _create_temporal_filter(column, cast(str, time_range))
+            adhoc_filters.insert(position, inserted)
+            applied.append(inserted)
 
     if (
         not temporal_filters
@@ -1412,6 +1415,8 @@ def merge_extra_form_data(  # noqa: C901
             cast(str, time_range),
         )
         adhoc_filters.append(new_temporal_filter)
+        applied.append(new_temporal_filter)
+    return applied
 
 
 def merge_extra_filters(  # noqa: C901
