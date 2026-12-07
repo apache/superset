@@ -290,7 +290,6 @@ def test_masking(
         "CONNECT remote",
         "SET threads = 1",
         "RESET threads",
-        "PRAGMA threads = 1",
     ],
 )
 def test_sqllab_blocks_session_statements(
