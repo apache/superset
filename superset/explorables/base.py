@@ -399,7 +399,7 @@ class Explorable(Protocol):
     # =========================================================================
 
     @property
-    def offset(self) -> int:
+    def offset(self) -> float:
         """
         Timezone offset for datetime columns.
 

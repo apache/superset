@@ -230,3 +230,9 @@ def test_dashboard_copy_replace_metadata_opt_in(replace_metadata: bool | None) -
     assert DashboardCopySchema().load(payload)["replace_metadata"] is bool(
         replace_metadata
     )
+
+
+def test_dashboard_dataset_dumps_fractional_offset() -> None:
+    """A fractional Hours offset is returned as-is rather than truncated."""
+    result = DashboardDatasetSchema().dump({**_dataset_payload(), "offset": 3.5})
+    assert result["offset"] == 3.5

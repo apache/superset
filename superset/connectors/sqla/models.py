@@ -41,6 +41,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     inspect,
     Integer,
@@ -424,7 +425,7 @@ class BaseDatasource(
     default_endpoint = Column(Text)
     is_featured = Column(Boolean, default=False)  # TODO deprecating
     filter_select_enabled = Column(Boolean, default=True)
-    offset = Column(Integer, default=0)
+    offset = Column(Float, default=0)
     _cache_timeout = Column("cache_timeout", Integer)
     params = Column(String(1000))
     perm = Column(String(1000))
@@ -2713,7 +2714,7 @@ class SqlaTable(
     def _shift_temporal_column_if_needed(
         self,
         sqla_column: ColumnClause,
-        effective_offset_hours: int,
+        effective_offset_hours: float,
     ) -> ColumnClause:
         """Apply a nonzero effective dataset offset to a temporal expression."""
         if not effective_offset_hours:

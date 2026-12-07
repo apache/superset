@@ -153,10 +153,13 @@ class SqliteEngineSpec(BaseEngineSpec):
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal expression with SQLite's datetime modifier syntax."""
-        modifier = f"{offset_hours:+d} hours"
+        if float(offset_hours).is_integer():
+            modifier = f"{int(offset_hours):+d} hours"
+        else:
+            modifier = f"{offset_hours:+g} hours"
         return TimestampExpression(
             f"DATETIME({{col}}, '{modifier}')",
             col,

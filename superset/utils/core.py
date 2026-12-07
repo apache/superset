@@ -2087,7 +2087,7 @@ def remove_duplicates(
 class DateColumn:
     col_label: str
     timestamp_format: str | None = None
-    offset: int | None = None
+    offset: float | None = None
     time_shift: str | None = None
     timezone: str | None = None  # IANA timezone name
     date_only: bool = False  # e.g. a DATE column, which the timezone cannot move
@@ -2102,7 +2102,7 @@ class DateColumn:
     def get_legacy_time_column(
         cls,
         timestamp_format: str | None,
-        offset: int | None,
+        offset: float | None,
         time_shift: str | None,
         timezone: str | None = None,
         date_only: bool = False,

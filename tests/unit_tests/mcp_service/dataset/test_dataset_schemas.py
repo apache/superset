@@ -23,6 +23,7 @@ import pytest
 
 from superset.mcp_service.dataset.schemas import (
     DatasetFilter,
+    DatasetInfo,
     GetDatasetInfoRequest,
     ListDatasetsRequest,
 )
@@ -175,3 +176,8 @@ class TestPartitionMappingFieldsAreServed:
         assert info is not None
         assert info.partition_column is None
         assert info.partition_mapped_column is None
+
+
+def test_dataset_info_carries_a_fractional_hours_offset() -> None:
+    """A dataset with a 3.5 hour offset must still serialize."""
+    assert DatasetInfo.model_validate({"offset": 3.5}).offset == 3.5

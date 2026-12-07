@@ -1696,11 +1696,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal SQL expression by a bounded number of hours."""
+        if float(offset_hours).is_integer():
+            interval = f"INTERVAL '{int(offset_hours)}' HOUR"
+        else:
+            # A fractional quantity in an INTERVAL ... HOUR literal is truncated
+            # by some engines (e.g. PostgreSQL), so express it in whole seconds.
+            interval = f"INTERVAL '{round(offset_hours * 3600)}' SECOND"
         return TimestampExpression(
-            f"{{col}} + INTERVAL '{offset_hours}' HOUR",
+            f"{{col}} + {interval}",
             col,
             type_=col.type,
         )

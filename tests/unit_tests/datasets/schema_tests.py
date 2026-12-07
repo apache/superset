@@ -23,6 +23,7 @@ from marshmallow import ValidationError
 from pytest_mock import MockerFixture
 
 from superset.datasets.schemas import (
+    DatasetPutSchema,
     get_default_time_filter,
     validate_default_time_filter,
     validate_partition_key,
@@ -524,3 +525,14 @@ def test_validate_partition_key_refuses_anything_else(key: str) -> None:
     assert excinfo.value.messages == [
         "A partition key must be a whole number within the 64-bit range."
     ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("3.5", 3.5), (3.5, 3.5), ("-5.75", -5.75), ("3", 3.0), (None, None)],
+)
+def test_dataset_put_schema_accepts_fractional_offset(
+    raw: str | float | None, expected: float | None
+) -> None:
+    """The Hours offset may be fractional, sent as a number or a numeric string."""
+    assert DatasetPutSchema().load({"offset": raw})["offset"] == expected

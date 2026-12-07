@@ -368,7 +368,7 @@ class DashboardDatasetSchema(Schema):
     table_name = fields.Str()
     type = fields.Str()
     schema = fields.Str()
-    offset = fields.Int()
+    offset = fields.Float()
     cache_timeout = fields.Int()
     params = fields.Str()
     perm = fields.Str()
