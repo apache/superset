@@ -431,7 +431,7 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
+        ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t"),
         ("mysql", "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t"),
     ],
 )

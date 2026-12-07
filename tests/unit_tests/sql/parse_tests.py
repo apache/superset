@@ -10163,6 +10163,156 @@ def test_has_mutation_in_bigquery_load_data(operation: str) -> None:
     assert SQLScript(sql, "bigquery").has_mutation()
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "IF 1 = 1 DELETE FROM t",
+        "IF 1 = 1 INSERT INTO t VALUES (1)",
+        "IF 1 = 1 SELECT 1 ELSE DELETE FROM t",
+        "IF 1 = 1 BEGIN DELETE FROM t END",
+        "IF 1 = 1 BEGIN SELECT 1 DELETE FROM t END",
+        "IF 1 = 1 BEGIN SELECT 1 END ELSE BEGIN INSERT INTO t VALUES (1) END",
+        "IF 1 = 1\nBEGIN\n  UPDATE t SET a = 1;\nEND",
+        "WHILE 1 = 1 DELETE FROM t",
+        "WHILE 1 = 1\nBEGIN\n  UPDATE t SET a = 1;\n  BREAK;\nEND",
+        "BEGIN DELETE FROM t END",
+        "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t",
+        "BEGIN DELETE FROM t; END",
+        "BEGIN TRY DELETE FROM t END TRY BEGIN CATCH SELECT 1 END CATCH",
+        "IF 1 = 1 SHUTDOWN",
+    ],
+)
+def test_has_mutation_in_tsql_control_flow(engine: str, sql: str) -> None:
+    """Writes nested in T-SQL IF, WHILE and BEGIN...END blocks are mutations."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON DELETE FROM t",
+        "SET NOCOUNT ON\nUPDATE t SET a = 1",
+        "SET ROWCOUNT 10 DELETE FROM t",
+        "SET a = 1, b = 2 DELETE FROM t",
+        "SET ANSI_NULLS ON\nDROP TABLE t",
+        "SET NOCOUNT ON UPDATE STATISTICS t",
+        "SET NOCOUNT ON MERGE INTO t USING s ON 1 = 1 WHEN MATCHED THEN DELETE",
+        "DECLARE @x INT = 1 DELETE FROM t",
+        "PRINT 'x' DELETE FROM t",
+        "SELECT 1 DELETE FROM t",
+    ],
+)
+def test_has_mutation_in_tsql_batch_without_terminators(engine: str, sql: str) -> None:
+    """T-SQL runs a write that follows another statement without a semicolon."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "dbo.purge_data",
+        "purge_data 'x'",
+        "dbo.purge_data 'x'",
+        "SHUTDOWN",
+        "RECONFIGURE",
+        "CHECKPOINT",
+        "DBCC FREEPROCCACHE",
+        "SETUSER 'x'",
+    ],
+)
+def test_tsql_bare_procedure_or_command_is_mutating(engine: str, sql: str) -> None:
+    """A batch that opens with a name runs it as a procedure or server command."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1",
+        "SELECT * FROM t WITH (NOLOCK)",
+        'SELECT a AS [delete], b AS "update" FROM t',
+        "SELECT 'DELETE FROM t', N'UPDATE t SET a = 1'",
+        "SELECT * FROM #update",
+        "SELECT x.updated_at FROM x",
+        "SELECT 1 -- DELETE FROM t",
+        "SELECT /* DROP TABLE t */ 1",
+        "SELECT * FROM a INNER MERGE JOIN b ON a.x = b.x",
+        "SELECT 1 OPTION (MERGE JOIN)",
+        "DECLARE c CURSOR FOR SELECT * FROM t FOR UPDATE OF a",
+        "DECLARE @update INT",
+        "SET @update = 1",
+        "SET NOCOUNT ON",
+        "SET ROWCOUNT 10",
+        "SET a = 1, b = 2",
+        "IF 1 = 1 SELECT 1 ELSE SELECT 2",
+        "IF 1 = 1 BEGIN SELECT 1 END",
+        "PRINT 'DELETE'",
+        "BEGIN TRAN",
+    ],
+)
+def test_tsql_reads_mentioning_write_keywords_are_read_only(
+    engine: str, sql: str
+) -> None:
+    """Write keywords in literals, quoted names, comments or hints are not writes."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+def test_sybase_is_parsed_as_tsql() -> None:
+    """SAP ASE (Sybase) statements are classified with T-SQL rules."""
+    assert SQLScript("SELECT * INTO new_t FROM t", "sybase").has_mutation()
+    assert SQLScript("EXEC p", "sybase").has_mutation()
+    assert SQLStatement("SELECT TOP 10 a FROM t", "sybase").get_limit_value() == 10
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UNDROP TABLE t",
+        "UNDROP SCHEMA s",
+        "UNDROP DATABASE d",
+    ],
+)
+def test_snowflake_undrop_is_mutating(sql: str) -> None:
+    """UNDROP restores a dropped object, so it changes the schema."""
+    assert SQLScript(sql, "snowflake").has_mutation()
+
+
+def test_bigquery_export_data_is_mutating() -> None:
+    """EXPORT DATA writes query results to external storage."""
+    assert SQLScript(
+        "EXPORT DATA OPTIONS (uri = 'gs://bucket/*.csv', format = 'CSV') AS SELECT 1",
+        "bigquery",
+    ).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("clickhouse", "SYSTEM SHUTDOWN"),
+        ("clickhouse", "system shutdown"),
+        ("clickhouse", "SYSTEM KILL"),
+        ("clickhouse", "SYSTEM DROP DNS CACHE"),
+        ("clickhouse", "SYSTEM RELOAD DICTIONARIES"),
+        ("clickhouse", "SYSTEM STOP MERGES t"),
+        ("clickhouse", "SYSTEM FLUSH LOGS"),
+        ("clickhouse", "OPTIMIZE TABLE t FINAL"),
+        ("clickhouse", "ATTACH TABLE t"),
+        ("clickhouse", "EXCHANGE TABLES a AND b"),
+        ("mysql", "OPTIMIZE TABLE t"),
+        ("databricks", "OPTIMIZE t ZORDER BY (a)"),
+    ],
+)
+def test_admin_commands_without_structured_node_are_mutating(
+    engine: str, sql: str
+) -> None:
+    """Server administration and table maintenance commands change state."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
 @pytest.mark.parametrize(
     "engine, sql, expected",
     [

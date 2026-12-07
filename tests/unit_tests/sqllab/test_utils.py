@@ -88,7 +88,6 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
         ("mssql", "BEGIN SELECT 1 END; SELECT 2"),
         ("mysql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
         ("postgresql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),

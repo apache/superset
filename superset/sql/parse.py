@@ -41,6 +41,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
@@ -141,6 +142,12 @@ class _BigQueryScriptTokenizer(BigQuery.Tokenizer):
                 at_statement_start = False
 
 
+class _TSQLBatchTokenizer(TSQL.Tokenizer):
+    """Tokenize command bodies instead of folding them into one string token."""
+
+    COMMANDS: set[TokenType] = set()
+
+
 def _check_script_length(script: str, engine: str | None) -> None:
     """
     Reject scripts whose UTF-8 byte length exceeds the configured maximum
@@ -239,6 +246,8 @@ SQLGLOT_DIALECTS = {
     "sqlite": Dialects.SQLITE,
     "starrocks": StarRocks,
     "superset": Dialects.SQLITE,
+    # SAP ASE (Sybase) speaks Transact-SQL; its engine spec extends the MSSQL one
+    "sybase": Dialects.TSQL,
     # "taosws": ???
     "teradatasql": Dialects.TERADATA,
     "trino": Dialects.TRINO,
@@ -1542,6 +1551,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # MySQL LOAD DATA INFILE ingests server files into a table;
             # PostgreSQL LOAD '/path/lib.so' dlopens a shared library.
             "LOAD",
+            # ClickHouse statements without a structured node. SYSTEM covers the
+            # server administration family (SHUTDOWN, KILL, RELOAD, DROP ... CACHE,
+            # STOP/START MERGES, FLUSH LOGS, ...), none of which reads data.
+            # OPTIMIZE merges a table's parts (also MySQL OPTIMIZE TABLE and
+            # Databricks OPTIMIZE, which rewrite the table), ATTACH brings a
+            # table or database into scope and EXCHANGE swaps two tables.
+            "SYSTEM",
+            "OPTIMIZE",
+            "ATTACH",
+            "EXCHANGE",
             # MySQL REPLACE INTO is destructive DML and RENAME TABLE is DDL;
             # both fall back to an opaque exp.Command with these heads (no
             # structured node), and neither has a read-only form.
@@ -2353,6 +2372,110 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             )
         )
 
+    # Transact-SQL reserved words that only ever appear in statements that write
+    # data, change schema or permissions, or administer the server. Being
+    # reserved, none of them can be an unquoted identifier or alias, so finding
+    # one outside a literal or quoted name means the batch runs such a statement.
+    _TSQL_MUTATING_KEYWORDS: frozenset[str] = frozenset(
+        {
+            "ALTER",
+            "BACKUP",
+            "CHECKPOINT",
+            "COMMIT",
+            "CREATE",
+            "DBCC",
+            "DELETE",
+            "DENY",
+            "DISK",
+            "DROP",
+            "DUMP",
+            "EXEC",
+            "EXECUTE",
+            "GRANT",
+            "INSERT",
+            "KILL",
+            "LOAD",
+            "MERGE",
+            "RECONFIGURE",
+            "RESTORE",
+            "REVOKE",
+            "SETUSER",
+            "SHUTDOWN",
+            "TRUNCATE",
+            "UPDATE",
+            "UPDATETEXT",
+            "WRITETEXT",
+        }
+    )
+
+    # Tokens whose text is a literal or a quoted name rather than a keyword.
+    _LITERAL_TOKEN_TYPES: frozenset[TokenType] = frozenset(
+        {
+            TokenType.STRING,
+            TokenType.NATIONAL_STRING,
+            TokenType.RAW_STRING,
+            TokenType.HEREDOC_STRING,
+            TokenType.UNICODE_STRING,
+            TokenType.BIT_STRING,
+            TokenType.HEX_STRING,
+            TokenType.BYTE_STRING,
+            TokenType.IDENTIFIER,
+        }
+    )
+
+    def _has_mutating_tsql_batch(self) -> bool:
+        """
+        Check a Transact-SQL statement for writes the AST does not show.
+
+        Transact-SQL needs no terminator between the statements of a batch, so
+        one parsed statement can carry several. sqlglot reads the extra ones in
+        ways that hide them: as the text of an opaque command
+        (``SET NOCOUNT ON DELETE FROM t``, ``BEGIN DELETE FROM t END``), or as an
+        implicit alias (``IF 1 = 1 DELETE FROM t`` parses ``DELETE`` as the alias
+        of the condition). The text sent to the server is scanned instead, since
+        every one of those forms keeps the reserved keyword that starts the
+        write.
+
+        A statement that is only a name, optionally followed by arguments
+        (``dbo.p``, ``p 'x'``), runs that stored procedure when it opens a batch,
+        and Superset sends each statement as its own batch. sqlglot reads it as
+        a column reference, so it is treated like ``EXEC``.
+
+        :return: True if the statement runs a write the AST does not model
+        """
+        if self._dialect != Dialects.TSQL:
+            return False
+        if isinstance(self._parsed, (exp.Condition, exp.Alias)):
+            return True
+
+        tokens = _TSQLBatchTokenizer().tokenize(self.format(comments=False))
+        for index, token in enumerate(tokens):
+            if token.token_type in self._LITERAL_TOKEN_TYPES:
+                continue
+            previous = tokens[index - 1] if index else None
+            # `t.update`, `@update` and `#update` are names, not keywords.
+            if previous and previous.token_type in {
+                TokenType.DOT,
+                TokenType.PARAMETER,
+                TokenType.HASH,
+            }:
+                continue
+            # Multi-word keywords such as `UPDATE STATISTICS` are one token.
+            word = token.text.split(maxsplit=1)[0].upper() if token.text else ""
+            if word not in self._TSQL_MUTATING_KEYWORDS:
+                continue
+            following = tokens[index + 1] if index + 1 < len(tokens) else None
+            # `FOR UPDATE` declares an updatable cursor or takes update locks,
+            # and `MERGE JOIN` / `MERGE UNION` are join and union hints.
+            if (word == "UPDATE" and previous and previous.text.upper() == "FOR") or (
+                word == "MERGE"
+                and following
+                and following.text.upper() in {"JOIN", "UNION"}
+            ):
+                continue
+            return True
+        return False
+
     def is_mutating(self) -> bool:  # noqa: C901
         """
         Check if the statement mutates data (DDL/DML).
@@ -2416,6 +2539,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
             exp.LoadData,
+            # UNDROP (Snowflake) restores a dropped table, schema or database.
+            exp.Undrop,
+            # EXPORT DATA (BigQuery) writes query results to external storage.
+            exp.Export,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -2423,6 +2550,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         if self._has_mutating_bigquery_script_body():
             return True
+
+        if self._has_mutating_tsql_batch():
+            return True
+
         # DuckDB `PRAGMA import_database('<dir>')` replays the CREATE/INSERT
         # scripts written by `EXPORT DATABASE`, writing those tables into the
         # current database. `PRAGMA copy_database(src, dst)` likewise copies the
