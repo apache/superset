@@ -20,7 +20,11 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { act, fireEvent, render, screen } from 'spec/helpers/testing-library';
 import { chat } from 'src/core/chat';
 import ChatProvider from 'src/core/chat/ChatProvider';
-import App, { pageScrollShellCss } from './App';
+import { LOG_ACTIONS_SPA_NAVIGATION } from 'src/logger/LogUtils';
+import { logEvent } from 'src/logger/actions';
+import type { User } from 'src/types/bootstrapTypes';
+import getBootstrapData from 'src/utils/getBootstrapData';
+import App, { mainContentFocusCss, pageScrollShellCss } from './App';
 
 jest.mock('src/setup/setupApp', () => jest.fn());
 jest.mock('src/setup/setupPlugins', () => jest.fn());
@@ -45,15 +49,20 @@ jest.mock('./routes', () => ({
 }));
 jest.mock('src/utils/getBootstrapData', () => {
   const original = jest.requireActual('src/utils/getBootstrapData');
+  // Shared across calls so a test can make the user anonymous before rendering
+  const user = { userId: 1, username: 'admin', isAnonymous: false };
   return {
     ...original,
     __esModule: true,
     default: () => ({
       ...original.default(),
-      user: { userId: 1, username: 'admin', isAnonymous: false },
+      user,
     }),
   };
 });
+jest.mock('src/logger/actions', () => ({
+  logEvent: jest.fn(() => ({ type: 'MOCK_LOG_EVENT' })),
+}));
 
 test('changing chat display mode preserves the mounted panel and in-flight state', () => {
   ChatProvider.getInstance().reset();
@@ -122,6 +131,72 @@ test('changing chat display mode preserves the mounted panel and in-flight state
   unmount();
   registration.dispose();
   window.featureFlags = {};
+});
+
+test('logs spa_navigation for a logged-in user', () => {
+  jest.mocked(logEvent).mockClear();
+  const { unmount } = render(<App />);
+  expect(logEvent).toHaveBeenCalledWith(LOG_ACTIONS_SPA_NAVIGATION, {
+    path: window.location.pathname,
+  });
+  unmount();
+});
+
+// An anonymous beacon to /log/ from the login page can overwrite the session
+// cookie that holds the OAuth state and fail the SSO login (superset#45587).
+test('does not log spa_navigation for an anonymous user', () => {
+  const user = getBootstrapData().user as User;
+  user.isAnonymous = true;
+  jest.mocked(logEvent).mockClear();
+  try {
+    const { unmount } = render(<App />);
+    expect(logEvent).not.toHaveBeenCalled();
+    unmount();
+  } finally {
+    user.isAnonymous = false;
+  }
+});
+
+// WCAG 2.4.1 (Bypass Blocks): keyboard users need a link ahead of the
+// navigation that moves focus straight to the page content.
+test('renders a skip link before the content that focuses the main landmark', () => {
+  const { unmount } = render(<App />);
+  const skipLink = screen.getByRole('link', { name: 'Skip to main content' });
+  const main = screen.getByRole('main');
+
+  expect(main).toHaveAttribute('id', 'main-content');
+  expect(skipLink).toHaveAttribute('href', '#main-content');
+  expect(
+    skipLink.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  fireEvent.click(skipLink);
+  expect(main).toHaveFocus();
+  unmount();
+});
+
+// Standalone pages render no navigation (Menu returns nothing), so a skip link
+// there would be a first tab stop with nothing to skip.
+test('does not render the skip link when the navigation is hidden in standalone mode', () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState({}, '', '/dashboard/1/?standalone=1');
+  try {
+    const { unmount } = render(<App />);
+    expect(screen.getByRole('main')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Skip to main content' }),
+    ).not.toBeInTheDocument();
+    unmount();
+  } finally {
+    window.history.replaceState({}, '', originalUrl);
+  }
+});
+
+// Programmatic focus on the main landmark should not flash an outline around
+// the whole page content.
+test('the main landmark hides the outline of its programmatic focus', () => {
+  expect(mainContentFocusCss.styles).toMatch(/\[tabindex='-1'\]:focus/);
+  expect(mainContentFocusCss.styles).toMatch(/outline:\s*none/);
 });
 
 // Locks in the page-scroll shell's CSS contract (superset#44867). #app is a

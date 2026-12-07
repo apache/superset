@@ -43,6 +43,7 @@ from superset.mcp_service.chart.schemas import (
     GetChartInfoRequest,
 )
 from superset.utils import json
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 get_chart_info_module = importlib.import_module(
     "superset.mcp_service.chart.tool.get_chart_info"
@@ -62,7 +63,7 @@ def mcp_server():
 @pytest.fixture(autouse=True)
 def mock_auth():
     with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-        mock_user = Mock()
+        mock_user = regular_user()
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
@@ -387,6 +388,17 @@ class TestBuildAppliedDashboardFilters:
             result = build_applied_dashboard_filters(dashboard_id=10, chart_id=1)
 
         assert result == []
+
+
+@pytest.mark.asyncio
+async def test_get_chart_info_description_requests_form_data_before_write() -> None:
+    """The tool description tells callers to select form_data before editing."""
+    tool = next(t for t in await mcp.list_tools() if t.name == "get_chart_info")
+
+    assert "Before editing or copying a chart" in tool.description
+    assert "not returned by default" in tool.description
+    assert '"form_data"' in tool.description
+    assert "_response_truncated" in tool.description
 
 
 @pytest.mark.asyncio
@@ -868,3 +880,22 @@ async def test_validate_dataset_access_skips_perm_check_for_guest() -> None:
 
     assert outcome is None
     mock_validate.assert_not_called()
+
+
+def test_build_unsaved_chart_info_parse_error_hides_exception_text() -> None:
+    """A cached form_data parse failure returns a host message, not its text."""
+    with (
+        patch.object(
+            get_chart_info_module, "get_cached_form_data", return_value="{bad"
+        ),
+        patch(
+            "superset.utils.json.loads",
+            side_effect=ValueError("password=hunter2 host=db.internal"),
+        ),
+    ):
+        result = get_chart_info_module._build_unsaved_chart_info("cached-key")
+
+    assert result.error_type == "ParseError"
+    assert "hunter2" not in result.error
+    assert "db.internal" not in result.error
+    assert "Failed to parse cached form_data" in result.error
