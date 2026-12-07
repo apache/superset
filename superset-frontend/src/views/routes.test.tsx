@@ -17,6 +17,17 @@
  * under the License.
  */
 import { isFrontendRoute, routes } from './routes';
+import { matchPath } from 'react-router-dom';
+import { RoutePaths } from './routePaths';
+
+test('the internal print page precedes the generic dashboard prefix', () => {
+  const match = routes.find(route =>
+    matchPath('/dashboard/v2/print/12345678-1234-1234-1234-123456789abc/', {
+      path: route.path,
+    }),
+  );
+  expect(match?.path).toBe(RoutePaths.DASHBOARD_V2_PRINT);
+});
 
 jest.mock('src/pages/Home', () => () => <div data-test="mock-home" />);
 

@@ -70,6 +70,17 @@ export function resolvePrintableArea(settings: PrintSettings): PrintableArea {
   const heightMm = landscape ? paper.widthMm : paper.heightMm;
   const m: MarginsMm = settings.marginsMm;
 
+  if (
+    ![widthMm, heightMm].every(value => Number.isFinite(value) && value > 0) ||
+    ![m.top, m.right, m.bottom, m.left].every(
+      value => Number.isFinite(value) && value >= 0,
+    )
+  ) {
+    throw new Error(
+      '[print] Page dimensions and margins must be finite and valid',
+    );
+  }
+
   const marginsPx: MarginsMm = {
     top: mmToPx(m.top),
     right: mmToPx(m.right),

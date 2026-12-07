@@ -41,7 +41,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 MM_PX = 96 / 25.4
-AREA = {"pageWidthPx": 210 * MM_PX, "pageHeightPx": 297 * MM_PX}
+AREA = {
+    "pageWidthPx": 210 * MM_PX,
+    "pageHeightPx": 297 * MM_PX,
+    "marginsPx": {"top": 38, "right": 38, "bottom": 38, "left": 38},
+}
 
 
 def _fixture_html(final_status: str, paragraphs: int) -> str:
@@ -50,9 +54,9 @@ def _fixture_html(final_status: str, paragraphs: int) -> str:
     )
     return f"""<!doctype html>
 <html><head><style>
-  @page {{ size: {AREA["pageWidthPx"]}px {AREA["pageHeightPx"]}px; margin: 0; }}
+  @page {{ size: {AREA["pageWidthPx"]}px {AREA["pageHeightPx"]}px; margin: 38px; }}
   html, body {{ margin: 0; }}
-  .canvas-print-document {{ padding: 38px; font: 14px sans-serif; }}
+  .canvas-print-document {{ padding: 0; font: 14px sans-serif; }}
 </style></head>
 <body>
   <main class="canvas-print-document" data-print-status="loading">{body}</main>

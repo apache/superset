@@ -2612,6 +2612,8 @@ TALISMAN_CONFIG = {
             "https://cdn.document360.io",
         ],
         "worker-src": ["'self'", "blob:"],
+        # Canvas PDF preview embeds only same-origin resources and browser blobs.
+        "frame-src": ["'self'", "blob:"],
         "connect-src": [
             "'self'",
             "https://api.mapbox.com",
@@ -2659,6 +2661,7 @@ TALISMAN_DEV_CONFIG = {
             "https://cdn.document360.io",
         ],
         "worker-src": ["'self'", "blob:"],
+        "frame-src": ["'self'", "blob:"],
         "connect-src": [
             "'self'",
             "https://api.mapbox.com",

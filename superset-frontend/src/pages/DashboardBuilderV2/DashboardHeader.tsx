@@ -20,15 +20,24 @@ import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
-import { css, styled } from '@apache-superset/core/theme';
-import { Divider, Input, PublishedLabel } from '@superset-ui/core/components';
+import { css, styled, useTheme } from '@apache-superset/core/theme';
+import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
+import {
+  Button,
+  Divider,
+  Input,
+  PublishedLabel,
+} from '@superset-ui/core/components';
 import MetadataBar, {
   MetadataType,
 } from '@superset-ui/core/components/MetadataBar';
 import { Icons } from '@superset-ui/core/components/Icons';
 import type { BootstrapUser } from 'src/types/bootstrapTypes';
 import { provider, useDashboardRevision } from 'src/core/dashboard/store';
+import { captureCanvasSnapshot } from 'src/core/dashboard/printing/captureCanvasSnapshot';
 import Inert from './InertControl';
+import CanvasPrintPreview from './CanvasPrintPreview';
+import type { CanvasPrintSession } from './useCanvasPrintPreview';
 
 /**
  * Who is making this dashboard, and when it was last written down.
@@ -220,6 +229,8 @@ const Actions = styled.span`
 export default function DashboardHeader(): ReactElement {
   useDashboardRevision();
   const root = provider.getRoot();
+  const theme = useTheme();
+  const [printSession, setPrintSession] = useState<CanvasPrintSession>();
 
   return (
     <Bar data-test="dashboard-header">
@@ -248,6 +259,30 @@ export default function DashboardHeader(): ReactElement {
       <Metadata />
 
       <Actions>
+        {isFeatureEnabled(FeatureFlag.CanvasPdfExport) && (
+          <Button
+            disabled={!root.children?.length}
+            title={
+              !root.children?.length
+                ? t('Add content before exporting a PDF.')
+                : undefined
+            }
+            onClick={() => {
+              const snapshot = captureCanvasSnapshot(provider);
+              const title = snapshot.nodes[snapshot.rootId].props?.title;
+              setPrintSession({
+                snapshot,
+                title: (typeof title === 'string' && title.trim()
+                  ? title.trim()
+                  : t('Canvas report')
+                ).slice(0, 255),
+                sourceRowUnitPx: theme.sizeUnit * 8,
+              });
+            }}
+          >
+            {t('Print / Export PDF')}
+          </Button>
+        )}
         {/* Icons, not words, because these two are reached by muscle memory
             far more often than they are read. The name stays on them for
             anyone not reading with their eyes. */}
@@ -273,6 +308,12 @@ export default function DashboardHeader(): ReactElement {
           {t('Save')}
         </Inert>
       </Actions>
+      {printSession && (
+        <CanvasPrintPreview
+          session={printSession}
+          onClose={() => setPrintSession(undefined)}
+        />
+      )}
     </Bar>
   );
 }

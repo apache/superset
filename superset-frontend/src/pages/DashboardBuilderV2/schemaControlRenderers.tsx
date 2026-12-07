@@ -497,7 +497,8 @@ function useBoundDatasetId(props: ControlProps): number | undefined {
     props.config as { formData?: Record<string, unknown> } | undefined
   )?.formData;
   const dataBinding = formData?.dataBinding as
-    { datasetId?: number } | undefined;
+    | { datasetId?: number }
+    | undefined;
   return dataBinding?.datasetId;
 }
 
@@ -507,7 +508,8 @@ function useBoundDimensions(props: ControlProps): string[] {
     props.config as { formData?: Record<string, unknown> } | undefined
   )?.formData;
   const dataBinding = formData?.dataBinding as
-    { dimensions?: string[] } | undefined;
+    | { dimensions?: string[] }
+    | undefined;
   return dataBinding?.dimensions ?? [];
 }
 
@@ -1296,20 +1298,36 @@ interface SelectOptionsSchema {
 }
 
 /**
- * `x-control: "select"` — a plain, nullable single-select. Reads its options
+ * `x-control: "select"` — a single-select. Reads its options
  * from `x-options` rather than relying on JsonForms' own enum introspection:
- * an optional field (e.g. echarts' `chartType`, `Literal[...] | None`) emits
+ * an optional nullable field emits
  * `anyOf`, which JsonForms' schema-type derivation doesn't flatten (see the
  * `datasetId` tester's comment below) — `x-options` sidesteps that entirely.
- * `allowClear` maps the cleared state to `null` (Custom/unset), not `""`.
+ * Optional controls map a cleared selection to `null`; required controls
+ * do not offer a clear action.
  */
 function SelectControl(props: ControlProps): ReactElement {
-  const { data, handleChange, path, schema, label, description } = props;
+  const {
+    data,
+    handleChange,
+    path,
+    schema,
+    label,
+    description,
+    required,
+    errors,
+  } = props;
   const options = (schema as SelectOptionsSchema)['x-options'] ?? [];
   return (
-    <Form.Item label={label} tooltip={description}>
+    <Form.Item
+      label={label}
+      tooltip={description}
+      required={required}
+      validateStatus={errors ? 'error' : undefined}
+      help={errors || undefined}
+    >
       <Select
-        allowClear
+        allowClear={!required}
         ariaLabel={label}
         value={(data as string | undefined) ?? undefined}
         options={options.map(option => ({ value: option, label: option }))}

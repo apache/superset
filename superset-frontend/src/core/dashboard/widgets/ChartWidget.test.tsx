@@ -17,7 +17,12 @@
  * under the License.
  */
 import { dashboard as dashboardApi } from '@apache-superset/core';
-import { fireEvent, render, waitFor } from 'spec/helpers/testing-library';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import DashboardProvider from '../DashboardProvider';
 import ChartWidget from './ChartWidget';
 
@@ -105,6 +110,20 @@ test('a chart does not draw the name its header already carries', async () => {
   expect(option).toHaveProperty('series');
 });
 
+test('an unconfigured custom chart explains why it cannot draw', async () => {
+  const id = provider.addWidget(provider.getRoot().id, 0, {
+    type: 'echarts',
+    props: { dataBinding: { datasetId: 1 }, echartsOptions: {} },
+  });
+  render(<ChartWidget nodeId={id} />);
+  expect(
+    await screen.findByText(
+      'Choose a chart type and metric, or configure ECharts series in the JSON editor.',
+    ),
+  ).toBeInTheDocument();
+  expect(mockSetOption).not.toHaveBeenCalled();
+});
+
 test('an existing raw-only echarts widget (no chartType) renders exactly as before', async () => {
   const rawSeries = [{ type: 'pie', data: [{ name: 'a', value: 1 }] }];
   const id = provider.addWidget(provider.getRoot().id, 0, {
@@ -189,6 +208,7 @@ test('structured chrome (legend/tooltip/axis) applies alongside raw echartsOptio
       dataBinding: { datasetId: 1, metrics: [] },
       echartsOptions: {
         xAxis: { type: 'category', axisLabel: { color: 'red' } },
+        series: [{ type: 'bar', data: [1] }],
       },
       chrome: {
         legendShow: false,

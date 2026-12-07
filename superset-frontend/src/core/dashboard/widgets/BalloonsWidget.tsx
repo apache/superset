@@ -45,7 +45,7 @@ type DataBindingSpec = dashboardApi.DataBindingSpec;
 // superset/widgets/widgets.py so a series' default color is stable
 // before the author touches the customize control), so the theme-color rule is
 // disabled per entry, as the TimeTable palette does.
-const PALETTE = [
+export const BALLOON_PALETTE = [
   // eslint-disable-next-line theme-colors/no-literal-colors
   '#e74c3c',
   // eslint-disable-next-line theme-colors/no-literal-colors
@@ -338,7 +338,8 @@ export default function BalloonsWidget({ nodeId }: { nodeId: string }) {
   ): { color: string; sizeScale: number } => {
     const custom = customize.series?.[series] ?? {};
     return {
-      color: custom.color ?? PALETTE[colorIndex % PALETTE.length],
+      color:
+        custom.color ?? BALLOON_PALETTE[colorIndex % BALLOON_PALETTE.length],
       sizeScale: custom.sizeScale ?? 1,
     };
   };

@@ -16,7 +16,9 @@
  * limitations under the License.
  */
 
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import { useEffect as mockUseEffect } from 'react';
+import * as echarts from 'echarts/core';
+import { act, render, screen, waitFor } from 'spec/helpers/testing-library';
 import DashboardProvider from '../DashboardProvider';
 import { fetchQueryData } from '../chartData';
 import { captureCanvasSnapshot } from './captureCanvasSnapshot';
@@ -30,8 +32,22 @@ jest.mock('../chartData', () => ({
   fetchQueryData: jest.fn(),
 }));
 
+let mockMarkdownReady = true;
+let mockCompleteMarkdown: (() => void) | undefined;
 jest.mock('@superset-ui/core/components/SafeMarkdown/SafeMarkdown', () => ({
-  SafeMarkdown: ({ source }: { source: string }) => source,
+  SafeMarkdown: function MockMarkdown({
+    source,
+    onReady,
+  }: {
+    source: string;
+    onReady?: () => void;
+  }) {
+    mockUseEffect(() => {
+      mockCompleteMarkdown = onReady;
+      if (mockMarkdownReady) onReady?.();
+    }, [onReady]);
+    return mockMarkdownReady ? source : null;
+  },
 }));
 
 jest.mock('echarts/core', () => ({
@@ -85,8 +101,26 @@ function renderSnapshot(snapshot: CanvasSnapshot) {
 }
 
 beforeEach(() => {
+  mockMarkdownReady = true;
   mockFetchQueryData.mockReset();
   provider.reset();
+});
+
+test('does not report ready while the Markdown renderer is still loading', async () => {
+  mockMarkdownReady = false;
+  renderSnapshot(createSnapshot('markdown', { content: 'Delayed content' }));
+  expect(
+    document.querySelector('[data-print-status="ready"]'),
+  ).not.toBeInTheDocument();
+  act(() => {
+    mockMarkdownReady = true;
+    mockCompleteMarkdown?.();
+  });
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-print-status="ready"]'),
+    ).toBeInTheDocument(),
+  );
 });
 
 test('renders Markdown from the detached snapshot and reports readiness', async () => {
@@ -101,6 +135,23 @@ test('renders Markdown from the detached snapshot and reports readiness', async 
       document.querySelector('[data-print-status="ready"]'),
     ).toBeInTheDocument();
   });
+});
+
+test('applies margins to every page instead of padding only the document', () => {
+  const settings = {
+    ...SETTINGS,
+    marginsMm: { top: 25.4, right: 12.7, bottom: 25.4, left: 12.7 },
+  };
+  const snapshot = createSnapshot('markdown', { content: 'Content' });
+  const layout = transformPrintLayout(snapshot, settings);
+  const { container } = render(
+    <CanvasPrintView snapshot={snapshot} layout={layout} />,
+  );
+  const css = container.querySelector('style')?.textContent;
+  expect(css).toMatch(/@page\s*\{[^}]*margin: 96px 48px 96px 48px;/);
+  expect(css).toContain(`width: ${layout.area.contentWidthPx}px`);
+  expect(css).toMatch(/\.canvas-print-document\s*\{[^}]*padding: 0;/);
+  expect(css).toContain('table-layout: fixed');
 });
 
 test('renders a successful empty table as semantic HTML', async () => {
@@ -120,6 +171,89 @@ test('renders a successful empty table as semantic HTML', async () => {
     ).toBeInTheDocument();
   });
   expect(document.querySelector('table thead')).toBeInTheDocument();
+});
+
+test('prints balloons as labelled static SVG rather than an unsupported widget', async () => {
+  mockFetchQueryData.mockResolvedValue({
+    columns: ['region', 'count'],
+    rows: [{ region: 'West', count: 12 }],
+  });
+  const { container } = renderSnapshot(
+    createSnapshot('balloons', {
+      dataBinding: { datasetId: 7, dimensions: ['region'], metrics: ['count'] },
+    }),
+  );
+  expect(
+    await screen.findByRole('img', { name: 'West: 12' }),
+  ).toBeInTheDocument();
+  expect(container.querySelector('ellipse')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-print-status="ready"]'),
+    ).toBeInTheDocument(),
+  );
+});
+
+test('prints filter selections as text without live dropdown controls', async () => {
+  const snapshot = createSnapshot('filter.select', {
+    column: 'region',
+    datasetId: 7,
+  });
+  snapshot.filters = [
+    {
+      sourceNodeId: 'widget',
+      sourceType: 'filter.select',
+      selection: ['West'],
+      resolved: {
+        column: 'region',
+        operator: 'EQUALS',
+        value: 'West',
+        datasource: 7,
+      },
+    },
+  ];
+  const { container } = renderSnapshot(snapshot);
+  expect(container.querySelector('.canvas-print-filter')).toHaveTextContent(
+    'region: ["West"]',
+  );
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-print-status="ready"]'),
+    ).toBeInTheDocument(),
+  );
+});
+
+test('a chart rendering exception fails the print document instead of waiting forever', async () => {
+  jest.mocked(echarts.init).mockImplementationOnce(
+    () =>
+      ({
+        on: jest.fn(),
+        resize: jest.fn(),
+        dispose: jest.fn(),
+        setOption: () => {
+          throw new Error('Missing chart axis');
+        },
+      }) as unknown as ReturnType<typeof echarts.init>,
+  );
+  mockFetchQueryData.mockResolvedValue({
+    columns: ['count'],
+    rows: [{ count: 1 }],
+  });
+  const { container } = renderSnapshot(
+    createSnapshot('echarts', {
+      dataBinding: { datasetId: 7, metrics: ['count'] },
+      chartType: 'bar',
+    }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Missing chart axis',
+  );
+  await waitFor(() =>
+    expect(
+      container.querySelector('[data-print-status="failed"]'),
+    ).toBeInTheDocument(),
+  );
 });
 
 test('renders all returned table rows in semantic HTML for pagination', async () => {

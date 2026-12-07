@@ -26,6 +26,8 @@ interface SafeMarkdownProps {
   source: string;
   htmlSanitization?: boolean;
   htmlSchemaOverrides?: typeof defaultSchema;
+  onReady?: () => void;
+  onError?: () => void;
 }
 
 // Link protocols that can execute script when used as an href.
@@ -98,18 +100,31 @@ export function SafeMarkdown({
   source,
   htmlSanitization = true,
   htmlSchemaOverrides = {},
+  onReady,
+  onError,
 }: SafeMarkdownProps) {
   const escapeHtml = isFeatureEnabled(FeatureFlag.EscapeMarkdownHtml);
   const [rehypeRawPlugin, setRehypeRawPlugin] = useState<any>(null);
   const [ReactMarkdown, setReactMarkdown] = useState<any>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     Promise.all([import('rehype-raw'), import('react-markdown')]).then(
       ([rehypeRaw, ReactMarkdown]) => {
         setRehypeRawPlugin(() => rehypeRaw.default);
         setReactMarkdown(() => ReactMarkdown.default);
       },
+      () => setLoadFailed(true),
     );
   }, []);
+
+  // Effects run after the loaded renderer has committed its Markdown output.
+  useEffect(() => {
+    if (ReactMarkdown && rehypeRawPlugin) onReady?.();
+  }, [ReactMarkdown, rehypeRawPlugin, source, onReady]);
+
+  useEffect(() => {
+    if (loadFailed) onError?.();
+  }, [loadFailed, onError]);
 
   const rehypePlugins = useMemo(() => {
     const rehypePlugins: any = [];

@@ -118,7 +118,8 @@ export interface PrintableArea {
  * it renders (text, tables, containers).
  */
 export type PrintHeight =
-  { policy: 'fixed'; px: number } | { policy: 'content' };
+  | { policy: 'fixed'; px: number }
+  | { policy: 'content' };
 
 /** One block in print, placed side by side with the others in its row. */
 export interface PrintItem {
@@ -158,4 +159,11 @@ export interface PrintLayout {
   area: PrintableArea;
   gapPx: number;
   rows: PrintRow[];
+}
+
+/** JSON body shared by PDF generation and temporary snapshot retrieval. */
+export interface CanvasPdfRequest {
+  snapshot: CanvasSnapshot;
+  layout: PrintLayout;
+  title?: string | null;
 }

@@ -20,6 +20,34 @@ import userEvent from '@testing-library/user-event';
 import { render, screen } from 'spec/helpers/testing-library';
 import DashboardProvider from 'src/core/dashboard/DashboardProvider';
 import DashboardHeader from './DashboardHeader';
+import { FeatureFlag } from '@superset-ui/core';
+
+const originalFlags = window.featureFlags;
+afterEach(() => {
+  window.featureFlags = originalFlags;
+});
+
+test('PDF export is hidden when disabled', () => {
+  window.featureFlags = {
+    ...originalFlags,
+    [FeatureFlag.CanvasPdfExport]: false,
+  };
+  renderHeader();
+  expect(
+    screen.queryByRole('button', { name: 'Print / Export PDF' }),
+  ).not.toBeInTheDocument();
+});
+
+test('an empty Canvas cannot be exported', () => {
+  window.featureFlags = {
+    ...originalFlags,
+    [FeatureFlag.CanvasPdfExport]: true,
+  };
+  renderHeader();
+  expect(
+    screen.getByRole('button', { name: 'Print / Export PDF' }),
+  ).toBeDisabled();
+});
 
 const provider = DashboardProvider.getInstance();
 

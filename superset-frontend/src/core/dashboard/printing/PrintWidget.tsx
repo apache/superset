@@ -36,6 +36,7 @@ import {
 } from '../widgets/echartsStructuredSeries';
 import type { CanvasSnapshot, PrintHeight, PrintReadiness } from './types';
 import PrintEchartsCanvas from './PrintEchartsCanvas';
+import { BALLOON_PALETTE } from '../widgets/BalloonsWidget';
 
 type DashboardNode = dashboardApi.DashboardNode;
 type DataBindingSpec = dashboardApi.DataBindingSpec;
@@ -66,7 +67,8 @@ function getSnapshotFiltersForDataset(
 
     const rawTargets = (
       snapshot.nodes[sourceNodeId]?.props?.scope as
-        { targets?: string[] } | undefined
+        | { targets?: string[] }
+        | undefined
     )?.targets;
     const targets = rawTargets?.filter(target => target !== '');
     const applies =
@@ -95,8 +97,10 @@ function buildPrintEchartsOption(
     rows,
     (
       node.props?.customize as
-        { series?: Record<string, SeriesOverrideValue> } | undefined
+        | { series?: Record<string, SeriesOverrideValue> }
+        | undefined
     )?.series,
+    dataBinding?.dimensions,
   );
   const withStructuredChrome = applyStructuredChrome(
     withStructuredSeries,
@@ -187,10 +191,15 @@ function PrintMarkdown({
   node,
   onStatusChange,
 }: Pick<PrintWidgetProps, 'node' | 'onStatusChange'>) {
-  useReportStatus(node.id, 'ready', onStatusChange);
+  const [status, setStatus] = useState<PrintReadiness>('loading');
+  useReportStatus(node.id, status, onStatusChange);
   return (
     <div className="canvas-print-markdown">
-      <SafeMarkdown source={String(node.props?.content ?? '')} />
+      <SafeMarkdown
+        source={String(node.props?.content ?? '')}
+        onReady={() => setStatus('ready')}
+        onError={() => setStatus('failed')}
+      />
     </div>
   );
 }
@@ -303,6 +312,7 @@ function PrintChart({
     widthPx: number;
     heightPx: number;
   }>();
+  const [canvasError, setCanvasError] = useState<string>();
   const rows = query.result?.rows;
   const chart = useMemo((): {
     option?: Record<string, unknown>;
@@ -310,14 +320,24 @@ function PrintChart({
   } => {
     if (!rows?.length) return {};
     try {
-      return { option: buildPrintEchartsOption(node, rows, theme) };
+      const option = buildPrintEchartsOption(node, rows, theme);
+      if (
+        !option.series ||
+        (Array.isArray(option.series) && !option.series.length)
+      ) {
+        return {
+          error:
+            'Choose a chart type and metric, or configure ECharts series in the JSON editor.',
+        };
+      }
+      return { option };
     } catch (error) {
       return {
         error: error instanceof Error ? error.message : String(error),
       };
     }
   }, [node, rows, theme]);
-  const renderError = chart.error;
+  const renderError = chart.error ?? canvasError;
   const chartOption = chart.option;
   const noData = query.result !== undefined && rows?.length === 0;
   const chartReady =
@@ -350,6 +370,7 @@ function PrintChart({
       width={widthPx}
       height={height.px}
       option={chartOption}
+      onError={setCanvasError}
       onFinished={() =>
         setReadyRender({
           option: chartOption,
@@ -459,6 +480,119 @@ function PrintFilter({
   );
 }
 
+/** Render animated balloons as a deterministic, labelled vector illustration. */
+function PrintBalloons({
+  node,
+  snapshot,
+  widthPx,
+  onStatusChange,
+}: PrintWidgetProps) {
+  const theme = useTheme();
+  const query = usePrintQuery(node, snapshot);
+  useReportStatus(node.id, query.status, onStatusChange);
+  if (query.error) return <ErrorMessage message={query.error} />;
+  if (!query.result) return <div>Loading…</div>;
+  const binding = node.props?.dataBinding as DataBindingSpec | undefined;
+  const dimensions = binding?.dimensions ?? [];
+  const explicitColor = node.props?.colorDimension;
+  const colorDimension =
+    typeof explicitColor === 'string' && dimensions.includes(explicitColor)
+      ? explicitColor
+      : dimensions[dimensions.length - 1];
+  const metric = query.result.columns.find(
+    column => !dimensions.includes(column),
+  );
+  const styles = (
+    node.props?.customize as
+      | { series?: Record<string, { color?: string; sizeScale?: number }> }
+      | undefined
+  )?.series;
+  const rows = query.result.rows.slice(0, 500);
+  const series = [
+    ...new Set(rows.map(row => String(row[colorDimension] ?? ''))),
+  ];
+  const max = Math.max(
+    0,
+    ...rows.map(row => Number(metric ? row[metric] : 0) || 0),
+  );
+  const columns = Math.max(1, Math.floor(widthPx / 120));
+  const cellWidth = widthPx / columns;
+  if (!rows.length) return <div>No data returned.</div>;
+  return (
+    <div className="canvas-print-balloons">
+      {rows.map((row, index) => {
+        const group = String(row[colorDimension] ?? '');
+        const value = Number(metric ? row[metric] : 0) || 0;
+        const label = dimensions
+          .map(dimension => String(row[dimension] ?? ''))
+          .join(' · ');
+        const custom = styles?.[group];
+        const diameter = Math.max(
+          10,
+          Math.min(
+            80,
+            (18 + (max > 0 ? Math.sqrt(Math.max(0, value) / max) : 0.5) * 54) *
+              (custom?.sizeScale ?? 1),
+          ),
+        );
+        return (
+          <div
+            key={index}
+            style={{
+              width: cellWidth,
+              textAlign: 'center',
+              breakInside: 'avoid-page',
+            }}
+          >
+            <svg
+              width="100%"
+              height={120}
+              viewBox={`0 0 ${cellWidth} 120`}
+              // Inline SVG preserves vector output; an img cannot contain these shapes.
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+              role="img"
+              aria-label={`${label}: ${value}`}
+            >
+              <title>{`${label}: ${value}`}</title>
+              <ellipse
+                cx={cellWidth / 2}
+                cy={48}
+                rx={diameter / 2}
+                ry={diameter * 0.6}
+                fill={
+                  custom?.color ??
+                  BALLOON_PALETTE[
+                    series.indexOf(group) % BALLOON_PALETTE.length
+                  ]
+                }
+              />
+              <path
+                d={`M ${cellWidth / 2} ${48 + diameter * 0.6} q -8 10 0 20 t 0 15`}
+                stroke={theme.colorTextSecondary}
+                fill="none"
+              />
+            </svg>
+            <div>{label}</div>
+            <strong>{value.toLocaleString()}</strong>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function UnsupportedWidget({
+  node,
+  onStatusChange,
+}: Pick<PrintWidgetProps, 'node' | 'onStatusChange'>) {
+  useReportStatus(node.id, 'failed', onStatusChange);
+  return (
+    <Typography.Text type="danger" role="alert">
+      Unsupported widget type: {node.type}
+    </Typography.Text>
+  );
+}
+
 export default function PrintWidget(props: PrintWidgetProps): ReactElement {
   const { node } = props;
   const style = node.style as CSSProperties | undefined;
@@ -481,6 +615,9 @@ export default function PrintWidget(props: PrintWidgetProps): ReactElement {
       break;
     case 'echarts':
       content = <PrintChart {...props} />;
+      break;
+    case 'balloons':
+      content = <PrintBalloons {...props} />;
       break;
     case 'metric-tile':
       content = (
@@ -520,17 +657,5 @@ export default function PrintWidget(props: PrintWidgetProps): ReactElement {
     >
       {content}
     </div>
-  );
-}
-
-function UnsupportedWidget({
-  node,
-  onStatusChange,
-}: Pick<PrintWidgetProps, 'node' | 'onStatusChange'>) {
-  useReportStatus(node.id, 'failed', onStatusChange);
-  return (
-    <Typography.Text type="danger" role="alert">
-      Unsupported widget type: {node.type}
-    </Typography.Text>
   );
 }
