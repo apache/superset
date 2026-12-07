@@ -224,6 +224,16 @@ export const markDashboardLoadFailed = () => {
   loadFailedListeners.forEach(listener => listener());
 };
 
+/**
+ * Clears the failure, for a load that is retried (e.g. a new guest token
+ * after authentication failed) and tells the listeners.
+ */
+export const clearDashboardLoadFailed = () => {
+  if (!dashboardLoadFailed) return;
+  dashboardLoadFailed = false;
+  loadFailedListeners.forEach(listener => listener());
+};
+
 /** Calls `listener` when the dashboard fails to load. Returns unsubscribe. */
 export const subscribeDashboardLoadFailed = (listener: () => void) => {
   loadFailedListeners.add(listener);

@@ -44,11 +44,14 @@ import { ErrorBoundary } from 'src/components';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import ToastContainer from 'src/components/MessageToasts/ToastContainer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import {
   EmbeddedContextProviders,
   getThemeController,
 } from './EmbeddedContextProviders';
 import {
+  clearDashboardLoadFailed,
   embeddedApi,
   getLoadTrackerInput,
   markDashboardLoadFailed,
@@ -286,9 +289,27 @@ function guestUnauthorizedHandler() {
   );
 }
 
+// The page could not start (guest authentication or plugin setup failed),
+// so the dashboard, and the load-event emitter inside it, never mounts. Tell
+// the host directly instead of leaving it at 'loading'.
+function reportStartFailure() {
+  markDashboardLoadFailed();
+  // 64 is the emitLoadEvents bit, read outside React here.
+  if (((getUrlParam(URL_PARAMS.uiConfig) ?? 0) & 64) !== 0) {
+    Switchboard.emit('observeDashboardLoad', {
+      status: 'failed',
+      totalCharts: 0,
+      loadedCharts: 0,
+      failedCharts: 0,
+    });
+  }
+}
+
 function start() {
   if (started) return undefined;
   started = true;
+  // A retry with a new guest token may succeed where the last one failed.
+  clearDashboardLoadFailed();
   const getMeWithRole = makeApi<void, { result: UserWithPermissionsAndRoles }>({
     method: 'GET',
     endpoint: '/api/v1/me/roles/',
@@ -320,6 +341,7 @@ function start() {
             requestTokenSize === guestTokenSize ? requestTokenSize : undefined;
           logging.error('Embedded authentication failed', size);
           showFailureMessage(guestAuthenticationMessage(size, error));
+          reportStartFailure();
           started = false;
         },
       );
@@ -336,6 +358,7 @@ function start() {
         ),
       );
       pluginsReady = schedulePlugins();
+      reportStartFailure();
       started = false;
     },
   );

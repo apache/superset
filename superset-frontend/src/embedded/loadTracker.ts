@@ -26,6 +26,7 @@ import type {
   RootState,
 } from 'src/dashboard/types';
 import { CHART_TYPE, TAB_TYPE } from 'src/dashboard/util/componentTypes';
+import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
 
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
@@ -140,6 +141,22 @@ export function getVisibleChartIds(
 }
 
 /**
+ * The open tabs. `activeTabs` is filled in by the Tabs component, which is
+ * not rendered when the tab bar is hidden (`hideTab`, report mode); the
+ * dashboard then shows the tab on the deep-link path, or the first tab, so
+ * use the same when `activeTabs` is empty.
+ */
+function getOpenTabs(state: LoadTrackerInput): string[] {
+  const activeTabs = state.dashboardState?.activeTabs ?? [];
+  if (activeTabs.length) return activeTabs;
+  const layout = state.dashboardLayout?.present ?? {};
+  const pathTabs = (state.dashboardState?.directPathToChild ?? []).filter(
+    id => layout[id]?.type === TAB_TYPE,
+  );
+  return pathTabs.length ? pathTabs : getDefaultActiveTabs(layout);
+}
+
+/**
  * Reads the layout and open tabs from the store and returns the visible chart
  * ids. Charts with no entry in `state.charts` are left out: the layout and the
  * chart entries arrive together when the dashboard loads, so a layout chart
@@ -148,8 +165,7 @@ export function getVisibleChartIds(
  */
 function getVisibleCharts(state: LoadTrackerInput): number[] {
   const layout = state.dashboardLayout?.present ?? {};
-  const activeTabs = state.dashboardState?.activeTabs ?? [];
-  return getVisibleChartIds(layout, activeTabs).filter(
+  return getVisibleChartIds(layout, getOpenTabs(state)).filter(
     chartId => state.charts?.[chartId] !== undefined,
   );
 }
@@ -185,9 +201,20 @@ function hasFilterValue(value: unknown): boolean {
  */
 function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
   if (state.filterBarHidden) return false;
+  // A filter scoped only to charts that are not visible (e.g. in a closed
+  // tab) is not loaded by the filter bar until it comes into scope, and it
+  // cannot change the visible charts, so it is not waited for. Until
+  // `chartsInScope` is computed after the first render, wait on every filter.
+  const visibleChartIds = new Set(getVisibleCharts(state));
   return Object.values(state.nativeFilters?.filters ?? {}).some(filter => {
     if (filter?.type !== NativeFilterType.NativeFilter) return false;
     if (state.failedNativeFilterIds?.has(filter.id)) return false;
+    if (
+      Array.isArray(filter.chartsInScope) &&
+      !filter.chartsInScope.some(chartId => visibleChartIds.has(chartId))
+    ) {
+      return false;
+    }
     const mask = state.dataMask?.[filter.id];
     // defaultToFirstItem has no value until its options query picks one
     // (null if there are no options).
@@ -212,13 +239,17 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
  * recover on its own.
  */
 function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
-  if (!state.failedNativeFilterIds?.size) return false;
+  // With the filter bar off nothing will ever pick the value, so the
+  // dashboard shows "Unable to load dashboard" in place of its charts.
+  if (!state.failedNativeFilterIds?.size && !state.filterBarHidden) {
+    return false;
+  }
   return Object.values(state.nativeFilters?.filters ?? {}).some(
     filter =>
       filter?.type === NativeFilterType.NativeFilter &&
       filter.requiredFirst === true &&
       filter.filterType !== 'filter_time' &&
-      state.failedNativeFilterIds?.has(filter.id) &&
+      (state.filterBarHidden || state.failedNativeFilterIds?.has(filter.id)) &&
       state.dataMask?.[filter.id]?.filterState?.value === undefined,
   );
 }
@@ -244,7 +275,7 @@ export function summarizeLoadState(
   const hasTabs = Object.values(state.dashboardLayout?.present ?? {}).some(
     item => item?.type === TAB_TYPE,
   );
-  const noOpenTab = !state.dashboardState?.activeTabs?.length;
+  const noOpenTab = !getOpenTabs(state).length;
   if (!state.dashboardInfo?.id || (hasTabs && noOpenTab)) {
     return {
       status: 'loading',
@@ -297,7 +328,7 @@ function getChartName(state: LoadTrackerInput, chartId: number): string {
   // A chart placed more than once can have a different name on each copy,
   // so use the copy that isn't inside a closed tab.
   const layout = state.dashboardLayout.present;
-  const openTabs = new Set(state.dashboardState?.activeTabs ?? []);
+  const openTabs = new Set(getOpenTabs(state));
   const chartItem = Object.values(layout).find(
     item =>
       item.type === CHART_TYPE &&

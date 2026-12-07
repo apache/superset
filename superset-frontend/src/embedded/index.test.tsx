@@ -161,6 +161,11 @@ jest.mock('./api', () => ({
     mockLoadFailed.current = true;
     mockLoadFailedListeners.forEach(listener => listener());
   },
+  clearDashboardLoadFailed: () => {
+    if (!mockLoadFailed.current) return;
+    mockLoadFailed.current = false;
+    mockLoadFailedListeners.forEach(listener => listener());
+  },
   subscribeDashboardLoadFailed: (listener: () => void) => {
     mockLoadFailedListeners.add(listener);
     return () => {

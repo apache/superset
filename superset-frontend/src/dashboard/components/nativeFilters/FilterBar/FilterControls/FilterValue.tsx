@@ -210,8 +210,20 @@ const FilterValue: FC<FilterValueProps> = ({
     'requiredFirst' in filter &&
     filter.requiredFirst === true &&
     filter.filterType !== 'filter_time';
+  // A value that was never turned into a query filter (e.g. a default or a
+  // restored selection with empty extraFormData) is only applied once the
+  // filter loads, so load it even when it is not on screen (an out-of-scope
+  // or overflowed filter); otherwise the value is never applied.
+  const pendingValue = filter.dataMask?.filterState?.value;
+  const hasUnappliedValue =
+    !isCustomization &&
+    pendingValue !== undefined &&
+    pendingValue !== null &&
+    !(Array.isArray(pendingValue) && pendingValue.length === 0) &&
+    Object.keys(filter.dataMask?.extraFormData ?? {}).length === 0;
+  const loadsWhenHidden = isRequiredFirst || hasUnappliedValue;
   const [inViewFirstTime, setInViewFirstTime] = useState(
-    inView || isRequiredFirst,
+    inView || loadsWhenHidden,
   );
   const inputRef = useRef<HTMLInputElement>(null);
   const [target] = targets || [];
@@ -297,10 +309,10 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [hasDeps]);
 
   useEffect(() => {
-    if (!inViewFirstTime && (inView || isRequiredFirst)) {
+    if (!inViewFirstTime && (inView || loadsWhenHidden)) {
       setInViewFirstTime(true);
     }
-  }, [inView, inViewFirstTime, setInViewFirstTime, isRequiredFirst]);
+  }, [inView, inViewFirstTime, setInViewFirstTime, loadsWhenHidden]);
 
   // A filter whose query failed shows an error instead of its control, so
   // its value is never applied. Record that while the error is shown, so the
