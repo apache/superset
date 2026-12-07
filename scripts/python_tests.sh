@@ -33,4 +33,12 @@ superset load-test-users
 
 echo "Running tests"
 
-pytest --durations-min=2 --cov-report= --cov=superset ./tests/integration_tests "$@"
+# Opt-in parallel run: PYTEST_XDIST_WORKERS=4 runs 4 pytest-xdist workers,
+# each with its own SQLite metadata/examples DB, cache key prefix and Celery
+# queue (see tests/integration_tests/superset_test_config.py).
+XDIST_ARGS=()
+if [ -n "${PYTEST_XDIST_WORKERS:-}" ]; then
+  XDIST_ARGS=(-n "$PYTEST_XDIST_WORKERS" --dist "${PYTEST_XDIST_DIST:-loadfile}")
+fi
+
+pytest --durations-min=2 --cov-report= --cov=superset "${XDIST_ARGS[@]}" ./tests/integration_tests "$@"

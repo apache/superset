@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 # type: ignore
+import contextlib
 import logging
 import math
 from copy import copy
@@ -50,6 +51,44 @@ if "SUPERSET__SQLALCHEMY_DATABASE_URI" in os.environ:  # noqa: F405
 SQLALCHEMY_EXAMPLES_URI = SQLALCHEMY_DATABASE_URI
 if "SUPERSET__SQLALCHEMY_EXAMPLES_URI" in os.environ:  # noqa: F405
     SQLALCHEMY_EXAMPLES_URI = os.environ["SUPERSET__SQLALCHEMY_EXAMPLES_URI"]  # noqa: F405
+
+# pytest-xdist: give each worker (gw0, gw1, ...) its own SQLite metadata and
+# examples DB. The controller prepares the base metadata DB once
+# (`superset db upgrade` / `init` / `load-test-users`); each worker starts
+# from a copy of it. The examples DB starts empty per worker, as it does in
+# a single-process run. A Celery worker spawned for an xdist worker inherits
+# PYTEST_XDIST_WORKER and SUPERSET_XDIST_DB_READY, so it resolves the same
+# files without copying again.
+XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")  # noqa: F405
+
+
+def _xdist_sqlite_uri(uri: str) -> str:
+    url = make_url(uri)
+    if not XDIST_WORKER or url.get_backend_name() != "sqlite" or not url.database:
+        return uri
+    root, ext = os.path.splitext(url.database)  # noqa: F405
+    return url.set(database=f"{root}_{XDIST_WORKER}{ext}").render_as_string(
+        hide_password=False
+    )
+
+
+if XDIST_WORKER:
+    _base_db = make_url(SQLALCHEMY_DATABASE_URI).database
+    SQLALCHEMY_DATABASE_URI = _xdist_sqlite_uri(SQLALCHEMY_DATABASE_URI)
+    SQLALCHEMY_EXAMPLES_URI = _xdist_sqlite_uri(SQLALCHEMY_EXAMPLES_URI)
+    if (
+        make_url(SQLALCHEMY_DATABASE_URI).get_backend_name() == "sqlite"
+        and not os.environ.get("SUPERSET_XDIST_DB_READY")  # noqa: F405
+    ):
+        import shutil
+
+        _worker_db = make_url(SQLALCHEMY_DATABASE_URI).database
+        shutil.copyfile(_base_db, _worker_db)
+        _examples_db = make_url(SQLALCHEMY_EXAMPLES_URI).database
+        if _examples_db and _examples_db != _worker_db:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(_examples_db)  # noqa: F405
+        os.environ["SUPERSET_XDIST_DB_READY"] = "1"  # noqa: F405
 
 if "UPLOAD_FOLDER" in os.environ:  # noqa: F405
     UPLOAD_FOLDER = os.environ["UPLOAD_FOLDER"]  # noqa: F405
@@ -133,14 +172,18 @@ RATELIMIT_ENABLED = False
 CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_DEFAULT_TIMEOUT": int(timedelta(minutes=1).total_seconds()),
-    "CACHE_KEY_PREFIX": "superset_cache",
+    "CACHE_KEY_PREFIX": f"superset_cache_{XDIST_WORKER}_"
+    if XDIST_WORKER
+    else "superset_cache",
     "CACHE_REDIS_URL": f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_CACHE_DB}",
 }
 
 DATA_CACHE_CONFIG = {
     **CACHE_CONFIG,
     "CACHE_DEFAULT_TIMEOUT": int(timedelta(seconds=30).total_seconds()),
-    "CACHE_KEY_PREFIX": "superset_data_cache",
+    "CACHE_KEY_PREFIX": f"superset_data_cache_{XDIST_WORKER}_"
+    if XDIST_WORKER
+    else "superset_data_cache",
 }
 
 FILTER_STATE_CACHE_CONFIG = {
@@ -172,6 +215,9 @@ class CeleryConfig:
     imports = ("superset.sql_lab",)
     result_backend = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_RESULTS_DB}"
     concurrency = 1
+    # Under xdist each worker gets its own queue, consumed by a Celery worker
+    # bound to that xdist worker's metadata DB (see conftest.py).
+    task_default_queue = f"celery_{XDIST_WORKER}" if XDIST_WORKER else "celery"
 
 
 CELERY_CONFIG = CeleryConfig
