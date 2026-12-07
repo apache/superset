@@ -113,7 +113,7 @@
     // === Import plugin rules ===
     "import/named": "error",
     "import/export": "error",
-    "import/no-named-as-default": "warn",
+    "import/no-named-as-default": "error",
     "import/no-named-as-default-member": "error",
     "import/no-mutable-exports": "error",
     "import/no-amd": "error",
@@ -252,7 +252,10 @@
     "unicorn/prefer-array-some": "error",
     "unicorn/throw-new-error": "error",
     "unicorn/prefer-negative-index": "error",
-    "unicorn/prefer-math-trunc": "error",
+    // Off since oxlint 1.95, which also flags parseInt(String(x), 10). Those
+    // calls parse strings on purpose (parseInt("12px") is 12, while
+    // Math.trunc("12px") is NaN), so the suggested fix changes behavior.
+    "unicorn/prefer-math-trunc": "off",
     "unicorn/filename-case": "off",
     "unicorn/no-null": "off",
     "unicorn/no-array-reduce": "off",

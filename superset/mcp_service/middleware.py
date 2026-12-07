@@ -24,7 +24,12 @@ from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Sequence
 
 import mcp.types as mt
-from fastmcp.exceptions import ToolError, ValidationError as FastMCPValidationError
+from fastmcp.exceptions import (
+    FastMCPError,
+    NotFoundError,
+    ToolError,
+    ValidationError as FastMCPValidationError,
+)
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.middleware.middleware import CallNext
 from fastmcp.tools import Tool, ToolResult
@@ -50,11 +55,17 @@ from superset.exceptions import (
 from superset.extensions import event_logger, stats_logger_manager
 from superset.mcp_service.auth import (
     _get_app_context_manager,
+    _mcp_guest_var,
     _mcp_user_id_var,
     get_user_from_request,
     is_tool_visible_to_current_user,
     MCPNoAuthSourceError,
     MCPPermissionDeniedError,
+)
+from superset.mcp_service.canvas.telemetry import (
+    canvas_id_from_params,
+    canvas_id_from_result,
+    is_canvas_tool,
 )
 from superset.mcp_service.constants import (
     CONNECTION_ERROR_TYPES,
@@ -80,6 +91,7 @@ from superset.mcp_service.utils.response_size_utils import (
     truncate_query_result,
     truncate_string_field_response,
 )
+from superset.mcp_service.utils.tool_errors import safe_error
 from superset.mcp_service.utils.validation import validation_message
 from superset.mcp_service.worker import (
     _worker_context,
@@ -137,8 +149,37 @@ _MINIMAL_IDENTITY_FIELDS = (
 
 def _sanitize_error_for_logging(error: Exception) -> str:
     """Sanitize error messages to prevent information disclosure in logs."""
-    error_str = str(error)
+    if (generic := _generic_error_text(error)) is not None:
+        return generic
+    return _redact_error_text(str(error))
 
+
+def _generic_error_text(error: Exception) -> str | None:
+    """Return the fixed message for error types whose text is never shown."""
+    if isinstance(error, (OperationalError, TimeoutError)):
+        return "Database operation failed"
+    if isinstance(error, PermissionError):
+        return "Access denied"
+    if isinstance(error, (ValidationError, FastMCPValidationError)):
+        return "Request validation failed"
+    return None
+
+
+def _client_error_text(error: Exception) -> str:
+    """Return the text of ``error`` that may be sent to the current principal.
+
+    Applies the classification the tools use (:func:`safe_error`): the message
+    Superset wrote for a signed-in user, a generic one for an embedded guest,
+    and a fixed one for any exception Superset did not write. The result is
+    still scrubbed for connection strings and tokens.
+    """
+    if (generic := _generic_error_text(error)) is not None:
+        return generic
+    return _redact_error_text(safe_error(error, guest=_mcp_guest_var.get()).message)
+
+
+def _redact_error_text(error_str: str) -> str:
+    """Redact secrets and internal locations from ``error_str``."""
     # SECURITY FIX: Limit error message length FIRST to prevent ReDoS attacks
     if len(error_str) > 500:
         error_str = error_str[:500] + "...[truncated]"
@@ -193,14 +234,6 @@ def _sanitize_error_for_logging(error: Exception) -> str:
 
     # IP addresses - already safe pattern, keep as-is
     error_str = re.sub(r"\b(\d+)\.\d+\.\d+\.\d+\b", r"\1.xxx.xxx.xxx", error_str)
-
-    # For certain error types, provide generic messages
-    if isinstance(error, (OperationalError, TimeoutError)):
-        return "Database operation failed"
-    elif isinstance(error, PermissionError):
-        return "Access denied"
-    elif isinstance(error, (ValidationError, FastMCPValidationError)):
-        return "Request validation failed"
 
     return error_str
 
@@ -451,6 +484,7 @@ _USER_ERROR_TYPES = (
     MCPPermissionDeniedError,
     ValueError,
     FileNotFoundError,
+    NotFoundError,
     CommandInvalidError,
     ObjectNotFoundError,
     ForbiddenError,
@@ -503,6 +537,7 @@ _SENSITIVE_PARAM_KEYS = frozenset(
         "credentials",
         "authorization",
         "cookie",
+        "draft_token",
     }
 )
 
@@ -703,28 +738,50 @@ class LoggingMiddleware(Middleware):
             return params["name"]
         return None
 
+    def _extract_output_canvas_id(
+        self, tool_name: str | None, result: ToolResult
+    ) -> int | None:
+        """The canvas id in a canvas tool's response, if it carries one."""
+        from superset.utils.json import loads as json_loads
+
+        if not is_canvas_tool(tool_name):
+            return None
+        try:
+            data = json_loads(result.content[0].text)
+        except (AttributeError, IndexError, ValueError, TypeError):
+            return None
+        return canvas_id_from_result(data)
+
     def _backfill_output_ids(
         self,
         success: bool,
         result: Any,
         dashboard_id: int | None,
         slice_id: int | None,
-    ) -> tuple[int | None, int | None]:
+        canvas_id: int | None = None,
+        tool_name: str | None = None,
+    ) -> tuple[int | None, int | None, int | None]:
         """Fill in missing ids from a create tool's response on success.
 
         Create-style tools (generate_chart, generate_dashboard) don't take
         the new object's ID as input, so it's missing from params. On a
         successful call, pull it from the response instead so retried
         creates are distinguishable.
+
+        For canvases this is load-bearing rather than a refinement: the draft
+        tools take an opaque token and nothing else, so the response is the
+        only place their canvas is named.
         """
         if not success or not isinstance(result, ToolResult):
-            return dashboard_id, slice_id
+            return dashboard_id, slice_id, canvas_id
         output_dashboard_id, output_slice_id = self._extract_output_ids(result)
         if dashboard_id is None:
             dashboard_id = output_dashboard_id
         if slice_id is None:
             slice_id = output_slice_id
-        return dashboard_id, slice_id
+        if canvas_id is None:
+            canvas_id = self._extract_output_canvas_id(tool_name, result)
+        return dashboard_id, slice_id, canvas_id
 
     @staticmethod
     def _build_call_tool_payload(
@@ -737,6 +794,7 @@ class LoggingMiddleware(Middleware):
         dashboard_id: int | None,
         slice_id: int | None,
         dataset_id: int | None,
+        canvas_id: int | None,
         success: bool,
         mcp_tool: str | None,
         error_type: str | None,
@@ -750,6 +808,7 @@ class LoggingMiddleware(Middleware):
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
             "dataset_id": dataset_id,
+            "canvas_id": canvas_id,
             "success": success,
         }
         if mcp_tool is not None:
@@ -770,6 +829,7 @@ class LoggingMiddleware(Middleware):
         dashboard_id: int | None,
         slice_id: int | None,
         dataset_id: int | None,
+        canvas_id: int | None,
         params: Any,
         success: bool,
         error_type: str | None,
@@ -777,8 +837,13 @@ class LoggingMiddleware(Middleware):
         start_time: float,
     ) -> None:
         duration_ms = int((time.time() - start_time) * 1000)
-        dashboard_id, slice_id = self._backfill_output_ids(
-            success, result, dashboard_id, slice_id
+        dashboard_id, slice_id, canvas_id = self._backfill_output_ids(
+            success,
+            result,
+            dashboard_id,
+            slice_id,
+            canvas_id,
+            mcp_tool or tool_name,
         )
         payload = self._build_call_tool_payload(
             mcp_call_id=mcp_call_id,
@@ -789,6 +854,7 @@ class LoggingMiddleware(Middleware):
             dashboard_id=dashboard_id,
             slice_id=slice_id,
             dataset_id=dataset_id,
+            canvas_id=canvas_id,
             success=success,
             mcp_tool=mcp_tool,
             error_type=error_type,
@@ -801,6 +867,7 @@ class LoggingMiddleware(Middleware):
                     dashboard_id=dashboard_id,
                     duration_ms=duration_ms,
                     slice_id=slice_id,
+                    canvas_id=canvas_id,
                     referrer=None,
                     curated_payload=payload,
                 )
@@ -920,6 +987,10 @@ class LoggingMiddleware(Middleware):
         )
         tool_name = getattr(context.message, "name", None)
         mcp_tool = self._resolve_tool_name(tool_name, params)
+        # Only the tools that take a canvas id as an argument are covered here;
+        # the draft tools are named by a token alone and are resolved from the
+        # response instead (see _backfill_output_ids).
+        canvas_id = canvas_id_from_params(params)
 
         mcp_call_id = secrets.token_hex(16)
         _mcp_call_id_var.set(mcp_call_id)
@@ -977,6 +1048,7 @@ class LoggingMiddleware(Middleware):
             # never calls _setup_user_context()) doesn't inherit this call's
             # resolved user id.
             _mcp_user_id_var.set(None)
+            _mcp_guest_var.set(None)
             duration_ms = int((time.time() - start_time) * 1000)
             # The audit write needs a metadata connection. Tool workers can hold
             # every pooled connection while they wait on this loop, so the loop
@@ -993,6 +1065,7 @@ class LoggingMiddleware(Middleware):
                     dashboard_id=dashboard_id,
                     slice_id=slice_id,
                     dataset_id=dataset_id,
+                    canvas_id=canvas_id,
                     params=params,
                     success=success,
                     error_type=error_type,
@@ -1035,6 +1108,7 @@ class LoggingMiddleware(Middleware):
                 user_id = resolved_user_id
             # See the matching reset in on_call_tool.
             _mcp_user_id_var.set(None)
+            _mcp_guest_var.set(None)
             # See the matching audit write in on_call_tool.
             try:
                 await run_in_metadata_thread(
@@ -1090,6 +1164,22 @@ class LoggingMiddleware(Middleware):
             user_id,
             context.method,
         )
+
+
+def _compat_error_text(error: Exception) -> str:
+    """Return the client text for an exception that escaped the error handler.
+
+    A ``ToolError`` or another FastMCP error (such as the unknown-tool
+    ``NotFoundError``) is text a tool, FastMCP or
+    :class:`GlobalErrorHandlerMiddleware` already wrote, so it is only
+    scrubbed. FastMCP's own wrapper around a
+    tool failure carries that failure's text; the failure behind it is
+    classified instead. Any other exception goes through :func:`safe_error`.
+    """
+    error = _unwrap_fastmcp_wrapped_error(error)
+    if isinstance(error, (FastMCPError, NotFoundError)):
+        return _sanitize_error_for_logging(error)
+    return _client_error_text(error)
 
 
 class ToolResultCompatibilityMiddleware(Middleware):
@@ -1155,15 +1245,15 @@ class ToolResultCompatibilityMiddleware(Middleware):
             # bypasses GlobalErrorHandlerMiddleware could otherwise leak
             # raw internals (SQL fragments, connection strings, tokens) to
             # the caller; every other client-facing error path already
-            # runs through _sanitize_error_for_logging. That call (and
-            # str(e) inside it) can itself raise on a pathological
-            # __str__, so guard it and fall back to the exception class
+            # runs through _client_error_text. That call (and the
+            # classification inside it) can itself raise on a pathological
+            # exception, so guard it and fall back to the exception class
             # name, which never propagates.
             try:
                 sanitized_message = (
                     await validation_message(e, context)
                     if isinstance(e, (ValidationError, FastMCPValidationError))
-                    else _sanitize_error_for_logging(e)
+                    else _compat_error_text(e)
                 )
             except Exception:  # noqa: BLE001
                 sanitized_message = type(e).__name__
@@ -1384,7 +1474,13 @@ class GlobalErrorHandlerMiddleware(Middleware):
             exc_info=not is_user,
         )
 
-        # Log to Superset's event system
+        # Log to Superset's event system. ``mcp_call_id`` is what ties this row
+        # to the ``mcp_tool_call`` row for the same call; without it a failure
+        # cannot be joined back to the call that produced it.
+        failed_call_id = _mcp_call_id_var.get(None)
+        failed_canvas_id = canvas_id_from_params(
+            getattr(context.message, "arguments", None)
+        )
         try:
             await run_in_metadata_thread(
                 event_logger.log,
@@ -1393,9 +1489,12 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 dashboard_id=None,
                 duration_ms=duration_ms,
                 slice_id=None,
+                canvas_id=failed_canvas_id,
                 referrer=None,
                 curated_payload={
+                    "mcp_call_id": failed_call_id,
                     "tool": tool_name,
+                    "canvas_id": failed_canvas_id,
                     "error_type": type(error).__name__,
                     "error_message": sanitized_error,
                     "method": context.method,
@@ -1421,6 +1520,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                     "tool_name": tool_name,
                     "mcp_call_id": mcp_call_id,
                     "user_id": user_id,
+                    "canvas_id": failed_canvas_id,
                     "error_type": type(error).__name__,
                     "sanitized_message": sanitized_error,
                     "duration_ms": duration_ms,
@@ -1433,6 +1533,17 @@ class GlobalErrorHandlerMiddleware(Middleware):
             # raised deliberately by tool code (it carries no cause, or no
             # FastMCP wrapper prefix) and is already formatted for MCP.
             raise error
+        elif isinstance(error, NotFoundError):
+            # FastMCP's own lookup miss for an unknown resource, prompt or
+            # tool (e.g. "Unknown resource: 'foo://bar'"). FastMCP turns it
+            # into the matching protocol error, which names what was missing;
+            # the generic branch below would report an "Internal error". When
+            # it arrives wrapped (a tool such as the ``call_tool`` proxy
+            # looked up another tool), re-raising it bare would make FastMCP
+            # report the outer tool as the unknown one, so keep the message.
+            if error is wrapped_error:
+                raise error
+            raise ToolError(str(error)) from error
         elif isinstance(error, (ValidationError, FastMCPValidationError)):
             raise ToolError(await validation_message(error, context)) from error
         elif isinstance(error, (OperationalError, TimeoutError)):
@@ -1444,7 +1555,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
         elif isinstance(error, HTTPException):
             # HTTP errors from screenshot endpoints or API calls
             raise ToolError(
-                f"Service error in {tool_name}: {_sanitize_error_for_logging(error)}"
+                f"Service error in {tool_name}: {_client_error_text(error)}"
             ) from error
         elif isinstance(error, MCPPermissionDeniedError):
             # MCP RBAC permission denied. Rendered from the exception's own
@@ -1465,21 +1576,21 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 f"You don't have access to this resource."
             ) from error
         elif isinstance(error, ValueError):
-            # Value/parameter errors from tool code
+            # Value/parameter errors from tool code. Only a ValueError Superset
+            # raised about the caller's arguments keeps its text; any other
+            # (a driver, pandas, a library) can carry data.
             raise ToolError(
-                f"Invalid parameter in {tool_name}: "
-                f"{_sanitize_error_for_logging(error)}"
+                f"Invalid parameter in {tool_name}: {_client_error_text(error)}"
             ) from error
         elif isinstance(error, (ObjectNotFoundError, CommandInvalidError)):
             # Superset command: not found (404) or validation (422)
             raise ToolError(
-                f"Invalid request for {tool_name}: {_sanitize_error_for_logging(error)}"
+                f"Invalid request for {tool_name}: {_client_error_text(error)}"
             ) from error
         elif isinstance(error, (ForbiddenError, SupersetSecurityException)):
             # Superset access denied — agent tried a tool it can't use
             raise ToolError(
-                f"Permission denied for {tool_name}: "
-                f"{_sanitize_error_for_logging(error)}"
+                f"Permission denied for {tool_name}: {_client_error_text(error)}"
             ) from error
         elif _is_datasource_error(error):
             # The query behind the tool failed. The caller must NOT be told to
@@ -1509,14 +1620,14 @@ class GlobalErrorHandlerMiddleware(Middleware):
             # classified by _is_user_error above for log level)
             msg = "Invalid request" if error.status < 500 else "Internal error"
             raise ToolError(
-                f"{msg} in {tool_name}: {_sanitize_error_for_logging(error)}"
+                f"{msg} in {tool_name}: {_client_error_text(error)}"
             ) from error
         elif isinstance(error, ConnectionError):
             # Network errors — transient, expected during pod restarts
             # (ConnectionRefusedError, ConnectionResetError, BrokenPipeError
             # are all subclasses of ConnectionError)
             raise ToolError(
-                f"Connection error in {tool_name}: {_sanitize_error_for_logging(error)}"
+                f"Connection error in {tool_name}: {_client_error_text(error)}"
             ) from error
         else:
             # Generic internal errors — truly unexpected. Reuse the per-call
