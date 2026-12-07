@@ -99,6 +99,21 @@ test('should render table headers', () => {
     expect(header).toBeInTheDocument();
   });
 });
+
+test('column header keeps the same DOM node across re-renders', () => {
+  const { rerender } = render(<TimeTable {...defaultProps} />);
+
+  const getVisibleHeader = () =>
+    within(screen.getByRole('table'))
+      .getAllByText('Time series columns')
+      .find(el => !el.closest('.ant-table-measure-row'));
+
+  const headerBefore = getVisibleHeader();
+  rerender(<TimeTable {...defaultProps} />);
+  const headerAfter = getVisibleHeader();
+
+  expect(headerAfter).toBe(headerBefore);
+});
 test('should render table with data rows', () => {
   render(<TimeTable {...defaultProps} />);
 
