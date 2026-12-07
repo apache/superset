@@ -3508,3 +3508,34 @@ test('removeQuery still removes a query the server could not stop', async () => 
     isFeatureEnabledMock.mockReset();
   }
 });
+
+test('removeQuery still deletes the query when stop handling throws', async () => {
+  isFeatureEnabledMock.mockReturnValue(true);
+  // A rejection without a response object makes postStopQuery's own error
+  // handling throw, so its promise rejects instead of resolving.
+  const post = jest.spyOn(SupersetClient, 'post').mockRejectedValue(undefined);
+  const del = jest
+    .spyOn(SupersetClient, 'delete')
+    .mockResolvedValue({} as Response);
+  const runningQuery = {
+    ...queryFixture,
+    id: queryId,
+    sqlEditorId: 'editor1',
+    state: QueryState.Running,
+  };
+  const store = mockStore(initialState);
+  try {
+    await store.dispatch(actions.removeQuery(runningQuery));
+
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(store.getActions()).toEqual(
+      expect.arrayContaining([
+        { type: actions.REMOVE_QUERY, query: runningQuery },
+      ]),
+    );
+  } finally {
+    post.mockRestore();
+    del.mockRestore();
+    isFeatureEnabledMock.mockReset();
+  }
+});

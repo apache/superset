@@ -1067,11 +1067,12 @@ export function removeQuery(query: Query): SqlLabThunkAction<Promise<unknown>> {
     const queryEditorId = query.sqlEditorId ?? query.id;
     // Removing a query from the history must not leave it running. Stop it
     // through the regular stop endpoint first, while its row still exists
-    // for the server to find; postStopQuery reports its own failures, so
-    // the removal goes ahead either way.
+    // for the server to find; postStopQuery reports its own failures, and
+    // any rejection it still lets through is dropped so the removal goes
+    // ahead either way.
     const stop =
       query.state && STOPPABLE_QUERY_STATES.includes(query.state)
-        ? dispatch(postStopQuery(query))
+        ? dispatch(postStopQuery(query)).catch(() => undefined)
         : Promise.resolve();
     const sync = stop.then(() =>
       isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)
