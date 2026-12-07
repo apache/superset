@@ -192,7 +192,7 @@ from superset.security.manager import (
 )
 from superset.semantic_layers.access import (
     is_semantic_image_unavailable,
-    SemanticLayersDisabledError,
+    semantic_image_refusal_message,
 )
 from superset.semantic_layers.import_export import SemanticReferenceError
 from superset.semantic_layers.models import SemanticView
@@ -218,6 +218,10 @@ from superset.utils.core import (
     parse_boolean_string,
     send_export_zip,
     write_zip_entry,
+)
+from superset.utils.download_reason import (
+    check_download_reason,
+    DownloadReasonRequiredError,
 )
 from superset.utils.file import get_filename
 from superset.utils.i18n import (
@@ -254,6 +258,7 @@ from superset.views.custom_tags_api_mixin import CustomTagsOptimizationMixin
 from superset.views.error_handling import (
     command_exception_response,
     handle_api_exception,
+    json_error_response,
 )
 from superset.views.filters import (
     BaseFilterRelatedUsers,
@@ -1934,6 +1939,14 @@ class DashboardRestApi(
               type: integer
             name: pk
             description: The dashboard id
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             content:
               application/json:
@@ -1975,6 +1988,14 @@ class DashboardRestApi(
             )
         except ValidationError as error:
             return self.response_400(message=error.messages)
+
+        # Dashboard-wide Excel export is a data download like any other.
+        # ``@safe`` would turn the 400 SupersetErrorException into a generic 500,
+        # so render the SIP-40 envelope directly (same as ``requires_json``).
+        try:
+            check_download_reason()
+        except DownloadReasonRequiredError as ex:
+            return json_error_response([ex.error], status=ex.status)
 
         # Image exports require the screenshot feature flags; data exports do not.
         if payload.get("mode") == "images" and not (
@@ -2448,7 +2469,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         window_size = (
             kwargs["rison"].get("window_size") or DEFAULT_DASHBOARD_WINDOW_SIZE
@@ -2873,7 +2894,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         download_format = request.args.get("download_format", "png")
 
@@ -2980,7 +3001,7 @@ class DashboardRestApi(
         if not dashboard:
             return self.response_404()
         if is_semantic_image_unavailable(dashboard):
-            return self.response(404, message=SemanticLayersDisabledError.message)
+            return self.response(404, message=semantic_image_refusal_message(dashboard))
 
         current_user = get_current_user()
         dashboard_url = get_url_path(
@@ -3285,6 +3306,11 @@ class DashboardRestApi(
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dashboard import result
@@ -3295,6 +3321,13 @@ class DashboardRestApi(
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -3319,6 +3352,9 @@ class DashboardRestApi(
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         overwrite_all = parse_boolean_string(request.form.get("overwrite_all", "false"))
 
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -3332,6 +3368,7 @@ class DashboardRestApi(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             overwrite_all=overwrite_all,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
@@ -3344,7 +3381,7 @@ class DashboardRestApi(
             # Return the same well-formed error body as the global
             # CommandException handler for expected, client-caused failures.
             return command_exception_response(ex)
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/<id_or_slug>/embedded", methods=("GET",))
     @protect()

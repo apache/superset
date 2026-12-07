@@ -132,7 +132,7 @@ class TestPointerEvent extends MouseEvent {
 
 /** A whole drag on the first move handle, from grab to release. */
 const dragFirstWidget = (dx: number) => {
-  const handle = screen.getAllByRole('button', { name: 'Move widget' })[0];
+  const [handle] = screen.getAllByRole('button', { name: 'Move widget' });
   [
     new TestPointerEvent('pointerdown', { button: 0, clientX: 0, clientY: 0 }),
     new TestPointerEvent('pointermove', { clientX: dx, clientY: 0 }),

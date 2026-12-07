@@ -26,6 +26,7 @@ import {
   within,
   act,
 } from '@superset-ui/core/spec';
+import { supersetTheme } from '@apache-superset/core/theme';
 import { AsyncSelect } from '.';
 
 const ARIA_LABEL = 'Test';
@@ -438,7 +439,7 @@ test('should sort selected to the top when in multi mode', async () => {
 
 test('searches for label or value', async () => {
   useFakeClock();
-  const option = OPTIONS[11];
+  const [, , , , , , , , , , , option] = OPTIONS;
   render(<AsyncSelect {...defaultProps} />);
   const search = option.value;
   await type(search.toString());
@@ -802,8 +803,8 @@ test('changes the selected item in single mode', async () => {
 test('deselects an item in multiple mode', async () => {
   render(<AsyncSelect {...defaultProps} mode="multiple" />);
   await open();
-  const option3 = OPTIONS[2];
-  const option8 = OPTIONS[7];
+  const [, , option3] = OPTIONS;
+  const [, , , , , , , option8] = OPTIONS;
   await user.click(await findSelectOption(option8.label));
   await user.click(await findSelectOption(option3.label));
 
@@ -1375,6 +1376,33 @@ test('preserves new option entry across search fetch when allowNewOptions is on'
   expect(options[0]).toHaveTextContent('newval');
   // Stale page-0 options must not bleed through.
   expect(screen.queryByText('Option 0')).not.toBeInTheDocument();
+});
+
+test('does not preserve a new option when a case-insensitive match is returned', async () => {
+  const loadOptions = jest.fn(async (search: string) => {
+    if (search === '') {
+      return { data: [], totalCount: 1 };
+    }
+    return {
+      data: [{ label: 'Test Dashboard', value: 1 }],
+      totalCount: 1,
+    };
+  });
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      options={loadOptions}
+      allowNewOptions
+      caseSensitiveNewOptionMatching={false}
+    />,
+  );
+  await open();
+  await type('test dashboard');
+  await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(2));
+
+  expect(await findSelectOption('Test Dashboard')).toBeInTheDocument();
+  expect(await findAllSelectOptions()).toHaveLength(1);
 });
 
 test('drops new option entry when fetched search options contain a matching label (regression for #44873)', async () => {
@@ -2124,6 +2152,193 @@ test('does not fire onChange if the same value is selected in single mode', asyn
   expect(onChange).toHaveBeenCalledTimes(1);
 });
 
+test('does not fire onChange when pasting unmatched text in single mode', async () => {
+  const onChange = jest.fn();
+  const loadOptionsSpy = jest.fn(loadOptions);
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      options={loadOptionsSpy}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() =>
+    expect(loadOptionsSpy).toHaveBeenCalledWith(
+      'NonExistentOption',
+      0,
+      expect.any(Number),
+    ),
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementByClassName('.ant-select-content-has-value')).toBeNull();
+});
+
+test('does not fire onChange when pasting unmatched text with an existing selection in single mode', async () => {
+  const onChange = jest.fn();
+  const loadOptionsSpy = jest.fn(loadOptions);
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      options={loadOptionsSpy}
+      value={OPTIONS[0]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentOption',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() =>
+    expect(loadOptionsSpy).toHaveBeenCalledWith(
+      'NonExistentOption',
+      0,
+      expect.any(Number),
+    ),
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting the already-selected value in single mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <AsyncSelect {...defaultProps} value={OPTIONS[0]} onChange={onChange} />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('does not fire onChange when pasting unmatched text in multiple mode', async () => {
+  const onChange = jest.fn();
+  const loadOptionsSpy = jest.fn(loadOptions);
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      mode="multiple"
+      options={loadOptionsSpy}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => 'NonExistentA,NonExistentB',
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() =>
+    expect(loadOptionsSpy).toHaveBeenCalledWith(
+      'NonExistentA',
+      0,
+      expect.any(Number),
+    ),
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(getElementsByClassName('.ant-select-selection-item')).toHaveLength(0);
+});
+
+test('does not fire onChange when pasting only already-selected values in multiple mode', async () => {
+  const onChange = jest.fn();
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      mode="multiple"
+      value={[OPTIONS[0]]}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test('fires onChange when pasting the null option into an empty single select', async () => {
+  const onChange = jest.fn();
+  const loadNullOptions = jest.fn(async () => ({
+    data: [OPTIONS[0], NULL_OPTION],
+    totalCount: 2,
+  }));
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      options={loadNullOptions}
+      onChange={onChange}
+    />,
+  );
+  await open();
+  await findSelectOption(NULL_OPTION.label);
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => NULL_OPTION.label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ label: NULL_OPTION.label, value: null }),
+    expect.anything(),
+  );
+});
+
+test('fires onChange when pasting an option into a null-valued single select', async () => {
+  const onChange = jest.fn();
+  render(<AsyncSelect {...defaultProps} value={null} onChange={onChange} />);
+  await open();
+  const input = getElementByClassName('.ant-select-input');
+  const paste = createEvent.paste(input, {
+    clipboardData: {
+      getData: () => OPTIONS[0].label,
+    },
+  });
+  fireEvent(input, paste);
+  await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  expect(onChange).toHaveBeenCalledWith(
+    expect.objectContaining({ value: OPTIONS[0].value }),
+    expect.anything(),
+  );
+});
+
 test('cancels pending debounce on unmount', async () => {
   useFakeClock();
   const mockOnSearch = jest.fn();
@@ -2151,6 +2366,327 @@ test('cancels pending debounce on unmount', async () => {
   expect(mockOnSearch).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['My dashboard', 'My dashboard', 123],
+  ['test dashboard', 'Test Dashboard', 456],
+  ['  Spaced Name  ', 'Spaced Name', 999],
+])(
+  'uses the server option when its label matches a new option (%s)',
+  async (search, label, value) => {
+    const loadOptions = jest.fn(async (query: string) =>
+      query === search
+        ? { data: [{ label, value }], totalCount: 1 }
+        : { data: [], totalCount: 100 },
+    );
+    const onChange = jest.fn();
+
+    render(
+      <AsyncSelect
+        {...defaultProps}
+        allowNewOptions
+        caseSensitiveNewOptionMatching={false}
+        filterOption={false}
+        onChange={onChange}
+        options={loadOptions}
+      />,
+    );
+
+    await open();
+    await type(search);
+    await waitFor(() =>
+      expect(loadOptions).toHaveBeenCalledWith(
+        search,
+        0,
+        defaultProps.pageSize,
+      ),
+    );
+    const options = await findAllSelectOptions();
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent(label);
+
+    await userEvent.click(await findSelectOption(label));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        expect.objectContaining({ label, value }),
+        expect.objectContaining({ label, value }),
+      ),
+    );
+  },
+);
+
+test('preserves a new option when the server response has no matching label', async () => {
+  const loadOptions = jest.fn(async (search: string) =>
+    search === 'New Dashboard'
+      ? { data: [{ label: 'Other Dashboard', value: 789 }], totalCount: 1 }
+      : { data: [], totalCount: 100 },
+  );
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      filterOption={false}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('New Dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'New Dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+  const options = await findAllSelectOptions();
+  expect(options).toHaveLength(2);
+  expect(options[0]).toHaveTextContent('New Dashboard');
+  expect(options[1]).toHaveTextContent('Other Dashboard');
+});
+
+test('replaces an unselected new option when its casing changes', async () => {
+  const loadOptions = jest.fn(async () => ({
+    data: [],
+    totalCount: 100,
+  }));
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      caseSensitiveNewOptionMatching={false}
+      filterOption={false}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('my dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'my dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+  expect(await findSelectOption('my dashboard')).toBeInTheDocument();
+
+  await type('My Dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'My Dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+  const options = await findAllSelectOptions();
+  expect(options).toHaveLength(1);
+  expect(options[0]).toHaveTextContent('My Dashboard');
+});
+
+test('removes a new option when a pending base fetch returns a matching label in case-insensitive mode', async () => {
+  let resolveBase: (value: {
+    data: { label: string; value: number }[];
+    totalCount: number;
+  }) => void = () => {};
+  const loadOptions = jest.fn((search: string) => {
+    if (!search) {
+      return new Promise<{
+        data: { label: string; value: number }[];
+        totalCount: number;
+      }>(resolve => {
+        resolveBase = resolve;
+      });
+    }
+    return Promise.resolve({ data: [], totalCount: 100 });
+  });
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      caseSensitiveNewOptionMatching={false}
+      filterOption={false}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('My dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'My dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+
+  resolveBase({
+    data: [{ label: 'my dashboard', value: 123 }],
+    totalCount: 1,
+  });
+  await waitFor(() => {
+    const options = getAllSelectOptions();
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent('my dashboard');
+  });
+});
+
+test('preserves a differently cased new option when a pending base fetch returns in default mode', async () => {
+  let resolveBase: (value: {
+    data: { label: string; value: number }[];
+    totalCount: number;
+  }) => void = () => {};
+  const loadOptions = jest.fn((search: string) => {
+    if (!search) {
+      return new Promise<{
+        data: { label: string; value: number }[];
+        totalCount: number;
+      }>(resolve => {
+        resolveBase = resolve;
+      });
+    }
+    return Promise.resolve({ data: [], totalCount: 100 });
+  });
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      filterOption={false}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('My dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'My dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+
+  resolveBase({
+    data: [{ label: 'my dashboard', value: 123 }],
+    totalCount: 1,
+  });
+  await waitFor(() => {
+    const options = getAllSelectOptions();
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent('My dashboard');
+    expect(document.querySelector('[aria-label="my dashboard"]')).toBeTruthy();
+  });
+});
+
+test('preserves a selected new option when a matching search response arrives', async () => {
+  let resolveSearch: (value: {
+    data: { label: string; value: number }[];
+    totalCount: number;
+  }) => void = () => {};
+  const loadOptions = jest.fn((search: string) => {
+    if (search === 'My dashboard') {
+      return new Promise<{
+        data: { label: string; value: number }[];
+        totalCount: number;
+      }>(resolve => {
+        resolveSearch = resolve;
+      });
+    }
+    return Promise.resolve({ data: [], totalCount: 100 });
+  });
+  const onChange = jest.fn();
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      autoClearSearchValue={false}
+      caseSensitiveNewOptionMatching={false}
+      filterOption={false}
+      mode="multiple"
+      onChange={onChange}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('My dashboard');
+  await waitFor(() =>
+    expect(loadOptions).toHaveBeenCalledWith(
+      'My dashboard',
+      0,
+      defaultProps.pageSize,
+    ),
+  );
+  await userEvent.click(await findSelectOption('My dashboard'), {
+    pointerEventsCheck: 0,
+  });
+  expect(await findSelectValue()).toHaveTextContent('My dashboard');
+
+  resolveSearch({
+    data: [{ label: 'my dashboard', value: 123 }],
+    totalCount: 1,
+  });
+  await waitFor(() => expect(getAllSelectOptions()).toHaveLength(2));
+  expect(await findSelectValue()).toHaveTextContent('My dashboard');
+});
+
+test('drops a deselected new option that matches a server option in case-insensitive mode', async () => {
+  type Page = { data: { label: string; value: number }[]; totalCount: number };
+  let resolveBase: (value: Page) => void = () => {};
+  const loadOptions = jest.fn((search: string) =>
+    search
+      ? Promise.resolve<Page>({ data: [], totalCount: 0 })
+      : new Promise<Page>(resolve => {
+          resolveBase = resolve;
+        }),
+  );
+
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      allowNewOptions
+      caseSensitiveNewOptionMatching={false}
+      options={loadOptions}
+    />,
+  );
+
+  await open();
+  await type('My dashboard');
+  await userEvent.click(await findSelectOption('My dashboard'), {
+    pointerEventsCheck: 0,
+  });
+  expect(await findSelectValue()).toHaveTextContent('My dashboard');
+
+  // The base list lands after the new option was picked.
+  resolveBase({
+    data: [
+      { label: 'my dashboard', value: 1 },
+      { label: 'Other', value: 2 },
+    ],
+    totalCount: 2,
+  });
+  await open();
+  await userEvent.click(await findSelectOption('Other'), {
+    pointerEventsCheck: 0,
+  });
+  await waitFor(async () =>
+    expect(await findSelectValue()).toHaveTextContent('Other'),
+  );
+
+  await open();
+  await waitFor(() => {
+    const labels = Array.from(getAllSelectOptions()).map(
+      option => option.textContent,
+    );
+    expect(labels).toEqual(expect.arrayContaining(['my dashboard', 'Other']));
+    expect(labels).toHaveLength(2);
+  });
+});
+
 test('renders the option label directly in the option content without a Space wrapper', async () => {
   render(<AsyncSelect {...defaultProps} />);
   await open();
@@ -2166,3 +2702,11 @@ test('renders the option label directly in the option content without a Space wr
  - Requests the correct page and page size
  - Sets the page to zero when a new search is made
  */
+
+test('AsyncSelect border uses colorTextTertiary for non-text contrast', async () => {
+  const { container } = render(<AsyncSelect {...defaultProps} />);
+  const root = container.querySelector('.ant-select') as Element;
+  expect(getComputedStyle(root).getPropertyValue('--ant-color-border')).toBe(
+    supersetTheme.colorTextTertiary,
+  );
+});
