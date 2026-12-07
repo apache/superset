@@ -84,7 +84,7 @@ docs/
 │   ├── docker-builds.mdx
 │   ├── kubernetes.mdx
 │   ├── pypi.mdx
-│   └── architecture.mdx
+│   └── architecture.mdx      # Now at admin_docs/installation/architecture.mdx
 ├── configuration/          # Configuration guides
 │   ├── configuring-superset.mdx
 │   ├── alerts-reports.mdx
