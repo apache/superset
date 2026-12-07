@@ -346,6 +346,10 @@ msgid "%(total)s %(children)s"
 msgstr ""
 
 #, python-format
+msgid "%(username)s is named in %(setting)s; change that setting before deleting the account."
+msgstr ""
+
+#, python-format
 msgid ""
 "%(validator)s was unable to check your query.\n"
 "Please recheck your query.\n"
@@ -14994,6 +14998,9 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
+msgid "Superset needs at least one active administrator, and this is the last one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr ""
 
@@ -19176,6 +19183,9 @@ msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
+msgstr ""
+
+msgid "You cannot delete your own account."
 msgstr ""
 
 #, python-format

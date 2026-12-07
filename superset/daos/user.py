@@ -23,6 +23,7 @@ from typing import Any
 from flask import current_app
 from flask_appbuilder import Model
 from flask_appbuilder.security.sqla.models import Role, User
+from flask_babel import gettext as _
 from sqlalchemy import Column, delete, ForeignKey, or_, Table, update
 
 from superset.daos.base import BaseDAO
@@ -149,7 +150,7 @@ class UserDAO(BaseDAO[User]):
         from superset.utils.core import get_user_id
 
         if get_user_id() == user.id:
-            raise UserDeletionBlockedError("You cannot delete your own account.")
+            raise UserDeletionBlockedError(_("You cannot delete your own account."))
         # Flask-AppBuilder finds users case-insensitively unless
         # AUTH_USERNAME_CI is off, so "Admin" in a setting means "admin".
         case_insensitive = current_app.config.get("AUTH_USERNAME_CI", True)
@@ -160,8 +161,12 @@ class UserDAO(BaseDAO[User]):
         for setting, username in cls._service_accounts():
             if fold(username) == fold(user.username):
                 raise UserDeletionBlockedError(
-                    f"{user.username} is named in {setting}; "
-                    "change that setting before deleting the account."
+                    _(
+                        "%(username)s is named in %(setting)s; change that "
+                        "setting before deleting the account.",
+                        username=user.username,
+                        setting=setting,
+                    )
                 )
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
         if admin_role_name not in {role.name for role in user.roles}:
@@ -187,8 +192,10 @@ class UserDAO(BaseDAO[User]):
         )
         if remaining == 0:
             raise UserDeletionBlockedError(
-                "Superset needs at least one active administrator, and this "
-                "is the last one."
+                _(
+                    "Superset needs at least one active administrator, and "
+                    "this is the last one."
+                )
             )
 
     @staticmethod
