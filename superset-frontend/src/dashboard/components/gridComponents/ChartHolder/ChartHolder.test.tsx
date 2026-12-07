@@ -217,9 +217,9 @@ test('should calculate the default widthMultiple', async () => {
 
   expect(screen.getByTestId('dashboard-component-chart-holder')).toBeVisible();
 
-  const resizeContainer = screen
+  const [resizeContainer] = screen
     .getByTestId('dragdroppable-object')
-    .getElementsByClassName('resizable-container')[0];
+    .getElementsByClassName('resizable-container');
 
   const { width: computedWidth } = getComputedStyle(resizeContainer);
   const expectedWidth =
@@ -241,9 +241,9 @@ test('should set the resizable width to auto when parent component type is colum
 
   expect(screen.getByTestId('dashboard-component-chart-holder')).toBeVisible();
 
-  const resizeContainer = screen
+  const [resizeContainer] = screen
     .getByTestId('dragdroppable-object')
-    .getElementsByClassName('resizable-container')[0];
+    .getElementsByClassName('resizable-container');
 
   const { width: computedWidth } = getComputedStyle(resizeContainer);
 
@@ -270,9 +270,9 @@ test("should override the widthMultiple if there's a column in the parent chain 
 
   expect(screen.getByTestId('dashboard-component-chart-holder')).toBeVisible();
 
-  const resizeContainer = screen
+  const [resizeContainer] = screen
     .getByTestId('dragdroppable-object')
-    .getElementsByClassName('resizable-container')[0];
+    .getElementsByClassName('resizable-container');
 
   const { width: computedWidth } = getComputedStyle(resizeContainer);
   const expectedWidth =

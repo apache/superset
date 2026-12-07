@@ -316,13 +316,13 @@ test('applies grain to every temporal dimension and keeps the first axis first',
     sqlExpression: 'year(created_at)',
     label: 'created_year',
   };
-  const query = buildQueryUncached({
+  const [query] = buildQueryUncached({
     ...basicFormData,
     groupby: ['category', customColumn, 'EndDate', 'StartDate'],
     metrics: ['count'],
     time_grain_sqla: grain,
     temporal_columns_lookup: { EndDate: true, StartDate: true },
-  }).queries[0];
+  }).queries;
 
   expect(query.columns).toEqual([
     {
@@ -347,14 +347,14 @@ test('applies grain to every temporal dimension and keeps the first axis first',
 });
 
 test('applies dashboard grain override to every temporal dimension', () => {
-  const query = buildQueryUncached({
+  const [query] = buildQueryUncached({
     ...basicFormData,
     groupby: ['StartDate', 'EndDate'],
     metrics: ['count'],
     time_grain_sqla: TimeGranularity.DAY,
     extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
     temporal_columns_lookup: { StartDate: true, EndDate: true },
-  }).queries[0];
+  }).queries;
 
   expect(query.columns).toEqual([
     {

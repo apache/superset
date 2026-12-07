@@ -467,7 +467,7 @@ test('adhoc temporal levels compare a naive ISO datetime, not an epoch integer',
     filters: [{ col, op: '==', val: '2024-10-01T00:00:00' }],
   });
   eventHandlers.contextmenu(event());
-  const context = onContextMenu.mock.lastCall[2];
+  const [, , context] = onContextMenu.mock.lastCall;
   for (const filter of [context.drillToDetail[1], context.drillBy.filters[1]]) {
     expect(filter).toEqual({
       col,

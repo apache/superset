@@ -1081,7 +1081,7 @@ test('removes the scroll listener on unmount', () => {
     .map((call, index) => [add.mock.contexts[index] as unknown, call] as const)
     .filter(([context, [type]]) => context === wrapper && type === 'scroll');
   expect(added).toHaveLength(1);
-  const [, [, listener, options]] = added[0];
+  const [[, [, listener, options]]] = added;
   expect(options).toEqual({ capture: true, passive: true });
   unmount();
   expect(remove).toHaveBeenCalledWith('scroll', listener, { capture: true });
@@ -1147,7 +1147,7 @@ test('unmanaged tables have no resize handles', () => {
 test('arrow keys resize a column and Escape restores the automatic width', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
   const before = pxWidths(table);
-  const handle = screen.getAllByTestId('column-resize-handle')[1];
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.keyDown(handle, { key: 'ArrowRight' });
   fireEvent.keyDown(handle, { key: 'ArrowRight' });
@@ -1165,7 +1165,7 @@ test('arrow keys resize a column and Escape restores the automatic width', () =>
 test('dragging a header edge resizes the column', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
   const before = pxWidths(table);
-  const handle = screen.getAllByTestId('column-resize-handle')[1];
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.pointerDown(handle, { button: 0, clientX: 500, pointerId: 1 });
   fireEvent.pointerMove(handle, { buttons: 1, clientX: 560, pointerId: 1 });
@@ -1179,7 +1179,7 @@ test('dragging a header edge resizes the column', () => {
 
 test('a column wider than the container makes the table scroll', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
-  const handle = screen.getAllByTestId('column-resize-handle')[1];
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.pointerDown(handle, { button: 0, clientX: 0, pointerId: 1 });
   fireEvent.pointerMove(handle, { buttons: 1, clientX: 900, pointerId: 1 });
@@ -1193,7 +1193,7 @@ test('a column wider than the container makes the table scroll', () => {
 test('double-clicking a resize handle restores the automatic width', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
   const before = pxWidths(table);
-  const handle = screen.getAllByTestId('column-resize-handle')[0];
+  const [handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.keyDown(handle, { key: 'ArrowLeft' });
   expect(pxWidths(table)).not.toEqual(before);
@@ -1204,7 +1204,7 @@ test('double-clicking a resize handle restores the automatic width', () => {
 test('using a resize handle does not sort the column', () => {
   const setSortBy = jest.fn();
   renderLayoutTable(1000, { managedColumnWidths: true, setSortBy });
-  const handle = screen.getAllByTestId('column-resize-handle')[0];
+  const [handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.pointerDown(handle, { button: 0, clientX: 0, pointerId: 1 });
   fireEvent.pointerUp(handle, { pointerId: 1 });
@@ -1243,7 +1243,7 @@ test('Space on a resize handle does not scroll the page', () => {
 
 test('a column wider than the resize maximum shrinks one step at a time', () => {
   const { table } = renderLayoutTable(6000, { managedColumnWidths: true });
-  const before = pxWidths(table)[1];
+  const [, before] = pxWidths(table);
   const [title] = screen.getAllByTestId('column-resize-handle');
   expect(before).toBeGreaterThan(MAX_RESIZE_WIDTH);
   expect(title).toHaveAttribute('aria-valuemax', String(before));
@@ -1255,7 +1255,7 @@ test('a column wider than the resize maximum shrinks one step at a time', () => 
 test('moving the pointer without a pressed button does not resize', () => {
   const { table } = renderLayoutTable(1000, { managedColumnWidths: true });
   const before = pxWidths(table);
-  const handle = screen.getAllByTestId('column-resize-handle')[1];
+  const [, handle] = screen.getAllByTestId('column-resize-handle');
 
   fireEvent.pointerDown(handle, { button: 0, clientX: 500, pointerId: 1 });
   fireEvent.pointerMove(handle, { buttons: 0, clientX: 600, pointerId: 1 });

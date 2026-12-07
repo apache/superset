@@ -1593,7 +1593,7 @@ test('Drill by uses the dashboard time grain for the clicked time-axis bucket', 
   });
 
   expect(onContextMenu).toHaveBeenCalledTimes(1);
-  const { drillBy, drillToDetail } = onContextMenu.mock.calls[0][2];
+  const [[, , { drillBy, drillToDetail }]] = onContextMenu.mock.calls;
   // A legacy '__timestamp' bucket resolves to the time column the query
   // groups by, including a dashboard Time Column override.
   expect(drillBy.xAxisFilters).toEqual([

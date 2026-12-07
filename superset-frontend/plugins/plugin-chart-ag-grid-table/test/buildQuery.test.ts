@@ -106,12 +106,12 @@ const createAdhocColumn = (
 
 test('applies grain to every temporal dimension and keeps the first axis first', () => {
   const grain = 'P1M';
-  const query = buildQueryUncached({
+  const [query] = buildQueryUncached({
     ...basicFormData,
     groupby: ['category', 'EndDate', 'StartDate'],
     time_grain_sqla: grain,
     temporal_columns_lookup: { EndDate: true, StartDate: true },
-  }).queries[0];
+  }).queries;
 
   expect(query.columns).toEqual([
     {
@@ -135,13 +135,13 @@ test('applies grain to every temporal dimension and keeps the first axis first',
 });
 
 test('marks semantic temporal dimensions as column references', () => {
-  const query = buildQueryUncached({
+  const [query] = buildQueryUncached({
     ...basicFormData,
     datasource: '1__semantic_view',
     groupby: ['StartDate', 'EndDate'],
     time_grain_sqla: 'P1M',
     temporal_columns_lookup: { StartDate: true, EndDate: true },
-  }).queries[0];
+  }).queries;
 
   expect(query.columns).toEqual([
     {
@@ -1005,8 +1005,8 @@ describe('plugin-chart-ag-grid-table', () => {
           },
         );
 
-        const mainQuery = queries[0];
-        const totalsQuery = queries[1];
+        const [mainQuery] = queries;
+        const [, totalsQuery] = queries;
 
         expect(mainQuery.extras?.having).toBe('count > 10');
         expect(totalsQuery.extras?.having).toBeUndefined();
@@ -1140,8 +1140,8 @@ describe('plugin-chart-ag-grid-table', () => {
           },
         );
 
-        const mainQuery = queries[0];
-        const totalsQuery = queries[1];
+        const [mainQuery] = queries;
+        const [, totalsQuery] = queries;
         const stateFilter = { col: 'state', op: '==', val: 'CA' };
 
         expect(mainQuery.filters).toContainEqual(stateFilter);

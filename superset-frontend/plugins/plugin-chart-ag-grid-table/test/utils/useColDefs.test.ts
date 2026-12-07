@@ -317,7 +317,7 @@ test('percent metric Main comparison column filters on its row value', () => {
     { wrapper: defaultThemeWrapper },
   );
 
-  const colDef = result.current[0];
+  const [colDef] = result.current;
   const getter = colDef.filterValueGetter as (
     params: ValueGetterParams,
   ) => unknown;

@@ -1014,7 +1014,7 @@ test('sends the correct data', async () => {
       expect.assertions(1);
 
       return makeStopQueryRequest().then(() => {
-        const call = fetchMock.callHistory.calls(stopQueryEndpoint)[0];
+        const [call] = fetchMock.callHistory.calls(stopQueryEndpoint);
         const body = JSON.parse(call.options.body as string);
         expect(body.client_id).toBe(baseQuery.id);
       });
@@ -3126,7 +3126,7 @@ test('clears a deleted database before migrating the tab state', async () => {
 
       await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
 
-      const call = fetchMock.callHistory.calls(updateTabStateEndpoint)[0];
+      const [call] = fetchMock.callHistory.calls(updateTabStateEndpoint);
       const formData = call.options.body as FormData;
       const persistedQueryEditor = JSON.parse(
         formData.get('queryEditor') as string,

@@ -664,7 +664,7 @@ test('notifies the Home activity feed through both delete refresh paths', async 
   });
 
   // The Other tab refreshes through the getData callback instead.
-  const getDataParam = mockHandleDashboardDelete.mock.calls[0][6];
+  const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
   getDataParam('Other');
   expect(onActivityRefresh).toHaveBeenCalledTimes(2);
 });

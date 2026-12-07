@@ -133,7 +133,7 @@ function setup(
     />,
   );
   const lastCall = mockedEchart.mock.calls[mockedEchart.mock.calls.length - 1];
-  const { eventHandlers = {} } = lastCall[0];
+  const [{ eventHandlers = {} }] = lastCall;
   return { eventHandlers, setDataMask, onContextMenu, onFocusedSeries };
 }
 
@@ -282,7 +282,7 @@ test.each(
       name: 'CORP',
       event: { stop: jest.fn(), event: { clientX: 0, clientY: 0 } },
     });
-    const payload = onContextMenu.mock.lastCall[2];
+    const [, , payload] = onContextMenu.mock.lastCall;
     expect(payload.drillBy.xAxisFilters).toEqual([
       { col: 'ds', op: '==', val: 'CORP', formattedVal: 'CORP' },
     ]);

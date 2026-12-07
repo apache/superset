@@ -150,7 +150,7 @@ export function useWidgetRows(
           if (canNormalizeError(input)) {
             const clientError = await getClientErrorObject(input);
             if (clientError.error) message = clientError.error;
-            status = clientError.status;
+            ({ status } = clientError);
             errorType = clientError.errors?.[0]?.error_type;
           }
         } catch {

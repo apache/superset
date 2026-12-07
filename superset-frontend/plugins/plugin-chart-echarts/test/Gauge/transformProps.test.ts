@@ -311,7 +311,7 @@ describe('Echarts Gauge transformProps', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const { axisLine } = (result.echartOptions as any).series[0];
+    const [{ axisLine }] = (result.echartOptions as any).series;
 
     expect(axisLine.lineStyle.color).toEqual([
       [0.5, '#ff0000'],
@@ -349,7 +349,7 @@ describe('Echarts Gauge transformProps', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const { axisLine } = (result.echartOptions as any).series[0];
+    const [{ axisLine }] = (result.echartOptions as any).series;
 
     expect(axisLine.lineStyle.color).toEqual([
       [0.5, '#1f77b4'],
@@ -788,7 +788,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.min).toBe(5);
     expect(series.max).toBe(90);
@@ -816,7 +816,7 @@ describe('Min/Max calculation and axis labels', () => {
     });
 
     const result = transformProps(chartProps as EchartsGaugeChartProps);
-    const series = (result.echartOptions as any).series[0];
+    const [series] = (result.echartOptions as any).series;
 
     expect(series.max).toBeGreaterThan(series.min);
   });

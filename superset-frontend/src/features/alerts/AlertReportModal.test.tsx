@@ -3997,7 +3997,7 @@ const semanticViewFilter = {
 
 test('semantic view filters are not offered in the report filter picker', async () => {
   mockGetChartDataRequest.mockReset();
-  const datasetFilter = tabsWithFilters.result.native_filters.all[0];
+  const [datasetFilter] = tabsWithFilters.result.native_filters.all;
   const filters = [datasetFilter, semanticViewFilter];
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(
