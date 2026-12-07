@@ -362,9 +362,7 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
             db.session.query(ReportExecutionLog)
             .filter(
                 ReportExecutionLog.report_schedule_id == report_schedule.id,
-                ReportExecutionLog.state.in_(
-                    [ReportState.SUCCESS, ReportState.NOOP]
-                ),
+                ReportExecutionLog.state.in_([ReportState.SUCCESS, ReportState.NOOP]),
             )
             .order_by(
                 ReportExecutionLog.end_dttm.desc(),
