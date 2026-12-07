@@ -1974,6 +1974,18 @@ describe('plugin-chart-table', () => {
         // Only the second row matches the rule and therefore only it draws a bar.
         expect(rows[0].querySelector('div.cell-bar')).toBeNull();
         expect(rows[1].querySelector('div.cell-bar')).toBeTruthy();
+        // The matched cell draws a bar overlay, which would swallow the click,
+        // so it must not cross-filter.
+        const barCell = rows[1].querySelectorAll('td')[1];
+        expect(barCell.querySelector('div.cell-bar')).toBeTruthy();
+        fireEvent.click(barCell);
+        // setDataMask also reports the table's client view on mount, so look
+        // for a cross-filter call specifically.
+        expect(
+          setDataMask.mock.calls.some(
+            (call: any[]) => call[0]?.filterState?.filters,
+          ),
+        ).toBe(false);
         // Click the bar column itself: a column-wide gate would have made the
         // first row's cell unclickable even though it draws nothing.
         const bareCell = rows[0].querySelectorAll('td')[1];
@@ -1986,6 +1998,68 @@ describe('plugin-chart-table', () => {
         expect(crossFilterCall![0].filterState.filters).toEqual({ num: [1] });
       });
 
+      test('a cell-bar rule matching a cell with no numeric value draws no bar', () => {
+        const setDataMask = jest.fn();
+        const props = transformProps({
+          ...testData.raw,
+          queriesData: [
+            {
+              ...testData.raw.queriesData[0],
+              colnames: ['status', 'amount'],
+              coltypes: [GenericDataType.String, GenericDataType.Numeric],
+              data: [
+                { status: 'urgent', amount: null },
+                { status: 'urgent', amount: 'N/A' },
+                { status: 'urgent', amount: 20 },
+                { status: 'normal', amount: 10 },
+              ],
+            },
+          ],
+          rawFormData: {
+            ...testData.raw.rawFormData,
+            show_cell_bars: false,
+            conditional_formatting: [
+              {
+                colorScheme: '#ACE1C4',
+                column: 'status',
+                columnFormatting: 'amount',
+                operator: Comparator.Equal,
+                targetValue: 'urgent',
+                objectFormatting: ObjectFormattingEnum.CELL_BAR,
+              },
+            ],
+          },
+          emitCrossFilters: true,
+        });
+        const { container } = render(
+          <ProviderWrapper>
+            <TableChart
+              {...props}
+              emitCrossFilters
+              setDataMask={setDataMask}
+              sticky={false}
+            />
+          </ProviderWrapper>,
+        );
+        const rows = container.querySelectorAll('tbody tr');
+        const amountCell = (row: number) => rows[row].querySelectorAll('td')[1];
+        // The rule matches every urgent row, but null and "N/A" have no
+        // magnitude, so they get no full-width band.
+        expect(amountCell(0).querySelector('div.cell-bar')).toBeNull();
+        expect(amountCell(1).querySelector('div.cell-bar')).toBeNull();
+        expect(amountCell(2).querySelector('div.cell-bar')).toBeTruthy();
+        expect(amountCell(3).querySelector('div.cell-bar')).toBeNull();
+        // With no bar overlay, the empty cell keeps its click-to-filter.
+        fireEvent.click(amountCell(1));
+        const crossFilterCall = setDataMask.mock.calls.find(
+          (call: any[]) => call[0]?.filterState?.filters,
+        );
+        expect(crossFilterCall).toBeDefined();
+        expect(crossFilterCall![0].filterState.filters).toEqual({
+          amount: ['N/A'],
+        });
+      });
+
       test('a numeric-as-string metric column gets scaled bars, not a full-width band', () => {
         const props = transformProps({
           ...testData.basic,
@@ -1993,7 +2067,9 @@ describe('plugin-chart-table', () => {
             {
               ...testData.basic.queriesData[0],
               colnames: ['name', 'num'],
-              coltypes: [GenericDataType.String, GenericDataType.Numeric],
+              // The backend mis-reports the DECIMAL metric as a string type, so
+              // only the cell-bar rule itself can switch on numeric coercion.
+              coltypes: [GenericDataType.String, GenericDataType.String],
               // A DECIMAL metric delivered as strings is listed in `metrics` but
               // fails the every-value-is-a-number check, so the column is not
               // flagged as a metric and the numeric-column gate stays shut.

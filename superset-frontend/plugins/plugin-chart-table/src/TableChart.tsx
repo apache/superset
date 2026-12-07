@@ -1386,10 +1386,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           // some cells of a column and not others, so the bar — and with it the
           // click-to-filter suppression, which exists because the bar overlay
           // would swallow the click — has to be decided per cell rather than
-          // from the column-wide valueRange.
+          // from the column-wide valueRange. A rule that matches a cell with no
+          // numeric reading (null, or text such as "N/A") has no magnitude to
+          // draw, so it draws nothing rather than a full-width band.
+          const cellBarRuleDraws =
+            !!backgroundColorCellBar && numericValue !== undefined;
           const cellDrawsBar =
-            (generalShowCellBars ? !!valueRange : false) ||
-            !!backgroundColorCellBar;
+            (generalShowCellBars ? !!valueRange : false) || cellBarRuleDraws;
 
           // A styled component rather than the `css` prop or an inline
           // `style`: the `css` prop needs the emotion JSX pragma, which this
@@ -1428,7 +1431,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
                     theme,
                   }),
               }
-            : backgroundColorCellBar
+            : cellBarRuleDraws
               ? {
                   width: '100%',
                   left: 0,
