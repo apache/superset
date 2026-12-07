@@ -1126,25 +1126,23 @@ export default function transformProps(
     tooltipOnlyMetricLabels.length
       ? forecastRebasedData.flatMap(row => Object.keys(row))
       : [],
-  ).forEach(
-    column => {
-      if (
-        column === tooltipXAxisColumn ||
-        extractForecastSeriesContext(column).type !==
-          ForecastSeriesEnum.Observation
-      ) {
-        return;
-      }
-      const label = tooltipOnlyMetricLabels.find(candidate =>
-        belongsToMetric(column, candidate),
-      );
-      const seriesKey =
-        label === undefined ? undefined : matchSeriesKey(column, label);
-      if (label !== undefined && seriesKey !== undefined) {
-        tooltipColumnKeys.set(column, { label, seriesKey });
-      }
-    },
-  );
+  ).forEach(column => {
+    if (
+      column === tooltipXAxisColumn ||
+      extractForecastSeriesContext(column).type !==
+        ForecastSeriesEnum.Observation
+    ) {
+      return;
+    }
+    const label = tooltipOnlyMetricLabels.find(candidate =>
+      belongsToMetric(column, candidate),
+    );
+    const seriesKey =
+      label === undefined ? undefined : matchSeriesKey(column, label);
+    if (label !== undefined && seriesKey !== undefined) {
+      tooltipColumnKeys.set(column, { label, seriesKey });
+    }
+  });
   const tooltipValues: TooltipValues = new Map();
   (tooltipColumnKeys.size ? forecastRebasedData : []).forEach(row => {
     const rawXValue = row[tooltipXAxisColumn];
