@@ -106,6 +106,7 @@ import { useDashboardMetadataBar } from './useDashboardMetadataBar';
 import { useHeaderActionsMenu } from './useHeaderActionsDropdownMenu';
 import { useHeaderAutoRefresh } from './useHeaderAutoRefresh';
 import { AutoRefreshIndicator } from '../AutoRefreshIndicator';
+import { CacheFreshnessIndicator } from '../CacheFreshnessIndicator';
 import { RefreshButton } from '../RefreshButton';
 import ViewListExtension from 'src/components/ViewListExtension';
 import { ViewLocations } from 'src/core/viewLocations';
@@ -708,6 +709,12 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
+      !editMode && !isEmbedded && !isMobile && (
+        <CacheFreshnessIndicator
+          key="cache-freshness-indicator"
+          userCanEdit={userCanEdit}
+        />
+      ),
       <ViewListExtension
         key="dashboard-header-extension"
         viewId={ViewLocations.dashboard.header}

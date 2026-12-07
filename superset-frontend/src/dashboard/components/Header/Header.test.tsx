@@ -19,7 +19,11 @@
 // Imported first: loading this before 'spec/helpers/testing-library' or
 // '@superset-ui/core' ensures mockAntdWithDesktopBreakpoint is defined
 // before anything transitively requires (and thus mocks) 'antd'.
-import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
+import {
+  enableMobileConsumptionFlag,
+  mockAntdWithDesktopBreakpoint,
+  mockMobileMatchMedia,
+} from 'spec/helpers/mobileTestUtils';
 import * as redux from 'redux';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { screen, userEvent, within, waitFor } from '@superset-ui/core/spec';
@@ -1500,4 +1504,76 @@ test('edits target the canonical title, not the localized one', () => {
 
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
   expect(screen.queryByDisplayValue('Tableau de bord')).not.toBeInTheDocument();
+});
+
+const cachedChartState = {
+  charts: {
+    1: {
+      chartStatus: 'rendered',
+      queriesResponse: [
+        {
+          is_cached: true,
+          cached_dttm: new Date().toISOString().split('.')[0],
+          cache_timeout: 300,
+        },
+      ],
+    },
+  },
+  dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+};
+
+test('shows cached data age by default when a chart is cached', () => {
+  setup(cachedChartState);
+  expect(screen.getByTestId('cache-freshness-indicator')).toBeInTheDocument();
+});
+
+test('hides cached data age when no chart is cached', () => {
+  setup({
+    charts: {
+      1: {
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { is_cached: false, cached_dttm: null, cache_timeout: 300 },
+        ],
+      },
+    },
+    dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age in edit mode', () => {
+  setup({
+    ...cachedChartState,
+    dashboardState: { ...cachedChartState.dashboardState, editMode: true },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when embedded', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...initialState.dashboardInfo, userId: undefined },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age on mobile', () => {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  const restoreFlags = enableMobileConsumptionFlag();
+  try {
+    setup(cachedChartState);
+    expect(
+      screen.queryByTestId('cache-freshness-indicator'),
+    ).not.toBeInTheDocument();
+  } finally {
+    restoreFlags();
+    restoreMatchMedia();
+  }
 });
