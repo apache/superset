@@ -287,67 +287,65 @@ test('should render the error', async () => {
   expect(errorDescription).toHaveStyle({ whiteSpace: 'pre-wrap' });
 });
 
-describe('download actions', () => {
-  const renderWithDownloadPermission = () =>
-    render(
-      <DrillDetailPane
-        initialFilters={[]}
-        formData={chart.form_data as unknown as QueryFormData}
-      />,
-      {
-        useRedux: true,
-        initialState: {
-          user: { roles: { Admin: [['can_csv', 'Superset']] } },
-          common: { conf: { SAMPLES_ROW_LIMIT: 10, ROW_LIMIT: 50000 } },
-          dashboardInfo: { id: 123 },
-        },
+const renderWithDownloadPermission = () =>
+  render(
+    <DrillDetailPane
+      initialFilters={[]}
+      formData={chart.form_data as unknown as QueryFormData}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        user: { roles: { Admin: [['can_csv', 'Superset']] } },
+        common: { conf: { SAMPLES_ROW_LIMIT: 10, ROW_LIMIT: 50000 } },
+        dashboardInfo: { id: 123 },
       },
-    );
+    },
+  );
 
-  const clickDownloadItem = async (label: string) => {
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Download' }),
-    );
-    await userEvent.click(await screen.findByText(label));
-  };
+const clickDownloadItem = async (label: string) => {
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Download' }),
+  );
+  await userEvent.click(await screen.findByText(label));
+};
 
-  test('CSV export posts drill_detail payload with ROW_LIMIT', async () => {
-    fetchWithData();
-    const postFormSpy = jest
-      .spyOn(SupersetClient, 'postForm')
-      .mockImplementation(() => Promise.resolve());
-    renderWithDownloadPermission();
+test('CSV export posts drill_detail payload with ROW_LIMIT', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  renderWithDownloadPermission();
 
-    await clickDownloadItem('Export to CSV');
+  await clickDownloadItem('Export to CSV');
 
-    expect(postFormSpy).toHaveBeenCalledTimes(1);
-    const body = postFormSpy.mock.calls[0][1] as { form_data: string };
-    const payload = JSON.parse(body.form_data);
-    expect(payload.result_type).toBe('drill_detail');
-    expect(payload.result_format).toBe('csv');
-    expect(payload.queries[0].row_limit).toBe(50000);
-    expect(payload.form_data).toEqual({
-      dashboardId: 123,
-      viz_type: chart.form_data.viz_type,
-    });
-    postFormSpy.mockRestore();
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  const payload = JSON.parse(body.form_data);
+  expect(payload.result_type).toBe('drill_detail');
+  expect(payload.result_format).toBe('csv');
+  expect(payload.queries[0].row_limit).toBe(50000);
+  expect(payload.form_data).toEqual({
+    dashboardId: 123,
+    viz_type: chart.form_data.viz_type,
   });
+  postFormSpy.mockRestore();
+});
 
-  test('XLSX export uses xlsx result_format', async () => {
-    fetchWithData();
-    const postFormSpy = jest
-      .spyOn(SupersetClient, 'postForm')
-      .mockImplementation(() => Promise.resolve());
-    renderWithDownloadPermission();
+test('XLSX export uses xlsx result_format', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  renderWithDownloadPermission();
 
-    await clickDownloadItem('Export to Excel');
+  await clickDownloadItem('Export to Excel');
 
-    expect(postFormSpy).toHaveBeenCalledTimes(1);
-    const body = postFormSpy.mock.calls[0][1] as { form_data: string };
-    const payload = JSON.parse(body.form_data);
-    expect(payload.result_format).toBe('xlsx');
-    postFormSpy.mockRestore();
-  });
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  const payload = JSON.parse(body.form_data);
+  expect(payload.result_format).toBe('xlsx');
+  postFormSpy.mockRestore();
 });
 
 test('should render pagination when results exceed page size', async () => {

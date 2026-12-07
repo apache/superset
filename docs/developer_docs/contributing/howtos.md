@@ -777,7 +777,7 @@ Add to your shell profile:
 ```bash
 alias sdev='FLASK_ENV=development superset run -p 8088 --with-threads --reload'
 alias stest='pytest tests/unit_tests'
-alias slint='pre-commit run --all-files'
+alias slint='prek run --all-files'
 alias sfront='cd superset-frontend && npm run dev-server'
 ```
 

@@ -33,7 +33,7 @@ import { useSelector } from 'react-redux';
 import cx from 'classnames';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
-import { RootState } from 'src/dashboard/types';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { DataMaskStateWithId } from '@superset-ui/core';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { EmptyState, Loading } from '@superset-ui/core/components';
@@ -276,6 +276,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
           hideHeader={hasOnlyOneSectionType}
           cascadeClearTriggers={cascadeClearTriggers}
           onCascadeClearComplete={onCascadeClearComplete}
+          orientation={FilterBarOrientation.Vertical}
         />
       </FilterControlsWrapper>
     ) : (

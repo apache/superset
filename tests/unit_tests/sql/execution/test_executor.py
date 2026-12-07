@@ -47,6 +47,8 @@ from superset_core.queries.types import (
 )
 
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript
 from tests.unit_tests.conftest import with_feature_flags
@@ -480,10 +482,61 @@ def test_check_disallowed_functions_matches_ast_function_nodes(
         {"DISALLOWED_SQL_FUNCTIONS": {"postgresql": {"version"}}},
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
     script = SQLScript(sql, engine="postgresql")
 
     assert executor._check_disallowed_functions(script) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_check_disallowed_functions_uses_parent_engine_spec_entries(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; functions listed only under
+    ``clickhouse`` still apply to a ``clickhousedb`` database.
+    """
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(
+        current_app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+    script = SQLScript(sql, engine=ClickHouseConnectEngineSpec.engine)
+
+    assert executor._check_disallowed_functions(script)
+
+
+def test_check_disallowed_functions_without_config(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """An absent function configuration behaves like an empty mapping."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(current_app.config)
+    current_app.config.pop("DISALLOWED_SQL_FUNCTIONS", None)
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+
+    assert (
+        executor._check_disallowed_functions(
+            SQLScript("SELECT version()", engine="clickhousedb")
+        )
+        is None
+    )
 
 
 def test_check_disallowed_functions_traverses_script_once(
@@ -504,6 +557,7 @@ def test_check_disallowed_functions_traverses_script_once(
         script.statements[0], "get_disallowed_functions"
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
 
     assert executor._check_disallowed_functions(script) == {"version"}
@@ -4052,3 +4106,82 @@ def test_truncation_survives_cache_round_trip(
     cached = executor._get_from_cache("SELECT 1", QueryOptions())
     assert cached is not None
     assert cached.statements[0].truncated is truncated
+
+
+@pytest.mark.parametrize("budget", [100, None, 0])
+def test_generate_cache_key_tracks_fetch_memory_budget(
+    mocker: MockerFixture, database: Database, app_context: None, budget: int | None
+) -> None:
+    """A changed BigQuery fetch budget must not reuse capped executor results."""
+    from unittest.mock import PropertyMock
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=BigQueryEngineSpec,
+    )
+    executor = SQLExecutor(database)
+    options = QueryOptions(limit=100000)
+    mocker.patch.dict(current_app.config, {"BQ_FETCH_MAX_MB": 200})
+    capped_key = executor._generate_cache_key("SELECT * FROM t", options)
+    current_app.config["BQ_FETCH_MAX_MB"] = budget
+    assert executor._generate_cache_key("SELECT * FROM t", options) != capped_key
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_render_reads_partitions_in_the_selected_schema(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so the render reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+    from superset.sql.parse import Table
+
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    latest_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_partition", return_value=(["ds"], ["2024-01-01"])
+    )
+
+    original_script, *_ = SQLExecutor(database)._prepare_sql(
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        QueryOptions(catalog="hive", schema="selected", template_params={}),
+    )
+
+    assert "'2024-01-01'" in original_script.format()
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_prepare_checks_the_rendered_script_for_search_path_changes(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the script that executes, not
+    only on a second render of the template, which can differ from the first.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    renders = iter(range(1, 10))
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"render_number": lambda: next(renders)},
+    )
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        SQLExecutor(database)._prepare_sql(
+            "{% if render_number() == 1 %}SET search_path TO other;{% endif %}"
+            "SELECT * FROM t",
+            QueryOptions(schema="public", template_params={}),
+        )

@@ -41,6 +41,10 @@ from superset.charts.data.dashboard_filter_context import (
     get_dashboard_filter_context,
 )
 from superset.common.db_query_status import QueryStatus
+from superset.constants import (
+    EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
+    EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
+)
 from superset.exceptions import (
     SerializationError,
     SupersetException,
@@ -522,10 +526,23 @@ def apply_display_max_row_limit(
 # /superset-frontend/src/dashboard/util/componentTypes.js
 CONTAINER_TYPES = ["COLUMN", "GRID", "TABS", "TAB", "ROW"]
 
+# Native filter keys that override a query's settings rather than add clauses
+DASHBOARD_OVERRIDE_KEYS = (
+    EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.keys()
+    | EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS
+)
 
-def get_dashboard_extra_filters(
+
+def get_dashboard_extra_filters_and_overrides(
     slice_id: int, dashboard_id: int
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """
+    Resolve a chart's dashboard default filter clauses and native overrides.
+
+    The overrides are the in-scope native defaults the dashboard applies to each
+    query besides its filter clauses, such as the Time Range, Time Grain and
+    Time Column defaults.
+    """
     dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
 
     # is chart in this dashboard?
@@ -535,7 +552,7 @@ def get_dashboard_extra_filters(
         or not dashboard.slices
         or not any(slc for slc in dashboard.slices if slc.id == slice_id)
     ):
-        return []
+        return [], {}
 
     # Does the caller actually have access to this dashboard? A chart can
     # legitimately be reused across multiple dashboards, so passing chart
@@ -546,23 +563,28 @@ def get_dashboard_extra_filters(
     try:
         security_manager.raise_for_access(dashboard=dashboard)
     except SupersetSecurityException:
-        return []
+        return [], {}
 
     with contextlib.suppress(json.JSONDecodeError):
         json_metadata = json.loads(dashboard.json_metadata)
+        extra_form_data = get_dashboard_filter_context(
+            dashboard_id=dashboard_id,
+            chart_id=slice_id,
+        ).extra_form_data
         native_filters = [
-            flt
-            for flt in get_dashboard_filter_context(
-                dashboard_id=dashboard_id,
-                chart_id=slice_id,
-            ).extra_form_data.get("filters", [])
-            if isinstance(flt, dict)
+            flt for flt in extra_form_data.get("filters", []) if isinstance(flt, dict)
         ]
+        # Only non-empty string defaults are usable overrides.
+        overrides = {
+            key: value
+            for key, value in extra_form_data.items()
+            if key in DASHBOARD_OVERRIDE_KEYS and isinstance(value, str) and value
+        }
 
         # does this dashboard have legacy default filters?
         default_filters = json.loads(json_metadata.get("default_filters", "null"))
         if not default_filters:
-            return native_filters
+            return native_filters, overrides
 
         # are default filters applicable to the given slice?
         filter_scopes = json_metadata.get("filter_scopes", {})
@@ -581,8 +603,8 @@ def get_dashboard_extra_filters(
                     slice_id,
                 ),
                 *native_filters,
-            ]
-    return []
+            ], overrides
+    return [], {}
 
 
 def build_extra_filters(  # pylint: disable=too-many-locals,too-many-nested-blocks  # noqa: C901

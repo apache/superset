@@ -23,18 +23,23 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app, g
 from flask_appbuilder.security.sqla.models import Role
 from freezegun import freeze_time
 from jinja2 import DebugUndefined
-from jinja2.exceptions import SecurityError
+from jinja2.exceptions import SecurityError, UndefinedError
 from jinja2.sandbox import SandboxedEnvironment
 from pytest_mock import MockerFixture
 from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.postgresql import dialect
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm.exc import MultipleResultsFound
 
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.connectors.sqla.models import (
     RowLevelSecurityFilter,
     SqlaTable,
@@ -45,6 +50,7 @@ from superset.exceptions import QueryObjectValidationError, SupersetTemplateExce
 from superset.jinja_context import (
     dataset_macro,
     ExtraCache,
+    get_dataset_id_macro,
     get_template_processor,
     JinjaTemplateProcessor,
     JsonValue,
@@ -61,6 +67,7 @@ from superset.jinja_context import (
 )
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.sql.parse import Table
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -1453,15 +1460,59 @@ def test_to_datetime_raises(value: str, format: str | None, match: str) -> None:
         )
 
 
+def test_get_dataset_id_macro(mocker: MockerFixture) -> None:
+    """
+    Test the ``get_dataset_id_macro`` macro.
+    """
+    database = Database(id=1)
+    dataset = SqlaTable(id=2, database=database, table_name="my_dataset")
+
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.get_table_by_catalog_schema_and_name.return_value = dataset
+
+    # Assert successful dataset ID retrieval
+    assert get_dataset_id_macro(database, "my_dataset") == 2
+
+    # Assert qualifier propagation and parameter forwarding
+    get_dataset_id_macro(database, "my_dataset")
+    get_dataset_id_macro(database, "my_dataset", None, None)
+    get_dataset_id_macro(database, "my_dataset", "my_schema", "my_catalog")
+
+    DatasetDAO.get_table_by_catalog_schema_and_name.assert_has_calls(
+        [
+            mocker.call(database_id=1, table_name="my_dataset"),
+            mocker.call(
+                database_id=1, table_name="my_dataset", schema=None, catalog=None
+            ),
+            mocker.call(
+                database_id=1,
+                table_name="my_dataset",
+                schema="my_schema",
+                catalog="my_catalog",
+            ),
+        ],
+        any_order=False,
+    )
+
+    # Assert None -> DatasetNotFoundError translation
+    DatasetDAO.get_table_by_catalog_schema_and_name.return_value = None
+    with pytest.raises(DatasetNotFoundError) as excinfo:
+        get_dataset_id_macro(database, "my_dataset")
+    assert "No dataset named 'my_dataset' matches the criteria" in str(excinfo.value)
+
+    # Assert MultipleResultsFound -> DatasetInvalidError translation
+    DatasetDAO.get_table_by_catalog_schema_and_name.side_effect = MultipleResultsFound
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        get_dataset_id_macro(database, "my_dataset")
+    assert "Multiple datasets named 'my_dataset' match the criteria" in str(
+        excinfo.value
+    )
+
+
 def test_dataset_macro(mocker: MockerFixture) -> None:
     """
     Test the ``dataset_macro`` macro.
     """
-    mocker.patch(
-        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
-        return_value=[],
-    )
-
     columns = [
         TableColumn(column_name="ds", is_dttm=1, type="TIMESTAMP"),
         TableColumn(column_name="num_boys", type="INTEGER"),
@@ -1476,6 +1527,7 @@ def test_dataset_macro(mocker: MockerFixture) -> None:
     ]
 
     dataset = SqlaTable(
+        id=1,
         table_name="old_dataset",
         columns=columns,
         metrics=metrics,
@@ -1521,6 +1573,14 @@ FROM my_schema.old_dataset
     )
 
     assert (
+        dataset_macro(1, alias="my_alias")
+        == f"""(
+SELECT ds AS ds, num_boys AS num_boys, revenue AS revenue, expenses AS expenses, (revenue-expenses) AS profit{space}
+FROM my_schema.old_dataset
+) AS my_alias"""  # noqa: S608, E501
+    )
+
+    assert (
         dataset_macro(1, include_metrics=True)
         == f"""(
 SELECT ds AS ds, num_boys AS num_boys, revenue AS revenue, expenses AS expenses, (revenue-expenses) AS profit, COUNT(*) AS cnt{space}
@@ -1542,6 +1602,42 @@ FROM my_schema.old_dataset GROUP BY ds
     assert str(excinfo.value) == "Dataset 1 not found!"
 
 
+@pytest.mark.parametrize(
+    "sqlalchemy_uri, alias, expected_suffix",
+    [
+        ("oracle://user:pass@host/db", None, ") dataset_1"),
+        ("oracle+oracledb://user:pass@host/db", "my_alias", ") my_alias"),
+        ("postgresql://user:pass@host/db", None, ") AS dataset_1"),
+        ("postgresql://user:pass@host/db", "my_alias", ") AS my_alias"),
+    ],
+)
+def test_dataset_macro_alias_follows_dialect(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    alias: str | None,
+    expected_suffix: str,
+) -> None:
+    """
+    ``dataset_macro`` renders the subquery alias the way the dataset's database
+    dialect does: Oracle rejects ``AS`` before a table alias, so it is omitted
+    there and kept everywhere else.
+    """
+    dataset = SqlaTable(
+        id=1,
+        table_name="old_dataset",
+        database=Database(database_name="my_database", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql="SELECT 1 FROM dual"),
+    )
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+
+    assert dataset_macro(1, alias=alias) == f"(\nSELECT 1 FROM dual\n{expected_suffix}"
+
+
 def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
     """
     Test ``dataset_macro`` when the mutator adds comment.
@@ -1553,8 +1649,15 @@ def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
         """
         return f"-- begin\n{sql}\n-- end"
 
+    dataset: SqlaTable = SqlaTable(id=1)
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql=mutator("SELECT 1")),
+    )
+
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
-    DatasetDAO.find_by_id().get_query_str_extended().sql = mutator("SELECT 1")
+    DatasetDAO.find_by_id.return_value = dataset
     assert (
         dataset_macro(1)
         == """(
@@ -1790,6 +1893,136 @@ def test_metric_macro_recursive_infinite(mocker: MockerFixture) -> None:
     with pytest.raises(SupersetTemplateException) as excinfo:
         processor.process_template("{{ metric('a') }}")
     assert str(excinfo.value) == "Infinite recursion detected in template"
+
+
+@pytest.mark.parametrize(
+    "template,cause",
+    [
+        pytest.param(
+            "{{ ('abc'|int(default=none)) + 1 }}",
+            TypeError,
+            id="arithmetic-over-an-absent-parameter",
+        ),
+        pytest.param("{{ 1 / 0 }}", ZeroDivisionError, id="division-by-zero"),
+        pytest.param("{{ 1 % 0 }}", ZeroDivisionError, id="modulo-by-zero"),
+        pytest.param("{{ 'a' + 1 }}", TypeError, id="text-added-to-a-number"),
+        pytest.param("{{ ['a', 'b']|sum }}", TypeError, id="a-filter-over-text"),
+        pytest.param(
+            "{{ 'nope'|to_datetime }}",
+            ValueError,
+            id="a-filter-given-a-value-it-cannot-read",
+        ),
+    ],
+)
+def test_process_template_reports_an_expression_it_cannot_evaluate(
+    template: str, cause: type[Exception]
+) -> None:
+    """
+    An expression that fails on the shape of its values is the template's fault.
+
+    Rendering is where a template meets the values it was given, so this is
+    where a type or arithmetic mistake shows up: ``int(default=none)`` is the
+    documented way to coerce a filter value, and the ``None`` arrives whenever
+    that filter is absent. Compiling already answers a template it cannot read
+    with a template error, and rendering used to answer this with the raw
+    Python exception, which left every caller passing on a 500.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SupersetTemplateException) as excinfo:
+        processor.process_template(template)
+
+    assert str(excinfo.value).startswith(f"Jinja2 template error ({cause.__name__}): ")
+    assert isinstance(excinfo.value.__cause__, cause)
+
+
+def test_process_template_keeps_a_macros_own_error(mocker: MockerFixture) -> None:
+    """
+    A macro that fails on its own terms keeps the message it chose.
+
+    The ``metric`` macro names the metric and the dataset it looked in. That
+    is already the right report, and rewriting it as an expression failure
+    would bury it behind the exception's own class name.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(
+        id=1,
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        table_name="test_dataset",
+        database=database,
+        schema="my_schema",
+        sql=None,
+    )
+    mock_g = mocker.patch("superset.jinja_context.g")
+    mock_g.form_data = {"datasource": {"id": 1}}
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SupersetTemplateException) as excinfo:
+        processor.process_template("{{ metric('blah') }}")
+
+    assert str(excinfo.value) == "Metric ``blah`` not found in test_dataset."
+
+
+def test_process_template_keeps_a_missing_dataset_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The ``dataset`` macro's own error keeps its type as well as its message.
+
+    ``DatasetNotFoundError`` is a command error with its own handler, and it
+    says which dataset is missing. Only a raw Python error from an expression
+    is rewritten, so this one arrives as it was raised.
+    """
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = None
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(DatasetNotFoundError) as excinfo:
+        processor.process_template("{{ dataset(42) }}")
+
+    assert "42" in str(excinfo.value)
+
+
+def test_process_template_keeps_the_workers_time_limit(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A macro cut short by the worker reports a timeout, not a template error.
+
+    An alert renders its SQL inside the celery task, and
+    ``commands/report/alert.py`` tells a timed-out alert apart from a failed
+    one by the type of this exception. Reading it as an expression failure
+    would report the wrong reason for the run.
+    """
+    mocker.patch.object(
+        ExtraCache,
+        "filter_values",
+        side_effect=SoftTimeLimitExceeded("soft time limit"),
+    )
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        processor.process_template("{{ filter_values('a') }}")
+
+
+def test_process_template_still_re_raises_an_undefined_reference() -> None:
+    """
+    An undefined name used as a value still arrives as ``UndefinedError``.
+
+    Six call sites catch that type to tell "the template needs a runtime
+    context it does not have" apart from "the template is wrong", so the
+    branch above has to keep winning over the expression branch.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database=database)
+
+    with pytest.raises(UndefinedError):
+        processor.process_template("SELECT {{ nope.column }}")
 
 
 def test_metric_macro_with_dataset_id_invalid_key(mocker: MockerFixture) -> None:
@@ -3912,6 +4145,23 @@ def test_get_rendered_sql_filter_values_index_error_on_empty_list() -> None:
         table.get_rendered_sql(processor)
 
 
+def test_where_in_duckdb_backslash_preserved() -> None:
+    """
+    Test that ``where_in`` leaves backslashes untouched on DuckDB, which the
+    duckdb-engine dialect reports as ``name == "duckdb"`` while inheriting
+    ``_backslash_escapes = True`` from the psycopg2 PostgreSQL dialect. A
+    fresh instance built by ``Database.get_dialect()`` never runs the
+    connection probe that PostgreSQL uses to correct the flag, so the
+    normalizer must cover DuckDB explicitly; doubling the backslash would
+    silently fail to match the original value.
+    """
+    pytest.importorskip("duckdb_engine")
+    from duckdb_engine import Dialect as DuckDBDialect
+
+    where_in = WhereInMacro(DuckDBDialect())
+    assert where_in([r"C:\Users"]) == r"('C:\Users')"
+
+
 @pytest.mark.parametrize(
     "template",
     [
@@ -4348,3 +4598,78 @@ def test_get_time_filter_follows_a_dashboard_time_column_override() -> None:
         assert cache.get_time_filter("created_at").time_range == (
             "2004-01-01 : 2005-01-01"
         )
+
+
+@pytest.mark.parametrize(
+    "template, method, table",
+    [
+        (
+            "{{ presto.latest_partition('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partitions('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition('t', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other.t') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+    ],
+)
+def test_partition_macros_read_the_default_location(
+    mocker: MockerFixture, template: str, method: str, table: Table
+) -> None:
+    """
+    Partition macros resolve a table name against the catalog and schema set
+    with ``set_default_location``, not the connection's default schema.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+    processor = PrestoTemplateProcessor(database=database)
+    processor.set_default_location("warehouse", "selected")
+
+    processor.process_template(template)
+
+    getattr(database.db_engine_spec, method).assert_called_once()
+    assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:
+    """A SQL Lab query's catalog and schema are the default location."""
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    query = mocker.MagicMock(catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, query=query)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
+
+
+def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> None:
+    """
+    A dataset's catalog and schema are the default location, since its query
+    runs there.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    table = SqlaTable(table_name="dataset", catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, table=table)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )

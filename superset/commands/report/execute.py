@@ -75,6 +75,7 @@ from superset.commands.report.slack_upgrade import SlackV1UpgradeCoordinator
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.daos.report import (
     REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
     ReportConfigDAO,
     ReportScheduleDAO,
 )
@@ -134,6 +135,7 @@ from superset.utils.decorators import (
     logs_context,
     transaction,
 )
+from superset.utils.download_reason import is_download_reason_required
 from superset.utils.file import sanitize_title
 from superset.utils.filters import is_excluded_by_extra_access
 from superset.utils.pdf import build_pdf_from_screenshots
@@ -216,6 +218,42 @@ def _get_embedded_row_limit(row_limit: int | str) -> int:
     except (TypeError, ValueError, OverflowError):
         parsed_limit = 0
     return apply_max_row_limit(parsed_limit)
+
+
+def _unpaged_data_query(query: dict[str, Any], row_limit: int | str) -> dict[str, Any]:
+    """Rewrite a paged chart's page query to hold its whole result."""
+    unpaged = {**query, "row_limit": row_limit, "row_offset": 0}
+    if unpaged.get("post_processing"):
+        # A single query holds every row: its percentages divide by its own
+        # rows, as they did before paged charts declared a window.
+        unpaged["post_processing"] = _without_window_row_limit(
+            unpaged["post_processing"]
+        )
+    return unpaged
+
+
+def _without_window_row_limit(post_processing: Any) -> Any:
+    """Drop the paged row-limit window a saved ``contribution`` rule declares."""
+    if not isinstance(post_processing, list):
+        return post_processing
+    rules: list[Any] = []
+    for rule in post_processing:
+        options = rule.get("options") if isinstance(rule, dict) else None
+        if (
+            isinstance(options, dict)
+            and rule.get("operation") == "contribution"
+            and "window_row_limit" in options
+        ):
+            rule = {
+                **rule,
+                "options": {
+                    key: value
+                    for key, value in options.items()
+                    if key != "window_row_limit"
+                },
+            }
+        rules.append(rule)
+    return rules
 
 
 def alerts_attach_reports_enabled() -> bool:
@@ -508,6 +546,9 @@ class BaseReportState:
         self._execution_id = execution_id
         self._report_execution_context = report_execution_context
         self._delivery_started = False
+        # Set only by a working-timeout recovery whose own takeover UPDATE
+        # matched the stuck row, i.e. this instance now owns the execution.
+        self.took_over_stuck_execution = False
         self._execution_warnings: list[str] = []
         self._slack_v1_upgrade = SlackV1UpgradeCoordinator(
             report_schedule,
@@ -719,6 +760,23 @@ class BaseReportState:
                 "during execution"
             ) from ex
 
+    def _download_reason_params(self) -> dict[str, Any]:
+        """Extra URL params for scheduled CSV/XLSX exports.
+
+        Reports fetch chart data through the same export endpoints as users, so
+        when ``REQUIRE_DOWNLOAD_REASON`` is on they must supply a reason too;
+        this also makes report-driven downloads identifiable in the Action Log.
+        Empty when the setting is off so the generated URLs are unchanged.
+        """
+        if not is_download_reason_required():
+            return {}
+        return {
+            "download_reason": (
+                f"Scheduled report: {self._report_schedule.name} "
+                f"(id={self._report_schedule.id})"
+            )
+        }
+
     def _get_force_param(self) -> str:
         """
         Serialize ``force_screenshot`` for use as a ``force`` URL query
@@ -785,13 +843,15 @@ class BaseReportState:
                 ChartDataResultFormat.JSON,
                 ChartDataResultFormat.XLSX,
             }:
-                return get_url_path(
-                    "ChartDataRestApi.get_data",
-                    pk=self._report_schedule.chart_id,
-                    format=result_format.value,
-                    type=ChartDataResultType.POST_PROCESSED.value,
-                    force=force,
-                )
+                url_kwargs: dict[str, Any] = {
+                    "pk": self._report_schedule.chart_id,
+                    "format": result_format.value,
+                    "type": ChartDataResultType.POST_PROCESSED.value,
+                    "force": force,
+                }
+                if result_format in ChartDataResultFormat.table_like():
+                    url_kwargs.update(self._download_reason_params())
+                return get_url_path("ChartDataRestApi.get_data", **url_kwargs)
             return get_url_path(
                 "ExploreView.root",
                 user_friendly=user_friendly,
@@ -953,7 +1013,7 @@ class BaseReportState:
                         user_friendly=user_friendly,
                     )
                     return urls
-                except json.JSONDecodeError:
+                except (TypeError, json.JSONDecodeError):
                     logger.debug("Anchor value is not a list, Fall back to single tab")
 
             # Skip the permalink when there is nothing meaningful to encode —
@@ -1513,24 +1573,23 @@ class BaseReportState:
                     data_query_updated = False
                     download_queries = []
                     for query in queries:
-                        if isinstance(query, dict) and query.get("is_rowcount"):
+                        if isinstance(query, dict) and (
+                            query.get("is_rowcount") or query.get("is_window_totals")
+                        ):
                             continue
                         if isinstance(query, dict) and not data_query_updated:
-                            query = {
-                                **query,
-                                "row_limit": row_limit,
-                                "row_offset": 0,
-                            }
+                            query = _unpaged_data_query(query, row_limit)
                             data_query_updated = True
                         download_queries.append(query)
                     query_context["queries"] = download_queries
 
         return query_context
 
-    def _get_chart_data_url(self) -> str:
+    def _get_chart_data_url(self, **extra_params: Any) -> str:
         return get_url_path(
             "ChartDataRestApi.data",
             form_data=json.dumps({"slice_id": self._report_schedule.chart_id}),
+            **extra_params,
         )
 
     @staticmethod
@@ -1642,7 +1701,7 @@ class BaseReportState:
                     )
             else:
                 request_payload = self._get_chart_data_request_payload(result_format)
-                url = self._get_chart_data_url()
+                url = self._get_chart_data_url(**self._download_reason_params())
                 endpoint = "/api/v1/chart/data"
 
                 def fetch(timeout: float | None) -> bytes | None:
@@ -2605,16 +2664,118 @@ class ReportNotTriggeredErrorState(BaseReportState):
 
 class ReportWorkingState(BaseReportState):
     """
-    Handle Working state
+    Handle Working state.
+
+    When a report is found in WORKING state, one of three things happened:
+
+    1. The report is genuinely still running (``working_timeout`` has not
+       elapsed).
+       → Record a refused-duplicate audit row and raise
+         ``ReportSchedulePreviousWorkingError`` so this tick is skipped.
+
+    2. The worker died (OOM, pod eviction, etc.) and the execution is stuck
+       past its ``working_timeout``.
+       → Take over the stuck execution's ownership in one compare-and-set,
+         write a **NOOP** log row carrying
+         ``REPORT_SCHEDULE_STUCK_RESET_MESSAGE`` and re-execute immediately
+         via ``ReportNotTriggeredErrorState``, so the schedule delivers on
+         this tick instead of skipping it. Taking over ownership fences the
+         old worker out of delivery should it still be alive.
+
+    3. As in 2, but an immediate retry is not safe or has already been tried:
+       the stuck execution was itself such a retry (its id has a stuck-reset
+       log row), this invocation is not for a newer schedule window than the
+       stuck one, or it has no execution context to claim ownership with.
+       → Set **ERROR**, notify the owners (subject to the error grace period)
+         and raise ``ReportScheduleWorkingTimeoutError``.
+
+    Rule 3 bounds recovery to a single immediate retry per stuck execution:
+    a report whose worker is killed every time alternates between one retry
+    and one ERROR, so owners are told about it rather than the schedule
+    resetting itself silently forever.
+
     next states:
-    - Error
-    - Working
+    - WORKING → immediate retry (stuck execution, first time)
+    - ERROR (stuck execution, retry not allowed)
+    - WORKING (genuinely still running)
     """
 
     current_states = [ReportState.WORKING]
 
+    def _stuck_execution_id(
+        self, last_working: ReportExecutionLog | None
+    ) -> UUID | None:
+        """Identify the stuck execution, preferring the schedule's owner claim."""
+        if owner := self._report_schedule.execution_owner:
+            try:
+                return UUID(str(owner))
+            except ValueError:
+                return None
+        return last_working.uuid if last_working else None
+
+    def _stuck_retry_context(
+        self, last_working: ReportExecutionLog | None
+    ) -> ReportExecutionContext | None:
+        """
+        Return the claimed context for an immediate retry of a stuck execution,
+        or None when the recovery must fall back to ERROR instead.
+        """
+        if self._report_execution_context is None:
+            return None
+        window = normalize_window(self._scheduled_dttm)
+        previous_window = normalize_window(self._report_schedule.execution_window)
+        if window is None or (
+            previous_window is not None and window <= previous_window
+        ):
+            return None
+        stuck_execution_id = self._stuck_execution_id(last_working)
+        if stuck_execution_id == self._execution_id or (
+            stuck_execution_id is not None
+            and ReportScheduleDAO.find_stuck_reset_log(
+                self._report_schedule, stuck_execution_id
+            )
+        ):
+            return None
+        return replace(self._report_execution_context, execution_claimed=True)
+
+    def _notify_working_timeout(self, error_message: str) -> None:
+        """Tell the owners about a working timeout without masking it."""
+        try:
+            if self.is_in_error_grace_period():
+                return
+            self.send_error(
+                f"Error occurred for {self._report_schedule.type}:"
+                f" {self._report_schedule.name}",
+                error_message,
+            )
+            self.create_log(
+                REPORT_SCHEDULE_ERROR_NOTIFICATION_MARKER,
+                log_state=ReportState.ERROR,
+                reuse_working_log=False,
+            )
+        except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            logger.warning(
+                "Failed to send working timeout notification - execution_id: %s",
+                self._execution_id,
+                exc_info=True,
+            )
+
     def next(self) -> None:
         if self.is_on_working_timeout():
+            last_working = ReportScheduleDAO.find_last_entered_working_log(
+                self._report_schedule
+            )
+            retry_context = self._stuck_retry_context(last_working)
+            takeover: dict[Any, Any] = {ReportSchedule.execution_owner: None}
+            if retry_context is not None:
+                takeover = {
+                    ReportSchedule.execution_owner: str(self._execution_id),
+                    ReportSchedule.execution_window: normalize_window(
+                        self._scheduled_dttm
+                    ),
+                    ReportSchedule.last_eval_dttm: naive_utcnow(),
+                }
             with db.session.no_autoflush:
                 recovered = (
                     db.session.query(ReportSchedule)
@@ -2626,22 +2787,44 @@ class ReportWorkingState(BaseReportState):
                         ReportSchedule.last_eval_dttm
                         == self._report_schedule.last_eval_dttm,
                     )
-                    .update(
-                        {ReportSchedule.execution_owner: None},
-                        synchronize_session=False,
-                    )
+                    .update(takeover, synchronize_session=False)
                 )
             if recovered != 1:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 raise ReportSchedulePreviousWorkingError()
-            last_working = ReportScheduleDAO.find_last_entered_working_log(
-                self._report_schedule
-            )
             elapsed_seconds = (
                 (naive_utcnow() - last_working.end_dttm).total_seconds()
-                if last_working
+                if last_working and last_working.end_dttm
                 else None
             )
+            if retry_context is not None:
+                logger.warning(
+                    "Working state timeout after %.2fs, resetting and retrying "
+                    "immediately - execution_id: %s",
+                    elapsed_seconds if elapsed_seconds else 0,
+                    self._execution_id,
+                )
+                # The schedule stays WORKING, now owned by this invocation, so
+                # no other worker can claim it between the reset and the retry.
+                # The NOOP row records the reset and marks this execution id as
+                # a recovery retry for the next working-timeout check.
+                self._report_execution_context = retry_context
+                self.create_log(
+                    REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
+                    include_execution_warnings=False,
+                    log_state=ReportState.NOOP,
+                    reuse_working_log=False,
+                )
+                # create_log commits the takeover UPDATE. Until it does, a
+                # same-id copy may still own the retry, so the flag waits.
+                self.took_over_stuck_execution = True
+                ReportNotTriggeredErrorState(
+                    self._report_schedule,
+                    self._scheduled_dttm,
+                    self._execution_id,
+                    retry_context,
+                ).next()
+                return
             logger.error(
                 "Working state timeout after %.2fs - execution_id: %s",
                 elapsed_seconds if elapsed_seconds else 0,
@@ -2658,6 +2841,7 @@ class ReportWorkingState(BaseReportState):
                 ReportState.ERROR,
                 error_message=str(exception_timeout),
             )
+            self._notify_working_timeout(str(exception_timeout))
             raise exception_timeout
         logger.warning(
             "Report still in working state, refusing to re-compute - execution_id: %s",
@@ -2852,6 +3036,12 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
         self._scheduled_dttm = scheduled_dttm
         self._report_execution_context = report_execution_context
         self._execution_claim = execution_claim
+        self._state: BaseReportState | None = None
+
+    @property
+    def took_over_stuck_execution(self) -> bool:
+        """Whether this run's own takeover of a stuck execution matched the row."""
+        return self._state is not None and self._state.took_over_stuck_execution
 
     @transaction()
     def run(self) -> None:
@@ -2864,12 +3054,14 @@ class ReportScheduleStateMachine:  # pylint: disable=too-few-public-methods
             if (initial_state is None and state_cls.initial) or (
                 initial_state in state_cls.current_states
             ):
-                state_cls(
+                state = state_cls(
                     self._report_schedule,
                     self._scheduled_dttm,
                     self._execution_id,
                     self._report_execution_context,
-                ).next()
+                )
+                self._state = state
+                state.next()
                 break
         else:
             raise ReportScheduleStateNotFoundError()
@@ -2902,6 +3094,7 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
         monotonic_started_at = time.monotonic()
         report_execution_context: ReportExecutionContext | None = None
         owns_working_state = False
+        state_machine: ReportScheduleStateMachine | None = None
         try:
             self.validate()
             if not self._model:
@@ -3061,13 +3254,17 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                         report_execution_context = replace(
                             report_execution_context, execution_claimed=True
                         )
-                ReportScheduleStateMachine(
+                # Entering on WORKING, the state machine may take a stuck
+                # execution over for an immediate retry; the boundary below
+                # asks it whether this run's own takeover matched the row.
+                state_machine = ReportScheduleStateMachine(
                     self._execution_id,
                     self._model,
                     self._scheduled_dttm,
                     report_execution_context,
                     execution_claim,
-                ).run()
+                )
+                state_machine.run()
 
             elapsed_seconds: float = (naive_utcnow() - start_time).total_seconds()
             logger.info(
@@ -3077,25 +3274,58 @@ class AsyncExecuteReportScheduleCommand(BaseCommand):
                 self._execution_id,
             )
         except (CommandException, SoftTimeLimitExceeded) as ex:
-            if self._model and owns_working_state:
+            took_over = (
+                state_machine is not None and state_machine.took_over_stuck_execution
+            )
+            if self._model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
                     self._model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
-                    report_execution_context,
+                    self._boundary_context(
+                        report_execution_context,
+                        owns_working_state,
+                        took_over,
+                    ),
                 )
             raise
         except Exception as ex:
-            if self._model and owns_working_state:
+            took_over = (
+                state_machine is not None and state_machine.took_over_stuck_execution
+            )
+            if self._model and (owns_working_state or took_over):
                 persist_owned_report_execution_terminal_error(
                     self._model.id,
                     self._execution_id,
                     str(ex) or type(ex).__name__,
                     type(ex).__name__,
-                    report_execution_context,
+                    self._boundary_context(
+                        report_execution_context,
+                        owns_working_state,
+                        took_over,
+                    ),
                 )
             raise ReportScheduleUnexpectedError(str(ex)) from ex
+
+    def _boundary_context(
+        self,
+        context: ReportExecutionContext | None,
+        owns_working_state: bool,
+        took_over: bool,
+    ) -> ReportExecutionContext | None:
+        """
+        Context for the terminal-error write at the command boundary.
+
+        A recovery entered on WORKING owns the schedule only if its own
+        takeover UPDATE matched the stuck row. An owner read cannot tell two
+        deliveries of one task id apart: the copy that lost the takeover race
+        would see the winner's owner (the same id) and write Error over the
+        live retry.
+        """
+        if context is not None and not owns_working_state and took_over:
+            return replace(context, execution_claimed=True)
+        return context
 
     def validate(self) -> None:
         # Validate/populate model exists

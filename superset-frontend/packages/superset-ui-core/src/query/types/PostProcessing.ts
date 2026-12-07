@@ -85,6 +85,8 @@ interface _PostProcessingBoxplot {
     metrics: string[];
     whisker_type: BoxPlotQueryObjectWhiskerType;
     percentiles?: [number, number];
+    density_points?: number;
+    density_bandwidth?: number;
   };
 }
 export type PostProcessingBoxplot =
@@ -98,6 +100,11 @@ interface _PostProcessingContribution {
     columns?: string[];
     rename_columns?: string[];
     contribution_totals?: Record<string, number>;
+    /**
+     * The rows are one page of a result limited to this many rows; the
+     * shares are of that window, whose totals the backend supplies.
+     */
+    window_row_limit?: number;
   };
 }
 export type PostProcessingContribution =
