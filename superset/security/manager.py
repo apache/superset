@@ -776,9 +776,20 @@ class SupersetUserApi(UserApi):
         )
         return self.response(200, message="User sessions terminated.")
 
+    def delete_headless(self, pk: int) -> Response:
+        from superset.daos.user import UserDeletionBlockedError
+
+        try:
+            return super().delete_headless(pk)
+        except UserDeletionBlockedError as ex:
+            # Release the locks the checks took before answering.
+            self.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_422(message=str(ex))
+
     def pre_delete(self, item: Model) -> None:
         from superset.daos.user import UserDAO
 
+        UserDAO.check_can_delete(item)
         item.roles = []
         # Rows written before the self-referencing audit columns were guarded
         # can point at themselves, which SQLAlchemy cannot order for DELETE
@@ -787,8 +798,7 @@ class SupersetUserApi(UserApi):
             if getattr(item, column, None) == item.id:
                 setattr(item, column, None)
         self.datamodel.session.flush()
-        UserDAO.release_references(item)
-        UserDAO._delete_subject(item.id)
+        UserDAO.prepare_delete(item)
 
     def post_add(self, item: Model) -> None:
         _log_audit_event(

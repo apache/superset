@@ -20,15 +20,28 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
+from flask import current_app
 from flask_appbuilder import Model
-from flask_appbuilder.security.sqla.models import User
-from sqlalchemy import Column, delete, ForeignKey, Table, update
+from flask_appbuilder.security.sqla.models import Role, User
+from sqlalchemy import Column, delete, ForeignKey, or_, Table, update
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db, security_manager
 from superset.models.user_attributes import UserAttribute
 
 logger = logging.getLogger(__name__)
+
+# Settings whose executors may name a fixed user account.
+_FIXED_EXECUTOR_SETTINGS = (
+    "ALERT_REPORTS_EXECUTORS",
+    "THUMBNAIL_EXECUTORS",
+    "CACHE_WARMUP_EXECUTORS",
+)
+
+
+class UserDeletionBlockedError(Exception):
+    """The user cannot be deleted right now; the message says what to change."""
+
 
 # What happens to a row that references a user when that user is deleted.
 #
@@ -117,9 +130,141 @@ class UserDAO(BaseDAO[User]):
     @classmethod
     def delete(cls, items: list[User]) -> None:
         for item in items:
-            cls.release_references(item)
-            cls._delete_subject(item.id)
+            cls.check_can_delete(item, together_with=items)
+        for item in items:
+            cls.prepare_delete(item)
         super().delete(items)
+
+    @classmethod
+    def check_can_delete(
+        cls, user: User, together_with: list[User] | None = None
+    ) -> None:
+        """
+        Refuse a delete the deployment could not recover from.
+
+        :param together_with: the users deleted in the same call, so that
+            deleting every administrator at once is caught too
+        :raises UserDeletionBlockedError: with the reason
+        """
+        from superset.tasks.types import FixedExecutor
+        from superset.utils.core import get_user_id
+
+        if get_user_id() == user.id:
+            raise UserDeletionBlockedError("You cannot delete your own account.")
+        for setting in _FIXED_EXECUTOR_SETTINGS:
+            for executor in current_app.config.get(setting) or []:
+                if (
+                    isinstance(executor, FixedExecutor)
+                    and executor.username == user.username
+                ):
+                    raise UserDeletionBlockedError(
+                        f"{user.username} is the fixed executor in {setting}; "
+                        "change that setting before deleting the account."
+                    )
+        admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
+        if admin_role_name not in {role.name for role in user.roles}:
+            return
+        # Lock the role row for the rest of the transaction, so that two
+        # deletes of the last two administrators cannot both pass this check.
+        db.session.query(Role).filter_by(
+            name=admin_role_name
+        ).with_for_update().one_or_none()
+        leaving = {u.id for u in together_with or ()} | {user.id}
+        remaining = (
+            db.session.query(User.id)
+            .join(User.roles)
+            .filter(
+                Role.name == admin_role_name,
+                User.active.is_(True),
+                User.id.notin_(leaving),
+            )
+            .count()
+        )
+        if remaining == 0:
+            raise UserDeletionBlockedError(
+                "Superset needs at least one active administrator, and this "
+                "is the last one."
+            )
+
+    @classmethod
+    def prepare_delete(cls, user: User) -> None:
+        """Everything that has to happen before the user row is deleted."""
+        cls.deactivate_orphaned_report_schedules(user)
+        cls.release_references(user)
+        cls._delete_subject(user.id)
+
+    @staticmethod
+    def deactivate_orphaned_report_schedules(user: User) -> None:
+        """
+        Deactivate the alerts and reports that would have nobody left to run as.
+
+        An executor is resolved from the schedule's creator, last modifier,
+        editors or explicit "run as" user. Every active schedule that involves
+        ``user`` is resolved again as if the user were already gone; one that
+        no longer resolves to anyone would otherwise stay active and fail on
+        every run.
+        """
+        from superset.commands.report.exceptions import (
+            ReportScheduleExecutorNotFoundError,
+        )
+        from superset.commands.report.execute import get_executor_user
+        from superset.reports.models import ReportSchedule, ReportScheduleType
+        from superset.reports.utils import get_dynamic_executor
+        from superset.subjects.models import report_schedule_editors, Subject
+
+        edited = (
+            db.session.query(report_schedule_editors.c.report_schedule_id)
+            .join(Subject, Subject.id == report_schedule_editors.c.subject_id)
+            .filter(Subject.user_id == user.id)
+        )
+        schedules = (
+            db.session.query(ReportSchedule)
+            .filter(
+                ReportSchedule.active.is_(True),
+                or_(
+                    ReportSchedule.created_by_fk == user.id,
+                    ReportSchedule.changed_by_fk == user.id,
+                    ReportSchedule.run_as_fk == user.id,
+                    ReportSchedule.run_alert_query_as_fk == user.id,
+                    ReportSchedule.id.in_(edited),
+                ),
+            )
+            .all()
+        )
+        if not schedules:
+            return
+
+        def resolves(schedule: ReportSchedule) -> bool:
+            executor, _ = get_executor_user(schedule)
+            if executor is None:
+                return False
+            if schedule.type == ReportScheduleType.ALERT:
+                try:
+                    query_executor = get_dynamic_executor(schedule, alert_query=True)
+                except ReportScheduleExecutorNotFoundError:
+                    return False
+                if query_executor is not None and not query_executor.is_active:
+                    return False
+            return True
+
+        # The resolvers skip inactive users, which is what this user is about
+        # to become. Flip the flag for the check only, without flushing it.
+        was_active = user.active
+        user.active = False
+        try:
+            with db.session.no_autoflush:
+                orphaned = [s for s in schedules if not resolves(s)]
+        finally:
+            user.active = was_active
+        for schedule in orphaned:
+            schedule.active = False
+            logger.info(
+                "Deactivated report schedule %s (%s): nobody left to run it "
+                "once user %s is deleted",
+                schedule.id,
+                schedule.name,
+                user.username,
+            )
 
     @classmethod
     def release_references(cls, user: User) -> None:
@@ -129,6 +274,11 @@ class UserDAO(BaseDAO[User]):
         See the comment above ``PERSONAL_STATE`` for the policy. Must run before
         the user row is deleted.
         """
+        # Lock the user row for the rest of the transaction. A request of this
+        # user that is still running cannot then add a reference between the
+        # cleanup below and the delete: an insert with a foreign key to this
+        # row waits for the lock, and fails once the row is gone.
+        db.session.query(type(user)).filter_by(id=user.id).with_for_update().one()
         # A user whose audit column points at itself cannot be ordered for
         # DELETE (``CircularDependencyError``); clear those in the loaded object.
         for column_name in _SELF_REFERENCE_COLUMNS:

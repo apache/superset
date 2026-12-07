@@ -122,7 +122,12 @@ def test_update_syncs_subject(
     assert subject.label == "Updated Admin"
 
 
-def test_delete_removes_subject(after_each: None) -> None:  # noqa: F811
+def test_delete_removes_subject(
+    admin_user: User,  # noqa: F811
+    after_each: None,  # noqa: F811
+) -> None:
+    # admin_user is another administrator, so the user deleted below is not
+    # the last one.
     role = db.session.query(security_manager.role_model).filter_by(name="Admin").one()
     user = UserDAO.create(
         attributes={
