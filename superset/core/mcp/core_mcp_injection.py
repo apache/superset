@@ -251,7 +251,9 @@ class _ToolPermissionProfile:
 
         A replacement is at least as restrictive as the tool it replaces when:
 
-        * it is protected whenever the original is protected;
+        * it is protected, whether or not the original is (``ALLOWED_UNPROTECTED``
+          is keyed on the tool name, so an unprotected replacement of an
+          allow-listed tool would run outside ``mcp_auth_hook``);
         * it checks the same ``class_permission_name`` and
           ``method_permission_name`` as the original, including none when the
           original checks none (FAB permissions are not ordered, so a different
@@ -265,8 +267,10 @@ class _ToolPermissionProfile:
         Returns an empty list when the profile is at least as restrictive.
         """
         problems: list[str] = []
-        if original.protected and not self.protected:
-            problems.append("protect=False, but the original tool is protected")
+        if not self.protected:
+            problems.append(
+                "protect=False, but every replacement must use protect=True"
+            )
         if (
             self.class_permission_name,
             self.method_permission_name,
@@ -538,9 +542,12 @@ def create_tool_decorator(  # noqa: C901
                     name=name,
                     replacement=_ToolPermissionProfile(
                         protected=protect,
-                        class_permission_name=class_permission_name,
+                        class_permission_name=class_permission_name
+                        or getattr(func, "_class_permission_name", None),
                         method_permission_name=(
-                            actual_method if class_permission_name else "read"
+                            actual_method
+                            if class_permission_name
+                            else getattr(func, "_method_permission_name", "read")
                         ),
                         manual_class_permissions=frozenset(
                             getattr(func, "_manual_class_permissions", ())

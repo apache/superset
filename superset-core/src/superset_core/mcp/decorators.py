@@ -94,7 +94,8 @@ def tool(
             name. Registration fails unless the replacement is at least as
             restrictive as the host tool:
 
-            - if the host tool is protected, the replacement must be too;
+            - the replacement must be protected (protect=True), even when
+              the host tool is not;
             - the replacement must declare the same class_permission_name as
               the host tool (none if the host tool declares none) and resolve
               to the same method_permission_name;

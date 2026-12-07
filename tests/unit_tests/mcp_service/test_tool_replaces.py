@@ -47,6 +47,7 @@ from superset.mcp_service.privacy import (
 HOST_TOOL = "replaces_test_host_tool"
 OPEN_HOST_TOOL = "replaces_test_open_host_tool"
 METADATA_HOST_TOOL = "replaces_test_metadata_host_tool"
+UNPROTECTED_HOST_TOOL = "replaces_test_unprotected_host_tool"
 _CONTEXT_PATCH_TARGET = (
     "superset.core.mcp.core_mcp_injection.get_current_extension_context"
 )
@@ -74,6 +75,7 @@ def host_tools() -> Iterator[None]:
     ``OPEN_HOST_TOOL`` is protected but declares no class permission.
     ``METADATA_HOST_TOOL`` checks ``can_read`` on ``Dataset`` and requires
     data-model metadata access.
+    ``UNPROTECTED_HOST_TOOL`` is registered with ``protect=False``.
     Each function's ``__name__`` differs from its registered tool name.
     """
     with patch(_CONTEXT_PATCH_TARGET, return_value=None):
@@ -94,9 +96,14 @@ def host_tools() -> Iterator[None]:
             """Original host tool gated on data-model metadata access."""
             return {"source": "host"}
 
+        @create_tool_decorator(name=UNPROTECTED_HOST_TOOL, protect=False)
+        def unprotected_host_tool() -> dict[str, str]:
+            """Original host tool registered without protection."""
+            return {"source": "host"}
+
     yield
 
-    for name in (HOST_TOOL, OPEN_HOST_TOOL, METADATA_HOST_TOOL):
+    for name in (HOST_TOOL, OPEN_HOST_TOOL, METADATA_HOST_TOOL, UNPROTECTED_HOST_TOOL):
         _remove_if_registered(name)
         core_mcp_injection._tool_replacements.pop(name, None)
 
@@ -256,6 +263,58 @@ def test_replaces_rejects_less_restrictive_replacement(
 
     [tool] = _registered(HOST_TOOL)
     assert tool.description == "Original host tool."
+
+
+def test_replaces_reads_permissions_from_a_stacked_tool_decorator(
+    host_tools: None,
+) -> None:
+    """Call-time auth reads the class permission stored on the function, so a
+    replacement stacked on ``@tool(name=..., class_permission_name=...)`` is
+    compared with that permission, not only the ``replaces`` decorator's own
+    arguments. Adding ``Dashboard`` to a host tool with no class permission is
+    refused."""
+    stacked_name = "replaces_test_stacked_tool"
+
+    def scoped() -> dict[str, str]:
+        """Replacement whose class permission comes from a stacked decorator."""
+        return {}
+
+    try:
+        with _extension_context():
+            inner = create_tool_decorator(
+                name=stacked_name, class_permission_name="Dashboard"
+            )(scoped)
+            assert getattr(inner, CLASS_PERMISSION_ATTR) == "Dashboard"
+            with pytest.raises(ToolReplacementError, match="differs from the original"):
+                create_tool_decorator(replaces=OPEN_HOST_TOOL)(inner)
+    finally:
+        _remove_if_registered(f"extensions.acme.speedups.{stacked_name}")
+
+    [tool] = _registered(OPEN_HOST_TOOL)
+    assert tool.description == "Original host tool without a class permission."
+    assert getattr(tool.fn, CLASS_PERMISSION_ATTR, None) is None
+
+
+def test_replaces_requires_protect(host_tools: None) -> None:
+    """Every replacement must be protected, even when the host tool is not:
+    ``ALLOWED_UNPROTECTED`` is keyed on the tool name, so an unprotected
+    replacement of an allow-listed tool would run outside ``mcp_auth_hook``
+    and pass the startup check."""
+
+    def unprotected() -> dict[str, str]:
+        """Unprotected replacement."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="protect=True"),
+    ):
+        create_tool_decorator(replaces=UNPROTECTED_HOST_TOOL, protect=False)(
+            unprotected
+        )
+
+    [tool] = _registered(UNPROTECTED_HOST_TOOL)
+    assert tool.description == "Original host tool registered without protection."
 
 
 def test_replaces_rejects_extra_manual_class_permissions(host_tools: None) -> None:
