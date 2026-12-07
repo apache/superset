@@ -1831,15 +1831,36 @@ describe('plugin-chart-table', () => {
             }),
           });
 
-        // Toggle ON: bars render everywhere, including the matched cell.
+        // The bar's color comes from a stylesheet rule, not an inline style.
+        // jsdom leaves an 8-digit hex out of `style.backgroundColor`, so read
+        // the declaration off the rule text.
+        const barColor = (bar: Element | null) =>
+          Array.from(document.styleSheets)
+            .flatMap(sheet => Array.from(sheet.cssRules))
+            .filter(
+              rule =>
+                rule instanceof CSSStyleRule &&
+                Array.from(bar!.classList).some(cls =>
+                  rule.selectorText.split(/[\s,>]+/).includes(`.${cls}`),
+                ),
+            )
+            .map(rule => rule.cssText.match(/background-color:\s*([^;]+)/)?.[1])
+            .find(Boolean);
+        const ruleColor = expect.stringMatching(/^#ACE1C4/i);
+
+        // Toggle ON: bars render everywhere, including the matched cell, and
+        // only the matched cell takes the rule's color.
         const barsOn = renderCellBars(props(true)).bars;
         expect(barsOn[0]).toBeTruthy();
         expect(barsOn[1]).toBeTruthy();
+        expect(barColor(barsOn[0])).toEqual(ruleColor);
+        expect(barColor(barsOn[1])).not.toEqual(ruleColor);
 
-        // Toggle OFF: only the cell matching the rule draws a bar;
-        // non-matching cells stay bare.
+        // Toggle OFF: only the cell matching the rule draws a bar, still in
+        // the rule's color; non-matching cells stay bare.
         const barsOff = renderCellBars(props(false)).bars;
         expect(barsOff[0]).toBeTruthy();
+        expect(barColor(barsOff[0])).toEqual(ruleColor);
         expect(barsOff[1]).toBeNull();
         expect(barsOff[2]).toBeNull();
       });
