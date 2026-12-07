@@ -231,6 +231,29 @@ def test_big_number_total_does_not_promote_granularity_sqla_column() -> None:
     assert query["columns"] == []
 
 
+def test_timeseries_includes_tooltip_metrics_in_query_and_pivot() -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    assert query["metrics"] == ["revenue", "orders"]
+    pivot = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "pivot"
+    )
+    assert pivot["options"]["aggregates"] == {
+        "revenue": {"operator": "mean"},
+        "orders": {"operator": "mean"},
+    }
+
+
 def test_build_context_sets_granularity_for_time_filtering() -> None:
     # Without a `granularity`, the `time_range` is inert downstream, so a legacy
     # chart with granularity_sqla + time_range would export its full history.
