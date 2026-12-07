@@ -1257,6 +1257,7 @@ def test_execute_sql_receives_the_dashboard_constraints() -> None:
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["table"]}),
         (
             "update_chart_preview",
             {"generate_preview": True, "preview_formats": ["ascii"]},
@@ -1276,6 +1277,15 @@ def test_authoring_data_previews_are_refused(
     ("tool_name", "request_dict"),
     [
         ("generate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        ("duplicate_chart", {"generate_preview": True, "preview_formats": ["url"]}),
+        (
+            "duplicate_chart",
+            {
+                "generate_preview": False,
+                "preview_formats": ["table"],
+                "save_chart": True,
+            },
+        ),
         ("generate_chart", {"generate_preview": False, "preview_formats": ["table"]}),
         ("update_chart", {"generate_preview": True, "preview_formats": ["table"]}),
     ],

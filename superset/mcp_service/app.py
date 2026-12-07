@@ -248,6 +248,7 @@ Chart Management:
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
+- duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
 - generate_chart: Create a chart preview, optionally saving it permanently with save_chart=True (requires write access)
 - generate_explore_link: Create an interactive explore URL (preferred for exploration)
 - update_chart: Update existing saved chart configuration (requires write access;
@@ -315,7 +316,7 @@ When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics
   (e.g., count, total_revenue)
 
 When building chart configurations
-(generate_chart, generate_explore_link, update_chart):
+(generate_chart, duplicate_chart, generate_explore_link, update_chart):
 - For raw columns: use {{"name": "col_name", "aggregate": "SUM"}}
 - For saved metrics: use {{"name": "metric", "saved_metric": true}}
   Do NOT add an aggregate when using saved_metric=true
@@ -572,9 +573,27 @@ update_chart semantics:
 - Changing chart_type keeps only the datasource, filters, time range and a few
   shared display settings (color scheme, number/date/currency format, legend);
   give a complete config for the new type.
-To copy a chart, read it the same way, then call generate_chart with
-dataset_id=<datasource_id> (or view_id=<datasource_id> when datasource_type
-is "semantic_view") and a config rebuilt from its form_data.
+To copy a saved chart, read get_chart_info first, then use duplicate_chart with
+its identifier (prefer UUID). Omit config for an exact copy. Do not rebuild it
+with generate_chart or update the original.
+For a metric swap, verify replacements on the same dataset. Mixed requires the
+existing x and COMPLETE desired y/y_secondary arrays, including untouched
+metrics in their original order. Dataset saved metrics require
+{{"name":"<exact metric name>","saved_metric":true}}; never reinterpret them as
+SUM(column). Keep untouched adhoc expressions, aggregates, exact labels and label
+provenance; do not invent labels or change label_colors.
+Omit unchanged optional controls to preserve comparisons, time range, filters,
+formats, markers, colors, axes and legend. Leave save_chart=false unless saving
+was explicitly requested. To save, repeat the IDENTICAL preview config with
+save_chart=true and the requested name. In clients with a Confirm/Cancel card,
+the card authorizes execution. Never claim saved while pending or
+is_unsaved_state=true; show the returned URL.
+Copies are standalone. Semantic overrides follow update_chart validation and
+reselection guidance. Under dashboard scope, follow existing update rules:
+no-config copies, omitted saved predicates and Mixed/unmappable requests may be
+refused. Explain guidance; never rebuild a lossy copy, invent empty filters or
+bypass scope. Saving re-reads source state, not a frozen preview snapshot.
+New metric labels can produce new series colors; retained labels stay intact.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 
@@ -623,7 +642,7 @@ Input format:
 {_feature_availability}Permission Awareness:
 {_instance_info_role_bullet}- ALWAYS check the user's roles BEFORE suggesting write operations (creating datasets,
   charts, or dashboards). SQL execution is a separate permission — see execute_sql below.
-- Write tools (generate_chart, generate_dashboard, update_chart, update_dashboard,
+- Write tools (generate_chart, duplicate_chart, generate_dashboard, update_chart, update_dashboard,
   duplicate_dashboard, create_dataset, create_virtual_dataset, update_dataset,
   create_dataset_column, update_dataset_column, delete_dataset_column,
   create_dataset_metric, delete_dataset_metric, update_dataset_metric,
@@ -928,6 +947,7 @@ from superset.mcp_service.chart import (  # noqa: F401, E402
 )
 from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     delete_chart,
+    duplicate_chart,
     generate_chart,
     get_chart_data,
     get_chart_info,

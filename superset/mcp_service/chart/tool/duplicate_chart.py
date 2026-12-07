@@ -122,9 +122,13 @@ async def duplicate_chart(  # noqa: C901
     """Copy a saved chart, preserving native settings omitted from optional config.
 
     Use the source UUID or numeric ID. Config merges like update_chart, without
-    rebinding the datasource. Mixed overrides require x and complete y and
-    y_secondary arrays; saved metrics require saved_metric=true. Omit config
-    for an exact copy. No dashboards, tags or source ownership are inherited.
+    rebinding the datasource.
+
+    Mixed overrides require x and complete y and y_secondary arrays; saved
+    metrics require saved_metric=true.
+
+    Omit config for an exact copy. No dashboards, tags or source ownership
+    are inherited.
 
     Preview creates no chart. To save, repeat identical config with save_chart=true.
     Saving re-reads the source, not a frozen preview snapshot. URL is the full
@@ -348,7 +352,7 @@ async def duplicate_chart(  # noqa: C901
             ).run()
             if not form_data_key:
                 raise ValueError("Form data cache did not return a key")
-        except (CommandException, SQLAlchemyError, ValueError) as ex:
+        except (CommandException, SQLAlchemyError, ValueError):
             if chart_id is None:
                 raise
             logger.warning(
@@ -357,7 +361,7 @@ async def duplicate_chart(  # noqa: C901
                 exc_info=True,
             )
             warnings.append(
-                f"Chart saved, but preview caching failed: {safe_error(ex).message}"
+                "Chart saved, but preview caching failed. Use the saved chart URL."
             )
         explore_url = (
             f"{base_url}/explore/?slice_id={chart_id}"

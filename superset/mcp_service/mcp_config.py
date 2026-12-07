@@ -462,6 +462,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "duplicate_dashboard",
         "execute_sql",
         "generate_chart",
+        "duplicate_chart",
         "generate_dashboard",
         "generate_explore_link",
         "manage_dashboard_certification",

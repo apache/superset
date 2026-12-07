@@ -1195,6 +1195,13 @@ def _gate_generate_chart(request: Any, scope: DashboardScope) -> Any:
     return request
 
 
+def _gate_duplicate_chart(request: Any, scope: DashboardScope) -> Any:
+    """Apply creation's data-preview gate, not update's in-place write gate."""
+    if _field(request, "generate_preview") and _wants_data_preview(request):
+        raise _refuse_data_preview("duplicate_chart")
+    return request
+
+
 def _gate_update_chart(request: Any, scope: DashboardScope) -> Any:
     # generate_preview=True only returns an Explore link; False saves the edit.
     if not _field(request, "generate_preview"):
@@ -1270,6 +1277,7 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
     "get_table": _rewrite_get_table,
     "execute_sql": _rewrite_execute_sql,
     "generate_chart": _gate_generate_chart,
+    "duplicate_chart": _gate_duplicate_chart,
     "update_chart": _gate_update_chart,
     "update_chart_preview": _gate_update_chart_preview,
     **{name: _refuse_while_scoped(name) for name in DEFINITION_CHANGING_TOOLS},

@@ -69,6 +69,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "find_users": "users",
     "generate_bug_report": "report",
     "generate_chart": "chart",
+    "duplicate_chart": "chart",
     "generate_dashboard": "dashboard",
     "generate_explore_link": "form_data_key",
     "get_annotation_layer_info": "descr",
@@ -169,6 +170,7 @@ MUTATING_TOOLS = {
     "delete_dataset_column",
     "delete_dataset_metric",
     "duplicate_dashboard",
+    "duplicate_chart",
     "execute_sql",
     "generate_chart",
     "generate_dashboard",
@@ -308,6 +310,7 @@ def _run(coro):
 # Their optional fields must not advertise a default, or a client that
 # materialises defaults sends nulls for everything the caller never named.
 OMITTED_MEANS_UNCHANGED_TOOLS = (
+    "duplicate_chart",
     "update_chart",
     "update_dashboard",
     "update_dataset",

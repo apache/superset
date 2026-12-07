@@ -2830,3 +2830,84 @@ Blank saved-query labels and explicit blank dashboard renames return
 titles. Omit an update field to retain the existing value.
 Chart creation and updates reject names reduced entirely to disallowed content;
 partial sanitization returns a warning alongside the normalized name.
+
+### Copying saved charts without rebuilding their settings
+
+Use `get_chart_info` to inspect a source chart, then `duplicate_chart`. Unlike
+reconstructing a chart with `generate_chart`, copying starts from its saved native
+settings, including controls not represented in the simplified chart config.
+It does not include unsaved Explore edits or transient dashboard overlays.
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "chart_name": "Copy of revenue"
+  }
+}
+```
+
+By default this creates an **unsaved, standalone Explore preview**, not a database
+chart. Its URL contains a form-data cache key, never the source chart ID. Saving
+that preview in Explore creates a new chart, rather than editing the source.
+To save directly, repeat the same request with `save_chart: true`. The copy has a
+fresh ID/UUID and ordinary creation ownership/sharing defaults. It inherits no
+source dashboard attachments, tags, certification or external-management state.
+
+Optional `config` overrides use the same merge and validation rules as
+`update_chart`. There is no datasource rebinding or dashboard placement input;
+unknown top-level fields are rejected. For a Mixed chart metric swap, provide the
+existing `x` and the **complete desired** primary and secondary metric lists:
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "config": {
+      "chart_type": "mixed_timeseries",
+      "x": { "name": "order_date" },
+      "y": [
+        { "name": "new_revenue", "saved_metric": true },
+        { "name": "sales", "aggregate": "SUM", "label": "SUM(sales)", "has_custom_label": false }
+      ],
+      "y_secondary": [{ "name": "new_margin", "saved_metric": true }]
+    }
+  }
+}
+```
+
+Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
+expressions, aggregates, labels and label provenance. Omit unchanged optional
+controls to retain comparisons (including YoY and percentage comparison), custom
+time ranges, filters and formatting. A supplied grouping or predicate replaces
+its whole role family, including legacy aliases; an explicit empty list clears
+that role. Changing chart type uses the existing bounded cross-visualization
+merge, not the same-type fidelity guarantee. New metric labels can naturally
+produce new series colors; no color remapping is invented.
+
+Both preview and save require Chart write capability, normal source visibility
+and datasource access; source editorship is not additionally required. Only table
+datasets and semantic views are supported, as for creation. Semantic overrides
+use the existing validation/reselection rules. The resulting chart type must be
+enabled, even for an exact copy of a disabled source type. Active dashboard-scope
+controls can refuse data previews; clients enforcing source-bound update scope
+may also refuse no-config, omitted-predicate or Mixed/unmappable requests. Follow
+the returned guidance rather than rebuilding a lossy copy or bypassing scope.
+
+Limitations:
+
+- Save re-reads the source. Repeat the **identical preview config**, but do not
+  assume source settings are frozen between preview and save. Client approval
+  authorizes arguments, not a source revision.
+- `generate_preview` controls output, not persistence. `save_chart` alone decides
+  whether to insert a new chart. Both flags cannot be false.
+- URL is the full Mixed preview. Existing `ascii`, `table` and `vega_lite`
+  representations may show Query A only; rendering failures are reported in
+  `preview_errors` without undoing a successful save.
+- Direct save preserves `description` and `cache_timeout`, including zero/null.
+  Manual preview → Explore Save does not carry these model-only fields.
+- Saved query contexts are regenerated from final settings and bound to the new
+  chart, never copied from the source. Proven semantic selection versions travel
+  with every query. If a context cannot be derived reliably, the copy preserves
+  its settings but returns a warning and no `api_endpoints.data`. Re-save it in
+  Explore before using saved-data/report/CSV paths that require stored context.

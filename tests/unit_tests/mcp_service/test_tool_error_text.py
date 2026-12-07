@@ -392,15 +392,15 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
-        "update_chart",
+        "_resolve_and_normalize_update_config",
         "GanttSemanticNormalizationError",
-        6,
+        2,
     ): "Gantt column-role validation text written by the MCP",
     (
         "chart/tool/update_chart.py",
-        "update_chart",
+        "_resolve_and_normalize_update_config",
         "ValueError",
-        2,
+        1,
     ): "wraps only the chart plugin's resolve_update_config",
     (
         "chart/tool/update_chart_preview.py",

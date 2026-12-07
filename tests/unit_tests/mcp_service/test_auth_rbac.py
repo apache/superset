@@ -751,3 +751,22 @@ def test_ignored_scopes_default_leaves_scoped_tokens_enforced(app_context) -> No
     g.user = MagicMock(username="editor")
     with _patch_token_scopes(["openid"]):
         assert check_tool_permission(_make_tool_func()) is False
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_duplicate_chart_uses_creation_write_capability(
+    app_context, allowed: bool
+) -> None:
+    """Copy previews and saves share generate_chart's Chart/write permission."""
+    from superset.mcp_service.chart.tool.duplicate_chart import duplicate_chart
+    from superset.mcp_service.chart.tool.generate_chart import generate_chart
+
+    g.user = MagicMock(username="chart_author")
+    for func in (duplicate_chart, generate_chart):
+        assert getattr(func, CLASS_PERMISSION_ATTR) == "Chart"
+        assert getattr(func, METHOD_PERMISSION_ATTR) == "write"
+        sm = MagicMock()
+        sm.can_access.return_value = allowed
+        with patch("superset.mcp_service.auth.security_manager", sm):
+            assert check_tool_permission(func) is allowed
+            sm.can_access.assert_called_with("can_write", "Chart")

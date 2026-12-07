@@ -417,6 +417,7 @@ def test_allow_listed_tools_permitted_for_guest(
         "create_dataset",
         "update_dashboard",
         "generate_chart",
+        "duplicate_chart",
     ],
 )
 def test_non_allow_listed_tools_denied_to_guest(
