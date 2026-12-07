@@ -571,7 +571,7 @@ def test_cache_key_normalizes_every_in_filter(mocker: MockerFixture) -> None:
     _template_processing_on(mocker)
     table = _table()
 
-    def query_object(first: list[str], second: list[str]) -> QueryObject:
+    def query_object(first: Any, second: Any) -> QueryObject:
         return QueryObject(
             datasource=table,
             row_limit=1,
