@@ -126,8 +126,8 @@ test('identifies validation errors on the input for assistive technology', () =>
   expect(errorId).toBeTruthy();
   const error = document.getElementById(errorId as string);
   expect(error).toHaveTextContent('must be a number');
-  expect(error).toHaveAttribute('role', 'alert');
-  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(error).not.toHaveAttribute('role');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getAllByText('must be a number')).toHaveLength(1);
 });
 

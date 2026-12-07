@@ -242,12 +242,11 @@ const ControlHeader: FC<ControlHeaderProps> = ({
             </span>
           )}
         </FormLabel>
+        {/* Not a live region: controls often start invalid, so an alert
+            would announce on load. The control input references this text
+            through aria-describedby instead. */}
         {validationErrors?.length > 0 && (
-          <span
-            id={errorId ?? fallbackErrorId}
-            role="alert"
-            css={screenReaderOnly}
-          >
+          <span id={errorId ?? fallbackErrorId} css={screenReaderOnly}>
             {validationErrors.join(' ')}
           </span>
         )}

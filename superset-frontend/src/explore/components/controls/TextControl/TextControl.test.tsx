@@ -322,8 +322,8 @@ test('identifies validation errors on the input for assistive technology', () =>
   expect(errorId).toBeTruthy();
   const error = document.getElementById(errorId as string);
   expect(error).toHaveTextContent('cannot be empty');
-  expect(error).toHaveAttribute('role', 'alert');
-  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(error).not.toHaveAttribute('role');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getAllByText('cannot be empty')).toHaveLength(1);
 });
 
