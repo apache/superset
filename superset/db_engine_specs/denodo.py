@@ -166,7 +166,7 @@ class DenodoEngineSpec(BaseEngineSpec, BasicParametersMixin):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         # GETTIMEFROMMILLIS expects milliseconds since the epoch
-        return "GETTIMEFROMMILLIS({col} * 1000)"
+        return "GETTIMEFROMMILLIS(({col}) * 1000)"
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:

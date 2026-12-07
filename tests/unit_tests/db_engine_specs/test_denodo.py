@@ -59,7 +59,7 @@ def test_convert_dttm(
     [
         # GETTIMEFROMMILLIS takes milliseconds since the epoch, so epoch
         # seconds have to be scaled up before being passed in.
-        ("epoch_to_dttm", "GETTIMEFROMMILLIS(epoch_dttm * 1000)"),
+        ("epoch_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm) * 1000)"),
         ("epoch_ms_to_dttm", "GETTIMEFROMMILLIS(epoch_dttm)"),
         ("epoch_us_to_dttm", "GETTIMEFROMMILLIS((epoch_dttm/1000))"),
     ],
