@@ -286,7 +286,20 @@ def test_explicit_query_b_time_edit_replaces_saved_temporal_filter(
     ):
         mapped = map_config_to_form_data(config, 22)
     result = merge_form_data_for_update(original, mapped, config)
-    assert result["adhoc_filters_b"] == []
+    expected_filter = {
+        **original["adhoc_filters_b"][0],
+        "comparator": time_range or "No filter",
+    }
+    assert result["adhoc_filters_b"] == [expected_filter]
+    from superset.commands.chart.query_context_builder import build_query_context_config
+
+    context = build_query_context_config(result, "mixed_timeseries", 22)
+    assert context is not None
+    assert {
+        "col": "order_date",
+        "op": "TEMPORAL_RANGE",
+        "val": time_range or "No filter",
+    } in context["queries"][1]["filters"]
     assert result["time_range_b"] == time_range
     assert result["adhoc_filters"] == original["adhoc_filters"]
 

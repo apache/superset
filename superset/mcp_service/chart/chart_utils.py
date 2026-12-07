@@ -2772,17 +2772,17 @@ def finalize_mixed_timeseries_update_form_data(  # noqa: C901
     return merged
 
 
-def _retain_mixed_temporal_filters(
+def _retain_mixed_temporal_filters(  # noqa: C901
     existing: Mapping[str, Any],
     mapped: Mapping[str, Any],
     merged: Dict[str, Any],
     config: MixedTimeseriesChartConfig,
 ) -> None:
-    """Keep Explore's time window independent of ordinary predicate replacement."""
+    """Apply caller time edits to native predicates, never inferred default ranges."""
     fields_set = config.model_fields_set
-    for suffix, filter_fields, time_fields in (
-        ("", {"filters"}, {"temporal_column", "time_range"}),
-        ("_b", {"filters_secondary", "adhoc_filters_b"}, {"time_range_b"}),
+    for suffix, filter_fields, column_field in (
+        ("", {"filters"}, "temporal_column"),
+        ("_b", {"filters_secondary", "adhoc_filters_b"}, "granularity_sqla_b"),
     ):
         key = f"adhoc_filters{suffix}"
         previous = existing.get(key)
@@ -2791,29 +2791,68 @@ def _retain_mixed_temporal_filters(
         replace_filters = bool(filter_fields & fields_set) and (
             bool(suffix) or config.filters is not None
         )
-        replace_time = bool(time_fields & fields_set)
-        if not replace_filters and not replace_time:
+        range_field = f"time_range{suffix}"
+        range_set = range_field in fields_set
+        column_set = column_field in fields_set
+        if not replace_filters and not range_set and not column_set:
             continue
         temporal = [
-            filter_
-            for filter_ in previous
-            if isinstance(filter_, dict)
-            and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE.value
+            dict(filter_) for filter_ in previous if _is_temporal_filter(filter_)
         ]
         if not temporal:
             continue
-        generated = mapped.get(key) if replace_filters else None
-        # A supplied native temporal predicate is itself an explicit time edit.
-        replace_time = replace_time or any(
-            isinstance(filter_, dict)
-            and filter_.get("operator") == FilterOperator.TEMPORAL_RANGE.value
-            for filter_ in generated or []
+        # Only the caller's native filters convey explicit temporal intent.
+        # A mapped TEMPORAL_RANGE with "No filter" may just be a default binding.
+        native_temporal = (
+            [
+                filter_
+                for filter_ in (config.adhoc_filters_b or [])
+                if _is_temporal_filter(filter_)
+            ]
+            if suffix and "adhoc_filters_b" in fields_set
+            else []
         )
-        merged[key] = _merge_preserved_adhoc_filters(
-            {"adhoc_filters": temporal if replace_filters else previous},
-            {"adhoc_filters": generated},
-            drop_existing_temporal=replace_time,
-        )
+        if native_temporal:
+            temporal = native_temporal
+        else:
+            column = getattr(config, column_field) if column_set else None
+            old_subject = (
+                existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
+                or existing.get(f"granularity_sqla{suffix}")
+                or existing.get("x_axis")
+            )
+            for index, filter_ in enumerate(temporal):
+                if column and (
+                    len(temporal) == 1 or filter_.get("subject") == old_subject
+                ):
+                    # The new binding wins, but its neutral mapper comparator
+                    # must not erase the saved range on a column-only edit.
+                    binding = next(
+                        (
+                            f
+                            for f in mapped.get(key, []) or []
+                            if _is_temporal_filter(f) and f.get("subject") == column
+                        ),
+                        filter_,
+                    )
+                    temporal[index] = {
+                        **binding,
+                        "subject": column,
+                        "comparator": filter_.get("comparator", NO_TIME_RANGE),
+                    }
+                if range_set:
+                    temporal[index]["comparator"] = (
+                        getattr(config, range_field) or NO_TIME_RANGE
+                    )
+            if column_set and column is None and not suffix:
+                # Explicit null disables the primary dashboard time binding.
+                temporal = []
+        # A top-level time_range alone does not constrain a categorical query.
+        # Keep the actual date predicates, including "No filter" for range clears.
+        merged[key] = [
+            *(_without_temporal_filters(merged.get(key)) or []),
+            *temporal,
+        ]
 
 
 def _same_native_metric(previous: Any, requested: Any) -> bool:

@@ -754,3 +754,123 @@ async def test_copy_unmodeled_type_error_is_creation_guidance(
     assert "NoneType" not in response.error.message
     copy_env["create"].assert_not_called()
     copy_env["cache"].assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["update", "duplicate"])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "range_b",
+        "clear_b",
+        "neutral_b",
+        "column_a",
+        "column_b",
+        "column_and_range_b",
+        "filters_a",
+        "filters_b",
+        "native_range_b",
+    ],
+)
+async def test_mixed_temporal_intent_reaches_queries(
+    copy_env: dict[str, Any],
+    mocker: MockerFixture,
+    operation: str,
+    save: bool,
+    case: str,
+) -> None:
+    """Real mapping distinguishes explicit time edits from neutral inferred bindings."""
+    from superset.commands.chart.query_context_builder import build_query_context_config
+    from superset.mcp_service.chart.schemas import UpdateChartRequest
+
+    data = copy_env["data"]
+    original_range = data["adhoc_filters"][0]["comparator"]
+    expected = [("order_date", original_range), ("order_date", original_range)]
+    overrides: dict[str, Any] = {}
+    if case in {"range_b", "clear_b", "neutral_b", "column_and_range_b"}:
+        value = {"clear_b": None, "neutral_b": "No filter"}.get(case, "Last year")
+        overrides["time_range_b"] = value
+        expected[1] = ("order_date", value or "No filter")
+    if case in {"column_a", "column_b", "column_and_range_b"}:
+        index = 0 if case == "column_a" else 1
+        overrides["temporal_column" if index == 0 else "granularity_sqla_b"] = (
+            "ship_date"
+        )
+        expected[index] = ("ship_date", expected[index][1])
+    if case in {"filters_a", "filters_b"}:
+        # A categorical axis causes the mapper to infer a neutral main-date
+        # binding. It is not an instruction to clear either saved time window.
+        data.update(x_axis="region", granularity_sqla=None, time_grain_sqla=None)
+        overrides.update(x={"name": "region"})
+        overrides["filters" if case == "filters_a" else "filters_secondary"] = []
+    if case == "native_range_b":
+        overrides["adhoc_filters_b"] = [
+            {**data["adhoc_filters_b"][0], "comparator": "No filter"}
+        ]
+        expected[1] = ("order_date", "No filter")
+    copy_env["source"].params = json.dumps(data)
+    before = copy_env["source"].params
+    mocker.patch(
+        "superset.mcp_service.chart.chart_utils._find_dataset_by_id_or_uuid",
+        return_value=Mock(main_dttm_col="order_date"),
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        side_effect=lambda column, *args, **kwargs: (
+            column in {"order_date", "ship_date"}
+        ),
+    )
+    config = mixed_yoy_percentage_config(**overrides)
+    if operation == "duplicate":
+        result = await module.duplicate_chart(
+            DuplicateChartRequest(
+                identifier=42, config=config, save_chart=save, generate_preview=not save
+            ),
+            AsyncMock(),
+        )
+        assert result.success, result.error
+        actual = (
+            json.loads(copy_env["create"].call_args.args[0]["params"])
+            if save
+            else json.loads(copy_env["cache"].call_args.args[0].form_data)
+        )
+    else:
+        update = importlib.import_module("superset.mcp_service.chart.tool.update_chart")
+        mocker.patch.object(
+            update, "find_chart_by_identifier", return_value=copy_env["source"]
+        )
+        mocker.patch(
+            "superset.mcp_service.auth.check_chart_data_access",
+            return_value=copy_env["access"].return_value,
+        )
+        mocker.patch.object(
+            update, "_validate_update_against_target", return_value=None
+        )
+        cache = mocker.patch.object(
+            update,
+            "_create_preview_url",
+            return_value=("http://localhost/explore/?form_data_key=key", "key", []),
+        )
+        write = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+        write.return_value.run.return_value = copy_env["source"]
+        result = await update.update_chart(
+            UpdateChartRequest(
+                identifier=42,
+                config=config,
+                generate_preview=not save,
+                preview_formats=[],
+            ),
+            AsyncMock(),
+        )
+        assert result.success, result.error
+        actual = (
+            json.loads(write.call_args.args[1]["params"])
+            if save
+            else cache.call_args.args[1]
+        )
+    assert copy_env["source"].params == before
+    context = build_query_context_config(actual, "mixed_timeseries", 22)
+    assert context is not None
+    for query, (column, comparator) in zip(context["queries"], expected, strict=True):
+        temporal = [f for f in query["filters"] if f["op"] == "TEMPORAL_RANGE"]
+        assert temporal == [{"col": column, "op": "TEMPORAL_RANGE", "val": comparator}]

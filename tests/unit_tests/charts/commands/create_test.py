@@ -183,7 +183,10 @@ def test_context_binding_failure_rolls_back_creation(
     assert session.query(Slice).count() == 0
 
 
-@pytest.mark.parametrize("override", [False, True])
+@pytest.mark.parametrize(
+    "override,time_edit",
+    [(False, None), (True, None), (True, "2025-01-01 : 2026-01-01")],
+)
 async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     app: Any,
     session: Session,
@@ -191,6 +194,7 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     tmp_path: Any,
     full_api_access: None,
     override: bool,
+    time_edit: str | None,
 ) -> None:
     """Read a real saved two-query copy against a temporary SQLite datasource."""
     from unittest.mock import Mock
@@ -261,7 +265,12 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     mocker.patch.object(security_manager, "raise_for_access")
     mocker.patch("superset.commands.chart.create.populate_subjects")
     created = await _save_copy_via_tool(
-        source, mixed_yoy_percentage_config() if override else None, mocker, session
+        source,
+        mixed_yoy_percentage_config(**({"time_range_b": time_edit} if time_edit else {}))
+        if override
+        else None,
+        mocker,
+        session,
     )
     api = ChartDataRestApi()
     api.datamodel = Mock()
@@ -289,12 +298,20 @@ async def test_bound_mixed_yoy_percentage_copy_saved_data_endpoint(
     assert stored["queries"][1]["metrics"] == (
         ["new_secondary"] if override else params["metrics_b"]
     )
-    for query in stored["queries"]:
+    for index, query in enumerate(stored["queries"]):
+        comparator = (
+            time_edit
+            if index == 1 and time_edit
+            else params["adhoc_filters"][0]["comparator"]
+        )
         assert any(
-            f["op"] == "TEMPORAL_RANGE"
-            and f["val"] == params["adhoc_filters"][0]["comparator"]
+            f["op"] == "TEMPORAL_RANGE" and f["val"] == comparator
             for f in query["filters"]
         )
+    if time_edit:
+        # Validate executed SQL, not merely a top-level range ignored by SQL.
+        assert "2026-01-01" in payload["result"][1]["query"]
+        assert "2026-02-01" not in payload["result"][1]["query"]
     assert any(
         operator["operation"] == "compare"
         and operator["options"]["compare_type"] == "percentage"
