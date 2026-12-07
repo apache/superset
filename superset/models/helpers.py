@@ -8185,11 +8185,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         utils.FilterOperator.NOT_LIKE,
                         utils.FilterOperator.NOT_ILIKE,
                     }:
-                        # Native UUID columns report GenericDataType.STRING but
-                        # reject LIKE/ILIKE without a cast (see issue #41795)
+                        # Native UUID columns (see issue #41795) and TIME columns
+                        # report GenericDataType.STRING but reject LIKE/ILIKE
+                        # without a cast on engines such as PostgreSQL
                         needs_string_cast_for_like: bool = (
                             target_generic_type != GenericDataType.STRING
                             or is_uuid_native_type(col_type)
+                            or (
+                                col_spec is not None
+                                and isinstance(col_spec.sqla_type, sa.types.Time)
+                            )
                         )
                         # NULL rows are identified on the column itself, not on
                         # its string cast.

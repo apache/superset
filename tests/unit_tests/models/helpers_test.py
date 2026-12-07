@@ -6223,6 +6223,49 @@ def test_like_filter_on_uuid_column_casts_to_string(
     )
 
 
+@pytest.mark.parametrize(
+    "native_type",
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+)
+@pytest.mark.parametrize(
+    "op",
+    ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"],
+)
+def test_like_filter_on_time_column_casts_to_string(
+    database: Database, native_type: str, op: str
+) -> None:
+    """
+    LIKE-family filters on TIME columns must cast the column to string.
+
+    TIME (time of day only) maps to ``GenericDataType.STRING`` rather than
+    temporal, so the generic-type guard alone skips the string cast, but
+    PostgreSQL rejects LIKE/ILIKE against a raw TIME column ("operator does
+    not exist: time ~~* unknown"). Like native UUID columns, it gets the cast.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[{"col": "opens_at", "op": op, "val": "09:%"}],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    assert any(isinstance(node, Cast) for node in iterate(whereclause)), (
+        f"Expected a Cast node in the filter expression: {whereclause}"
+    )
+
+
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
     """
     LIKE-family filters on plain string columns must not add a redundant cast.
