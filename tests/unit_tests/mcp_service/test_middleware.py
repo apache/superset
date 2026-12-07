@@ -672,6 +672,52 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["data"]) < 200
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "tool_name", ["query_dataset", "get_chart_data", "execute_sql"]
+    )
+    @pytest.mark.parametrize("row_width", [100, 1000])
+    async def test_tight_row_budget_includes_truncation_metadata(
+        self, tool_name: str, row_width: int
+    ) -> None:
+        """Return a bounded prefix, including zero rows when only metadata fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        middleware = ResponseSizeGuardMiddleware(max_bytes=500)
+        context = MagicMock()
+        context.message.name = tool_name
+        context.message.arguments = {}
+        field = "rows" if tool_name == "execute_sql" else "data"
+        response = {
+            field: [{"value": "x" * row_width}] * 200,
+            "row_count": 200,
+            "summary": "200 rows returned",
+            "warnings": ["Existing warning"],
+            "truncated": False,
+            "total_rows": 200,
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+
+        assert get_response_size_bytes(result) <= 500
+        assert result["row_count"] == len(result[field]) < 200
+        assert bool(result[field]) is (row_width == 100)
+        assert result["truncated"] is True
+        assert result["warnings"][0] == "Existing warning"
+        if tool_name == "query_dataset":
+            assert result["total_rows"] is None
+            assert f"{result['row_count']} rows returned" in result["summary"]
+            assert "truncated" in result["summary"]
+            assert len(result["warnings"]) == 2
+            assert result["warnings"][-1] not in result["_truncation_notes"]
+
+    @pytest.mark.asyncio
     async def test_truncates_get_chart_data_rows(self) -> None:
         """get_chart_data should truncate rows, not raise ToolError."""
         middleware = ResponseSizeGuardMiddleware(max_bytes=500)
@@ -880,13 +926,11 @@ class TestResponseSizeGuardMiddleware:
         assert len(result["csv_data"]) < len(large_response["csv_data"])
 
     @pytest.mark.asyncio
-    async def test_data_query_blocks_when_single_row_still_exceeds_limit(self) -> None:
+    async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
         """Should raise ToolError, not ship an over-budget response.
 
-        ``_bisect_row_limit`` always keeps at least one row when the
-        original list is non-empty, even if that one row alone exceeds the
-        byte limit. The middleware must re-check the truncated size and
-        fall back to the hard error rather than treating this as success.
+        Even the empty-row response needs truncation metadata. The middleware
+        must reject it if that metadata alone exceeds the byte limit.
         """
         middleware = ResponseSizeGuardMiddleware(max_bytes=50)
 
@@ -908,6 +952,38 @@ class TestResponseSizeGuardMiddleware:
             pytest.raises(ToolError),
         ):
             await middleware.on_call_tool(context, call_next)
+
+    @pytest.mark.asyncio
+    async def test_multi_query_metadata_fits_without_any_rows(self) -> None:
+        """Multi-query charts can return their metadata when no row fits."""
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
+
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.message.arguments = {}
+        response = {
+            "data": [{"value": "x" * 1000}],
+            "row_count": 1,
+            "query_results": [
+                {"data": [{"value": "x" * 1000}], "row_count": 1},
+                {"data": [{"value": "y" * 1000}], "row_count": 1},
+            ],
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await ResponseSizeGuardMiddleware(max_bytes=500).on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+        assert get_response_size_bytes(result) <= 500
+        assert result["data"] == []
+        assert result["row_count"] == 0
+        assert all(query["data"] == [] for query in result["query_results"])
+        assert all(query["row_count"] == 0 for query in result["query_results"])
+        assert "0 of 2 rows" in result["_truncation_notes"][0]
 
     @pytest.mark.asyncio
     async def test_data_query_under_limit_passes_through(self) -> None:
