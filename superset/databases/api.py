@@ -38,6 +38,7 @@ from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
+from shillelagh.exceptions import Error as ShillelaghError
 from sqlalchemy.exc import NoSuchTableError, OperationalError, SQLAlchemyError
 
 from superset import event_logger
@@ -923,6 +924,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -968,6 +971,19 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             raise
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except sshtunnel.BaseSSHTunnelForwarderError:
+            # let the app-level handler return its structured 400
+            raise
+        except Exception as ex:
+            # Driver-specific connection failures (e.g. a MongoDB auth or TLS
+            # error) aren't SQLAlchemy OperationalErrors and would otherwise
+            # escape as an unhandled 500. They're a customer-config problem,
+            # not a Superset bug, so report them as a 4xx with a warning.
+            logger.warning("Unexpected error fetching schemas", exc_info=True)
+            return json_error_response(
+                database.db_engine_spec.extract_errors(ex),
+                status=422,
+            )
 
     @expose("/<int:pk>/tables/")
     @protect()
@@ -1085,7 +1101,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         self.incr_stats("init", self.table_metadata_deprecated.__name__)
         try:
             table_info = get_table_metadata(database, Table(table_name, schema_name))
-        except SQLAlchemyError as ex:
+        except (SQLAlchemyError, ShillelaghError) as ex:
             self.incr_stats("error", self.table_metadata_deprecated.__name__)
             return self.response_422(error_msg_from_exception(ex))
         except SupersetException as ex:
@@ -1253,7 +1269,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
-        except SQLAlchemyError as ex:
+        except (SQLAlchemyError, ShillelaghError) as ex:
             # Reflection (get_pk_constraint/get_foreign_keys/get_indexes/
             # get_table_comment) issues catalog queries tailored to the
             # declared dialect. A customer database that only partially
@@ -1263,6 +1279,10 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             # database's limitation, not a Superset bug: answer with a
             # typed 422 and a warning instead of an unhandled 500 + ERROR,
             # matching the sibling table_metadata_deprecated endpoint above.
+            # Shillelagh-backed tables (Google Sheets, CSV, etc.) raise their
+            # own DB-API ``Error`` instead of a ``SQLAlchemyError`` subclass
+            # when a requested table name has no matching adapter, which is
+            # the same "target source can't answer this" shape.
             logger.warning(
                 "table_metadata: reflection failed for database=%s table=%s",
                 pk,

@@ -90,7 +90,7 @@ jobs:
   notify-on-failure:
     needs: unit-tests
     if: failure()
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     permissions:
       actions: read
       contents: read
