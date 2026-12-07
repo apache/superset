@@ -47,6 +47,8 @@ from superset_core.queries.types import (
 )
 
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript
 from tests.unit_tests.conftest import with_feature_flags
@@ -480,10 +482,61 @@ def test_check_disallowed_functions_matches_ast_function_nodes(
         {"DISALLOWED_SQL_FUNCTIONS": {"postgresql": {"version"}}},
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
     script = SQLScript(sql, engine="postgresql")
 
     assert executor._check_disallowed_functions(script) == expected
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_check_disallowed_functions_uses_parent_engine_spec_entries(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    sql: str,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; functions listed only under
+    ``clickhouse`` still apply to a ``clickhousedb`` database.
+    """
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(
+        current_app.config,
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}}},
+    )
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+    script = SQLScript(sql, engine=ClickHouseConnectEngineSpec.engine)
+
+    assert executor._check_disallowed_functions(script)
+
+
+def test_check_disallowed_functions_without_config(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """An absent function configuration behaves like an empty mapping."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.dict(current_app.config)
+    current_app.config.pop("DISALLOWED_SQL_FUNCTIONS", None)
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    executor = SQLExecutor(mock_database)
+
+    assert (
+        executor._check_disallowed_functions(
+            SQLScript("SELECT version()", engine="clickhousedb")
+        )
+        is None
+    )
 
 
 def test_check_disallowed_functions_traverses_script_once(
@@ -504,6 +557,7 @@ def test_check_disallowed_functions_traverses_script_once(
         script.statements[0], "get_disallowed_functions"
     )
 
+    mock_database.db_engine_spec = PostgresEngineSpec
     executor = SQLExecutor(mock_database)
 
     assert executor._check_disallowed_functions(script) == {"version"}
@@ -1331,8 +1385,11 @@ def test_execute_multi_statement_updates_query_progress(
     mock_db_session: MagicMock,
 ) -> None:
     """Test that multi-statement execution updates Query.progress."""
+    from sqlalchemy import inspect
+
     from superset.models.sql_lab import Query as QueryModel
     from superset.result_set import SupersetResultSet
+    from superset.sql.execution.executor import SQLExecutor
 
     # Mock raw connection for multi-statement execution
     mock_cursor = MagicMock()
@@ -1374,12 +1431,23 @@ def test_execute_multi_statement_updates_query_progress(
     mock_query = MagicMock(spec=QueryModel)
     mock_query.limit = None
     mock_query.id = 123
-    mocker.patch("superset.models.sql_lab.Query", return_value=mock_query)
+    # Replace only the tracking record, not the mapped schema-resolution probe.
+    create_record = mocker.patch.object(
+        SQLExecutor, "_create_query_record", return_value=mock_query
+    )
+    resolve_schema = mocker.spy(database, "get_default_schema_for_query")
 
     # Execute multiple statements
     result = database.execute("SELECT 1; SELECT 2;")
 
     assert result.status == QueryStatus.SUCCESS
+    create_record.assert_called_once()
+    resolve_schema.assert_called_once()
+    probe = resolve_schema.call_args.args[0]
+    assert isinstance(probe, QueryModel)
+    assert inspect(probe).transient
+    assert probe.database is database
+    assert result.query_id == mock_query.id
     # Query.progress should have been updated
     assert mock_query.progress == 100  # Final progress after completion
     # set_extra_json_key should have been called for progress messages
@@ -4038,3 +4106,27 @@ def test_truncation_survives_cache_round_trip(
     cached = executor._get_from_cache("SELECT 1", QueryOptions())
     assert cached is not None
     assert cached.statements[0].truncated is truncated
+
+
+@pytest.mark.parametrize("budget", [100, None, 0])
+def test_generate_cache_key_tracks_fetch_memory_budget(
+    mocker: MockerFixture, database: Database, app_context: None, budget: int | None
+) -> None:
+    """A changed BigQuery fetch budget must not reuse capped executor results."""
+    from unittest.mock import PropertyMock
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=BigQueryEngineSpec,
+    )
+    executor = SQLExecutor(database)
+    options = QueryOptions(limit=100000)
+    mocker.patch.dict(current_app.config, {"BQ_FETCH_MAX_MB": 200})
+    capped_key = executor._generate_cache_key("SELECT * FROM t", options)
+    current_app.config["BQ_FETCH_MAX_MB"] = budget
+    assert executor._generate_cache_key("SELECT * FROM t", options) != capped_key

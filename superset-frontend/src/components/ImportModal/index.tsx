@@ -30,6 +30,10 @@ import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { ImportErrorAlert } from './ImportErrorAlert';
 import type { ImportModelsModalProps } from './types';
 import isPrivateKeyField from './isPrivateKeyField';
+import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from './ImportUnknownFields';
 
 const HelperMessage = styled.div`
   display: block;
@@ -88,6 +92,8 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
     useState<boolean>(false);
   const [overwriteAll, setOverwriteAll] = useState<boolean>(false);
   const [confirmedOverwrite, setConfirmedOverwrite] = useState<boolean>(false);
+  const [ignoreUnknownFields, setIgnoreUnknownFields] =
+    useState<boolean>(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [importingModel, setImportingModel] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>();
@@ -110,6 +116,7 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
     setNeedsOverwriteConfirm(false);
     setOverwriteAll(false);
     setConfirmedOverwrite(false);
+    setIgnoreUnknownFields(false);
     setImportingModel(false);
     setErrorMessage('');
     setSSHTunnelPasswordFields([]);
@@ -134,10 +141,19 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
       sshPrivateKeyNeeded,
       sshPrivateKeyPasswordNeeded,
       encryptedExtraFieldsNeeded,
+      unknownFields,
+      importWarnings,
     },
     importResource,
     resetImportState,
   } = useImportResource(resourceName, resourceLabel, handleErrorMsg);
+  useImportWarningsToast(importWarnings);
+
+  useEffect(() => {
+    if (unknownFields.length > 0) {
+      setImportingModel(false);
+    }
+  }, [unknownFields]);
 
   useEffect(() => {
     setPasswordFields(passwordsNeeded);
@@ -204,6 +220,7 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
       encryptedExtraSecrets,
       confirmedOverwrite,
       overwriteAll,
+      ignoreUnknownFields,
     ).then(result => {
       setImportingModel(false);
       if (result) {
@@ -444,6 +461,7 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
       disablePrimaryButton={
         fileList.length === 0 ||
         (needsOverwriteConfirm && !confirmedOverwrite) ||
+        (unknownFields.length > 0 && !ignoreUnknownFields) ||
         importingModel
       }
       onHandledPrimaryAction={onUpload}
@@ -477,6 +495,15 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
         />
       )}
       {renderPasswordFields()}
+      {unknownFields.length > 0 && (
+        <StyledContainer>
+          <ImportUnknownFields
+            unknownFields={unknownFields}
+            ignoreUnknownFields={ignoreUnknownFields}
+            onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
+          />
+        </StyledContainer>
+      )}
       {renderOverwriteConfirmation()}
     </Modal>
   );
