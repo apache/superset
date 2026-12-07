@@ -41,6 +41,7 @@ import type {
   navigation,
   sqlLab,
   theme,
+  toasts,
   views,
 } from 'src/core';
 
@@ -60,6 +61,7 @@ export interface Namespaces {
   navigation: typeof navigation;
   sqlLab: typeof sqlLab;
   theme: typeof theme;
+  toasts: typeof toasts;
   views: typeof views;
 }
 
