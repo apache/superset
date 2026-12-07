@@ -25,7 +25,8 @@ assists people when migrating to a new version.
 ## Next
 
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
-  during development. Please rerun `pip install -r requirements/development.txt && prek install --force` for reconfiguration.
+  during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
+  for reconfiguration.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
