@@ -43,7 +43,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # The serial suite takes ~25 minutes on a fast runner before the scoped
+    # coverage gates run, so 30 minutes cancels it on slower runners. 60
+    # matches master's limit for this job.
+    timeout-minutes: 60
     permissions:
       id-token: write
     strategy:
