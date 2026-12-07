@@ -708,8 +708,10 @@ test('percent change shows direction choices and Fixed value hides them', async 
   expect(await screen.findByText('Increase')).toBeInTheDocument();
   expect(await screen.findByText('Decrease')).toBeInTheDocument();
 
-  await comboboxSelect(compareAgainst, 'Fixed value', () =>
-    screen.getAllByText('Fixed value').slice(-1)[0],
+  await comboboxSelect(
+    compareAgainst,
+    'Fixed value',
+    () => screen.getAllByText('Fixed value').slice(-1)[0],
   );
   expect(
     screen.queryByRole('combobox', { name: /direction/i }),
@@ -727,7 +729,9 @@ test('not null hides comparison, direction, and consecutive run controls', async
     'Percent change',
     () => screen.getByText('Percent change'),
   );
-  expect(screen.getByRole('combobox', { name: /direction/i })).toBeInTheDocument();
+  expect(
+    screen.getByRole('combobox', { name: /direction/i }),
+  ).toBeInTheDocument();
 
   await comboboxSelect(
     screen.getByRole('combobox', { name: /condition/i }),

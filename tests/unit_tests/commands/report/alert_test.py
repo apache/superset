@@ -528,9 +528,7 @@ def test_percent_change_validator_handles_insufficient_and_zero_history(
     result = AlertCommand(report_schedule_mock, uuid4()).run()
 
     assert result == (False, expected_message)
-    find_results.assert_called_once_with(
-        report_schedule_mock, limit=consecutive_checks
-    )
+    find_results.assert_called_once_with(report_schedule_mock, limit=consecutive_checks)
 
 
 def test_percent_change_validator_skips_history_for_null_current_value(
@@ -605,9 +603,7 @@ def test_operator_validator_does_not_query_history_when_current_check_fails(
     )
     report_schedule_mock = mocker.Mock(
         validator_type=ReportScheduleValidatorType.OPERATOR,
-        validator_config_json=(
-            '{"op": ">", "threshold": 10, "consecutive_checks": 3}'
-        ),
+        validator_config_json=('{"op": ">", "threshold": 10, "consecutive_checks": 3}'),
         id=1,
     )
 
