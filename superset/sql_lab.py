@@ -22,7 +22,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from contextlib import closing, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cache, partial
 from sys import getsizeof
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
@@ -292,7 +292,10 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     Apply CTAS/CVAS.
     """
     if not query.tmp_table_name:
-        start_dttm = datetime.fromtimestamp(query.start_time)
+        # ``start_time`` holds epoch milliseconds, read back as a ``Decimal``.
+        start_dttm = datetime.fromtimestamp(
+            float(query.start_time) / 1000, tz=timezone.utc
+        )
         prefix = f"tmp_{query.user_id}_table"
         query.tmp_table_name = start_dttm.strftime(f"{prefix}_%Y_%m_%d_%H_%M_%S")
 
@@ -537,10 +540,7 @@ def execute_sql_statements(  # noqa: C901
 
     parsed_script = SQLScript(rendered_query, engine=db_engine_spec.engine)
 
-    disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-        db_engine_spec.engine,
-        set(),
-    )
+    disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
     if disallowed_functions and parsed_script.check_functions_present(
         disallowed_functions
     ):

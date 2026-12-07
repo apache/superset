@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen } from 'spec/helpers/testing-library';
+import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import type { TagType } from 'src/types/TagType';
 import { Tag } from '.';
 
@@ -51,7 +51,45 @@ test('should render longname properly', () => {
   const { container } = setup(longNameProps);
   expect(container).toBeInTheDocument();
   expect(screen.getByTestId('tag')).toBeInTheDocument();
-  expect(screen.getByTestId('tag')).toHaveTextContent(
-    `${longNameProps.name.slice(0, 20)}...`,
+  // The full name is rendered; CSS ellipsizes it only when space runs out.
+  expect(screen.getByTestId('tag')).toHaveTextContent(longNameProps.name);
+  expect(screen.getByText(longNameProps.name).closest('bdi')).toHaveStyle({
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  });
+});
+
+test('should keep the close icon of a long editable tag outside the ellipsis', async () => {
+  const name = 'very-long-tag-name-that-truncates';
+  const onDelete = jest.fn();
+  setup({ ...mockedProps, name, editable: true, index: 0, onDelete });
+
+  const label = screen.getByText(name);
+  const closeIcon = screen.getByRole('button', { name: 'Close' });
+  expect(label).toHaveStyle({ overflow: 'hidden', textOverflow: 'ellipsis' });
+  expect(label).not.toContainElement(closeIcon);
+  expect(label.parentElement).toContainElement(closeIcon);
+  expect(label.parentElement).not.toHaveStyle({ overflow: 'hidden' });
+
+  await userEvent.click(closeIcon);
+  expect(onDelete).toHaveBeenCalledWith(0);
+});
+
+test('should hide a closable name chip once it is closed', async () => {
+  setup({ ...mockedProps, closable: true });
+
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.getByTestId('tag')).not.toBeVisible();
+});
+
+test('should leave a chip with custom children unwrapped', () => {
+  render(
+    <Tag editable>
+      <strong>custom</strong>
+    </Tag>,
   );
+  const chip = screen.getByText('custom').parentElement;
+  expect(chip).toHaveClass('ant-tag');
+  expect(chip).not.toHaveStyle({ display: 'inline-flex' });
 });

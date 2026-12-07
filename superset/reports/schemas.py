@@ -395,7 +395,7 @@ class ReportSchedulePostSchema(RetryFieldStripMixin, RunAsFieldStripMixin, Schem
     validator_config_json = fields.Nested(ValidatorConfigJSONSchema)
     log_retention = fields.Integer(
         metadata={"description": log_retention_description, "example": 90},
-        validate=[Range(min=1, error=_("Value must be greater than 0"))],
+        validate=[Range(min=0, error=lazy_gettext("Value must be 0 or greater"))],
     )
     grace_period = fields.Integer(
         metadata={"description": grace_period_description, "example": 60 * 60 * 4},
