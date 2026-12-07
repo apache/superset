@@ -24,6 +24,10 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
+  during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
+  for reconfiguration.
+
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
@@ -33,6 +37,7 @@ assists people when migrating to a new version.
   only filters on `schema` or `catalog` when explicitly provided (including
   `None`). Pass `skip_base_filter=True` and explicit `None` values if the
   previous unfiltered behavior is required.
+
 - With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
   archives it, like a dataset: it is hidden everywhere, listed in Recently
   Archived as a "Semantic view", and can be restored by an admin or its
@@ -46,6 +51,7 @@ assists people when migrating to a new version.
   permission; independent of the flag, the Datasets list keeps hiding them. A
   semantic layer whose only views are archived cannot be deleted until they are
   deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+
 - With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
   contains semantic views is refused with HTTP 422; previously the delete also
   permanently deleted every view in the layer. Delete the views first, as for
