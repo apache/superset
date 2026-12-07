@@ -941,3 +941,93 @@ def test_get_contents_from_bundle_non_utf8_member() -> None:
 
     assert excinfo.value.message == "File metadata.yaml is not valid UTF-8"
     assert isinstance(excinfo.value.__cause__, UnicodeDecodeError)
+
+
+UNKNOWN = ["Unknown field."]
+
+
+@pytest.mark.parametrize(
+    "messages, expected_paths, expected_remaining",
+    [
+        pytest.param({"cluster": UNKNOWN}, [("cluster",)], None, id="top-level"),
+        pytest.param(
+            {"extra": {"zz": UNKNOWN}}, [("extra", "zz")], None, id="nested-object"
+        ),
+        pytest.param(
+            {"columns": {3: {"foo": UNKNOWN}}},
+            [("columns", 3, "foo")],
+            None,
+            id="nested-list-index",
+        ),
+        pytest.param(
+            {"_schema": UNKNOWN},
+            [],
+            {"_schema": UNKNOWN},
+            id="schema-entry-never-unknown",
+        ),
+        pytest.param(
+            {
+                "uuid": ["Not a valid UUID."],
+                "cluster": UNKNOWN,
+                "extra": {"a": ["Not a valid integer."], "zz": UNKNOWN},
+            },
+            [("cluster",), ("extra", "zz")],
+            {"uuid": ["Not a valid UUID."], "extra": {"a": ["Not a valid integer."]}},
+            id="mixed-unknown-and-real",
+        ),
+        pytest.param(
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            [],
+            {"x": ["Unknown field.", "Not a valid integer."]},
+            id="unknown-plus-other-error-on-same-key-is-real",
+        ),
+    ],
+)
+def test_split_unknown_field_errors(
+    messages: dict[Any, Any],
+    expected_paths: list[tuple[Any, ...]],
+    expected_remaining: Any,
+) -> None:
+    from superset.commands.importers.v1.utils import split_unknown_field_errors
+
+    assert split_unknown_field_errors(messages) == (expected_paths, expected_remaining)
+
+
+@pytest.mark.parametrize(
+    "paths, expected",
+    [
+        pytest.param(
+            [("cluster",), ("extra", "zz"), ("columns", 1, "foo")],
+            {"extra": {"a": 1}, "columns": [{"name": "a"}, {"name": "b"}]},
+            id="dict-keys-and-list-items",
+        ),
+        pytest.param(
+            [("columns", 0)],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "b", "foo": 2}],
+            },
+            id="list-index",
+        ),
+        pytest.param(
+            [("gone",), ("extra", "a", "deeper"), ("columns", 5, "foo")],
+            {
+                "cluster": "x",
+                "extra": {"zz": 1, "a": 1},
+                "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+            },
+            id="missing-paths-are-skipped",
+        ),
+    ],
+)
+def test_remove_paths(paths: list[tuple[Any, ...]], expected: dict[str, Any]) -> None:
+    from superset.commands.importers.v1.utils import remove_paths
+
+    config: dict[str, Any] = {
+        "cluster": "x",
+        "extra": {"zz": 1, "a": 1},
+        "columns": [{"name": "a"}, {"name": "b", "foo": 2}],
+    }
+    remove_paths(config, paths)
+    assert config == expected

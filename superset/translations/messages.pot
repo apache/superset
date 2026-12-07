@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-03 06:27+0000\n"
+"POT-Creation-Date: 2026-12-04 12:09+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2246,6 +2246,10 @@ msgstr ""
 msgid "An error occurred while importing %s: %s"
 msgstr ""
 
+#, python-format
+msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
+
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
 msgstr ""
 
@@ -2506,6 +2510,9 @@ msgid "Apply Filter"
 msgstr ""
 
 msgid "Apply another dashboard filter"
+msgstr ""
+
+msgid "Apply conditional color formatting to columns"
 msgstr ""
 
 msgid "Apply conditional color formatting to metric"
@@ -3110,10 +3117,19 @@ msgstr ""
 msgid "CSS template not found."
 msgstr ""
 
+msgid "CSS template parameters are invalid."
+msgstr ""
+
 msgid "CSS templates"
 msgstr ""
 
 msgid "CSS templates could not be deleted."
+msgstr ""
+
+msgid "CSS templates could not be imported."
+msgstr ""
+
+msgid "CSS templates imported"
 msgstr ""
 
 msgid "CSV Export"
@@ -3733,6 +3749,9 @@ msgid "Choose a chart for displaying on the map"
 msgstr ""
 
 msgid "Choose a chart or dashboard not both"
+msgstr ""
+
+msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
 msgid "Choose a database..."
@@ -7199,10 +7218,10 @@ msgstr ""
 msgid "Export as PDF"
 msgstr ""
 
-msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
+msgid "Export cancelled"
 msgstr ""
 
-msgid "Export cancelled"
+msgid "Export cannot re-execute scripts that modify data or schema, opaque control-flow blocks on any engine, or BigQuery statements that cannot be fully parsed. Export stored results instead; if unavailable, run a standalone read-only query to export the data."
 msgstr ""
 
 msgid "Export dashboards?"
@@ -8405,6 +8424,9 @@ msgstr ""
 msgid "Ignore time"
 msgstr ""
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr ""
 
@@ -8419,6 +8441,9 @@ msgstr ""
 
 #, python-format
 msgid "Import %s"
+msgstr ""
+
+msgid "Import CSS templates"
 msgstr ""
 
 msgid "Import Error"
@@ -8458,6 +8483,16 @@ msgid "Import themes"
 msgstr ""
 
 msgid "Imported"
+msgstr ""
+
+#, python-format
+msgid "Imported %(num)d CSS template"
+msgid_plural "Imported %(num)d CSS templates"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
 msgstr ""
 
 msgid "In"
@@ -9616,9 +9651,6 @@ msgstr ""
 msgid "Manage filters and customizations to set scoping, descriptions, and limitations. Create new elements for better dashboard insights."
 msgstr ""
 
-msgid "Manage your databases"
-msgstr ""
-
 msgid "Mandatory"
 msgstr ""
 
@@ -10475,12 +10507,6 @@ msgid "No data found"
 msgstr ""
 
 msgid "No data in file"
-msgstr ""
-
-msgid "No databases available"
-msgstr ""
-
-msgid "No databases match your search"
 msgstr ""
 
 msgid "No description available."
@@ -12622,6 +12648,9 @@ msgstr ""
 msgid "Resize"
 msgstr ""
 
+msgid "Resize column"
+msgstr ""
+
 #, python-format
 msgid "Resize widget from the %s corner"
 msgstr ""
@@ -12714,6 +12743,9 @@ msgid "Retry"
 msgstr ""
 
 msgid "Retry fetching results"
+msgstr ""
+
+msgid "Retry filter"
 msgstr ""
 
 msgid "Retry generation failures before delivery starts. Alerts re-check their condition on each attempt. Delivery failures are not replayed."
@@ -13489,6 +13521,9 @@ msgstr ""
 msgid "Select a dashboard"
 msgstr ""
 
+msgid "Select a data connection"
+msgstr ""
+
 msgid "Select a database"
 msgstr ""
 
@@ -13646,6 +13681,9 @@ msgid "Select editors"
 msgstr ""
 
 msgid "Select file"
+msgstr ""
+
+msgid "Select files"
 msgstr ""
 
 msgid "Select filter"
@@ -14396,6 +14434,9 @@ msgid "Skip rows is required"
 msgstr ""
 
 msgid "Skip spaces after delimiter"
+msgstr ""
+
+msgid "Skip to main content"
 msgstr ""
 
 #, python-format
@@ -15321,6 +15362,18 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+#, python-format
+msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows and %s of %s columns. Use CSV or Excel export to get all the data."
+msgstr ""
+
+#, python-format
+msgid "The PDF shows %s of %s rows. Use CSV or Excel export to get all the data."
+msgstr ""
+
 msgid "The SQL query mutator removed all executable statements from this query."
 msgstr ""
 
@@ -15955,6 +16008,9 @@ msgstr ""
 msgid "The query returned no data"
 msgstr ""
 
+msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid "The query was killed after %(sqllab_timeout)s seconds. It might be too complex, or the database might be under heavy load."
 msgstr ""
@@ -16557,6 +16613,12 @@ msgstr ""
 msgid "There was an issue exporting the selected queries"
 msgstr ""
 
+msgid "There was an issue exporting the selected template"
+msgstr ""
+
+msgid "There was an issue exporting the selected templates"
+msgstr ""
+
 msgid "There was an issue exporting the selected themes"
 msgstr ""
 
@@ -16895,6 +16957,9 @@ msgid "This field is used as a unique identifier to attach the calculated dimens
 msgstr ""
 
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
+msgstr ""
+
+msgid "This file contains fields this version of Superset does not recognize"
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -19207,6 +19272,9 @@ msgid "You don't have permission to export data"
 msgstr ""
 
 msgid "You don't have permission to export images"
+msgstr ""
+
+msgid "You don't have permission to import CSS templates."
 msgstr ""
 
 msgid "You don't have permission to modify the value."

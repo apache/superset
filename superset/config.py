@@ -2810,10 +2810,9 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     # subject to.
     #
     # Named bare rather than package-qualified: `DBMS_XMLGEN.GETXML(...)`
-    # parses as an anonymous function called `GETXML`, so the package prefix
-    # never reaches the matcher. `getclobval` and `extract` are deliberately
-    # absent -- they read an XMLType the caller already has rather than
-    # building one from a query.
+    # matches on the leaf `GETXML` whatever package or schema prefixes it.
+    # `getclobval` and `extract` are deliberately absent -- they read an XMLType
+    # the caller already has rather than building one from a query.
     "oracle": {
         "getxml",
         "getxmltype",
@@ -2828,6 +2827,15 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "geturi",
         "xdburitype",
         "httpuritype",
+        # File, network and LDAP packages, always called package-qualified
+        # (``UTL_HTTP.REQUEST(...)`` or, with no arguments, without
+        # parentheses); the entry names the whole package.
+        "utl_http",
+        "utl_tcp",
+        "utl_smtp",
+        "utl_file",
+        "utl_inaddr",
+        "dbms_ldap",
     },
 }
 
@@ -3967,6 +3975,16 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration
@@ -4019,6 +4037,11 @@ GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
 #     "CACHE_REDIS_SENTINEL_PASSWORD": None,
 #     "CACHE_REDIS_DB": 0,
 #     "CACHE_REDIS_PASSWORD": "",
+#     # TLS: ``CACHE_REDIS_SSL`` secures the connection to the master and
+#     # ``CACHE_REDIS_SENTINEL_SSL`` the connections to the sentinel nodes, both
+#     # using the CACHE_REDIS_SSL_* certificate/CA settings shown above.
+#     "CACHE_REDIS_SSL": False,
+#     "CACHE_REDIS_SENTINEL_SSL": False,
 # }
 DISTRIBUTED_COORDINATION_CONFIG: CacheConfig | None = None
 

@@ -73,7 +73,7 @@ objects_to_tag_field = fields.List(
 
 
 class TagObjectSchema(Schema):
-    name = fields.String(validate=Length(min=1))
+    name = fields.String(required=True, validate=Length(min=1))
     description = fields.String(required=False, allow_none=True)
     objects_to_tag = objects_to_tag_field
 

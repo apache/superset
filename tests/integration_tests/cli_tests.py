@@ -172,7 +172,9 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
 
     assert response.exit_code == 0
     expected_contents = {"dashboards.json": '{"hello": "world"}'}
-    import_dashboards_command.assert_called_with(expected_contents, overwrite=True)
+    import_dashboards_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
 
     # write ZIP file
     with ZipFile("dashboards.zip", "w") as bundle:
@@ -187,7 +189,75 @@ def test_import_dashboards_versioned_export(import_dashboards_command, app_conte
 
     assert response.exit_code == 0
     expected_contents = {"dashboard.yaml": "hello: world"}
-    import_dashboards_command.assert_called_with(expected_contents, overwrite=True)
+    import_dashboards_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
+
+
+@mock.patch("superset.commands.dashboard.importers.dispatcher.ImportDashboardsCommand")
+def test_import_dashboards_ignore_unknown_fields(
+    import_dashboards_command, app_context, fs
+):
+    """
+    Test that --ignore-unknown-fields is passed through and skipped fields
+    are printed.
+    """
+    # pylint: disable=reimported, redefined-outer-name
+    import superset.cli.importexport  # noqa: F811
+
+    importlib.reload(superset.cli.importexport)
+    import_dashboards_command.return_value.warnings = ["databases/db.yaml: cluster"]
+
+    with open("dashboards.json", "w") as fp:
+        fp.write('{"hello": "world"}')
+
+    runner = current_app.test_cli_runner()
+    response = runner.invoke(
+        superset.cli.importexport.import_dashboards,
+        ("-p", "dashboards.json", "-u", "admin", "--ignore-unknown-fields"),
+    )
+
+    assert response.exit_code == 0
+    import_dashboards_command.assert_called_with(
+        {"dashboards.json": '{"hello": "world"}'},
+        overwrite=True,
+        ignore_unknown_fields=True,
+    )
+    assert "databases/db.yaml: cluster" in response.output
+
+
+@mock.patch("superset.examples.utils.load_configs_from_directory")
+def test_import_directory_ignore_unknown_fields(
+    load_configs_mock: mock.MagicMock,
+    app_context: Any,
+    fs: Any,
+) -> None:
+    """
+    Test that import-directory passes --ignore-unknown-fields through and
+    prints the skipped fields.
+    """
+    # pylint: disable=reimported, redefined-outer-name
+    import superset.cli.importexport  # noqa: F811
+
+    importlib.reload(superset.cli.importexport)
+    load_configs_mock.return_value = ["databases/db.yaml: cluster"]
+
+    fs.create_dir("/assets")
+    fs.create_file("/assets/metadata.yaml", contents="version: 1.0.0\n")
+
+    runner = current_app.test_cli_runner()
+    with mock.patch.object(
+        superset.cli.importexport, "security_manager", new_callable=mock.MagicMock
+    ) as security_manager_mock:
+        security_manager_mock.find_user.return_value = mock.MagicMock()
+        response = runner.invoke(
+            superset.cli.importexport.import_directory,
+            ("/assets", "-u", "admin", "--ignore-unknown-fields"),
+        )
+
+    assert response.exit_code == 0
+    assert load_configs_mock.call_args.kwargs["ignore_unknown_fields"] is True
+    assert "databases/db.yaml: cluster" in response.output
 
 
 @mock.patch(
@@ -256,7 +326,9 @@ def test_import_datasets_versioned_export(import_datasets_command, app_context, 
 
     assert response.exit_code == 0
     expected_contents = {"datasets.yaml": "hello: world"}
-    import_datasets_command.assert_called_with(expected_contents, overwrite=True)
+    import_datasets_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
 
     # write ZIP file
     with ZipFile("datasets.zip", "w") as bundle:
@@ -270,7 +342,9 @@ def test_import_datasets_versioned_export(import_datasets_command, app_context, 
 
     assert response.exit_code == 0
     expected_contents = {"dataset.yaml": "hello: world"}
-    import_datasets_command.assert_called_with(expected_contents, overwrite=True)
+    import_datasets_command.assert_called_with(
+        expected_contents, overwrite=True, ignore_unknown_fields=False
+    )
 
 
 @mock.patch(
@@ -489,9 +563,10 @@ def test_import_directory(
 
     captured_user: list[Any] = []
 
-    def capture_g_user(**kwargs: Any) -> None:
+    def capture_g_user(**kwargs: Any) -> list[str]:
         """Capture g.user at call time to verify override_user is active."""
         captured_user.append(g.user)
+        return []
 
     load_configs_mock.side_effect = capture_g_user
 
@@ -515,6 +590,7 @@ def test_import_directory(
     assert str(call_kwargs.kwargs["root"]) == "/assets"
     assert call_kwargs.kwargs["overwrite"] is False
     assert call_kwargs.kwargs["force_data"] is False
+    assert call_kwargs.kwargs["ignore_unknown_fields"] is False
     assert captured_user[0] is fake_user
 
 
