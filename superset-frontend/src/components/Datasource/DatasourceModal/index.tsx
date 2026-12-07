@@ -42,6 +42,7 @@ import { ErrorMessageWithStackTrace } from 'src/components';
 import type { DatasetObject } from 'src/features/datasets/types';
 import { withCertificationFields } from '../utils';
 import { mapSubjectValuesToIds } from 'src/features/subjects/SubjectPicker';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import type { DatasourceModalProps } from '../types';
 import { setDatasetCertification } from '../components/DatasourceEditor/datasetCertification';
 
@@ -111,7 +112,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   // SQL of the server snapshot the form started from. The caller's, unless
   // this modal read the dataset itself — then "did the SQL change?" has to be
   // asked against the snapshot the payload is actually built from.
-  const [seededSql, setSeededSql] = useState<string | undefined>();
+  const [seededSql, setSeededSql] = useState<string | null | undefined>();
   const [versionEtag, setVersionEtag] = useState(etag);
   const [syncColumns, setSyncColumns] = useState(false);
   const currencies = useSelector<
@@ -171,7 +172,10 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       cancelled = true;
     };
   }, [datasource.id, etag, show]);
-  const baselineSql = seededSql ?? datasource.sql;
+  // A fresh read wins even when its SQL is `null` (a physical dataset).
+  const baselineSql = seededSql === undefined ? datasource.sql : seededSql;
+  // The API reports a physical dataset's SQL as `null`, the editor as `''`.
+  const sqlChanged = (baselineSql ?? '') !== (currentDatasource.sql ?? '');
 
   const buildPayload = (datasource: Record<string, any>) => {
     const payload: Record<string, any> = {
@@ -267,11 +271,18 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
     // Pull out extra fields into the extra object
     setIsSaving(true);
     try {
-      await SupersetClient.put({
-        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${syncColumns}`,
+      const saved = await SupersetClient.put({
+        endpoint: `/api/v1/dataset/${currentDatasource.id}?override_columns=${sqlChanged && syncColumns}`,
         jsonPayload: buildPayload(currentDatasource),
         ...(versionEtag ? { headers: { 'If-Match': versionEtag } } : {}),
       });
+
+      // Held. Re-reading would hand the editor the live dataset, silently
+      // replacing what the author just wrote with what they changed it from.
+      if (announceIfDeferred(saved, addSuccessToast)) {
+        onHide();
+        return;
+      }
 
       const { json, response } = await SupersetClient.get({
         endpoint: `/api/v1/dataset/${currentDatasource?.id}`,
@@ -306,7 +317,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
       let errorText: string | undefined;
       // sip-40 error response
       if (error?.errors?.length) {
-        errorResponse = error.errors[0];
+        [errorResponse] = error.errors;
       } else if (typeof error.error === 'string') {
         // backward compatible with old error messages
         errorText = error.error;
@@ -352,7 +363,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 here may affect other charts
                 in undesirable ways.`)}
         />
-        {baselineSql !== currentDatasource.sql && (
+        {sqlChanged && (
           <div
             css={theme => ({
               marginBottom: theme.marginMD,
@@ -386,14 +397,14 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {t('Are you sure you want to save and apply changes?')}
       </div>
     ),
-    [currentDatasource.sql, baselineSql, syncColumns],
+    [sqlChanged, syncColumns],
   );
 
   useEffect(() => {
-    if (baselineSql !== currentDatasource.sql) {
+    if (sqlChanged) {
       setSyncColumns(true);
     }
-  }, [baselineSql, currentDatasource.sql]);
+  }, [sqlChanged]);
 
   const onClickSave = () => {
     setConfirmModalOpen(true);

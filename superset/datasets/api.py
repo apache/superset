@@ -76,6 +76,7 @@ from superset.commands.purge import (
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.connectors.sqla.partition_mapping import preview_partition_mapping
+from superset.connectors.sqla.partition_validation import validate_partition_data
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
@@ -150,7 +151,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -415,6 +419,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # `columns` is not an option: `data_for_slices` prunes the partition
         # column on dashboards, which is why the summary is self-contained.
         "partition_filter_mapping",
+        # Whether the engine's tables are partition-directory laid out, which is
+        # what decides whether the editor offers partition filter mapping.
+        "supports_partition_filter_mapping",
         "database.backend",
         "database.allow_multi_catalog",
         "columns.advanced_data_type",
@@ -583,7 +590,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     ]
                     rls_map = DatasetDAO.get_rls_filters_for_datasets(dataset_ids)
                     can_read_rls = security_manager.can_access(
-                        "can_read", "RowLevelSecurity"
+                        "can_read", "Row Level Security"
                     )
                     for item in payload[API_RESULT_RES_KEY]:
                         filters = rls_map.get(item.get("id"), [])
@@ -674,7 +681,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1202,7 +1209,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 )
             )
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1407,10 +1414,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
           summary: Get charts and dashboards associated to multiple datasets
           description: >-
             Aggregates the charts built on any of the requested datasets and the
-            dashboards those charts appear on. Each chart and dashboard is listed
-            once even if it depends on several of the datasets. Requested datasets
-            the user cannot see are ignored; the response is 404 only when none
-            of them are visible.
+            dashboards that depend on them, through those charts or through a
+            native filter or display control targeting a dataset. Each chart and
+            dashboard is listed once even if it depends on several of the
+            datasets. Requested datasets the user cannot see are ignored; the
+            response is 404 only when none of them are visible.
           parameters:
           - in: query
             name: q
@@ -1755,6 +1763,8 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
         log_to_statsd=False,
+        # The form carries secrets.
+        include_request_data=False,
     )
     @requires_form_data
     def import_(self) -> Response:
@@ -1823,6 +1833,18 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         the private_key should be provided in the following format:
                         `{"databases/MyDatabase.yaml": "my_private_key_password"}`.
                       type: string
+                    encrypted_extra_secrets:
+                      description: >-
+                        JSON map of sensitive values for masked_encrypted_extra fields
+                        of featured databases. Keys are file paths (e.g.,
+                        "databases/db.yaml") and values are JSON objects mapping
+                        JSONPath expressions to secrets.
+                      type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dataset import result
@@ -1833,6 +1855,13 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1857,6 +1886,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         sync_columns = request.form.get("sync_columns") == "true"
         sync_metrics = request.form.get("sync_metrics") == "true"
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -1864,19 +1896,26 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
             "ssh_tunnel_private_key_passwords"
         )
+        encrypted_extra_secrets = parse_json_form_field("encrypted_extra_secrets")
 
         command = ImportDatasetsCommand(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             sync_columns=sync_columns,
             sync_metrics=sync_metrics,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
+            encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/get_or_create/", methods=("POST",))
     @protect()
@@ -1950,7 +1989,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if schema:
             try:
                 table = DatasetDAO.get_table_by_catalog_schema_and_name(
-                    database_id, schema, table_name, catalog=catalog
+                    database_id,
+                    table_name,
+                    schema=schema,
+                    catalog=catalog,
+                    skip_base_filter=True,
                 )
             except MultipleResultsFound:
                 return self.response_400(
@@ -1980,13 +2023,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             tbl = CreateDatasetCommand(body).run()
             return self.response(200, result={"table_id": tbl.id})
         except DatasetSoftDeletedTwinExistsError as ex:
-            # Targeted hidden-twin 422 (single-sourced in the exception):
-            # names the twin's uuid and the restore endpoint.
+            # Share the archived dataset's recovery guidance with POST /dataset/.
             return self.response_422(message=str(ex))
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -2147,7 +2189,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 return self.response(ex.status, message=str(ex))
 
         detailed_rls = DatasetDAO.get_rls_filters_for_dataset(table.id)
-        if security_manager.can_access("can_read", "RowLevelSecurity"):
+        if security_manager.can_access("can_read", "Row Level Security"):
             response[API_RESULT_RES_KEY]["rls_filters"] = detailed_rls
         else:
             response[API_RESULT_RES_KEY]["rls_filters"] = [
@@ -2212,13 +2254,18 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         properties:
                           valid:
                             type: boolean
+                            description: >-
+                              Expression/predicate evaluation succeeded;
+                              not a guarantee of partition correspondence.
                           reason:
                             type: string
                             description: >-
-                              Why the mapping is not valid. Absent when it is.
+                              Why predicate evaluation was declined.
+                              Absent on evaluation success.
                               The editor branches on this to decide how to
                               present the failure.
                             enum:
+                            - unbucketed_epoch
                             - unconfigured
                             - validation
                             - parse
@@ -2229,6 +2276,48 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                             - transform_escaping
                             - engine
                             - type
+                          data_validation:
+                            type: object
+                            properties:
+                              status:
+                                type: string
+                                enum:
+                                - not_checked
+                                - matched
+                                - mismatch
+                                - inconclusive
+                                - refused
+                              checked_rows:
+                                type: integer
+                              skipped_rows:
+                                type: integer
+                              mismatch_count:
+                                type: integer
+                              partitions_checked:
+                                type: integer
+                              partitions_requested:
+                                type: integer
+                              inconclusive_keys:
+                                type: array
+                                description: >-
+                                  Partition keys whose rows could not be read,
+                                  present when the status is inconclusive.
+                                items:
+                                  type: string
+                              message:
+                                type: string
+                              examples:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    source_value:
+                                      type: string
+                                    stored_key:
+                                      type: string
+                                    transformed_value:
+                                      type: string
+                                      nullable: true
                           sample_input:
                             type: string
                           emitted_predicate:
@@ -2280,18 +2369,28 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 ),
             )
 
-        return self.response(
-            200,
-            result=preview_partition_mapping(
-                dataset,
-                mapped_column=payload["mapped_column"],
-                value_transform=payload["value_transform"],
-                sample_values=payload["sample_values"],
-                operator=FilterOperator(payload["operator"]),
-                is_monotonic=payload["is_monotonic"],
-                partition_column=payload["partition_column"],
-            ),
+        result = preview_partition_mapping(
+            dataset,
+            mapped_column=payload["mapped_column"],
+            value_transform=payload["value_transform"],
+            sample_values=payload["sample_values"],
+            operator=FilterOperator(payload["operator"]),
+            is_monotonic=payload["is_monotonic"],
+            partition_column=payload["partition_column"],
         )
+        result["data_validation"] = {"status": "not_checked"}
+        if keys := payload["validation_partition_values"]:
+            try:
+                result["data_validation"] = validate_partition_data(
+                    dataset,
+                    mapped_column=payload["mapped_column"],
+                    partition_column=payload["partition_column"],
+                    value_transform=payload["value_transform"],
+                    partition_values=keys,
+                )
+            except SupersetSecurityException:
+                return self.response_403()
+        return self.response(200, result=result)
 
     @expose("/<int:pk>/drill_info/", methods=("GET",))
     @protect()

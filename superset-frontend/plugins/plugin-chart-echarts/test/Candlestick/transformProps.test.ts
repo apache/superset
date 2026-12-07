@@ -170,7 +170,7 @@ test('renders OHLC bars as a custom series with ticks on a high-low stem', () =>
 });
 
 test('draws OHLC open tick left, close tick right, and a high-low stem', () => {
-  const { renderItem } = extractSeries(buildProps({ series_style: 'ohlc' }))[0];
+  const [{ renderItem }] = extractSeries(buildProps({ series_style: 'ohlc' }));
   expect(renderItem).toBeDefined();
   const graphic = renderItem!(
     {},
@@ -253,6 +253,30 @@ test('applies increase and decrease colors', () => {
         color0: '#e04355',
         borderColor: '#5ac189',
         borderColor0: '#e04355',
+      },
+    }),
+  );
+});
+
+test('resolves a hex increase/decrease color carried over from another chart type', () => {
+  // `normalizeRgbaColor` tolerates a hex string left over from switching
+  // viz types (e.g. Big Number with Time Period Comparison, which stores
+  // these controls as hex rather than {r,g,b,a}) -- this exercises that
+  // through the actual Candlestick transform, not `normalizeRgbaColor`
+  // alone.
+  const series = extractSeries(
+    buildProps({
+      increase_color: '#336699',
+      decrease_color: '#996633',
+    }),
+  );
+  expect(series[0]).toEqual(
+    expect.objectContaining({
+      itemStyle: {
+        color: '#336699',
+        color0: '#996633',
+        borderColor: '#336699',
+        borderColor0: '#996633',
       },
     }),
   );

@@ -25,6 +25,7 @@ import pytest
 from fastmcp import Client
 from pydantic import ValidationError
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.schemas import (
     BigNumberHeadline,
@@ -35,6 +36,8 @@ from superset.mcp_service.chart.schemas import (
     PerformanceMetadata,
 )
 from superset.utils import json
+from superset.utils.class_utils import _Unset
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 TOOL = "get_dashboard_data"
 EXEC = "superset.mcp_service.dashboard.tool.get_dashboard_data.execute_chart_data"
@@ -69,19 +72,16 @@ def _dashboard(
     return dashboard
 
 
-_UNSET = object()
-
-
 def _chart_data(
     chart_id: int,
     name: str,
     viz: str = "table",
     rows: list[dict[str, Any]] | None = None,
     query_results: list[ChartQueryResult] | None = None,
-    total_rows: Any = _UNSET,
+    total_rows: Any = _Unset,
 ) -> ChartData:
     rows = rows if rows is not None else [{"country": "US", "cnt": 10}]
-    resolved_total = len(rows) if total_rows is _UNSET else total_rows
+    resolved_total = len(rows) if total_rows is _Unset else total_rows
     return ChartData(
         query_results=query_results,
         chart_id=chart_id,
@@ -252,6 +252,29 @@ async def test_chart_error_is_recorded_not_fatal(mock_dao, mock_exec, mcp_server
     assert by_id[56]["sample_data"] == []
     assert by_id[99]["error"] is None
     assert by_id[99]["sample_data"] == [{"country": "US", "cnt": 10}]
+
+
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_error_type_is_carried_per_chart(mock_dao, mock_exec, mcp_server):
+    """A no-rows chart is told apart from a failed one by its error_type."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Empty"), _slice(57, "Denied"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [
+        ChartError(error_type="NoData", message="No data available for chart 56"),
+        ChartError(error_type="DatasetNotAccessible", message="no access"),
+        _chart_data(99, "Age"),
+    ]
+
+    async with Client(mcp_server) as client:
+        data = await _call(client, {"identifier": 6})
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    assert by_id[56]["error_type"] == "NoData"
+    assert by_id[57]["error_type"] == "DatasetNotAccessible"
+    assert by_id[99]["error_type"] is None
 
 
 @patch(EXEC, new_callable=AsyncMock)
@@ -869,11 +892,13 @@ def test_post_processing_classification_covers_registry() -> None:
     assert set(OPERATIONS) == _ROW_PRESERVING_OPERATIONS | {
         "aggregate",
         "boxplot",
+        "first_n_per_group",
         "histogram",
         "pivot",
         "prophet",
         "resample",
         "rolling",
+        "tree_rows",
     }
 
 
@@ -1029,3 +1054,123 @@ def test_multi_query_completeness_uses_each_executed_limit() -> None:
     assert summary.queries[0].truncated is False
     assert summary.queries[1].truncated is True
     assert summary.queries[1].total_rows is None
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+async def _call_with_notifications(
+    mcp_server: object, request: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    notifications: list[str] = []
+
+    async def log_handler(message: object) -> None:
+        notifications.append(str(getattr(message, "data", message)))
+
+    async with Client(mcp_server, log_handler=log_handler) as client:
+        data = await _call(client, request)
+    return data, notifications
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_lookup_failure_hides_exception_text(mock_dao, mcp_server):
+    mock_dao.side_effect = RuntimeError(_LEAK_MARKER)
+
+    data, notifications = await _call_with_notifications(mcp_server, {"identifier": 7})
+
+    assert data["error_type"] == "DashboardNotFound"
+    assert _LEAK_MARKER not in json.dumps(data)
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any(
+        "Dashboard not found or inaccessible: An unexpected error occurred" in text
+        for text in notifications
+    )
+
+
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_dashboard_not_found_warning_has_no_exception_text(mock_dao, mcp_server):
+    from superset.commands.dashboard.exceptions import DashboardNotFoundError
+
+    mock_dao.side_effect = DashboardNotFoundError()
+
+    data, notifications = await _call_with_notifications(mcp_server, {"identifier": 7})
+
+    assert data["error_type"] == "DashboardNotFound"
+    assert any(
+        "Dashboard not found or inaccessible: identifier=7" in text
+        for text in notifications
+    )
+
+
+_SANITIZATION_REQUIRED = "superset.utils.error_sanitization.is_sanitization_required"
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_failure_hides_exception_text(
+    mock_dao, mock_exec, mcp_server, guest
+):
+    """Text of an exception Superset did not raise reaches no principal."""
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [RuntimeError(_LEAK_MARKER), _chart_data(99, "Age")]
+
+    with patch(_SANITIZATION_REQUIRED, return_value=guest):
+        data, notifications = await _call_with_notifications(
+            mcp_server, {"identifier": 6}
+        )
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    assert by_id[56]["error"].startswith("Chart data failed: ")
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in by_id[56]["error"]
+    else:
+        assert "logged on the server" in by_id[56]["error"]
+    assert by_id[99]["error"] is None
+    assert _LEAK_MARKER not in json.dumps(data)
+    assert not any(_LEAK_MARKER in text for text in notifications)
+    assert any("chart_id=56" in text for text in notifications)
+
+
+@pytest.mark.parametrize("guest", [False, True])
+@patch(EXEC, new_callable=AsyncMock)
+@patch(DAO)
+@pytest.mark.asyncio
+async def test_chart_query_failure_shows_engine_error_to_signed_in_users_only(
+    mock_dao, mock_exec, mcp_server, guest
+):
+    """A failed chart query reports the engine error to signed-in users.
+
+    Embedded guests get the generic message instead, as from the chart data API.
+    """
+    engine_error = f"column does not exist ({_LEAK_MARKER})"
+    mock_dao.return_value = _dashboard(
+        6, "D", [_slice(56, "Gender"), _slice(99, "Age")]
+    )
+    mock_exec.side_effect = [
+        ChartDataQueryFailedError(engine_error),
+        _chart_data(99, "Age"),
+    ]
+
+    with patch(_SANITIZATION_REQUIRED, return_value=guest):
+        data, notifications = await _call_with_notifications(
+            mcp_server, {"identifier": 6}
+        )
+
+    by_id = {c["chart_id"]: c for c in data["charts"]}
+    chart_error = by_id[56]["error"]
+    chart_notifications = [text for text in notifications if "chart_id=56" in text]
+    assert chart_notifications
+    assert by_id[99]["error"] is None
+    if guest:
+        assert chart_error.startswith(f"Chart data failed: {GENERIC_ERROR_MESSAGE}")
+        assert _LEAK_MARKER not in json.dumps(data)
+        assert not any(_LEAK_MARKER in text for text in notifications)
+    else:
+        assert chart_error.startswith(f"Chart data failed: {engine_error}")
+        assert all(engine_error in text for text in chart_notifications)

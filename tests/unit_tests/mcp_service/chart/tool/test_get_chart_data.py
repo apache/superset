@@ -21,6 +21,7 @@ Tests for the get_chart_data request schema and chart type fallback handling.
 
 import asyncio
 import importlib
+import logging
 from contextlib import nullcontext
 from datetime import datetime, time as dt_time, timezone
 from decimal import Decimal
@@ -37,8 +38,10 @@ from dateutil import tz as dateutil_tz
 from fastmcp import Client
 from psycopg2.extras import NumericRange
 
+from superset.commands.chart.exceptions import ChartDataQueryFailedError
 from superset.common.db_query_status import QueryStatus
 from superset.dataframe import df_to_records
+from superset.exceptions import SupersetException
 from superset.mcp_service.chart.chart_helpers import (
     rejected_requested_filter_columns,
     requested_filter_columns,
@@ -67,6 +70,7 @@ from tests.unit_tests.mcp_service.chart.query_result_fixtures import (
     chart_data_command_result,
     HostileTimezone,
 )
+from tests.unit_tests.mcp_service.conftest import regular_user
 
 
 class HostileResultEnum(Enum):
@@ -725,6 +729,56 @@ class TestChartDataValuePreservation:
 
         assert isinstance(result, ChartData)
         assert result.csv_data == f"id\r\n{identifier}\r\n"
+
+    @pytest.mark.parametrize("engine", ["openpyxl", "xlsxwriter"])
+    def test_excel_export_keeps_formula_like_text_for_both_writers(
+        self, engine: str
+    ) -> None:
+        """
+        Text that a writer would otherwise store as a formula or a link stays a
+        text cell holding the same text, so it reads back as it was exported.
+        """
+        import base64
+        import io
+
+        from openpyxl import load_workbook
+
+        from superset.mcp_service.chart.tool.get_chart_data import (
+            _create_excel_with_openpyxl,
+            _create_excel_with_xlsxwriter,
+        )
+
+        chart = cast(
+            Any,
+            SimpleNamespace(id=12, slice_name="Formula export", viz_type="table"),
+        )
+        exporter = (
+            _create_excel_with_openpyxl
+            if engine == "openpyxl"
+            else _create_excel_with_xlsxwriter
+        )
+        texts = [
+            '=HYPERLINK("http://x","y")',
+            "=1+1",
+            "{=1+1}",
+            "-122.4,37.8",
+            "http://example.com",
+        ]
+
+        encoded = exporter(
+            chart,
+            [{"=HDR()": text, "n": 3} for text in texts] + [{"=HDR()": None, "n": 3}],
+            ["=HDR()", "n"],
+        )
+        content = io.BytesIO(base64.b64decode(encoded))
+        sheet = load_workbook(content).active
+        cells = [row[0] for row in sheet.iter_rows()]
+
+        assert [cell.value for cell in cells] == ["=HDR()", *texts, None]
+        assert [cell.data_type for cell in cells[:-1]] == ["s"] * (len(texts) + 1)
+        assert [cell.hyperlink for cell in cells] == [None] * (len(texts) + 2)
+        assert [cell.data_type for cell in sheet["B"][1:]] == ["n"] * (len(texts) + 1)
+        assert pd.read_excel(content)["=HDR()"].tolist()[:-1] == texts
 
 
 class _AsyncContext:
@@ -2518,8 +2572,8 @@ class TestChartDataCommandValidation:
                 preview_format="table",
             )
 
-            # SupersetSecurityException is caught by the broad except and
-            # returned as a ChartError
+            # SupersetSecurityException carries host-authored access-denied
+            # text and is returned as a ChartError
             assert isinstance(result, ChartError)
             assert "Access denied" in result.error
             mock_command.run.assert_not_called()
@@ -2642,7 +2696,7 @@ def mock_auth():
         patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user,
         patch.object(_gcd_module, "event_logger", mock_event_logger),
     ):
-        user = Mock()
+        user = regular_user()
         user.id = 1
         user.username = "admin"
         mock_get_user.return_value = user
@@ -3937,16 +3991,9 @@ class TestOAuthErrorRouting:
 
 
 def _guest_rls_refusal() -> Exception:
-    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-    from superset.exceptions import SupersetSecurityException
+    from superset.exceptions import SemanticViewGuestRLSUnsupportedError
 
-    return SupersetSecurityException(
-        SupersetError(
-            message="Semantic views cannot enforce guest row-level security rules.",
-            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
-            level=ErrorLevel.WARNING,
-        )
-    )
+    return SemanticViewGuestRLSUnsupportedError()
 
 
 def _invalid_filter_rejection() -> Exception:
@@ -4041,6 +4088,86 @@ async def test_saved_chart_query_error_keeps_api_category(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "make_error,client_sees_text",
+    [
+        pytest.param(
+            lambda: ChartDataQueryFailedError(
+                'Error: SQL compilation error: invalid identifier "dealer_name" '
+                "marker-7f3a"
+            ),
+            True,
+            id="query-failed",
+        ),
+        pytest.param(
+            lambda: SupersetException("unexpected service failure marker-7f3a"),
+            True,
+            id="superset-exception",
+        ),
+        pytest.param(
+            lambda: ValueError("unexpected value failure marker-7f3a"),
+            False,
+            id="value-error",
+        ),
+    ],
+)
+async def test_saved_chart_data_error_text_for_signed_in_user(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    make_error: Callable[[], Exception],
+    client_sees_text: bool,
+) -> None:
+    """Superset's own error text reaches a signed-in user; other text is logged."""
+    from superset.mcp_service.utils.tool_errors import UNEXPECTED_ERROR_MESSAGE
+
+    routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+    routing._patch_query_path(monkeypatch, routing._make_chart(), make_error())
+    monkeypatch.setattr(
+        importlib.import_module("superset.commands.chart.data.get_data_command"),
+        "ChartDataCommand",
+        _raising_command("run", make_error()),
+    )
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with (
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=False,
+        ),
+        caplog.at_level(
+            logging.WARNING, logger="superset.mcp_service.utils.tool_errors"
+        ),
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result: Any = await client.call_tool(
+                "get_chart_data", {"request": {"identifier": 1}}
+            )
+            text: str = result.content[0].text
+            data: dict[str, Any] = json.loads(text)
+
+    assert data["error_type"] == "DataError"
+    assert data["error"].startswith("Error retrieving chart data: ")
+    assert any("Error retrieving chart data" in note for note in notifications)
+    if client_sees_text:
+        assert "marker-7f3a" in data["error"]
+    else:
+        assert UNEXPECTED_ERROR_MESSAGE in data["error"]
+        for client_text in [text, *notifications]:
+            assert "marker-7f3a" not in client_text
+    server_log = " ".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "superset.mcp_service.utils.tool_errors"
+    )
+    assert "marker-7f3a" in server_log
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "stage,make_error,error_type,message", CATEGORIZED_QUERY_ERRORS
 )
 async def test_unsaved_chart_query_error_keeps_api_category(
@@ -4091,14 +4218,183 @@ async def test_unsaved_chart_query_error_keeps_api_category(
     assert message in data["error"]
 
 
-EMPTY_IN_QUERY: dict[str, Any] = {
+ENGINE_ERROR_TEXT = 'relation "secret_schema.orders" does not exist'
+
+
+def _engine_query_failure() -> Exception:
+    return ChartDataQueryFailedError(f"Error: {ENGINE_ERROR_TEXT}")
+
+
+def _engine_validation_failure() -> Exception:
+    from superset.exceptions import QueryObjectValidationError
+
+    return QueryObjectValidationError(f"Error: {ENGINE_ERROR_TEXT}")
+
+
+def _patch_unsaved_query_path(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Route the form_data_key path into a command whose run raises ``error``."""
+    chart_data_module: Any = importlib.import_module(
+        "superset.mcp_service.chart.tool.get_chart_data"
+    )
+    monkeypatch.setattr(
+        chart_data_module,
+        "get_cached_form_data",
+        lambda *args, **kwargs: json.dumps(
+            {
+                "datasource_id": 1,
+                "datasource_type": "table",
+                "viz_type": "table",
+                "metrics": ["count"],
+                "groupby": ["gender"],
+                "row_limit": 10,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        chart_data_module,
+        "build_query_context_from_form_data",
+        lambda *args, **kwargs: SimpleNamespace(queries=[], form_data={}),
+    )
+    monkeypatch.setattr(
+        importlib.import_module("superset.commands.chart.data.get_data_command"),
+        "ChartDataCommand",
+        _raising_command("run", error),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize(
+    "make_error,error_type",
+    [
+        pytest.param(_engine_query_failure, "DataError", id="query-failed"),
+        pytest.param(
+            _engine_validation_failure, "ValidationError", id="query-validation"
+        ),
+    ],
+)
+@pytest.mark.parametrize("path", ["saved", "unsaved"])
+async def test_chart_data_engine_error_is_redacted_for_guests(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    make_error: Callable[[], Exception],
+    error_type: str,
+    guest: bool,
+) -> None:
+    """Engine error text reaches a signed-in user but never an embedded guest.
+
+    This matches ``/api/v1/chart/data``, which passes the failure message
+    through ``sanitize_error_message``.
+    """
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    if path == "saved":
+        routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+        routing._patch_query_path(monkeypatch, routing._make_chart(), make_error())
+        monkeypatch.setattr(
+            importlib.import_module("superset.commands.chart.data.get_data_command"),
+            "ChartDataCommand",
+            _raising_command("run", make_error()),
+        )
+        request: dict[str, Any] = {"identifier": 1}
+    else:
+        _patch_unsaved_query_path(monkeypatch, make_error())
+        request = {"form_data_key": "cached-key"}
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result: Any = await client.call_tool("get_chart_data", {"request": request})
+            text: str = result.content[0].text
+            data: dict[str, Any] = json.loads(text)
+
+    assert data["error_type"] == error_type
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+        for client_text in [text, *notifications]:
+            assert "secret_schema" not in client_text
+    else:
+        assert ENGINE_ERROR_TEXT in data["error"]
+
+
+class _ReversedTimeRangeCommand:
+    """ChartDataCommand stand-in whose run hits the date parser's own check."""
+
+    def __init__(self, query_context: object) -> None:
+        self.query_context: object = query_context
+
+    def validate(self) -> None:
+        pass
+
+    def run(self) -> dict[str, Any]:
+        from superset.utils.date_parser import get_since_until
+
+        get_since_until(time_range="2025-01-01 : 2024-01-01")
+        return {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize("path", ["saved", "unsaved"])
+async def test_chart_data_time_range_error_keeps_date_parser_guidance(
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    guest: bool,
+) -> None:
+    """The date parser's text about the caller's time range reaches a signed-in
+    user, so the caller can fix the request; a guest gets the generic text."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    if path == "saved":
+        routing: TestOAuthErrorRouting = TestOAuthErrorRouting()
+        routing._patch_query_path(
+            monkeypatch, routing._make_chart(), _engine_query_failure()
+        )
+        request: dict[str, Any] = {"identifier": 1}
+    else:
+        _patch_unsaved_query_path(monkeypatch, _engine_query_failure())
+        request = {"form_data_key": "cached-key"}
+    monkeypatch.setattr(
+        importlib.import_module("superset.commands.chart.data.get_data_command"),
+        "ChartDataCommand",
+        _ReversedTimeRangeCommand,
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool("get_chart_data", {"request": request})
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "DataError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in data["error"]
+    else:
+        assert "From date cannot be larger than to date" in data["error"]
+
+
+MISSING_VALUE_QUERY: dict[str, Any] = {
     "columns": ["STATUS"],
     "metrics": ["ORDER_COUNT"],
-    "filters": [{"col": "STATUS", "op": "IN", "val": []}],
+    "filters": [{"col": "STATUS", "op": ">", "val": None}],
 }
 
 
-def _patch_empty_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+def _patch_refused_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Patch in a saved semantic chart the real mapper refuses while it runs.
 
     Returns the provider mock so tests can assert it was never queried.
@@ -4118,7 +4414,7 @@ def _patch_empty_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> Magic
     provider: MagicMock = MagicMock(spec=ProviderView)
     provider.features = frozenset()
     provider.selection_identity_version = None
-    provider.uid.return_value = "empty-filter-test"
+    provider.uid.return_value = "refused-filter-test"
     provider.get_dimensions.return_value = {
         Dimension(id="orders.STATUS", name="STATUS", type=pa.utf8(), grain=None)
     }
@@ -4146,7 +4442,7 @@ def _patch_empty_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> Magic
     chart.query_context = json.dumps(
         {
             "datasource": {"id": 7, "type": "semantic_view"},
-            "queries": [EMPTY_IN_QUERY],
+            "queries": [MISSING_VALUE_QUERY],
             "result_format": "json",
             "result_type": "full",
         }
@@ -4174,12 +4470,40 @@ def _patch_empty_filter_semantic_chart(monkeypatch: pytest.MonkeyPatch) -> Magic
     monkeypatch.setattr(
         processor_module.QueryContextProcessor,
         "query_cache_key",
-        lambda *a, **k: "empty-filter-test",
+        lambda *a, **k: "refused-filter-test",
     )
     monkeypatch.setattr(
         processor_module.QueryContextProcessor, "get_cache_timeout", lambda self: -1
     )
     return provider
+
+
+@pytest.mark.asyncio
+async def test_semantic_chart_validation_text_is_redacted_for_guests(
+    app_context: None,
+    mcp_server: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A semantic query's validation text is redacted for an embedded guest,
+    as ``/api/v1/chart/data`` does through ``sanitize_error_message``."""
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    provider: MagicMock = _patch_refused_filter_semantic_chart(monkeypatch)
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=True,
+    ):
+        async with Client(mcp_server) as client:
+            result: Any = await client.call_tool(
+                "get_chart_data", {"request": {"identifier": 1}}
+            )
+            data: dict[str, Any] = json.loads(result.content[0].text)
+
+    assert data["error_type"] == "ValidationError"
+    assert data["error"] == str(GENERIC_ERROR_MESSAGE)
+    provider.get_table.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -4192,7 +4516,7 @@ async def test_saved_chart_mapper_refusal_is_validation_error(
     """The real command path keeps a semantic mapper refusal out of DataError."""
     from unittest.mock import AsyncMock
 
-    provider: MagicMock = _patch_empty_filter_semantic_chart(monkeypatch)
+    provider: MagicMock = _patch_refused_filter_semantic_chart(monkeypatch)
     ctx_error: AsyncMock = AsyncMock()
     monkeypatch.setattr("fastmcp.Context.error", ctx_error)
 
@@ -4203,7 +4527,7 @@ async def test_saved_chart_mapper_refusal_is_validation_error(
         data: dict[str, Any] = json.loads(result.content[0].text)
 
     assert data["error_type"] == "ValidationError"
-    assert data["error"] == "Semantic IN/NOT IN filters cannot be empty."
+    assert data["error"] == "Must specify a value for this comparison."
     provider.get_table.assert_not_called()
     # Validation errors are not error-level MCP notifications.
     ctx_error.assert_not_called()
@@ -4220,7 +4544,7 @@ async def test_unsaved_chart_mapper_refusal_is_validation_error(
     from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
     from superset.common.query_context_factory import QueryContextFactory
 
-    provider: MagicMock = _patch_empty_filter_semantic_chart(monkeypatch)
+    provider: MagicMock = _patch_refused_filter_semantic_chart(monkeypatch)
     chart_data_module: Any = importlib.import_module(
         "superset.mcp_service.chart.tool.get_chart_data"
     )
@@ -4236,7 +4560,7 @@ async def test_unsaved_chart_mapper_refusal_is_validation_error(
         "build_query_context_from_form_data",
         lambda *a, **k: QueryContextFactory().create(
             datasource={"id": 7, "type": "semantic_view"},
-            queries=[EMPTY_IN_QUERY],
+            queries=[MISSING_VALUE_QUERY],
             result_type=ChartDataResultType.FULL,
             result_format=ChartDataResultFormat.JSON,
             force=True,
@@ -4250,7 +4574,7 @@ async def test_unsaved_chart_mapper_refusal_is_validation_error(
         data: dict[str, Any] = json.loads(result.content[0].text)
 
     assert data["error_type"] == "ValidationError"
-    assert data["error"] == "Semantic IN/NOT IN filters cannot be empty."
+    assert data["error"] == "Must specify a value for this comparison."
     provider.get_table.assert_not_called()
 
 
