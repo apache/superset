@@ -507,7 +507,7 @@ test('does not refresh twice when the completion signal also arrives', async () 
 });
 
 test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
-  'deduplicates a completion signal after the cross-origin return for %s',
+  'processes a completion signal after the speculative cross-origin return for %s',
   source => {
     const { getByText } = render(setup({ source }));
 
@@ -525,11 +525,11 @@ test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
 
     simulateBroadcastMessage({ tabId: 'tabId' });
     simulateStorageMessage({ tabId: 'tabId' });
-    expect(action).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledTimes(2);
   },
 );
 
-test('deduplicates scoped mitigation after the cross-origin return', () => {
+test('processes confirmed scoped mitigation after the cross-origin return', () => {
   const errorMitigationFunction = jest.fn();
   const { getByText } = render(
     setup({ source: 'crud', errorMitigationFunction }),
@@ -541,7 +541,7 @@ test('deduplicates scoped mitigation after the cross-origin return', () => {
   expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
 
   simulateStorageMessage({ tabId: 'tabId' });
-  expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
+  expect(errorMitigationFunction).toHaveBeenCalledTimes(2);
   expect(api.util.invalidateTags).not.toHaveBeenCalled();
 });
 
@@ -568,3 +568,46 @@ test('keeps waiting for the same-origin signal when the callback is on this orig
   simulateBroadcastMessage({ tabId: 'tabId' });
   expect(onRefresh).toHaveBeenCalledTimes(1);
 });
+
+test.each(['broadcast', 'storage'] as const)(
+  'retries on %s completion after an early refocus retry fails authorization',
+  channel => {
+    let authorized = false;
+    const failedOperation = jest.fn();
+    const successfulOperation = jest.fn();
+    const errorMitigationFunction = () => {
+      if (authorized) {
+        successfulOperation();
+      } else {
+        failedOperation();
+      }
+    };
+    const { getByText } = render(
+      setup({ source: 'crud', errorMitigationFunction }),
+    );
+
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(failedOperation).toHaveBeenCalledTimes(1);
+    expect(successfulOperation).not.toHaveBeenCalled();
+
+    // Duplicate return events must not repeat the speculative operation.
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(failedOperation).toHaveBeenCalledTimes(1);
+
+    authorized = true;
+    const complete =
+      channel === 'broadcast'
+        ? simulateBroadcastMessage
+        : simulateStorageMessage;
+    complete({ tabId: 'tabId' });
+    expect(successfulOperation).toHaveBeenCalledTimes(1);
+
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'tabId' });
+    expect(successfulOperation).toHaveBeenCalledTimes(1);
+  },
+);

@@ -282,7 +282,8 @@ When the database OAuth2 callback is on a different origin than the browsing
 page, its cross-tab completion signals cannot reach that page. After following
 an authorization link, returning to the original tab or window retries the
 failed operation once. Returning before authorization finishes can show the
-authorization prompt again. Same-origin callbacks continue to wait for a
+authorization prompt again; a later completion signal still retries the operation.
+Same-origin callbacks continue to wait for a
 completion signal rather than retrying on focus.
 
 #### Data Exploration
