@@ -97,6 +97,7 @@ test.each([
   '{"country": []}',
   '{"country": [null]}',
   '{"country": [["USA"]]}',
+  '{"year": [1e400]}',
   '{"": ["USA"]}',
 ])('parseDimensions rejects %s', text => {
   expect(parseDimensions(text)).toEqual({ error: expect.any(String) });

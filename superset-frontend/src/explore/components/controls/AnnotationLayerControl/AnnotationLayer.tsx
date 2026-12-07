@@ -1295,7 +1295,10 @@ function AnnotationLayer({
               />
             )}
             {renderValueConfiguration()}
+            {/* Choosing a layer resets the overrides, so the option is only
+                offered once one is chosen. */}
             {sourceType === ANNOTATION_SOURCE_TYPES.NATIVE &&
+              !!value &&
               renderDashboardFiltersControl()}
           </PopoverSection>
         </div>

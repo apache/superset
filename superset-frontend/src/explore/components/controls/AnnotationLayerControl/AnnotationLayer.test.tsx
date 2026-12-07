@@ -559,6 +559,24 @@ test('opts a Superset annotation layer in to dashboard filters', async () => {
   );
 });
 
+test('offers dashboard filters only once a Superset annotation layer is chosen', async () => {
+  await waitForRender({
+    annotationType: ANNOTATION_TYPES_METADATA.EVENT.value,
+    sourceType: 'NATIVE',
+  });
+  expect(
+    screen.queryByRole('checkbox', { name: 'Apply dashboard filters' }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Annotation layer value' }),
+  );
+  await userEvent.click(await screen.findByText('Chart A'));
+  expect(
+    await screen.findByRole('checkbox', { name: 'Apply dashboard filters' }),
+  ).not.toBeChecked();
+});
+
 test('does not offer dashboard filters on a formula layer', async () => {
   await waitForRender({ name: 'Test', value: '2x' });
   expect(

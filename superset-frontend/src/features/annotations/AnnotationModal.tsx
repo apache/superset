@@ -77,8 +77,13 @@ export const parseDimensions = (
           column.length > 0 &&
           Array.isArray(values) &&
           values.length > 0 &&
-          values.every(value =>
-            ['string', 'number', 'boolean'].includes(typeof value),
+          // A number too large to represent parses as Infinity, which would
+          // be saved as null.
+          values.every(
+            value =>
+              typeof value === 'string' ||
+              typeof value === 'boolean' ||
+              Number.isFinite(value),
           ),
       )
     ) {
