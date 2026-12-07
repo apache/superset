@@ -229,6 +229,13 @@ class UserDAO(BaseDAO[User]):
                     ReportSchedule.id.in_(edited),
                 ),
             )
+            # Lock them, in a fixed order, until the delete commits. Two users
+            # who share a schedule can be deleted at the same time (the Users
+            # list sends a bulk delete as parallel requests); without the lock
+            # each delete keeps the schedule active because the other user is
+            # still there, and it is left with nobody to run it.
+            .order_by(ReportSchedule.id)
+            .with_for_update(of=ReportSchedule)
             .all()
         )
         if not schedules:
