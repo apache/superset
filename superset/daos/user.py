@@ -168,9 +168,12 @@ class UserDAO(BaseDAO[User]):
             return
         # Lock the role row for the rest of the transaction, so that two
         # deletes of the last two administrators cannot both pass this check.
-        db.session.query(Role).filter_by(
-            name=admin_role_name
-        ).with_for_update().one_or_none()
+        # key_share (FOR NO KEY UPDATE on PostgreSQL) still makes those deletes
+        # take turns, without blocking anyone from being granted the role
+        # meanwhile, which a plain FOR UPDATE would for the whole delete.
+        db.session.query(Role).filter_by(name=admin_role_name).with_for_update(
+            key_share=True
+        ).one_or_none()
         leaving = {u.id for u in together_with or ()} | {user.id}
         remaining = (
             db.session.query(User.id)
