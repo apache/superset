@@ -286,7 +286,9 @@ authorization prompt again. For five minutes after the speculative retry, Supers
 retains completion signals from the original sign-in, including while the prompt
 is unmounted during loading. A replacement OAuth2 error (with a new flow ID)
 allows that completion to retry the operation once. If the speculative retry
-succeeds, a completion signal does not run the operation again.
+succeeds, a completion signal does not run it again, but within that window it
+can still retry the next OAuth2 error for the same chart, dashboard, SQL Lab tab
+or metadata request once.
 Same-origin callbacks continue to wait for a
 completion signal rather than retrying on focus.
 

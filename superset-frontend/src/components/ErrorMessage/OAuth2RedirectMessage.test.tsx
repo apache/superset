@@ -739,3 +739,64 @@ test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
     expect(action).toHaveBeenCalledTimes(2);
   },
 );
+
+test('stale disposal preserves the replacement retained retry for a shared key', () => {
+  const props = (tabId: string, retry: () => void) => ({
+    source: 'crud',
+    oauth2RetryKey: 'shared-metadata',
+    errorMitigationFunction: retry,
+    error: {
+      ...defaultProps.error,
+      extra: { ...defaultProps.error.extra, tab_id: tabId },
+    },
+  });
+  const firstRetry = jest.fn();
+  const first = render(setup(props('first-flow', firstRetry)));
+  followAuthorizationLink(first.getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  first.rerender(setup(props('first-replacement', firstRetry)));
+
+  const secondRetry = jest.fn();
+  const second = render(setup(props('second-flow', secondRetry)));
+  const links = second.getAllByText(/provide authorization/i);
+  followAuthorizationLink(() => links[links.length - 1]);
+  setVisibility('hidden');
+  setVisibility('visible');
+  expect(secondRetry).toHaveBeenCalledTimes(1);
+
+  // The first prompt still holds the entry replaced by the second prompt.
+  simulateStorageMessage({ tabId: 'first-replacement' });
+  expect(firstRetry).toHaveBeenCalledTimes(2);
+  first.unmount();
+  second.unmount();
+  secondRetry.mockClear();
+  simulateStorageMessage({ tabId: 'second-flow' });
+  render(setup(props('second-replacement', secondRetry)));
+  expect(secondRetry).toHaveBeenCalledTimes(1);
+});
+
+test('confirmed retry disarms refocus after the OAuth2 flow ID changes', () => {
+  const retry = jest.fn();
+  const props = { source: 'crud', errorMitigationFunction: retry };
+  const { getByText, rerender } = render(setup(props));
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(retry).toHaveBeenCalledTimes(1);
+  rerender(
+    setup({
+      ...props,
+      error: {
+        ...defaultProps.error,
+        extra: { ...defaultProps.error.extra, tab_id: 'confirmed-replacement' },
+      },
+    }),
+  );
+  setVisibility('visible');
+  act(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(retry).toHaveBeenCalledTimes(1);
+});

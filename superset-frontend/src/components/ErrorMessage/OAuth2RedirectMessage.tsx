@@ -80,7 +80,10 @@ function rememberRetry(key: string, tabId: string): void {
       clearTimeout(expiry);
       channel?.close();
       window.removeEventListener('storage', storage);
-      pendingRetries.delete(key);
+      // A stale holder must not drop a newer entry that replaced this one.
+      if (pendingRetries.get(key) === pending) {
+        pendingRetries.delete(key);
+      }
     },
   };
   // Bound listener retention when a retry succeeds or the operation is abandoned.
@@ -292,6 +295,7 @@ export function OAuth2RedirectMessage({
       if (rerun()) {
         handled = true;
         lastHandledTabIdRef.current = tabId;
+        awaitingReturnRef.current = false;
         pending?.dispose();
       }
     };
