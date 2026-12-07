@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import copy
 import math
-import re
 from collections import namedtuple
 from datetime import datetime
 from decimal import Decimal
@@ -3243,51 +3242,75 @@ def test_apply_offset_before_limit_ignores_non_trailing_limit_offset() -> None:
     [
         pytest.param(
             "SELECT count(*) FROM nation",
-            "SELECT COUNT(*) AS _col0 FROM nation",
+            "SELECT count(*) AS _col0 FROM nation",
             id="count-star",
         ),
         pytest.param(
             "SELECT regionkey, sum(nationkey) FROM nation GROUP BY regionkey",
-            "SELECT regionkey, SUM(nationkey) AS _col1 FROM nation GROUP BY regionkey",
+            "SELECT regionkey, sum(nationkey) AS _col1 FROM nation GROUP BY regionkey",
             id="column-and-aggregate",
         ),
         pytest.param(
             "SELECT n.name, (regionkey), regionkey + 1, cast(nationkey AS varchar), 'x'"
             " FROM nation n",
             "SELECT n.name, (regionkey), regionkey + 1 AS _col2,"
-            " CAST(nationkey AS VARCHAR) AS _col3, 'x' AS _col4 FROM nation AS n",
+            " cast(nationkey AS varchar) AS _col3, 'x' AS _col4 FROM nation n",
             id="positions-count-every-projection",
         ),
         pytest.param(
             "SELECT count(*) FROM nation UNION ALL SELECT count(*) FROM region",
-            "SELECT COUNT(*) AS _col0 FROM nation"
-            " UNION ALL SELECT COUNT(*) FROM region",
+            "SELECT count(*) AS _col0 FROM nation"
+            " UNION ALL SELECT count(*) FROM region",
             id="union-first-branch-only",
+        ),
+        pytest.param(
+            "(SELECT count(*) FROM nation) UNION ALL (SELECT count(*) FROM region)",
+            "(SELECT count(*) AS _col0 FROM nation)"
+            " UNION ALL (SELECT count(*) FROM region)",
+            id="parenthesized-union",
         ),
         pytest.param(
             "WITH t AS (SELECT count(*) FROM nation) SELECT regionkey, max(name)"
             " FROM nation GROUP BY regionkey",
-            "WITH t AS (SELECT COUNT(*) FROM nation) SELECT regionkey,"
-            " MAX(name) AS _col1 FROM nation GROUP BY regionkey",
+            "WITH t AS (SELECT count(*) FROM nation) SELECT regionkey,"
+            " max(name) AS _col1 FROM nation GROUP BY regionkey",
             id="cte-outer-select-only",
         ),
         pytest.param(
             "SELECT name, (SELECT count(*) FROM region) FROM nation",
-            "SELECT name, (SELECT COUNT(*) FROM region) AS _col1 FROM nation",
+            "SELECT name, (SELECT count(*) FROM region) AS _col1 FROM nation",
             id="scalar-subquery-not-rewritten-inside",
+        ),
+        pytest.param(
+            "SELECT log(10, x) FROM t",
+            "SELECT log(10, x) AS _col0 FROM t",
+            id="expressions-kept-as-written",
+        ),
+        pytest.param(
+            "SELECT CASE WHEN a IS NULL THEN 1 END, a IS DISTINCT FROM b, -(a + 1),"
+            " x IS NULL\nFROM t -- trailing comment",
+            "SELECT CASE WHEN a IS NULL THEN 1 END AS _col0,"
+            " a IS DISTINCT FROM b AS _col1, -(a + 1) AS _col2,"
+            " x IS NULL AS _col3\nFROM t -- trailing comment",
+            id="keywords-and-layout",
+        ),
+        pytest.param(
+            "select count(*) filter (where x > 0), sum(x) over (partition by y)"
+            " from t limit 10",
+            "select count(*) filter (where x > 0) AS _col0,"
+            " sum(x) over (partition by y) AS _col1 from t limit 10",
+            id="filter-and-window",
         ),
     ],
 )
 def test_alias_unnamed_projections(sql: str, expected: str) -> None:
     """
     Unaliased expressions of the outermost SELECT get Trino's positional name
-    as an explicit alias, so a dataset column synced from it resolves.
+    as an explicit alias, inserted into the SQL as written.
     """
     from superset.db_engine_specs.trino import TrinoEngineSpec
 
-    # collapse the formatter's line breaks and indentation
-    result = " ".join(TrinoEngineSpec.alias_unnamed_projections(sql).split())
-    assert re.sub(r"\( | \)", lambda m: m.group().strip(), result) == expected
+    assert TrinoEngineSpec.alias_unnamed_projections(sql) == expected
 
 
 @pytest.mark.parametrize(
@@ -3304,6 +3327,10 @@ def test_alias_unnamed_projections(sql: str, expected: str) -> None:
         pytest.param(
             "SELECT name AS _col1, count(*) FROM nation GROUP BY name",
             id="positional-name-taken",
+        ),
+        pytest.param(
+            "SELECT count(*) FROM t GROUP BY _col0 ORDER BY _col0",
+            id="positional-name-used-as-source-column",
         ),
         pytest.param("SELECT count(* FROM nation", id="unparseable"),
         pytest.param("SELECT 1; SELECT 2", id="multiple-statements"),

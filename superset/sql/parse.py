@@ -1405,6 +1405,90 @@ def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     return leaves
 
 
+# Tokens that end a projection once all of its own tokens have been passed: the
+# separator before the next one, a parenthesis closing around the select list,
+# or the clause after it.
+_PROJECTION_BOUNDARIES = {
+    TokenType.COMMA,
+    TokenType.R_PAREN,
+    TokenType.FROM,
+    TokenType.WHERE,
+    TokenType.GROUP_BY,
+    TokenType.HAVING,
+    TokenType.ORDER_BY,
+    TokenType.LIMIT,
+    TokenType.OFFSET,
+    TokenType.FETCH,
+    TokenType.UNION,
+    TokenType.INTERSECT,
+    TokenType.EXCEPT,
+    TokenType.WINDOW,
+    TokenType.QUALIFY,
+    TokenType.INTO,
+    TokenType.SEMICOLON,
+}
+
+
+def _leading_depth(tokens: list[Token], index: int, is_subquery: bool) -> int:
+    """
+    Count the parentheses a projection opens before its first positioned token.
+
+    Those directly before it belong to the projection, and so does the
+    ``(SELECT [DISTINCT]`` opening a scalar subquery, whose keywords carry no
+    position of their own.
+    """
+    depth = 0
+    for token in reversed(tokens[:index]):
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif not (
+            is_subquery
+            and token.token_type
+            in (TokenType.SELECT, TokenType.DISTINCT, TokenType.ALL)
+        ):
+            break
+    return depth
+
+
+def _projection_end(tokens: list[Token], projection: exp.Expression) -> int | None:
+    """
+    Return the offset just past a projection in the text it was parsed from, or
+    None when its tokens can't be located.
+
+    The projection starts at its first positioned token (see ``_leading_depth``).
+    It ends before the comma that separates it from the next projection, before
+    the clause that follows the select list, or before a closing parenthesis it
+    didn't open, whichever comes first once all of its own positioned tokens
+    have been passed.
+    """
+    positioned = [node.meta for node in projection.walk() if "start" in node.meta]
+    if not positioned:
+        return None
+    first = min(meta["start"] for meta in positioned)
+    last = max(meta["end"] for meta in positioned)
+    index = next((i for i, token in enumerate(tokens) if token.start == first), None)
+    if index is None:
+        return None
+
+    is_subquery = isinstance(projection, exp.Subquery) or isinstance(
+        projection.unnest(), (exp.Subquery, exp.Select)
+    )
+    depth = _leading_depth(tokens, index, is_subquery)
+    end: int | None = None
+    for token in tokens[index:]:
+        token_type = token.token_type
+        if depth == 0 and token.start > last and token_type in _PROJECTION_BOUNDARIES:
+            break
+        if token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token_type == TokenType.R_PAREN:
+            if depth == 0:
+                return None
+            depth -= 1
+        end = token.end + 1
+    return end if depth == 0 else None
+
+
 class SQLStatement(BaseSQLStatement[exp.Expression]):
     """
     A SQL statement.
@@ -3293,7 +3377,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         return isinstance(self._parsed, exp.SetOperation)
 
-    def alias_unnamed_projections(self, prefix: str) -> bool:
+    @staticmethod
+    def _outermost_select(parsed: exp.Expression | None) -> exp.Select | None:
+        """
+        The SELECT whose projections name a statement's result columns: the
+        statement itself, or the left-most branch of a set operation.
+        """
+        while isinstance(parsed, (exp.SetOperation, exp.Subquery)):
+            parsed = parsed.this
+        return parsed if isinstance(parsed, exp.Select) else None
+
+    def alias_unnamed_projections(self, sql: str, prefix: str) -> str:
         """
         Give every unnamed projection of the outermost SELECT the positional name
         the engine reports for it, as an explicit alias.
@@ -3304,41 +3398,85 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ``<prefix><zero-based position>`` keeps the reported name and makes it
         referenceable once the statement is wrapped in a subquery.
 
+        The aliases are inserted into the original text rather than regenerating
+        the statement, since a round trip through SQLGlot can change what an
+        expression means (Presto's ``log(10, x)`` comes back as ``LOG(x, 10)``).
+
         Only the outermost SELECT is changed; for a set operation that is its
         left-most branch, since the engine names the result columns from it. The
-        statement is left untouched when its projections include a star (the
-        positions of the other expressions are then unknown) or when it isn't a
-        plain SELECT or set operation of SELECTs.
+        SQL is returned unchanged when its projections include a star (the
+        positions of the other expressions are then unknown), when it isn't a
+        plain SELECT or set operation of SELECTs, when it already uses a name
+        like ``<prefix><N>`` (which an added alias could shadow), or when the
+        aliases can't be placed in the text with certainty.
 
+        :param sql: The text this statement was parsed from
         :param prefix: The prefix of the engine's positional column names
-        :return: True if any alias was added
+        :return: The SQL with the aliases added, or ``sql`` unchanged
         """
-        select: exp.Expression | None = self._parsed
-        while isinstance(select, (exp.SetOperation, exp.Subquery)):
-            select = select.this
-        if not isinstance(select, exp.Select) or select.is_star:
-            return False
+        select = self._outermost_select(self._parsed)
+        if select is None or select.is_star:
+            return sql
 
-        names = {
-            projection.alias_or_name.lower()
-            for projection in select.expressions
-            if isinstance(projection, (exp.Alias, exp.Column))
-        }
-        changed = False
-        for position, projection in enumerate(select.expressions):
+        positional_name = re.compile(re.escape(prefix) + r"\d+", re.IGNORECASE)
+        if any(
+            positional_name.fullmatch(identifier.name)
+            for identifier in self._parsed.find_all(exp.Identifier)
+        ):
+            return sql
+
+        unnamed = [
+            (position, projection)
+            for position, projection in enumerate(select.expressions)
             # a column (possibly in parentheses) or a field access keeps its name
-            if isinstance(projection, exp.Alias) or isinstance(
-                projection.unnest(), (exp.Column, exp.Dot)
-            ):
-                continue
-            alias = f"{prefix}{position}"
-            if alias.lower() in names:
-                continue
-            projection.replace(exp.alias_(projection.copy(), alias))
-            names.add(alias.lower())
-            changed = True
+            if not isinstance(projection, exp.Alias)
+            and not isinstance(projection.unnest(), (exp.Column, exp.Dot))
+        ]
+        if not unnamed:
+            return sql
 
-        return changed
+        try:
+            tokens = Dialect.get_or_raise(SQLGLOT_DIALECTS.get(self.engine)).tokenize(
+                sql
+            )
+        except (SqlglotError, ValueError):
+            return sql
+
+        aliases = {position: f"{prefix}{position}" for position, _ in unnamed}
+        insertions: list[tuple[int, str]] = []
+        for position, projection in unnamed:
+            end = _projection_end(tokens, projection)
+            if end is None:
+                return sql
+            insertions.append((end, aliases[position]))
+
+        aliased = sql
+        for end, alias in sorted(insertions, reverse=True):
+            aliased = f"{aliased[:end]} AS {alias}{aliased[end:]}"
+        return aliased if self._has_aliases(aliased, aliases) else sql
+
+    def _has_aliases(self, aliased: str, aliases: dict[int, str]) -> bool:
+        """
+        Whether ``aliased`` parses to this statement with the aliases applied, so
+        a misplaced alias can never change the query. The statements are compared
+        rendered, since an aliased subquery parses as a subquery with an alias
+        rather than as an alias of a subquery.
+        """
+        expected = self._parsed.copy()
+        expected_select = self._outermost_select(expected)
+        if expected_select is None:
+            return False
+        for position, alias in aliases.items():
+            projection = expected_select.expressions[position]
+            projection.replace(exp.alias_(projection.copy(), alias))
+        try:
+            reparsed = self._parse(aliased, self.engine)
+        except SqlglotError:
+            return False
+        dialect = SQLGLOT_DIALECTS.get(self.engine)
+        return len(reparsed) == 1 and reparsed[0].sql(dialect=dialect) == expected.sql(
+            dialect=dialect
+        )
 
     def get_unmodelled_functions(self) -> set[str]:
         """

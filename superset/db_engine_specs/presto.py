@@ -333,8 +333,10 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         Aliasing ``count(*) AS _col0`` keeps the same column name and makes it
         resolvable, so existing datasets work without being edited.
 
+        The aliases are inserted into the SQL as written, not by re-rendering it.
         The SQL is returned unchanged when nothing needs an alias, when it isn't
-        a single statement or can't be parsed, or when the select list has a star.
+        a single statement or can't be parsed, when the select list has a star,
+        or when the query already uses a ``_col<N>`` name.
         """
         if not cls.unnamed_projection_prefix:
             return sql
@@ -349,10 +351,7 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         statement = script.statements[0]
         if not isinstance(statement, SQLStatement):
             return sql
-        if not statement.alias_unnamed_projections(cls.unnamed_projection_prefix):
-            return sql
-
-        return script.format()
+        return statement.alias_unnamed_projections(sql, cls.unnamed_projection_prefix)
 
     @classmethod
     def convert_dttm(

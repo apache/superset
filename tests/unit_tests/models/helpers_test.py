@@ -7763,7 +7763,7 @@ def test_get_from_clause_aliases_unnamed_projections_for_trino(
 
     assert cte is None
     inner_sql = " ".join(str(from_clause.element).split())
-    assert inner_sql == "SELECT b, COUNT(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
+    assert inner_sql == "SELECT b, count(*) AS _col1 FROM t WHERE a > 0 GROUP BY b"
 
 
 def test_get_from_clause_leaves_sql_verbatim_by_default(database: Database) -> None:

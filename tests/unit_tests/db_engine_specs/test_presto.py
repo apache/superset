@@ -1568,6 +1568,6 @@ def test_alias_unnamed_projections() -> None:
     from superset.db_engine_specs.presto import PrestoEngineSpec
 
     sql = "SELECT regionkey, count(*) FROM nation GROUP BY regionkey"
-    assert " ".join(PrestoEngineSpec.alias_unnamed_projections(sql).split()) == (
-        "SELECT regionkey, COUNT(*) AS _col1 FROM nation GROUP BY regionkey"
+    assert PrestoEngineSpec.alias_unnamed_projections(sql) == (
+        "SELECT regionkey, count(*) AS _col1 FROM nation GROUP BY regionkey"
     )
