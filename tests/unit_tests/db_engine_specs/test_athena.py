@@ -729,6 +729,46 @@ def test_execute_with_cursor_survives_a_failed_publish(
     handle_cursor.assert_called_once()
 
 
+def test_execute_with_cursor_rolls_back_a_failed_publish(
+    mocker: MockerFixture,
+) -> None:
+    """A commit that fails while publishing the ID leaves the session usable."""
+    import sqlalchemy as sa
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
+
+    from superset.db_engine_specs.athena import AthenaEngineSpec
+    from superset.models.sql_lab import Query
+
+    class Base(DeclarativeBase):
+        pass
+
+    class Row(Base):
+        __tablename__ = "row"
+        id: Mapped[int] = mapped_column(primary_key=True)
+
+    engine = sa.create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Row(id=1))
+        session.commit()
+        # A pending row that can't be flushed makes the publish commit fail.
+        session.add(Row(id=1))
+        mocker.patch("superset.db_engine_specs.athena.db.session", session)
+
+        def handle_cursor(*_args: Any) -> None:
+            # Later status and result writes go through the same session.
+            session.execute(sa.text("SELECT 1"))
+            session.commit()
+
+        mocker.patch.object(
+            AthenaEngineSpec, "handle_cursor", side_effect=handle_cursor
+        )
+        query = Query(extra_json="{}")
+        query.database = MagicMock()
+
+        AthenaEngineSpec.execute_with_cursor(_FakePyAthenaCursor(), "SELECT 1", query)
+
+
 def test_execute_falls_back_for_cursors_without_the_callback() -> None:
     """Cursors that don't take the callback (e.g. PyAthenaJDBC) run as before."""
     from superset.db_engine_specs.athena import AthenaEngineSpec

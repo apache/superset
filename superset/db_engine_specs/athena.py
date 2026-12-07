@@ -321,7 +321,9 @@ class AthenaEngineSpec(BaseEngineSpec):
                 ):
                     cls.cancel_query(cursor, query, cancel_query_id)
             except Exception:  # pylint: disable=broad-except
-                # Never fail the statement over its cancel bookkeeping.
+                # Never fail the statement over its cancel bookkeeping, and
+                # leave the session usable for the status and result writes.
+                db.session.rollback()  # pylint: disable=consider-using-transaction
                 logger.warning(
                     "Query %s: could not publish Athena query execution ID",
                     query.id,
