@@ -1395,6 +1395,60 @@
         },
         "type": "object"
       },
+      "ChartCacheUsage": {
+        "properties": {
+          "cache_hits": {
+            "description": "Renders where every query came from the cache",
+            "type": "integer"
+          },
+          "cache_misses": {
+            "description": "Renders where at least one query was run",
+            "type": "integer"
+          },
+          "hit_rate": {
+            "description": "cache_hits / loads, null when there were no loads",
+            "nullable": true,
+            "type": "number"
+          },
+          "loads": {
+            "description": "Chart renders in the period (full JSON results)",
+            "type": "integer"
+          },
+          "median_query_ms": {
+            "description": "Median duration of the cache misses, in ms",
+            "nullable": true,
+            "type": "integer"
+          },
+          "p90_query_ms": {
+            "description": "90th percentile duration of the cache misses, in ms",
+            "nullable": true,
+            "type": "integer"
+          },
+          "sampled": {
+            "description": "True when only the newest 10,000 log rows were read",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "ChartCacheUsageResponseSchema": {
+        "properties": {
+          "message": {
+            "description": "Why the usage is not available, if it is not",
+            "type": "string"
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartCacheUsage"
+              }
+            ],
+            "description": "Cache usage of the chart over the last 7 days, null when the event log is not written to the database",
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
       "ChartCacheWarmUpRequestSchema": {
         "properties": {
           "chart_id": {
@@ -20323,6 +20377,57 @@
           }
         ],
         "summary": "Compute and cache a screenshot",
+        "tags": [
+          "Charts"
+        ]
+      }
+    },
+    "/api/v1/chart/{pk}/cache_usage/": {
+      "get": {
+        "description": "Counts the chart's renders recorded in the event log, how many were served from the cache, and how long the cache misses took (median and p90), so chart editors can judge the cache timeout. Read-only and advisory. The result is cached for 10 minutes. `result` is null, with a `message`, when the event logger does not write to the database.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartCacheUsageResponseSchema"
+                }
+              }
+            },
+            "description": "Cache usage of the chart"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Summarize the chart's renders over the last 7 days",
         "tags": [
           "Charts"
         ]
