@@ -2958,6 +2958,35 @@ def test_table_extra_metadata_database_error(
     logger.error.assert_not_called()
 
 
+def test_table_extra_metadata_refresh_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_extra_metadata` endpoint when the database raises
+    ``google.auth.exceptions.RefreshError`` (e.g. a rotated/revoked service
+    account key). This should result in a 422, not an unhandled 500.
+    """
+    from google.auth.exceptions import RefreshError
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_extra_table_metadata.side_effect = RefreshError(
+        "invalid_grant: Invalid JWT Signature."
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    logger = mocker.patch("superset.databases.api.logger")
+
+    response = client.get("/api/v1/database/1/table_metadata/extra/?name=t")
+
+    assert response.status_code == 422
+    assert "invalid_grant" in response.json["message"]
+    logger.warning.assert_called_once()
+    logger.exception.assert_not_called()
+    logger.error.assert_not_called()
+
+
 def test_table_extra_metadata_no_table(
     mocker: MockerFixture,
     client: Any,

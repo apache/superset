@@ -1371,12 +1371,17 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             # instead of raising 403, raise 404 to hide table existence
             raise TableNotFoundException("No such table") from ex
 
+        # pylint: disable=import-outside-toplevel
+        from google.auth.exceptions import RefreshError
+
         try:
             payload = database.db_engine_spec.get_extra_table_metadata(database, table)
-        except SQLAlchemyError as ex:
+        except (SQLAlchemyError, RefreshError) as ex:
             # Failures talking to the customer's database (e.g. unreachable or
-            # overloaded workers) are not Superset errors; log below ERROR so they
-            # are not reported to error trackers.
+            # overloaded workers), or rejected credentials (e.g. a rotated/revoked
+            # service account key raising google.auth's RefreshError), are not
+            # Superset errors; log below ERROR so they are not reported to error
+            # trackers.
             logger.warning(
                 "Failed to fetch extra metadata for table %s on database %s: %s",
                 table,
