@@ -558,7 +558,9 @@ chosen column, else its first time filter. Charts with no recorded answer, which
 includes every chart saved before this behavior existed, get the dashboard time
 range on their temporal x-axis, with a new filter on it when it has none. A
 chart with no known time column, such as a table, applies the range to every
-time filter.
+time filter. In a Custom SQL x-axis, quote a datetime column named like a SQL
+keyword, such as `"date"` or `"month"`: unquoted, the range cannot tell it from
+the keyword and applies to every time filter.
 
 ### Drill By Categories in Mixed Charts
 

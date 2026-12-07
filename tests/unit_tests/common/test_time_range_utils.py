@@ -738,6 +738,24 @@ def test_resolve_axis_column_doubts_sql_keywords_that_name_columns(
     ) == ("created_at")
 
 
+@pytest.mark.parametrize(
+    ("unquoted", "quoted"),
+    [
+        ("DATE_TRUNC('day', date)", "DATE_TRUNC('day', \"date\")"),
+        ("DATE_TRUNC('day', month)", "DATE_TRUNC('day', `month`)"),
+        ("time + INTERVAL '1' HOUR", "[time] + INTERVAL '1' HOUR"),
+    ],
+)
+def test_quoting_a_keyword_named_column_restores_the_axis_column(
+    unquoted: str, quoted: str
+) -> None:
+    """A datetime column named like a keyword is read once its name is quoted."""
+    keyword: str = next(name for name in ("date", "month", "time") if name in quoted)
+    columns = {"country": False, keyword: True}
+    assert resolve_axis_column(_sql(unquoted), columns) is None
+    assert resolve_axis_column(_sql(quoted), columns) == keyword
+
+
 _CROSS_DS = {"filters": [{"col": "ds", "op": "TEMPORAL_RANGE", "val": "2004 : 2005"}]}
 
 

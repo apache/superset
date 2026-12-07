@@ -397,41 +397,51 @@ assists people when migrating to a new version.
   chart saves on the declined x-axis takes the range, and Explore clears the
   answer. A dashboard's cross-filter on that column is not the chart's own
   filter: it neither clears the answer nor changes which filters the range lands
-  on. Charts saved before this change have no recorded answer, so a dashboard
-  time range lands on their temporal x-axis and adds a filter on it when it has
-  none. Filters on other datetime columns keep their own ranges in the chart
-  query, its time comparison, Drill to Detail, Explore opened from a dashboard,
-  the `get_time_filter` and `get_filters` Jinja macros, MCP chart data and
-  dashboard exports. The Jinja macros read the chart's form data from the chart
-  data request, wherever it comes from: a JSON request, a form-posted export,
-  Drill to Detail samples, a saved chart read with a dashboard context, or an
-  async query worker; they follow a dashboard Time Column override as the query
-  does, and see the filter the query adds on a temporal x-axis without one (or
-  on the main datetime column with "Always filter main datetime column"), so
+  on. That relies on the `isExtra` flag the frontend sets on appended dashboard
+  filters: a client that sends a cross-filter without it makes the filter count
+  as the chart's own. Charts saved before this change have no recorded answer,
+  so a dashboard time range lands on their temporal x-axis and adds a filter on
+  it when it has none. Filters on other datetime columns keep their own ranges
+  in the chart query, its time comparison, Drill to Detail, Explore opened from
+  a dashboard, the `get_time_filter` and `get_filters` Jinja macros, MCP chart
+  data and dashboard exports. Drill to Detail and its export carry an
+  MCP-generated chart's time filter column
+  (`_mcp_dashboard_time_filter_subject`), and MCP `query_dataset` and
+  `get_table` calls scoped to a dashboard window the column each chart query
+  bounds. The Jinja macros read the chart's form data from the chart data
+  request, wherever it comes from: a JSON request, a form-posted export, Drill
+  to Detail samples, a saved chart read with a dashboard context, or an async
+  query worker; they follow a dashboard Time Column override as the query does,
+  and see the filter the query adds on a temporal x-axis without one (or on the
+  main datetime column with "Always filter main datetime column"), so
   `get_time_filter` and `get_filters` with `remove_filter=True` keep it out of
-  the outer query. A query context that carries no chart form data, such as an
-  API client posting only `queries`, gives the macros no x-axis: unless its
-  query has a Time Column, they apply the range to every time filter, as before.
-  Explore opened from a dashboard reads the chart's time columns from the new
-  `time_scope` field of the Explore payload (`GET /api/v1/explore/`), computed
-  with the rules the query uses, and adds the dashboard's Time Column override
-  and cross-filtered columns; for datasources other than SQL datasets the
-  payload has no `time_scope`, and Explore shows the dashboard range on every
-  time filter. A time x-axis or Sunburst cross-filter's range lands on the
-  cross-filtered column and on the target chart's time columns. A Custom SQL
-  x-axis that reads exactly one datetime column is bounded on that column
-  instead of the main datetime column; the main column stays bounded when the
-  chart has a filter on it, or with "Always filter main datetime column", which
-  bounds the main column whenever the range lands on the x-axis column of a
-  chart without a Time Column; otherwise datasets partitioned by the main column
-  lose partition pruning for these charts. A Custom SQL x-axis containing,
-  unquoted, a SQL keyword of a supported dialect or a date part (such as `END`,
-  `FIRST`, `DESC`, `DATE` or `MONTH`) that is also the name of a dataset column
-  cannot be read with certainty. A dashboard Time Column override re-subjects
-  only the chart's time filter (its x-axis filter, else a filter on the Time
-  Column, else its first time filter); its other time filters keep their own
-  subject and range, where every `TEMPORAL_RANGE` filter took the override's
-  column before (the #36985 test
+  the outer query. For a replayed legacy query (no x-axis or granularity), they
+  read the chart form data's `granularity_sqla` as the query does. A query
+  context that carries no chart form data, such as an API client posting only
+  `queries`, gives the macros no x-axis: unless its query has a Time Column,
+  they apply the range to every time filter, as before. Explore opened from a
+  dashboard reads the chart's time columns from the new `time_scope` field of
+  the Explore payload (`GET /api/v1/explore/`), computed with the rules the
+  query uses, and adds the dashboard's Time Column override and cross-filtered
+  columns; for datasources other than SQL datasets the payload has no
+  `time_scope`, and Explore shows the dashboard range on every time filter. A
+  time x-axis or Sunburst cross-filter's range lands on the cross-filtered
+  column and on the target chart's time columns. A Custom SQL x-axis that reads
+  exactly one datetime column is bounded on that column instead of the main
+  datetime column; the main column stays bounded when the chart has a filter on
+  it, or with "Always filter main datetime column", which bounds the main column
+  whenever the range lands on the x-axis column of a chart without a Time
+  Column; otherwise datasets partitioned by the main column lose partition
+  pruning for these charts. A Custom SQL x-axis containing, unquoted, a SQL
+  keyword of a supported dialect or a date part (such as `END`, `FIRST`, `DESC`,
+  `DATE` or `MONTH`) that is also the name of a dataset column cannot be read
+  with certainty: a dataset with a real `date`, `time` or `month` column loses
+  this for an expression that uses that name unquoted, and quoting it (`"date"`)
+  restores it. A dashboard Time Column override re-subjects only the chart's
+  time filter (its x-axis filter, else a filter on the Time Column, else its
+  first time filter); its other time filters keep their own subject and range,
+  where every `TEMPORAL_RANGE` filter took the override's column before (the
+  #36985 test
   `test_granularity_sqla_override_updates_temporal_range_filter_subject` asserts
   this rule). Charts with no x-axis, a non-temporal or declined x-axis, a Custom
   SQL x-axis whose datetime column cannot be read with certainty, or a table,
