@@ -18,6 +18,7 @@ import logging
 from typing import Optional, Union
 
 from sqlalchemy.engine.reflection import Inspector
+from sqlalchemy.engine.url import URL
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
@@ -139,6 +140,7 @@ class Db2EngineSpec(BaseEngineSpec):
         database: Database,
         catalog: Union[str, None] = None,
         schema: Union[str, None] = None,
+        uri: Union[URL, None] = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         """
         Set the search path to the specified schema.

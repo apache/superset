@@ -1032,6 +1032,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         database: Database,
         catalog: str | None = None,
         schema: str | None = None,
+        uri: URL | None = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         """
         Set the search path to the specified schema.

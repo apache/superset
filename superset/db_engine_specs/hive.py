@@ -430,6 +430,7 @@ class HiveEngineSpec(PrestoEngineSpec):
         database: Database,
         catalog: str | None = None,
         schema: str | None = None,
+        uri: URL | None = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         """
         Return a ``USE`` statement to select the schema for new connections.

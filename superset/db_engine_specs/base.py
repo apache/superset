@@ -2506,6 +2506,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         database: Database,  # pylint: disable=unused-argument
         catalog: str | None = None,  # pylint: disable=unused-argument
         schema: str | None = None,  # pylint: disable=unused-argument
+        uri: URL | None = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         """
         Return pre-session queries.
@@ -2519,6 +2520,8 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
             sql> set search_path = my_schema;
 
+        ``uri`` is the SQLAlchemy URL the engine connects with, after any SSH tunnel
+        rewrite. It is ``None`` when the caller does not supply one.
         """
         return []
 

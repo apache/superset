@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, TYPE_CHECKING, TypedDict
+from typing import Any, Callable, NamedTuple, TYPE_CHECKING, TypedDict
 
 import sqlalchemy as sa
 from apispec import APISpec
@@ -44,6 +44,16 @@ if TYPE_CHECKING:
 
 
 COLUMN_DOES_NOT_EXIST_REGEX = re.compile("no such column: (?P<column_name>.+)")
+
+# Errors raised by a quack server's authentication and authorization callbacks
+# (``quack_authentication_function`` / ``quack_authorization_function``).
+QUACK_AUTHENTICATION_FAILED_REGEX = re.compile(r"\bAuthentication failed\b")
+QUACK_TOKEN_MISSING_REGEX = re.compile(r"Could not find a Quack authentication token")
+QUACK_AUTHORIZATION_FAILED_REGEX = re.compile(r"\bAuthorization failed\b")
+QUACK_AUTHORIZATION_CALLBACK_REGEX = re.compile(
+    r"Authorization callback failed: (?:[\w ]+ Error: )?(?P<message>[^\n]+)"
+)
+
 DEFAULT_ACCESS_TOKEN_URL = (
     "https://app.motherduck.com/token-request?appName=Superset&close=y"  # noqa: S105
 )
@@ -200,6 +210,10 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     engine = "duckdb"
     engine_name = "DuckDB"
     default_driver = "duckdb_engine"
+    # A spec with no drivers matches every driver of its engine (see
+    # supports_backend), which would claim duckdb+quack:// URIs too. Listing
+    # duckdb_engine leaves those to DuckDBQuackEngineSpec.
+    drivers = {"duckdb_engine": "DuckDB SQLAlchemy driver (duckdb-engine)"}
 
     sqlalchemy_uri_placeholder = "duckdb:////path/to/duck.db"
     supports_multivalues_insert = True
@@ -404,6 +418,286 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         url = url.set(database=f"{base}?{query}")
 
         return url, engine_kwargs
+
+
+# duckdb-engine registers only ``duckdb://``. ``duckdb+quack://`` maps to a
+# duckdb-engine subclass that works around quack not forwarding bound values.
+# Registered by module path, so duckdb-engine is imported only when a quack
+# engine is created.
+# We pick a new driver and treat this separate from the original duckdb so as to
+# allow for the differences in handling the security profile of remote server
+# vs local file system
+sa.dialects.registry.register(
+    "duckdb.quack", "superset.sql.dialects.duckdb_quack", "DuckDBQuackDialect"
+)
+
+
+class QuackUriParts(NamedTuple):
+    """Validated pieces of a ``duckdb+quack://`` URI."""
+
+    host: str
+    port: int
+    database: str
+    alias: str
+    attach_options: dict[str, str]
+
+
+class DuckDBQuackEngineSpec(DuckDBEngineSpec):
+    """DuckDB engine spec for ``duckdb+quack://`` URIs (remote DuckDB over quack)."""
+
+    engine_name = "DuckDB (Quack)"
+    default_driver = "quack"
+    drivers = {"quack": "DuckDB quack remote driver"}
+
+    sqlalchemy_uri_placeholder = "duckdb+quack://:token@host:port/db?alias=remote"
+
+    # Catalogs are the databases on the quack server; the URI database is the
+    # default one.
+    supports_catalog = True
+    supports_dynamic_catalog = True
+
+    default_port = 9494
+    default_alias = "remote"
+
+    _identifier_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
+        **DuckDBEngineSpec.custom_errors,
+        QUACK_TOKEN_MISSING_REGEX: (
+            __("A quack token is required. Give it as the URI password."),
+            SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
+            {},
+        ),
+        QUACK_AUTHENTICATION_FAILED_REGEX: (
+            __("The quack token was rejected."),
+            SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR,
+            {},
+        ),
+        QUACK_AUTHORIZATION_CALLBACK_REGEX: (
+            "%(message)s",
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            {},
+        ),
+        QUACK_AUTHORIZATION_FAILED_REGEX: (
+            __("The quack server denied this query."),
+            SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
+            {},
+        ),
+    }
+
+    @classmethod
+    def _render_option_value(cls, value: str) -> str:
+        """
+        Render a URI query value as an ATTACH option literal.
+
+        Booleans and integers are emitted bare (``DISABLE_SSL true``,
+        ``HEARTBEAT_TIMEOUT 30``); everything else is a single-quoted string.
+        """
+        if value.lower() in {"true", "false"} or value.isdigit():
+            return value
+        escaped = value.replace("'", "''")
+        return f"'{escaped}'"
+
+    @classmethod
+    def get_prequeries(
+        cls,
+        database: Database,
+        catalog: str | None = None,
+        schema: str | None = None,
+        uri: URL | None = None,
+    ) -> list[str]:
+        """
+        Return the statements that route a new connection to the quack server.
+
+        For ``duckdb+quack://:my_token@localhost:9494/tpch?alias=remote``::
+
+            ATTACH 'quack:localhost:9494' AS remote (TOKEN 'my_token');
+            CONNECT remote;
+            USE "tpch";
+
+        The token goes in the URI password slot, so Superset stores it encrypted
+        and masks it like any database password. ``alias`` names the attached
+        database; every other query parameter is passed through as an ATTACH
+        option (see
+        https://duckdb.org/docs/2.0/quack/reference). Host and database are
+        required; the port defaults to 9494 and the alias to ``remote``.
+        ``USE`` selects ``catalog`` when given, otherwise the URI database.
+        Statements from ``DuckDBEngineSpec.get_prequeries`` follow these.
+        """
+        url = (
+            uri if uri is not None else make_url_safe(database.sqlalchemy_uri_decrypted)
+        )
+        parts = cls._get_uri_parts(url)
+
+        escaped_database = (catalog or parts.database).replace('"', '""')
+        return [
+            cls._get_attach_query(parts),
+            f"CONNECT {parts.alias}",
+            f'USE "{escaped_database}"',
+            *super().get_prequeries(database, catalog=catalog, schema=schema, uri=uri),
+        ]
+
+    @classmethod
+    def adjust_engine_params(
+        cls,
+        uri: URL,
+        connect_args: dict[str, Any],
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> tuple[URL, dict[str, Any]]:
+        """
+        Point the engine at a local in-memory DuckDB.
+
+        The quack host, port, database and query parameters are consumed by
+        ``get_prequeries``, which attaches and connects to the remote server on
+        every new connection. The dialect only opens the local session.
+        """
+        uri, connect_args = super().adjust_engine_params(
+            uri, connect_args, catalog=catalog, schema=schema
+        )
+        # ``URL.set`` ignores ``None`` values, so build a fresh URL to drop the
+        # credentials, host, port and query.
+        return URL.create(drivername=uri.drivername, database=":memory:"), connect_args
+
+    @classmethod
+    def get_default_catalog(cls, database: Database) -> str | None:
+        """The database named in the URI, e.g. ``tpch``."""
+        return make_url_safe(database.sqlalchemy_uri_decrypted).database
+
+    @classmethod
+    def get_catalog_names(
+        cls,
+        database: Database,
+        inspector: Inspector,
+    ) -> set[str]:
+        """Databases on the quack server, excluding DuckDB's internal ones."""
+        with inspector.engine.connect() as conn:
+            return {
+                catalog
+                for (catalog,) in conn.execute(
+                    text(
+                        "SELECT database_name FROM duckdb_databases() "
+                        "WHERE NOT internal"
+                    )
+                )
+            }
+
+    @classmethod
+    def get_schema_names(cls, inspector: Inspector) -> set[str]:
+        """
+        Bare schema names in the current catalog.
+
+        The inspector's engine was opened for one catalog (``USE`` in the
+        prequeries), so this lists that database's schemas only.
+        """
+        with inspector.engine.connect() as conn:
+            return {
+                schema
+                for (schema,) in conn.execute(
+                    text(
+                        "SELECT schema_name FROM duckdb_schemas() "
+                        "WHERE database_name = current_database() "
+                        "AND schema_name NOT LIKE 'pg\\_%' ESCAPE '\\'"
+                    )
+                )
+            }
+
+    @classmethod
+    def _qualify_schema(cls, inspector: Inspector, schema: str | None) -> str | None:
+        """
+        Prefix a bare schema with the current catalog (``main`` -> ``tpch.main``).
+
+        duckdb-engine filters a bare schema by name only, across every database
+        on the server; qualifying it limits reflection to the current catalog.
+        """
+        if schema is None or "." in schema:
+            return schema
+        with inspector.engine.connect() as conn:
+            catalog = conn.execute(text("SELECT current_database()")).scalar()
+        return f"{catalog}.{schema}"
+
+    @classmethod
+    def get_table_names(
+        cls,
+        database: Database,
+        inspector: Inspector,
+        schema: str | None,
+    ) -> set[str]:
+        return super().get_table_names(
+            database, inspector, cls._qualify_schema(inspector, schema)
+        )
+
+    @classmethod
+    def get_view_names(
+        cls,
+        database: Database,
+        inspector: Inspector,
+        schema: str | None,
+    ) -> set[str]:
+        return super().get_view_names(
+            database, inspector, cls._qualify_schema(inspector, schema)
+        )
+
+    @classmethod
+    def _get_uri_parts(cls, uri: URL) -> QuackUriParts:
+        """
+        Validate a ``duckdb+quack://`` URI and split it into the parts the
+        prequeries need.
+
+        Host and database are required; the port defaults to 9494 and the alias
+        to ``remote``. The URI password, when set, becomes the ``TOKEN`` option.
+        Every query parameter other than ``alias`` becomes an ATTACH option.
+        """
+        if not uri.host:
+            raise ValueError("A quack URI requires a host")
+        if not uri.database:
+            raise ValueError("A quack URI requires a database")
+
+        query = dict(uri.query)
+
+        alias = query.pop("alias", cls.default_alias)
+        if not isinstance(alias, str) or not cls._identifier_re.match(alias):
+            raise ValueError(f"Invalid quack alias: {alias!r}")
+
+        attach_options: dict[str, str] = {}
+        for name, value in query.items():
+            if not cls._identifier_re.match(name):
+                raise ValueError(f"Invalid quack ATTACH option name: {name!r}")
+            if not isinstance(value, str):
+                raise ValueError(
+                    f"Quack ATTACH option {name!r} is given more than once"
+                )
+            attach_options[name] = value
+
+        if uri.password:
+            if any(name.lower() == "token" for name in attach_options):
+                raise ValueError(
+                    "Give the quack token as the URI password, not as a query parameter"
+                )
+            attach_options["token"] = uri.password
+
+        return QuackUriParts(
+            host=uri.host,
+            port=uri.port or cls.default_port,
+            database=uri.database,
+            alias=alias,
+            attach_options=attach_options,
+        )
+
+    @classmethod
+    def _get_attach_query(cls, parts: QuackUriParts) -> str:
+        """
+        Build the ATTACH statement for a quack server, e.g.
+        ``ATTACH 'quack:localhost:9494' AS remote (TOKEN 'my_token')``.
+        """
+        attach = f"ATTACH 'quack:{parts.host}:{parts.port}' AS {parts.alias}"
+        if parts.attach_options:
+            rendered = ", ".join(
+                f"{name.upper()} {cls._render_option_value(value)}"
+                for name, value in parts.attach_options.items()
+            )
+            attach += f" ({rendered})"
+        return attach
 
 
 class MotherDuckEngineSpec(DuckDBEngineSpec):

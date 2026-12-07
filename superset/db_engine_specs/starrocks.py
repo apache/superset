@@ -417,6 +417,7 @@ class StarRocksEngineSpec(MySQLEngineSpec):
         database: Database,
         catalog: str | None = None,
         schema: str | None = None,
+        uri: URL | None = None,  # pylint: disable=unused-argument
     ) -> list[str]:
         """
         Get pre-session queries.
