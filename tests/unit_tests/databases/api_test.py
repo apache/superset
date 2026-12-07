@@ -2736,6 +2736,30 @@ def test_table_metadata_happy_path(
     )
 
 
+def test_table_metadata_shillelagh_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 422, not 500, when a
+    shillelagh-backed table (Google Sheets, CSV, etc.) raises its own
+    DB-API error, e.g. no adapter matches the requested table name.
+    """
+    from shillelagh.exceptions import Error as ShillelaghError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = ShillelaghError(
+        'Unsupported table: "Jordee Golf"'
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+
 def test_table_metadata_no_table(
     mocker: MockerFixture,
     client: Any,
@@ -3284,6 +3308,61 @@ def test_schemas_with_oauth2(
             }
         ]
     }
+
+
+def test_schemas_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_schemas_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
+    )
 
 
 def test_export_includes_configuration_method(

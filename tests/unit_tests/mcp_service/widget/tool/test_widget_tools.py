@@ -125,3 +125,74 @@ async def test_list_widgets_returns_only_readable_widgets(
     data = json.loads(result.content[0].text)
 
     assert [widget["name"] for widget in data["widgets"]] == ["Shared with bob"]
+
+
+_INTERNAL_ERROR_TEXT = "INTERNAL_WIDGET_ERROR host=widget-db.invalid"
+
+
+@pytest.mark.asyncio
+async def test_get_widget_info_hides_unexpected_exception_text(
+    tables: Session,
+    make_user: MakeUser,
+    act_as: Login,
+    mocker: MockerFixture,
+) -> None:
+    """Unexpected lookup errors stay out of responses and client notifications."""
+    user, _ = make_user("widget-reader", "Gamma")
+    tables.commit()
+    act_as(user)
+    mocker.patch(
+        "superset.mcp_service.widget.tool.get_widget_info.ModelGetInfoCore.run_tool",
+        side_effect=RuntimeError(_INTERNAL_ERROR_TEXT),
+    )
+    notifications: list[str] = []
+
+    async def on_log(message: object) -> None:
+        """Collect the client-visible notification text."""
+        notifications.append(str(message))
+
+    async with Client(mcp, log_handler=on_log) as client:
+        result = await client.call_tool(
+            "get_widget_info", {"request": {"identifier": "1"}}
+        )
+    text = result.content[0].text
+    data = json.loads(text)
+
+    assert data["error_type"] == "InternalError"
+    assert data["error"].startswith("Failed to get widget info: ")
+    assert "logged on the server" in data["error"]
+    assert _INTERNAL_ERROR_TEXT not in text
+    assert any("Failed to get widget info" in note for note in notifications)
+    assert not any(_INTERNAL_ERROR_TEXT in note for note in notifications)
+
+
+@pytest.mark.asyncio
+async def test_list_widgets_hides_unexpected_exception_text(
+    tables: Session,
+    make_user: MakeUser,
+    act_as: Login,
+    mocker: MockerFixture,
+) -> None:
+    """Unexpected listing errors are not sent as client log notifications."""
+    user, _ = make_user("widget-reader", "Gamma")
+    tables.commit()
+    act_as(user)
+    mocker.patch(
+        "superset.mcp_service.widget.tool.list_widgets.ModelListCore.run_tool",
+        side_effect=RuntimeError(_INTERNAL_ERROR_TEXT),
+    )
+    notifications: list[str] = []
+
+    async def on_log(message: object) -> None:
+        """Collect the client-visible notification text."""
+        notifications.append(str(message))
+
+    async with Client(mcp, log_handler=on_log) as client:
+        result = await client.call_tool("list_widgets", {}, raise_on_error=False)
+
+    # Production middleware redacts the re-raised exception; this in-process
+    # server does not install it, so check only the tool's own notifications.
+    assert result.is_error
+    assert any("logged on the server" in note for note in notifications)
+    assert any("Failed to list widgets" in note for note in notifications)
+    assert not any(_INTERNAL_ERROR_TEXT in note for note in notifications)

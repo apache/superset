@@ -12654,6 +12654,9 @@ msgstr ""
 msgid "Resize"
 msgstr ""
 
+msgid "Resize column"
+msgstr ""
+
 #, python-format
 msgid "Resize widget from the %s corner"
 msgstr ""
@@ -16024,6 +16027,9 @@ msgid "The query has a syntax error."
 msgstr ""
 
 msgid "The query returned no data"
+msgstr ""
+
+msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
 msgstr ""
 
 #, python-format
