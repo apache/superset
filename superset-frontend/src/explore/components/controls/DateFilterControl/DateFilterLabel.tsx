@@ -232,7 +232,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
               getTooltipTitle(labelIsTruncated, value, actualRange),
             );
           } else {
-            setActualTimeRange(actualRange);
+            setActualTimeRange(actualRange || '');
             setTooltipTitle(
               getTooltipTitle(labelIsTruncated, actualRange, value),
             );
