@@ -510,7 +510,7 @@ def test_get_query_context_returns_none_when_metadata_incomplete(
 
 def test_get_query_context_calls_factory_with_complete_metadata() -> None:
     """A complete query_context is passed through to the factory, with
-    current_slice bound in."""
+    current_slice bound in and the chart's form data when it has none."""
     slc = Slice(
         slice_name="complete",
         query_context=(
@@ -527,6 +527,7 @@ def test_get_query_context_calls_factory_with_complete_metadata() -> None:
     mock_factory.create.assert_called_once_with(
         datasource={"id": 1, "type": "table"},
         queries=[{"metrics": ["count"]}],
+        form_data=slc.form_data,
         current_slice=slc,
     )
 
@@ -547,6 +548,7 @@ def test_get_query_context_calls_factory_with_empty_queries() -> None:
     mock_factory.create.assert_called_once_with(
         datasource={"id": 1, "type": "table"},
         queries=[],
+        form_data=slc.form_data,
         current_slice=slc,
     )
 
@@ -631,7 +633,7 @@ def test_get_query_context_skips_empty_dashboard_overrides(
     dashboard_overrides: dict[str, Any] | None,
 ) -> None:
     """Without dashboard overrides, the stored payload reaches the factory
-    as saved."""
+    as saved, with the chart's form data when it has none."""
     slc = Slice(
         slice_name="no-override",
         query_context=(
@@ -650,6 +652,7 @@ def test_get_query_context_skips_empty_dashboard_overrides(
     mock_factory.create.assert_called_once_with(
         datasource={"id": 1, "type": "table"},
         queries=[{"time_range": "2000-01-01 : 2005-01-01"}],
+        form_data=slc.form_data,
         current_slice=slc,
     )
 
@@ -719,3 +722,25 @@ def test_get_query_context_warms_with_the_chart_form_data() -> None:
     assert form_data["x_axis"] == "ds"
     assert form_data["slice_id"] == 7
     assert form_data["extra_form_data"] == {"time_range": "Last week"}
+
+
+def test_get_query_context_keeps_saved_form_data() -> None:
+    """A saved query context with form data reaches the factory with it."""
+    saved_form_data = {"x_axis": "ds", "viz_type": "echarts_timeseries_bar"}
+    slc = Slice(
+        slice_name="with form data",
+        params=json.dumps({"x_axis": "created_at"}),
+        query_context=json.dumps(
+            {
+                "datasource": {"id": 1, "type": "table"},
+                "queries": [{"metrics": ["count"]}],
+                "form_data": saved_form_data,
+            }
+        ),
+    )
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+
+    slc.get_query_context()
+
+    assert mock_factory.create.call_args.kwargs["form_data"] == saved_form_data

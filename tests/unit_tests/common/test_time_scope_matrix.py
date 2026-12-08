@@ -1182,3 +1182,43 @@ def test_comparison_outer_bounds_are_the_main_query_bounds(app_context: None) ->
         datetime(2005, 1, 1),
     )
     assert outer == (query_object.from_dttm, query_object.to_dttm)
+
+
+def test_warmed_query_without_dashboard_defaults_has_the_live_cache_key(
+    app_context: None,
+) -> None:
+    """A saved query context without form data warms with the chart's own.
+
+    The live request carries the chart's form data; without dashboard
+    defaults, warm-up must still fill the key that request reads.
+    """
+    from superset.models.slice import Slice
+
+    # The x-axis created_at has no filter of its own; ds has a bounded range.
+    case = Case(AXES["created_at"], "none", (R2, None, None), "none", False)
+    form_data = {**case.form_data(), "viz_type": "echarts_timeseries_bar"}
+    slc = Slice(
+        id=7,
+        slice_name="saved without form data",
+        viz_type="echarts_timeseries_bar",
+        datasource_id=1,
+        datasource_type="table",
+        params=json.dumps(form_data),
+        query_context=json.dumps(
+            {"datasource": {"id": 1, "type": "table"}, "queries": [case.query()]}
+        ),
+    )
+    with (
+        _patched(case.dataset()),
+        patch.object(QueryContextFactory, "_get_slice", return_value=slc),
+    ):
+        warmed = slc.get_query_context()
+        live = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[case.query()],
+            form_data=slc.form_data,
+        )
+        assert warmed is not None
+        warmed_key = warmed.query_cache_key(warmed.queries[0])
+        live_key = live.query_cache_key(live.queries[0])
+    assert warmed_key == live_key

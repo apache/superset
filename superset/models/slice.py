@@ -535,12 +535,12 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
+            if not isinstance(query_context_payload.get("form_data"), dict):
+                # A live request carries the chart's form data, whose x-axis
+                # sets the query's time bounds and scopes a dashboard time
+                # range to the chart's time columns; build the same query.
+                query_context_payload["form_data"] = self.form_data
             if dashboard_overrides or dashboard_filters:
-                if not isinstance(query_context_payload.get("form_data"), dict):
-                    # The live dashboard request carries the chart's form data,
-                    # whose x-axis scopes the dashboard time range to the
-                    # chart's time columns; warm the same query.
-                    query_context_payload["form_data"] = self.form_data
                 # pylint: disable=import-outside-toplevel
                 # Deferred to avoid a circular import:
                 # superset.charts.data.dashboard_filter_context imports
