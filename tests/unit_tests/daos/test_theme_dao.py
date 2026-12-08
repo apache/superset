@@ -27,40 +27,33 @@ class TestThemeDAO:
     @patch("superset.daos.theme.db.session")
     def test_find_system_default_single(self, mock_session):
         """Test finding system default theme when exactly one exists"""
-        # Create a mock theme
         mock_theme = MagicMock(spec=Theme)
         mock_theme.is_system_default = True
 
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = [mock_theme]
 
-        # Call the method
         result = ThemeDAO.find_system_default()
 
-        # Verify the result
         assert result == mock_theme
 
     @patch("superset.daos.theme.db.session")
     def test_find_system_default_multiple(self, mock_session):
         """Test finding system default theme when multiple exist"""
-        # Create mock themes
         mock_theme1 = MagicMock(spec=Theme)
         mock_theme1.is_system_default = True
         mock_theme2 = MagicMock(spec=Theme)
         mock_theme2.is_system_default = True
 
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = [mock_theme1, mock_theme2]
 
-        # Call the method
         result = ThemeDAO.find_system_default()
 
         assert result is None
@@ -68,14 +61,12 @@ class TestThemeDAO:
     @patch("superset.daos.theme.db.session")
     def test_find_system_default_none(self, mock_session):
         """Test finding system default theme when none exist"""
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = []
 
-        # Call the method
         result = ThemeDAO.find_system_default()
 
         # Verify the result is None (no fallback)
@@ -84,40 +75,33 @@ class TestThemeDAO:
     @patch("superset.daos.theme.db.session")
     def test_find_system_dark_single(self, mock_session):
         """Test finding system dark theme when exactly one exists"""
-        # Create a mock theme
         mock_theme = MagicMock(spec=Theme)
         mock_theme.is_system_dark = True
 
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = [mock_theme]
 
-        # Call the method
         result = ThemeDAO.find_system_dark()
 
-        # Verify the result
         assert result == mock_theme
 
     @patch("superset.daos.theme.db.session")
     def test_find_system_dark_multiple(self, mock_session):
         """Test finding system dark theme when multiple exist"""
-        # Create mock themes
         mock_theme1 = MagicMock(spec=Theme)
         mock_theme1.is_system_dark = True
         mock_theme2 = MagicMock(spec=Theme)
         mock_theme2.is_system_dark = True
 
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = [mock_theme1, mock_theme2]
 
-        # Call the method
         result = ThemeDAO.find_system_dark()
 
         assert result is None
@@ -125,14 +109,12 @@ class TestThemeDAO:
     @patch("superset.daos.theme.db.session")
     def test_find_system_dark_none_with_fallback(self, mock_session):
         """Test finding system dark theme when none exist"""
-        # Mock the query chain
         mock_query = MagicMock()
         mock_session.query.return_value = mock_query
         mock_filter = MagicMock()
         mock_query.filter.return_value = mock_filter
         mock_filter.all.return_value = []
 
-        # Call the method
         result = ThemeDAO.find_system_dark()
 
         # Verify the result is None (no fallback)
@@ -156,8 +138,6 @@ class TestThemeDAO:
         mock_query2.filter.return_value = mock_filter2
         mock_filter2.first.return_value = None
 
-        # Call the method
         result = ThemeDAO.find_system_dark()
 
-        # Verify the result is None
         assert result is None

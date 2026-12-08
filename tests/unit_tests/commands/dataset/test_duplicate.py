@@ -520,7 +520,6 @@ def test_duplicate_dataset_catalog_preserved() -> None:
 
                         result = command.run()
 
-                        # Verify catalog was preserved
                         assert result.catalog == "prod_catalog"
 
 

@@ -36,7 +36,6 @@ def test_user_favorite_tag(mocker):
     # Check that find_by_id was called with the right argument
     mock_TagDAO.find_by_id.assert_called_once_with(123)
 
-    # Check that users_favorited was updated correctly
     assert mock_TagDAO.find_by_id().users_favorited == [mock_g.user]
 
 
@@ -61,7 +60,6 @@ def test_remove_user_favorite_tag(mocker):
     # Check that find_by_id was called with the right argument
     mock_TagDAO.find_by_id.assert_called_once_with(123)
 
-    # Check that users_favorited no longer contains the user
     assert mock_user not in mock_tag.users_favorited
 
 

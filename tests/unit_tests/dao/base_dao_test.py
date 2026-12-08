@@ -122,7 +122,6 @@ def test_column_operator_enum_apply_method() -> None:  # noqa: C901
         normalized_sql = " ".join(sql_str.split())
         normalized_expected = " ".join(expected_sql_fragment.split())
 
-        # Assert the exact SQL fragment is present
         assert normalized_expected in normalized_sql, (
             f"Expected SQL fragment '{expected_sql_fragment}' not found in generated "
             f"SQL: '{sql_str}' "
@@ -149,7 +148,6 @@ def test_column_operator_enum_apply_method() -> None:  # noqa: C901
         ColumnOperatorEnum.is_not_null,
     }
 
-    # Ensure we've tested all operators
     assert tested_operators == all_operators, (
         f"Missing operators: {all_operators - tested_operators}"
     )

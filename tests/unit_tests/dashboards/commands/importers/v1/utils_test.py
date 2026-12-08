@@ -976,7 +976,6 @@ def test_update_id_refs_cross_filter_charts_in_scope() -> None:
 
     metadata = fixed["metadata"]
 
-    # Check chart_configuration chartsInScope is updated
     assert metadata["chart_configuration"]["1"]["crossFilters"]["chartsInScope"] == [
         2,
         3,
@@ -986,7 +985,6 @@ def test_update_id_refs_cross_filter_charts_in_scope() -> None:
         3,
     ]
 
-    # Check global_chart_configuration chartsInScope is updated
     assert metadata["global_chart_configuration"]["chartsInScope"] == [1, 2, 3]
     assert metadata["global_chart_configuration"]["scope"]["excluded"] == [3]
 

@@ -1349,7 +1349,6 @@ def test_apply_dynamic_database_filter(
             actual_db_names = [db.database_name for db in response_databases]
             assert actual_db_names == expected_db_names
 
-            # Ensure that the filter has been called once
             assert base_filter_mock.call_count == 1
         finally:
             # Restore original config
@@ -3412,7 +3411,6 @@ def test_export_includes_configuration_method(
         assert db_yaml_path, "Database YAML not found in export zip"
         with zf.open(db_yaml_path) as f:
             db_yaml = yaml.safe_load(f.read())
-    # Assert configuration_method is present and correct
     assert "configuration_method" in db_yaml
     assert db_yaml["configuration_method"] == "dynamic_form"
 

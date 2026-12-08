@@ -135,7 +135,6 @@ def test_update_dataset_sql_authorized_schema(mocker: MockerFixture) -> None:
         template_params={},
         allow_editorship=False,
     )
-    # Verify the update was called
     assert result == mock_dataset
     mock_dataset_dao.update.assert_called_once()
 
