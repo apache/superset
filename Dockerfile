@@ -23,7 +23,7 @@
 # (.github/renovate.json) refreshes the digests weekly; when changing a tag
 # by hand, bump its digest too. PY_VER carries its digest, so overriding it
 # (e.g. the py311/py312 presets) replaces both.
-ARG PY_VER=3.11-slim-trixie@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+ARG PY_VER=3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
@@ -47,7 +47,7 @@ FROM python:${PY_VER} AS system-ca
 # Docker cannot COPY a glob while keeping the directory structure, hence
 # the copy-then-prune stage.
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS superset-node-manifests
+FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-node-manifests
 WORKDIR /app/superset-frontend
 COPY superset-frontend /app/superset-frontend
 RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc -delete \
@@ -56,7 +56,7 @@ RUN find . -type f ! -name package.json ! -name package-lock.json ! -name .npmrc
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
@@ -110,6 +110,12 @@ RUN --mount=type=cache,target=/root/.cache \
 # Runs the webpack build process
 COPY superset-frontend /app/superset-frontend
 
+# oauth2CallbackScript.test.ts runs the actual inline script from this
+# template (not a reimplementation of it) so drift between the two can't
+# go unnoticed, which means the template needs to be present in this
+# frontend-only image too.
+COPY superset/templates/superset/oauth2.html /app/superset/templates/superset/oauth2.html
+
 ######################################################################
 # superset-node is used for compiling frontend assets
 ######################################################################
@@ -138,7 +144,7 @@ RUN if [ "${BUILD_TRANSLATIONS}" = "true" ]; then \
 # superset-websocket builds the realtime WebSocket (Node) server that
 # ships in the official image, launched via docker/entrypoints/run-websocket.sh
 ######################################################################
-FROM node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS superset-websocket
+FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS superset-websocket
 
 # Harden `npm ci` against transient npm-registry network blips (e.g. ECONNRESET).
 ENV npm_config_fetch_retries=5 \
@@ -260,13 +266,23 @@ COPY scripts/check-env.py scripts/
 # keeping for backward compatibility
 COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 
-# Some debian libs
-RUN /app/docker/apt-install.sh \
+# Some debian libs. Only runtime shared libraries belong here: the matching
+# `-dev` header packages pull in libc6-dev, linux-libc-dev, libssl-dev and
+# similar build-time files that no final image needs. Stages that compile
+# native Python extensions install the headers they require themselves. The
+# LDAP library name differs per Debian release, so it is chosen below.
+RUN . /etc/os-release && \
+    if [ "$VERSION_CODENAME" = "bookworm" ]; then \
+        ldap_runtime_package=libldap-2.5-0; \
+    else \
+        ldap_runtime_package=libldap2; \
+    fi && \
+    /app/docker/apt-install.sh \
       curl \
-      libsasl2-dev \
+      libsasl2-2 \
       libsasl2-modules-gssapi-mit \
-      libpq-dev \
-      libldap2-dev
+      libpq5 \
+      "$ldap_runtime_package"
 
 # Create data directory for DuckDB examples database
 # The database file will be created at runtime when examples are loaded from Parquet files
@@ -375,11 +391,17 @@ USER superset
 ######################################################################
 FROM python-common AS dev
 
-# Debian libs needed for dev
+# Debian libs needed for dev, including the headers required to build the
+# native extensions in requirements/development.txt (python-ldap needs
+# libldap2-dev/libsasl2-dev, mysqlclient needs default-libmysqlclient-dev) and
+# to let contributors build source distributions such as psycopg2.
 RUN /app/docker/apt-install.sh \
     git \
     pkg-config \
-    default-libmysqlclient-dev
+    default-libmysqlclient-dev \
+    libsasl2-dev \
+    libldap2-dev \
+    libpq-dev
 
 # Copy development requirements and install them *before* the application
 # source is copied below, so source-only edits don't bust this cache layer.

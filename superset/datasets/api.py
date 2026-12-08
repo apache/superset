@@ -151,7 +151,10 @@ from superset.views.base_api import (
     statsd_metrics,
     validate_feature_flags,
 )
-from superset.views.error_handling import handle_api_exception
+from superset.views.error_handling import (
+    command_exception_response,
+    handle_api_exception,
+)
 from superset.views.filters import (
     BaseFilterRelatedUsers,
     FilterRelatedUsers,
@@ -416,6 +419,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         # `columns` is not an option: `data_for_slices` prunes the partition
         # column on dashboards, which is why the summary is self-contained.
         "partition_filter_mapping",
+        # Whether the engine's tables are partition-directory laid out, which is
+        # what decides whether the editor offers partition filter mapping.
+        "supports_partition_filter_mapping",
         "database.backend",
         "database.allow_multi_catalog",
         "columns.advanced_data_type",
@@ -584,7 +590,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     ]
                     rls_map = DatasetDAO.get_rls_filters_for_datasets(dataset_ids)
                     can_read_rls = security_manager.can_access(
-                        "can_read", "RowLevelSecurity"
+                        "can_read", "Row Level Security"
                     )
                     for item in payload[API_RESULT_RES_KEY]:
                         filters = rls_map.get(item.get("id"), [])
@@ -675,7 +681,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1203,7 +1209,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 )
             )
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -1834,6 +1840,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Dataset import result
@@ -1844,6 +1855,13 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1868,6 +1886,9 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         sync_columns = request.form.get("sync_columns") == "true"
         sync_metrics = request.form.get("sync_metrics") == "true"
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
@@ -1881,6 +1902,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             sync_columns=sync_columns,
             sync_metrics=sync_metrics,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
@@ -1888,8 +1910,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/get_or_create/", methods=("POST",))
     @protect()
@@ -1963,7 +1989,11 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if schema:
             try:
                 table = DatasetDAO.get_table_by_catalog_schema_and_name(
-                    database_id, schema, table_name, catalog=catalog
+                    database_id,
+                    table_name,
+                    schema=schema,
+                    catalog=catalog,
+                    skip_base_filter=True,
                 )
             except MultipleResultsFound:
                 return self.response_400(
@@ -1993,13 +2023,12 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             tbl = CreateDatasetCommand(body).run()
             return self.response(200, result={"table_id": tbl.id})
         except DatasetSoftDeletedTwinExistsError as ex:
-            # Targeted hidden-twin 422 (single-sourced in the exception):
-            # names the twin's uuid and the restore endpoint.
+            # Share the archived dataset's recovery guidance with POST /dataset/.
             return self.response_422(message=str(ex))
         except DatasetInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
         except DatasetCreateFailedError as ex:
-            logger.error(
+            logger.warning(
                 "Error creating model %s: %s",
                 self.__class__.__name__,
                 str(ex),
@@ -2160,7 +2189,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
                 return self.response(ex.status, message=str(ex))
 
         detailed_rls = DatasetDAO.get_rls_filters_for_dataset(table.id)
-        if security_manager.can_access("can_read", "RowLevelSecurity"):
+        if security_manager.can_access("can_read", "Row Level Security"):
             response[API_RESULT_RES_KEY]["rls_filters"] = detailed_rls
         else:
             response[API_RESULT_RES_KEY]["rls_filters"] = [

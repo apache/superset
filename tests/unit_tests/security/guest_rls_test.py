@@ -197,8 +197,8 @@ def _make_datasource_with_real_rls(dataset_id: int) -> MagicMock:
     datasource = _make_datasource(dataset_id)
     # Bind real BaseDatasource method so RLS logic executes against mocked
     # security_manager rather than returning MagicMock auto-stub
-    datasource.get_sqla_row_level_filters = (
-        lambda **kwargs: BaseDatasource.get_sqla_row_level_filters(datasource, **kwargs)
+    datasource.get_sqla_row_level_filters = lambda **kwargs: (
+        BaseDatasource.get_sqla_row_level_filters(datasource, **kwargs)
     )
     return datasource
 
@@ -528,22 +528,28 @@ def test_global_guest_rule_applied_to_subquery_beside_unaliased_derived_table(
     )
 
 
-def test_global_guest_rule_left_to_outer_query_for_correlated_subquery(
+def test_global_guest_rule_applied_to_correlated_subquery(
     app: Flask,
     mocker: MockerFixture,
 ) -> None:
     """
-    Global guest RLS rules are left out of a correlated sub-query, which is
-    typically a lookup keyed to the virtual dataset's own rows, so a lookup table
-    without the rule's column keeps working.
+    Global guest RLS rules reach a correlated sub-query over a restricted table.
+
+    The outer query on the virtual dataset only narrows the rows the inner SQL
+    returns; a correlated aggregate over another table is still computed over that
+    table's full set, so the rule has to be injected on the correlated read itself.
     """
     sql = _apply_virtual_dataset_rls_as_guest(
         mocker,
         [GuestTokenRlsRule(dataset=None, clause="org_id = 1")],
-        "SELECT a.*, (SELECT name FROM lookup WHERE lookup.id = a.lid) AS n FROM a",
+        "SELECT a.x, (SELECT COUNT(*) FROM b WHERE b.a_id = a.id) AS n FROM a",
     )
 
-    assert "org_id" not in sql, f"Correlated lookup was filtered. Got: {sql}"
+    subquery, outer = sql.split(") AS n", 1)
+    assert "b.org_id = 1" in subquery, f"Correlated sub-query not scoped. Got: {sql}"
+    assert "org_id" not in outer, (
+        f"Rows reaching the outer query must be left to its own filter. Got: {sql}"
+    )
 
 
 def test_global_guest_rule_left_to_outer_query_without_subquery(

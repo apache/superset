@@ -454,3 +454,38 @@ test('useDatasetsList encodes schemas with spaces and special characters in endp
     value: 'sales%20analytics', // This is what encodeURIComponent produces
   });
 });
+
+test('useDatasetsList fetches datasets for an empty-string schema (e.g. Spanner default schema)', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: {
+      count: 1,
+      result: [{ id: 20, table_name: 'people', schema: '' }],
+    },
+  } as unknown as JsonResponse);
+
+  const { result } = renderHook(() => useDatasetsList(mockDb, ''));
+
+  await waitFor(() => {
+    expect(result.current.datasetNames).toEqual(['people']);
+  });
+
+  expect(getSpy).toHaveBeenCalledTimes(1);
+
+  const callArg = getSpy.mock.calls[0]?.[0]?.endpoint;
+  expect(callArg).toBeDefined();
+
+  const risonParam = new URL(callArg!, 'http://localhost').searchParams.get(
+    'q',
+  );
+  expect(risonParam).toBeTruthy();
+  const decoded = rison.decode(risonParam!) as {
+    filters: Array<{ col: string; opr: string; value: unknown }>;
+  };
+
+  // The empty schema is still sent as a filter
+  expect(decoded.filters.find(f => f.col === 'schema')).toEqual({
+    col: 'schema',
+    opr: 'eq',
+    value: '',
+  });
+});

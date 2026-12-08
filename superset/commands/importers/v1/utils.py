@@ -13,6 +13,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import copy
 import logging
 import lzma
 import zlib
@@ -25,6 +26,7 @@ import yaml
 from flask import current_app
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
+from marshmallow.schema import SCHEMA
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -52,6 +54,107 @@ IMPORT_VERSION = "1.0.0"
 
 logger = logging.getLogger(__name__)
 
+# What marshmallow reports for a key the schema does not declare.
+UNKNOWN_FIELD_MESSAGE: str = Schema().error_messages["unknown"]
+
+ErrorPath = tuple[Union[str, int], ...]
+
+# Key of the import error that lists the unknown fields of every file. Per-file
+# errors are keyed by bundle paths, so it cannot collide with a file name.
+UNKNOWN_FIELDS_KEY = "unknown_fields"
+
+
+def split_unknown_field_errors(
+    messages: dict[Any, Any],
+    path: ErrorPath = (),
+) -> tuple[list[ErrorPath], dict[Any, Any] | None]:
+    """
+    Separate "Unknown field." errors from the other errors of a ``Schema.load``.
+
+    :param messages: ``ValidationError.messages``; nested schemas report a dict,
+        and lists of nested schemas are keyed by item index
+    :param path: the path of ``messages`` within the loaded data
+    :returns: the path of every key whose only error is "Unknown field.", and
+        the remaining errors in the same shape (``None`` if there are none)
+    """
+    unknown_paths: list[ErrorPath] = []
+    remaining: dict[Any, Any] = {}
+    for key, value in messages.items():
+        key_path = (*path, key)
+        if key == SCHEMA:
+            remaining[key] = value
+        elif isinstance(value, dict):
+            nested_unknown, nested_remaining = split_unknown_field_errors(
+                value, key_path
+            )
+            unknown_paths.extend(nested_unknown)
+            if nested_remaining is not None:
+                remaining[key] = nested_remaining
+        elif value == [UNKNOWN_FIELD_MESSAGE]:
+            unknown_paths.append(key_path)
+        else:
+            remaining[key] = value
+
+    return unknown_paths, remaining or None
+
+
+def remove_paths(config: Any, paths: list[ErrorPath]) -> None:
+    """
+    Delete each of ``paths`` (dict keys and list indices) from ``config`` in place.
+
+    A path that does not exist in ``config`` is skipped: error paths describe
+    the data after ``@pre_load`` hooks ran, which may differ from the raw config.
+    """
+    for *parents, last in paths:
+        target = config
+        try:
+            for key in parents:
+                target = target[key]
+            del target[last]
+        except (KeyError, IndexError, TypeError):
+            continue
+
+
+def _load_config_with_schema(
+    schema: Schema,
+    file_name: str,
+    config: dict[str, Any],
+    configs: dict[str, Any],
+    *,
+    ignore_unknown_fields: bool,
+    unknown_fields: list[str],
+) -> None:
+    """
+    Validate ``config`` against ``schema`` and store it in ``configs``.
+
+    Keys the schema does not declare are appended to ``unknown_fields`` as
+    ``<file>: <field path>`` and are never raised as this file's error; any
+    other error is. With ``ignore_unknown_fields`` the keys are removed from
+    ``config``. Without it, a copy without them is validated instead, so that
+    schema-level errors (e.g. a missing password), which marshmallow skips
+    while any field error exists, are still reported.
+
+    Unknown keys are taken from the error paths rather than by comparing the
+    config with the schema, because ``@pre_load`` hooks can rename legacy keys.
+    """
+    try:
+        schema.load(config)
+    except ValidationError as ex:
+        unknown_paths, _ = split_unknown_field_errors(ex.messages)
+        if not unknown_paths:
+            raise
+        unknown_fields.extend(
+            f"{file_name}: {'.'.join(map(str, path))}" for path in unknown_paths
+        )
+        if ignore_unknown_fields:
+            target = config
+        else:
+            target = copy.deepcopy(config)
+        remove_paths(target, unknown_paths)
+        schema.load(target)
+
+    configs[file_name] = config
+
 
 def remove_root(file_path: str) -> str:
     """Remove the first directory of a path"""
@@ -66,13 +169,22 @@ class MetadataSchema(Schema):
     timestamp = fields.DateTime()
 
 
+class ImportFormatValidationError(ValidationError):
+    """The bundle has malformed serialized content."""
+
+
 def load_yaml(file_name: str, content: str) -> dict[str, Any]:
     """Try to load a YAML file"""
     try:
         return yaml.safe_load(content)
     except yaml.YAMLError as ex:
-        logger.exception("Invalid YAML in %s", file_name)
-        raise ValidationError({file_name: "Not a valid YAML file"}) from ex
+        # This is already correctly rejected as an invalid import below (and
+        # surfaced to the client as a 400/422, not a 500) — ``yaml.safe_load``
+        # refuses unsafe tags (e.g. ``!!python/object/apply:...``) on its own.
+        # Log at warning (no full traceback) so malformed/malicious uploads
+        # don't page anyone as an unhandled error.
+        logger.warning("Invalid YAML in %s: %s", file_name, ex)
+        raise ImportFormatValidationError({file_name: "Not a valid YAML file"}) from ex
 
 
 def load_metadata(contents: dict[str, str]) -> dict[str, str]:
@@ -153,8 +265,20 @@ def load_configs(
     ssh_tunnel_private_keys: dict[str, str],
     ssh_tunnel_priv_key_passwords: dict[str, str],
     encrypted_extra_secrets: dict[str, dict[str, str]],
+    *,
+    ignore_unknown_fields: bool = False,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
+    """
+    Parse and validate every config file in ``contents``.
+
+    Per-file validation failures are appended to ``exceptions``. With
+    ``ignore_unknown_fields``, keys the schemas do not declare are dropped and
+    listed in ``warnings``; otherwise they are reported together in one error
+    under ``UNKNOWN_FIELDS_KEY``, apart from each file's own errors.
+    """
     configs: dict[str, Any] = {}
+    unknown_fields: list[str] = []
 
     # load existing databases so we can apply the password validation
     db_passwords: dict[str, str] = {
@@ -215,7 +339,9 @@ def load_configs(
                     # fields to validate against the schema; report it the
                     # same way as unparseable YAML instead of letting the
                     # ``.get()`` calls below raise an unhandled AttributeError.
-                    raise ValidationError({file_name: "Not a valid YAML file"})
+                    raise ImportFormatValidationError(
+                        {file_name: "Not a valid YAML file"}
+                    )
 
                 # Stored secrets are only reusable when the incoming config
                 # still points at the same endpoint as the stored one; a UUID
@@ -321,8 +447,14 @@ def load_configs(
 
                     config["data"] = normalize_example_data_url(config["data"])
 
-                schema.load(config)
-                configs[file_name] = config
+                _load_config_with_schema(
+                    schema,
+                    file_name,
+                    config,
+                    configs,
+                    ignore_unknown_fields=ignore_unknown_fields,
+                    unknown_fields=unknown_fields,
+                )
             except ValidationError as exc:
                 logger.warning(
                     "Schema validation failed for %s (prefix: %s): %s",
@@ -381,6 +513,12 @@ def load_configs(
                         {file_name: {field: ["Missing data for required field."]}}
                     )
                 )
+
+    if ignore_unknown_fields:
+        if warnings is not None:
+            warnings.extend(unknown_fields)
+    elif unknown_fields:
+        exceptions.append(ValidationError({UNKNOWN_FIELDS_KEY: unknown_fields}))
 
     return configs
 
@@ -477,7 +615,11 @@ def import_tag(
         try:
             tags_config = yaml.safe_load(contents["tags.yaml"])
         except yaml.YAMLError as err:
-            logger.error("Error parsing tags.yaml: %s", err)
+            # ``yaml.safe_load`` already refused anything unsafe here; this
+            # is an expected validation outcome for a malformed/malicious
+            # bundle, not a server fault, so log at warning (no traceback)
+            # instead of error to avoid paging noise.
+            logger.warning("Error parsing tags.yaml: %s", err)
             tags_config = {}
 
         for tag_info in tags_config.get("tags", []):
