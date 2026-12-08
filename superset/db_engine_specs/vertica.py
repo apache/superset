@@ -14,8 +14,13 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Callable
+import functools
+import inspect
+from typing import Any, Callable
 
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.db_engine_specs.base import DatabaseCategory
@@ -52,3 +57,133 @@ class VerticaEngineSpec(PostgresBaseEngineSpec):
         "notes": "Supports load balancer backup host configuration.",
         "docs_url": "http://www.vertica.com/",
     }
+
+
+# Marks methods that ``monkeypatch_dialect()`` has already replaced or wrapped.
+_PATCHED_ATTR = "_superset_vertica_patched"
+
+# Characters that can't appear in a table or schema name passed to the dialect's
+# reflection methods. Those methods place the names inside SQL string literals.
+_INVALID_NAME_CHARS = ("'", "\\")
+
+# Reflection methods that build their catalog queries from ``table_name`` and/or
+# ``schema`` (as of sqlalchemy-vertica-python 0.6.3).
+_VALIDATED_METHODS = (
+    "get_columns",
+    "get_table_comment",
+    "get_table_names",
+    "get_view_names",
+    "get_pk_constraint",
+    "get_unique_constraints",
+    "get_check_constraints",
+)
+
+
+def _has_schema(self: Any, connection: Connection, schema: str, **kw: Any) -> bool:
+    query = text(
+        "SELECT EXISTS (SELECT schema_name FROM v_catalog.schemata "
+        "WHERE schema_name = :schema)"
+    ).bindparams(schema=schema)
+    return bool(connection.execute(query).scalar())
+
+
+def _has_table(
+    self: Any,
+    connection: Connection,
+    table_name: str,
+    schema: str | None = None,
+    **kw: Any,
+) -> bool:
+    if schema is None:
+        schema = self._get_default_schema_name(connection)
+    query = text(
+        "SELECT EXISTS (SELECT table_name FROM v_catalog.all_tables "
+        "WHERE schema_name = :schema AND table_name = :table_name)"
+    ).bindparams(schema=schema, table_name=table_name)
+    return bool(connection.execute(query).scalar())
+
+
+def _has_sequence(
+    self: Any,
+    connection: Connection,
+    sequence_name: str,
+    schema: str | None = None,
+    **kw: Any,
+) -> bool:
+    if schema is None:
+        schema = self._get_default_schema_name(connection)
+    query = text(
+        "SELECT EXISTS (SELECT sequence_name FROM v_catalog.sequences "
+        "WHERE sequence_schema = :schema AND sequence_name = :sequence_name)"
+    ).bindparams(schema=schema, sequence_name=sequence_name)
+    return bool(connection.execute(query).scalar())
+
+
+_HAS_METHODS: dict[str, Callable[..., bool]] = {
+    "has_schema": _has_schema,
+    "has_table": _has_table,
+    "has_sequence": _has_sequence,
+}
+
+
+def _validate_reflection_names(func: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    Wrap a reflection method so that a ``table_name`` or ``schema`` containing a
+    character from ``_INVALID_NAME_CHARS`` is refused before the method runs.
+    """
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        arguments = signature.bind_partial(*args, **kwargs).arguments
+        for param in ("table_name", "schema"):
+            value = arguments.get(param)
+            if isinstance(value, str) and any(c in value for c in _INVALID_NAME_CHARS):
+                if param == "table_name":
+                    raise NoSuchTableError(value)
+                raise ValueError(f"Invalid schema name: {value}")
+        return func(*args, **kwargs)
+
+    setattr(wrapper, _PATCHED_ATTR, True)
+    return wrapper
+
+
+def monkeypatch_dialect() -> None:
+    """
+    Monkeypatch sqlalchemy-vertica-python's dialect for SQLAlchemy 2.0
+    compatibility, and validate table/schema names before reflection.
+
+    ``VerticaDialect.has_table()``, ``has_schema()`` and ``has_sequence()`` (as of
+    sqlalchemy-vertica-python 0.6.3) don't accept ``**kw``, but SQLAlchemy 2.0's
+    ``Inspector.has_table()`` and ``has_schema()`` pass ``info_cache=...`` to them,
+    raising ``TypeError: ... got an unexpected keyword argument 'info_cache'``.
+    Superset's ``Database.has_table()`` goes through the inspector, so adding a
+    Vertica dataset fails. Those methods are replaced with versions that accept
+    ``**kw`` and pass the names to the catalog queries as bound parameters.
+
+    The dialect's other reflection methods build their catalog queries with the
+    table and schema names placed inside string literals, so a name containing a
+    quote or backslash produces malformed SQL. Those methods are wrapped to
+    refuse such names (``NoSuchTableError`` for a table, ``ValueError`` for a
+    schema) before the query is built.
+
+    This is a no-op when the driver isn't installed, and safe to call more than
+    once.
+    """
+    try:
+        from sqla_vertica_python.vertica_python import VerticaDialect
+    except ImportError:
+        return
+
+    for name, replacement in _HAS_METHODS.items():
+        if getattr(VerticaDialect, name, None) is not replacement:
+            setattr(VerticaDialect, name, replacement)
+
+    for name in _VALIDATED_METHODS:
+        method = getattr(VerticaDialect, name, None)
+        if method is None or getattr(method, _PATCHED_ATTR, False):
+            continue
+        setattr(VerticaDialect, name, _validate_reflection_names(method))
+
+
+monkeypatch_dialect()
