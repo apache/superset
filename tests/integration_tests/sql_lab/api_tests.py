@@ -44,6 +44,7 @@ from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.constants import (
     ADMIN_USERNAME,
     GAMMA_SQLLAB_NO_DATA_USERNAME,
+    GAMMA_SQLLAB_USERNAME,
 )
 from tests.integration_tests.fixtures.birth_names_dashboard import load_birth_names_data  # noqa: F401
 from tests.integration_tests.fixtures.users import create_gamma_sqllab_no_data  # noqa: F401
@@ -556,3 +557,32 @@ class TestSqlLabApi(SupersetTestCase):
         assert data == expected_data, f"CSV data mismatch. Got: {data}"
         db.session.delete(query_obj)
         db.session.commit()
+
+    def test_export_streaming_csv_requires_export_csv_permission(self) -> None:
+        """
+        Streaming CSV export is gated on ``can_export_csv`` on SQLLab, not on
+        the generic SQL Lab ``read`` permission.
+        """
+        sqllab_user = self.get_user(GAMMA_SQLLAB_USERNAME)
+        self.logout()
+
+        # A SQL Lab user without can_export_csv is refused.
+        with self.temporary_user(
+            sqllab_user,
+            pvms_to_remove=[("can_export_csv", "SQLLab")],
+            login=True,
+        ):
+            resp = self.client.post(
+                "/api/v1/sqllab/export_streaming/",
+                data={"client_id": "nonexistent"},
+            )
+            assert resp.status_code == 403
+
+        # The same user with can_export_csv gets past the permission check
+        # (the unknown client_id then fails for another reason).
+        with self.temporary_user(sqllab_user, login=True):
+            resp = self.client.post(
+                "/api/v1/sqllab/export_streaming/",
+                data={"client_id": "nonexistent"},
+            )
+            assert resp.status_code != 403
