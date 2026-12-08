@@ -18,34 +18,70 @@
  */
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { ReactElement } from 'react';
 import tinycolor from 'tinycolor2';
 import { render } from '@testing-library/react';
+import { userEvent } from '@superset-ui/core/spec';
 import { Theme } from '@apache-superset/core/theme';
+import { Button } from '@apache-superset/core/components';
 import {
   getSecondaryButtonHoverStyles,
   getSecondaryButtonStyle,
 } from '@apache-superset/core/components/Button';
-import { Select } from '@superset-ui/core/components';
+import {
+  DatePicker,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  TimePicker,
+} from '@superset-ui/core/components';
 
 /**
- * Contrast guards for the built-in light theme (`THEME_DEFAULT` in
- * `superset/config.py`), measured on the tokens the frontend resolves from it:
+ * Guards for the built-in themes (`THEME_DEFAULT` / `THEME_DARK` in
+ * `superset/config.py`), measured on the tokens the frontend resolves from
+ * them. Criteria:
  *  - WCAG 2.2 SC 1.4.3: normal text needs 4.5:1.
- *  - WCAG 2.2 SC 1.4.11 / 2.4.11: a focus indicator needs 3:1 against the
- *    colors it is drawn next to.
+ *  - WCAG 2.2 SC 1.4.11: user interface components and the states that
+ *    identify them need 3:1 against adjacent colors.
+ * The focus-ring tests encode the requested design target, a clearly
+ * contrasting outer ring (3:1 against the page). They are not a claim that the
+ * current indicator fails SC 2.4.7 on its own: a focused Select also changes
+ * its 1px border to the primary color (3.55:1 on white), which is a visible
+ * state change. SC 2.4.13 (Focus Appearance, AAA) is out of scope.
+ *
+ * Most tests describe the desired state and fail on the current defaults.
+ * The `keeps ...` and `does not regress` tests pass on the current defaults;
+ * they pin behavior a fix must preserve (theme-configured values winning, the
+ * border correction of NonTextContrastProvider, the dark theme).
+ *
+ * What stays QA-evidence-only: jsdom does not evaluate `:focus-visible` or
+ * paint, so the rendered outline offset, the keyboard-focus heuristics and the
+ * on-screen ring are verified in a real browser, not here. The tests read the
+ * CSS custom properties and stylesheet rules antd emits for the focus styles.
  */
 const TEXT_CONTRAST = 4.5;
 const FOCUS_INDICATOR_CONTRAST = 3;
 
+// Contrast of the dark theme on `master` before the light-theme change, taken
+// from the real Theme class. A change must not go below these.
+const DARK_FLOOR = {
+  link: 5.18,
+  error: 4.47,
+  secondaryRest: 3.41,
+  secondaryHover: 2.6,
+  secondaryActive: 3.41,
+};
+
 const CONFIG_PATH = resolve(__dirname, '../../../../superset/config.py');
 
 // The seed colors are read from the backend config, their only definition,
-// so this test cannot drift from what the built-in theme actually ships.
-const readDefaultThemeSeedTokens = (): Record<string, string> => {
+// so this test cannot drift from what the built-in themes actually ship.
+const readSeedTokens = (startMarker: string, endMarker: string) => {
   const source = readFileSync(CONFIG_PATH, 'utf8');
   const block = source.slice(
-    source.indexOf('_THEME_DEFAULT_BASE: Theme = {'),
-    source.indexOf('THEME_DEFAULT: Theme = _THEME_DEFAULT_BASE'),
+    source.indexOf(startMarker),
+    source.indexOf(endMarker),
   );
   return Object.fromEntries(
     [...block.matchAll(/^\s*"(color\w+)":\s*"(#[0-9a-fA-F]{6})"/gm)].map(
@@ -54,33 +90,105 @@ const readDefaultThemeSeedTokens = (): Record<string, string> => {
   );
 };
 
-const seedTokens = readDefaultThemeSeedTokens();
-const defaultTheme = Theme.fromConfig({
-  token: seedTokens,
-  algorithm: 'default',
-} as never);
+const lightSeeds = readSeedTokens(
+  '_THEME_DEFAULT_BASE: Theme = {',
+  'THEME_DEFAULT: Theme = _THEME_DEFAULT_BASE',
+);
+// The dark base spreads the default tokens, so only explicit pins appear in
+// its own block.
+const darkSeeds = {
+  ...lightSeeds,
+  ...readSeedTokens(
+    '_THEME_DARK_BASE: Theme = {',
+    'THEME_DARK: Optional[Theme]',
+  ),
+};
+
+const buildTheme = (
+  token: Record<string, unknown>,
+  algorithm: 'default' | 'dark' = 'default',
+  components?: Record<string, unknown>,
+) => Theme.fromConfig({ token, components, algorithm } as never);
+
+const defaultTheme = buildTheme(lightSeeds);
+const darkTheme = buildTheme(darkSeeds, 'dark');
 const { theme: tokens } = defaultTheme;
 
 const stripImportant = (value: string) =>
   value.replace('!important', '').trim();
 
 // Contrast of `foreground` over `background`, flattening translucent colors
-// onto the page background first.
-const contrast = (foreground: string, background: string) => {
-  const page = tinycolor(tokens.colorBgContainer).toRgb();
+// onto `page` first.
+const contrast = (
+  foreground: string,
+  background: string,
+  page = tokens.colorBgContainer,
+) => {
+  const base = tinycolor(page).toRgb();
   const flatten = (color: string) => {
     const { r, g, b, a } = tinycolor(color).toRgb();
     return tinycolor({
-      r: r * a + page.r * (1 - a),
-      g: g * a + page.g * (1 - a),
-      b: b * a + page.b * (1 - a),
+      r: r * a + base.r * (1 - a),
+      g: g * a + base.g * (1 - a),
+      b: b * a + base.b * (1 - a),
     });
   };
   return tinycolor.readability(flatten(foreground), flatten(background));
 };
 
+const secondaryContrasts = (theme: Theme['theme']) => {
+  const rest = getSecondaryButtonStyle(theme);
+  const { '&:hover': hover, '&:active': active } =
+    getSecondaryButtonHoverStyles(theme);
+  const page = theme.colorBgContainer;
+  return [rest, hover, active].map(({ color, backgroundColor }) =>
+    contrast(stripImportant(color), stripImportant(backgroundColor), page),
+  );
+};
+
+// Renders `element` under `theme` and returns the first antd root.
+const renderRoot = (theme: Theme, element: ReactElement) => {
+  const { container } = render(
+    <theme.SupersetThemeProvider>{element}</theme.SupersetThemeProvider>,
+  );
+  return container.querySelector('[class*="ant-"]') as HTMLElement;
+};
+
+const cssVar = (root: HTMLElement, name: string) =>
+  getComputedStyle(root).getPropertyValue(name).trim();
+
+// The color of an antd `0 0 0 <width> <color>` active-shadow value.
+const shadowColor = (shadow: string) =>
+  shadow.match(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})/)?.[1] ?? '';
+
+// The declaration `property` of the first stylesheet rule whose selector
+// matches `selectorPattern`.
+const ruleDeclaration = (selectorPattern: RegExp, property: string) => {
+  const rules = Array.from(document.styleSheets).flatMap(sheet =>
+    Array.from((sheet as CSSStyleSheet).cssRules),
+  ) as CSSStyleRule[];
+  return (
+    rules
+      .filter(rule => selectorPattern.test(rule.selectorText ?? ''))
+      .map(rule => rule.style.getPropertyValue(property))
+      .find(Boolean) ?? ''
+  );
+};
+
+const ringElements: [string, ReactElement, string][] = [
+  ['Input', <Input key="input" />, '--ant-input-active-shadow'],
+  [
+    'InputNumber',
+    <InputNumber key="number" />,
+    '--ant-input-number-active-shadow',
+  ],
+  ['DatePicker', <DatePicker key="date" />, '--ant-date-picker-active-shadow'],
+  // TimePicker renders the DatePicker internals; antd has no TimePicker slot.
+  ['TimePicker', <TimePicker key="time" />, '--ant-date-picker-active-shadow'],
+];
+
 test('reads the seed colors from the backend config', () => {
-  expect(Object.keys(seedTokens)).toEqual(
+  expect(Object.keys(lightSeeds)).toEqual(
     expect.arrayContaining(['colorPrimary', 'colorLink', 'colorError']),
   );
 });
@@ -104,32 +212,207 @@ test('error text meets 4.5:1 against the page background', () => {
 });
 
 test.each([
-  ['rest', () => getSecondaryButtonStyle(tokens)],
-  ['hover', () => getSecondaryButtonHoverStyles(tokens)['&:hover']],
-  ['active', () => getSecondaryButtonHoverStyles(tokens)['&:active']],
-])('secondary button label meets 4.5:1 in the %s state', (_state, styles) => {
-  const { color, backgroundColor } = styles();
+  ['rest', 0],
+  ['hover', 1],
+  ['active', 2],
+])('secondary button label meets 4.5:1 in the %s state', (_state, index) => {
+  expect(secondaryContrasts(tokens)[index]).toBeGreaterThanOrEqual(
+    TEXT_CONTRAST,
+  );
+});
+
+test('Select focus ring meets 3:1 against the page background', async () => {
+  const root = renderRoot(
+    defaultTheme,
+    <Select
+      ariaLabel="Theme"
+      options={[{ label: 'Light', value: 'light' }]}
+      value="light"
+    />,
+  );
+  // Tabbing to the Select applies antd's focused styles.
+  await userEvent.tab();
+  expect(root).toHaveClass('ant-select-focused');
+  const ringRule = ruleDeclaration(
+    /ant-select-outlined:not\(\.ant-select-disabled\)\.ant-select-focused$/,
+    'box-shadow',
+  );
+  expect(ringRule).toContain('var(--ant-select-active-outline-color)');
   expect(
-    contrast(stripImportant(color), stripImportant(backgroundColor)),
+    contrast(
+      cssVar(root, '--ant-select-active-outline-color'),
+      tokens.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+});
+
+test('Select keeps the 3:1 border correction and gets the focus ring', () => {
+  const root = renderRoot(
+    defaultTheme,
+    <Select
+      ariaLabel="Theme"
+      options={[{ label: 'Light', value: 'light' }]}
+      value="light"
+    />,
+  );
+  // A second NonTextContrastProvider target for Select must not replace the
+  // border target (components are keyed by name).
+  expect(cssVar(root, '--ant-color-border')).toBe(tokens.colorTextTertiary);
+  expect(
+    contrast(
+      cssVar(root, '--ant-select-active-outline-color'),
+      tokens.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+});
+
+test.each(ringElements)(
+  '%s focus ring meets 3:1 against the page background',
+  (_name, element, shadowVar) => {
+    const root = renderRoot(defaultTheme, element);
+    expect(
+      contrast(shadowColor(cssVar(root, shadowVar)), tokens.colorBgContainer),
+    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+  },
+);
+
+test.each([
+  [
+    'Button',
+    <Button key="b" buttonStyle="primary" />,
+    /\.ant-btn:not\(:disabled\):focus-visible$/,
+  ],
+  ['Switch', <Switch key="s" />, /\.ant-switch:focus-visible$/],
+])(
+  '%s focus outline meets 3:1 against the page background',
+  (_name, element, selector) => {
+    const root = renderRoot(defaultTheme, element);
+    // antd draws the outline from the alias token colorPrimaryBorder.
+    expect(ruleDeclaration(selector, 'outline')).toContain(
+      'var(--ant-color-primary-border)',
+    );
+    expect(
+      contrast(
+        cssVar(root, '--ant-color-primary-border'),
+        tokens.colorBgContainer,
+      ),
+    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+  },
+);
+
+test.each([
+  ['primary', '--ant-color-primary-hover'],
+  ['danger', '--ant-color-error-hover'],
+])('the %s button label meets 4.5:1 on its hover fill', (style, hoverVar) => {
+  const root = renderRoot(
+    defaultTheme,
+    <Button buttonStyle={style as 'primary' | 'danger'}>Save</Button>,
+  );
+  expect(
+    contrast(tokens.colorTextLightSolid, cssVar(root, hoverVar)),
   ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
 });
 
-test('Select focus ring meets 3:1 against the page background', () => {
+// A theme's own values must keep winning over any default adjustment. These
+// pass on the current defaults and must keep passing after a fix.
+const OWN_COLOR = '#ff00ff';
+const OWN_COLOR_2 = '#00ff00';
+const sameColor = (actual: string, expected: string) =>
+  tinycolor(actual).toHexString() === tinycolor(expected).toHexString();
+
+test('keeps a theme-configured controlOutline and outline width', () => {
+  const theme = buildTheme({
+    ...lightSeeds,
+    controlOutline: OWN_COLOR,
+    controlOutlineWidth: 4,
+  });
+  const select = renderRoot(theme, <Select ariaLabel="a" options={[]} />);
+  expect(
+    sameColor(cssVar(select, '--ant-select-active-outline-color'), OWN_COLOR),
+  ).toBe(true);
+  expect(cssVar(select, '--ant-control-outline-width')).toBe('4px');
+  ringElements.forEach(([, element, shadowVar]) => {
+    const root = renderRoot(theme, element);
+    const shadow = cssVar(root, shadowVar);
+    expect(sameColor(shadowColor(shadow), OWN_COLOR)).toBe(true);
+    expect(shadow).toContain('4px');
+  });
+});
+
+test('keeps a component-configured Select ring color', () => {
+  const theme = buildTheme(lightSeeds, 'default', {
+    Select: { activeOutlineColor: OWN_COLOR_2 },
+  });
+  const root = renderRoot(theme, <Select ariaLabel="a" options={[]} />);
+  expect(
+    sameColor(cssVar(root, '--ant-select-active-outline-color'), OWN_COLOR_2),
+  ).toBe(true);
+});
+
+test.each([
+  ['global', { token: { colorPrimaryBorder: OWN_COLOR }, components: {} }],
+  [
+    'component',
+    {
+      token: {},
+      components: {
+        Button: { colorPrimaryBorder: OWN_COLOR },
+        Switch: { colorPrimaryBorder: OWN_COLOR },
+      },
+    },
+  ],
+])('keeps a %s-configured outline color on Button and Switch', (_kind, own) => {
+  const theme = buildTheme(
+    { ...lightSeeds, ...own.token },
+    'default',
+    own.components,
+  );
+  [<Button key="b" buttonStyle="primary" />, <Switch key="s" />].forEach(
+    element => {
+      const root = renderRoot(theme, element);
+      expect(
+        sameColor(cssVar(root, '--ant-color-primary-border'), OWN_COLOR),
+      ).toBe(true);
+    },
+  );
+});
+
+test('themes rendered side by side do not share focus-ring values', () => {
+  const own = buildTheme({ ...lightSeeds, controlOutline: OWN_COLOR });
   const { container } = render(
-    <defaultTheme.SupersetThemeProvider>
-      <Select
-        ariaLabel="Theme"
-        options={[{ label: 'Light', value: 'light' }]}
-        value="light"
-      />
-    </defaultTheme.SupersetThemeProvider>,
+    <>
+      <defaultTheme.SupersetThemeProvider>
+        <Select ariaLabel="a" options={[]} />
+      </defaultTheme.SupersetThemeProvider>
+      <own.SupersetThemeProvider>
+        <Select ariaLabel="b" options={[]} />
+      </own.SupersetThemeProvider>
+    </>,
   );
-  const select = container.querySelector('.ant-select') as HTMLElement;
-  const ringColor = getComputedStyle(select).getPropertyValue(
-    '--ant-select-active-outline-color',
+  const [first, second] = Array.from(
+    container.querySelectorAll<HTMLElement>('.ant-select'),
   );
-  expect(ringColor).not.toBe('');
-  expect(contrast(ringColor, tokens.colorBgContainer)).toBeGreaterThanOrEqual(
-    FOCUS_INDICATOR_CONTRAST,
-  );
+  expect(
+    sameColor(cssVar(second, '--ant-select-active-outline-color'), OWN_COLOR),
+  ).toBe(true);
+  expect(
+    sameColor(cssVar(first, '--ant-select-active-outline-color'), OWN_COLOR),
+  ).toBe(false);
+});
+
+test('dark theme link and error text do not regress', () => {
+  const { theme } = darkTheme;
+  expect(
+    contrast(theme.colorLink, theme.colorBgContainer),
+  ).toBeGreaterThanOrEqual(DARK_FLOOR.link);
+  expect(
+    contrast(theme.colorError, theme.colorBgContainer),
+  ).toBeGreaterThanOrEqual(DARK_FLOOR.error);
+});
+
+test('dark theme secondary button label does not regress', () => {
+  const [rest, hover, active] = secondaryContrasts(darkTheme.theme);
+  expect(rest).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryRest);
+  expect(hover).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryHover);
+  expect(active).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryActive);
 });
