@@ -55,6 +55,7 @@ from superset.superset_typing import FetchedRows
 from superset.utils import json as superset_json
 from superset.utils.rls import apply_rls, get_predicates_for_table
 from tests.conftest import with_config
+from tests.unit_tests.conftest import with_feature_flags
 from tests.unit_tests.models.core_test import oauth2_client_info
 
 
@@ -3036,3 +3037,55 @@ def test_execute_query_preserves_rows_with_zero_query_limit(
     assert query.limiting_factor == (
         LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
     )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_execute_sql_statements_rejects_search_path_set_by_template_param(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the SQL that executes. A ``SET``
+    that a template only emits for a given parameter value is in the rendered
+    query and is rejected, even though rendering the source without the
+    parameters leaves it out.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.jinja_context import get_template_processor
+    from superset.models.sql_lab import Query
+
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+    query = Query(
+        sql=("{% if use_other %}SET search_path TO other;{% endif %}SELECT * FROM t"),
+        schema="public",
+        limit=10,
+        select_as_cta=False,
+        status=QueryStatus.RUNNING,
+    )
+    query.database = database
+    rendered_query = get_template_processor(
+        database=database, query=query
+    ).process_template(query.sql, use_other=True)
+    assert "SET search_path" in rendered_query
+
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch("superset.sql_lab.db.session.commit")
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+    connect = mocker.patch.object(
+        Database,
+        "get_raw_connection",
+        side_effect=AssertionError("the query reached the database"),
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        execute_sql_statements(
+            query_id=1,
+            rendered_query=rendered_query,
+            return_results=True,
+            store_results=False,
+            start_time=None,
+            expand_data=False,
+            log_params={},
+        )
+    connect.assert_not_called()
