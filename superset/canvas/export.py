@@ -33,8 +33,14 @@ from uuid import UUID
 from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import ValidationError
 from superset_core.canvas import WidgetResolver
-from superset_core.canvas.export_types import CanvasExportInfo, CanvasWidgetResult
-from superset_core.exports.types import AppliedFilter, ChartQueryResult, SkipReason
+from superset_core.canvas.export_types import (
+    AppliedFilter,
+    CanvasExportInfo,
+    CanvasWidgetResult,
+    GenericDataType,
+    SkipReason,
+    WidgetQueryResult,
+)
 from superset_core.widgets import Widget
 
 from superset import is_feature_enabled, security_manager
@@ -50,7 +56,6 @@ from superset.canvas.definition.registry import get_widget_resolver, get_widget_
 from superset.canvas.definition.schemas import ROOT_ID
 from superset.canvas.definition.scopes import reading_order, resolve_scopes
 from superset.canvas.export_filters import reaching_values
-from superset.charts.data.run_query_context import coltype
 from superset.commands.canvas.exceptions import (
     CanvasNotFoundError,
     CanvasPlacementNotFoundError,
@@ -86,6 +91,14 @@ def can_export_canvas(canvas_id: int | UUID) -> bool:
     except CanvasNotFoundError:
         return False
     return True
+
+
+def can_export_data() -> bool:
+    """Whether the current user may export chart data as a file."""
+    # Mirrors `ChartDataRestApi._has_export_permission`.
+    if is_feature_enabled("GRANULAR_EXPORT_CONTROLS"):
+        return security_manager.can_access("can_export_data", "Superset")
+    return security_manager.can_access("can_csv", "Superset")
 
 
 @dataclass(frozen=True)
@@ -135,11 +148,19 @@ def _widget_uuid(widget_id: str | None) -> UUID | None:
         return None
 
 
-def _query_result(data: PlacementData) -> ChartQueryResult:
+def _coltype(value: Any) -> GenericDataType:
+    # Unknown host column types read as strings.
+    try:
+        return GenericDataType(value)
+    except ValueError:
+        return GenericDataType.STRING
+
+
+def _query_result(data: PlacementData) -> WidgetQueryResult:
     colnames = list(data.rows[0]) if data.rows else list(data.coltypes)
-    return ChartQueryResult(
+    return WidgetQueryResult(
         colnames=colnames,
-        coltypes=[coltype(data.coltypes.get(name)) for name in colnames],
+        coltypes=[_coltype(data.coltypes.get(name)) for name in colnames],
         data=data.rows,
     )
 

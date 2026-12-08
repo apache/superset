@@ -22,14 +22,18 @@ Provides dependency-injected functions that will be replaced by host
 implementations during initialization.
 
 Usage:
-    from superset_core.canvas.export import can_export_canvas, run_canvas_widget
-    from superset_core.exports.export import can_export_data
+    from superset_core.canvas.export import (
+        can_export_canvas,
+        can_export_data,
+        run_canvas_widget,
+    )
 
     if can_export_canvas(canvas_id) and can_export_data():
         result = run_canvas_widget(canvas_id, node_id, filters, cross_filters)
 """
 
 from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager
 from typing import Any
 from uuid import UUID
 
@@ -124,5 +128,28 @@ def can_export_canvas(canvas_id: int | UUID) -> bool:
     :param canvas_id: The canvas ID or UUID.
     :returns: True if the user can read the canvas; False if it does not exist,
         is unreadable, or the feature flag is off.
+    """
+    raise NotImplementedError("Function will be replaced during initialization")
+
+
+def can_export_data() -> bool:
+    """
+    Check whether the current user may export chart data.
+
+    :returns: True if the user holds the export permission.
+    """
+    raise NotImplementedError("Function will be replaced during initialization")
+
+
+def as_user(user_id: int) -> AbstractContextManager[None]:
+    """
+    Run the enclosed block as the given user.
+
+    Background tasks use this because the task framework does not set a user.
+
+    :param user_id: The ID of the user to act as: the requester's ID, recorded
+        server-side when the request is made. Never pass a client-supplied value.
+    :returns: A context manager that restores the previous user on exit.
+    :raises ValueError: On entry, if no user has the given ID.
     """
     raise NotImplementedError("Function will be replaced during initialization")

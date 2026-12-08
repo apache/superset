@@ -174,28 +174,22 @@ def inject_task_implementations() -> None:
     core_tasks_decorators_module.get_context = get_context
 
 
-def inject_export_implementations() -> None:
+def inject_canvas_export_implementations() -> None:
     """
-    Replace abstract export functions in superset_core.exports.export with
+    Replace abstract canvas export functions in superset_core.canvas.export with
     concrete implementations from Superset.
     """
-    import superset_core.exports.export as core_export_module
+    import superset_core.canvas.export as core_canvas_export_module
 
-    from superset.charts.data.run_query_context import (
-        can_export_dashboard,
+    from superset.canvas.export import (
+        can_export_canvas,
         can_export_data,
-        run_query_context,
+        describe_canvas_export,
+        iter_canvas_widget_results,
+        run_canvas_widget,
     )
     from superset.daos.user import UserDAO
-    from superset.dashboards.excel_export.chart_results import (
-        iter_dashboard_chart_results,
-    )
-    from superset.dashboards.export_info import describe_dashboard_export
     from superset.utils.core import override_user
-    from superset.utils.excel_streaming import sanitize_sheet_name
-
-    def build_tab_name(raw: str, used: set[str], max_len: int) -> str:
-        return sanitize_sheet_name(raw, used, max_len, excel_rules=False)
 
     @contextmanager
     def _as_user(user_id: int) -> Iterator[None]:
@@ -208,33 +202,12 @@ def inject_export_implementations() -> None:
     def as_user(user_id: int) -> AbstractContextManager[None]:
         return _as_user(user_id)
 
-    core_export_module.run_query_context = run_query_context
-    core_export_module.iter_dashboard_chart_results = iter_dashboard_chart_results
-    core_export_module.describe_dashboard_export = describe_dashboard_export
-    core_export_module.can_export_data = can_export_data
-    core_export_module.can_export_dashboard = can_export_dashboard
-    core_export_module.build_tab_name = build_tab_name
-    core_export_module.as_user = as_user
-
-
-def inject_canvas_export_implementations() -> None:
-    """
-    Replace abstract canvas export functions in superset_core.canvas.export with
-    concrete implementations from Superset.
-    """
-    import superset_core.canvas.export as core_canvas_export_module
-
-    from superset.canvas.export import (
-        can_export_canvas,
-        describe_canvas_export,
-        iter_canvas_widget_results,
-        run_canvas_widget,
-    )
-
     core_canvas_export_module.run_canvas_widget = run_canvas_widget
     core_canvas_export_module.iter_canvas_widget_results = iter_canvas_widget_results
     core_canvas_export_module.describe_canvas_export = describe_canvas_export
     core_canvas_export_module.can_export_canvas = can_export_canvas
+    core_canvas_export_module.can_export_data = can_export_data
+    core_canvas_export_module.as_user = as_user
 
 
 def inject_rest_api_implementations() -> None:
@@ -530,7 +503,6 @@ def initialize_core_api_dependencies() -> None:
     inject_model_session_implementation()
     inject_query_implementations()
     inject_task_implementations()
-    inject_export_implementations()
     inject_canvas_export_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()

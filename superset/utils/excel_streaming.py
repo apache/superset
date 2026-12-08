@@ -115,46 +115,27 @@ def _truncate_utf16(text: str, max_units: int) -> str:
     return text
 
 
-# Room for a one-character name and its ``~N`` collision marker.
-MIN_SHEET_NAME_LEN = 4
-
-
-def sanitize_sheet_name(
-    raw: str,
-    used: set[str],
-    max_len: int = MAX_SHEET_NAME_LEN,
-    excel_rules: bool = True,
-) -> str:
+def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     """
-    Produce a valid, unique sheet name from ``raw``.
+    Produce a valid, unique Excel sheet name from ``raw``.
 
-    Replaces forbidden characters (Excel only), strips surrounding
-    apostrophes/whitespace, avoids the reserved name "History" (Excel only),
-    truncates to ``max_len`` UTF-16 code units, and disambiguates
-    case-insensitive collisions with ``~2``/``~3`` suffixes. The chosen name
-    (lower-cased) is added to ``used``.
+    Replaces forbidden characters, strips surrounding apostrophes/whitespace,
+    avoids the reserved name "History", truncates to 31 UTF-16 code units, and
+    disambiguates case-insensitive collisions with ``~2``/``~3`` suffixes.
+    The chosen name (lower-cased) is added to ``used``.
 
     :param raw: The desired sheet name (e.g. ``"42 - Sales by Region"``)
     :param used: Lower-cased names already taken; mutated with the result
-    :param max_len: Maximum name length in UTF-16 code units, including any
-        ``~N`` suffix
-    :param excel_rules: Apply Excel's forbidden-character and "History" rules
-    :returns: A sanitized, unique sheet name no longer than ``max_len``
-    :raises ValueError: If ``max_len`` is below ``MIN_SHEET_NAME_LEN``, or no
-        unique name fits in it
+    :returns: A sanitized, unique sheet name no longer than 31 UTF-16 code units
     """
-    if max_len < MIN_SHEET_NAME_LEN:
-        raise ValueError(
-            f"max_len must be at least {MIN_SHEET_NAME_LEN}, got {max_len}"
-        )
-    name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "") if excel_rules else (raw or "")
+    name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "")
     name = name.strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
-    name = _truncate_utf16(name, max_len).strip(_STRIP_SHEET_NAME_CHARS)
+    name = _truncate_utf16(name, MAX_SHEET_NAME_LEN).strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
-    if excel_rules and name.lower() == _RESERVED_SHEET_NAME:
+    if name.lower() == _RESERVED_SHEET_NAME:
         name = f"{name}_"
 
     if name.lower() not in used:
@@ -164,12 +145,12 @@ def sanitize_sheet_name(
     suffix = 2
     while True:
         marker = f"~{suffix}"
-        if len(marker) > max_len:
-            raise ValueError(f"No unique sheet name fits in {max_len} characters")
-        room = max_len - len(marker)
-        base = _truncate_utf16(name, room).strip(
-            _STRIP_SHEET_NAME_CHARS
-        ) or _truncate_utf16("Sheet", room)
+        base = (
+            _truncate_utf16(name, MAX_SHEET_NAME_LEN - len(marker)).strip(
+                _STRIP_SHEET_NAME_CHARS
+            )
+            or "Sheet"
+        )
         candidate = f"{base}{marker}"
         if candidate.lower() not in used:
             used.add(candidate.lower())

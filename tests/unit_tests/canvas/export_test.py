@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 from superset_core.canvas import StoredWidget
-from superset_core.exports.types import GenericDataType, SkipReason
+from superset_core.canvas.export_types import GenericDataType, SkipReason
 
 from superset.canvas.data import PlacementData, RuntimeFilter
 from superset.commands.canvas.exceptions import (
@@ -488,3 +488,30 @@ def test_describe_missing_canvas_raises_not_found(
 
     with pytest.raises(CanvasNotFoundError):
         describe_canvas_export(101, {}, {})
+
+
+@pytest.mark.parametrize(
+    "granular, permission",
+    [(False, "can_csv"), (True, "can_export_data")],
+)
+@pytest.mark.parametrize("allowed", [True, False])
+def test_can_export_data_checks_permission(
+    mocker: MockerFixture, granular: bool, permission: str, allowed: bool
+) -> None:
+    from superset.canvas.export import can_export_data
+
+    mocker.patch("superset.canvas.export.is_feature_enabled", return_value=granular)
+    can_access = mocker.patch(
+        "superset.canvas.export.security_manager.can_access", return_value=allowed
+    )
+
+    assert can_export_data() is allowed
+    can_access.assert_called_once_with(permission, "Superset")
+
+
+def test_generic_data_type_matches_host() -> None:
+    from superset.utils.core import GenericDataType as HostGenericDataType
+
+    assert [(m.name, m.value) for m in GenericDataType] == [
+        (m.name, m.value) for m in HostGenericDataType
+    ]
