@@ -24,21 +24,19 @@ assists people when migrating to a new version.
 
 ## Next
 
-- Event loggers now receive redacted request payloads.
-  `AbstractEventLogger.log_with_context` masks sensitive values in the records
-  it passes to `log()`: values under sensitive key names, the credentials and
-  query values of a connection URI, and the JSON text of `extra`,
-  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
-  Custom loggers should read the redacted `records`. Only `explode=events`
-  batches are expanded into records: any other `explode` selector, and an
-  `events` batch that cannot be decoded as a list of objects, logs identifiers
-  only (path, URL rule, ids, engine and object reference). An accepted
-  `events` batch is no longer copied into `curated_payload`, so a custom
-  logger that lists `events` in `curated_payload_params` no longer finds that
-  key and should read the events from `records`. The built-in loggers,
-  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
-  neither reads `events` from `curated_payload`, so the removal of that key does
-  not affect them.
+- [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
+  created or changed anything no longer fails with a foreign key error, from the
+  Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
+  state (favorites, SQL Lab tabs, user attributes, favorite tags) is deleted with
+  them; audit references to them (`created_by`, `changed_by`, `last_saved_by`,
+  the action log, query history, saved-query owner) are cleared and the rows are
+  kept. Admins can edit and delete saved queries that have no owner. Active alerts
+  and reports left with nobody to run them are deactivated; those that still
+  resolve an executor may now run as a different user, such as their creator. A
+  delete is refused (HTTP 422) for your own account, the last active admin, and
+  an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
+  `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
+  `SUPERSET_CACHE_WARMUP_USER`.
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
@@ -3437,6 +3435,21 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 - Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
 - SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
 - SHA2-based signature with RSA keys.
+- Event loggers now receive redacted request payloads.
+  `AbstractEventLogger.log_with_context` masks sensitive values in the records
+  it passes to `log()`: values under sensitive key names, the credentials and
+  query values of a connection URI, and the JSON text of `extra`,
+  `engine_params`, `metadata_params`, `templateParams` and `template_params`.
+  Custom loggers should read the redacted `records`. Only `explode=events`
+  batches are expanded into records: any other `explode` selector, and an
+  `events` batch that cannot be decoded as a list of objects, logs identifiers
+  only (path, URL rule, ids, engine and object reference). An accepted
+  `events` batch is no longer copied into `curated_payload`, so a custom
+  logger that lists `events` in `curated_payload_params` no longer finds that
+  key and should read the events from `records`. The built-in loggers,
+  `DBEventLogger` and `StdOutEventLogger`, receive the redacted payloads too;
+  neither reads `events` from `curated_payload`, so the removal of that key does
+  not affect them.
 
 ## 6.1.0
 

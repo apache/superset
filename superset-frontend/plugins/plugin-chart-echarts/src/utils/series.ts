@@ -728,7 +728,11 @@ export function sortRows(
   xAxis: string,
   xAxisSortSeries: XAxisSortSeries,
   xAxisSortSeriesAscending: boolean,
+  // hidden columns (sort-only and tooltip-only metrics) that an aggregate
+  // sort must not count, unless the sort explicitly targets them
+  excludedColumns: string[] = [],
 ) {
+  const excluded = new Set(excludedColumns);
   const sumOfColumns = isXAxisSortBySumOfColumns(xAxisSortSeries)
     ? new Set(xAxisSortSeries.sumOfColumns)
     : undefined;
@@ -751,7 +755,7 @@ export function sortRows(
       if (
         aggregation === SortSeriesType.Name ||
         typeof value !== 'number' ||
-        (sumOfColumns && !sumOfColumns.has(key))
+        (sumOfColumns ? !sumOfColumns.has(key) : excluded.has(key))
       ) {
         return;
       }
@@ -893,6 +897,7 @@ export function extractSeries(
           xAxis,
           xAxisSortSeries!,
           xAxisSortSeriesAscending!,
+          extraMetricLabels,
         )
       : rows.map((row, idx) => ({
           row,
