@@ -124,6 +124,29 @@ def test_redact_query_fields_sanitizes_error_for_guest(
     assert results[0]["error"] == str(GENERIC_ERROR_MESSAGE)
 
 
+def test_redact_query_fields_drops_typed_errors_for_guest(
+    app: SupersetApp, guest: None
+) -> None:
+    results = [
+        {
+            "error": DB_ERROR,
+            "errors": [
+                {
+                    "message": DB_ERROR,
+                    "error_type": "COLUMN_DOES_NOT_EXIST_ERROR",
+                    "level": "error",
+                }
+            ],
+        }
+    ]
+    with patch(
+        "superset.security.SupersetSecurityManager.can_access",
+        return_value=False,
+    ):
+        redact_sensitive_query_fields(results)
+    assert results[0] == {"error": str(GENERIC_ERROR_MESSAGE)}
+
+
 def test_redact_query_fields_is_noop_for_regular_users(
     app: SupersetApp, not_guest: None
 ) -> None:

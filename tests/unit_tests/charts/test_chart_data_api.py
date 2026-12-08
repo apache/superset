@@ -827,7 +827,9 @@ def test_get_data_response_resolves_guest_sanitization_once(app: SupersetApp) ->
         response = api._get_data_response(command)
 
     assert response.status_code == 400
-    assert "secret_col" not in response.get_data(as_text=True)
+    assert json.loads(response.get_data(as_text=True)) == {
+        "message": str(GENERIC_ERROR_MESSAGE)
+    }
 
 
 def test_get_data_response_redacts_a_real_engine_error_for_guests(
@@ -940,10 +942,9 @@ def test_get_data_response_returns_typed_errors_for_a_missing_column(
         ):
             guest = api._get_data_response(command)
         assert guest.status_code == 400
-        assert "dropped_col" not in guest.get_data(as_text=True)
-        assert json.loads(guest.get_data(as_text=True))["message"] == str(
-            GENERIC_ERROR_MESSAGE
-        )
+        assert json.loads(guest.get_data(as_text=True)) == {
+            "message": str(GENERIC_ERROR_MESSAGE)
+        }
 
 
 def test_send_chart_response_pairs_each_timing_with_its_query(
