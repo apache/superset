@@ -105,7 +105,7 @@ export function getIgnoredDashboardFilterIds(
         sources.every(selection => selection.datasource === source),
       );
     }
-    const first = sources[0];
+    const [first] = sources;
     // Clearing a foreign filter can leave only its source stamp. Omit it with
     // the value; stale same-view selections still require explicit reselection.
     return Boolean(
