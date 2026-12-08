@@ -555,7 +555,7 @@ export default function transformProps(
   const displayedMetricLabels = ensureIsArray(metrics)
     .map(getMetricLabel)
     .sort((a, b) => b.length - a.length);
-  const getSeriesDisplayName = (name: string): string => {
+  const getCandidateDisplayName = (name: string): string => {
     const { name: baseName } = extractForecastSeriesContext(name);
     const parts = hasOwn(labelMap, baseName) ? labelMap[baseName] : undefined;
     // the tuple must carry a leading metric part; a plain dimension tuple
@@ -604,6 +604,35 @@ export default function transformProps(
       // with no explicit x-axis cannot have its x column rebased as data
       rebaseToPercentChange(forecastRebasedData, xAxisLabel || DTTM_ALIAS)
     : forecastRebasedData;
+  // A rename must not land on a name another series already uses: the
+  // display-name aliases (`dataKeyByDisplayName`, the `labelMap` handed to
+  // cross-filters and drill-by) hold one data key per name, so two series
+  // sharing a name would resolve to the same tuple. A series whose display
+  // name is taken by a raw key or an earlier rename keeps its raw name. The
+  // decision is made per forecast base name, so a series and its forecast
+  // columns are renamed together.
+  const takenSeriesNames = new Set<string>(
+    [...Object.keys(labelMap), ...Object.keys(rebasedData[0] ?? {})].map(
+      key => extractForecastSeriesContext(key).name,
+    ),
+  );
+  const displayNameByBaseName = new Map<string, string>();
+  const getSeriesDisplayName = (name: string): string => {
+    const { name: baseName } = extractForecastSeriesContext(name);
+    let displayBaseName = displayNameByBaseName.get(baseName);
+    if (displayBaseName === undefined) {
+      const candidate = getCandidateDisplayName(baseName);
+      displayBaseName =
+        candidate !== baseName && takenSeriesNames.has(candidate)
+          ? baseName
+          : candidate;
+      takenSeriesNames.add(displayBaseName);
+      displayNameByBaseName.set(baseName, displayBaseName);
+    }
+    return displayBaseName === baseName
+      ? name
+      : `${displayBaseName}${name.slice(baseName.length)}`;
+  };
   // `legendState` is keyed by the rendered series names, while the totals and
   // value-label helpers look series up by their data keys. Mirror the state of
   // each series renamed by getSeriesDisplayName onto its data key. A renamed
@@ -1401,6 +1430,10 @@ export default function transformProps(
         lineSymbol,
         timeCompare: array,
         timeShiftColor,
+        // color by the data key, so label colors saved under the raw series
+        // name (dashboard label_colors, shared label colors) still match a
+        // series renamed by its metric's verbose name
+        seriesKey: extractForecastSeriesContext(entryName).name,
         theme,
         hasDimensions: (groupBy?.length ?? 0) > 0,
         colorByPrimaryAxis,

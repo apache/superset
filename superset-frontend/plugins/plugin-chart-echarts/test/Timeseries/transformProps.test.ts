@@ -35,6 +35,7 @@ import {
   SMART_DATE_ID,
   TimeseriesAnnotationLayer,
   ChartDataResponseResult,
+  CategoricalColorNamespace,
   TimeGranularity,
   TooltipTruncationMode,
 } from '@superset-ui/core';
@@ -5526,24 +5527,86 @@ test('shows the metric verbose name in series names with several metrics and a g
   expect(tooltipHtml).not.toContain('sum__sales');
 });
 
-test('keeps the color of a series renamed by a metric verbose name', () => {
-  const withoutVerboseName = transformProps(
-    createTestChartProps({
-      formData: { metrics: ['sum__sales', 'count'], groupby: ['platform'] },
-      queriesData: verboseNameQueriesData,
-    }),
-  ).echartOptions.series as VerboseNameTestSeries[];
-  const withVerboseName = transformProps(
-    createTestChartProps({
-      formData: { metrics: ['sum__sales', 'count'], groupby: ['platform'] },
-      queriesData: verboseNameQueriesData,
-      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
-    }),
-  ).echartOptions.series as VerboseNameTestSeries[];
+test('keeps the label color saved under the raw series name when a metric gains a verbose name', () => {
+  const namespace = CategoricalColorNamespace.getNamespace();
+  // a dashboard label color saved before the metric had a verbose name
+  namespace.setColor('sum__sales, PS4', '#123456');
+  try {
+    const series = transformProps(
+      createTestChartProps({
+        formData: { metrics: ['sum__sales', 'count'], groupby: ['platform'] },
+        queriesData: verboseNameQueriesData,
+        datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+      }),
+    ).echartOptions.series as VerboseNameTestSeries[];
 
-  expect(withVerboseName.map(s => s.itemStyle)).toEqual(
-    withoutVerboseName.map(s => s.itemStyle),
-  );
+    expect(series.find(s => s.name === 'NA Sales, PS4')?.itemStyle?.color).toBe(
+      '#123456',
+    );
+    expect(
+      series.find(s => s.name === 'NA Sales, Xbox')?.itemStyle?.color,
+    ).not.toBe('#123456');
+  } finally {
+    namespace.resetColors();
+  }
+});
+
+test('keeps the raw name of a series whose verbose display name is already taken', () => {
+  // `sum__sales` and `sum__revenue` share a verbose name, and `count` is
+  // given the raw label of `sum__sales`
+  const chartProps = createTestChartProps({
+    formData: {
+      metrics: ['sum__sales', 'sum__revenue', 'count'],
+      groupby: ['platform'],
+    },
+    queriesData: [
+      createTestQueryData(
+        [
+          {
+            __timestamp: BASE_TIMESTAMP,
+            'sum__sales, PS4': 50,
+            'sum__revenue, PS4': 70,
+            'count, PS4': 6,
+          },
+        ],
+        {
+          label_map: {
+            'sum__sales, PS4': ['sum__sales', 'PS4'],
+            'sum__revenue, PS4': ['sum__revenue', 'PS4'],
+            'count, PS4': ['count', 'PS4'],
+          },
+        },
+      ),
+    ],
+    datasource: {
+      verboseMap: {
+        sum__sales: 'Sales',
+        sum__revenue: 'Sales',
+        count: 'sum__sales',
+      },
+    },
+  });
+
+  const { echartOptions, labelMap, legendData } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const names = series.map(s => s.name);
+
+  // every series keeps a distinct name
+  expect(new Set(names).size).toBe(3);
+  expect([...(legendData ?? [])].sort()).toEqual([...names].sort());
+  // the first claimant of `Sales, PS4` gets it, the other keeps its raw name
+  expect(names.filter(name => name === 'Sales, PS4')).toHaveLength(1);
+  const [renamedKey] = labelMap['Sales, PS4'];
+  const otherKey = renamedKey === 'sum__sales' ? 'sum__revenue' : 'sum__sales';
+  expect(names).toContain(`${otherKey}, PS4`);
+  // `count` would take the raw name of a sum__sales series, so it stays raw
+  expect(names).toContain('count, PS4');
+  // each rendered name resolves to its own series tuple
+  names.forEach(name => {
+    const [metric] = labelMap[name!];
+    const value = series.find(s => s.name === name)?.data[0][1];
+    expect(value).toBe({ sum__sales: 50, sum__revenue: 70, count: 6 }[metric]);
+  });
 });
 
 test('counts a visible series renamed by a metric verbose name in the stacked total', () => {
