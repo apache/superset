@@ -614,7 +614,10 @@ const SliceHeaderControls = (
     newMenuItems.push({ type: 'divider' });
   }
 
-  if (canExplore || canViewQuery) {
+  // The generated SQL is returned only to roles with "can view query on
+  // Dashboard", so the entry is offered on that permission alone; without it
+  // the modal would open empty.
+  if (canViewQuery) {
     newMenuItems.push({
       key: MenuKeys.ViewQuery,
       label: (

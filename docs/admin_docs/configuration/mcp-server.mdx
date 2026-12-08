@@ -1535,6 +1535,11 @@ time-range guidance. Embedded guests receive redacted messages in both tool
 results and notifications. Invalid chart form data is logged as a warning
 without a traceback.
 
+`get_chart_sql` returns a chart's generated SQL only to callers whose roles
+hold `can_view_query` on `Dashboard`, the permission the chart-data API and the
+"View query" action use; other callers receive a `Forbidden` error.
+`query_dataset` returns rows without the generated SQL.
+
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
 ---

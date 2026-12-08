@@ -152,6 +152,43 @@ test.each(['aggregate', 'raw', 'tree'])(
   },
 );
 
+const viewQueryUser = {
+  userId: 1,
+  username: 'viewer',
+  permissions: {},
+  roles: { Viewer: [['can_view_query', 'Dashboard']] },
+};
+
+test.each([
+  { name: 'with', user: viewQueryUser, shown: true },
+  {
+    name: 'without',
+    user: {
+      ...viewQueryUser,
+      roles: { Viewer: [['can_explore', 'Superset']] },
+    },
+    shown: false,
+  },
+])(
+  'View query and Run in SQL Lab are offered $name can_view_query',
+  async ({ user, shown }) => {
+    render(<TestComponent {...defaultProps} />, {
+      useRedux: true,
+      initialState: { user, explore: {} },
+    });
+    // Anchor on an entry every user gets, so the absence checks below run
+    // against a rendered menu.
+    expect(await screen.findByText('Data Export Options')).toBeInTheDocument();
+    if (shown) {
+      expect(screen.getByText('View query')).toBeInTheDocument();
+      expect(screen.getByText('Run in SQL Lab')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText('View query')).not.toBeInTheDocument();
+      expect(screen.queryByText('Run in SQL Lab')).not.toBeInTheDocument();
+    }
+  },
+);
+
 test('View query uses the saved Explore chart when form data omits slice_id', async () => {
   const request = '-- SQL\nSELECT saved_explore_chart';
   render(
@@ -166,6 +203,7 @@ test('View query uses the saved Explore chart when form data omits slice_id', as
       useRedux: true,
       initialState: {
         explore: {},
+        user: viewQueryUser,
         charts: {
           0: {
             ...chart,
@@ -486,14 +524,14 @@ const adminUser = {
   userId: 1,
   username: 'admin',
   permissions: {},
-  roles: { Admin: [] },
+  roles: { Admin: [['can_view_query', 'Dashboard']] },
 };
 
 const gammaUser = {
   userId: 2,
   username: 'gamma',
   permissions: {},
-  roles: { Gamma: [] },
+  roles: { Gamma: [['can_view_query', 'Dashboard']] },
 };
 
 test('an admin sees version history on a chart that has no editors', async () => {
