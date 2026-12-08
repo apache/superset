@@ -34,6 +34,7 @@ from superset.migrations.shared.utils import (
     create_fks_for_table,
     create_table,
     drop_table,
+    table_has_check_constraint,
 )
 
 # revision identifiers, used by Alembic.
@@ -147,9 +148,12 @@ def upgrade() -> None:
         ["id"],
     )
 
-    # Update chart datasource constraint to allow semantic_view
+    # Update chart datasource constraint to allow semantic_view. The constraint
+    # can be missing on MySQL, which ignored CHECK clauses before 8.0.16.
+    has_constraint = table_has_check_constraint("slices", "ck_chart_datasource")
     with op.batch_alter_table("slices") as batch_op:
-        batch_op.drop_constraint("ck_chart_datasource", type_="check")
+        if has_constraint:
+            batch_op.drop_constraint("ck_chart_datasource", type_="check")
         batch_op.create_check_constraint(
             "ck_chart_datasource",
             "datasource_type in ('table', 'semantic_view')",
@@ -158,8 +162,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Restore original constraint
+    has_constraint = table_has_check_constraint("slices", "ck_chart_datasource")
     with op.batch_alter_table("slices") as batch_op:
-        batch_op.drop_constraint("ck_chart_datasource", type_="check")
+        if has_constraint:
+            batch_op.drop_constraint("ck_chart_datasource", type_="check")
         batch_op.create_check_constraint(
             "ck_chart_datasource", "datasource_type in ('table')"
         )

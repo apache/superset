@@ -416,13 +416,16 @@ def upgrade() -> None:
         #   the ``ERROR 1826`` (duplicate FK constraint name) that
         #   the temp-table phase would otherwise provoke. The FKs
         #   are re-created automatically as part of ``copy_from``.
+        #   The other six tables take the same path on MySQL: adding
+        #   the PK makes the nullable FK columns ``NOT NULL``, which
+        #   InnoDB rejects with ``ERROR 1832`` while the FKs exist.
         #
         # * **SQLite** — unnamed UNIQUE constraints reflect with
         #   ``name=None`` and can't be dropped by name. Use
         #   ``recreate="always"`` + ``copy_from`` (omits UNIQUE).
         #   SQLite always rebuilds for PK changes anyway, so the
         #   recreate isn't extra cost there.
-        if t.name in TABLES_WITH_PRE_EXISTING_UNIQUE:
+        if t.name in TABLES_WITH_PRE_EXISTING_UNIQUE or conn.dialect.name == "mysql":
             if conn.dialect.name == "postgresql":
                 _drop_redundant_unique_by_name(conn, insp, t)
                 with op.batch_alter_table(t.name) as batch_op:

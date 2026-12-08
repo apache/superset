@@ -29,6 +29,7 @@ from alembic import op
 from sqlalchemy.orm import declarative_base
 
 from superset import db
+from superset.migrations.shared.utils import table_has_check_constraint
 
 # revision identifiers, used by Alembic.
 revision = "dfa683969f48"
@@ -50,9 +51,13 @@ def upgrade() -> None:
     # Update chart datasource constraint to allow saved_query, matching
     # CreateChartCommand/UpdateChartCommand.validate_chart_datasource_type
     # (apache/superset#29697), which now accepts a saved_query as a valid,
-    # persistent chart datasource alongside table and semantic_view.
+    # persistent chart datasource alongside table and semantic_view. The
+    # constraint can be missing on MySQL, which ignored CHECK clauses before
+    # 8.0.16.
+    has_constraint = table_has_check_constraint("slices", "ck_chart_datasource")
     with op.batch_alter_table("slices") as batch_op:
-        batch_op.drop_constraint("ck_chart_datasource", type_="check")
+        if has_constraint:
+            batch_op.drop_constraint("ck_chart_datasource", type_="check")
         batch_op.create_check_constraint(
             "ck_chart_datasource",
             "datasource_type in ('table', 'semantic_view', 'saved_query')",
@@ -75,8 +80,10 @@ def downgrade() -> None:
     session.commit()
     session.close()
 
+    has_constraint = table_has_check_constraint("slices", "ck_chart_datasource")
     with op.batch_alter_table("slices") as batch_op:
-        batch_op.drop_constraint("ck_chart_datasource", type_="check")
+        if has_constraint:
+            batch_op.drop_constraint("ck_chart_datasource", type_="check")
         batch_op.create_check_constraint(
             "ck_chart_datasource",
             "datasource_type in ('table', 'semantic_view')",

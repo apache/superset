@@ -112,6 +112,25 @@ def table_has_index(table: str, index: str) -> bool:
         return False
 
 
+def table_has_check_constraint(table: str, constraint: str) -> bool:
+    """
+    Checks if a check constraint exists in a given table.
+
+    :param table: A table name
+    :param constraint: A check constraint name
+    :returns: True if the check constraint exists in the table
+    """
+
+    insp = inspect(op.get_context().bind)
+
+    try:
+        return any(
+            check["name"] == constraint for check in insp.get_check_constraints(table)
+        )
+    except NoSuchTableError:
+        return False
+
+
 uuid_by_dialect = {
     MySQLDialect: "UNHEX(REPLACE(CONVERT(UUID() using utf8mb4), '-', ''))",
     PGDialect: "uuid_in(md5(random()::text || clock_timestamp()::text)::cstring)",
