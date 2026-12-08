@@ -1,0 +1,356 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from flask import current_app
+from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
+
+from superset.doctor import usage
+from superset.doctor.usage import Finding, INFO, OK, WARN
+from superset.utils import json
+from superset.utils.log import DBEventLogger
+
+NOW = datetime(2026, 12, 9, 12, 0)
+DAY = 86400
+
+
+def _row(
+    slice_id: int | None = 1,
+    minutes_ago: int = 60,
+    dashboard_id: int | None = 10,
+    user_id: int | None = 1,
+    **record: Any,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        dttm=NOW - timedelta(minutes=minutes_ago),
+        slice_id=slice_id,
+        dashboard_id=dashboard_id,
+        user_id=user_id,
+        json=json.dumps(record),
+    )
+
+
+def _hit(**kwargs: Any) -> SimpleNamespace:
+    return _row(query_ms=[None], cache_age_s=[30], **kwargs)
+
+
+def _miss(ms: float = 100.0, **kwargs: Any) -> SimpleNamespace:
+    return _row(query_ms=[ms], cache_age_s=[None], **kwargs)
+
+
+def _async(**kwargs: Any) -> SimpleNamespace:
+    return _row(async_submitted=True, db_engine="postgresql", **kwargs)
+
+
+@pytest.fixture
+def analyze(mocker: MockerFixture) -> Any:
+    """Run the analysis on synthetic rows with a fixed clock."""
+    mocker.patch.object(usage, "naive_utcnow", return_value=NOW)
+    mocker.patch.object(usage, "event_logger", DBEventLogger())
+    chart_info = mocker.patch.object(
+        usage, "_chart_info", return_value={1: ("Sales", DAY), 2: ("Users", DAY)}
+    )
+
+    def run(
+        rows: list[Any], days: int = 7, limit: int = 1000
+    ) -> tuple[list[Finding], dict[str, Any]]:
+        read = mocker.patch.object(usage, "_read_rows", return_value=rows)
+        result = usage._analyze(days, limit)
+        read.assert_called_once_with(NOW - timedelta(days=days), limit)
+        return result
+
+    run.chart_info = chart_info  # type: ignore[attr-defined]
+    return run
+
+
+def _checks(findings: list[Finding]) -> dict[str, Finding]:
+    return {f.check: f for f in findings}
+
+
+def test_empty_logs(analyze: Any) -> None:
+    findings, summary = analyze([])
+    assert [(f.status, f.check) for f in findings] == [(INFO, "usage_coverage")]
+    assert "No ChartDataRestApi.data events" in findings[0].message
+    assert summary["rows"] == 0
+    assert summary["window"]["truncated"] is False
+    assert summary["window"]["covered_from"] == (NOW - timedelta(days=7)).isoformat()
+    json.dumps(summary)
+    analyze.chart_info.assert_not_called()
+
+
+def test_all_hits_is_ok(analyze: Any) -> None:
+    findings, summary = analyze([_hit() for _ in range(30)])
+    checks = _checks(findings)
+    assert checks["usage_hit_rate"].status == OK
+    assert summary["charts"][0]["hit_rate"] == 1.0
+    assert summary["charts"][0]["requests"] == 30
+
+
+def test_low_hit_rate_and_slow_misses(analyze: Any) -> None:
+    rows = [_hit() for _ in range(10)] + [
+        _miss(ms=1000.0 * i, dashboard_id=11) for i in range(1, 21)
+    ]
+    findings, summary = analyze(rows)
+    checks = _checks(findings)
+
+    hit_rate = checks["usage_hit_rate"]
+    assert hit_rate.status == WARN
+    assert 'Chart 1 "Sales" (dashboards: 10, 11)' in hit_rate.message
+    assert "hit rate 33% over 30 requests" in hit_rate.message
+    assert "cache_timeout" in hit_rate.fix
+
+    slow = checks["usage_slow_misses"]
+    assert slow.status == WARN
+    assert "p50 10000 ms, p90 18000 ms over 20 misses" in slow.message
+    assert "not warehouse time" in slow.message
+    assert "top_n_dashboards" in slow.fix
+
+    chart = summary["charts"][0]
+    assert chart["median_miss_ms"] == 10000.0
+    assert chart["miss_p90_ms"] == 18000.0
+    assert chart["dashboards"] == [10, 11]
+    json.dumps(summary)
+
+
+def test_multi_query_miss_sums_queries_that_ran(analyze: Any) -> None:
+    rows = [_row(query_ms=[3000.0, None, 4000.0]) for _ in range(5)]
+    findings, _ = analyze(rows)
+    assert "p50 7000 ms" in _checks(findings)["usage_slow_misses"].message
+
+
+def test_async_rows_count_as_misses_and_drop_replays(analyze: Any) -> None:
+    # Each async request is re-issued and read from the cache once it is done.
+    rows = (
+        [_async() for _ in range(20)]
+        + [_hit() for _ in range(20)]
+        + [_miss(ms=9000.0) for _ in range(5)]
+    )
+    findings, summary = analyze(rows)
+    checks = _checks(findings)
+    assert "hit rate 0% over 25 requests" in checks["usage_hit_rate"].message
+    assert "20 async requests excluded" in checks["usage_slow_misses"].message
+    assert "over 5 misses" in checks["usage_slow_misses"].message
+    assert "20 async submitted requests" in checks["usage_coverage"].message
+    assert summary["charts"][0]["async_submitted"] == 20
+
+
+def test_forced_refreshes(analyze: Any) -> None:
+    rows = [_miss(force=True) for _ in range(25)] + [
+        _miss(force="true") for _ in range(5)
+    ]
+    findings, summary = analyze(rows)
+    checks = _checks(findings)
+    forced = checks["usage_forced_refresh"]
+    assert forced.status == WARN
+    assert "30 forced refreshes in 7.0 days" in forced.message
+    assert "timeout of 86400 s expires about 7 times" in forced.message
+    assert "forced refresh" in checks["usage_hit_rate"].fix
+    assert summary["charts"][0]["forced"] == 30
+
+
+def test_forced_refreshes_within_timeout_are_not_flagged(
+    analyze: Any,
+) -> None:
+    analyze.chart_info.return_value = {1: ("Sales", 600)}
+    findings, _ = analyze([_hit() for _ in range(30)] + [_miss(force=True)] * 12)
+    assert "usage_forced_refresh" not in _checks(findings)
+
+
+def test_cache_split(analyze: Any) -> None:
+    rows = [
+        _hit(queries=[{"filters": [{"col": "a", "op": "==", "val": i}]}])
+        for i in range(25)
+    ]
+    findings, summary = analyze(rows)
+    split = _checks(findings)["usage_cache_split"]
+    assert split.status == INFO
+    assert "25 distinct query payloads in 25 requests" in split.message
+    assert summary["charts"][0]["distinct_payloads"] == 25
+
+
+def test_per_user_cache_key(analyze: Any) -> None:
+    rows = [_miss(user_id=i % 6, queries=[{"metrics": ["count"]}]) for i in range(30)]
+    findings, _ = analyze(rows)
+    assert "current_username()" in _checks(findings)["usage_hit_rate"].fix
+
+
+def test_skipped_rows_and_truncated_window(analyze: Any) -> None:
+    rows = [
+        _hit(minutes_ago=10),
+        _row(minutes_ago=20, is_cached=[True]),  # logged before the new fields
+        _hit(slice_id=None, minutes_ago=30),  # unsaved chart in Explore
+        _row(result_type="query", query_ms=[None], minutes_ago=40),
+        _row(minutes_ago=50),
+    ]
+    rows[-1].json = "not json"
+    findings, summary = analyze(rows, limit=5)
+    coverage = _checks(findings)["usage_coverage"]
+    assert "capped at the newest 5 rows" in coverage.message
+    assert "Skipped 2 without cache details, 1 without a saved chart" in (
+        coverage.message
+    )
+    assert "1 non-data requests" in coverage.message
+    assert coverage.fix.startswith("Raise the row limit")
+    assert summary["window"]["truncated"] is True
+    assert summary["window"]["covered_from"] == rows[-1].dttm.isoformat()
+    assert summary["skipped"] == {"no_details": 2, "no_chart": 1, "not_data": 1}
+
+
+def test_custom_event_logger(analyze: Any, mocker: MockerFixture) -> None:
+    mocker.patch.object(usage, "event_logger", object())
+    findings, _ = analyze([])
+    logger = _checks(findings)["usage_event_logger"]
+    assert logger.status == INFO
+    assert "may be incomplete" in logger.message
+
+
+def test_cost_numbers(analyze: Any) -> None:
+    analyze.chart_info.return_value = {1: ("Sales", 3600)}
+    timeline = [  # oldest first, minutes before NOW
+        _miss(ms=1000.0, minutes_ago=300),  # first request: unavoidable
+        _hit(minutes_ago=290),
+        _hit(minutes_ago=280),
+        _miss(ms=3000.0, minutes_ago=270),  # 10 min after a hit: avoidable
+        _miss(ms=2000.0, minutes_ago=100),  # 170 min later, expired: unavoidable
+        _async(minutes_ago=90),  # 10 min later: avoidable, priced at median
+        _hit(minutes_ago=89),  # the async re-issue, not a hit
+        _miss(ms=9000.0, minutes_ago=80, queries=[{"x": 1}]),  # new payload
+    ]
+    findings, summary = analyze(list(reversed(timeline)))
+    chart = summary["charts"][0]
+    assert chart["requests"] == 7
+    assert chart["hits"] == 2
+    assert chart["timed_misses"] == 4
+    assert chart["median_miss_ms"] == 2000.0
+    assert chart["spent_ms"] == 15000.0
+    assert chart["saved_ms"] == 4000.0  # 2 hits x 2000 ms
+    assert chart["avoidable_misses"] == 2
+    assert chart["avoidable_ms"] == 5000.0  # 3000 ms + async priced at 2000 ms
+    assert chart["hit_rate"] == 0.286
+    assert chart["target_hit_rate"] == 0.571
+    totals = summary["totals"]
+    assert (totals["saved_ms"], totals["spent_ms"], totals["avoidable_ms"]) == (
+        4000.0,
+        15000.0,
+        5000.0,
+    )
+    assert totals["timed_misses"] == 4
+    cost = _checks(findings)["usage_cost"]
+    assert "saved about 4.0 s of engine time" in cost.message
+    assert "from 4 timed misses on 1 charts" in cost.message
+    assert "2 avoidable misses cost about 5.0 s" in cost.message
+    assert "would be 57% instead of 29%" in cost.message
+    json.dumps(summary)
+
+
+def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
+    rows = [_miss(ms=2000.0, minutes_ago=100 + i) for i in range(30)]
+    findings, _ = analyze(rows)
+    checks = _checks(findings)
+    avoidable = checks["usage_avoidable_misses"]
+    assert avoidable.status == WARN
+    assert "29 misses repeat a query requested within the cache timeout" in (
+        avoidable.message
+    )
+    assert "costing about 58.0 s of engine time;" in avoidable.message
+    assert "from 0% to 97%" in avoidable.message
+    assert "CACHE_THRESHOLD" in avoidable.fix
+    assert "median miss 2000 ms from 30 timed misses" in (
+        checks["usage_hit_rate"].message
+    )
+
+
+def test_findings_ranked_by_avoidable_engine_time(analyze: Any) -> None:
+    # Chart 1: many misses, all on distinct payloads, so none avoidable.
+    many = [
+        _miss(ms=100.0, slice_id=1, queries=[{"i": i}], minutes_ago=500 + i)
+        for i in range(40)
+    ]
+    # Chart 2: fewer misses, but each repeats the last payload and is slow.
+    few = [_miss(ms=8000.0, slice_id=2, minutes_ago=200 + i) for i in range(8)]
+    findings, summary = analyze(few + many)
+    assert [c["chart_id"] for c in summary["charts"]] == [2, 1]
+    assert summary["charts"][0]["avoidable_ms"] == 56000.0
+    first = next(f for f in findings if f.message.startswith("Chart"))
+    assert first.check == "usage_avoidable_misses"
+    assert first.message.startswith('Chart 2 "Users"')
+
+
+def test_cost_without_expiry_counts_every_repeat() -> None:
+    chart = usage._Chart(hits=1, misses_seen=[(None, 100.0), (5 * DAY, 300.0)])
+    assert usage._cost(chart, None)["avoidable_misses"] == 1
+    assert usage._cost(chart, 0)["avoidable_ms"] == 300.0
+    assert usage._cost(chart, DAY)["avoidable_misses"] == 0
+    assert usage._cost(usage._Chart(hits=3), DAY)["saved_ms"] is None
+
+
+def test_invalid_arguments() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        usage.collect_usage_findings(days=0)
+    with pytest.raises(ValueError, match="at least 1"):
+        usage.usage_summary(limit=0)
+
+
+def test_public_functions(analyze: Any, mocker: MockerFixture) -> None:
+    mocker.patch.object(usage, "_read_rows", return_value=[])
+    assert usage.collect_usage_findings(3, 10)[0].check == "usage_coverage"
+    assert usage.usage_summary(3, 10)["window"]["days"] == 3
+
+
+def test_read_rows_newest_first_within_window(session: Session) -> None:
+    from superset.models.core import Log
+
+    Log.metadata.create_all(session.get_bind(), tables=[Log.__table__])
+    session.add_all(
+        [
+            Log(action=usage.ACTION, dttm=NOW - timedelta(days=10), json="{}"),
+            Log(action=usage.ACTION, dttm=NOW - timedelta(days=2), json="{}"),
+            Log(action="other", dttm=NOW - timedelta(days=1), json="{}"),
+            Log(action=usage.ACTION, dttm=NOW - timedelta(days=1), json="{}"),
+            Log(action=usage.ACTION, dttm=NOW, json="{}"),
+        ]
+    )
+    session.flush()
+    rows = usage._read_rows(NOW - timedelta(days=7), 2)
+    assert [row.dttm for row in rows] == [NOW, NOW - timedelta(days=1)]
+    assert len(usage._read_rows(NOW - timedelta(days=7), 100)) == 3
+
+
+def test_chart_info_resolves_timeouts(mocker: MockerFixture) -> None:
+    charts = [
+        SimpleNamespace(id=1, slice_name="a", cache_timeout=60, datasource=None),
+        SimpleNamespace(
+            id=2,
+            slice_name="b",
+            cache_timeout=None,
+            datasource=SimpleNamespace(cache_timeout=120),
+        ),
+        SimpleNamespace(id=3, slice_name="c", cache_timeout=None, datasource=None),
+    ]
+    query = mocker.patch.object(usage.db.session, "query")
+    query.return_value.options.return_value.filter.return_value = charts
+    mocker.patch.dict(
+        current_app.config,
+        {"DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 300}},
+    )
+    assert usage._chart_info([1, 2, 3]) == {1: ("a", 60), 2: ("b", 120), 3: ("c", 300)}

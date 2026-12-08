@@ -258,6 +258,36 @@ chart still renders, but the next load re-queries the datasource instead of gett
 `skip_cache_value_too_large` statsd metric is incremented each time this happens. Set to `None` (the
 default) to disable the check.
 
+## Finding Charts That Miss the Cache
+
+`superset.doctor.usage` reads recent `ChartDataRestApi.data` events from the
+`logs` table (see [Chart data events](./event-logging.mdx#chart-data-events)) and
+lists charts that need attention. `collect_usage_findings(days=7, limit=50000)`
+returns the findings and `usage_summary(days, limit)` returns them with the
+window, totals and per-chart numbers as JSON-serialisable data. It reads the
+newest rows by primary key within the time window, up to the row limit, reports
+the window it actually covered, and adds no index.
+
+For each chart and in total it reports the engine time misses spent (the sum of
+`query_ms`), an estimate of the engine time the cache saved (hits times the
+chart's median miss, with the number of timed misses it is based on), and the
+engine time of avoidable misses: misses that repeat a query payload requested
+within the chart's cache timeout, so the entry should still have been cached.
+Charts are ranked by that avoidable time. It also flags a low hit rate (at
+least 20 requests), slow misses (p50 and p90 of `query_ms`), many distinct query
+payloads per chart, and forced refreshes well beyond what the cache timeout
+needs.
+
+Engine time is `query_ms`, the time Superset spent fetching data, not the time
+the warehouse spent on the query. Requests with `async_submitted` have no
+`query_ms`: they count as misses, are left out of the percentiles and are
+priced at the median miss, and the re-issued request that reads their result
+is not counted as a hit. The query payload stands in for the cache key, which
+also depends on per-user Jinja macros, row level security and impersonation, so
+some avoidable misses may not be avoidable. Rows logged before these fields
+existed are skipped and counted. With a custom `EVENT_LOGGER` that does not
+write to `logs`, the findings may be incomplete.
+
 ## Warming the Data Cache
 
 Dataset cache-warming requests identify a dataset using both `db_name` and `table_name`.
