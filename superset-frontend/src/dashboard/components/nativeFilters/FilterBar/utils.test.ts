@@ -29,6 +29,8 @@ import { createWrapper } from 'spec/helpers/testing-library';
 import {
   useChartsVerboseMaps,
   checkIsApplyDisabled,
+  getApplyState,
+  getMissingRequiredFilters,
   checkIsValidateError,
   checkIsMissingRequiredValue,
   clearedCustomizationTarget,
@@ -63,11 +65,13 @@ function createFilter(
   overrides: {
     enableEmptyFilter?: boolean;
     controlValues?: Record<string, unknown>;
+    name?: string;
   } = {},
 ): Filter {
-  const { enableEmptyFilter, controlValues = {} } = overrides;
+  const { enableEmptyFilter, controlValues = {}, name } = overrides;
   return {
     id,
+    ...(name !== undefined && { name }),
     controlValues: {
       ...(enableEmptyFilter !== undefined && { enableEmptyFilter }),
       ...controlValues,
@@ -254,6 +258,104 @@ test('checkIsMissingRequiredValue returns falsy for filter without controlValues
   const filterState: FilterState = { value: undefined };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBeFalsy();
+});
+
+// getApplyState tests
+test('getApplyState names a required filter out of scope when only out-of-scope filters changed', () => {
+  // A descendant cleared by a parent change on another tab: nothing in scope
+  // changed, so Apply is judged against every filter — and the name of the one
+  // blocking it has to come from that same set.
+  const inScope = createFilter('filter-in-scope', { name: 'State' });
+  const outOfScope = createFilter('filter-out-of-scope', {
+    enableEmptyFilter: true,
+    name: 'City',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: createDataMaskEntry(outOfScope.id, { value: null }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [inScope.id]: {
+      id: inScope.id,
+      filterState: { value: ['CA'] },
+      extraFormData: createExtraFormDataWithFilter('state', ['CA']),
+    },
+    [outOfScope.id]: {
+      id: outOfScope.id,
+      filterState: { value: ['Oakland'] },
+      extraFormData: createExtraFormDataWithFilter('city', ['Oakland']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [inScope],
+    [inScope, outOfScope],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(filter => filter.name)).toEqual(['City']);
+  // Asked about the in-scope filters alone, the blocker is invisible — which
+  // is why the two answers have to come from the same pass.
+  expect(
+    getMissingRequiredFilters(dataMaskSelected, dataMaskApplied, [inScope]),
+  ).toEqual([]);
+});
+
+test('getApplyState names a required filter that is carrying a validation error', () => {
+  // The error is drawn on the control, which may be folded away under "More
+  // filters" — so Apply has to name it rather than assume it has been seen.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Channel',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: null,
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: ['Paid Search'] },
+      extraFormData: createExtraFormDataWithFilter('channel', ['Paid Search']),
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Channel']);
+});
+
+test('getApplyState names no blockers when nothing changed', () => {
+  // Apply is disabled because there is nothing to apply, which needs no
+  // explanation of its own.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'State',
+  });
+  const dataMask: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, { value: null }),
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMask,
+    dataMask,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters).toEqual([]);
 });
 
 // checkIsApplyDisabled tests

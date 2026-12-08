@@ -168,19 +168,22 @@ const ActionButtons = ({
   );
 
   // A disabled button fires no mouse events of its own, so the reason Apply is
-  // unavailable is announced from a wrapper the pointer can still reach.
-  const applyButton = missingRequiredFilterNames.length ? (
-    <Tooltip
-      title={t(
-        'These filters need a value before the changes can be applied: %s',
-        missingRequiredFilterNames.join(', '),
-      )}
-    >
-      <ApplyButtonWrapper>{applyButtonElement}</ApplyButtonWrapper>
-    </Tooltip>
-  ) : (
-    applyButtonElement
-  );
+  // unavailable is announced from a wrapper the pointer can still reach. Only
+  // when it really is unavailable: a pending chart customization can keep
+  // Apply live while a required filter is still empty.
+  const applyButton =
+    isApplyDisabled && missingRequiredFilterNames.length ? (
+      <Tooltip
+        title={t(
+          'These filters need a value before the changes can be applied: %s',
+          missingRequiredFilterNames.join(', '),
+        )}
+      >
+        <ApplyButtonWrapper>{applyButtonElement}</ApplyButtonWrapper>
+      </Tooltip>
+    ) : (
+      applyButtonElement
+    );
 
   return (
     <ButtonsContainer

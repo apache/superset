@@ -109,14 +109,24 @@ export const getMissingRequiredFilters = (
     return checkIsMissingRequiredValue(filter, selectedState);
   });
 
-export const checkIsApplyDisabled = (
+/**
+ * Whether Apply is blocked by the filters, and which required filters are
+ * blocking it.
+ *
+ * Both answers come from one pass so they cannot disagree: the set of filters
+ * whose required values are checked depends on where the pending changes are,
+ * and a caller that wants to name the blockers has to use the same set.
+ *
+ * `missingRequiredFilters` is empty when there is nothing staged to apply,
+ * since "these filters need a value before the changes can be applied" would
+ * then describe changes that do not exist.
+ */
+export const getApplyState = (
   dataMaskSelected: DataMaskStateWithId,
   dataMaskApplied: DataMaskStateWithId,
   filtersInScope: Filter[],
   allFilters?: Filter[],
-) => {
-  if (!checkIsValidateError(dataMaskSelected)) return true;
-
+): { isDisabled: boolean; missingRequiredFilters: Filter[] } => {
   const selectedExtraFormData = getOnlyExtraFormData(dataMaskSelected);
   const appliedExtraFormData = getOnlyExtraFormData(dataMaskApplied);
 
@@ -128,9 +138,6 @@ export const checkIsApplyDisabled = (
     appliedExtraFormData,
     { ignoreUndefined: true },
   );
-
-  // If no changes at all, Apply should be disabled
-  if (dataEqual) return true;
 
   // Determine which filters to validate for required values
   const inScopeFilterIds = new Set(filtersInScope.map(f => f.id));
@@ -158,15 +165,34 @@ export const checkIsApplyDisabled = (
     ? allFilters
     : filtersInScope;
 
-  // Check if any required filter is missing a value
-  return (
-    getMissingRequiredFilters(
-      dataMaskSelected,
-      dataMaskApplied,
-      filtersToValidateRequired,
-    ).length > 0
-  );
+  // Check if any required filter is missing a value. A filter already carrying
+  // a validation error counts: the error is drawn on the control, which may be
+  // folded away under "More filters", so Apply is the only place left to say so.
+  const missingRequiredFilters = dataEqual
+    ? []
+    : getMissingRequiredFilters(
+        dataMaskSelected,
+        dataMaskApplied,
+        filtersToValidateRequired,
+      );
+  return {
+    isDisabled:
+      // If no changes at all, Apply should be disabled
+      dataEqual ||
+      !checkIsValidateError(dataMaskSelected) ||
+      missingRequiredFilters.length > 0,
+    missingRequiredFilters,
+  };
 };
+
+export const checkIsApplyDisabled = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filtersInScope: Filter[],
+  allFilters?: Filter[],
+) =>
+  getApplyState(dataMaskSelected, dataMaskApplied, filtersInScope, allFilters)
+    .isDisabled;
 
 const chartsVerboseMapSelector = createSelector(
   [

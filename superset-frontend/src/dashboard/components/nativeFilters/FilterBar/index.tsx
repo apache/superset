@@ -73,11 +73,10 @@ import {
 } from 'src/dashboard/util/sharedFilterStateHold';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
-  checkIsApplyDisabled,
   clearedCustomizationTarget,
+  getApplyState,
   getAppliedFilterLogPayload,
   getFiltersToApply,
-  getMissingRequiredFilters,
   isRequiredFirst,
 } from './utils';
 import { extractLabel } from '../selectors';
@@ -866,24 +865,31 @@ const FilterBar: FC<FiltersBarProps> = ({
       return !hasValue;
     }) || false;
 
-  // Named so the Apply button can say which filters are holding it back; a
-  // dependent filter emptied under "More filters" is otherwise invisible.
-  const missingRequiredFilterNames = useMemo(
-    () =>
-      getMissingRequiredFilters(
+  // Memoized because the names reach ActionButtons through a memo of its own:
+  // a fresh array identity every render would rebuild the action buttons on
+  // every render of the bar.
+  const { isDisabled: checkResult, missingRequiredFilterNames } =
+    useMemo(() => {
+      const applyState = getApplyState(
         visibleDataMaskSelected,
         visibleDataMaskApplied,
         filtersInScope.filter(isNativeFilter),
-      ).map(filter => filter.name),
-    [filtersInScope, visibleDataMaskApplied, visibleDataMaskSelected],
-  );
-
-  const checkResult = checkIsApplyDisabled(
-    visibleDataMaskSelected,
-    visibleDataMaskApplied,
-    filtersInScope.filter(isNativeFilter),
-    nativeFilterValues,
-  );
+        nativeFilterValues,
+      );
+      return {
+        isDisabled: applyState.isDisabled,
+        // Named so the Apply button can say which filters are holding it back; a
+        // dependent filter emptied under "More filters" is otherwise invisible.
+        missingRequiredFilterNames: applyState.missingRequiredFilters.map(
+          filter => filter.name,
+        ),
+      };
+    }, [
+      filtersInScope,
+      nativeFilterValues,
+      visibleDataMaskApplied,
+      visibleDataMaskSelected,
+    ]);
 
   const isApplyDisabled =
     (checkResult &&
