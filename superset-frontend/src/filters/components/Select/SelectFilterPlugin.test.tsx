@@ -1958,7 +1958,12 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
   const likeProps = buildSelectFilterProps({
-    formData: { operatorType: SelectFilterOperatorType.Contains },
+    // No configured default, so the cascade clear settles on an empty value
+    // instead of re-seeding one.
+    formData: {
+      operatorType: SelectFilterOperatorType.Contains,
+      defaultValue: null,
+    },
     filterState: { value: ['Jen'] },
     setDataMask: setDataMaskMock,
   });
@@ -2154,11 +2159,146 @@ test('cascade clear settles a defaultToFirstItem filter on null when the re-scop
   });
 });
 
+const cascadeDefaultProps = (setDataMaskMock: jest.Mock) =>
+  buildSelectFilterProps({
+    formData: { multiSelect: false, defaultValue: ['girl'] },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+
+const cascadeDefaultReduxState = {
+  useRedux: true,
+  initialState: {
+    nativeFilters: {
+      filters: { 'test-filter': { name: 'Test Filter' } },
+    },
+    dataMask: {
+      'test-filter': {
+        extraFormData: {
+          filters: [{ col: 'gender', op: 'IN', val: ['boy'] }],
+        },
+        filterState: { value: ['boy'] },
+      },
+    },
+  },
+};
+
+test('cascade clear restores a configured default that the re-scoped options still offer', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  // The parent changed: the cascade stages an undefined value and clears this
+  // filter. The options on hand still belong to the old parent selection.
+  const clearedProps = { ...props, filterState: { value: undefined } };
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  await act(async () => {});
+
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing
+    />,
+  );
+  await act(async () => {});
+
+  // The re-scoped options arrive and still include the default.
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing={false}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
+test('cascade clear settles on null when the re-scoped options no longer offer the configured default', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  const clearedProps = { ...props, filterState: { value: undefined } };
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  await act(async () => {});
+
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing
+    />,
+  );
+  await act(async () => {});
+
+  // The new parent selection excludes the default, so the filter settles on an
+  // explicit empty value rather than re-applying a value it cannot offer.
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing={false}
+      data={[{ gender: 'other' }]}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+
+  // And it stays empty: the init effect must not re-apply the default it just
+  // turned down when the next render arrives.
+  rerender(
+    <SelectFilterPlugin
+      {...clearedProps}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      isRefreshing={false}
+      data={[{ gender: 'other' }]}
+    />,
+  );
+  await act(async () => {});
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
 test('cascade clear publishes an empty server search after a settled search', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();
   const props = buildSelectFilterProps({
-    formData: { searchAllOptions: true, multiSelect: true },
+    // No configured default, so the cascade clear settles on an empty value
+    // instead of re-seeding one.
+    formData: {
+      searchAllOptions: true,
+      multiSelect: true,
+      defaultValue: null,
+    },
     filterState: { value: ['boy'] },
     setDataMask: setDataMaskMock,
   });

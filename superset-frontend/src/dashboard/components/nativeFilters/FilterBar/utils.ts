@@ -72,6 +72,43 @@ export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
   return values.every(value => value.filterState?.validateStatus !== 'error');
 };
 
+/**
+ * The required filters that are holding Apply back because they have no value.
+ *
+ * For filters that may have been auto-applied (e.g. requiredFirst filters),
+ * both the selected and the applied state are checked, to avoid false
+ * positives while the filter bar is still initializing.
+ */
+export const getMissingRequiredFilters = (
+  dataMaskSelected: DataMaskStateWithId,
+  dataMaskApplied: DataMaskStateWithId,
+  filters: Filter[],
+) =>
+  filters.filter(filter => {
+    const selectedDataMask = dataMaskSelected?.[filter?.id];
+    const selectedState = selectedDataMask?.filterState;
+    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
+
+    // If filter has value in selected state, it's not missing
+    if (selectedState?.value !== null && selectedState?.value !== undefined) {
+      return false;
+    }
+
+    // If filter is not in selected state at all (not initialized yet),
+    // check if it was auto-applied and has value in applied state
+    // This handles the case where auto-applied filters haven't synced to selected yet
+    if (!selectedDataMask) {
+      if (appliedState?.value !== null && appliedState?.value !== undefined) {
+        return false; // Not missing, it's auto-applied
+      }
+    }
+
+    // Otherwise, check if it's actually a required filter with missing value
+    // This includes cases where user explicitly cleared the value
+    // (selectedDataMask exists but value is undefined)
+    return checkIsMissingRequiredValue(filter, selectedState);
+  });
+
 export const checkIsApplyDisabled = (
   dataMaskSelected: DataMaskStateWithId,
   dataMaskApplied: DataMaskStateWithId,
@@ -122,33 +159,13 @@ export const checkIsApplyDisabled = (
     : filtersInScope;
 
   // Check if any required filter is missing a value
-  // For filters that may have been auto-applied (e.g., requiredFirst filters),
-  // check both selected and applied states to avoid false positives during initialization
-  const hasMissingRequiredFilter = filtersToValidateRequired.some(filter => {
-    const selectedDataMask = dataMaskSelected?.[filter?.id];
-    const selectedState = selectedDataMask?.filterState;
-    const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
-
-    // If filter has value in selected state, it's not missing
-    if (selectedState?.value !== null && selectedState?.value !== undefined) {
-      return false;
-    }
-
-    // If filter is not in selected state at all (not initialized yet),
-    // check if it was auto-applied and has value in applied state
-    // This handles the case where auto-applied filters haven't synced to selected yet
-    if (!selectedDataMask) {
-      if (appliedState?.value !== null && appliedState?.value !== undefined) {
-        return false; // Not missing, it's auto-applied
-      }
-    }
-
-    // Otherwise, check if it's actually a required filter with missing value
-    // This includes cases where user explicitly cleared the value (selectedDataMask exists but value is undefined)
-    return checkIsMissingRequiredValue(filter, selectedState);
-  });
-
-  return hasMissingRequiredFilter;
+  return (
+    getMissingRequiredFilters(
+      dataMaskSelected,
+      dataMaskApplied,
+      filtersToValidateRequired,
+    ).length > 0
+  );
 };
 
 const chartsVerboseMapSelector = createSelector(

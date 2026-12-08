@@ -199,10 +199,14 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // the searchAllOptions dispatch once the deferred value catches up.
   const hasSearchedRef = useRef(false);
   const userClearedRef = useRef(false);
-  // Set by a cascade clear of a defaultToFirstItem filter: the options on
-  // hand still belong to the parent's previous selection, so the first option
-  // is only picked once the re-scoped options have loaded.
+  // Set by a cascade clear of a filter that has a default: the options on hand
+  // still belong to the parent's previous selection, so the default is only
+  // resolved once the re-scoped options have loaded.
   const awaitingCascadeReseedRef = useRef(false);
+  // Set when this filter has deliberately settled on an empty value because
+  // its default could not be resolved against the options on hand, so the
+  // init effect below neither treats the empty value as a real selection nor
+  // re-applies the default it just turned down.
   const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
@@ -431,6 +435,24 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     return undefined;
   }, [filterState.validateMessage, filterState.validateStatus]);
 
+  // The configured default value, or null when the loaded options no longer
+  // offer it. A capped list cannot prove a value absent, and a LIKE match is
+  // free text rather than one of the options, so neither rules a default out.
+  const resolvableDefaultValue = useMemo((): SelectValue => {
+    const defaultValues: (number | string | null)[] = ensureIsArray(
+      formData.defaultValue,
+    );
+    if (!defaultValues.length) {
+      return null;
+    }
+    if (isLikeOperator || (rowLimit > 0 && data.length >= rowLimit)) {
+      return defaultValues;
+    }
+    return defaultValues.every(value => data.some(row => row[col] === value))
+      ? defaultValues
+      : null;
+  }, [col, data, formData.defaultValue, isLikeOperator, rowLimit]);
+
   const uniqueOptions = useMemo(() => {
     const allOptions = new Set(data.map(el => el[col]));
     const baseOptions = [...allOptions].map((value: string) => ({
@@ -537,7 +559,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           updateDataMask(null);
           emptyDefaultRef.current = true;
         }
-      } else if (formData?.defaultValue) {
+      } else if (formData?.defaultValue && !emptyDefaultRef.current) {
         // Handle defalut value case
         updateDataMask(formData.defaultValue);
       }
@@ -597,20 +619,26 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     if (!awaitingCascadeReseedRef.current || isRefreshing) {
       return;
     }
-    if (!defaultToFirstItem || filterState.value !== undefined) {
+    if (filterState.value !== undefined) {
       // Something else settled the value (a user pick, a clear-all, or a
       // config change) before the re-scoped options arrived.
       awaitingCascadeReseedRef.current = false;
       return;
     }
-    const firstItem: SelectValue = data[0]
-      ? (groupby.map(col => data[0][col]) as string[])
-      : null;
-    if (firstItem?.[0] !== undefined) {
+    const reseeded = defaultToFirstItem
+      ? data[0]
+        ? (groupby.map(col => data[0][col]) as string[])
+        : null
+      : // A configured default is only restored while the re-scoped options
+        // still offer it; restoring one the parent's new selection excludes
+        // would recreate the impossible combination the cascade clears.
+        resolvableDefaultValue;
+    if (reseeded?.[0] !== undefined) {
       awaitingCascadeReseedRef.current = false;
-      updateDataMask(firstItem);
-    } else if (data.length === 0) {
-      // The re-scoped options are empty. Settle on null so the dashboard's
+      updateDataMask(reseeded);
+    } else if (reseeded === null || data.length === 0) {
+      // Nothing to settle on: the re-scoped options are empty, or they no
+      // longer contain the default. Settle on null so the dashboard's
       // required-first gate sees an evaluated filter instead of a pending one.
       awaitingCascadeReseedRef.current = false;
       updateDataMask(null);
@@ -624,10 +652,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [JSON.stringify(dataMask)]);
 
   const resetFilter = useCallback(
-    (
-      onComplete?: (filterId: string) => void,
-      { keepDefaultToFirst = false } = {},
-    ) => {
+    (onComplete?: (filterId: string) => void, { awaitReseed = false } = {}) => {
       dispatchDataMask({
         type: 'filterState',
         extraFormData: {},
@@ -636,11 +661,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           label: undefined,
         },
       });
-      if (!keepDefaultToFirst) {
+      if (!awaitReseed) {
         updateDataMask(null);
       } else {
-        // The cascade asks this filter to resolve to the first option of its
-        // new scope, so an earlier manual clear must not block the re-seed.
+        // The cascade asks this filter to resolve its default against its new
+        // scope, so an earlier manual clear must not block the re-seed.
         userClearedRef.current = false;
         awaitingCascadeReseedRef.current = true;
       }
@@ -684,16 +709,20 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // dependent filter to reset its visual selection. Same behavior as a
     // global clear-all but scoped to one descendant.
     if (cascadeClearTrigger) {
-      // A defaultToFirstItem child resolves to the first option of its new
-      // scope rather than staying empty: keep the value at undefined so the
-      // init effect re-seeds it once the scoped options arrive.
+      // A child with a default resolves it against its new scope rather than
+      // staying empty: keep the value at undefined so the re-seed effect
+      // settles it once the scoped options arrive. That is the first option
+      // for defaultToFirstItem, and the configured default otherwise.
       resetFilter(onCascadeClearComplete, {
-        keepDefaultToFirst: !!formData.defaultToFirstItem,
+        awaitReseed:
+          !!formData.defaultToFirstItem ||
+          ensureIsArray(formData.defaultValue).length > 0,
       });
     }
   }, [
     cascadeClearTrigger,
     formData.defaultToFirstItem,
+    formData.defaultValue,
     onCascadeClearComplete,
     resetFilter,
   ]);

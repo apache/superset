@@ -2488,6 +2488,186 @@ test('a defaultToFirstItem child applied before its options load commits the fir
   ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
 });
 
+// Returns the parent's countries for the country query and the given cities
+// for the city query, so a cascade re-scopes the child's options for real.
+function setupCascadeCityData(citiesByCountry: Record<string, string[]>) {
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    // The country filter is multi-select, so the request carries every country
+    // picked so far; the latest pick is the one whose cities are wanted.
+    const selectedCountries: string[] = (
+      JSON.parse(body).form_data?.extra_form_data?.filters ?? []
+    ).flatMap((clause: { col: string; val: string[] }) =>
+      clause.col === 'country' ? clause.val : [],
+    );
+    const country = selectedCountries[selectedCountries.length - 1] ?? 'USA';
+    return {
+      result: [
+        {
+          data: (citiesByCountry[country] ?? []).map(city => ({ city })),
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+}
+
+// A required child whose values depend on `parentId`, defaulting to `city`.
+function createCascadeDefaultState(childDefault: string) {
+  const defaultChildId = 'NATIVE_FILTER-cascade-default-city';
+  const defaultChild = createFilter({
+    id: defaultChildId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { enableEmptyFilter: true },
+    defaultDataMask: {
+      filterState: { value: [childDefault] },
+      extraFormData: {
+        filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
+      },
+    },
+    chartsInScope: [18],
+  });
+  const baseState = createCascadeState();
+  return {
+    defaultChildId,
+    state: {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [defaultChildId]: defaultChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            defaultChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultChildId]: createDataMask(defaultChildId, [childDefault], {
+          filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
+        }),
+      },
+    },
+  };
+}
+
+async function changeCountryToUk() {
+  const parentLabel = await screen.findByText('Country');
+  const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+  const parentSelect = within(parentFormItem).getByRole('combobox');
+  await act(async () => {
+    await userEvent.click(parentSelect);
+  });
+  const ukOption = await screen.findByText('UK');
+  await act(async () => {
+    await userEvent.click(ukOption);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+}
+
+test('a parent change returns a dependent child to its default when the default is still an option', async () => {
+  setupCascadeCityData({
+    USA: ['New York', 'London'],
+    UK: ['London', 'Manchester'],
+  });
+  const { defaultChildId, state } = createCascadeDefaultState('London');
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  // The child's default is a valid UK city, so it goes back to the default
+  // rather than being left empty, and Apply stays usable.
+  const applyBtn = screen.getByTestId(getTestId('apply-button'));
+  await waitFor(() => {
+    expect(applyBtn).not.toBeDisabled();
+  });
+  await act(async () => {
+    await userEvent.click(applyBtn);
+  });
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[defaultChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[defaultChildId]?.extraFormData
+      ?.filters,
+  ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
+});
+
+test('a parent change leaves a dependent child empty when its default is no longer an option, and says which filter is blocking Apply', async () => {
+  setupCascadeCityData({ USA: ['New York'], UK: ['London'] });
+  const { state } = createCascadeDefaultState('New York');
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  // New York is not a UK city, so the child settles on an explicit empty
+  // value rather than a selection the new parent value excludes.
+  await waitFor(() => {
+    expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+  });
+
+  // The required child is what holds Apply back, so Apply says so by name —
+  // it may be the only sign, since the child can sit under "More filters".
+  const wrapper = screen.getByTestId(getTestId('apply-button'))
+    .parentElement as HTMLElement;
+  await act(async () => {
+    await userEvent.hover(wrapper);
+  });
+  expect(
+    await screen.findByText(
+      'These filters need a value before the changes can be applied: City',
+    ),
+  ).toBeInTheDocument();
+
+  // And the control shows no selection, rather than a default the new parent
+  // value excludes.
+  const cityFormItem = screen
+    .getByText('City')
+    .closest('.ant-form-item') as HTMLElement;
+  expect(within(cityFormItem).queryByTitle('New York')).not.toBeInTheDocument();
+});
+
 test('changing a parent filter value clears a dependent Range child with [null, null]', async () => {
   setupCascadeChartData();
   const rangeChildId = 'NATIVE_FILTER-cascade-age';

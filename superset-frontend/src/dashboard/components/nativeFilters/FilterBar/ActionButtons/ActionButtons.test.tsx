@@ -78,3 +78,35 @@ test('should apply', async () => {
   await userEvent.click(applyBtn);
   expect(mockedProps.onApply).toHaveBeenCalled();
 });
+
+test('a disabled "Apply" button names the required filters that are empty', async () => {
+  const mockedProps = createProps();
+  render(
+    <ActionButtons
+      {...mockedProps}
+      isApplyDisabled
+      missingRequiredFilterNames={['Channel', 'Region']}
+    />,
+    { useRedux: true },
+  );
+  // The button itself takes no pointer events while disabled, so the tooltip
+  // is reached through the wrapper around it.
+  const wrapper = screen.getByText('Apply filters').closest('button')
+    ?.parentElement as HTMLElement;
+  expect(wrapper.tagName).toBe('SPAN');
+  await userEvent.hover(wrapper);
+  expect(
+    await screen.findByText(
+      'These filters need a value before the changes can be applied: Channel, Region',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('an enabled "Apply" button carries no tooltip wrapper', async () => {
+  const mockedProps = createProps();
+  render(<ActionButtons {...mockedProps} />, { useRedux: true });
+  await userEvent.hover(screen.getByText('Apply filters'));
+  expect(
+    screen.queryByText(/need a value before the changes can be applied/),
+  ).not.toBeInTheDocument();
+});

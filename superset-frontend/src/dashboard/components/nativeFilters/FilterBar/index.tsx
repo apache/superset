@@ -35,6 +35,7 @@ import {
   DataMaskStateWithId,
   DataMaskWithId,
   Filter,
+  Filters,
   Divider,
   DataMask,
   isNativeFilter,
@@ -76,6 +77,7 @@ import {
   clearedCustomizationTarget,
   getAppliedFilterLogPayload,
   getFiltersToApply,
+  getMissingRequiredFilters,
   isRequiredFirst,
 } from './utils';
 import { extractLabel } from '../selectors';
@@ -116,16 +118,34 @@ const EMPTY_DATA_MASK_RECORD: Record<string, DataMask> = {};
 // Canonical cleared value for a filter of a given type. Range filters stage
 // [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
 // everything else stages null so the select plugin treats it as a cleared
-// value rather than an uninitialized one that re-applies defaults. A
-// defaultToFirstItem stage is one exception: it resolves to the first option
-// of its new scope and must stage undefined for the select's init effect to
-// re-seed it.
-const getClearedValue = (filterType?: string, defaultToFirstItem?: boolean) =>
-  defaultToFirstItem
+// value rather than an uninitialized one that re-applies defaults. A filter
+// that resolves its own default is the exception: it settles on a value of
+// its new scope and must stage undefined for the select plugin to re-seed it.
+const getClearedValue = (filterType?: string, awaitsReseed?: boolean) =>
+  awaitsReseed
     ? undefined
     : filterType === 'filter_range'
       ? [null, null]
       : null;
+
+// Whether a cascade-cleared child settles on its own default rather than on an
+// empty value. A defaultToFirstItem child always does. A child with a
+// configured default does too, but only the select plugin can decide, since
+// only it sees whether the default survives the re-scoped option set — so this
+// is limited to the in-scope select children that get a cascade clear trigger.
+const resolvesOwnDefault = (
+  filter: Filters[string] | undefined,
+  inScope: boolean,
+) => {
+  if (!filter || !('filterType' in filter)) return false;
+  if (filter.controlValues?.defaultToFirstItem) return true;
+  if (!inScope || filter.filterType !== 'filter_select') return false;
+  const configuredDefault = filter.defaultDataMask?.filterState?.value;
+  return (
+    configuredDefault != null &&
+    (!Array.isArray(configuredDefault) || configuredDefault.length > 0)
+  );
+};
 
 const publishDataMask = debounce(
   async (
@@ -314,10 +334,10 @@ const FilterBar: FC<FiltersBarProps> = ({
   // so a tab that is not visible never keeps a selection its parent no longer
   // allows.
   const cascadeClearedIdsRef = useRef<Set<string>>(new Set());
-  // defaultToFirstItem descendants whose cleared (undefined) value was
-  // applied before their re-scoped options loaded. The first option they
-  // resolve to is applied as soon as it arrives, so the control never shows a
-  // selection the charts are not using.
+  // Descendants whose cleared (undefined) value was applied before their
+  // re-scoped options loaded. The default they resolve to is applied as soon
+  // as it arrives, so the control never shows a selection the charts are not
+  // using.
   const awaitingReseedIdsRef = useRef<Set<string>>(new Set());
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
@@ -333,9 +353,9 @@ const FilterBar: FC<FiltersBarProps> = ({
         const appliedDataMask = dataMaskApplied[filter.id];
         const isFirstTimeInitialization = !initializedFilters.has(filter.id);
 
-        // A cascade-cleared defaultToFirstItem filter whose cleared value was
-        // applied before its new options loaded commits the first option it
-        // resolves to, instead of waiting for a second Apply.
+        // A cascade-cleared filter whose cleared value was applied before its
+        // new options loaded commits the default it resolves to, instead of
+        // waiting for a second Apply.
         const isAwaitingReseed = awaitingReseedIdsRef.current.has(filter.id);
         const resolvesAppliedReseed =
           isAwaitingReseed &&
@@ -473,13 +493,17 @@ const FilterBar: FC<FiltersBarProps> = ({
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              // A defaultToFirstItem child stages undefined (not null) so the
-              // Select plugin's init effect re-seeds the first option of the
-              // newly-scoped set: clearing it to null would leave it empty even
-              // though its whole purpose is to resolve to the first value.
+              // A child that resolves its own default stages undefined (not
+              // null) so the Select plugin re-seeds it against the newly
+              // scoped options: clearing it to null would leave it empty even
+              // though a fresh load of the dashboard would give it a value.
+              const childReseeds = resolvesOwnDefault(
+                childFilter,
+                childInScope,
+              );
               filterState.value = getClearedValue(
                 childFilter?.filterType,
-                childFilter?.controlValues?.defaultToFirstItem,
+                childReseeds,
               );
               // Out-of-scope descendants are staged Apply-safe: an error
               // status would disable Apply one tab away. Apply still commits
@@ -646,7 +670,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
           dataMask.filterState?.value === undefined &&
-          filters[filterId]?.controlValues?.defaultToFirstItem
+          resolvesOwnDefault(filters[filterId], inScopeFilterIds.has(filterId))
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
@@ -848,6 +872,18 @@ const FilterBar: FC<FiltersBarProps> = ({
       return !hasValue;
     }) || false;
 
+  // Named so the Apply button can say which filters are holding it back; a
+  // dependent filter emptied under "More filters" is otherwise invisible.
+  const missingRequiredFilterNames = useMemo(
+    () =>
+      getMissingRequiredFilters(
+        visibleDataMaskSelected,
+        visibleDataMaskApplied,
+        filtersInScope.filter(isNativeFilter),
+      ).map(filter => filter.name),
+    [filtersInScope, visibleDataMaskApplied, visibleDataMaskSelected],
+  );
+
   const checkResult = checkIsApplyDisabled(
     visibleDataMaskSelected,
     visibleDataMaskApplied,
@@ -874,6 +910,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         isApplyDisabled={isApplyDisabled}
         chartCustomizationItems={visibleChartCustomizationValues}
         hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
+        missingRequiredFilterNames={missingRequiredFilterNames}
       />
     ),
     [
@@ -885,6 +922,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       isApplyDisabled,
       visibleChartCustomizationValues,
       hasOutOfScopeRequiredFilters,
+      missingRequiredFilterNames,
     ],
   );
 
