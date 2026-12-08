@@ -65,6 +65,7 @@ from superset.sql.dialects import (
     OpenSearch,
     Pinot,
     StarRocks,
+    Sybase,
     Vertica,
 )
 
@@ -247,7 +248,7 @@ SQLGLOT_DIALECTS = {
     "starrocks": StarRocks,
     "superset": Dialects.SQLITE,
     # SAP ASE (Sybase) speaks Transact-SQL; its engine spec extends the MSSQL one
-    "sybase": Dialects.TSQL,
+    "sybase": Sybase,
     # "taosws": ???
     "teradatasql": Dialects.TERADATA,
     "trino": Dialects.TRINO,
@@ -2468,7 +2469,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :return: True if the statement runs a write the AST does not model
         """
-        if self._dialect != Dialects.TSQL:
+        if self._dialect not in {Dialects.TSQL, Sybase}:
             return False
         if isinstance(self._parsed, (exp.Condition, exp.Alias)):
             return True
@@ -2493,7 +2494,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 TokenType.HASH,
             }:
                 continue
-            if self._starts_tsql_mutating_phrase(words, index):
+            # INTO creates a table even when SELECT is hidden in an opaque
+            # batch body. Retain the generic Sybase parser's variable-INTO
+            # classification; MSSQL classifies even INTO @tablevar as a write.
+            creates_table = word == "INTO" and not (
+                self._dialect == Sybase and words[index + 1 : index + 2] == ["@"]
+            )
+            if creates_table or self._starts_tsql_mutating_phrase(words, index):
                 return True
             if word not in self._TSQL_MUTATING_KEYWORDS:
                 continue
@@ -3285,7 +3292,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # SQL Server derived tables reject unnamed or duplicate output
             # columns, including names hidden behind stars. Preserve the SQL
             # restriction and let the executor cap returned rows instead.
-            if self._dialect == Dialects.TSQL:
+            if self._dialect in {Dialects.TSQL, Sybase}:
                 return
 
             # PERCENT, WITH TIES and expressions aren't fixed row counts. Keep

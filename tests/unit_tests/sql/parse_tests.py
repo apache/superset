@@ -3529,18 +3529,19 @@ def test_cap_limit_hoists_cte_with_expression_limit(
         assert connection.execute(rendered).fetchall() == original_rows[:limit]
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
 @pytest.mark.parametrize("top", ["50 PERCENT", "5 WITH TIES", "(@n)"])
 @pytest.mark.parametrize(
     "projection", ["1 AS n, 2 AS n", "COUNT(*)", "a.id, b.id", "a.*, b.*", "a.id AS n"]
 )
 def test_cap_limit_preserves_tsql_restrictions(
-    method: LimitMethod, top: str, projection: str
+    engine: str, method: LimitMethod, top: str, projection: str
 ) -> None:
     """T-SQL restrictions survive caps without imposing derived-table rules."""
     statement = SQLStatement(
         f"SELECT TOP {top} {projection} FROM a JOIN b ON a.id = b.id ORDER BY 1",  # noqa: S608
-        "mssql",
+        engine,
     )
     original = statement.format()
 
@@ -10309,6 +10310,65 @@ def test_tsql_names_matching_unreserved_heads_are_read_only(
     engine: str, sql: str
 ) -> None:
     """Columns and aliases named like unreserved statement heads are not writes."""
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("quoted", ['"hello"', '"a""b"', '"a]b"', "[hello]"])
+def test_sybase_preserves_quoted_tokens(quoted: str) -> None:
+    """Formatting must not turn a double-quoted ASE string into a bracketed name."""
+    script = SQLScript(f"SELECT {quoted}", "sybase")
+    assert script.format() == f"SELECT\n  {quoted}"
+    assert SQLStatement(f"SELECT {quoted}", "sybase").format() == script.format()
+    assert transpile_to_dialect(f"SELECT {quoted}", "sybase", "sybase") == (
+        f"SELECT {quoted}"
+    )
+    assert sanitize_clause(quoted, "sybase") == quoted
+    assert not script.has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "batch",
+    [
+        "{select}",
+        "BEGIN {select} END",
+        "SELECT 0; {select}",
+        "SET NOCOUNT ON; {select}",
+        "SET NOCOUNT ON {select}",
+        "SET NOCOUNT ON; BEGIN {select} END",
+        "BEGIN BEGIN {select} END END",
+        "BEGIN SELECT 0; BEGIN {select} END END",
+    ],
+)
+@pytest.mark.parametrize("target", ["review_t", "#review_t", "@tablevar"])
+def test_tsql_select_into_in_batches(engine: str, batch: str, target: str) -> None:
+    """Table creation is a write, retaining each engine's variable-INTO policy."""
+    sql = batch.format(select=f"SELECT 1 AS n INTO {target}")
+    assert SQLScript(sql, engine).has_mutation() is (
+        engine == "mssql" or target != "@tablevar"
+    )
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT @var = 1",
+        "BEGIN SELECT @var = 1 END",
+        "SET NOCOUNT ON; SELECT @var = 1",
+        "BEGIN BEGIN SELECT @var = 1 END END",
+        "SELECT 'INTO review_t', [into]",
+        "BEGIN SELECT 'INTO review_t', [into] END",
+        "SET NOCOUNT ON; SELECT 1 -- INTO review_t",
+        "BEGIN SELECT /* INTO review_t */ 1 END",
+        "SELECT @into = 1",
+        "SELECT t.into FROM t",
+    ],
+)
+def test_tsql_into_mentions_and_variable_assignments_are_read_only(
+    engine: str, sql: str
+) -> None:
+    """Assignment, names, comments and literals must not become SELECT-INTO writes."""
     assert not SQLScript(sql, engine).has_mutation()
 
 
