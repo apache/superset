@@ -658,3 +658,34 @@ test('recursivelyDeleteChildren should be error proof with bad inputs', () => {
     );
   }).not.toThrow();
 });
+
+test('stores URL names for new tabs without mutating existing tab metadata', () => {
+  const layout = {
+    [DASHBOARD_ROOT_ID]: {
+      id: DASHBOARD_ROOT_ID,
+      type: DASHBOARD_ROOT_TYPE,
+      children: ['TABS-root'],
+    },
+    'TABS-root': { id: 'TABS-root', type: TABS_TYPE, children: ['TAB-first'] },
+    'TAB-first': {
+      id: 'TAB-first',
+      type: TAB_TYPE,
+      children: [],
+      meta: { text: 'Sales' },
+    },
+  };
+  const result = testReducer(layout, {
+    type: CREATE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: NEW_COMPONENTS_SOURCE_ID, type: '' },
+        destination: { id: 'TABS-root', type: TABS_TYPE, index: 1 },
+        dragging: { id: 'NEW_TAB', type: TAB_TYPE },
+      },
+    },
+  });
+  const [, newTabId] = result['TABS-root'].children;
+  expect(result[newTabId].meta.urlName).toBeTruthy();
+  expect(result['TAB-first'].meta.urlName).toBe('sales');
+  expect(layout['TAB-first'].meta).toEqual({ text: 'Sales' });
+});

@@ -164,3 +164,35 @@ test('writes active_tabs with readable separators', () => {
     setReadableSearchParam('?a=1&active_tabs=x', 'active_tabs', null),
   ).toBe('a=1');
 });
+
+test('reserves previous URL names against edits and new derived names', () => {
+  const layout = makeLayout();
+  layout['TAB-emea']!.meta = {
+    text: 'EMEA',
+    urlName: 'europe',
+    previousUrlNames: ['emea'],
+  };
+  layout['TAB-americas']!.meta = { text: 'EMEA' };
+  expect(getTabUrlNames(layout)['TAB-americas']).toBe('emea-2');
+  expect(getTabUrlNameError(layout, 'TAB-americas', 'emea')).toBe('taken');
+  expect(resolveActiveTabs(layout, ['regions/emea']).tabIds).toEqual([
+    'TAB-regions',
+    'TAB-emea',
+  ]);
+});
+
+test('retains previous URL names after more than ten edits', () => {
+  const previousUrlNames = Array.from({ length: 12 }, (_, i) => `old-${i}`);
+  expect(
+    withTabUrlName({ previousUrlNames }, 'before', 'after').previousUrlNames,
+  ).toEqual(['before', ...previousUrlNames]);
+});
+
+test('keeps suffixed URL names within the length limit', () => {
+  const layout = makeLayout();
+  layout['TAB-sales']!.meta = { text: 'a'.repeat(64) };
+  layout['TAB-sales-dup']!.meta = { text: 'a'.repeat(64) };
+  const name = getTabUrlNames(layout)['TAB-sales-dup'];
+  expect(name).toBe(`${'a'.repeat(62)}-2`);
+  expect(getTabUrlNameError(layout, 'TAB-sales-dup', name)).toBeNull();
+});

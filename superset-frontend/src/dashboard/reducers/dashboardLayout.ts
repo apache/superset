@@ -22,6 +22,7 @@ import {
   NEW_COMPONENTS_SOURCE_ID,
   DASHBOARD_HEADER_ID,
 } from '../util/constants';
+import { fillTabUrlNames } from '../util/tabUrlNames';
 import componentIsResizable from '../util/componentIsResizable';
 import findParentId from '../util/findParentId';
 import getComponentWidthFromDrop from '../util/getComponentWidthFromDrop';
@@ -395,6 +396,15 @@ export default function layoutReducer(
   if (action.type in actionHandlers) {
     const handler = actionHandlers[action.type];
     const nextState = handler(state, action);
+
+    // New tabs need stored names before title edits or their first save.
+    if (
+      nextState !== state &&
+      (action.type === CREATE_COMPONENT ||
+        action.type === CREATE_TOP_LEVEL_TABS)
+    ) {
+      fillTabUrlNames(nextState);
+    }
 
     // Update parents list after any layout change
     if (nextState !== state && nextState[DASHBOARD_ROOT_ID]) {

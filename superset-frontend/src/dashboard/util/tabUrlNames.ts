@@ -35,7 +35,6 @@ import { TAB_TYPE } from './componentTypes';
 export const TAB_URL_NAME_MAX_LENGTH = 64;
 export const TAB_PATH_SEPARATOR = '/';
 export const TAB_ENTRY_SEPARATOR = ',';
-const MAX_PREVIOUS_URL_NAMES = 10;
 const DEFAULT_TAB_URL_NAME = 'tab';
 const URL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -142,7 +141,8 @@ function claimName(base: string, taken: Set<string>): string {
   let name = base;
   let suffix = 2;
   while (taken.has(name)) {
-    name = `${base}-${suffix}`;
+    const ending = `-${suffix}`;
+    name = `${base.slice(0, TAB_URL_NAME_MAX_LENGTH - ending.length).replace(/-+$/, '')}${ending}`;
     suffix += 1;
   }
   taken.add(name);
@@ -173,6 +173,12 @@ export function getTabUrlNames(layout: TabLayout): Record<string, string> {
     if (stored) {
       names[id] = claimName(stored, taken(scopeOf[id]));
     }
+  });
+  // Historical names must not be reused by a new tab.
+  order.forEach(id => {
+    getPreviousUrlNames(layout[id]).forEach(name =>
+      taken(scopeOf[id]).add(name),
+    );
   });
   order.forEach(id => {
     if (!names[id]) {
@@ -322,7 +328,10 @@ export function getTabUrlNameError(
   const names = getTabUrlNames(layout);
   const scope = scopeOf[tabId] ?? null;
   const taken = order.some(
-    id => id !== tabId && scopeOf[id] === scope && names[id] === name,
+    id =>
+      id !== tabId &&
+      scopeOf[id] === scope &&
+      (names[id] === name || getPreviousUrlNames(layout[id]).includes(name)),
   );
   return taken ? 'taken' : null;
 }
@@ -348,7 +357,7 @@ export function withTabUrlName<T extends TabLayoutNode['meta']>(
   return {
     ...meta,
     urlName: nextName,
-    previousUrlNames: previous.slice(0, MAX_PREVIOUS_URL_NAMES),
+    previousUrlNames: previous,
   } as T;
 }
 
@@ -361,7 +370,7 @@ export function fillTabUrlNames(layout: TabLayout): void {
   Object.entries(names).forEach(([id, name]) => {
     const node = layout[id];
     if (node && node.meta?.urlName !== name) {
-      node.meta = { ...node.meta, urlName: name };
+      layout[id] = { ...node, meta: { ...node.meta, urlName: name } };
     }
   });
   namesCache.delete(layout);
