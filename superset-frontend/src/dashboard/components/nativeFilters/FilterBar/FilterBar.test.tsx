@@ -2789,6 +2789,170 @@ test.each([
   });
 });
 
+test('a value picked on a mid-chain filter while its options reload still clears its own descendants', async () => {
+  // Country -> City -> District. The control stays usable while its options
+  // reload, so a pick made then is the user's, not the cascade resolving a
+  // default -- and District must be re-scoped against it rather than keeping a
+  // selection the pick may exclude.
+  const cityId = 'NATIVE_FILTER-cascade-pick-city';
+  const districtId = 'NATIVE_FILTER-cascade-pick-district';
+  const cityFilter = createFilter({
+    id: cityId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    defaultDataMask: {
+      filterState: { value: ['London'] },
+      extraFormData: { filters: [{ col: 'city', op: 'IN', val: ['London'] }] },
+    },
+    chartsInScope: [18],
+  });
+  const districtFilter = createFilter({
+    id: districtId,
+    name: 'District',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'district' } }],
+    cascadeParentIds: [cityId],
+    defaultDataMask: {
+      filterState: { value: ['Queens'] },
+      extraFormData: {
+        filters: [{ col: 'district', op: 'IN', val: ['Queens'] }],
+      },
+    },
+    chartsInScope: [18],
+  });
+  const parentFilter = createCascadeState().nativeFilters.filters[parentId];
+
+  // The UK city options are held back, so City is still reloading when the
+  // user picks from the options it already has.
+  let releaseUkCities: () => void = () => {};
+  const ukCities = new Promise<void>(resolve => {
+    releaseUkCities = resolve;
+  });
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    const column = body.includes('"district"')
+      ? 'district'
+      : body.includes('"city"')
+        ? 'city'
+        : 'country';
+    if (column === 'country') {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    if (column === 'city') {
+      if (body.includes('"UK"')) {
+        await ukCities;
+      }
+      return {
+        result: [
+          {
+            data: [{ city: 'New York' }, { city: 'Chicago' }],
+            colnames: ['city'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    // Chicago has no Queens, so District's default cannot survive the pick.
+    return {
+      result: [
+        {
+          data: [
+            body.includes('"Chicago"')
+              ? { district: 'Loop' }
+              : { district: 'Queens' },
+          ],
+          colnames: ['district'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const state = {
+    ...createCascadeState(),
+    nativeFilters: {
+      filters: {
+        [parentId]: parentFilter,
+        [cityId]: cityFilter,
+        [districtId]: districtFilter,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...createCascadeState().dashboardInfo,
+      metadata: {
+        native_filter_configuration: [parentFilter, cityFilter, districtFilter],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [cityId]: createDataMask(cityId, ['New York'], {
+        filters: [{ col: 'city', op: 'IN', val: ['New York'] }],
+      }),
+      [districtId]: createDataMask(districtId, ['Queens'], {
+        filters: [{ col: 'district', op: 'IN', val: ['Queens'] }],
+      }),
+    },
+  };
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  // City is mid-reload; pick from the options it still shows.
+  const cityFormItem = screen
+    .getByText('City')
+    .closest('.ant-form-item') as HTMLElement;
+  const citySelect = within(cityFormItem).getByRole('combobox');
+  await act(async () => {
+    await userEvent.click(citySelect);
+  });
+  await act(async () => {
+    await userEvent.click(await screen.findByTitle('Chicago'));
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  // District re-scoped against the pick and found its default gone, instead of
+  // keeping the one it resolved while City was still empty.
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[districtId]?.filterState?.value,
+    ).toBeNull();
+  });
+
+  await act(async () => {
+    releaseUkCities();
+    jest.advanceTimersByTime(1000);
+  });
+});
+
 test('one parent change resolves a whole chain of dependent filters', async () => {
   // Country -> City -> District. City has a default and resolves it against
   // the newly scoped options; District has none and ends cleared, through its

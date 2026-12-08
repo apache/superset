@@ -458,11 +458,15 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Persisted values reach the applied state through the sync effect
         // rather than this callback, so any other first emission is a genuine
         // user selection.
-        // Keyed on the filter's configuration rather than on the latch still
-        // being held: the plugin reports the latch complete in the same pass
-        // that stages its value, and the value reaches here a commit later.
+        // Deliberately narrow: a cascade stages exactly this state (no previous
+        // value) for every child that has a default, so widening it to those
+        // would also classify a value the user picks on one while its options
+        // reload as initialization -- and that child's own descendants would
+        // keep selections the pick may exclude. A filter resolving its
+        // configured default emits clauses its descendants then re-scope
+        // against, which is the cost of telling the two apart from here.
         const isAutoSeedInit =
-          prevValue === undefined && hasDefaultToResolve(filters[filter.id]);
+          prevValue === undefined && !!filter.controlValues?.defaultToFirstItem;
         // A filter being (re)initialized from persisted state re-emits its own
         // saved mask on mount: first the reducer's empty extraFormData, then
         // its saved clauses. Those synchronization emissions are not user
