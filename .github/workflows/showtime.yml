@@ -342,7 +342,7 @@ jobs:
           # Building fork PR code is Showtime's purpose: this job only runs once
           # the resolve job has authorized the actor and the commit, so this
           # checkout is an explicit, authorized opt-in rather than an automatic one.
-          allow-unsafe-pr-checkout: true
+          allow-unsafe-pr-checkout: true # zizmor: ignore[unsafe-checkout] - authorized by the resolve job
 
       - name: Setup Docker Environment (only if build needed)
         if: steps.check.outputs.build_needed == 'true'
