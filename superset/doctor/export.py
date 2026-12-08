@@ -145,6 +145,11 @@ def to_markdown(bundle: dict[str, Any]) -> str:
         lines.append(f"- {result['status']} [{result['check']}]: {result['message']}")
         if result["fix"]:
             lines.append(f"  - Fix: {result['fix']}")
+        if action := result.get("action"):
+            lines.append(
+                f"  - Suggested change: {action['object_type']} "
+                f"{action['object_id']} {action['field']} -> {action['value']}"
+            )
         lines += [f"  - {detail}" for detail in result["details"]]
     if not bundle["results"]:
         lines += ["", "No findings."]

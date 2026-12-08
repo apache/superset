@@ -55,6 +55,7 @@ def test_get_payload(client: Any, full_api_access: None, run_checks: Any) -> Non
             "details": ["chart 12: Sales"],
             "check": "shared-keyspace",
             "area": "Cache",
+            "action": None,
         }
     ]
     run_checks.assert_called_once_with(verbose=True)
