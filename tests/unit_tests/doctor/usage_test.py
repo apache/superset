@@ -439,6 +439,8 @@ def test_chart_timeouts_resolve_chart_then_dataset_then_default(
         {"DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 300}},
     )
     assert usage._chart_timeouts([1, 2, 3]) == {1: 60, 2: 120, 3: 300}
+    # The query must select columns, not the SqlaTable.cache_timeout property.
+    assert all(hasattr(arg, "__clause_element__") for arg in query.call_args.args)
 
 
 def test_names_are_loaded_for_the_given_ids_only(mocker: MockerFixture) -> None:

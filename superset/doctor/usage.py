@@ -183,7 +183,12 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, int | None]:
     timeouts: dict[int, int | None] = {}
     for start in range(0, len(chart_ids), ID_CHUNK):
         for chart_id, chart_timeout, table_timeout in (
-            db.session.query(Slice.id, Slice.cache_timeout, SqlaTable.cache_timeout)
+            db.session.query(
+                Slice.id,
+                Slice.cache_timeout,
+                # SqlaTable.cache_timeout is a property; the column is private
+                SqlaTable._cache_timeout,  # noqa: SLF001
+            )
             .outerjoin(
                 SqlaTable,
                 and_(
