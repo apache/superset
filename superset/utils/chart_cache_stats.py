@@ -132,8 +132,8 @@ def chart_request_stats(
     max_id = db.session.query(func.max(Log.id)).scalar()
     if max_id is None:
         return summarize_chart_requests([], window_days, max_rows)
-    # ponytail: no index on action/slice_id; the id range caps the scan, so a
-    # busy logs table covers fewer than window_days (id_capped says so).
+    # logs has no index on action or slice_id. The id range caps the scan, so
+    # a busy logs table covers fewer than window_days (id_capped says so).
     first_id = max(max_id - SCAN_CAP, 0) + 1
     since = naive_utcnow() - timedelta(days=window_days)
     rows = (
