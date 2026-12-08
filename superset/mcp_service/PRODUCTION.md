@@ -676,8 +676,9 @@ supervisorctl status superset-mcp
 ```dockerfile
 FROM apache/superset:latest
 
-# Install MCP dependencies
-RUN pip install apache-superset[fastmcp]
+# The default image already includes the fastmcp extra. For an image that
+# lacks it (e.g. apache/superset:latest-lean), add:
+# RUN uv pip install fastmcp
 
 # Copy production config
 COPY superset_config.py /app/pythonpath/

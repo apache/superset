@@ -363,7 +363,6 @@ supersetNode:
         - "/bin/sh"
         - "-c"
         - |
-          pip install fastmcp && \
           superset mcp run --host 0.0.0.0 --port 5008
       ports:
         - name: mcp
@@ -487,7 +486,6 @@ spec:
             - "/bin/sh"
             - "-c"
             - |
-              pip install fastmcp && \
               superset mcp run --host 0.0.0.0 --port 5008
           ports:
             - name: mcp
