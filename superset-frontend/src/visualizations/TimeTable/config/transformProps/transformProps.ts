@@ -32,7 +32,7 @@ interface FormData {
   metrics: Array<object>;
   url: string;
   columnCollection: Array<object> | [];
-  orderDesc?: boolean;
+  sortDesc?: boolean;
 }
 
 interface QueryData {
@@ -57,7 +57,7 @@ export function transformProps(chartProps: TableChartProps) {
     columnCollection = [],
     groupby,
     metrics,
-    orderDesc = true,
+    sortDesc = true,
     url,
   } = formData;
   // v1 chart data responses arrive as flat records; the legacy explore_json
@@ -107,6 +107,6 @@ export function transformProps(chartProps: TableChartProps) {
     rows,
     rowType: isGroupBy ? 'column' : 'metric',
     url,
-    orderDesc,
+    orderDesc: sortDesc,
   };
 }

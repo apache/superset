@@ -18549,6 +18549,9 @@ msgstr ""
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr ""
 
+msgid "When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 

@@ -174,8 +174,8 @@ const TimeTable = ({
       hideTable={!isSizeStable}
     >
       <TableView
-        // initialSortBy is only read on mount, so remount when the default
-        // sort changes rather than relying on a re-query to do it.
+        // initialSortBy is only read on mount, and sort_desc is a render
+        // trigger (no re-query), so remount when the default sort changes.
         key={`${columnConfigs[0]?.key}-${orderDesc}`}
         className="table-no-hover"
         columns={memoizedColumns}

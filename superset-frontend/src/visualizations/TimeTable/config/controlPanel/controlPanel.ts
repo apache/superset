@@ -35,7 +35,6 @@ export const controlPanel: ControlPanelConfig = {
         ['adhoc_filters'],
         ['groupby'],
         ['limit'],
-        ['order_desc'],
         [
           {
             name: 'column_collection',
@@ -45,6 +44,24 @@ export const controlPanel: ControlPanelConfig = {
               renderTrigger: true,
               validators: [validateNonEmpty],
               controlName: 'TimeSeriesColumnControl',
+            },
+          },
+        ],
+        [
+          {
+            // Display-only, under its own name rather than the shared
+            // `order_desc`: saved charts without `order_desc` query ascending
+            // (see buildQuery), and exposing that control would fill in its
+            // `true` default and flip their query order.
+            name: 'sort_desc',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Sort descending'),
+              default: true,
+              renderTrigger: true,
+              description: t(
+                'When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads.',
+              ),
             },
           },
         ],
@@ -69,14 +86,6 @@ export const controlPanel: ControlPanelConfig = {
   controlOverrides: {
     groupby: {
       multiple: false,
-    },
-    order_desc: {
-      // The shared control only shows alongside a series limit metric; here it
-      // also sets the table's initial sort, so it is always relevant.
-      visibility: () => true,
-      description: t(
-        'Sort series descending (otherwise ascending) when applying the series limit and when first displaying the table.',
-      ),
     },
   },
   formDataOverrides: formData => ({

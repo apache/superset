@@ -277,13 +277,13 @@ test('should handle missing metrics in datasource', () => {
   });
 });
 
-test('should pass orderDesc through, defaulting to descending', () => {
-  expect(transformProps(createMockChartProps()).orderDesc).toBe(true);
+test('should take orderDesc from sort_desc, defaulting to descending', () => {
+  const props = createMockChartProps();
+  expect(transformProps(props).orderDesc).toBe(true);
   expect(
-    transformProps(
-      createMockChartProps({
-        formData: { orderDesc: false } as Partial<TableChartProps['formData']>,
-      }),
-    ).orderDesc,
+    transformProps({
+      ...props,
+      formData: { ...props.formData, sortDesc: false },
+    }).orderDesc,
   ).toBe(false);
 });
