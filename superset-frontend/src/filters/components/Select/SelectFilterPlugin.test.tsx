@@ -2288,6 +2288,92 @@ test('cascade clear settles on null when the re-scoped options no longer offer t
   );
 });
 
+// A filter remounted while a parent selection scopes its options: the pending
+// re-seed flag is gone (an errored query that recovered, an orientation
+// switch, an out-of-scope child whose tab returned), so the init effect is
+// what decides whether the configured default still applies.
+const remountedWithDefault = (
+  setDataMaskMock: jest.Mock,
+  overrides: { extraFormData?: object; data?: Record<string, string>[] } = {},
+) => {
+  const props = buildSelectFilterProps({
+    formData: {
+      multiSelect: false,
+      defaultValue: ['girl'],
+      extraFormData: overrides.extraFormData ?? {
+        filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+      },
+    },
+    filterState: { value: undefined },
+    setDataMask: setDataMaskMock,
+  });
+  return (
+    <SelectFilterPlugin
+      {...props}
+      data={overrides.data ?? [{ gender: 'other' }]}
+    />
+  );
+};
+
+const remountReduxState = {
+  useRedux: true,
+  initialState: {
+    nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
+    dataMask: {
+      'test-filter': { extraFormData: {}, filterState: { value: undefined } },
+    },
+  },
+};
+
+test('a filter remounted under a parent selection drops a default the scoped options no longer offer', async () => {
+  const setDataMaskMock = jest.fn();
+  render(remountedWithDefault(setDataMaskMock), remountReduxState);
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+});
+
+test('a filter remounted under a parent selection keeps a default the scoped options still offer', async () => {
+  const setDataMaskMock = jest.fn();
+  render(
+    remountedWithDefault(setDataMaskMock, {
+      data: [{ gender: 'girl' }, { gender: 'other' }],
+    }),
+    remountReduxState,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
+test('a filter with no parent selection keeps a default that is not among its options', async () => {
+  const setDataMaskMock = jest.fn();
+  // A creatable filter may legitimately default to a value the column does not
+  // (yet) hold, so an unscoped filter must not have its default second-guessed.
+  render(
+    remountedWithDefault(setDataMaskMock, { extraFormData: {} }),
+    remountReduxState,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
 test('cascade clear publishes an empty server search after a settled search', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   const setDataMaskMock = jest.fn();

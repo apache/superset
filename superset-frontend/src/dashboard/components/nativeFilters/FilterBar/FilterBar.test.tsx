@@ -3391,3 +3391,160 @@ test('an out-of-scope descendant cleared by a cascade stays cleared when its tab
 
   updateDataMaskSpy.mockRestore();
 });
+
+test('an out-of-scope descendant with a default resolves it when its tab returns', async () => {
+  // Same shape as the test above, but this descendant has a configured
+  // default, so the cascade stages it pending its own resolution instead of
+  // settling it empty from a tab where nothing can check its options.
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (body.includes('"neighborhood"')) {
+      return {
+        result: [
+          {
+            data: [{ neighborhood: 'Texas' }, { neighborhood: 'Austin' }],
+            colnames: ['neighborhood'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    return {
+      result: [
+        {
+          data: [{ country: 'USA' }, { country: 'UK' }],
+          colnames: ['country'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+  const dashboardLayoutWithTabs = {
+    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+    'TABS-1': {
+      id: 'TABS-1',
+      type: 'TABS',
+      children: ['TAB-active', 'TAB-inactive'],
+    },
+    'TAB-active': {
+      id: 'TAB-active',
+      type: 'TAB',
+      children: ['CHART_ROW-1'],
+      meta: { text: 'Active Tab' },
+      parents: ['ROOT_ID', 'TABS-1'],
+    },
+    'TAB-inactive': {
+      id: 'TAB-inactive',
+      type: 'TAB',
+      children: ['CHART_ROW-2'],
+      meta: { text: 'Inactive Tab' },
+      parents: ['ROOT_ID', 'TABS-1'],
+    },
+    'CHART_ROW-1': {
+      id: 'CHART_ROW-1',
+      type: 'CHART',
+      meta: { chartId: 18 },
+      parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+    },
+    'CHART_ROW-2': {
+      id: 'CHART_ROW-2',
+      type: 'CHART',
+      meta: { chartId: 19 },
+      parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+    },
+  };
+
+  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const outOfScopeChildId = 'NATIVE_FILTER-cascade-neighborhood';
+  const outOfScopeChildFilter = createFilter({
+    id: outOfScopeChildId,
+    name: 'Neighborhood',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'neighborhood' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { enableEmptyFilter: false },
+    defaultDataMask: {
+      filterState: { value: ['Texas'] },
+      extraFormData: {
+        filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
+      },
+    },
+    chartsInScope: [19],
+  });
+
+  const state = createCascadeState();
+  state.dashboardLayout = {
+    present: dashboardLayoutWithTabs,
+    past: [],
+    future: [],
+  } as unknown as typeof state.dashboardLayout;
+  state.dashboardState = {
+    ...state.dashboardState,
+    activeTabs: ['TAB-active'],
+  };
+  state.nativeFilters = {
+    ...state.nativeFilters,
+    filters: {
+      ...state.nativeFilters.filters,
+      [outOfScopeChildId]: outOfScopeChildFilter,
+    } as typeof state.nativeFilters.filters,
+  };
+  state.dashboardInfo = {
+    ...state.dashboardInfo,
+    metadata: {
+      ...state.dashboardInfo.metadata,
+      native_filter_configuration: [
+        ...state.dashboardInfo.metadata.native_filter_configuration,
+        outOfScopeChildFilter,
+      ],
+    },
+  };
+  state.dataMask = {
+    ...state.dataMask,
+    [outOfScopeChildId]: createDataMask(outOfScopeChildId, ['Texas'], {
+      filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
+    }),
+  } as typeof state.dataMask;
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  const applyBtn = screen.getByTestId(getTestId('apply-button'));
+  expect(applyBtn).not.toBeDisabled();
+  await act(async () => {
+    await userEvent.click(applyBtn);
+  });
+
+  // Applied as pending rather than cleared: the stale clause is gone either
+  // way, so the other tab's charts drop the selection immediately.
+  const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
+    call => call[0] === outOfScopeChildId,
+  );
+  expect(outOfScopeCall).toBeDefined();
+  expect(outOfScopeCall![1]?.filterState?.value).toBeUndefined();
+  expect(outOfScopeCall![1]?.extraFormData).toEqual({});
+
+  // Its tab returns: the options load under the new parent value and still
+  // offer the default, so the filter comes back to it.
+  await act(async () => {
+    store.dispatch(setActiveTabs(['TAB-inactive']));
+    jest.advanceTimersByTime(1000);
+  });
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
+        ?.value,
+    ).toEqual(['Texas']);
+  });
+
+  updateDataMaskSpy.mockRestore();
+});

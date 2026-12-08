@@ -560,8 +560,17 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           emptyDefaultRef.current = true;
         }
       } else if (formData?.defaultValue && !emptyDefaultRef.current) {
-        // Handle defalut value case
-        updateDataMask(formData.defaultValue);
+        // Handle defalut value case. The pending re-seed flag above does not
+        // survive a remount -- a query that errored and recovered, or an
+        // orientation switch -- so while a parent selection is scoping the
+        // options, the default is checked against them here as well. An
+        // unscoped filter keeps its default whatever the options hold, since a
+        // creatable filter may legitimately default to a value not among them.
+        const isScopedByParents =
+          Object.keys(formData?.extraFormData || {}).length > 0;
+        updateDataMask(
+          isScopedByParents ? resolvableDefaultValue : formData.defaultValue,
+        );
       }
     }
   }, [

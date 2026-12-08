@@ -129,17 +129,14 @@ const getClearedValue = (filterType?: string, awaitsReseed?: boolean) =>
       : null;
 
 // Whether a cascade-cleared child settles on its own default rather than on an
-// empty value. A defaultToFirstItem child always does. A child with a
-// configured default does too, but only the select plugin can decide, since
-// only it sees whether the default survives the re-scoped option set — so this
-// is limited to the in-scope select children that get a cascade clear trigger.
-const resolvesOwnDefault = (
-  filter: Filters[string] | undefined,
-  inScope: boolean,
-) => {
+// empty value: a defaultToFirstItem child, or a select child with a configured
+// default. Only the select plugin can decide what that default resolves to,
+// since only it sees the re-scoped options -- an out-of-scope child resolves
+// its default when its tab brings it back on screen.
+const resolvesOwnDefault = (filter: Filters[string] | undefined) => {
   if (!filter || !('filterType' in filter)) return false;
   if (filter.controlValues?.defaultToFirstItem) return true;
-  if (!inScope || filter.filterType !== 'filter_select') return false;
+  if (filter.filterType !== 'filter_select') return false;
   const configuredDefault = filter.defaultDataMask?.filterState?.value;
   return (
     configuredDefault != null &&
@@ -497,10 +494,7 @@ const FilterBar: FC<FiltersBarProps> = ({
               // null) so the Select plugin re-seeds it against the newly
               // scoped options: clearing it to null would leave it empty even
               // though a fresh load of the dashboard would give it a value.
-              const childReseeds = resolvesOwnDefault(
-                childFilter,
-                childInScope,
-              );
+              const childReseeds = resolvesOwnDefault(childFilter);
               filterState.value = getClearedValue(
                 childFilter?.filterType,
                 childReseeds,
@@ -670,7 +664,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
           dataMask.filterState?.value === undefined &&
-          resolvesOwnDefault(filters[filterId], inScopeFilterIds.has(filterId))
+          resolvesOwnDefault(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
