@@ -375,7 +375,6 @@ test('Navigate categories and select visualization type', async () => {
 
   const visualizations = screen.getByTestId(getTestId('viz-row'));
 
-  // Click on the "KPI" category button as per the original Cypress test
   const kpiTab = screen.getByRole('tab', { name: 'KPI' });
   expect(kpiTab).toBeInTheDocument();
   await userEvent.click(kpiTab);
@@ -385,7 +384,6 @@ test('Navigate categories and select visualization type', async () => {
     expect(within(visualizations).getByText('Big Number')).toBeInTheDocument();
   });
 
-  // Select Big Number chart type as per original Cypress test
   const bigNumberChart = within(visualizations).getByText('Big Number');
   await userEvent.click(bigNumberChart);
 

@@ -320,9 +320,6 @@ test('should support adhoc column creation workflow', async () => {
 });
 
 test('should verify onChange callback integration (core regression protection)', async () => {
-  // This test provides the essential regression protection from the original Cypress test:
-  // ensuring onChange callbacks are properly wired without requiring complex Redux setup
-
   const mockOnChange = jest.fn();
   const mockSetControlValue = jest.fn();
   const props = {
@@ -346,8 +343,6 @@ test('should verify onChange callback integration (core regression protection)',
   const dropArea = screen.getByText('Drop columns here or click');
   expect(dropArea).toBeInTheDocument();
 
-  // Simulate the end result of the Cypress workflow: a column gets selected
-  // This tests the same functionality without triggering the complex modal
   const updatedProps = {
     ...props,
     value: 'state',
@@ -355,11 +350,7 @@ test('should verify onChange callback integration (core regression protection)',
 
   rerender(<DndColumnSelect {...updatedProps} />);
 
-  // Verify the selected value is displayed (this proves the callback chain works)
   expect(screen.getByText('state')).toBeInTheDocument();
-
-  // The key regression protection: if the onChange/value flow breaks,
-  // this test will fail, catching the same issues the Cypress test would catch
 });
 
 test('should render column selection interface elements', async () => {
@@ -377,7 +368,6 @@ test('should render column selection interface elements', async () => {
     useRedux: true,
   });
 
-  // Verify the selected column is displayed (this covers part of the Cypress workflow)
   expect(screen.getByText('state')).toBeInTheDocument();
 
   // Verify the drop area exists for new selections

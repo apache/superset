@@ -125,7 +125,6 @@ export default function DndSelectLabel({
     },
   });
 
-  // Check if the active dragged item can be dropped here
   const canDrop = useMemo(
     () =>
       resolveCanDrop(

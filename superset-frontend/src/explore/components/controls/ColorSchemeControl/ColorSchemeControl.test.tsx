@@ -33,7 +33,6 @@ import {
 } from 'spec/helpers/testing-library';
 import ColorSchemeControl, { ColorSchemes } from '.';
 
-// Import Lyft color scheme for testing search functionality
 const lyftColors = {
   id: 'lyftColors',
   label: 'Lyft Colors',
@@ -294,7 +293,6 @@ test('should handle tooltip content verification for color schemes', async () =>
   const testOption = screen.getByTestId('testColors');
   expect(testOption).toBeInTheDocument();
 
-  // Test hover behavior
   await userEvent.hover(testColorScheme);
 
   // The tooltip behavior is controlled by text overflow conditions
@@ -319,13 +317,11 @@ test('should support search functionality for color schemes', async () => {
 
   setup();
 
-  // Open the dropdown
   const selectInput = screen.getByLabelText('Select color scheme', {
     selector: 'input',
   });
   await userEvent.click(selectInput);
 
-  // Type search term
   await userEvent.type(selectInput, 'lyftColors');
 
   // Verify the search result appears
@@ -333,23 +329,19 @@ test('should support search functionality for color schemes', async () => {
     expect(screen.getByTestId('lyftColors')).toBeInTheDocument();
   });
 
-  // Verify the filtered result shows the correct label
   expect(screen.getByText('Lyft Colors')).toBeInTheDocument();
 });
 
 test('should NOT show tooltip for search results (original Cypress contract)', async () => {
-  // Register lyftColors for search testing
   getCategoricalSchemeRegistry().registerValue(lyftColors.id, lyftColors);
   setup();
 
-  // Open dropdown and search (matching original Cypress flow)
   const selectInput = screen.getByLabelText('Select color scheme', {
     selector: 'input',
   });
   await userEvent.click(selectInput);
   await userEvent.type(selectInput, 'lyftColors');
 
-  // Find the search result and hover (matching original Cypress)
   const lyftColorOption = await screen.findByTestId('lyftColors');
   await userEvent.hover(lyftColorOption);
 

@@ -178,7 +178,6 @@ test('passes keywords as objects to SQLEditorWithValidation for autocomplete', (
   // Verify SQLEditorWithValidation was called
   expect(mockSQLEditorProps).toHaveBeenCalled();
 
-  // Get the keywords prop passed to SQLEditorWithValidation
   const [[{ keywords }]] = mockSQLEditorProps.mock.calls;
 
   // Verify keywords exist and are not empty

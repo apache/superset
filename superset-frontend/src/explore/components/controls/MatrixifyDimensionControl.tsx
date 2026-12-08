@@ -136,7 +136,6 @@ export default function MatrixifyDimensionControl(
       return undefined;
     }
 
-    // Check if datasource supports filter_select
     if (datasource.filter_select === false) {
       setValueOptions([]);
       return undefined;

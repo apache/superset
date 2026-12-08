@@ -116,7 +116,6 @@ test('should trigger onChange event', async () => {
   // Wait for the initial verification to complete
   await verifier;
 
-  // Call the onChange from props
   props.onChange(['sum__value']);
 
   expect(mockOnChange).toHaveBeenCalledTimes(1);

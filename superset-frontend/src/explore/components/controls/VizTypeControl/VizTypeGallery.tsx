@@ -580,7 +580,6 @@ export default function VizTypeGallery(props: VizTypeGalleryProps) {
     selectedVizMetadata?.category ? Sections.Category : Sections.Featured,
   );
 
-  // get a fuse instance for fuzzy search
   const fuse = useMemo(
     () =>
       new Fuse(chartMetadata, {
