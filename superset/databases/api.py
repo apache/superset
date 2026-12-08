@@ -900,7 +900,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.schemas",
         log_to_statsd=False,
     )
-    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:
+    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:  # noqa: C901
         """Get all schemas from a database.
         ---
         get:
