@@ -1493,6 +1493,11 @@ def test_get_sqla_query_rejects_a_bad_range_in_a_second_temporal_filter(
             "From date cannot be larger than to date",
             id="reversed range in the last temporal filter",
         ),
+        pytest.param(
+            [{"col": "ds", "val": "2024-02-01T00:00:00Z : 2024-01-01"}],
+            "From date cannot be larger than to date",
+            id="reversed range mixing an offset-aware and an offset-naive bound",
+        ),
     ],
 )
 def test_processing_time_offsets_rejects_a_bad_temporal_range(
@@ -1507,6 +1512,8 @@ def test_processing_time_offsets_rejects_a_bad_temporal_range(
     be caught for the answer to be a 400. A range the parser cannot read raises
     ``TimeRangeParseFailError``, which is a marshmallow ``ValidationError``; a
     range whose bounds are the wrong way round raises a bare ``ValueError``.
+    Bounds mixing an offset-aware and an offset-naive value are ordered by wall
+    clock, so the mixed case is reversed rather than incomparable.
     """
     import pandas as pd
 
