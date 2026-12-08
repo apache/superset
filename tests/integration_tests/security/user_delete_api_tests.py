@@ -20,10 +20,12 @@ import threading
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from flask import current_app
+from flask_appbuilder.security.sqla.models import Group
 
 from superset import db, security_manager
-from superset.daos.user import UserDAO
+from superset.daos.user import UserDAO, UserDeletionBlockedError
 from superset.models.core import FavStar
 from superset.models.dashboard import Dashboard
 from superset.reports.models import ReportSchedule, ReportScheduleType
@@ -190,3 +192,128 @@ class TestUserApiDelete(SupersetTestCase):
                 db.session.delete(schedule)
             db.session.commit()
             self._remove_users(creator_id, modifier_id)
+
+    def _admin_role_for_test(self, name: str) -> Any:
+        # A role of its own stands in for Admin, so the test controls exactly
+        # who the administrators are without touching the shared admin user.
+        role = security_manager.add_role(name)
+        db.session.commit()
+        return role
+
+    def _remove_role_and_group(self, role_name: str, group_name: str) -> None:
+        db.session.rollback()
+        if group := db.session.query(Group).filter_by(name=group_name).one_or_none():
+            db.session.delete(group)
+        if role := security_manager.find_role(role_name):
+            db.session.delete(role)
+        db.session.commit()
+
+    def test_refuses_to_delete_the_last_admin_when_admin_comes_from_a_group(
+        self,
+    ) -> None:
+        role = self._admin_role_for_test("group_check_admin")
+        user = self.create_user(
+            "group_only_admin", "general", "Gamma", email="group_only_admin@a.org"
+        )
+        group = Group(name="group_check_admins", roles=[role], users=[user])
+        db.session.add(group)
+        db.session.commit()
+        user_id = user.id
+
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "group_check_admin"}
+            ):
+                with pytest.raises(UserDeletionBlockedError):
+                    UserDAO.check_can_delete(user)
+        finally:
+            self._remove_role_and_group("group_check_admin", "group_check_admins")
+            self._remove_users(user_id)
+
+    def test_allows_deleting_a_direct_admin_while_a_group_admin_remains(
+        self,
+    ) -> None:
+        role = self._admin_role_for_test("group_check_admin")
+        direct = self.create_user(
+            "direct_admin", "general", "group_check_admin", email="direct@a.org"
+        )
+        via_group = self.create_user(
+            "group_admin", "general", "Gamma", email="group_admin@a.org"
+        )
+        db.session.add(
+            Group(name="group_check_admins", roles=[role], users=[via_group])
+        )
+        db.session.commit()
+        direct_id, via_group_id = direct.id, via_group.id
+
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "group_check_admin"}
+            ):
+                UserDAO.check_can_delete(direct)
+        finally:
+            self._remove_role_and_group("group_check_admin", "group_check_admins")
+            self._remove_users(direct_id, via_group_id)
+
+    def test_last_two_admins_deleted_at_once_under_repeatable_read(self) -> None:
+        if db.session.get_bind().dialect.name == "sqlite":
+            self.skipTest("SQLite has no row locks to make the deletes take turns")
+
+        self._admin_role_for_test("race_check_admin")
+        first = self.create_user(
+            "race_admin_one", "general", "race_check_admin", email="one@a.org"
+        )
+        second = self.create_user(
+            "race_admin_two", "general", "race_check_admin", email="two@a.org"
+        )
+        first_id, second_id = first.id, second.id
+        db.session.commit()
+        app = current_app._get_current_object()
+        snapshot_taken = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def delete_second() -> None:
+            with app.app_context():
+                db.session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
+                # Any read now fixes this transaction's snapshot, before the
+                # other delete commits.
+                user = db.session.get(security_manager.user_model, second_id)
+                db.session.query(security_manager.user_model).count()
+                snapshot_taken.set()
+                try:
+                    UserDAO.delete([user])
+                    db.session.commit()
+                except Exception as ex:  # noqa: BLE001
+                    db.session.rollback()
+                    outcome["error"] = ex
+
+        other = threading.Thread(target=delete_second)
+        try:
+            with patch.dict(
+                current_app.config, {"AUTH_ROLE_ADMIN": "race_check_admin"}
+            ):
+                db.session.connection(
+                    execution_options={"isolation_level": "REPEATABLE READ"}
+                )
+                UserDAO.delete([db.session.get(security_manager.user_model, first_id)])
+                db.session.flush()
+                other.start()
+                assert snapshot_taken.wait(timeout=30)
+                # Let the second delete reach the lock before this one commits.
+                other.join(timeout=2)
+                db.session.commit()
+                other.join(timeout=60)
+
+            assert not other.is_alive()
+            db.session.expire_all()
+            assert db.session.get(security_manager.user_model, first_id) is None
+            # The second delete has to fail one way or another: refused by the
+            # check, or aborted by the database as a conflicting update.
+            assert "error" in outcome, "both of the last two admins were deleted"
+            assert db.session.get(security_manager.user_model, second_id) is not None
+        finally:
+            db.session.rollback()
+            self._remove_role_and_group("race_check_admin", "no_such_group")
+            self._remove_users(first_id, second_id)

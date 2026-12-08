@@ -22,9 +22,15 @@ from typing import Any
 
 from flask import current_app
 from flask_appbuilder import Model
-from flask_appbuilder.security.sqla.models import Role, User
+from flask_appbuilder.security.sqla.models import (
+    assoc_group_role,
+    assoc_user_group,
+    assoc_user_role,
+    Role,
+    User,
+)
 from flask_babel import gettext as _
-from sqlalchemy import Column, delete, ForeignKey, or_, Table, update
+from sqlalchemy import Column, delete, ForeignKey, or_, select, Table, update
 
 from superset.daos.base import BaseDAO
 from superset.extensions import db, security_manager
@@ -169,7 +175,9 @@ class UserDAO(BaseDAO[User]):
                     )
                 )
         admin_role_name = current_app.config["AUTH_ROLE_ADMIN"]
-        if admin_role_name not in {role.name for role in user.roles}:
+        # Roles can come from the user's groups as well as directly.
+        user_roles = security_manager.get_user_roles(user)
+        if admin_role_name not in {role.name for role in user_roles}:
             return
         # Lock the role row for the rest of the transaction, so that two
         # deletes of the last two administrators cannot both pass this check.
@@ -180,17 +188,34 @@ class UserDAO(BaseDAO[User]):
             key_share=True
         ).one_or_none()
         leaving = {u.id for u in together_with or ()} | {user.id}
-        remaining = (
+        direct_admins = (
+            select(assoc_user_role.c.user_id)
+            .join(Role, Role.id == assoc_user_role.c.role_id)
+            .where(Role.name == admin_role_name)
+        )
+        group_admins = (
+            select(assoc_user_group.c.user_id)
+            .join(
+                assoc_group_role,
+                assoc_group_role.c.group_id == assoc_user_group.c.group_id,
+            )
+            .join(Role, Role.id == assoc_group_role.c.role_id)
+            .where(Role.name == admin_role_name)
+        )
+        # A locking read sees rows committed while this delete waited for the
+        # lock above. A plain read would not under REPEATABLE READ, and would
+        # still count an administrator another delete has just removed.
+        another_admin = (
             db.session.query(User.id)
-            .join(User.roles)
             .filter(
-                Role.name == admin_role_name,
                 User.active.is_(True),
                 User.id.notin_(leaving),
+                or_(User.id.in_(direct_admins), User.id.in_(group_admins)),
             )
-            .count()
+            .with_for_update(read=True)
+            .first()
         )
-        if remaining == 0:
+        if another_admin is None:
             raise UserDeletionBlockedError(
                 _(
                     "Superset needs at least one active administrator, and "
