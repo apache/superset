@@ -351,6 +351,9 @@ def test_processing_time_offsets_queries_the_shifted_range(
         ),
         mock.patch.object(mixin, "join_offset_dfs") as join_offset_dfs,
         mock.patch.object(mixin, "_get_temporal_column_for_filter", return_value="ds"),
+        mock.patch.object(
+            ExploreMixin, "columns", new_callable=mock.PropertyMock, return_value=[]
+        ),
         mock.patch(
             "superset.models.helpers.get_since_until_from_query_object",
             return_value=(datetime(2026, 7, 18), datetime(2026, 10, 16)),

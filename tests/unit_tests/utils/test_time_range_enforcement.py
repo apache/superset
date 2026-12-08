@@ -2792,8 +2792,8 @@ def test_empty_overlap_checks_each_range_alone(
 @pytest.mark.parametrize(
     "filters",
     [
-        pytest.param([tr("Last 6 months"), tr("Last 30 days")], id="Q4a"),
-        pytest.param([tr("No filter"), tr("Last 30 days")], id="Q4b"),
+        pytest.param([tr("Last 30 days"), tr("Last 6 months")], id="Q4a"),
+        pytest.param([tr("Last 30 days"), tr("No filter")], id="Q4b"),
     ],
 )
 def test_time_comparison_reshifts_are_combined(
@@ -2811,7 +2811,7 @@ def test_time_comparison_reshifts_are_combined(
     check(context)
 
     query = offset_query(mocker, dataset, context.queries[0], datetime_index)
-    if not datetime_index and filters[0]["val"] == "No filter":
+    if not datetime_index and filters[1]["val"] == "No filter":
         with pytest.raises(QueryObjectValidationError):
             sql_overlap(dataset, query)
         return
@@ -2831,7 +2831,7 @@ def test_time_comparison_helper_is_checked_alone(
 ) -> None:
     set_limits(mocker, policy(max_span=(90, "P1D")))
     context = combined_context(
-        [tr("Last 30 days"), tr("Last 6 months")],
+        [tr("Last 6 months"), tr("Last 30 days")],
         columns=[BASE_AXIS] if datetime_index else ["name"],
         time_offsets=["1 year ago"],
     )
@@ -3835,9 +3835,9 @@ def test_filter_on_the_verbose_name(
         (DS_6_MONTHS, True, [], None, 1),
         (DS_30_DAYS, False, ["1 year ago"], None, 2),
         (DS_30_DAYS, True, ["1 year ago"], None, 2),
-        (DS_6_MONTHS, False, ["1 year ago"], None, 2),
-        # Superset shifts the last time filter, the removed 6 months on ds.
-        (DS_6_MONTHS, True, ["1 year ago"], "MAX_SPAN_EXCEEDED", 0),
+        # Superset shifts the first time filter, the removed 6 months on ds.
+        (DS_6_MONTHS, False, ["1 year ago"], "MAX_SPAN_EXCEEDED", 0),
+        (DS_6_MONTHS, True, ["1 year ago"], None, 2),
     ],
     ids=[
         "ds first-ds 30 days",
