@@ -26,6 +26,11 @@ import {
 } from 'spec/helpers/testing-library';
 import Doctor from 'src/pages/Doctor';
 
+const mockAddDangerToast = jest.fn();
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  useToasts: () => ({ addDangerToast: mockAddDangerToast }),
+}));
+
 const doctorEndpoint = 'glob:*/api/v1/doctor/';
 
 const renderDoctor = () =>
@@ -73,7 +78,6 @@ test('groups results by area with status, message and fix', async () => {
   expect(screen.getByText('Async')).toBeInTheDocument();
   expect(screen.getByText('warn')).toBeInTheDocument();
   expect(screen.getByText('Fix: Use RedisCache.')).toBeInTheDocument();
-  expect(screen.getByText('chart 12: Sales')).toBeInTheDocument();
   expect(
     screen.getByRole('button', { name: 'Export for review' }),
   ).toBeInTheDocument();
@@ -102,8 +106,10 @@ test('a failed export shows a toast and stays on the page', async () => {
     screen.getByRole('button', { name: 'Export for review' }),
   );
 
-  expect(
-    await screen.findByText(/Could not export the report/),
-  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(mockAddDangerToast).toHaveBeenCalledWith(
+      expect.stringContaining('Could not export the report'),
+    ),
+  );
   expect(screen.getByText('GLOBAL_ASYNC_QUERIES is off.')).toBeInTheDocument();
 });

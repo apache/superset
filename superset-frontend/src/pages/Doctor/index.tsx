@@ -77,8 +77,7 @@ function Doctor() {
       endpoint: '/api/v1/doctor/export/',
       parseMethod: 'text',
     })
-      .then(response => response.text())
-      .then(text => {
+      .then(({ text }) => {
         const url = URL.createObjectURL(
           new Blob([text], { type: 'text/markdown' }),
         );
