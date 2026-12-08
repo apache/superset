@@ -310,6 +310,10 @@ export interface GetChartDataRequestParams {
   // direct consumers that read `response.json.result` must leave this false so
   // they keep the synchronous flow.
   enableAsyncMode?: boolean;
+  // Marks the synchronous read-back of a finished async request (see
+  // requestChartDataResolved) with `async_read_back: true`, so the event log can
+  // tell it apart from an independent cache hit. Not part of the query.
+  asyncReadBack?: boolean;
 }
 
 // runAnnotationQuery params interface
@@ -456,6 +460,7 @@ const v1ChartDataRequest = async (
   asyncMode: boolean,
   queryForceNonces?: string[],
   clientId?: string,
+  asyncReadBack = false,
 ): Promise<ChartDataRequestResponse> => {
   const payload = await buildV1ChartDataPayload({
     formData: formData as QueryFormData,
@@ -492,7 +497,11 @@ const v1ChartDataRequest = async (
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
   const body = JSON.stringify(
-    asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
+    asyncMode
+      ? { ...payload, async_mode: true, tab_id: getTabId() }
+      : asyncReadBack
+        ? { ...payload, async_read_back: true }
+        : payload,
   );
 
   const querySettings: QuerySettings = {
@@ -519,6 +528,7 @@ export async function getChartDataRequest({
   ownState = {},
   clientId,
   enableAsyncMode = false,
+  asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
@@ -557,6 +567,7 @@ export async function getChartDataRequest({
     asyncMode,
     queryForceNonces,
     clientId,
+    asyncReadBack,
   );
 }
 
@@ -776,6 +787,7 @@ export async function requestChartDataResolved(
       ...params,
       queryForceNonces: params.force ? queryForceNonces : undefined,
       enableAsyncMode: false,
+      asyncReadBack: true,
     });
     if (response.status !== 200) {
       throw new Error(

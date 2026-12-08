@@ -386,7 +386,9 @@ export default function StatefulChart(props: StatefulChartProps) {
         // the result that task cached rather than recomputing — and re-forces
         // (instead of serving stale) if that result was not persisted. Non-forced
         // reads carry neither. `async_mode` is intentionally omitted so the read-back
-        // resolves inline instead of returning another 202.
+        // resolves inline instead of returning another 202. `async_read_back` marks
+        // this request in the event log so it is not counted as an independent
+        // cache hit; it does not change the query or its cache key.
         const refetch = async (
           queryForceNonces?: string[],
         ): Promise<QueryData[]> => {
@@ -406,6 +408,7 @@ export default function StatefulChart(props: StatefulChartProps) {
             jsonPayload: {
               ...readBackContext,
               ...(force && { force: true }),
+              async_read_back: true,
             },
           });
           return extractRows(cached.json);

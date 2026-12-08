@@ -2025,6 +2025,11 @@
             "nullable": true,
             "type": "boolean"
           },
+          "async_read_back": {
+            "description": "Set by the client on the synchronous re-issue that reads back the result an async task cached, so the event log can tell that row apart from an independent cache hit. Recorded in the event log only; it does not change the query, its cache key or the response. Default: `false`.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "client_id": {
             "description": "Client-generated id identifying this chart query run. When the database supports query cancellation, it lets the client stop the running query via POST /api/v1/chart/data/stop. Scoped to the requesting user, so it can never address another user's query.",
             "maxLength": 64,

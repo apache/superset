@@ -82,3 +82,44 @@ def test_query_context_schema_requires_datasource_type(app_context: Any) -> None
     assert excinfo.value.messages["datasource"]["type"] == [
         "Missing data for required field."
     ]
+
+
+def test_query_context_schema_drops_async_read_back_marker(app_context: Any) -> None:
+    """
+    The async read-back marker is accepted and dropped before the QueryContext
+    is built, so a marked read-back builds exactly the query context (and so
+    the cache keys and response) of the same request without the marker.
+    """
+    payload = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [{"columns": ["a"], "metrics": ["count"], "row_limit": 10}],
+        "result_format": "json",
+        "result_type": "full",
+        "force": True,
+        "force_nonce": "task-1",
+    }
+    factory = MagicMock()
+    schema = ChartDataQueryContextSchema()
+    schema.query_context_factory = factory
+
+    schema.load(payload)
+    schema.load({**payload, "async_read_back": True})
+
+    plain, marked = factory.create.call_args_list
+    assert "async_read_back" not in marked.kwargs
+    assert marked == plain
+
+
+def test_query_context_schema_rejects_non_boolean_async_read_back(
+    app_context: Any,
+) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        ChartDataQueryContextSchema().load(
+            {
+                "datasource": {"id": 1, "type": "table"},
+                "queries": [],
+                "async_read_back": "maybe",
+            }
+        )
+
+    assert "async_read_back" in excinfo.value.messages
