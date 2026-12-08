@@ -111,9 +111,17 @@ jobs:
             # so diff from the head of the last run that wasn't cancelled to
             # cover the replaced pushes too. The helper prints progress first
             # and the commit last, and falls back to BEFORE_SHA on its own.
+            # It prints "all" when every earlier run it can see was cancelled,
+            # since no diff base would then cover the replaced pushes.
             if last_run_base="$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import change_detector as c; print(c.last_evaluated_sha(*sys.argv[1:4]))' \
                  "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" "${BEFORE_SHA}")"; then
               base="$(printf '%s\n' "${last_run_base}" | tail -n 1)"
+            fi
+            if [ "${base}" = "all" ]; then
+              echo "::notice::No earlier run covered the replaced pushes; checking all files."
+              echo "mode=all" >> "$GITHUB_OUTPUT"
+              emit_needs all
+              exit 0
             fi
           fi
 
