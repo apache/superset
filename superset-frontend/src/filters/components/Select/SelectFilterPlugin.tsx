@@ -118,9 +118,9 @@ const StyledSpace = styled(Space)<{
   ${({ autoSelected, theme }) =>
     autoSelected &&
     `
-    .select-container .ant-select-selector {
-      border-color: ${theme.colorPrimary} !important;
-      background-color: ${theme.colorPrimaryBg} !important;
+    .select-container .ant-select {
+      border-color: ${theme.colorPrimary};
+      background-color: ${theme.colorPrimaryBg};
     }
   `}
 
