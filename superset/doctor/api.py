@@ -24,7 +24,7 @@ from flask_appbuilder.api import expose, protect, safe
 from flask_appbuilder.hooks import before_request
 
 from superset import is_feature_enabled
-from superset.doctor.checks import run_checks
+from superset.doctor.checks import redact, Result, run_checks
 from superset.doctor.export import build_bundle, to_markdown
 from superset.extensions import event_logger
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
@@ -48,6 +48,16 @@ class DoctorRestApi(BaseSupersetApi):
         if not is_feature_enabled("DOCTOR_UI"):
             return self.response_404()
         return None
+
+    def _run(self) -> list[Result] | Response:
+        """The results, or a 422 when DOCTOR_EXTRA_CHECKS cannot be loaded."""
+        try:
+            return run_checks(verbose=True)
+        except (ImportError, TypeError, ValueError) as ex:
+            reason = (str(ex).splitlines() or [type(ex).__name__])[0]
+            return self.response_422(
+                message=redact(f"DOCTOR_EXTRA_CHECKS is invalid: {reason}")
+            )
 
     @expose("/", methods=("GET",))
     @protect()
@@ -80,10 +90,15 @@ class DoctorRestApi(BaseSupersetApi):
               $ref: '#/components/responses/401'
             403:
               $ref: '#/components/responses/403'
+            422:
+              $ref: '#/components/responses/422'
         """
+        results = self._run()
+        if isinstance(results, Response):
+            return results
         return self.response(
             200,
-            results=[asdict(result) for result in run_checks(verbose=True)],
+            results=[asdict(result) for result in results],
             generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         )
 
@@ -116,11 +131,16 @@ class DoctorRestApi(BaseSupersetApi):
               $ref: '#/components/responses/401'
             403:
               $ref: '#/components/responses/403'
+            422:
+              $ref: '#/components/responses/422'
         """
         export_format = request.args.get("format", "markdown")
         if export_format not in ("markdown", "json"):
             return self.response_400(message="format must be markdown or json")
-        bundle = build_bundle(run_checks(verbose=True))
+        results = self._run()
+        if isinstance(results, Response):
+            return results
+        bundle = build_bundle(results)
         if export_format == "json":
             return self.response(200, **bundle)
         return Response(

@@ -727,7 +727,7 @@ the report to. Read it before you send it outside your organization.
 
 ### Doctor page
 
-With the `DOCTOR_UI` feature flag on, admins get a **Settings > Doctor** page that runs the
+With the `DOCTOR_UI` feature flag on, admins get a **Settings > Manage > Doctor** page at `/doctor/` that runs the
 same checks, groups them by area, and has **Refresh** and **Export for review** buttons. The
 page and its API are admin only (the `Doctor` permission is in the admin-only list). They never
 run the checks that write, and some checks read the metadata database:
@@ -736,7 +736,8 @@ run the checks that write, and some checks read the metadata database:
 - `GET /api/v1/doctor/export/` returns the Markdown report as a download. Add `format=json` for
   JSON.
 
-Both answer 404 while `DOCTOR_UI` is off. The `superset doctor` command works without the flag.
+Both answer 404 while `DOCTOR_UI` is off, and 422 when an entry of `DOCTOR_EXTRA_CHECKS` cannot be
+loaded. The export runs the checks again, so it can differ from what the page showed. The `superset doctor` command works without the flag.
 
 ### Applying, undoing and measuring a cache change
 

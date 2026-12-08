@@ -131,7 +131,7 @@ def test_extra_check_registered_and_listed_runs_end_to_end(
     mocker: MockerFixture,
 ) -> None:
     """A module that registers its check and is also listed in the config."""
-    mine = checks.Check("mine", "Mine", "Mine", lambda: [CheckResult(OK, "mine ok")])
+    mine = checks.Check("mine", "Mine", lambda: [CheckResult(OK, "mine ok")])
     mocker.patch.object(checks, "CHECKS", {"mine": mine})
     mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [mine]})
 
@@ -165,7 +165,7 @@ def test_failing_check_is_redacted_end_to_end(mocker: MockerFixture) -> None:
         )
 
     mocker.patch.object(
-        checks, "CHECKS", {"broken": checks.Check("broken", "Cache", "Broken", broken)}
+        checks, "CHECKS", {"broken": checks.Check("broken", "Cache", broken)}
     )
     result = CliRunner().invoke(doctor, [])
 
@@ -222,7 +222,7 @@ def test_export_to_file_has_details_but_table_does_not(
     assert "0 failed, 1 warning, 0 info." in result.stdout
     assert "chart 12" not in result.stdout
     report = path.read_text(encoding="utf-8")
-    assert "- **warn** `cache-backends`: Slow charts." in report
+    assert "- warn [cache-backends]: Slow charts." in report
     assert "  - chart 12: Sales" in report
 
 

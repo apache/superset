@@ -85,7 +85,8 @@ function Doctor() {
         link.href = url;
         link.download = 'superset-doctor.md';
         link.click();
-        URL.revokeObjectURL(url);
+        // Some browsers start the download after click() returns.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       })
       .catch(async response => {
         const { error } = await getClientErrorObject(response);
