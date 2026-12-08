@@ -1,0 +1,220 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Host implementations of the `superset_core.canvas.export` functions.
+
+Every function checks canvas read access itself and reads only the published
+definition; each widget's query runs through `run_binding`, so dataset access
+and row-level security apply as on the canvas page.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from celery.exceptions import SoftTimeLimitExceeded
+from superset_core.canvas import WidgetResolver
+from superset_core.canvas.export_types import CanvasWidgetResult
+from superset_core.exports.types import ChartQueryResult, SkipReason
+from superset_core.widgets import Widget
+
+from superset import is_feature_enabled, security_manager
+from superset.canvas.data import (
+    PlacementData,
+    resolve_placement,
+    ResolvedPlacement,
+    run_binding,
+)
+from superset.canvas.definition.placements import placement_types
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
+from superset.canvas.definition.schemas import ROOT_ID
+from superset.canvas.definition.scopes import reading_order, resolve_scopes
+from superset.canvas.export_filters import reaching_values
+from superset.charts.data.run_query_context import coltype
+from superset.commands.canvas.exceptions import (
+    CanvasNotFoundError,
+    CanvasPlacementNotFoundError,
+    CanvasPlacementUnboundError,
+)
+from superset.daos.canvas import CanvasDAO
+from superset.models.canvas import Canvas
+
+logger = logging.getLogger(__name__)
+
+
+def find_exportable_canvas(canvas_id: int | UUID) -> Canvas:
+    """Return the canvas if the current user may read it.
+
+    Raises CanvasNotFoundError with the CANVAS flag off, without `can_read` on
+    Canvas, or when the row filter hides the canvas, as the REST API does.
+    """
+    if not is_feature_enabled("CANVAS"):
+        raise CanvasNotFoundError()
+    if not security_manager.can_access("can_read", "Canvas"):
+        raise CanvasNotFoundError()
+    canvas = CanvasDAO.find_by_id_or_uuid(str(canvas_id))
+    if canvas is None:
+        raise CanvasNotFoundError()
+    return canvas
+
+
+def can_export_canvas(canvas_id: int | UUID) -> bool:
+    """Whether the current user may read the canvas; see `find_exportable_canvas`."""
+    try:
+        find_exportable_canvas(canvas_id)
+    except CanvasNotFoundError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class _ReadCanvas:
+    definition: dict[str, Any]
+    resolver: WidgetResolver
+    types: dict[str, type[Widget]]
+    scopes: dict[str, dict[str, list[str]]]
+
+
+def _read(canvas_id: int | UUID) -> _ReadCanvas:
+    canvas = find_exportable_canvas(canvas_id)
+    definition = CanvasDAO.load(canvas)
+    resolver = get_widget_resolver()
+    return _ReadCanvas(
+        definition=definition,
+        resolver=resolver,
+        types=placement_types(definition["nodes"], get_widget_types(), resolver),
+        scopes=resolve_scopes(definition, resolver=resolver, events=False),
+    )
+
+
+def _data_widgets(
+    definition: dict[str, Any],
+    resolver: WidgetResolver,
+    types: Mapping[str, type[Widget]],
+) -> dict[str, ResolvedPlacement]:
+    widgets: dict[str, ResolvedPlacement] = {}
+    for node_id in reading_order(definition, ROOT_ID):
+        # A bound placement whose widget doesn't resolve shows as unavailable.
+        if node_id not in types:
+            continue
+        try:
+            widgets[node_id] = resolve_placement(definition, node_id, resolver)
+        except CanvasPlacementUnboundError:
+            continue
+    return widgets
+
+
+def data_widget_ids(definition: dict[str, Any], resolver: WidgetResolver) -> list[str]:
+    """Data widget placement ids in reading order, across all tabs."""
+    types = placement_types(definition["nodes"], get_widget_types(), resolver)
+    return list(_data_widgets(definition, resolver, types))
+
+
+def _widget_uuid(widget_id: str | None) -> UUID | None:
+    # Stored ids that aren't UUIDs are kept as written by the definition schema.
+    try:
+        return UUID(widget_id) if widget_id else None
+    except ValueError:
+        return None
+
+
+def _query_result(data: PlacementData) -> ChartQueryResult:
+    colnames = list(data.rows[0]) if data.rows else list(data.coltypes)
+    return ChartQueryResult(
+        colnames=colnames,
+        coltypes=[coltype(data.coltypes.get(name)) for name in colnames],
+        data=data.rows,
+    )
+
+
+def _run(
+    read: _ReadCanvas,
+    node_id: str,
+    placement: ResolvedPlacement,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> CanvasWidgetResult:
+    reaching = reaching_values(read.scopes, node_id, filters, cross_filters)
+    data = run_binding(placement.binding, [item.runtime_filter for item in reaching])
+    return CanvasWidgetResult(
+        node_id=node_id,
+        widget_id=_widget_uuid(placement.widget_id),
+        title=_title(node_id, placement),
+        queries=[_query_result(data)],
+        skipped_reason=None,
+    )
+
+
+def _title(node_id: str, placement: ResolvedPlacement) -> str:
+    return placement.widget.name if placement.widget is not None else node_id
+
+
+def run_canvas_widget(
+    canvas_id: int | UUID,
+    node_id: str,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> CanvasWidgetResult:
+    """Run one data widget with the filter values that reach it.
+
+    Raises CanvasNotFoundError without read access, CanvasPlacementNotFoundError
+    for a missing node or one whose widget doesn't resolve, ValueError for a
+    node that is not a data widget, and whatever the query raises.
+    """
+    read = _read(canvas_id)
+    if node_id not in read.types:
+        raise CanvasPlacementNotFoundError()
+    try:
+        placement = resolve_placement(read.definition, node_id, read.resolver)
+    except CanvasPlacementUnboundError as ex:
+        raise ValueError(f"Canvas node {node_id} is not a data widget") from ex
+    return _run(read, node_id, placement, filters, cross_filters)
+
+
+def iter_canvas_widget_results(
+    canvas_id: int | UUID,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> Iterator[CanvasWidgetResult]:
+    """Yield each data widget's result in reading order; nothing without access.
+
+    A failing widget yields a `SkipReason.GENERAL` result instead of raising;
+    a Celery soft time limit stops the whole export.
+    """
+    try:
+        read = _read(canvas_id)
+    except CanvasNotFoundError:
+        return
+    widgets = _data_widgets(read.definition, read.resolver, read.types)
+    for node_id, placement in widgets.items():
+        try:
+            result = _run(read, node_id, placement, filters, cross_filters)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Skipping canvas widget %s in export", node_id)
+            result = CanvasWidgetResult(
+                node_id=node_id,
+                widget_id=_widget_uuid(placement.widget_id),
+                title=_title(node_id, placement),
+                queries=[],
+                skipped_reason=SkipReason.GENERAL,
+            )
+        yield result

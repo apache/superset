@@ -65,7 +65,7 @@ def _requested_result_types(query_context: QueryContext) -> set[str]:
     }
 
 
-def _coltype(value: Any) -> GenericDataType:
+def coltype(value: Any) -> GenericDataType:
     """Map a host column type to the core enum; unknown types read as strings."""
     try:
         return GenericDataType(value)
@@ -139,7 +139,7 @@ def _run(payload: dict[str, Any]) -> list[ChartQueryResult]:
         query_results.append(
             ChartQueryResult(
                 colnames=query_result.get("colnames") or [],
-                coltypes=[_coltype(t) for t in query_result.get("coltypes") or []],
+                coltypes=[coltype(t) for t in query_result.get("coltypes") or []],
                 data=query_result.get("data") or [],
             )
         )
