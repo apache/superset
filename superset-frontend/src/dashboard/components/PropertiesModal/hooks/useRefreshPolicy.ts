@@ -48,9 +48,10 @@ type ParsedRefreshKeys = { policy: unknown; refreshFrequency: unknown };
 export const isPolicyOn = (policy: unknown) =>
   policy !== undefined && policy !== null;
 
-/** Read the allow switch from an object policy. */
+/** Read the allow switch from an object policy; only `true` or no key allows. */
 export const isRefreshPolicyAllowed = (policy: unknown) =>
-  isPlainObject(policy) && policy[ALLOWED_KEY] !== false;
+  isPlainObject(policy) &&
+  (!Object.hasOwn(policy, ALLOWED_KEY) || policy[ALLOWED_KEY] === true);
 
 /**
  * Refresh-section fields in focus order. Fields not listed here have no

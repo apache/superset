@@ -493,6 +493,41 @@ test('a stored prohibited policy with a saved 300 shows the error on Default bef
   expect(group).toHaveAttribute('aria-invalid', 'true');
 });
 
+test("a stored switch that is not true or false shows Allow off and offers only Don't refresh", async () => {
+  setup({
+    refresh_frequency: 60,
+    auto_refresh_policy: {
+      auto_refresh_allowed: 'false',
+      minimum_refresh_interval: 60,
+      maximum_refresh_interval: 3600,
+    },
+  });
+  expect(
+    await screen.findByRole('switch', { name: 'Allow auto-refresh' }),
+  ).not.toBeChecked();
+  expect(
+    screen.getByText(
+      'A default of 1 minute is set, but auto-refresh is off. Pick "Don\'t refresh".',
+    ),
+  ).toBeInTheDocument();
+  expect(radioLabels('Default refresh frequency')).toEqual(["Don't refresh"]);
+});
+
+test("a stored bound that is not a number of seconds offers only Don't refresh", async () => {
+  setup({
+    refresh_frequency: 0,
+    auto_refresh_policy: {
+      auto_refresh_allowed: true,
+      minimum_refresh_interval: '300',
+      maximum_refresh_interval: 3600,
+    },
+  });
+  expect(
+    await screen.findByRole('switch', { name: 'Allow auto-refresh' }),
+  ).toBeChecked();
+  expect(radioLabels('Default refresh frequency')).toEqual(["Don't refresh"]);
+});
+
 test('Allow off keeps a positive default and shows its error on Default', async () => {
   setup({
     refresh_frequency: 300,

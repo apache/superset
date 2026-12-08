@@ -39,6 +39,7 @@ import {
   getBoundSeconds,
   getRefreshFrequencyOptions,
   getStandardSeconds,
+  isMalformedRefreshPolicy,
   isPlainObject,
   MAXIMUM_KEY,
   MINIMUM_KEY,
@@ -135,7 +136,8 @@ const RefreshSection = ({
   const policyObject = isPlainObject(policy) ? policy : undefined;
   const allowed = isRefreshPolicyAllowed(policy);
   const frequencyError = errors[FREQUENCY_FIELD];
-  const prohibited = Boolean(policyObject) && !allowed;
+  const prohibited =
+    Boolean(policyObject) && (!allowed || isMalformedRefreshPolicy(policy));
   const prohibitedNeedsFrequency =
     prohibited && (refreshFrequency !== 0 || Boolean(frequencyError));
   // Once shown while prohibited, the field stays until Allow or the policy
