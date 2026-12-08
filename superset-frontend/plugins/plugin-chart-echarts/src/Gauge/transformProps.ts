@@ -346,8 +346,9 @@ export default function transformProps(
       color: gaugeSeriesOptions.axisLine?.lineStyle?.color,
     },
   };
+  const isAxisLabelVisible = showAxisLabel !== false;
   const axisLabel = {
-    show: showAxisLabel,
+    show: isAxisLabelVisible,
     distance: -axisLabelDistance,
     fontSize,
     formatter: numberFormatter,
@@ -392,6 +393,21 @@ export default function transformProps(
     };
   }
 
+  const halfMinDimension = Math.min(width, height) / 2;
+  let radius: number;
+  if (isAxisLabelVisible) {
+    radius = halfMinDimension - axisLabelDistance - axisTickDistance;
+  } else {
+    // Only reserve radial margin for external axis decorations that remain visible.
+    let outerMargin = OFFSETS.ticksFromLine;
+    if (showSplitLine) {
+      outerMargin += splitLineLength;
+    } else if (showAxisTick) {
+      outerMargin += axisTickLength;
+    }
+    radius = Math.max(0, halfMinDimension - outerMargin);
+  }
+
   const series: GaugeSeriesOption[] = [
     {
       type: 'gauge',
@@ -409,8 +425,7 @@ export default function transformProps(
       pointer,
       detail,
       tooltip,
-      radius:
-        Math.min(width, height) / 2 - axisLabelDistance - axisTickDistance,
+      radius,
       center: ['50%', '55%'],
       data: transformedData,
     },
