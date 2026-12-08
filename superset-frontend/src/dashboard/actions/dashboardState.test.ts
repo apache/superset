@@ -1723,15 +1723,17 @@ test('ensureSyncedLabelsColorMap compares against the metadata current when it r
     label_colors: {},
   };
   const { getState, dispatch } = setupLabelsColorSync(dispatchedMetadata);
-  // a new color scheme replaces the stored map before the sync runs
+
+  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch, getState);
+  // a new color scheme replaces the stored map while the sync is pending
+  jest.advanceTimersByTime(250);
   getState().dashboardInfo.metadata = {
     map_label_colors: { Alpha: '#aaaaaa', Gamma: '#cccccc' },
     label_colors: {},
   };
+  jest.advanceTimersByTime(250);
 
-  ensureSyncedLabelsColorMap(dispatchedMetadata)(dispatch, getState);
-  jest.advanceTimersByTime(500);
-
+  // the stale snapshot colors must not be written back
   expect(storedLabelColors(dispatch)).toBeUndefined();
   expect(dispatch).not.toHaveBeenCalledWith({
     type: SET_DASHBOARD_LABELS_COLORMAP_SYNCABLE,
