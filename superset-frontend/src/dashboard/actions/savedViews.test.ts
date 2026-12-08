@@ -178,11 +178,9 @@ test.each(['load', 'create', 'update', 'rename', 'default', 'delete'] as const)(
 test('a list requested before a save cannot erase the newly saved view', async () => {
   const pending = deferred();
   jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
-  jest
-    .spyOn(SupersetClient, 'post')
-    .mockResolvedValue({
-      json: { result: resolved('new').view },
-    } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: resolved('new').view },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
   const { dispatch, getState } = harness();
   const loading = dispatch(loadSavedViews(7));
   await dispatch(createSavedView(7, 'new', false));
