@@ -202,7 +202,7 @@ export default function EchartsTimeseries({
     },
     [],
   );
-  const showHighlightLegend = formData.showHighlightLegend ?? true;
+  const showHighlightLegend = formData.showHighlightLegend ?? false;
   const deselectedSeries = useMemo<string[]>(
     () =>
       Array.isArray(formData.highlightDeselectedSeries)

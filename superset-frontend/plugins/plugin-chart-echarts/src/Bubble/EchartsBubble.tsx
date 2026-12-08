@@ -157,7 +157,7 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
       : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
   const showHighlight =
     formData.showSelectorLegend !== false &&
-    (formData.showHighlightLegend ?? true);
+    (formData.showHighlightLegend ?? false);
   const [highlightMode, setHighlightMode] = useState(false);
   const toggleHighlightMode = useCallback(
     () => setHighlightMode(enabled => !enabled),
