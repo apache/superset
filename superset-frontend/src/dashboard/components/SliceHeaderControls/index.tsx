@@ -50,6 +50,7 @@ import {
   NoAnimationDropdown,
   Tooltip,
   Button,
+  Input,
   ModalTrigger,
 } from '@superset-ui/core/components';
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
@@ -92,6 +93,35 @@ const RefreshTooltip = styled.div`
 
 const getScreenshotNodeSelector = (chartId: string | number) =>
   `.dashboard-chart-id-${chartId}`;
+
+// Owns its value because the open submenu popup does not re-render with the
+// parent, which would leave a parent-controlled input stuck on a stale value.
+const DownloadFilenameInput = ({
+  onChange,
+}: {
+  onChange: (filename: string) => void;
+}) => {
+  const [value, setValue] = useState('');
+  return (
+    <Input
+      data-test="download-filename-input"
+      aria-label={t('File name')}
+      placeholder={t('File name (optional)')}
+      value={value}
+      onChange={e => {
+        const filename = e.target.value.replace(/\s/g, '');
+        setValue(filename);
+        onChange(filename);
+      }}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        if (e.key !== 'Escape') {
+          e.stopPropagation();
+        }
+      }}
+    />
+  );
+};
 
 // A bare button around the exit icon, so it keeps the icon's footprint and
 // inherited color while staying focusable and keyboard-operable.
@@ -153,11 +183,11 @@ export interface SliceHeaderControlsProps {
   logExploreChart?: (sliceId: number) => void;
   logEvent?: (eventName: string, eventData?: object) => void;
   toggleExpandSlice?: (sliceId: number) => void;
-  exportCSV?: (sliceId: number) => void;
-  exportPivotCSV?: (sliceId: number) => void;
-  exportFullCSV?: (sliceId: number) => void;
-  exportXLSX?: (sliceId: number) => void;
-  exportFullXLSX?: (sliceId: number) => void;
+  exportCSV?: (sliceId: number, filename?: string) => void;
+  exportPivotCSV?: (sliceId: number, filename?: string) => void;
+  exportFullCSV?: (sliceId: number, filename?: string) => void;
+  exportXLSX?: (sliceId: number, filename?: string) => void;
+  exportFullXLSX?: (sliceId: number, filename?: string) => void;
   handleToggleFullSize: () => void;
   exportPivotExcel?: (tableSelector: string, sliceName: string) => void;
 
@@ -197,6 +227,7 @@ const SliceHeaderControls = (
   const [drillModalIsOpen, setDrillModalIsOpen] = useState(false);
   // setting openKeys undefined falls back to uncontrolled behaviour
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
+  const downloadFilenameRef = useRef('');
   const [openScopingModal, scopingModal] = useCrossFiltersScopingModal(
     props.slice.slice_id,
   );
@@ -282,6 +313,10 @@ const SliceHeaderControls = (
     });
   };
 
+  const getDownloadFilename = () =>
+    downloadFilenameRef.current ||
+    `${props.slice.slice_name.replace(/\s/g, '')}_${extendedDayjs().format('YYYYMMDDHHmmss')}`;
+
   const handleMenuClick = ({
     key,
     domEvent,
@@ -310,11 +345,11 @@ const SliceHeaderControls = (
         break;
       case MenuKeys.ExportCsv:
         // eslint-disable-next-line no-unused-expressions
-        props.exportCSV?.(props.slice.slice_id);
+        props.exportCSV?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.ExportPivotCsv:
         // eslint-disable-next-line no-unused-expressions
-        props.exportPivotCSV?.(props.slice.slice_id);
+        props.exportPivotCSV?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.Fullscreen: {
         if (props.isFullSize) {
@@ -331,15 +366,15 @@ const SliceHeaderControls = (
       }
       case MenuKeys.ExportFullCsv:
         // eslint-disable-next-line no-unused-expressions
-        props.exportFullCSV?.(props.slice.slice_id);
+        props.exportFullCSV?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.ExportFullXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportFullXLSX?.(props.slice.slice_id);
+        props.exportFullXLSX?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.ExportXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportXLSX?.(props.slice.slice_id);
+        props.exportXLSX?.(props.slice.slice_id, getDownloadFilename());
         break;
       case MenuKeys.DownloadAsImage: {
         // Hide the dropdown menu so it is not captured in the screenshot
@@ -355,7 +390,7 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             theme,
-            undefined,
+            { filename: getDownloadFilename() },
             props.addWarningToast,
           )(domEvent),
         ).finally(() => {
@@ -387,7 +422,7 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             theme,
-            { format: 'png', backgroundType },
+            { format: 'png', backgroundType, filename: getDownloadFilename() },
             props.addWarningToast,
           )(domEvent),
         ).finally(() => {
@@ -417,6 +452,8 @@ const SliceHeaderControls = (
             props.slice.slice_name,
             true,
             props.addWarningToast,
+            undefined,
+            getDownloadFilename(),
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -434,7 +471,7 @@ const SliceHeaderControls = (
         const sliceSelector = `#chart-id-${props.slice.slice_id}`;
         props.exportPivotExcel?.(
           `${sliceSelector} .pvtTable`,
-          props.slice.slice_name,
+          getDownloadFilename(),
         );
         break;
       }
@@ -710,6 +747,17 @@ const SliceHeaderControls = (
       key: MenuKeys.Download,
       label: t('Download'),
       children: [
+        {
+          key: 'download_filename',
+          label: (
+            <DownloadFilenameInput
+              onChange={filename => {
+                downloadFilenameRef.current = filename;
+              }}
+            />
+          ),
+          style: { height: 'auto', lineHeight: 'initial' },
+        },
         ...(isImageOnlyExport
           ? []
           : [
