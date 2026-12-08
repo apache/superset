@@ -832,6 +832,29 @@ def test_get_data_response_resolves_guest_sanitization_once(app: SupersetApp) ->
     }
 
 
+def test_get_data_response_keeps_the_typed_error_level(app: SupersetApp) -> None:
+    command = MagicMock()
+    command.execute.side_effect = ChartDataQueryFailedError(
+        "Error: something odd",
+        errors=[
+            SupersetError(
+                message="something odd",
+                error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                level=ErrorLevel.WARNING,
+            )
+        ],
+    )
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 400
+    assert json.loads(response.get_data(as_text=True))["errors"][0]["level"] == (
+        "warning"
+    )
+
+
 def test_get_data_response_redacts_a_real_engine_error_for_guests(
     app: SupersetApp,
     session: Session,

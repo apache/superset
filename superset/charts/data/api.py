@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import re
 from datetime import datetime
@@ -869,7 +870,7 @@ class ChartDataRestApi(ChartRestApi):
             return self.response(
                 400,
                 message=exc.message,
-                errors=[error.to_dict() for error in exc.errors],
+                errors=[dataclasses.asdict(error) for error in exc.errors],
             )
         except (
             SemanticLayerQueryRejectedError,

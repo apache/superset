@@ -29,6 +29,12 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- [47122](https://github.com/apache/superset/pull/47122): When a chart query fails, `/api/v1/chart/data`
+  returns the engine's typed errors in `errors` alongside `message`. Errors the engine spec doesn't
+  classify fall back to `GENERIC_DB_ENGINE_ERROR`, so nearly every failed chart shows the database
+  error box with issue codes instead of the "Data error" alert with the raw driver message. Embedded
+  (guest token) viewers are unaffected and still see the generic "Data error" message.
+
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
