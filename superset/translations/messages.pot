@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-06 21:24-0800\n"
+"POT-Creation-Date: 2026-12-04 12:09+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,6 +33,64 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
+
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
+msgid "2 (smoother)"
+msgstr ""
+
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
+msgid "Box"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "Cached %s, expires %s"
+msgstr ""
+
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
+msgstr ""
+
+msgid "Curve smoothness"
+msgstr ""
+
+msgid "Density requires numeric values"
+msgstr ""
+
+msgid "Distribution style"
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+msgid "Show inner box"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
+msgstr ""
 
 #, python-format
 msgid ""
@@ -121,6 +179,9 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
+msgstr ""
+
+msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 #, python-format
@@ -300,6 +361,10 @@ msgstr ""
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid "%(username)s is named in %(setting)s; change that setting before deleting the account."
 msgstr ""
 
 #, python-format
@@ -760,12 +825,6 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -864,9 +923,6 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
-msgstr ""
-
-msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -1482,6 +1538,9 @@ msgstr ""
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
 msgstr ""
 
+msgid "Add condition"
+msgstr ""
+
 msgid "Add cross-filter"
 msgstr ""
 
@@ -1965,9 +2024,6 @@ msgid "Alphabetical"
 msgstr ""
 
 msgid "Already at this version"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets and databases)"
@@ -2979,13 +3035,7 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
-msgid "Box"
-msgstr ""
-
 msgid "Box Plot"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -4211,9 +4261,6 @@ msgstr ""
 msgid "Column name [%s] is duplicated"
 msgstr ""
 
-msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
-msgstr ""
-
 #, python-format
 msgid "Column referenced by aggregate is undefined: %(column)s"
 msgstr ""
@@ -4909,9 +4956,6 @@ msgstr ""
 
 #, python-format
 msgid "Currently rendered: %s"
-msgstr ""
-
-msgid "Curve smoothness"
 msgstr ""
 
 msgid "Custom"
@@ -5914,9 +5958,6 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
-msgid "Density requires numeric values"
-msgstr ""
-
 msgid "Dependencies"
 msgstr ""
 
@@ -6148,9 +6189,6 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
-msgid "Distribution style"
-msgstr ""
-
 msgid "Divider"
 msgstr ""
 
@@ -6255,9 +6293,6 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
 msgid "Drill by"
 msgstr ""
 
@@ -6347,9 +6382,6 @@ msgid "Duration"
 msgstr ""
 
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. Set to -1 to bypass the cache. Note this defaults to the dataset's timeout if undefined."
 msgstr ""
 
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
@@ -8414,6 +8446,9 @@ msgstr ""
 msgid "Ignore time"
 msgstr ""
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr ""
 
@@ -8477,6 +8512,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgstr ""
 
 msgid "In"
 msgstr ""
@@ -8947,6 +8986,9 @@ msgid "Jinja templating"
 msgstr ""
 
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
+msgstr ""
+
+msgid "Join"
 msgstr ""
 
 msgid "July"
@@ -10222,10 +10264,6 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -10274,6 +10312,9 @@ msgid "Name"
 msgstr ""
 
 msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
 msgstr ""
 
 msgid "Name is required"
@@ -11367,6 +11408,9 @@ msgstr ""
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
 msgstr ""
 
+msgid "Partition time-series options are not yet supported on semantic views. Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 
@@ -12274,6 +12318,9 @@ msgid "Remove System Default Theme"
 msgstr ""
 
 msgid "Remove color mapping"
+msgstr ""
+
+msgid "Remove condition"
 msgstr ""
 
 msgid "Remove cross-filter"
@@ -13407,6 +13454,12 @@ msgstr ""
 msgid "Second"
 msgstr ""
 
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
+
 msgid "Secondary"
 msgstr ""
 
@@ -14245,9 +14298,6 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr ""
 
-msgid "Show inner box"
-msgstr ""
-
 msgid "Show label"
 msgstr ""
 
@@ -14984,6 +15034,9 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
+msgid "Superset needs at least one active administrator, and this is the last one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr ""
 
@@ -15653,9 +15706,6 @@ msgid "The distance between cells, in pixels"
 msgstr ""
 
 msgid "The draft changed since your revision; reload it."
-msgstr ""
-
-msgid "The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache."
 msgstr ""
 
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
@@ -16413,6 +16463,9 @@ msgstr ""
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
 msgstr ""
 
+msgid "There was an error connecting to the database"
+msgstr ""
+
 msgid "There was an error creating the group. Please, try again."
 msgstr ""
 
@@ -16949,6 +17002,9 @@ msgstr ""
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
 msgstr ""
 
+msgid "This file contains fields this version of Superset does not recognize"
+msgstr ""
+
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
 
@@ -17106,14 +17162,14 @@ msgid_plural "This semantic layer cannot be deleted because it still contains %s
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
+
 #, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
 msgstr[1] ""
-
-msgid "This semantic layer contains no semantic views. This cannot be undone."
-msgstr ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
@@ -18116,6 +18172,9 @@ msgstr ""
 msgid "Use a log scale for the Y-axis"
 msgstr ""
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr ""
 
@@ -18437,12 +18496,6 @@ msgstr ""
 msgid "Views must be a list of objects"
 msgstr ""
 
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
-
 msgid "Virtual"
 msgstr ""
 
@@ -18684,6 +18737,9 @@ msgstr ""
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr ""
 
+msgid "When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 
@@ -18715,9 +18771,6 @@ msgid "When using this option, default value can't be set. Using this option may
 msgstr ""
 
 msgid "Where to place the ellipsis when a tooltip label is too long. Choose Off to always show the full label, or Start when labels share a common prefix."
-msgstr ""
-
-msgid "Whether the X-axis categories are ordered ascending or descending by the selected sort field."
 msgstr ""
 
 msgid "Whether the progress bar overlaps when there are multiple groups of data"
@@ -19019,6 +19072,9 @@ msgstr ""
 msgid "Y Axis Label"
 msgstr ""
 
+msgid "Y Axis Log Scale"
+msgstr ""
+
 msgid "Y Axis Minimum Interval"
 msgstr ""
 
@@ -19172,6 +19228,9 @@ msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
+msgstr ""
+
+msgid "You cannot delete your own account."
 msgstr ""
 
 #, python-format

@@ -212,6 +212,8 @@ export interface IDatasetPanelProps {
    * Error returned while loading the table metadata
    */
   error?: SupersetError;
+  /** Stable table identity across loading/error remounts. */
+  oauth2RetryKey?: string;
   /**
    * Function used to retry loading the table metadata after error mitigation
    */
@@ -270,6 +272,7 @@ const DatasetPanel = ({
   loading,
   error,
   errorMitigationFunction,
+  oauth2RetryKey,
   datasets,
 }: IDatasetPanelProps) => {
   const hasColumns = columnList.length > 0;
@@ -296,6 +299,7 @@ const DatasetPanel = ({
           <ErrorMessageWithStackTrace
             error={error}
             errorMitigationFunction={errorMitigationFunction}
+            oauth2RetryKey={oauth2RetryKey}
             source="crud"
             subtitle={error.message}
             title={ERROR_TITLE}

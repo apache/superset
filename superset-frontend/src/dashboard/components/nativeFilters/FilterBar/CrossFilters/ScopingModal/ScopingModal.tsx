@@ -18,6 +18,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import {
   DataMaskStateWithId,
@@ -90,7 +91,7 @@ export const ScopingModal = ({
   isVisible,
   closeModal,
 }: ScopingModalProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const chartLayoutItems = useChartLayoutItems();
   const chartLayoutItemMap = useMemo(
     () => createChartLayoutItemMap(chartLayoutItems),

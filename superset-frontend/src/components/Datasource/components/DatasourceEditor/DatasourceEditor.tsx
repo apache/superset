@@ -2545,7 +2545,9 @@ function DatasourceEditor({
           fieldKey="cache_timeout"
           label={t('Cache timeout')}
           description={t(
-            'The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache.',
+            'Duration (in seconds) of the caching timeout for charts of this dataset.' +
+              ' A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache.' +
+              " Note this defaults to the database's timeout, then the global timeout if undefined.",
           )}
           control={<TextControl controlId="cache_timeout" />}
         />
