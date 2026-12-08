@@ -17,8 +17,14 @@
  * under the License.
  */
 import { DatasourceType, Filter, NativeFilterType } from '@superset-ui/core';
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+} from 'spec/helpers/testing-library';
 import type { FormInstance } from '@superset-ui/core/components';
+import selectControlPanel from 'src/filters/components/Select/controlPanel';
 import getControlItemsMap, { ControlItemsProps } from './getControlItemsMap';
 import {
   getControlItems,
@@ -313,3 +319,48 @@ test('passes the datasource type so semantic range filters can require numeric c
     DatasourceType.SemanticView,
   );
 });
+
+const findSelectControl = (name: string) =>
+  selectControlPanel.controlPanelSections
+    .flatMap(section => section?.controlSetRows ?? [])
+    .flat()
+    .find(item => (item as { name?: string })?.name === name);
+
+const renderAutoSelectControl = (controlValues: Record<string, boolean>) => {
+  (getControlItems as jest.Mock).mockReturnValue([
+    findSelectControl('autoSelectSingleValue'),
+  ]);
+  const props = {
+    ...createProps(),
+    filterToEdit: { ...filterMock, controlValues },
+    formFilter: { filterType: 'filter_select', controlValues },
+  };
+  // @ts-expect-error: bypass incomplete formFilter type for test
+  renderControlItems(getControlItemsMap(props));
+  return screen.getByRole('checkbox', {
+    name: /Auto-select when only one value is available/,
+  });
+};
+
+test('the auto-select control is available on a plain Value filter', () => {
+  expect(renderAutoSelectControl({})).toBeEnabled();
+});
+
+test.each(['inverseSelection', 'defaultToFirstItem'])(
+  'the auto-select control is greyed out with a reason while %s is on',
+  async controlName => {
+    const checkbox = renderAutoSelectControl({ [controlName]: true });
+
+    expect(checkbox).toBeDisabled();
+    // The tooltip hangs on the span around the form item; the disabled
+    // checkbox itself takes no pointer events.
+    const tooltipTrigger = checkbox.closest('.ant-form-item')
+      ?.parentElement as HTMLElement;
+    fireEvent.mouseEnter(tooltipTrigger);
+    expect(
+      await screen.findByText(
+        'Not available with "Inverse selection" or "Select first filter value by default".',
+      ),
+    ).toBeInTheDocument();
+  },
+);

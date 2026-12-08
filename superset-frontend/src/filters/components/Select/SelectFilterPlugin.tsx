@@ -56,6 +56,10 @@ import { FilterBarOrientation } from 'src/dashboard/types';
 import { getDataRecordFormatter, getSelectExtraFormData } from '../../utils';
 import { FilterPluginStyle, StatusMessage } from '../common';
 import {
+  getSingleOptionValue,
+  isAutoSelectSingleValueEnabled,
+} from './autoSelect';
+import {
   PluginFilterSelectProps,
   SelectFilterOperatorType,
   SelectValue,
@@ -70,6 +74,8 @@ type DataMaskAction =
         value: SelectValue;
         label?: string;
         excludeFilterValues?: boolean;
+        autoSelected?: boolean;
+        autoSelectPending?: boolean;
       };
     };
 
@@ -103,10 +109,20 @@ function reducer(draft: DataMask, action: DataMaskAction) {
 const StyledSpace = styled(Space)<{
   inverseSelection: boolean;
   appSection: AppSection;
+  autoSelected?: boolean;
 }>`
   display: flex;
   align-items: center;
   width: 100%;
+
+  ${({ autoSelected, theme }) =>
+    autoSelected &&
+    `
+    .select-container .ant-select-selector {
+      border-color: ${theme.colorPrimary} !important;
+      background-color: ${theme.colorPrimaryBg} !important;
+    }
+  `}
 
   .exclude-select {
     width: 100%;
@@ -176,6 +192,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     searchAllOptions,
     operatorType = SelectFilterOperatorType.Exact,
   } = formData;
+  const isAutoSelectEnabled =
+    appSection !== AppSection.FilterConfigModal &&
+    isAutoSelectSingleValueEnabled('filter_select', formData);
 
   const groupby = useMemo(
     () => ensureIsArray(formData.groupby).map(getColumnLabel),
@@ -203,6 +222,15 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // hand still belong to the parent's previous selection, so the first option
   // is only picked once the re-scoped options have loaded.
   const awaitingCascadeReseedRef = useRef(false);
+  // Whether the value a parent change just cleared had been picked
+  // automatically, so the viewer can be told why it disappeared.
+  const clearedAutoPickRef = useRef(false);
+  // The options held when a parent change cleared this filter. They are
+  // still scoped to the parent's previous value, so auto-select waits for
+  // the next ones. Null when the options on hand are already re-scoped.
+  const staleOptionsRef = useRef<typeof data | null>(null);
+  const hasMountedRef = useRef(false);
+  const [showAutoPickCleared, setShowAutoPickCleared] = useState(false);
   const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
@@ -275,7 +303,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [filterBarOrientation]);
 
   const updateDataMask = useCallback(
-    (values: SelectValue) => {
+    (values: SelectValue, { autoSelected = false } = {}) => {
       emptyDefaultRef.current = false;
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
@@ -302,6 +330,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
               ? undefined
               : values,
           excludeFilterValues,
+          // Undefined rather than false so a filter that never used the
+          // option keeps the same state shape as before.
+          autoSelected: autoSelected && values?.length ? true : undefined,
+          autoSelectPending: undefined,
         },
       });
     },
@@ -384,6 +416,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const handleChange = useCallback(
     (value?: SelectValue | number | string) => {
       const values = value === null ? [null] : ensureIsArray(value);
+      setShowAutoPickCleared(false);
 
       if (values.length === 0) {
         userClearedRef.current = true;
@@ -400,6 +433,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     data.length === 0
       ? t('No data')
       : tn('%s option', '%s options', data.length, data.length);
+
+  const isAutoSelected =
+    !!filterState.autoSelected && ensureIsArray(filterState.value).length > 0;
 
   // A capped list reads as the whole set, so a value sitting past the row
   // limit looks like a value that does not exist. Each sentence is only added
@@ -428,8 +464,28 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         </StatusMessage>
       );
     }
+    if (isAutoSelectEnabled && isAutoSelected) {
+      return (
+        <StatusMessage status="info" data-test="auto-selected-hint">
+          {t('Selected automatically (only option)')}
+        </StatusMessage>
+      );
+    }
+    if (isAutoSelectEnabled && showAutoPickCleared) {
+      return (
+        <StatusMessage status="info" data-test="auto-select-cleared-hint">
+          {t('Automatic selection cleared: more than one option is available')}
+        </StatusMessage>
+      );
+    }
     return undefined;
-  }, [filterState.validateMessage, filterState.validateStatus]);
+  }, [
+    filterState.validateMessage,
+    filterState.validateStatus,
+    isAutoSelectEnabled,
+    isAutoSelected,
+    showAutoPickCleared,
+  ]);
 
   const uniqueOptions = useMemo(() => {
     const allOptions = new Set(data.map(el => el[col]));
@@ -514,7 +570,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       !(filterState.value === null && emptyDefaultRef.current)
     ) {
       // Set the filter state value if it is defined
-      updateDataMask(filterState.value);
+      updateDataMask(filterState.value, {
+        autoSelected: !!filterState.autoSelected,
+      });
       return;
     }
 
@@ -593,8 +651,87 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     clearAllTrigger,
   ]);
 
+  // Auto-select on load: a filter nobody has set (no saved, shared, URL or
+  // default value, and not cleared by the viewer) takes its only option. A
+  // parent change is handled by the cascade re-seed below instead, which
+  // waits for the re-scoped options.
+  const hasDefaultValue = ensureIsArray(formData.defaultValue).length > 0;
+  const isValueUnset = filterState.value === undefined;
+  useEffect(() => {
+    if (
+      !isAutoSelectEnabled ||
+      isRefreshing ||
+      clearAllTrigger ||
+      cascadeClearTrigger ||
+      awaitingCascadeReseedRef.current ||
+      !isValueUnset ||
+      hasDefaultValue ||
+      userClearedRef.current ||
+      // Options narrowed by a search are not the filter's option list.
+      searchInput ||
+      settledSearch
+    ) {
+      return;
+    }
+    const singleValue = getSingleOptionValue(data, col);
+    if (singleValue) {
+      updateDataMask(singleValue, { autoSelected: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isAutoSelectEnabled,
+    isRefreshing,
+    clearAllTrigger,
+    cascadeClearTrigger,
+    isValueUnset,
+    hasDefaultValue,
+    data,
+    col,
+    settledSearch,
+  ]);
+
+  // Auto-select after a parent change: once the options re-scoped to the
+  // parent's new value are in, the only option is picked and anything else
+  // leaves the filter cleared until a parent changes again. The options held
+  // when the parent changed still belong to its previous value and are
+  // skipped. A pending state restored from the URL resolves on the options
+  // loaded for it.
+  useEffect(() => {
+    const isPending =
+      awaitingCascadeReseedRef.current || !!filterState.autoSelectPending;
+    if (
+      !isAutoSelectEnabled ||
+      !isPending ||
+      isRefreshing ||
+      cascadeClearTrigger ||
+      data === staleOptionsRef.current
+    ) {
+      return;
+    }
+    awaitingCascadeReseedRef.current = false;
+    staleOptionsRef.current = null;
+    if (filterState.value !== undefined) {
+      // A pick or a clear-all settled the value first.
+      clearedAutoPickRef.current = false;
+      return;
+    }
+    const singleValue = getSingleOptionValue(data, col);
+    if (singleValue) {
+      updateDataMask(singleValue, { autoSelected: true });
+    } else {
+      updateDataMask(null);
+      setShowAutoPickCleared(clearedAutoPickRef.current && data.length > 1);
+    }
+    clearedAutoPickRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, isRefreshing, cascadeClearTrigger, isAutoSelectEnabled]);
+
   useEffect(() => {
     if (!awaitingCascadeReseedRef.current || isRefreshing) {
+      return;
+    }
+    if (isAutoSelectEnabled) {
+      // Settled by the auto-select effect above.
       return;
     }
     if (!defaultToFirstItem || filterState.value !== undefined) {
@@ -616,6 +753,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       updateDataMask(null);
       emptyDefaultRef.current = true;
     }
+    // Runs only when the options change, never on the reset itself, so the
+    // options still scoped to the parent's previous value are never used.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, isRefreshing]);
 
@@ -626,7 +765,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const resetFilter = useCallback(
     (
       onComplete?: (filterId: string) => void,
-      { keepDefaultToFirst = false } = {},
+      { keepDefaultToFirst = false, awaitAutoSelect = false } = {},
     ) => {
       dispatchDataMask({
         type: 'filterState',
@@ -634,9 +773,19 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         filterState: {
           value: undefined,
           label: undefined,
+          autoSelected: undefined,
+          // Tells dependent filters to wait for this one to settle before
+          // fetching their own options.
+          autoSelectPending: awaitAutoSelect || undefined,
         },
       });
-      if (!keepDefaultToFirst) {
+      setShowAutoPickCleared(false);
+      if (awaitAutoSelect) {
+        // Evaluated against the re-scoped options by the re-seed effect; an
+        // earlier clear by the viewer only lasts until a parent changes.
+        userClearedRef.current = false;
+        awaitingCascadeReseedRef.current = true;
+      } else if (!keepDefaultToFirst) {
         updateDataMask(null);
       } else {
         // The cascade asks this filter to resolve to the first option of its
@@ -686,14 +835,26 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     if (cascadeClearTrigger) {
       // A defaultToFirstItem child resolves to the first option of its new
       // scope rather than staying empty: keep the value at undefined so the
-      // init effect re-seeds it once the scoped options arrive.
+      // init effect re-seeds it once the scoped options arrive. An
+      // auto-select child likewise re-evaluates its new options.
+      // The parent's staged change has already unset the value, so the
+      // marker alone tells whether it had been picked automatically.
+      if (isAutoSelectEnabled) {
+        clearedAutoPickRef.current = !!filterState.autoSelected;
+        // A filter first mounted after the parent change has loaded its
+        // options for the parent's new value already.
+        staleOptionsRef.current = hasMountedRef.current ? data : null;
+      }
       resetFilter(onCascadeClearComplete, {
         keepDefaultToFirst: !!formData.defaultToFirstItem,
+        awaitAutoSelect: isAutoSelectEnabled,
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     cascadeClearTrigger,
     formData.defaultToFirstItem,
+    isAutoSelectEnabled,
     onCascadeClearComplete,
     resetFilter,
   ]);
@@ -791,6 +952,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     [appSection, parentRef, showOverflow],
   );
 
+  // Declared after the cascade effect so it still reads false while a
+  // cascade trigger that was set before this filter mounted is consumed.
+  useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
+
   const likeInputPlaceholder = useMemo(() => {
     switch (operatorType) {
       case SelectFilterOperatorType.Contains:
@@ -813,6 +980,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         <StyledSpace
           appSection={appSection}
           inverseSelection={inverseSelection}
+          autoSelected={isAutoSelectEnabled && isAutoSelected}
         >
           {appSection !== AppSection.FilterConfigModal && inverseSelection && (
             <Select

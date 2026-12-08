@@ -62,7 +62,12 @@ import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
 import { useAppSelector } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
-import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
+import {
+  LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED,
+} from 'src/logger/LogUtils';
+import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import {
@@ -332,17 +337,38 @@ const FilterBar: FC<FiltersBarProps> = ({
       setDataMaskSelected(draft => {
         const appliedDataMask = dataMaskApplied[filter.id];
         const isFirstTimeInitialization = !initializedFilters.has(filter.id);
+        const autoSelectEnabled = isAutoSelectSingleValueEnabled(
+          filter.filterType,
+          filter.controlValues,
+        );
+        const prevFilterState = draft[filter.id]?.filterState;
+        const incomingValue = dataMask.filterState?.value;
+        const hasIncomingExtraFormData =
+          !!dataMask.extraFormData &&
+          Object.keys(dataMask.extraFormData).length > 0;
+        // An auto-select filter whose parent changed settles once its
+        // re-scoped options load, either on its only option or on null.
+        const wasAwaitingAutoSelect =
+          autoSelectEnabled && !!prevFilterState?.autoSelectPending;
 
         // A cascade-cleared defaultToFirstItem filter whose cleared value was
         // applied before its new options loaded commits the first option it
         // resolves to, instead of waiting for a second Apply.
         const isAwaitingReseed = awaitingReseedIdsRef.current.has(filter.id);
+        // Likewise an auto-select filter whose pending state was applied
+        // (Apply clicked before it settled, or restored from the URL) commits
+        // the value it settles on, including a cleared one.
+        const resolvesAppliedAutoSelect =
+          autoSelectEnabled &&
+          !!appliedDataMask?.filterState?.autoSelectPending &&
+          appliedDataMask.filterState.value === undefined &&
+          incomingValue !== undefined;
         const resolvesAppliedReseed =
-          isAwaitingReseed &&
-          appliedDataMask?.filterState?.value === undefined &&
-          dataMask.filterState?.value !== undefined &&
-          !!dataMask.extraFormData &&
-          Object.keys(dataMask.extraFormData).length > 0;
+          resolvesAppliedAutoSelect ||
+          (isAwaitingReseed &&
+            appliedDataMask?.filterState?.value === undefined &&
+            incomingValue !== undefined &&
+            hasIncomingExtraFormData);
         if (
           resolvesAppliedReseed ||
           (isAwaitingReseed &&
@@ -351,11 +377,23 @@ const FilterBar: FC<FiltersBarProps> = ({
           awaitingReseedIdsRef.current.delete(filter.id);
         }
 
+        // An auto-select pick made while the dashboard loads is applied like
+        // a default value. A pick that follows a parent change is staged with
+        // the parent's change and applied by Apply.
+        const isAutoSelectedOnLoad =
+          !!dataMask.filterState?.autoSelected &&
+          incomingValue !== undefined &&
+          hasIncomingExtraFormData &&
+          appliedDataMask?.filterState?.value === undefined &&
+          !wasAwaitingAutoSelect &&
+          !cascadeClearedIdsRef.current.has(filter.id);
+
         // Auto-apply when filter has value but empty extraFormData in applied state
         // This fixes the bug where defaultDataMask.filterState.value exists but extraFormData is empty
         // Only auto-apply if: value matches what's applied AND extraFormData is missing in applied but present in incoming
         const needsAutoApply =
           resolvesAppliedReseed ||
+          isAutoSelectedOnLoad ||
           (appliedDataMask?.filterState?.value !== undefined &&
             dataMask.filterState?.value !== undefined &&
             isEqual(
@@ -432,8 +470,41 @@ const FilterBar: FC<FiltersBarProps> = ({
         // change, and must not clear descendants. Persisted values reach the
         // applied state through the sync effect rather than this callback, so
         // any other first emission is a genuine user selection.
+        // An auto-select pick on load is the same kind of seed. One that
+        // resolves a parent change is a real change of this filter's value,
+        // so its own dependents re-evaluate against it.
         const isAutoSeedInit =
-          prevValue === undefined && !!filter.controlValues?.defaultToFirstItem;
+          prevValue === undefined &&
+          (!!filter.controlValues?.defaultToFirstItem ||
+            (!!baseDataMask.filterState?.autoSelected &&
+              !wasAwaitingAutoSelect));
+
+        if (
+          autoSelectEnabled &&
+          prevValue === undefined &&
+          baseDataMask.filterState?.autoSelected
+        ) {
+          dispatch(
+            logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED, {
+              filter_id: filter.id,
+              trigger: wasAwaitingAutoSelect ? 'parent_change' : 'load',
+            }),
+          );
+        } else if (
+          autoSelectEnabled &&
+          prevFilterState?.autoSelected &&
+          Array.isArray(prevValue) &&
+          prevValue.length > 0 &&
+          !baseDataMask.filterState?.autoSelected &&
+          (incomingValue === null ||
+            (Array.isArray(incomingValue) && incomingValue.length === 0))
+        ) {
+          dispatch(
+            logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED, {
+              filter_id: filter.id,
+            }),
+          );
+        }
         // A filter being (re)initialized from persisted state re-emits its own
         // saved mask on mount: first the reducer's empty extraFormData, then
         // its saved clauses. Those synchronization emissions are not user
@@ -473,14 +544,31 @@ const FilterBar: FC<FiltersBarProps> = ({
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
+              // An in-scope auto-select child stages undefined and stays
+              // pending until its plugin has evaluated the re-scoped options;
+              // dependent filters wait for it before fetching their own.
+              const childAwaitsAutoSelect =
+                childInScope &&
+                isAutoSelectSingleValueEnabled(
+                  childFilter?.filterType,
+                  childFilter?.controlValues,
+                );
               // A defaultToFirstItem child stages undefined (not null) so the
               // Select plugin's init effect re-seeds the first option of the
               // newly-scoped set: clearing it to null would leave it empty even
               // though its whole purpose is to resolve to the first value.
               filterState.value = getClearedValue(
                 childFilter?.filterType,
-                childFilter?.controlValues?.defaultToFirstItem,
+                childFilter?.controlValues?.defaultToFirstItem ||
+                  childAwaitsAutoSelect,
               );
+              // The plugin of a pending child still reads the marker to tell
+              // the viewer an automatic pick was cleared.
+              if (!childAwaitsAutoSelect) {
+                filterState.autoSelected = undefined;
+              }
+              filterState.autoSelectPending =
+                childAwaitsAutoSelect || undefined;
               // Out-of-scope descendants are staged Apply-safe: an error
               // status would disable Apply one tab away. Apply still commits
               // their cleared mask (see cascadeClearedIdsRef), so the other

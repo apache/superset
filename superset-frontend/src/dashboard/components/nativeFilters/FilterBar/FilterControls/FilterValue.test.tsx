@@ -596,6 +596,63 @@ test('guard: does not block fetch for a parent without defaultToFirstItem', asyn
   });
 });
 
+const autoSelectParentFilter = createMockFilter({
+  id: 'NATIVE_FILTER-PARENT',
+  filterType: 'filter_select',
+  controlValues: { autoSelectSingleValue: true },
+});
+const stateWithAutoSelectParent = {
+  nativeFilters: {
+    filters: {
+      'NATIVE_FILTER-CHILD': guardChildFilter,
+      'NATIVE_FILTER-PARENT': autoSelectParentFilter,
+    },
+    filterSets: {},
+  },
+};
+
+test('guard: does not fetch while an auto-select parent is settling after its own parent changed', () => {
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: undefined, autoSelectPending: true },
+          extraFormData: {},
+        },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: does not wait on an auto-select parent that has nothing pending', async () => {
+  // On load an auto-select parent with several options keeps no value; its
+  // dependents must still load.
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': { filterState: {}, extraFormData: {} },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+});
+
 test('skips data fetch when cascade parent filters have no values selected', () => {
   // useFilterDependencies returns dependencies with a filter (from parent defaults),
   // but dataMaskSelected has no extraFormData for the parent -- counts disagree, so

@@ -50,6 +50,11 @@ import { FILTER_BAR_TEST_ID } from './utils';
 import FilterBar from '.';
 import { FILTERS_CONFIG_MODAL_TEST_ID } from '../FiltersConfigModal/FiltersConfigModal';
 import * as dataMaskActions from 'src/dataMask/actions';
+import * as loggerActions from 'src/logger/actions';
+import {
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED,
+} from 'src/logger/LogUtils';
 import {
   holdFilterKeyPublish,
   resetFilterKeyHold,
@@ -3210,4 +3215,296 @@ test('an out-of-scope descendant cleared by a cascade stays cleared when its tab
   expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
 
   updateDataMaskSpy.mockRestore();
+});
+
+const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';
+
+/**
+ * A Country parent and an auto-select City child. City options are looked up
+ * per country in `citiesByCountry`; a country whose entry is a promise holds
+ * its response back until the promise resolves.
+ */
+function setupAutoSelectCascade({
+  childValue,
+  childAutoSelected = false,
+  parentValue = ['USA'],
+  citiesByCountry,
+}: {
+  childValue: unknown;
+  childAutoSelected?: boolean;
+  parentValue?: string[];
+  citiesByCountry: Record<string, string[] | Promise<string[]>>;
+}) {
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    const country =
+      Object.keys(citiesByCountry).find(name => body.includes(`"${name}"`)) ??
+      'USA';
+    const cities = await citiesByCountry[country];
+    return {
+      result: [
+        {
+          data: cities.map(city => ({ city })),
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const baseState = createCascadeState();
+  // Single-select, so picking another country replaces the current one.
+  const parentFilter = {
+    ...baseState.nativeFilters.filters[parentId],
+    controlValues: { multiSelect: false },
+  };
+  const autoSelectChild = createFilter({
+    id: autoSelectChildId,
+    name: 'Auto City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { autoSelectSingleValue: true },
+    chartsInScope: [18],
+  });
+  const childMask = createDataMask(
+    autoSelectChildId,
+    childValue,
+    Array.isArray(childValue)
+      ? { filters: [{ col: 'city', op: 'IN', val: childValue }] }
+      : {},
+  );
+  if (childAutoSelected) {
+    (childMask.filterState as Record<string, unknown>).autoSelected = true;
+  }
+  const state = {
+    ...baseState,
+    nativeFilters: {
+      filters: {
+        [parentId]: parentFilter,
+        [autoSelectChildId]: autoSelectChild,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...baseState.dashboardInfo,
+      metadata: {
+        native_filter_configuration: [parentFilter, autoSelectChild],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, parentValue, {
+        filters: [{ col: 'country', op: 'IN', val: parentValue }],
+      }),
+      [autoSelectChildId]: childMask,
+    },
+  };
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  return store;
+}
+
+const appliedChildState = (store: Store) =>
+  (store.getState() as RootState).dataMask[autoSelectChildId];
+
+async function selectParentCountry(country: string) {
+  const parentLabel = await screen.findByText('Country');
+  const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.click(within(parentFormItem).getByRole('combobox'));
+  });
+  const option = await screen.findByText(country);
+  await act(async () => {
+    await userEvent.click(option);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+}
+
+test('an auto-select filter applies its only option on load without Apply', async () => {
+  const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
+  const store = setupAutoSelectCascade({
+    childValue: undefined,
+    citiesByCountry: { USA: ['Champaign'] },
+  });
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await waitFor(() => {
+    expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
+  });
+  expect(appliedChildState(store)?.filterState?.autoSelected).toBe(true);
+  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['Champaign'] },
+  ]);
+  expect(
+    await screen.findByText('Selected automatically (only option)'),
+  ).toBeInTheDocument();
+  expect(logEventSpy).toHaveBeenCalledWith(
+    LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
+    { filter_id: autoSelectChildId, trigger: 'load' },
+  );
+  logEventSpy.mockRestore();
+});
+
+test('clearing an automatic pick with the clear icon is logged and stays cleared', async () => {
+  const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
+  const store = setupAutoSelectCascade({
+    childValue: ['Champaign'],
+    childAutoSelected: true,
+    citiesByCountry: { USA: ['Champaign'] },
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  const childLabel = await screen.findByText('Auto City');
+  const childFormItem = childLabel.closest('.ant-form-item') as HTMLElement;
+  const clearIcon = await waitFor(() => {
+    const icon = childFormItem.querySelector('.ant-select-clear');
+    expect(icon).not.toBeNull();
+    return icon as HTMLElement;
+  });
+  await act(async () => {
+    await userEvent.click(clearIcon);
+  });
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  expect(logEventSpy).toHaveBeenCalledWith(
+    LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED,
+    { filter_id: autoSelectChildId },
+  );
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  logEventSpy.mockRestore();
+});
+
+test('an auto-select filter keeps a value restored from saved or shared state', async () => {
+  const store = setupAutoSelectCascade({
+    childValue: ['Urbana'],
+    citiesByCountry: { USA: ['Champaign'] },
+  });
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(appliedChildState(store)?.filterState?.value).toEqual(['Urbana']);
+  expect(appliedChildState(store)?.filterState?.autoSelected).toBeFalsy();
+});
+
+test('an auto-select pick after a parent change is staged and applied with Apply', async () => {
+  const logEventSpy = jest.spyOn(loggerActions, 'logEvent');
+  const store = setupAutoSelectCascade({
+    childValue: ['Champaign'],
+    childAutoSelected: true,
+    citiesByCountry: { USA: ['Champaign'], UK: ['London'] },
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await selectParentCountry('UK');
+
+  // The pick is staged: the charts still use the applied Champaign.
+  await screen.findByText('London');
+  expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  expect(appliedChildState(store)?.filterState?.value).toEqual(['London']);
+  expect(appliedChildState(store)?.filterState?.autoSelected).toBe(true);
+  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
+  expect(logEventSpy).toHaveBeenCalledWith(
+    LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED,
+    { filter_id: autoSelectChildId, trigger: 'parent_change' },
+  );
+  logEventSpy.mockRestore();
+});
+
+test('a parent change that leaves several options clears the automatic pick', async () => {
+  const store = setupAutoSelectCascade({
+    childValue: ['Champaign'],
+    childAutoSelected: true,
+    citiesByCountry: { USA: ['Champaign'], UK: ['London', 'Leeds'] },
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await selectParentCountry('UK');
+
+  expect(
+    await screen.findByText(
+      'Automatic selection cleared: more than one option is available',
+    ),
+  ).toBeInTheDocument();
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState(store)?.filterState?.autoSelected).toBeFalsy();
+  expect(appliedChildState(store)?.extraFormData).toEqual({});
+});
+
+test('an auto-select child applied before its options load commits the value it settles on', async () => {
+  let releaseUkCities: (cities: string[]) => void = () => {};
+  const ukCities = new Promise<string[]>(resolve => {
+    releaseUkCities = resolve;
+  });
+  const store = setupAutoSelectCascade({
+    childValue: ['Champaign'],
+    childAutoSelected: true,
+    citiesByCountry: { USA: ['Champaign'], UK: ukCities },
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await selectParentCountry('UK');
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+  expect(appliedChildState(store)?.filterState?.value).toBeUndefined();
+  expect(appliedChildState(store)?.filterState?.autoSelectPending).toBe(true);
+
+  await act(async () => {
+    releaseUkCities(['London']);
+    jest.advanceTimersByTime(1000);
+  });
+
+  await waitFor(() => {
+    expect(appliedChildState(store)?.filterState?.value).toEqual(['London']);
+  });
+  expect(appliedChildState(store)?.filterState?.autoSelectPending).toBe(
+    undefined,
+  );
 });

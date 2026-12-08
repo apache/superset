@@ -64,6 +64,7 @@ import {
 } from 'src/dashboard/actions/nativeFilters';
 import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
+import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
 import {
@@ -171,6 +172,16 @@ const FilterValue: FC<FilterValueProps> = ({
         Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
           fId,
           Boolean(f.controlValues?.defaultToFirstItem),
+        ]),
+      ),
+    shallowEqual,
+  );
+  const parentAutoSelect = useSelector(
+    (state: RootState) =>
+      Object.fromEntries(
+        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+          fId,
+          isAutoSelectSingleValueEnabled(f.filterType, f.controlValues),
         ]),
       ),
     shallowEqual,
@@ -329,11 +340,15 @@ const FilterValue: FC<FilterValueProps> = ({
       // Without this, the child fetches unfiltered options before the parent
       // auto-selects, leading to a stale first-value dispatch that never
       // gets corrected because subsequent re-selections are not first-initialization.
+      // An auto-select parent whose own parent just changed is pending the
+      // same way until it has evaluated its re-scoped options.
       const hasDefaultFirstParentPending = transitiveParentIds.some(pId => {
         const parentMask = dataMaskSelected?.[pId];
         return (
-          parentDefaultToFirstItem[pId] &&
-          parentMask?.filterState?.value === undefined
+          parentMask?.filterState?.value === undefined &&
+          (parentDefaultToFirstItem[pId] ||
+            (parentAutoSelect[pId] &&
+              !!parentMask?.filterState?.autoSelectPending))
         );
       });
       if (hasDefaultFirstParentPending) {
@@ -438,6 +453,7 @@ const FilterValue: FC<FilterValueProps> = ({
     transitiveParentIds,
     datasourceMainDttmCol,
     parentDefaultToFirstItem,
+    parentAutoSelect,
     asyncModeOverride,
     requestTimeout,
     retryRequested,

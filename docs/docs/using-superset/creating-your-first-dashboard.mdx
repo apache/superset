@@ -224,6 +224,27 @@ metric columns to floating-point numbers first, as they do for SQL datasets, so
 their results follow normal floating-point rounding. Previously cached chart
 results can retain rounded values until the query is refreshed.
 
+### Selecting the only remaining value of a dashboard filter
+
+A **Value** filter can select its value automatically when only one is left.
+Turn on **Auto-select when only one value is available** in the filter's
+settings. It is off by default and is not available together with
+**Inverse selection** or **Select first filter value by default**.
+
+When the filter has no value and its options narrow to exactly one value, that
+value is selected. The options can be narrowed by a parent filter or by the
+viewer's data access, such as row-level security. A single empty (NULL) value
+is never selected.
+
+- When the dashboard loads, the value is applied like a default value.
+- When a parent filter changes, the value is staged with the parent's change
+  and applied by **Apply filters**. If the parent's new value leaves more than
+  one option, the automatic selection is cleared.
+- The filter is highlighted and shows **Selected automatically (only option)**.
+  A viewer can clear it, and it stays cleared until a parent filter changes.
+- A saved, shared or URL filter state and the filter's default value are never
+  replaced.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers
