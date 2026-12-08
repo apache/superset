@@ -56,14 +56,16 @@ class SqlQueryRenderImpl(SqlQueryRender):
     def render(self, execution_context: SqlJsonExecutionContext) -> str:
         query_model = execution_context.query
         try:
-            # Partition macros only read the tables the access check covered.
-            factory_kwargs: dict[str, Any] = {}
-            if execution_context.allowed_partition_tables is not None:
-                factory_kwargs["allowed_partition_tables"] = (
-                    execution_context.allowed_partition_tables
-                )
             sql_template_processor = self._sql_template_processor_factory(
-                database=query_model.database, query=query_model, **factory_kwargs
+                database=query_model.database, query=query_model
+            )
+            # Macros resolve unqualified table names where the query runs, and
+            # partition macros only read the tables the access check covered.
+            sql_template_processor.set_default_location(
+                query_model.catalog, query_model.schema or None
+            )
+            sql_template_processor.set_allowed_partition_tables(
+                execution_context.allowed_partition_tables
             )
 
             rendered_query = sql_template_processor.process_template(

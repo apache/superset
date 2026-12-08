@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -283,6 +284,49 @@ def test_render_and_authorize_sql_runs_partition_macros_it_checked(
     assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == (
         Table("t", "secret")
     )
+
+
+def test_render_and_authorize_sql_custom_processor_without_kwargs(
+    app_context: None,
+) -> None:
+    """
+    A custom template processor whose ``__init__`` takes no ``**kwargs`` still
+    works: the allowed partition tables are set after construction, not passed
+    to the constructor, and partition macros it did not check are refused.
+    """
+    from superset.exceptions import SupersetParseError
+    from superset.jinja_context import PrestoTemplateProcessor
+
+    class NarrowPrestoTemplateProcessor(PrestoTemplateProcessor):
+        def __init__(self, database: Any, table: Any = None, query: Any = None):
+            super().__init__(database, table=table, query=query)
+
+    database = _presto_database()
+    checked = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
+    unchecked = (
+        "SELECT * FROM t WHERE ds = '{{ presto['latest_partition']('secret.t') }}'"
+    )
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+        mock.patch(
+            "superset.jinja_context.get_template_processors",
+            return_value={"presto": NarrowPrestoTemplateProcessor},
+        ),
+    ):
+        rendered = render_and_authorize_sql(
+            database, checked, {}, catalog=None, schema="main"
+        )
+        with pytest.raises(SupersetParseError):
+            render_and_authorize_sql(
+                database, unchecked, {}, catalog=None, schema="main"
+            )
+
+    assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
+    database.db_engine_spec.latest_partition.assert_called_once()
 
 
 def test_render_and_authorize_sql_database_access_runs_any_partition_macro(

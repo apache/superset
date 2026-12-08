@@ -186,9 +186,9 @@ def get_allowed_partition_tables(sql: str, database: Database) -> set[Table]:
 
     These are the tables named in partition macros that are read from the
     template without rendering, which is what the access check authorizes
-    before rendering. Rendering with this set (see ``get_template_processor``)
-    refuses any other partition macro call, such as one the static read could
-    not see.
+    before rendering. Rendering with this set (see
+    ``BaseTemplateProcessor.set_allowed_partition_tables``) refuses any other
+    partition macro call, such as one the static read could not see.
     """
     try:
         return process_jinja_sql(sql, database, rendered_sql="").tables
@@ -243,11 +243,9 @@ def render_and_authorize_sql(
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
-    processor = get_template_processor(
-        database=database,
-        allowed_partition_tables=get_allowed_partition_tables(sql, database),
-    )
+    processor = get_template_processor(database=database)
     processor.set_default_location(catalog, schema)
+    processor.set_allowed_partition_tables(get_allowed_partition_tables(sql, database))
     rendered_sql = processor.process_template(sql, **template_params)
     security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
     return rendered_sql

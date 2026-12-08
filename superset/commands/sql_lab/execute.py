@@ -222,14 +222,6 @@ class ExecuteSqlCommand(BaseCommand):
 
         db.session.commit()  # pylint: disable=consider-using-transaction
 
-    def _validate_access(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
-    ) -> None:
-        try:
-            self._access_validator.validate(query, template_params)
-        except Exception as ex:
-            raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
-
     def _validate_partition_macro_access(self, query: Query) -> None:
         """
         Check the tables named in partition macros, without rendering.
@@ -255,20 +247,20 @@ class ExecuteSqlCommand(BaseCommand):
 
     def _validate_rendered_access(self, query: Query, rendered_query: str) -> None:
         """
-        Re-authorize the exact SQL that is about to execute.
+        Authorize the exact SQL that is about to execute.
 
-        Pins ``query.executed_sql`` to the literal, already-rendered text so
-        ``security_manager.raise_for_access``'s "prefer executed_sql" path
-        authorizes that exact SQL directly, with no further Jinja
-        re-render (see its docstring). ``executed_sql`` is reset
-        afterwards so the execution path can assign its own final
-        (limited / per-block mutated) SQL.
+        The already-rendered text is handed to the access check as
+        ``rendered_sql``, so it is checked as-is with no further Jinja render,
+        even when it is empty.
         """
-        query.executed_sql = rendered_query
         try:
-            self._validate_access(query, self._execution_context.template_params)
-        finally:
-            query.executed_sql = None
+            self._access_validator.validate(
+                query,
+                self._execution_context.template_params,
+                rendered_sql=rendered_query,
+            )
+        except Exception as ex:
+            raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
     def _set_query_limit_if_required(
         self,

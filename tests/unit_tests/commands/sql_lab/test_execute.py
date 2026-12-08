@@ -43,41 +43,40 @@ def _make_command(**overrides: MagicMock) -> ExecuteSqlCommand:
 
 
 # ---------------------------------------------------------------------------
-# _validate_rendered_access: pin / delegate / reset
+# _validate_rendered_access: hand the rendered text to the check as-is
 # ---------------------------------------------------------------------------
 
 
-def test_validate_rendered_access_authorizes_the_literal_rendered_sql() -> None:
+@pytest.mark.parametrize("rendered", ["SELECT * FROM sales", ""])
+def test_validate_rendered_access_authorizes_the_literal_rendered_sql(
+    rendered: str,
+) -> None:
     """
-    ``_validate_rendered_access`` must pin ``query.executed_sql`` to the
-    already-rendered text *before* delegating to the access validator, so
-    ``raise_for_access``'s "prefer executed_sql" path authorizes exactly
-    the SQL that is about to execute rather than re-rendering the Jinja
-    source (which could pick a different table for a nondeterministic
-    template). Afterwards ``executed_sql`` must be reset so the execution
-    path can assign its own final (limited / per-block mutated) SQL.
+    ``_validate_rendered_access`` hands the already-rendered text to the
+    access validator as ``rendered_sql``, so ``raise_for_access`` checks
+    exactly the SQL that is about to execute rather than rendering the Jinja
+    source again (which could pick a different table for a nondeterministic
+    template). An empty rendering is passed through too, rather than falling
+    back to a render of the source. ``query.executed_sql`` is left alone.
     """
     command = _make_command()
     query = MagicMock()
     query.executed_sql = None
-    seen_executed_sql = []
 
-    def _capture_validate(q: MagicMock, template_params: object) -> None:
-        seen_executed_sql.append(q.executed_sql)
+    command._validate_rendered_access(query, rendered)
 
-    command._access_validator.validate.side_effect = _capture_validate  # type: ignore[attr-defined]  # noqa: E501
-
-    command._validate_rendered_access(query, "SELECT * FROM sales")
-
-    assert seen_executed_sql == ["SELECT * FROM sales"]
+    command._access_validator.validate.assert_called_once_with(  # type: ignore[attr-defined]
+        query,
+        command._execution_context.template_params,
+        rendered_sql=rendered,
+    )
     assert query.executed_sql is None
 
 
-def test_validate_rendered_access_resets_executed_sql_on_denial() -> None:
+def test_validate_rendered_access_raises_forbidden_on_denial() -> None:
     """
-    A denial for the rendered SQL must still surface as
-    ``QueryIsForbiddenToAccessException`` and must not leave
-    ``query.executed_sql`` pinned to the rejected text.
+    A denial for the rendered SQL surfaces as
+    ``QueryIsForbiddenToAccessException``.
     """
     command = _make_command()
     query = MagicMock()
@@ -165,9 +164,9 @@ def test_run_sql_json_exec_from_scratch_checks_the_rendered_sql_once() -> None:
     )
 
     sql_query_render.render.assert_called_once()
-    assert checks == [(None, "SELECT * FROM sales")]
-    # executed_sql is not left pinned; the execution path assigns its own
-    # final value.
+    assert checks == [("SELECT * FROM sales", None)]
+    # executed_sql is not pinned; the execution path assigns its own final
+    # value.
     assert query.executed_sql is None
     sql_json_executor.execute.assert_called_once_with(
         sql_query_render.render.call_args.args[0], "SELECT * FROM sales", None
@@ -185,7 +184,7 @@ def test_run_sql_json_exec_from_scratch_checks_partition_macros_first() -> None:
     )
 
     sql_query_render.render.assert_called_once()
-    assert checks == [("", None), (None, "SELECT * FROM sales")]
+    assert checks == [("", None), ("SELECT * FROM sales", None)]
     sql_json_executor.execute.assert_called_once()
 
 

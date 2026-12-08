@@ -1196,23 +1196,11 @@ class BaseTemplateProcessor:
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
-        allowed_partition_tables: Collection[Table] | None = None,
         **kwargs: Any,
     ) -> None:
-        """
-        :param allowed_partition_tables: When given, partition macros may only
-            read these tables, spelled as ``process_jinja_sql`` reads them from
-            the template; a macro call on any other table raises
-            ``SupersetParseError`` instead of querying it, unless the user can
-            access the whole database. ``None`` leaves the macros unrestricted.
-        """
         self._database = database
         self._query = query
-        self._allowed_partition_tables = (
-            None
-            if allowed_partition_tables is None
-            else frozenset(allowed_partition_tables)
-        )
+        self._allowed_partition_tables: frozenset[Table] | None = None
         self._schema = None
         if query and query.schema:
             self._schema = query.schema
@@ -1254,6 +1242,22 @@ class BaseTemplateProcessor:
         """
         self._catalog = catalog
         self._schema = schema
+
+    def set_allowed_partition_tables(self, tables: Collection[Table] | None) -> None:
+        """
+        Restrict the tables partition macros (e.g. ``latest_partition``) may read.
+
+        When set, partition macros may only read these tables, spelled as
+        ``process_jinja_sql`` reads them from the template; a macro call on any
+        other table raises ``SupersetParseError`` instead of querying it, unless
+        the user can access the whole database. ``None`` leaves the macros
+        unrestricted. Like ``set_default_location``, this is not a constructor
+        argument, so template processors with their own ``__init__`` need no
+        change to support it.
+
+        :param tables: The tables partition macros may read, or ``None``
+        """
+        self._allowed_partition_tables = None if tables is None else frozenset(tables)
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1595,12 +1599,13 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         call (one it could not see, such as a subscript or an alias) does not.
         A user with access to the whole database may read any table.
         """
-        if self._allowed_partition_tables is None:
+        allowed = getattr(self, "_allowed_partition_tables", None)
+        if allowed is None:
             return
         table = Table(
             *[remove_quotes(part.strip()) for part in str(table_name).split(".")[::-1]]
         )
-        if table not in self._allowed_partition_tables and not (
+        if table not in allowed and not (
             security_manager.can_access_database(self._database)
         ):
             raise SupersetParseError(
@@ -1704,17 +1709,8 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
-    allowed_partition_tables: Collection[Table] | None = None,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
-    """
-    Build the template processor for a database.
-
-    :param allowed_partition_tables: Restrict partition macros to these tables
-        (see ``BaseTemplateProcessor``); ``None`` leaves them unrestricted
-    """
-    if allowed_partition_tables is not None:
-        kwargs["allowed_partition_tables"] = allowed_partition_tables
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor

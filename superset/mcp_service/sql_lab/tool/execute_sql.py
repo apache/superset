@@ -42,6 +42,7 @@ from superset.exceptions import (
     OAuth2RedirectError,
     SupersetParseError,
     SupersetSecurityException,
+    SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
 from superset.extensions import event_logger
@@ -194,7 +195,12 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     error=ex.error.message,
                     error_type=ex.error.error_type.value,
                 )
-            except (SupersetParseError, SupersetTemplateException, TemplateError):
+            except (
+                SupersetParseError,
+                SupersetSyntaxErrorException,
+                SupersetTemplateException,
+                TemplateError,
+            ):
                 # Rendering and checking the query parses it, so malformed
                 # Jinja or SQL surfaces here.
                 await ctx.error("Query could not be parsed for access validation")

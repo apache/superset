@@ -6308,16 +6308,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the caller's ``rendered_sql``, then the rendered
+                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
+                # over the text it is about to run), then the rendered
                 # ``executed_sql`` when it is set, so re-validation (results
-                # fetch, CSV / streaming export) authorises against the SQL
-                # that actually ran, not a re-render of the Jinja source with
-                # the wrong (or missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to ``query.sql`` +
-                # ``template_params``. The same rendered SQL must also flow
-                # into engine-spec schema resolution (e.g. Postgres
-                # ``search_path`` detection) so it does not choke on
-                # unrendered ``{{ ... }}`` Jinja.
+                # fetch, CSV / streaming export) authorises against the stored
+                # rendered SQL, not a re-render of the Jinja source with the
+                # wrong (or missing) ``template_params``. Without either, the
+                # check falls back to rendering ``query.sql`` with
+                # ``template_params``. The same rendered SQL also flows into
+                # engine-spec schema resolution (e.g. Postgres ``search_path``
+                # detection) so it does not choke on unrendered ``{{ ... }}``
+                # Jinja.
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
                 if (
