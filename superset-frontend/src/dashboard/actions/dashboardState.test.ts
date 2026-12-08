@@ -719,6 +719,58 @@ describe('dashboardState actions', () => {
   });
 
   // eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
+
+  test('sends viewers as an id array on overwrite when provided', async () => {
+    mockIsFeatureEnabled.mockImplementation(() => false);
+    try {
+      const { getState, dispatch } = setup();
+      saveDashboardRequest(
+        { ...newDashboardData, viewers: [{ id: 3 }, { id: 4 }] },
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+      const body = JSON.parse(putStub.mock.calls[0][0].body);
+      expect(body.viewers).toEqual([3, 4]);
+    } finally {
+      mockIsFeatureEnabled.mockRestore();
+    }
+  });
+
+  test('sends an empty viewers array on overwrite to clear viewers', async () => {
+    mockIsFeatureEnabled.mockImplementation(() => false);
+    try {
+      const { getState, dispatch } = setup();
+      saveDashboardRequest(
+        { ...newDashboardData, viewers: [] },
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+      const body = JSON.parse(putStub.mock.calls[0][0].body);
+      expect(body.viewers).toEqual([]);
+    } finally {
+      mockIsFeatureEnabled.mockRestore();
+    }
+  });
+
+  test('omits viewers on overwrite when not provided', async () => {
+    mockIsFeatureEnabled.mockImplementation(() => false);
+    try {
+      const { getState, dispatch } = setup();
+      saveDashboardRequest(
+        newDashboardData,
+        192,
+        SAVE_TYPE_OVERWRITE,
+      )(dispatch, getState);
+      await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+      const body = JSON.parse(putStub.mock.calls[0][0].body);
+      expect(body).not.toHaveProperty('viewers');
+    } finally {
+      mockIsFeatureEnabled.mockRestore();
+    }
+  });
+
   describe('fetchFaveStar race condition', () => {
     test('dispatches TOGGLE_FAVE_STAR when the dashboard ID still matches', async () => {
       const id = 123;
