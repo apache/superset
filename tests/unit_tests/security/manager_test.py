@@ -2635,6 +2635,30 @@ def test_query_context_modified_drill_by_orderby_blocked(
     assert query_context_modified(qc)
 
 
+def test_query_context_modified_drill_by_orderby_base_axis_label_not_trusted(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A ``BASE_AXIS`` column reference is checked by the column it references,
+    so a different label on it does not make that label a sortable term.
+    """
+    relabeled = {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "ds",
+        "label": "revenue",
+        "expressionType": "SQL",
+        "isColumnReference": True,
+    }
+    query = SimpleNamespace(
+        columns=[relabeled], metrics=[_SUM_NUM], orderby=[["revenue", False]]
+    )
+    qc = _drill_by_ctx(mocker, [query], source_params=_TABLE_SOURCE)
+    assert query_context_modified(qc)
+
+    query.orderby = [["ds", False]]
+    assert not query_context_modified(qc)
+
+
 def test_query_context_modified_drill_by_series_limit_metric(
     mocker: MockerFixture,
 ) -> None:

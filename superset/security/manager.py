@@ -1387,9 +1387,12 @@ def _drill_by_query_rejection(
     # Sorting by one of the query's own metrics or columns (by value or label)
     # or by a saved metric of the source chart reads nothing new. Only labels
     # of ``metrics`` and ``columns`` resolve as such when the query is built.
+    # A ``BASE_AXIS`` column reference was checked by the column it references,
+    # so its label is that column's name, not the label the request gives it.
+    own_columns = [_denormalize_base_axis_column(column) for column in columns]
     query_labels = {
         label
-        for is_metric, values in ((True, _ensure_list(metrics)), (False, columns))
+        for is_metric, values in ((True, _ensure_list(metrics)), (False, own_columns))
         for value in values
         if (label := _get_form_data_item_label(value, is_metric=is_metric))
     }

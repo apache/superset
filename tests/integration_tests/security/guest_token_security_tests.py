@@ -451,6 +451,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         metrics=metrics,
                         orderby=[[metrics[0], False]],
                         is_timeseries=False,
+                        granularity=None,
                         series_limit_metric=None,
                         timeseries_limit_metric=None,
                         result_type="full",
@@ -491,6 +492,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             query = Mock(
                 orderby=[],
                 is_timeseries=False,
+                granularity=None,
                 series_limit_metric=None,
                 timeseries_limit_metric=None,
                 result_type="full",
