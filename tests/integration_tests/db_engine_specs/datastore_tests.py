@@ -422,7 +422,6 @@ class TestDatastoreDbEngineSpec(SupersetTestCase):
         mapping = DatastoreEngineSpec.get_dbapi_exception_mapping()
         assert len(mapping) == 1
 
-        # Verify the mapping key is DefaultCredentialsError
         exception_class = list(mapping.keys())[0]
         assert exception_class.__name__ == "DefaultCredentialsError"
         assert mapping[exception_class] is SupersetDBAPIConnectionError

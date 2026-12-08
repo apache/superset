@@ -236,7 +236,6 @@ class TestSupersetAppInitializer:
         ):
             app_initializer.init_app_in_ctx()
 
-        # Assert that sync_config_to_db was called on the app
         mock_app.sync_config_to_db.assert_called_once()
 
     @patch("superset.core.mcp.core_mcp_injection.initialize_core_mcp_host_tools")

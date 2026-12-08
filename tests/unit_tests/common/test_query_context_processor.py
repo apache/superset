@@ -1742,7 +1742,6 @@ def test_ensure_totals_available_updates_cache_values():
     with patch.object(
         mock_query_context, "get_query_result", return_value=mock_query_result
     ):
-        # Call ensure_totals_available
         processor.ensure_totals_available()
 
         # Now call get_payload which should update cache_values

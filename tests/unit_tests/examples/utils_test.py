@@ -117,7 +117,6 @@ def test_load_contents_builds_correct_import_structure():
         # Verify dataset is discovered with correct key prefix
         assert "datasets/examples/test_example.yaml" in contents
 
-        # Verify dashboard is discovered with correct key prefix
         assert "dashboards/test_example.yaml" in contents
 
         # Verify chart is discovered with correct key prefix

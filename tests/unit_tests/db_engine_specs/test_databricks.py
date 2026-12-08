@@ -443,7 +443,6 @@ def test_oauth2_attributes() -> None:
     assert DatabricksNativeEngineSpec.oauth2_authorization_request_uri == ""
     assert DatabricksNativeEngineSpec.oauth2_token_request_uri == ""
 
-    # Test DatabricksPythonConnectorEngineSpec
     assert DatabricksPythonConnectorEngineSpec.supports_oauth2 is True
     assert DatabricksPythonConnectorEngineSpec.oauth2_scope == "sql"
     assert DatabricksPythonConnectorEngineSpec.oauth2_authorization_request_uri == ""

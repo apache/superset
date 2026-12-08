@@ -3421,7 +3421,6 @@ def test_async_handle_get_result_no_results_backend(
     filter_mock = mock_db_session.query.return_value.filter_by.return_value
     filter_mock.one_or_none.return_value = mock_query
 
-    # Mock results_backend_manager with None backend
     mock_results_backend_manager = MagicMock()
     mock_results_backend_manager.results_backend = None  # No backend configured
 

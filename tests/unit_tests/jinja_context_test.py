@@ -2526,7 +2526,6 @@ def test_metric_macro_embedded_user_skips_base_filter(mocker: MockerFixture) -> 
     env = SandboxedEnvironment(undefined=DebugUndefined)
     assert metric_macro(env, {}, "count", 1) == "COUNT(*)"
 
-    # Verify that find_by_id was called with skip_base_filter=True
     DatasetDAO.find_by_id.assert_called_once_with(1, skip_base_filter=True)
 
 

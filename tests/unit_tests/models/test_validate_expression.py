@@ -41,7 +41,6 @@ class TestValidateExpression:
         # Mock get_from_clause to return a simple table
         self.table.get_from_clause = MagicMock(return_value=(MagicMock(), None))
 
-        # Mock get_sqla_row_level_filters
         self.table.get_sqla_row_level_filters = MagicMock(return_value=[])
 
         # Mock get_template_processor

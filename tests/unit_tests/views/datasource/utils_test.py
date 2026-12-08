@@ -83,7 +83,6 @@ def test_get_samples_raises_security_exception_when_access_denied(
         assert exc_info.value.error.error_type == (
             SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR
         )
-        # Verify raise_for_access was called on the samples context
         mock_samples_context.raise_for_access.assert_called_once()
 
 

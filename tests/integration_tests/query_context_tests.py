@@ -857,7 +857,6 @@ class TestQueryContext(SupersetTestCase):
         # get main query dataframe
         df = query_result.df
 
-        # set time_offsets to query_object
         payload["queries"][0]["time_offsets"] = ["3 years ago", "3 years later"]
         query_context = ChartDataQueryContextSchema().load(payload)
         query_object = query_context.queries[0]
@@ -899,7 +898,6 @@ class TestQueryContext(SupersetTestCase):
         # get main query dataframe
         df = query_result.df
 
-        # set time_offsets to query_object
         payload["queries"][0]["time_offsets"] = ["3 years ago", "3 years later"]
         query_context = ChartDataQueryContextSchema().load(payload)
         query_object = query_context.queries[0]

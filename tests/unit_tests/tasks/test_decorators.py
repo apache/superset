@@ -492,7 +492,6 @@ class TestTaskWrapperCall:
         # Shared tasks require explicit task_key
         call_task_1(123, options=TaskOptions(task_key="test_key"))
 
-        # Verify SubmitTaskCommand.run_with_info was called
         mock_submit_run_with_info.assert_called_once()
 
     @patch("superset.utils.core.get_user_id")
@@ -517,7 +516,6 @@ class TestTaskWrapperCall:
 
         call_task_2(123)
 
-        # Verify SubmitTaskCommand.run_with_info was called
         mock_submit_run_with_info.assert_called_once()
 
     @patch("superset.commands.tasks.update.UpdateTaskCommand.run")

@@ -1161,7 +1161,6 @@ def test_csv_reader_cache_dates_setting():
         file = create_csv_file([["date_col"], ["2023-01-01"]])
         csv_reader.file_to_dataframe(file)
 
-        # Check that cache_dates=True was set
         call_kwargs = mock_pd.read_csv.call_args[1]
         assert call_kwargs.get("cache_dates") is True
 

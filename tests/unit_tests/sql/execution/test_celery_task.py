@@ -891,7 +891,6 @@ def test_store_results_in_backend_default_cache_timeout(
     )
     mocker.patch("superset.sql.execution.celery_task.db.session")
 
-    # Set database cache_timeout to None
     mock_database.cache_timeout = None
 
     payload = {"status": "success", "data": [], "query": {}}

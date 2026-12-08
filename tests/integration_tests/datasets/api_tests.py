@@ -1457,7 +1457,6 @@ class TestDatasetApi(SupersetTestCase):
 
         assert rv.status_code == 200
 
-        # Remove this new column
         data["result"]["columns"].remove(new_column_data)
         rv = self.client.put(uri, json={"columns": data["result"]["columns"]})
         assert rv.status_code == 200

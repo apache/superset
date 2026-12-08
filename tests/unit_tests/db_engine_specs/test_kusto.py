@@ -202,7 +202,6 @@ def test_handle_null_filter() -> None:
     )
     assert str(result_not_null) == "isnotnull(test_column)"
 
-    # Test invalid operator - should raise ValueError
     with pytest.raises(ValueError, match="Invalid null filter operator"):
         KustoKqlEngineSpec.handle_null_filter(test_col, "INVALID_OPERATOR")  # type: ignore[arg-type]
 

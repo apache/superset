@@ -176,7 +176,6 @@ class TestDeleteTagsCommand(SupersetTestCase):
             db.session.commit()
 
 
-# test delete tagged objects command
 class TestDeleteTaggedObjectCommand(SupersetTestCase):
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("with_tagging_system_feature")

@@ -9735,7 +9735,6 @@ class TestDashboardCustomTagsFiltering(SupersetTestCase):
             )
             assert len(custom_only) < len(all_tags), "Should filter out implicit tags"
 
-            # Verify all tags in custom_tags have type=custom
             for tag in custom_only:
                 assert tag.type == TagType.custom, (
                     f"Tag {tag.name} has type {tag.type}, expected TagType.custom"

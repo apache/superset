@@ -1652,7 +1652,6 @@ def test_get_sqla_table_with_catalog(
     # Get the SQLAlchemy table representation
     sqla_table = table.get_sqla_table()
 
-    # Verify expected table name and schema
     assert sqla_table.name == expected_name
     assert sqla_table.schema == expected_schema
 

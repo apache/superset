@@ -876,7 +876,6 @@ class TestPostChartDataApi(BaseTestChartDataApi):
         assert "is_cached" in records[0]
         assert records[0]["is_cached"] == [None]
 
-        # Reset mock for second request
         mock_event_logger.reset_mock()
 
         # Second request without force - should be cached
@@ -1434,7 +1433,6 @@ class TestGetChartDataApi(BaseTestChartDataApi):
         assert "is_cached" in records[0]
         assert records[0]["is_cached"] == [None]
 
-        # Reset mock for second request
         mock_event_logger.reset_mock()
 
         # Second request - should be cached

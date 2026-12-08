@@ -1374,7 +1374,6 @@ def test_get_oauth2_token_without_pkce(mocker: MockerFixture) -> None:
     result = BaseEngineSpec.get_oauth2_token(config, "auth-code")
 
     assert result["access_token"] == "test-access-token"  # noqa: S105
-    # Verify code_verifier is NOT in the request body
     call_kwargs = mock_post.call_args
     request_body = call_kwargs.kwargs.get("json") or call_kwargs.kwargs.get("data")
     assert "code_verifier" not in request_body
