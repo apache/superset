@@ -732,19 +732,9 @@ class ChartDataRestApi(ChartRestApi):
                 )
 
             # return multi-query results bundled as a zip file
-            def _process_data(query_data: Any) -> Any:
-                if result_format == ChartDataResultFormat.CSV:
-                    # CSV data is already encoded to bytes by the query context
-                    # processor, honoring the CSV_EXPORT encoding config.
-                    if isinstance(query_data, str):
-                        encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
-                        return query_data.encode(encoding)
-                return query_data
-
-            files = {
-                f"query_{idx + 1}.{result_format}": _process_data(query["data"])
-                for idx, query in enumerate(materialized_result["queries"])
-            }
+            files = self._build_query_files(
+                materialized_result["queries"], result_format
+            )
             return Response(
                 create_zip(files),
                 headers=generate_download_headers("zip", export_filename),
@@ -790,7 +780,43 @@ class ChartDataRestApi(ChartRestApi):
         return self.response_400(message=f"Unsupported result_format: {result_format}")
 
     @staticmethod
+    def _build_query_files(
+        queries: list[dict[str, Any]],
+        result_format: ChartDataResultFormat,
+        single_file_name: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Name each query's data for a ZIP export.
+
+        Queries are named ``query_<n>.<format>``; a single query is named
+        ``single_file_name`` instead when one is given. CSV data is already
+        encoded to bytes by the query context processor, following the
+        ``CSV_EXPORT`` encoding; any CSV text is encoded the same way.
+
+        :param queries: the materialized queries, each holding its ``data``
+        :param result_format: the export format, used for names and encoding
+        :param single_file_name: the name for the data of a single query
+        :return: the ZIP's files, by name
+        """
+        encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
+
+        def _process_data(query_data: Any) -> Any:
+            if result_format == ChartDataResultFormat.CSV and isinstance(
+                query_data, str
+            ):
+                return query_data.encode(encoding)
+            return query_data
+
+        if single_file_name and len(queries) == 1:
+            return {single_file_name: _process_data(queries[0]["data"])}
+        return {
+            f"query_{idx + 1}.{result_format}": _process_data(query["data"])
+            for idx, query in enumerate(queries)
+        }
+
+    @classmethod
     def _create_csv_with_filters_response(
+        cls,
         queries: list[dict[str, Any]],
         export_filename: str,
         chart_name: str,
@@ -799,37 +825,26 @@ class ChartDataRestApi(ChartRestApi):
         Return the CSV data and a ``filters.csv`` listing the applied filters
         as a ZIP archive.
 
-        A single query's data keeps the export's own name; several queries are
-        named ``query_<n>.csv`` as in the regular multi-query ZIP. The filters
-        file lists each distinct filter once and uses the same encoding and
-        separator as the data files, following ``CSV_EXPORT``.
+        The data files are those of the regular multi-query ZIP, except that a
+        single query's data keeps the export's own name. The filters file lists
+        each distinct filter once and uses the same encoding and separator as
+        the data files, following ``CSV_EXPORT``.
         """
         csv_export = app.config["CSV_EXPORT"]
-        encoding = csv_export.get("encoding", "utf-8")
-
-        def _encode(data: Any) -> Any:
-            # CSV data is already encoded to bytes by the query context
-            # processor; encode any text the same way.
-            return data.encode(encoding) if isinstance(data, str) else data
-
         filters_filename = "filters.csv"
-        if len(queries) == 1:
-            data_filename = f"{export_filename}.csv"
-            if data_filename == filters_filename:
-                data_filename = "data.csv"
-            files = {data_filename: _encode(queries[0]["data"])}
-        else:
-            files = {
-                f"query_{idx + 1}.csv": _encode(query["data"])
-                for idx, query in enumerate(queries)
-            }
+        data_filename = f"{export_filename}.csv"
+        if data_filename == filters_filename:
+            data_filename = "data.csv"
 
+        files = cls._build_query_files(
+            queries, ChartDataResultFormat.CSV, single_file_name=data_filename
+        )
         rows = merge_filter_rows(query.get("filter_rows") for query in queries)
         files[filters_filename] = filters_csv(
             rows,
             chart_name,
             sep=csv_export.get("sep", ","),
-        ).encode(encoding)
+        ).encode(csv_export.get("encoding", "utf-8"))
         return Response(
             create_zip(files),
             headers=generate_download_headers("zip", export_filename),

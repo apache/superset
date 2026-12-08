@@ -2250,6 +2250,30 @@ def test_separate_filters_data_file_never_replaces_filters_file(
     assert b"Country" in files["filters.csv"]
 
 
+def test_build_query_files_names_and_encodes_each_query(app: SupersetApp) -> None:
+    queries = [{"data": "a\n1\n"}, {"data": b"b\n2\n"}]
+
+    with app.test_request_context("/api/v1/chart/data"):
+        csv_files = ChartDataRestApi._build_query_files(
+            queries, ChartDataResultFormat.CSV, single_file_name="chart.csv"
+        )
+        xlsx_files = ChartDataRestApi._build_query_files(
+            [{"data": b"x"}, {"data": b"y"}], ChartDataResultFormat.XLSX
+        )
+        single_file = ChartDataRestApi._build_query_files(
+            queries[:1], ChartDataResultFormat.CSV, single_file_name="chart.csv"
+        )
+
+    encoding = app.config["CSV_EXPORT"].get("encoding", "utf-8")
+    # The single-file name only applies when there is one query.
+    assert csv_files == {
+        "query_1.csv": "a\n1\n".encode(encoding),
+        "query_2.csv": b"b\n2\n",
+    }
+    assert xlsx_files == {"query_1.xlsx": b"x", "query_2.xlsx": b"y"}
+    assert single_file == {"chart.csv": "a\n1\n".encode(encoding)}
+
+
 def test_separate_filters_on_pivoted_csv_returns_zip(app: SupersetApp) -> None:
     result = _csv_result(
         [{"data": b"a\n1\n", "filter_rows": [COUNTRY_ROW]}],
