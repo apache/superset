@@ -195,7 +195,10 @@ def _as_naive_temporal(value: Any) -> tuple[str, Any] | None:
         return None
     if isinstance(value, datetime):
         naive = value.replace(tzinfo=None) if value.tzinfo else value
-        return ("datetime", naive) if naive >= _EXCEL_EPOCH else None
+        # A datetime anywhere on 1900-01-01 is read by xlsxwriter as a bare
+        # time of day -- serial 0.x -- which Excel shows as "1900-01-00".
+        # SQL Server's zero datetime is exactly this value.
+        return ("datetime", naive) if naive >= _EXCEL_EPOCH.replace(day=2) else None
     # datetime is a subclass of date, so this is reached only by plain dates.
     if isinstance(value, date):
         return ("date", value) if value >= _EXCEL_EPOCH.date() else None

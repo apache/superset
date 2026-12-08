@@ -286,13 +286,14 @@ def test_writer_keeps_pre_1900_dates_as_text(tmp_path: Path) -> None:
     writer = StreamingXlsxWriter(path)
     writer.add_sheet(
         "data",
-        ["a", "b", "c", "d"],
+        ["a", "b", "c", "d", "e"],
         [
             [
                 datetime(1800, 1, 2),
                 datetime(1, 1, 1),
                 date(1899, 12, 31),
                 date(1900, 1, 1),
+                datetime(1900, 1, 1),
             ]
         ],
     )
@@ -302,8 +303,10 @@ def test_writer_keeps_pre_1900_dates_as_text(tmp_path: Path) -> None:
     assert row[0] == "1800-01-02T00:00:00"
     assert row[1] == "0001-01-01T00:00:00"
     assert row[2] == "1899-12-31"
-    # The epoch itself is representable and stays a real date.
+    # A plain date on the epoch is representable and stays a real date.
     assert row[3] == datetime(1900, 1, 1, 0, 0)
+    # A *datetime* there is not: xlsxwriter would write serial 0 ("1900-01-00").
+    assert row[4] == "1900-01-01T00:00:00"
 
 
 def test_writer_drops_the_timezone_of_an_aware_timestamp(tmp_path: Path) -> None:
