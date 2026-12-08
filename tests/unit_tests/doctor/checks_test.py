@@ -30,7 +30,18 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.doctor import checks
-from superset.doctor.checks import FAIL, INFO, OK, WARN
+from superset.doctor.checks import (
+    async_queries,
+    auto_refresh,
+    cache_backends,
+    FAIL,
+    housekeeping,
+    INFO,
+    OK,
+    redis_cache,
+    timeouts,
+    WARN,
+)
 
 METASTORE_CACHES = [
     "FILTER_STATE_CACHE_CONFIG",
@@ -51,9 +62,19 @@ def _redis(app_config: dict[str, Any] | None = None, **config: Any) -> Any:
 def _backends(mocker: MockerFixture, **backends: Any) -> None:
     """Replace the live cache backends; unnamed caches are NullCache."""
     null = NullCache()
-    mocker.patch.object(
-        checks, "_cache_backend", side_effect=lambda name: backends.get(name, null)
-    )
+    # Each area module imported the helper, so it is replaced in each of them.
+    for module in (
+        cache_backends,
+        redis_cache,
+        auto_refresh,
+        async_queries,
+        housekeeping,
+    ):
+        mocker.patch.object(
+            module,
+            "_cache_backend",
+            side_effect=lambda name: backends.get(name, null),
+        )
 
 
 def _celery(
@@ -103,7 +124,7 @@ def test_results_are_redacted_when_built() -> None:
 
 def test_cache_backends_of_test_app() -> None:
     """Live backends: the test app has NullCache data and metastore fallbacks."""
-    results = {r.message.split()[0]: r for r in checks.check_cache_backends()}
+    results = {r.message.split()[0]: r for r in cache_backends.check_cache_backends()}
 
     assert results["DATA_CACHE_CONFIG"].status == WARN
     assert results["CACHE_CONFIG"].status == INFO
@@ -111,12 +132,34 @@ def test_cache_backends_of_test_app() -> None:
         assert results[name].message == f"{name} uses SupersetMetastoreCache."
 
 
-def test_cache_backends_reports_backend_class(mocker: MockerFixture) -> None:
-    _backends(mocker, DATA_CACHE_CONFIG=_redis(), CACHE_CONFIG=SimpleCache())
+def test_cache_backends_reports_backend_class(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    files = FileSystemCache(str(tmp_path))
+    _backends(mocker, DATA_CACHE_CONFIG=_redis(), CACHE_CONFIG=files)
 
-    ok = [r.message for r in checks.check_cache_backends() if r.status == OK]
+    ok = [r.message for r in cache_backends.check_cache_backends() if r.status == OK]
     assert "DATA_CACHE_CONFIG uses RedisCache." in ok
-    assert "CACHE_CONFIG uses SimpleCache." in ok
+    assert "CACHE_CONFIG uses FileSystemCache." in ok
+
+
+@pytest.mark.parametrize(
+    "name, status", [("DATA_CACHE_CONFIG", WARN), ("CACHE_CONFIG", INFO)]
+)
+def test_cache_backends_simple_cache_is_per_process(
+    mocker: MockerFixture, name: str, status: str
+) -> None:
+    """Each web server process keeps its own SimpleCache, splitting the hits."""
+    _backends(mocker, **{name: SimpleCache()})
+
+    (result,) = [
+        r
+        for r in cache_backends.check_cache_backends()
+        if r.message.startswith(f"{name} ")
+    ]
+    assert result.status == status
+    assert "per-process cache: each worker has its own copy" in result.message
+    assert "RedisCache" in result.fix
 
 
 @pytest.mark.parametrize(
@@ -162,7 +205,9 @@ def test_cache_backends_required_caches(
 ) -> None:
     _backends(mocker, **{name: backend})
 
-    (result,) = [r for r in checks.check_cache_backends() if r.message.startswith(name)]
+    (result,) = [
+        r for r in cache_backends.check_cache_backends() if r.message.startswith(name)
+    ]
     assert (result.status, result.message) == (status, message)
 
 
@@ -173,7 +218,7 @@ def test_cache_write_round_trip(mocker: MockerFixture) -> None:
     backend = SimpleCache()
     _backends(mocker, DATA_CACHE_CONFIG=backend)
 
-    results = checks.check_cache_write()
+    results = cache_backends.check_cache_write()
 
     assert _statuses(results) == [OK]
     assert results[0].message.startswith("DATA_CACHE_CONFIG: ")
@@ -186,7 +231,7 @@ def test_cache_write_metastore_round_trip(session: Session) -> None:
 
     KeyValueEntry.metadata.create_all(session.get_bind())
 
-    results = checks.check_cache_write()
+    results = cache_backends.check_cache_write()
 
     assert [r.message.split(":")[0] for r in results] == METASTORE_CACHES
     assert set(_statuses(results)) == {OK}
@@ -196,7 +241,7 @@ def test_cache_write_metastore_round_trip(session: Session) -> None:
 def test_cache_write_fails_when_value_is_lost(mocker: MockerFixture) -> None:
     _backends(mocker, DATA_CACHE_CONFIG=MagicMock(get=MagicMock(return_value=None)))
 
-    assert _statuses(checks.check_cache_write()) == [FAIL]
+    assert _statuses(cache_backends.check_cache_write()) == [FAIL]
 
 
 def test_cache_write_fails_on_error(mocker: MockerFixture) -> None:
@@ -204,7 +249,7 @@ def test_cache_write_fails_on_error(mocker: MockerFixture) -> None:
     backend.set.side_effect = ConnectionError("redis://:pw@r/0 refused")
     _backends(mocker, DATA_CACHE_CONFIG=backend)
 
-    (result,) = checks.check_cache_write()
+    (result,) = cache_backends.check_cache_write()
 
     assert result.status == FAIL
     assert result.message == (
@@ -226,7 +271,7 @@ def test_shared_keyspace_empty_prefix_on_celery_db(mocker: MockerFixture) -> Non
         mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r", CACHE_KEY_PREFIX="")
     )
 
-    (result,) = checks.check_shared_keyspace()
+    (result,) = redis_cache.check_shared_keyspace()
 
     assert result.status == WARN
     assert result.message == (
@@ -248,7 +293,7 @@ def test_shared_keyspace_sql_lab_results_backend(
     _celery(mocker, {"broker_url": "redis://r:6379/0"}, results_backend)
     _backends(mocker)
 
-    (result,) = checks.check_shared_keyspace()
+    (result,) = redis_cache.check_shared_keyspace()
     assert result.status == status
     if status == WARN:
         assert result.message.startswith("RESULTS_BACKEND has an empty key prefix")
@@ -259,7 +304,7 @@ def test_shared_keyspace_default_prefix_is_ok(mocker: MockerFixture) -> None:
     _celery(mocker, Celery)
     _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
 
-    assert _statuses(checks.check_shared_keyspace()) == [OK]
+    assert _statuses(redis_cache.check_shared_keyspace()) == [OK]
 
 
 def test_shared_keyspace_same_prefix_is_ok(mocker: MockerFixture) -> None:
@@ -271,7 +316,7 @@ def test_shared_keyspace_same_prefix_is_ok(mocker: MockerFixture) -> None:
         DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r", CACHE_KEY_PREFIX="superset_"),
     )
 
-    assert _statuses(checks.check_shared_keyspace()) == [OK]
+    assert _statuses(redis_cache.check_shared_keyspace()) == [OK]
 
 
 def test_shared_keyspace_other_db_is_ok(mocker: MockerFixture) -> None:
@@ -284,7 +329,7 @@ def test_shared_keyspace_other_db_is_ok(mocker: MockerFixture) -> None:
         ),
     )
 
-    assert _statuses(checks.check_shared_keyspace()) == [OK]
+    assert _statuses(redis_cache.check_shared_keyspace()) == [OK]
 
 
 def test_shared_keyspace_uppercase_broker_and_inherited_host(
@@ -306,7 +351,7 @@ def test_shared_keyspace_uppercase_broker_and_inherited_host(
         ),
     )
 
-    (result,) = checks.check_shared_keyspace()
+    (result,) = redis_cache.check_shared_keyspace()
 
     assert result.message.startswith(
         "CACHE_CONFIG has an empty key prefix on Redis r:6379 db 2, which also "
@@ -323,7 +368,7 @@ def test_shared_keyspace_socket_broker_is_skipped(mocker: MockerFixture) -> None
         ),
     )
 
-    assert _statuses(checks.check_shared_keyspace()) == [OK]
+    assert _statuses(redis_cache.check_shared_keyspace()) == [OK]
 
 
 def test_shared_keyspace_does_not_read_coordination_backend(
@@ -338,7 +383,7 @@ def test_shared_keyspace_does_not_read_coordination_backend(
     _celery(mocker, Celery)
     _backends(mocker)
 
-    assert _statuses(checks.check_shared_keyspace()) == [OK]
+    assert _statuses(redis_cache.check_shared_keyspace()) == [OK]
     coordination.assert_not_called()
 
 
@@ -359,7 +404,7 @@ def test_shared_keyspace_malformed_url_is_info(mocker: MockerFixture) -> None:
 
 def _memory(mocker: MockerFixture, **info: Any) -> MagicMock:
     return mocker.patch.object(
-        checks,
+        redis_cache,
         "_redis_info",
         return_value={"used_memory_human": "10M", "maxmemory_human": "1G", **info},
     )
@@ -386,7 +431,7 @@ def test_redis_memory_policy(
     _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
     _memory(mocker, **info)
 
-    (result,) = checks.check_redis_memory()
+    (result,) = redis_cache.check_redis_memory()
     assert result.status == status
     if broker and status == WARN:
         assert "also holds the Celery broker" in result.message
@@ -421,7 +466,7 @@ def test_redis_memory_coordination_backend(
     _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
     _memory(mocker, maxmemory=1, maxmemory_policy="allkeys-lru")
 
-    results = checks.check_redis_memory()
+    results = redis_cache.check_redis_memory()
     assert _statuses(results) == statuses
     if kind:
         assert results[0].message.startswith(
@@ -449,7 +494,7 @@ def test_redis_memory_coordination_locks_are_evicted_by_volatile_too(
     _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
     _memory(mocker, maxmemory=1, maxmemory_policy=policy)
 
-    (result,) = checks.check_redis_memory()
+    (result,) = redis_cache.check_redis_memory()
     assert result.status == WARN
     assert "separate one" in result.fix
     assert "volatile-* policy" not in result.fix
@@ -459,10 +504,10 @@ def test_redis_memory_errors_are_info_and_redacted(mocker: MockerFixture) -> Non
     _celery(mocker, None)
     _backends(mocker, DATA_CACHE_CONFIG=_redis())
     mocker.patch.object(
-        checks, "_redis_info", side_effect=OSError("redis://:pw@r/0 refused")
+        redis_cache, "_redis_info", side_effect=OSError("redis://:pw@r/0 refused")
     )
 
-    (result,) = checks.check_redis_memory()
+    (result,) = redis_cache.check_redis_memory()
     assert result.status == INFO
     assert result.message == (
         "DATA_CACHE_CONFIG: could not read INFO memory: redis://***@r/0 refused"
@@ -482,7 +527,7 @@ def test_redis_memory_groups_caches_per_server_and_skips_cluster_and_sentinel(
     )
     info = _memory(mocker, maxmemory=1, maxmemory_policy="allkeys-lru")
 
-    results = checks.check_redis_memory()
+    results = redis_cache.check_redis_memory()
     assert _statuses(results) == [INFO, INFO, OK]
     assert results[2].message.startswith("CACHE_CONFIG and DATA_CACHE_CONFIG: ")
     info.assert_called_once()
@@ -493,7 +538,7 @@ def test_redis_memory_without_redis(mocker: MockerFixture) -> None:
     _backends(mocker, DATA_CACHE_CONFIG=SimpleCache())
     info = _memory(mocker)
 
-    assert _statuses(checks.check_redis_memory()) == [OK]
+    assert _statuses(redis_cache.check_redis_memory()) == [OK]
     info.assert_not_called()
 
 
@@ -505,7 +550,7 @@ def test_redis_info_uses_short_timeouts_without_retries(
     pool = mocker.spy(redis, "ConnectionPool")
 
     with pytest.raises(redis.ConnectionError):
-        checks._redis_info(redis.Redis(host="127.0.0.1", port=1))  # noqa: SLF001
+        redis_cache._redis_info(redis.Redis(host="127.0.0.1", port=1))  # noqa: SLF001
 
     kwargs = pool.call_args.kwargs
     assert kwargs["socket_connect_timeout"] == kwargs["socket_timeout"] == 2
@@ -561,7 +606,7 @@ def objects(session: Session) -> dict[str, Any]:
 
 
 def test_cache_timeouts(objects: dict[str, Any]) -> None:
-    zero, bypass = checks.check_cache_timeouts()
+    zero, bypass = timeouts.check_cache_timeouts()
 
     # The soft-deleted chart is not counted.
     assert (zero.status, bypass.status) == (INFO, INFO)
@@ -586,7 +631,7 @@ def test_cache_timeouts_reads_at_most_max_details(objects: dict[str, Any]) -> No
     )
     db.session.flush()
 
-    zero, _bypass = checks.check_cache_timeouts()
+    zero, _bypass = timeouts.check_cache_timeouts()
     assert zero.message.startswith(f"{checks.MAX_DETAILS + 6} charts with")
     assert len(zero.details) == checks.MAX_DETAILS
 
@@ -596,7 +641,7 @@ def test_cache_timeouts_ok(session: Session) -> None:
 
     Dashboard.metadata.create_all(session.get_bind())
 
-    assert _statuses(checks.check_cache_timeouts()) == [OK]
+    assert _statuses(timeouts.check_cache_timeouts()) == [OK]
 
 
 def test_auto_refresh_sql_leaves_out_dashboards_with_refresh_off(
@@ -608,13 +653,13 @@ def test_auto_refresh_sql_leaves_out_dashboards_with_refresh_off(
     titles = {
         title
         for (title,) in db.session.query(Dashboard.dashboard_title).filter(
-            *checks._refresh_filters()  # noqa: SLF001
+            *auto_refresh._refresh_filters()  # noqa: SLF001
         )
     }
 
     # "Off" stores "refresh_frequency": 0; "Broken" is left to the Python check.
     assert titles == {"Ops", "Daily", "Live", "Broken"}
-    assert {d[1] for d in checks._refreshing_dashboards()} == {  # noqa: SLF001
+    assert {d[1] for d in auto_refresh._refreshing_dashboards()} == {  # noqa: SLF001
         "Ops",
         "Daily",
         "Live",
@@ -625,7 +670,7 @@ def test_auto_refresh_force_mode(
     mocker: MockerFixture, objects: dict[str, Any]
 ) -> None:
     mocker.patch.dict(current_app.config, {"DASHBOARD_AUTO_REFRESH_MODE": "force"})
-    (result,) = checks.check_auto_refresh()
+    (result,) = auto_refresh.check_auto_refresh()
 
     assert result.status == INFO
     assert result.message.startswith("2 dashboards with auto refresh under 60")
@@ -633,6 +678,41 @@ def test_auto_refresh_force_mode(
         "Live (every 30s)",
         "Ops (every 10s)",
     ]
+
+
+def test_auto_refresh_force_mode_reads_threshold(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    # A partial override: keys left out keep their default.
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DASHBOARD_AUTO_REFRESH_MODE": "force",
+            "DOCTOR_THRESHOLDS": {"force_refresh_min_seconds": 20},
+        },
+    )
+    (result,) = auto_refresh.check_auto_refresh()
+
+    assert result.message.startswith("1 dashboard with auto refresh under 20")
+    assert checks.threshold("scan_cap", 7) == 7
+
+
+def test_threshold_config_defaults_match_constants() -> None:
+    from superset import config
+    from superset.doctor import events, usage
+
+    assert config.DOCTOR_THRESHOLDS == {
+        "force_refresh_min_seconds": auto_refresh.FORCE_REFRESH_MIN_SECONDS,
+        "scan_cap": events.SCAN_CAP,
+        "min_requests": usage.MIN_REQUESTS,
+        "low_hit_rate": usage.LOW_HIT_RATE,
+        "min_misses": usage.MIN_MISSES,
+        "min_p90_misses": usage.MIN_P90_MISSES,
+        "slow_p90_ms": usage.SLOW_P90_MS,
+        "split_ratio": usage.SPLIT_RATIO,
+        "min_forces": usage.MIN_FORCES,
+        "force_factor": usage.FORCE_FACTOR,
+    }
 
 
 def _fetch_mode(mocker: MockerFixture) -> None:
@@ -653,7 +733,7 @@ def test_auto_refresh_fetch_mode(
     mocker: MockerFixture, objects: dict[str, Any]
 ) -> None:
     _fetch_mode(mocker)
-    (result,) = checks.check_auto_refresh()
+    (result,) = auto_refresh.check_auto_refresh()
 
     # Ops: chart timeout 10 matches its 10s refresh; Live: the dataset's -1
     # bypasses the cache. Daily: "inherits" resolves to 3600 > 300 and
@@ -674,7 +754,7 @@ def test_auto_refresh_fetch_mode_database_timeout(
     objects["database"].cache_timeout = 60
     db.session.flush()
     _fetch_mode(mocker)
-    (result,) = checks.check_auto_refresh()
+    (result,) = auto_refresh.check_auto_refresh()
 
     # "inherits" now resolves to the database's 60s, below the 300s refresh.
     assert not any("inherits" in d for d in result.details)
@@ -686,7 +766,7 @@ def test_auto_refresh_fetch_mode_null_cache(
     mocker.patch.dict(current_app.config, {"DASHBOARD_AUTO_REFRESH_MODE": "fetch"})
     _backends(mocker)
 
-    assert _statuses(checks.check_auto_refresh()) == [OK]
+    assert _statuses(auto_refresh.check_auto_refresh()) == [OK]
 
 
 # ---- async ----------------------------------------------------------------
@@ -710,9 +790,9 @@ def test_async_queries(
     elif data_cache == "redis":
         data_cache = _redis()
     _backends(mocker, DATA_CACHE_CONFIG=data_cache)
-    mocker.patch.object(checks, "is_feature_enabled", return_value=enabled)
+    mocker.patch.object(async_queries, "is_feature_enabled", return_value=enabled)
 
-    assert _statuses(checks.check_async_queries()) == [status]
+    assert _statuses(async_queries.check_async_queries()) == [status]
 
 
 # ---- housekeeping ---------------------------------------------------------
@@ -720,7 +800,7 @@ def test_async_queries(
 
 def test_prune_key_value_not_scheduled(mocker: MockerFixture) -> None:
     _celery(mocker, None)
-    (result,) = checks.check_prune_key_value()
+    (result,) = housekeeping.check_prune_key_value()
 
     assert result.status == INFO
     assert result.message.startswith(
@@ -735,14 +815,14 @@ def test_prune_key_value_matches_task_not_entry_name(
 ) -> None:
     _celery(mocker, {key: {"nightly": {"task": "prune_key_value"}}})
 
-    assert _statuses(checks.check_prune_key_value()) == [OK]
+    assert _statuses(housekeeping.check_prune_key_value()) == [OK]
 
 
 def test_prune_key_value_without_metastore_cache(mocker: MockerFixture) -> None:
     _celery(mocker, None)
     _backends(mocker)
 
-    assert checks.check_prune_key_value()[0].message == (
+    assert housekeeping.check_prune_key_value()[0].message == (
         "No cache uses SupersetMetastoreCache."
     )
 
@@ -783,10 +863,10 @@ def test_row_estimate_error_is_unknown(mocker: MockerFixture) -> None:
 def test_cache_keys_table(mocker: MockerFixture, enabled: bool, status: str) -> None:
     mocker.patch.dict(current_app.config, {"STORE_CACHE_KEYS_IN_METADATA_DB": enabled})
     about = mocker.patch.object(
-        checks, "_about_rows", return_value=" (cache_keys: about 3 million rows)"
+        housekeeping, "_about_rows", return_value=" (cache_keys: about 3 million rows)"
     )
 
-    (result,) = checks.check_cache_keys_table()
+    (result,) = housekeeping.check_cache_keys_table()
     assert result.status == status
     if enabled:
         about.assert_called_once_with("cache_keys")
@@ -858,6 +938,26 @@ def test_run_checks_keeps_details_when_verbose(
 
     (result,) = checks.run_checks(verbose=verbose)
     assert result.details == details
+
+
+def test_run_checks_keeps_action(mocker: MockerFixture) -> None:
+    from dataclasses import asdict
+
+    action = {
+        "object_type": "chart",
+        "object_id": 12,
+        "field": "cache_timeout",
+        "value": 3600,
+    }
+    _registry(
+        mocker,
+        checks.Check("act", "Area", lambda: [checks.Result(WARN, "m", action=action)]),
+        checks.Check("plain", "Area", lambda: [checks.Result(OK, "m")]),
+    )
+
+    with_action, plain = checks.run_checks()
+    assert asdict(with_action)["action"] == action
+    assert asdict(plain)["action"] is None
 
 
 def test_details_are_redacted() -> None:

@@ -27,6 +27,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.doctor import usage
 from superset.doctor.checks import CHECKS, Result, run_checks
+from superset.doctor.events import ACTION
 from superset.doctor.usage import INFO, OK, WARN
 from superset.utils import json
 from superset.utils.log import DBEventLogger
@@ -299,6 +300,64 @@ def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
     )
 
 
+def test_avoidable_misses_action_raises_the_timeout_to_the_longest_repeat_gap(
+    analyze: Any,
+) -> None:
+    analyze.chart_info.return_value = {1: 600}
+    # 8 repeats 10 minutes apart (within the 600 s timeout, so avoidable), then
+    # one 2,640 s after the last write, which a longer timeout would have served.
+    rows = [_miss(ms=100.0, minutes_ago=10 * i) for i in range(9)]
+    rows.append(_miss(ms=100.0, minutes_ago=90 + 34))
+    findings, _ = analyze(rows)
+    avoidable = _checks(findings)["usage_avoidable_misses"]
+    assert avoidable.action == {
+        "object_type": "chart",
+        "object_id": 1,
+        "field": "cache_timeout",
+        "value": 2640,
+    }
+
+
+def test_no_action_when_a_longer_timeout_would_not_help(analyze: Any) -> None:
+    # Every repeat is within the timeout: evictions, not expiry.
+    findings, summary = analyze([_miss(minutes_ago=100 + i) for i in range(10)])
+    assert _checks(findings)["usage_avoidable_misses"].action is None
+    assert summary["charts"][0]["suggested_timeout"] is None
+
+
+def test_suggested_timeout() -> None:
+    chart = usage._Chart(misses_seen=[(None, 1.0, False), (700.4, 1.0, False)])
+    assert usage._suggested_timeout(chart, 600) == 701
+    assert usage._suggested_timeout(chart, 701) is None  # already long enough
+    assert usage._suggested_timeout(chart, 0) is None  # never expires
+    assert usage._suggested_timeout(chart, None) is None
+    assert usage._suggested_timeout(chart, -1) is None  # cache disabled
+    assert usage._suggested_timeout(usage._Chart(), 600) is None  # no gaps
+    long = usage._Chart(misses_seen=[(10 * DAY, 1.0, False)])
+    assert usage._suggested_timeout(long, 600) == DAY  # capped
+    assert usage._suggested_timeout(long, DAY) is None
+
+
+def test_thresholds_come_from_config(analyze: Any, mocker: MockerFixture) -> None:
+    rows = [_miss(minutes_ago=100 + i, queries=[{"i": i}]) for i in range(8)]
+    findings, _ = analyze(rows)
+    assert _checks(findings)["usage_hit_rate"].status == OK  # 8 requests < 20
+    mocker.patch.dict(
+        current_app.config,
+        {"DOCTOR_THRESHOLDS": {"min_requests": 5, "low_hit_rate": 0.9}},
+    )
+    findings, _ = analyze(rows)
+    assert _checks(findings)["usage_hit_rate"].status == WARN
+
+
+def test_event_fields_come_from_the_events_parser() -> None:
+    row = _row(query_ms=[5.0], cache_age_s=[None], user_id=9, queries=[{"a": 1}])
+    event = usage._event(row)
+    assert (event.kind, event.ms, event.user_id) == ("miss", 5.0, 9)
+    assert event.payload is not None
+    assert usage._event(_row(query_ms=[None], cache_age_s=[3])).payload is None
+
+
 def test_findings_ranked_by_avoidable_engine_time(analyze: Any) -> None:
     # Chart 1: many misses, all on distinct payloads, so none avoidable.
     many = [
@@ -349,11 +408,11 @@ def test_read_events_newest_first_within_window(
     Log.metadata.create_all(session.get_bind(), tables=[Log.__table__])
     session.add_all(
         [
-            Log(action=usage.ACTION, dttm=NOW - timedelta(days=10), json="{}"),
-            Log(action=usage.ACTION, dttm=NOW - timedelta(days=2), json="{}"),
+            Log(action=ACTION, dttm=NOW - timedelta(days=10), json="{}"),
+            Log(action=ACTION, dttm=NOW - timedelta(days=2), json="{}"),
             Log(action="other", dttm=NOW - timedelta(days=1), json="{}"),
-            Log(action=usage.ACTION, dttm=NOW - timedelta(days=1), json="{}"),
-            Log(action=usage.ACTION, dttm=NOW, json="{}"),
+            Log(action=ACTION, dttm=NOW - timedelta(days=1), json="{}"),
+            Log(action=ACTION, dttm=NOW, json="{}"),
         ]
     )
     session.flush()
@@ -361,7 +420,7 @@ def test_read_events_newest_first_within_window(
     assert [e.dttm for e in events] == [NOW, NOW - timedelta(days=1)]
     assert (first_id, last_id) == (1, 5)
     assert len(usage._read_events(NOW - timedelta(days=7), 100)[0]) == 3
-    mocker.patch.object(usage, "SCAN_CAP", 2)
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 2}})
     events, first_id, _ = usage._read_events(NOW - timedelta(days=7), 100)
     assert (len(events), first_id) == (2, 4)  # only ids 4 and 5 are scanned
 
