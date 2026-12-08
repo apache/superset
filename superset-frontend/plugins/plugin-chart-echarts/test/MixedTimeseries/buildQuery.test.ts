@@ -474,7 +474,7 @@ test('target A emits a single-query context bound to the chart datasource', () =
   expect(context.datasource).toEqual({ id: 25, type: 'table' });
   expect(context.queries).toHaveLength(1);
 
-  const query = context.queries[0];
+  const [query] = context.queries;
   // Query A's own fields survive; no _b field may leak into the request.
   // With x_axis set, normalizeTimeColumn promotes it to the BASE_AXIS
   // adhoc-column form carrying the shared time grain.
@@ -502,7 +502,7 @@ test('target B emits a single-query context bound to the secondary datasource', 
   expect(context.datasource).toEqual({ id: 42, type: 'table' });
   expect(context.queries).toHaveLength(1);
 
-  const query = context.queries[0];
+  const [query] = context.queries;
   // _b fields are promoted to their base names for the request.
   expect(query.metrics).toEqual(['count']);
   expect(query.extras?.where).toBe("(name in ('c', 'd'))");
@@ -552,7 +552,7 @@ test('target B carries B-side advanced-analytics operators', () => {
     ...formDataMixedChartWithAA,
   };
   const context = buildQuery({ ...formData, _mixed_target: 'B' });
-  const query = context.queries[0];
+  const [query] = context.queries;
 
   // B's time compare and resample settings (not A's) reach B's request.
   expect(query.time_offsets).toEqual(['3 years ago']);

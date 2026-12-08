@@ -76,7 +76,7 @@ jest.mock('@superset-ui/core/components', () => ({
       </button>
     </div>
   ),
-  Loading: () => <div role="status">loading</div>,
+  Loading: () => <output>loading</output>,
 }));
 
 // Import after mocks so controlPanel picks up the stubbed AsyncSelect/Loading.
