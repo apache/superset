@@ -131,9 +131,21 @@ const ChartHolder = ({
     component.meta.sliceNameOverride,
     component.meta.sliceName,
   );
+  const localizedName = useSelector((state: RootState) =>
+    chartId === undefined
+      ? undefined
+      : state.sliceEntities?.slices?.[chartId]?.localized_name,
+  );
+  // Chart localizes only a title equal to the chart name, which a dynamic title
+  // never is, so {{chart_title}} uses the localized name when nothing overrides it.
+  const dynamicBaseTitle =
+    component.meta.sliceNameOverride ||
+    localizedName ||
+    component.meta.sliceName ||
+    '';
   const { title: displayTitle } = useDynamicChartTitle(
     chartId ?? 0,
-    baseTitle,
+    component.meta.dynamicTitle ? dynamicBaseTitle : baseTitle,
     component.meta.dynamicTitle,
   );
   const isFullSize = fullSizeChartId === chartId;

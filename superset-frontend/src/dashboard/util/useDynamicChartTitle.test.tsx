@@ -505,3 +505,54 @@ test.each([
   );
   expect(screen.getByText(expected, { exact: true })).toBeVisible();
 });
+
+test.each([
+  ['falls back for a filter without a scope', undefined, [], 'Revenue'],
+  [
+    'shows a scoped filter',
+    { rootPath: ['ROOT_ID'], excluded: [] },
+    [chartId],
+    'Revenue in Brazil',
+  ],
+])('%s, as the query applies it', (_, scope, chartsInScope, expected) => {
+  // calculateScopes gives a filter without a scope no charts, so the query
+  // never applies it; the title must not show its value either.
+  const country = {
+    ...createSelectNativeFilter('country-filter', 'Country', 'country'),
+    scope,
+    chartsInScope,
+  };
+  const base = makeState();
+  render(
+    <Probe
+      titleConfig={{
+        template: '{{chart_title}} in {{country}}',
+        tokenMappings: { country: country.id },
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        ...base,
+        nativeFilters: {
+          ...base.nativeFilters,
+          filters: { [country.id]: country },
+        },
+        dashboardInfo: {
+          ...base.dashboardInfo,
+          metadata: { native_filter_configuration: [country] },
+        },
+        dataMask: {
+          [country.id]: {
+            id: country.id,
+            filterState: { value: ['Brazil'] },
+            extraFormData: {
+              filters: [{ col: 'country', op: 'IN', val: ['Brazil'] }],
+            },
+          },
+        },
+      },
+    },
+  );
+  expect(screen.getByText(expected, { exact: true })).toBeVisible();
+});

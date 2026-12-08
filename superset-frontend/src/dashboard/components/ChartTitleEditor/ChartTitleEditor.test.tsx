@@ -33,8 +33,22 @@ import UndoRedoKeyListeners from '../UndoRedoKeyListeners';
 
 const chartId = 18;
 const filter = createSelectNativeFilter('country-filter', 'Country');
+const excludedFilter = {
+  ...filter,
+  id: 'excluded',
+  name: 'Excluded',
+  scope: { rootPath: ['ROOT_ID'], excluded: [chartId] },
+};
 const initialState = {
   ...mockState,
+  // DashboardContainer stores the scopes that calculateScopes derives.
+  nativeFilters: {
+    ...mockState.nativeFilters,
+    filters: {
+      [filter.id]: { ...filter, chartsInScope: [chartId] },
+      [excludedFilter.id]: { ...excludedFilter, chartsInScope: [] },
+    },
+  },
   dashboardLayout: {
     past: [],
     future: [],
@@ -53,12 +67,7 @@ const initialState = {
     metadata: {
       native_filter_configuration: [
         filter,
-        {
-          ...filter,
-          id: 'excluded',
-          name: 'Excluded',
-          scope: { rootPath: ['ROOT_ID'], excluded: [chartId] },
-        },
+        excludedFilter,
         { id: 'divider', title: 'Section', type: NativeFilterType.Divider },
       ],
     },

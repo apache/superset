@@ -27,11 +27,7 @@ import {
   getAppliedColumns,
   getRejectedColumns,
 } from '../components/nativeFilters/selectors';
-import { DASHBOARD_ROOT_ID } from './constants';
-import {
-  createChartLayoutItemMap,
-  getChartIdsInFilterScope,
-} from './getChartIdsInFilterScope';
+import { createChartLayoutItemMap } from './getChartIdsInFilterScope';
 import { useChartLayoutItems } from './useChartLayoutItems';
 import {
   getIgnoredDashboardFilterIds,
@@ -82,14 +78,23 @@ export function useDynamicChartTitle(
     if (!enabled) {
       return [];
     }
-    const layoutMap = createChartLayoutItemMap(layoutItems);
-    const chartIds = Array.from(layoutMap.keys());
+    const allSliceIds =
+      sliceIds ?? Array.from(createChartLayoutItemMap(layoutItems).keys());
     const activeFilters = getAllActiveFilters({
       chartConfiguration: chartConfiguration ?? {},
       nativeFilters: nativeFilterState ?? {},
       dataMask: dataMask ?? {},
-      allSliceIds: sliceIds ?? chartIds,
+      allSliceIds,
     });
+    // Use the scope the query uses. A filter without a value has no active
+    // scope, so fall back to the chartsInScope that calculateScopes stored,
+    // where a filter without a scope reaches no charts.
+    const isInChartScope = (filterId: string) =>
+      (
+        activeFilters[filterId]?.scope ??
+        nativeFilterState?.[filterId]?.chartsInScope ??
+        allSliceIds
+      ).includes(chartId);
     // The query skips these filters, so the title must not show their values.
     const ignoredFilterIds = getIgnoredDashboardFilterIds(
       chart?.form_data ?? {},
@@ -116,11 +121,7 @@ export function useDynamicChartTitle(
       .filter(
         (filter): filter is Filter =>
           filter.type === NativeFilterType.NativeFilter &&
-          getChartIdsInFilterScope(
-            filter.scope ?? { rootPath: [DASHBOARD_ROOT_ID], excluded: [] },
-            chartIds,
-            layoutMap,
-          ).includes(chartId),
+          isInChartScope(filter.id),
       )
       .map(filter => {
         const mask = dataMask?.[filter.id];

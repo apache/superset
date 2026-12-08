@@ -49,7 +49,10 @@ import type {
 import { nativeFiltersInfo } from 'src/dashboard/fixtures/mockNativeFilters';
 import newComponentFactory from 'src/dashboard/util/newComponentFactory';
 import { initialState } from 'src/SqlLab/fixtures';
-import { SET_DIRECT_PATH } from 'src/dashboard/actions/dashboardState';
+import {
+  SET_DIRECT_PATH,
+  setEditMode,
+} from 'src/dashboard/actions/dashboardState';
 import {
   enableMobileConsumptionFlag,
   mockMobileMatchMedia,
@@ -518,6 +521,64 @@ test('falls back when the backend rejects a filter in the chart scope', () => {
   expect(screen.getByText('Revenue')).toBeVisible();
   expect(screen.queryByText('Revenue in Brazil')).not.toBeInTheDocument();
 });
+
+test.each([
+  ['the localized chart name', {}, 'Receita overview', 'Revenue'],
+  [
+    'an override instead of the localized name',
+    { sliceNameOverride: 'Local revenue' },
+    'Local revenue overview',
+    'Local revenue',
+  ],
+])(
+  '{{chart_title}} resolves to %s',
+  async (_, override, viewTitle, editTitle) => {
+    // Chart only localizes a title equal to the chart name, which a dynamic
+    // title never is, so the token itself must use the localized name.
+    const store = createMockStore({
+      sliceEntities: {
+        ...mockState.sliceEntities,
+        slices: {
+          ...mockState.sliceEntities.slices,
+          [chartId]: {
+            ...mockState.sliceEntities.slices[chartId],
+            slice_name: 'Revenue',
+            localized_name: 'Receita',
+          },
+        },
+      },
+    });
+    const component = {
+      ...defaultProps.component,
+      meta: {
+        ...defaultProps.component.meta,
+        sliceName: 'Revenue',
+        ...override,
+        dynamicTitle: {
+          template: '{{chart_title}} overview',
+          tokenMappings: {},
+        },
+      },
+    };
+    const { rerender } = renderWrapper(store, { component, isInView: true });
+    expect(screen.getByText(viewTitle, { exact: true })).toBeVisible();
+    // Chart reads edit mode from the store, so switch both, as the app does.
+    act(() => {
+      store.dispatch(setEditMode(true));
+    });
+    rerender(
+      <Provider store={store}>
+        <ChartHolder
+          {...defaultProps}
+          component={component}
+          editMode
+          isInView
+        />
+      </Provider>,
+    );
+    expect(screen.getByText(editTitle, { exact: true })).toBeVisible();
+  },
+);
 
 test('should render empty state', async () => {
   renderWrapper();
