@@ -251,3 +251,58 @@ test('only resamples in period analysis', () => {
     }),
   );
 });
+
+// Raman's example: 1D + asfreq leaves 01-16 and 01-17 empty
+const sparseRecords = [
+  { __timestamp: day('2020-01-15'), gender: 'boy', sum__num: 1 },
+  { __timestamp: day('2020-01-18'), gender: 'boy', sum__num: 2 },
+];
+
+test('cumsum keeps empty bins empty and skips them in the total', () => {
+  const data = transformData(sparseRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1D',
+    resampleMethod: 'asfreq',
+    rollingType: 'cumsum',
+  });
+  // pandas: Series([1, NaN, NaN, 2]).cumsum() -> [1, NaN, NaN, 3]
+  expect(data[0].children.map(child => child.val)).toEqual([1, null, null, 3]);
+});
+
+test('cumsum leaves leading empty bins empty', () => {
+  const data = transformData(dailyRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1MS',
+    resampleMethod: 'asfreq',
+    rollingType: 'cumsum',
+  });
+  expect(data[0].children.map(child => child.val)).toEqual([null, null, null]);
+});
+
+test('rolling sum over only empty bins is 0 when min_periods is 0', () => {
+  const data = transformData(sparseRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1D',
+    resampleMethod: 'asfreq',
+    rollingType: 'sum',
+    rollingPeriods: 2,
+  });
+  // pandas: Series([1, NaN, NaN, 2]).rolling(2, min_periods=0).sum()
+  expect(data[0].children.map(child => child.val)).toEqual([1, 1, 0, 2]);
+  const mean = transformData(sparseRecords, {
+    ...base,
+    groupbyLabels: ['gender'],
+    timeSeriesOption: 'adv_anal',
+    resampleRule: '1D',
+    resampleMethod: 'asfreq',
+    rollingType: 'mean',
+    rollingPeriods: 2,
+  });
+  expect(mean[0].children.map(child => child.val)).toEqual([1, 1, null, 2]);
+});

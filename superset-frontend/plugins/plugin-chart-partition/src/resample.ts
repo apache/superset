@@ -127,6 +127,26 @@ export function isResampleMethod(method: string): method is ResampleMethod {
 const startOfDay = (time: number) => Math.floor(time / DAY) * DAY;
 
 /**
+ * Mirrors the backend's `MAX_RESAMPLE_ROWS`
+ * (superset/utils/pandas_postprocessing/resample.py): a rule that would
+ * produce more bins than this is rejected instead of building them all.
+ */
+export const MAX_RESAMPLE_BINS = 1_000_000;
+
+/** bin labels `0 .. count - 1`, after checking the count against the cap */
+function buildLabels(
+  count: number,
+  label: (index: number) => number,
+): number[] {
+  if (count > MAX_RESAMPLE_BINS) {
+    throw new Error(
+      `Resample rule would project ${count} rows, exceeding the limit of ${MAX_RESAMPLE_BINS} rows`,
+    );
+  }
+  return Array.from({ length: count }, (_, index) => label(index));
+}
+
+/**
  * Calendar anchors are numbered: anchor `k` is the k-th week ending on a
  * Sunday, or the k-th month / quarter / year counted from year 0.
  */
@@ -173,9 +193,9 @@ function planBins(freq: Frequency, first: number, last: number): ResamplePlan {
     const origin = startOfDay(first);
     const start = origin + Math.floor((first - origin) / freq.step) * freq.step;
     const binOf = (time: number) => Math.floor((time - start) / freq.step);
-    const labels = Array.from(
-      { length: binOf(last) + 1 },
-      (_, index) => start + index * freq.step,
+    const labels = buildLabels(
+      binOf(last) + 1,
+      index => start + index * freq.step,
     );
     return { labels, binOf };
   }
@@ -184,7 +204,7 @@ function planBins(freq: Frequency, first: number, last: number): ResamplePlan {
     const firstIndex = periodIndex(freq, first);
     const binOf = (time: number) =>
       Math.floor((periodIndex(freq, time) - firstIndex) / n);
-    const labels = Array.from({ length: binOf(last) + 1 }, (_, index) =>
+    const labels = buildLabels(binOf(last) + 1, index =>
       anchorTime(freq, firstIndex + index * n),
     );
     return { labels, binOf };
@@ -194,7 +214,7 @@ function planBins(freq: Frequency, first: number, last: number): ResamplePlan {
   const firstEdge = periodIndex(freq, first) - n;
   const binOf = (time: number) =>
     Math.ceil((periodIndex(freq, time) - firstEdge) / n) - 1;
-  const labels = Array.from({ length: binOf(last) + 1 }, (_, index) =>
+  const labels = buildLabels(binOf(last) + 1, index =>
     anchorTime(freq, firstEdge + (index + 1) * n),
   );
   return { labels, binOf };

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { buildResampler } from '../src/resample';
+import { buildResampler, MAX_RESAMPLE_BINS } from '../src/resample';
 
 // Expected values below were produced with pandas 3.1
 // (`pd.Series(values, index).resample(rule).<method>()`).
@@ -145,4 +145,30 @@ test('rejects rules and methods the legacy engine did not support', () => {
   expect(() => buildResampler(times, '1D', 'interpolate')).toThrow(
     "Resample method 'interpolate' is not supported.",
   );
+});
+
+test('caps the bin count like the backend MAX_RESAMPLE_ROWS', () => {
+  const start = utc('2020-01-01T00:00');
+  const second = 1000;
+  // exactly MAX_RESAMPLE_BINS one-second bins are allowed
+  expect(
+    buildResampler(
+      [start, start + (MAX_RESAMPLE_BINS - 1) * second],
+      '1S',
+      'sum',
+    ).labels,
+  ).toHaveLength(MAX_RESAMPLE_BINS);
+  // one more is rejected before any label is built
+  expect(() =>
+    buildResampler([start, start + MAX_RESAMPLE_BINS * second], '1S', 'sum'),
+  ).toThrow('exceeding the limit of 1000000 rows');
+  // ~1.58M minute bins over three years
+  expect(() =>
+    buildResampler([start, utc('2023-01-01T00:00')], '1T', 'asfreq'),
+  ).toThrow('exceeding the limit');
+  // calendar rules are capped too (~3.3M months up to the last valid date)
+  expect(() => buildResampler([0, 8.64e15], '1MS', 'sum')).toThrow(
+    'exceeding the limit',
+  );
+  expect(MAX_RESAMPLE_BINS).toBe(1_000_000);
 });

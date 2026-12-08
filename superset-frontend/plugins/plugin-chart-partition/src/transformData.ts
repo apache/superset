@@ -199,11 +199,14 @@ function applyRolling(
       const window = values
         .slice(start, index + 1)
         .filter((v): v is number => v != null);
-      if (window.length < Math.max(minPeriods, 1)) {
+      if (window.length < minPeriods) {
         return null;
       }
+      // like pandas, a sum over a window of only nulls is 0 when
+      // min_periods is 0, while mean and std have no value there
       const sum = window.reduce((acc, v) => acc + v, 0);
       if (rollingType === 'sum') return sum;
+      if (window.length === 0) return null;
       const mean = sum / window.length;
       if (rollingType === 'mean') return mean;
       if (window.length < 2) return null;
@@ -213,9 +216,12 @@ function applyRolling(
       return Math.sqrt(variance);
     });
   } else if (rollingType === 'cumsum') {
+    // like pandas cumsum: empty positions stay empty and are skipped in
+    // the running total
     let running = 0;
     result = values.map(value => {
-      running += value ?? 0;
+      if (value == null || Number.isNaN(value)) return null;
+      running += value;
       return running;
     });
   }
