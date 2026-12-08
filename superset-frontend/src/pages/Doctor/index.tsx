@@ -153,7 +153,8 @@ function ResultAction({
     };
 
   // The suggestion carries the value shown in the confirmation, so the server
-  // refuses the change if the object was edited since.
+  // refuses the change if the object was edited since. The chart API returns
+  // cache_timeout as a string, the dataset API as a number.
   const confirm = () =>
     SupersetClient.get({
       endpoint: `/api/v1/${action.object_type}/${action.object_id}`,
@@ -163,7 +164,10 @@ function ResultAction({
           object_type: action.object_type,
           object_id: action.object_id,
           field: action.field,
-          current: json.result[action.field] ?? null,
+          current:
+            json.result[action.field] == null
+              ? null
+              : Number(json.result[action.field]),
           proposed: action.value,
         }),
       )

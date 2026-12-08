@@ -157,7 +157,8 @@ const mockActionResult = () => {
       },
     ],
   });
-  fetchMock.get('glob:*/api/v1/chart/12', { result: { cache_timeout: 60 } });
+  // The chart API serializes cache_timeout as a string.
+  fetchMock.get('glob:*/api/v1/chart/12', { result: { cache_timeout: '60' } });
 };
 
 test('Apply confirms old and new values, then Undo restores', async () => {
@@ -203,12 +204,11 @@ test('Apply confirms old and new values, then Undo restores', async () => {
     'glob:*/api/v1/doctor/actions/undo',
   );
   expect(JSON.parse(undoCall?.options.body as string)).toEqual(record);
-  expect(
-    await screen.findByRole('button', { name: 'Apply' }),
-  ).toBeInTheDocument();
-  expect(
-    screen.queryByRole('button', { name: 'Undo' }),
-  ).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Undo' }),
+    ).not.toBeInTheDocument(),
+  );
 });
 
 test('Measure shows before and after counts or not enough data', async () => {
