@@ -16,8 +16,7 @@
 # under the License.
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
 from flask_babel import gettext as __
@@ -33,7 +32,6 @@ from superset.sql.parse import process_jinja_sql, SQLScript, Table
 
 if TYPE_CHECKING:
     from superset.models.core import Database
-    from superset.models.sql_lab import Query
 
 DATABASE_KEYS = [
     "allow_file_upload",
@@ -243,14 +241,13 @@ def render_and_authorize_sql(
     if has_partition_macros(sql, database):
         security_manager.raise_for_access(**access_kwargs, rendered_sql="")
 
-    # The processor reads the schema (and catalog) a query runs in from
-    # ``query``, so unqualified tables in partition macros resolve where the
-    # access check resolved them.
+    # Unqualified tables in partition macros resolve where the access check
+    # resolved them, and partition macros only read the tables it covered.
     processor = get_template_processor(
         database=database,
-        query=cast("Query", SimpleNamespace(schema=schema, catalog=catalog)),
         allowed_partition_tables=get_allowed_partition_tables(sql, database),
     )
+    processor.set_default_location(catalog, schema)
     rendered_sql = processor.process_template(sql, **template_params)
     security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
     return rendered_sql

@@ -893,22 +893,21 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         database: Database,
         query: Query,
         template_params: Optional[dict[str, Any]] = None,
-        *,
-        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
 
         This method simply uses the parent method after checking that the query
-        cannot rebind the schema used to resolve unqualified table names. SQL that
-        is already rendered is checked as-is, since rendering it again can yield
-        different text from the text that runs.
+        cannot rebind the schema used to resolve unqualified table names.
         """
-        script = (
-            SQLScript(query.sql, database.db_engine_spec.engine)
-            if rendered
-            else process_jinja_sql(query.sql, database, template_params).script
+        cls.raise_for_default_schema_change(
+            process_jinja_sql(query.sql, database, template_params).script
         )
+
+        return super().get_default_schema_for_query(database, query, template_params)
+
+    @classmethod
+    def raise_for_default_schema_change(cls, script: SQLScript) -> None:
         if script.changes_default_schema():
             raise SupersetSecurityException(
                 SupersetError(
@@ -919,10 +918,6 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
                     level=ErrorLevel.ERROR,
                 )
             )
-
-        return super().get_default_schema_for_query(
-            database, query, template_params, rendered=rendered
-        )
 
     @classmethod
     def adjust_engine_params(

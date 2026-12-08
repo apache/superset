@@ -22,10 +22,9 @@ import traceback
 import uuid
 from collections.abc import Callable
 from contextlib import closing, nullcontext
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import cache, partial
 from sys import getsizeof
-from types import SimpleNamespace
 from typing import Any, cast, Optional, TYPE_CHECKING, TypeVar, Union
 
 import backoff
@@ -293,7 +292,10 @@ def apply_ctas(query: Query, parsed_statement: S) -> S:
     Apply CTAS/CVAS.
     """
     if not query.tmp_table_name:
-        start_dttm = datetime.fromtimestamp(query.start_time)
+        # ``start_time`` holds epoch milliseconds, read back as a ``Decimal``.
+        start_dttm = datetime.fromtimestamp(
+            float(query.start_time) / 1000, tz=timezone.utc
+        )
         prefix = f"tmp_{query.user_id}_table"
         query.tmp_table_name = start_dttm.strftime(f"{prefix}_%Y_%m_%d_%H_%M_%S")
 
@@ -557,22 +559,13 @@ def execute_sql_statements(  # noqa: C901
     # schema the engine actually uses at runtime -- engines without dynamic-schema
     # support ignore the request's selected schema -- so both controls match the
     # execution path instead of a schema that may never apply.
-    #
-    # The resolution reads ``rendered_query`` (the text that runs) rather than
-    # the query's Jinja source, so the template is not rendered again here.
     effective_schema = ""
     if disallowed_tables or rls_enabled:
-        effective_schema = database.get_default_schema_for_query(
-            cast(
-                Query,
-                SimpleNamespace(
-                    sql=rendered_query,
-                    schema=query.schema,
-                    catalog=query.catalog,
-                ),
-            ),
-            rendered=True,
-        )
+        # ``get_default_schema_for_query`` renders ``query.sql`` without the
+        # request's template parameters, so also check the rendered query,
+        # which is what runs.
+        db_engine_spec.raise_for_default_schema_change(parsed_script)
+        effective_schema = database.get_default_schema_for_query(query)
 
     # A query without a schema still reads unqualified tables through the
     # connection's search path, so RLS and schema-qualified denylist entries

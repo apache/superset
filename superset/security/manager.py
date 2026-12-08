@@ -6343,7 +6343,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
-                    rendered=use_rendered_sql,
                 )
                 parse_result = process_jinja_sql(
                     typed_query.sql or "",
@@ -6351,6 +6350,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     parse_template_params,
                     rendered_sql=rendered_sql,
                 )
+                # The resolver above may render ``rendered_sql`` again, which
+                # can drop text the engine still runs, so the engine's schema
+                # gate also checks the rendered text as parsed here.
+                if use_rendered_sql:
+                    database.db_engine_spec.raise_for_default_schema_change(
+                        parse_result.script
+                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and

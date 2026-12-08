@@ -2563,8 +2563,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
 ) -> None:
     """``_resolve_query_schema`` resolves through the query-aware
     ``get_default_schema_for_query`` (which runs per-query engine security gates),
-    handing it a transient probe Query that carries the rendered SQL, schema and
-    catalog, flagged as already rendered so it is read as-is."""
+    handing it a transient probe Query that carries the request's SQL, schema,
+    catalog and template params."""
     from superset.models.sql_lab import Query
     from superset.sql.execution.executor import SQLExecutor
 
@@ -2583,8 +2583,7 @@ def test_resolve_query_schema_uses_query_aware_resolution(
     assert probe.sql == "SELECT 1"
     assert probe.schema == "explicit"
     assert probe.catalog == "cat"
-    assert template_params is None
-    assert resolve_mock.call_args.kwargs == {"rendered": True}
+    assert template_params == {"p": 1}
 
 
 def test_resolve_query_schema_omits_blank_schema(
@@ -4155,3 +4154,58 @@ def test_generate_cache_key_tracks_fetch_memory_budget(
     capped_key = executor._generate_cache_key("SELECT * FROM t", options)
     current_app.config["BQ_FETCH_MAX_MB"] = budget
     assert executor._generate_cache_key("SELECT * FROM t", options) != capped_key
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_render_reads_partitions_in_the_selected_schema(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so the render reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.sql.execution.executor import SQLExecutor
+    from superset.sql.parse import Table
+
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    latest_partition = mocker.patch.object(
+        PrestoEngineSpec, "latest_partition", return_value=(["ds"], ["2024-01-01"])
+    )
+
+    original_script, *_ = SQLExecutor(database)._prepare_sql(
+        "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        QueryOptions(catalog="hive", schema="selected", template_params={}),
+    )
+
+    assert "'2024-01-01'" in original_script.format()
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_prepare_checks_the_rendered_script_for_search_path_changes(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The Postgres ``search_path`` check runs on the script that executes, not
+    only on a second render of the template, which can differ from the first.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    renders = iter(range(1, 10))
+    mocker.patch(
+        "superset.jinja_context.context_addons",
+        return_value={"render_number": lambda: next(renders)},
+    )
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        SQLExecutor(database)._prepare_sql(
+            "{% if render_number() == 1 %}SET search_path TO other;{% endif %}"
+            "SELECT * FROM t",
+            QueryOptions(schema="public", template_params={}),
+        )

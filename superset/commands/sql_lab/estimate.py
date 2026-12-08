@@ -146,11 +146,12 @@ class QueryEstimationCommand(BaseCommand):
         catalog: str | None = None
         effective_schema = ""
         if disallowed_tables or rls_enabled:
+            # The resolver below checks a render of the source; also check the
+            # text that is estimated.
+            db_engine_spec.raise_for_default_schema_change(parsed_script)
             catalog = self._catalog or self._database.get_default_catalog()
-            # ``sql`` is already rendered, so it is resolved without
-            # template params rather than rendered again.
             resolved_schema = self._database.resolve_query_default_schema(
-                sql, self._schema, catalog, rendered=True
+                self._sql, self._schema, catalog, self._template_params
             )
             # An explicit schema still wins for matching/RLS targeting; otherwise
             # fall back to the runtime-resolved default.

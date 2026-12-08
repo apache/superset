@@ -148,9 +148,7 @@ async def _run_mcp(rec: Recorder, sql: str, template_params: Any) -> None:
 
     def fake_execute(sql_text: str, options: Any) -> QueryResult:
         executor = SQLExecutor(database)
-        rec.executed.append(
-            executor._render_sql_template(sql_text, options.template_params)
-        )
+        rec.executed.append(executor._render_sql_template(sql_text, options))
         return QueryResult(
             status=QueryStatus.SUCCESS,
             statements=[],
@@ -443,4 +441,4 @@ def test_sqllab_execute_runs_partition_macros_it_checked(recorder: Recorder) -> 
     # yet), then the rendered text is checked and executed.
     assert recorder.executed == ["SELECT * FROM t WHERE ds = '2024-01-01'"]
     assert recorder.checked == ["", recorder.executed[0]]
-    assert latest_partition.call_args.kwargs["table"] == Table("t", "analytics")
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "analytics", "hive")
