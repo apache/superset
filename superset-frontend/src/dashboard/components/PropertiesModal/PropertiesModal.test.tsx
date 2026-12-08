@@ -1023,6 +1023,82 @@ const ALLOWED = { auto_refresh_allowed: true };
 const PROHIBITED_DEFAULT_ERROR =
   'A default of 5 minutes is set, but auto-refresh is off. Pick "Don\'t refresh".';
 
+const toastsOfType = (
+  store: ReturnType<typeof createStore>,
+  toastType: string,
+) =>
+  (
+    store.getState() as unknown as {
+      messageToasts: { toastType: string; text: string }[];
+    }
+  ).messageToasts
+    .filter(toast => toast.toastType === toastType)
+    .map(toast => toast.text);
+
+test("saving only Don't refresh over a malformed stored policy warns that the policy is still invalid", async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const { store } = await renderRefreshModal({
+    refresh_frequency: 60,
+    auto_refresh_policy: {
+      auto_refresh_allowed: 'false',
+      minimum_refresh_interval: 60,
+      maximum_refresh_interval: 3600,
+    },
+  });
+  await openRefresh();
+  await userEvent.click(screen.getByRole('radio', { name: "Don't refresh" }));
+
+  const body = await save(put);
+
+  expect(body.auto_refresh_policy.auto_refresh_allowed).toBe('false');
+  await waitFor(() =>
+    expect(toastsOfType(store, 'WARNING_TOAST')).toEqual([
+      'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
+    ]),
+  );
+  expect(toastsOfType(store, 'SUCCESS_TOAST')).toEqual([]);
+});
+
+test('a save that leaves a valid policy shows the saved confirmation', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  const { store } = await renderRefreshModal({
+    refresh_frequency: 0,
+    auto_refresh_policy: { auto_refresh_allowed: false },
+  });
+
+  await save(put);
+
+  await waitFor(() =>
+    expect(toastsOfType(store, 'SUCCESS_TOAST')).toEqual([
+      'The dashboard has been saved',
+    ]),
+  );
+  expect(toastsOfType(store, 'WARNING_TOAST')).toEqual([]);
+});
+
+test('the invalid-settings banner drops "You can still Save" while a blocking error is shown', async () => {
+  await renderRefreshModal({
+    refresh_frequency: 60,
+    auto_refresh_policy: {
+      auto_refresh_allowed: 'false',
+      minimum_refresh_interval: 60,
+      maximum_refresh_interval: 3600,
+    },
+  });
+  await openRefresh();
+  const blocked =
+    'These saved refresh settings are invalid. Fix them in Advanced settings.';
+  const permitted =
+    'These saved refresh settings are invalid. You can still Save. Fix them in Advanced settings.';
+  expect(await screen.findByText(blocked)).toBeInTheDocument();
+  expect(screen.queryByText(permitted)).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'A default of 1 minute is set, but auto-refresh is off. Pick "Don\'t refresh".',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('no policy with a Custom 45 saves exactly as in existing', async () => {
   const put = mockPut().mockResolvedValue(new Response('{}'));
   await renderRefreshModal({ refresh_frequency: 45 });

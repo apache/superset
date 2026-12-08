@@ -188,9 +188,15 @@ const RefreshSection = ({
     <Alert
       id={policyWarningId}
       type="warning"
-      message={t(
-        'These saved refresh settings are invalid. You can still Save. Fix them in Advanced settings.',
-      )}
+      message={
+        Object.values(errors).some(Boolean)
+          ? t(
+              'These saved refresh settings are invalid. Fix them in Advanced settings.',
+            )
+          : t(
+              'These saved refresh settings are invalid. You can still Save. Fix them in Advanced settings.',
+            )
+      }
       description={
         <Flex vertical>
           {otherWarnings.map(([field, message]) => (

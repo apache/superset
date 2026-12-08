@@ -65,6 +65,7 @@ import { StandardModal, useModalValidation } from 'src/components/Modal';
 import { announceIfDeferred } from 'src/core/deferredWrites';
 import {
   validateRefreshFrequency,
+  isMalformedRefreshPolicy,
   POLICY_KEY,
   RefreshBoundKey,
   isPlainObject,
@@ -97,6 +98,7 @@ type PropertiesModalProps = {
   onSubmit?: (params: Record<string, any>) => void;
   addSuccessToast: (message: string) => void;
   addDangerToast: (message: string) => void;
+  addWarningToast: (message: string) => void;
   onlyApply?: boolean;
   renderExtraFields?: (context: {
     assetId: number;
@@ -126,6 +128,7 @@ type DashboardInfo = {
 const PropertiesModal = ({
   addSuccessToast,
   addDangerToast,
+  addWarningToast,
   colorScheme: currentColorScheme,
   dashboardId,
   dashboardInfo: currentDashboardInfo,
@@ -556,6 +559,9 @@ const PropertiesModal = ({
         ...morePutProps,
       };
 
+      const savedPolicyMalformed =
+        refreshPolicyEnabled &&
+        isMalformedRefreshPolicy(jsonMetadataObj[POLICY_KEY]);
       putChangeCount.current = refreshPolicy.changeCount.current;
       SupersetClient.put({
         endpoint: `/api/v1/dashboard/${dashboardId}`,
@@ -572,7 +578,15 @@ const PropertiesModal = ({
         dispatch(dashboardSaveSucceeded(dashboardId));
         onSubmit(onSubmitProps);
         onHide();
-        addSuccessToast(t('The dashboard has been saved'));
+        if (savedPolicyMalformed) {
+          addWarningToast(
+            t(
+              'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
+            ),
+          );
+        } else {
+          addSuccessToast(t('The dashboard has been saved'));
+        }
       }, handleErrorResponse);
     }
   };
