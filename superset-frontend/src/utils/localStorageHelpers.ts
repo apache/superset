@@ -62,7 +62,12 @@ export enum LocalStorageKeys {
 }
 
 export type LocalStorageValues = {
-  archive__last_type: 'chart' | 'dashboard' | 'dataset' | null;
+  archive__last_type:
+    | 'chart'
+    | 'dashboard'
+    | 'dataset'
+    | 'semantic_view'
+    | null;
   db: object | null;
   chart_split_sizes: [number, number];
   controls_width: number;

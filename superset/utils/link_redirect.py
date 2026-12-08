@@ -126,25 +126,36 @@ def process_html_links(html_content: str) -> str:
 _URL_STRIPPED_CONTROL_CHARS = re.compile(r"[\t\n\r]|%09|%0[ADad]")
 
 
+def normalize_redirect_url(url: str) -> str:
+    """
+    Return *url* in the form a browser will parse it, so the safety check and
+    the value that is ultimately emitted agree on a single string.
+
+    Browsers (per the WHATWG URL spec) drop the TAB/LF/CR characters that the
+    URL parser removes (plus their percent-encoded forms, which some browsers
+    also strip when following a ``Location`` header) and treat backslashes as
+    forward slashes in special schemes, while urllib does neither. Applying
+    both transformations up front means :func:`is_safe_redirect_url` inspects
+    the same string a caller should emit, rather than a stricter normalized
+    form diverging from a looser original.
+    """
+    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", url.strip())
+    return stripped.replace("\\", "/")
+
+
 def is_safe_redirect_url(url: str) -> bool:
     """
     Return True if *url* is an internal Superset URL (safe to redirect to
     without showing a warning).
+
+    The URL is first run through :func:`normalize_redirect_url`; callers that
+    act on a safe result must emit that same normalized form so the check and
+    the emission agree.
     """
     if not url or not url.strip():
         return False
 
-    # Normalize the URL the same way a browser will before parsing: drop
-    # the TAB/LF/CR characters that the WHATWG URL parser removes, plus
-    # their percent-encoded forms (which some browsers also strip when
-    # following a Location header).
-    stripped = _URL_STRIPPED_CONTROL_CHARS.sub("", url.strip())
-
-    # WHATWG URL parsers treat backslashes as forward slashes in special
-    # schemes, while urllib does not. Normalize backslashes to slashes before
-    # every structural check, mirroring Django's
-    # ``url_has_allowed_host_and_scheme``.
-    normalized = stripped.replace("\\", "/")
+    normalized = normalize_redirect_url(url)
 
     # Block protocol-relative URLs (any leading mix of slash and backslash)
     if normalized.startswith("//"):

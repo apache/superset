@@ -40,6 +40,11 @@ from werkzeug.exceptions import (
     Unauthorized,
 )
 
+from superset.commands.database.exceptions import (
+    DatabaseTestConnectionFailedError,
+    DatabaseTestConnectionUnexpectedError,
+)
+from superset.commands.exceptions import CommandInvalidError, UpdateFailedError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2Error,
@@ -311,6 +316,104 @@ class TestShowSupersetException:
         assert response.status_code == 500
         assert response.content_type.startswith("text/html")
         mock_send_file.assert_called_once()
+
+
+class TestShowCommandErrors:
+    def _build_app_with_handlers(self) -> Flask:
+        test_app = Flask(__name__)
+        test_app.config["DEBUG"] = False
+        Babel(test_app)
+        set_app_error_handlers(test_app)
+
+        @test_app.route("/invalid")
+        def invalid_view() -> FlaskResponse:
+            raise CommandInvalidError("bad bundle")
+
+        @test_app.route("/failed")
+        def failed_view() -> FlaskResponse:
+            raise UpdateFailedError()
+
+        return test_app
+
+    @pytest.mark.parametrize("accept", ["text/html", "*/*"])
+    def test_4xx_command_error_keeps_status_and_json_for_html_accept(self, accept: str):
+        client = self._build_app_with_handlers().test_client()
+
+        with patch("superset.views.error_handling.send_file") as mock_send_file:
+            response = client.get("/invalid", headers={"Accept": accept})
+
+        assert response.status_code == 422
+        assert response.content_type.startswith("application/json")
+        mock_send_file.assert_not_called()
+
+    def test_5xx_command_error_serves_branded_page_for_html_accept(self):
+        client = self._build_app_with_handlers().test_client()
+
+        with patch(
+            "superset.views.error_handling.send_file",
+            return_value=Response("<html>500</html>", mimetype="text/html"),
+        ) as mock_send_file:
+            response = client.get("/failed", headers={"Accept": "text/html"})
+
+        assert response.status_code == 500
+        assert response.content_type.startswith("text/html")
+        mock_send_file.assert_called_once()
+
+    def test_5xx_command_error_returns_json_for_json_accept(self):
+        client = self._build_app_with_handlers().test_client()
+
+        response = client.get("/failed", headers={"Accept": "application/json"})
+
+        assert response.status_code == 500
+        assert response.content_type.startswith("application/json")
+
+
+class TestShowUnexpectedExceptionTestConnectionLogging:
+    """
+    Expected test-connection failures log at DEBUG; the unexpected catch-all
+    keeps its WARNING and traceback.
+    """
+
+    @staticmethod
+    def _errors() -> list[SupersetError]:
+        return [
+            SupersetError(
+                message="boom",
+                error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ]
+
+    @staticmethod
+    def _run(error: Exception, caplog: pytest.LogCaptureFixture) -> list[Any]:
+        test_app = Flask(__name__)
+        test_app.config["DEBUG"] = False
+        Babel(test_app)
+        set_app_error_handlers(test_app)
+
+        @test_app.route("/err")
+        def err_view() -> FlaskResponse:
+            raise error
+
+        with caplog.at_level(logging.DEBUG, logger="superset.views.error_handling"):
+            test_app.test_client().get("/err")
+        return [r for r in caplog.records if r.name == "superset.views.error_handling"]
+
+    def test_failed_error_logs_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        records = self._run(DatabaseTestConnectionFailedError(self._errors()), caplog)
+        assert records
+        assert all(r.levelno == logging.DEBUG for r in records)
+
+    def test_unexpected_error_keeps_warning_with_traceback(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        try:
+            raise DatabaseTestConnectionUnexpectedError(self._errors())
+        except DatabaseTestConnectionUnexpectedError as ex:
+            records = self._run(ex, caplog)
+        assert any(
+            r.levelno == logging.WARNING and r.exc_info is not None for r in records
+        )
 
 
 class TestShowHttpException:

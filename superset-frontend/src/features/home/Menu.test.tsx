@@ -649,7 +649,7 @@ test('should render the Bug Report link when available', async () => {
   expect(bugReport).toHaveAttribute('href', bug_report_url);
 });
 
-test('should render the Login link when user is anonymous', async () => {
+test('should render the Sign in link when user is anonymous', async () => {
   useSelectorMock.mockReturnValue({ roles: user.roles });
   const {
     data: {
@@ -663,7 +663,7 @@ test('should render the Login link when user is anonymous', async () => {
     useRouter: true,
     useTheme: true,
   });
-  const login = await screen.findByText('Login');
+  const login = await screen.findByText('Sign in');
   expect(login).toHaveAttribute('href', user_login_url);
 });
 
@@ -881,144 +881,142 @@ test('brand link falls back to brand.path when theme brandLogoUrl is absent', as
 // already has the root stripped — the value the production Router will then
 // safely re-prepend.
 
-describe('brand link single-prefix regressions (subdirectory deployment)', () => {
-  beforeEach(() => {
-    observedGenericLinkTo = null;
-  });
+test('brand link hands a root-stripped path to GenericLink when brand.path arrives already rooted (SPA route)', async () => {
+  observedGenericLinkTo = null;
+  applicationRootMock.mockReturnValue('/superset');
+  staticAssetsPrefixMock.mockReturnValue('/superset');
+  useSelectorMock.mockReturnValue({ roles: user.roles });
 
-  test('brand link hands a root-stripped path to GenericLink when brand.path arrives already rooted (SPA route)', async () => {
-    applicationRootMock.mockReturnValue('/superset');
-    staticAssetsPrefixMock.mockReturnValue('/superset');
-    useSelectorMock.mockReturnValue({ roles: user.roles });
-
-    const propsWithRootedBrand = {
-      ...mockedProps,
-      isFrontendRoute: () => true,
-      data: {
-        ...mockedProps.data,
-        brand: {
-          ...mockedProps.data.brand,
-          path: '/superset/welcome/',
-          icon: '/superset/static/assets/images/superset-logo-horiz.png',
-        },
+  const propsWithRootedBrand = {
+    ...mockedProps,
+    isFrontendRoute: () => true,
+    data: {
+      ...mockedProps.data,
+      brand: {
+        ...mockedProps.data.brand,
+        path: '/superset/welcome/',
+        icon: '/superset/static/assets/images/superset-logo-horiz.png',
       },
-    };
+    },
+  };
 
-    render(<Menu {...propsWithRootedBrand} />, {
-      useRedux: true,
-      useQueryParams: true,
-      useRouter: true,
-      useTheme: true,
-    });
-
-    // Wait for the mocked GenericLink to render.
-    await screen.findByRole('link', {
-      name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
-    });
-    expect(observedGenericLinkTo).toBe('/welcome/');
+  render(<Menu {...propsWithRootedBrand} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
   });
 
-  test('brand link is single-prefix when brand.path arrives already rooted (non-SPA route)', async () => {
-    applicationRootMock.mockReturnValue('/superset');
-    staticAssetsPrefixMock.mockReturnValue('/superset');
-    useSelectorMock.mockReturnValue({ roles: user.roles });
+  // Wait for the mocked GenericLink to render.
+  await screen.findByRole('link', {
+    name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
+  });
+  expect(observedGenericLinkTo).toBe('/welcome/');
+});
 
-    const propsWithRootedBrand = {
-      ...mockedProps,
-      isFrontendRoute: () => false,
-      data: {
-        ...mockedProps.data,
-        brand: {
-          ...mockedProps.data.brand,
-          path: '/superset/welcome/',
-          icon: '/superset/static/assets/images/superset-logo-horiz.png',
-        },
+test('brand link is single-prefix when brand.path arrives already rooted (non-SPA route)', async () => {
+  observedGenericLinkTo = null;
+  applicationRootMock.mockReturnValue('/superset');
+  staticAssetsPrefixMock.mockReturnValue('/superset');
+  useSelectorMock.mockReturnValue({ roles: user.roles });
+
+  const propsWithRootedBrand = {
+    ...mockedProps,
+    isFrontendRoute: () => false,
+    data: {
+      ...mockedProps.data,
+      brand: {
+        ...mockedProps.data.brand,
+        path: '/superset/welcome/',
+        icon: '/superset/static/assets/images/superset-logo-horiz.png',
       },
-    };
+    },
+  };
 
-    render(<Menu {...propsWithRootedBrand} />, {
-      useRedux: true,
-      useQueryParams: true,
-      useRouter: true,
-      useTheme: true,
-    });
-
-    const brandLink = await screen.findByRole('link', {
-      name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
-    });
-    expect(brandLink).toHaveAttribute('href', '/superset/welcome/');
-    const brandImg = brandLink.querySelector('img');
-    expect(brandImg).toHaveAttribute(
-      'src',
-      '/superset/static/assets/images/superset-logo-horiz.png',
-    );
+  render(<Menu {...propsWithRootedBrand} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
   });
 
-  test('brand link strips a nested application root before handing to GenericLink', async () => {
-    applicationRootMock.mockReturnValue('/preset/superset');
-    staticAssetsPrefixMock.mockReturnValue('/preset/superset');
-    useSelectorMock.mockReturnValue({ roles: user.roles });
+  const brandLink = await screen.findByRole('link', {
+    name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
+  });
+  expect(brandLink).toHaveAttribute('href', '/superset/welcome/');
+  const brandImg = brandLink.querySelector('img');
+  expect(brandImg).toHaveAttribute(
+    'src',
+    '/superset/static/assets/images/superset-logo-horiz.png',
+  );
+});
 
-    const propsWithRootedBrand = {
-      ...mockedProps,
-      isFrontendRoute: () => true,
-      data: {
-        ...mockedProps.data,
-        brand: {
-          ...mockedProps.data.brand,
-          path: '/preset/superset/welcome/',
-          icon: '/preset/superset/static/assets/images/superset-logo-horiz.png',
-        },
+test('brand link strips a nested application root before handing to GenericLink', async () => {
+  observedGenericLinkTo = null;
+  applicationRootMock.mockReturnValue('/preset/superset');
+  staticAssetsPrefixMock.mockReturnValue('/preset/superset');
+  useSelectorMock.mockReturnValue({ roles: user.roles });
+
+  const propsWithRootedBrand = {
+    ...mockedProps,
+    isFrontendRoute: () => true,
+    data: {
+      ...mockedProps.data,
+      brand: {
+        ...mockedProps.data.brand,
+        path: '/preset/superset/welcome/',
+        icon: '/preset/superset/static/assets/images/superset-logo-horiz.png',
       },
-    };
+    },
+  };
 
-    render(<Menu {...propsWithRootedBrand} />, {
-      useRedux: true,
-      useQueryParams: true,
-      useRouter: true,
-      useTheme: true,
-    });
-
-    await screen.findByRole('link', {
-      name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
-    });
-    expect(observedGenericLinkTo).toBe('/welcome/');
+  render(<Menu {...propsWithRootedBrand} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
   });
 
-  test('brand link from theme.brandLogoHref hands a root-stripped path to GenericLink when already rooted', async () => {
-    applicationRootMock.mockReturnValue('/superset');
-    staticAssetsPrefixMock.mockReturnValue('/superset');
-    useSelectorMock.mockReturnValue({ roles: user.roles });
-
-    useThemeMock.mockReturnValue({
-      ...CoreTheme.supersetTheme,
-      brandLogoUrl: '/superset/static/assets/images/custom-logo.png',
-      brandLogoHref: '/superset/welcome/',
-    });
-
-    render(<Menu {...mockedProps} />, {
-      useRedux: true,
-      useQueryParams: true,
-      useRouter: true,
-      useTheme: true,
-    });
-
-    const brandLink = await screen.findByRole('link', {
-      name: /apache superset/i,
-    });
-    // The internal brand logo link goes through StyledBrandLink -> GenericLink
-    // -> react-router <Link>. The production Router re-prepends the app root, so
-    // the value handed to GenericLink must already be stripped to avoid a
-    // doubled /superset/superset/... href. (Real-basename coverage of the
-    // resulting rendered href lives in Menu.subdirectory.test.tsx.)
-    expect(observedGenericLinkTo).toBe('/welcome/');
-    expect(brandLink).toHaveAttribute('href', '/welcome/');
-    const brandImg = brandLink.querySelector('img');
-    expect(brandImg).toHaveAttribute(
-      'src',
-      '/superset/static/assets/images/custom-logo.png',
-    );
+  await screen.findByRole('link', {
+    name: new RegExp(propsWithRootedBrand.data.brand.alt, 'i'),
   });
+  expect(observedGenericLinkTo).toBe('/welcome/');
+});
+
+test('brand link from theme.brandLogoHref hands a root-stripped path to GenericLink when already rooted', async () => {
+  observedGenericLinkTo = null;
+  applicationRootMock.mockReturnValue('/superset');
+  staticAssetsPrefixMock.mockReturnValue('/superset');
+  useSelectorMock.mockReturnValue({ roles: user.roles });
+
+  useThemeMock.mockReturnValue({
+    ...CoreTheme.supersetTheme,
+    brandLogoUrl: '/superset/static/assets/images/custom-logo.png',
+    brandLogoHref: '/superset/welcome/',
+  });
+
+  render(<Menu {...mockedProps} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+
+  const brandLink = await screen.findByRole('link', {
+    name: /apache superset/i,
+  });
+  // The internal brand logo link goes through StyledBrandLink -> GenericLink
+  // -> react-router <Link>. The production Router re-prepends the app root, so
+  // the value handed to GenericLink must already be stripped to avoid a
+  // doubled /superset/superset/... href. (Real-basename coverage of the
+  // resulting rendered href lives in Menu.subdirectory.test.tsx.)
+  expect(observedGenericLinkTo).toBe('/welcome/');
+  expect(brandLink).toHaveAttribute('href', '/welcome/');
+  const brandImg = brandLink.querySelector('img');
+  expect(brandImg).toHaveAttribute(
+    'src',
+    '/superset/static/assets/images/custom-logo.png',
+  );
 });
 
 // --- Active tab highlighting (regression tests for issue #36403) ---
@@ -1033,15 +1031,13 @@ describe('brand link single-prefix regressions (subdirectory deployment)', () =>
 const getMenuItemByText = (text: string): HTMLElement | null =>
   screen.getByText(text).closest('li');
 
-// Scoped in a describe so the route-resetting afterEach only applies to these
-// tests and does not leak into the rest of the file.
-describe('active tab highlighting (regression #36403)', () => {
-  afterEach(() => {
-    // Reset the route so a pushed path does not leak into the next test.
-    window.history.pushState({}, '', '/');
-  });
+function resetMenuRoute() {
+  // Reset the route so a pushed path does not leak into the next test.
+  window.history.pushState({}, '', '/');
+}
 
-  test('highlights the active top-level tab on a matching route (English)', async () => {
+test('highlights the active top-level tab on a matching route (English)', async () => {
+  try {
     useSelectorMock.mockReturnValue({ roles: user.roles });
     window.history.pushState({}, '', '/dashboard/list/');
 
@@ -1056,9 +1052,50 @@ describe('active tab highlighting (regression #36403)', () => {
     expect(getMenuItemByText('Dashboards')).toHaveClass(
       'ant-menu-item-selected',
     );
-  });
+  } finally {
+    resetMenuRoute();
+  }
+});
 
-  test('highlights the active top-level tab when the label is localized', async () => {
+test.each([
+  ['/canvas/list/', 'the canvas list'],
+  ['/canvas/q3-sales-review/', 'a canvas'],
+])('highlights the Canvases tab on %s (%s)', async route => {
+  try {
+    useSelectorMock.mockReturnValue({ roles: user.roles });
+    window.history.pushState({}, '', route);
+    const props = {
+      ...mockedProps,
+      data: {
+        ...mockedProps.data,
+        menu: [
+          ...mockedProps.data.menu,
+          {
+            name: 'Canvases',
+            icon: 'fa-object-group',
+            label: 'Canvases',
+            url: '/canvas/list/',
+          },
+        ],
+      },
+    };
+
+    render(<Menu {...props} />, {
+      useRedux: true,
+      useQueryParams: true,
+      useRouter: true,
+      useTheme: true,
+    });
+
+    await screen.findByText('Canvases');
+    expect(getMenuItemByText('Canvases')).toHaveClass('ant-menu-item-selected');
+  } finally {
+    resetMenuRoute();
+  }
+});
+
+test('highlights the active top-level tab when the label is localized', async () => {
+  try {
     // Russian locale: the FAB `name` stays the stable English identifier while
     // the displayed `label` is translated. Highlighting must still work.
     const localizedProps = {
@@ -1083,15 +1120,19 @@ describe('active tab highlighting (regression #36403)', () => {
 
     await screen.findByText('Дашборды');
     expect(getMenuItemByText('Дашборды')).toHaveClass('ant-menu-item-selected');
-  });
+  } finally {
+    resetMenuRoute();
+  }
+});
 
-  test.each([
-    ['/tablemodelview/list/', 'the legacy FAB dataset list route'],
-    ['/dataset/add/', 'the modern React dataset create route'],
-    ['/dataset/42', 'a dataset detail route'],
-  ])(
-    'highlights the Datasets tab on %s (%s) — regression #42467',
-    async (route, _label) => {
+test.each([
+  ['/tablemodelview/list/', 'the legacy FAB dataset list route'],
+  ['/dataset/add/', 'the modern React dataset create route'],
+  ['/dataset/42', 'a dataset detail route'],
+])(
+  'highlights the Datasets tab on %s (%s) — regression #42467',
+  async (route, _label) => {
+    try {
       // ``/tablemodelview/list/`` is the pre-existing legacy path (kept as
       // a coverage anchor so future prefix-matching changes cannot silently
       // regress it); the ``/dataset/*`` routes are the modern React ones
@@ -1114,10 +1155,14 @@ describe('active tab highlighting (regression #36403)', () => {
 
       const datasets = await screen.findByText('Datasets');
       expect(datasets.closest('li')).toHaveClass('ant-menu-item-selected');
-    },
-  );
+    } finally {
+      resetMenuRoute();
+    }
+  },
+);
 
-  test('does not highlight the Datasets tab on lookalike prefixes (e.g. /datasetXyz)', async () => {
+test('does not highlight the Datasets tab on lookalike prefixes (e.g. /datasetXyz)', async () => {
+  try {
     // The active-tab matcher must use a boundary-aware startsWith so that
     // an unrelated future route beginning with ``/dataset`` (e.g. a
     // hypothetical ``/datasetXyz``) does not falsely trigger the highlight.
@@ -1136,9 +1181,13 @@ describe('active tab highlighting (regression #36403)', () => {
 
     const datasets = await screen.findByText('Datasets');
     expect(datasets.closest('li')).not.toHaveClass('ant-menu-item-selected');
-  });
+  } finally {
+    resetMenuRoute();
+  }
+});
 
-  test('highlights the active SQL tab when the label is localized', async () => {
+test('highlights the active SQL tab when the label is localized', async () => {
+  try {
     // The SQL Lab top-level entry is a FAB category: its stable `name` is
     // "SQL Lab" while its label ("SQL") is localized.
     const localizedProps = {
@@ -1179,7 +1228,9 @@ describe('active tab highlighting (regression #36403)', () => {
     expect(getMenuItemByText('SQL запросы')).toHaveClass(
       'ant-menu-submenu-selected',
     );
-  });
+  } finally {
+    resetMenuRoute();
+  }
 });
 
 test('navbar renders horizontal when breakpoints are not yet measured on a wide viewport (regression for layout flash)', async () => {
@@ -1243,4 +1294,26 @@ test('navbar renders inline on mobile viewport (md: false)', async () => {
   });
   const navbar = await screen.findByTestId('navbar-top');
   expect(navbar).toHaveClass('ant-menu-inline');
+});
+
+test("a host entry's Font Awesome class name never renders as navbar text", async () => {
+  // Regression. `MenuObjectChildProps.icon` is typed `ReactNode` and a
+  // string satisfies it, but FAB forwards a Font Awesome *class name*
+  // (`icon="fa-dashboard"`). antd's `replaceElement` returns a non-element
+  // unchanged, so forwarding it put "fa-table Sources" in the bar on a
+  // default install with no extensions at all -- and nothing in the types
+  // or the existing tests saw it.
+  useSelectorMock.mockReturnValue({ roles: user.roles });
+  const { container } = render(<Menu {...mockedProps} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+
+  await screen.findByText(/sources/i);
+  const nav = container.querySelector('.main-nav');
+  expect(nav).not.toBeNull();
+  // The fixtures above carry `fa-table`, `fa-database` and `fa-fw ...`.
+  expect(nav?.textContent ?? '').not.toMatch(/fa-/);
 });

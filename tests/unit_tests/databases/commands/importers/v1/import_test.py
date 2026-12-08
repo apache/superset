@@ -26,7 +26,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
@@ -208,7 +208,7 @@ def test_import_database_without_permission(
 
     config = copy.deepcopy(database_config)
 
-    with pytest.raises(ImportFailedError) as excinfo:
+    with pytest.raises(ForbiddenError) as excinfo:
         import_database(config)
     assert (
         str(excinfo.value)
@@ -437,7 +437,7 @@ def test_import_database_existing_no_overwrite_backfills_permissions(
     result = import_database(again, overwrite=False)
 
     assert result.id == existing.id
-    mock_add_permissions.assert_called_once_with(existing)
+    mock_add_permissions.assert_called_once_with(existing, commit=False)
 
 
 def test_import_database_existing_no_overwrite_no_permission_skips_backfill(
@@ -516,7 +516,7 @@ def test_import_database_existing_no_overwrite_backfill_oauth2_redirect_is_nonfa
     result = import_database(again, overwrite=False)
 
     assert result.id == existing.id
-    mock_add_permissions.assert_called_once_with(existing)
+    mock_add_permissions.assert_called_once_with(existing, commit=False)
 
 
 def test_import_database_oauth2_redirect_is_nonfatal(
@@ -550,7 +550,7 @@ def test_import_database_oauth2_redirect_is_nonfatal(
     database = import_database(config)
 
     assert database.database_name == "imported_database"
-    mock_add_perms.assert_called_once_with(database)
+    mock_add_perms.assert_called_once_with(database, commit=False)
 
 
 def test_import_database_dbapi_error_during_backfill_is_nonfatal(
@@ -589,7 +589,52 @@ def test_import_database_dbapi_error_during_backfill_is_nonfatal(
     result = import_database(again, overwrite=False)
 
     assert result.id == existing.id
-    mock_add_permissions.assert_called_once_with(existing)
+    mock_add_permissions.assert_called_once_with(existing, commit=False)
+
+
+def test_import_database_malformed_credentials_valueerror_during_backfill_is_nonfatal(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Regression for SUPERSET-PYTHON-1D8J: a BigQuery database imported with a
+    malformed/truncated service-account private key raises a bare
+    ``ValueError`` (eg "Unable to load PEM file ... MalformedFraming") straight
+    out of the ``google-auth``/``cryptography`` stack when
+    ``add_permissions()`` tries to enumerate catalogs for permission-syncing --
+    before SQLAlchemy ever gets a DBAPI exception to translate into a mapped
+    ``SupersetDBAPIError``. This bad-credentials ``ValueError`` must be
+    tolerated the same way a mapped DBAPI error already is, instead of
+    propagating as an opaque ``DatabaseImportError`` (500) that fails the
+    whole import over a problem the user can fix afterward.
+    """
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mock_add_permissions = mocker.patch(
+        "superset.commands.database.importers.v1.utils.add_permissions"
+    )
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config)
+    existing = import_database(config)
+    mock_add_permissions.reset_mock()
+    mock_add_permissions.side_effect = ValueError(
+        "Unable to load PEM file. See "
+        "https://... for more details. InvalidData('Unable to parse PEM "
+        "data. ... MalformedFraming')"
+    )
+
+    again = copy.deepcopy(database_config)
+    result = import_database(again, overwrite=False)
+
+    assert result.id == existing.id
+    mock_add_permissions.assert_called_once_with(existing, commit=False)
 
 
 def test_import_datasources_cli_encrypts_password(

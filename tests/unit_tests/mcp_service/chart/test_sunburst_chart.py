@@ -79,11 +79,13 @@ from superset.mcp_service.chart.schemas import (
     GetChartDataRequest,
     GetChartPreviewRequest,
     HandlebarsChartConfig,
+    HeatmapChartConfig,
     HistogramChartConfig,
     InteractivePivotChartConfig,
     MixedTimeseriesChartConfig,
     PieChartConfig,
     PivotTableChartConfig,
+    RadarChartConfig,
     SunburstChartConfig,
     SunburstNativeMetricColumn,
     TableChartConfig,
@@ -397,6 +399,12 @@ def _registered_query_role_matrix() -> list[ChartConfig]:
         BubbleChartConfig(
             entity=ColumnRef(name="region"), x=metric, y=metric, size=metric
         ),
+        HeatmapChartConfig(
+            x_axis=ColumnRef(name="region"),
+            y_axis=ColumnRef(name="segment"),
+            metric=metric,
+        ),
+        RadarChartConfig(metrics=[metric], groupby=[ColumnRef(name="region")]),
         *[
             XYChartConfig(
                 kind=kind,
