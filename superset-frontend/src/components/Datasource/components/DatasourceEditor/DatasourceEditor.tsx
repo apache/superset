@@ -97,6 +97,7 @@ import {
   type ColumnMetadata,
   type ColumnUsageEntry,
   describeColumnSync,
+  fetchColumnUsage,
   fetchSyncedColumns,
   listColumnUsage,
   updateColumns,
@@ -2340,12 +2341,8 @@ function DatasourceEditor({
     }
     const controller = new AbortController();
     setColumnUsage('loading');
-    SupersetClient.post({
-      endpoint: `/api/v1/dataset/${datasource.id}/column_usage`,
-      jsonPayload: { columns },
-      signal: controller.signal,
-    })
-      .then(({ json }) => setColumnUsage(listColumnUsage(json.result)))
+    fetchColumnUsage(datasource.id, columns, controller.signal)
+      .then(usage => setColumnUsage(listColumnUsage(usage)))
       .catch(() => {
         if (!controller.signal.aborted) {
           setColumnUsage('failed');

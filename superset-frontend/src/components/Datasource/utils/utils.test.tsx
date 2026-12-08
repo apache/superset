@@ -18,7 +18,14 @@
  */
 
 import { tn } from '@apache-superset/core/translation';
-import { describeColumnSync, listColumnUsage, updateColumns } from '.';
+import fetchMock from 'fetch-mock';
+import {
+  describeColumnSync,
+  fetchColumnUsage,
+  listColumnUsage,
+  mergeColumnUsage,
+  updateColumns,
+} from '.';
 
 let addSuccessToast: jest.Mock;
 
@@ -334,4 +341,96 @@ test('listColumnUsage marks an object exact when any column match is exact', () 
     calculated_columns: [],
   });
   expect(chart.exact).toBe(true);
+});
+
+test('mergeColumnUsage combines batches of the same objects', () => {
+  const empty = {
+    metrics: [],
+    calculated_columns: [],
+    charts: [],
+    dashboards: [],
+  };
+  expect(
+    mergeColumnUsage([
+      {
+        ...empty,
+        charts: [{ id: 1, slice_name: 'c', columns: { a: 'possible' } }],
+        dashboards: [
+          { id: 2, title: 'd', filters: ['F2'], columns: { a: 'exact' } },
+        ],
+        metrics: [{ metric_name: 'm', columns: { a: 'possible' } }],
+      },
+      {
+        ...empty,
+        charts: [
+          { id: 1, slice_name: 'c', columns: { a: 'exact', b: 'possible' } },
+        ],
+        dashboards: [
+          { id: 2, title: 'd', filters: ['F1', 'F2'], columns: { b: 'exact' } },
+        ],
+        calculated_columns: [{ column_name: 'cc', columns: { b: 'possible' } }],
+      },
+    ]),
+  ).toEqual({
+    charts: [
+      { id: 1, slice_name: 'c', columns: { a: 'exact', b: 'possible' } },
+    ],
+    dashboards: [
+      {
+        id: 2,
+        title: 'd',
+        filters: ['F1', 'F2'],
+        columns: { a: 'exact', b: 'exact' },
+      },
+    ],
+    metrics: [{ metric_name: 'm', columns: { a: 'possible' } }],
+    calculated_columns: [{ column_name: 'cc', columns: { b: 'possible' } }],
+  });
+});
+
+test('mergeColumnUsage keeps an exact match when a later batch says possible', () => {
+  const empty = {
+    metrics: [],
+    calculated_columns: [],
+    charts: [],
+    dashboards: [],
+  };
+  const [merged] = mergeColumnUsage([
+    { ...empty, charts: [{ id: 1, slice_name: 'c', columns: { a: 'exact' } }] },
+    {
+      ...empty,
+      charts: [{ id: 1, slice_name: 'c', columns: { a: 'possible' } }],
+    },
+  ]).charts;
+  expect(merged.columns).toEqual({ a: 'exact' });
+});
+
+test('fetchColumnUsage looks up columns in batches the endpoint accepts', async () => {
+  const route = 'glob:*/api/v1/dataset/7/column_usage';
+  fetchMock.post(route, ({ options }) => {
+    const { columns } = JSON.parse(options.body as string);
+    return {
+      result: {
+        charts: [
+          { id: 3, slice_name: 'c', columns: { [columns[0]]: 'exact' } },
+        ],
+        dashboards: [],
+        metrics: [],
+        calculated_columns: [],
+      },
+    };
+  });
+  const columns = Array.from({ length: 501 }, (_, index) => `col_${index}`);
+
+  const usage = await fetchColumnUsage(7, columns);
+
+  expect(
+    fetchMock.callHistory
+      .calls(route)
+      .map(call => JSON.parse(call.options.body as string).columns.length),
+  ).toEqual([500, 1]);
+  expect(usage.charts).toEqual([
+    { id: 3, slice_name: 'c', columns: { col_0: 'exact', col_500: 'exact' } },
+  ]);
+  fetchMock.removeRoutes().clearHistory();
 });

@@ -306,6 +306,95 @@ export function describeColumnSync(
   return { lines, removesMainDttmCol, affectedColumns };
 }
 
+export const COLUMN_USAGE_BATCH_SIZE = 500;
+
+function mergeMatches(
+  target: ColumnUsageMatches,
+  source: ColumnUsageMatches,
+): ColumnUsageMatches {
+  const merged = { ...target };
+  Object.entries(source).forEach(([name, certainty]) => {
+    if (merged[name] !== 'exact') {
+      merged[name] = certainty;
+    }
+  });
+  return merged;
+}
+
+function mergeByKey<T extends { columns: ColumnUsageMatches }>(
+  items: T[],
+  keyOf: (item: T) => string | number,
+  combine: (existing: T, item: T) => T = existing => existing,
+): T[] {
+  const byKey = new Map<string | number, T>();
+  items.forEach(item => {
+    const key = keyOf(item);
+    const existing = byKey.get(key);
+    byKey.set(
+      key,
+      existing
+        ? {
+            ...combine(existing, item),
+            columns: mergeMatches(existing.columns, item.columns),
+          }
+        : item,
+    );
+  });
+  return [...byKey.values()];
+}
+
+export function mergeColumnUsage(results: ColumnUsage[]): ColumnUsage {
+  return {
+    metrics: mergeByKey(
+      results.flatMap(result => result.metrics),
+      metric => metric.metric_name,
+    ),
+    calculated_columns: mergeByKey(
+      results.flatMap(result => result.calculated_columns),
+      column => column.column_name,
+    ),
+    charts: mergeByKey(
+      results.flatMap(result => result.charts),
+      chart => chart.id,
+    ),
+    dashboards: mergeByKey(
+      results.flatMap(result => result.dashboards),
+      dashboard => dashboard.id,
+      (existing, item) => ({
+        ...existing,
+        filters: [...new Set([...existing.filters, ...item.filters])].sort(),
+      }),
+    ),
+  };
+}
+
+export async function fetchColumnUsage(
+  datasetId: number,
+  columns: string[],
+  signal?: AbortSignal,
+): Promise<ColumnUsage> {
+  const batches: string[][] = [];
+  for (
+    let start = 0;
+    start < columns.length;
+    start += COLUMN_USAGE_BATCH_SIZE
+  ) {
+    batches.push(columns.slice(start, start + COLUMN_USAGE_BATCH_SIZE));
+  }
+  const responses = await Promise.all(
+    batches.map(batch =>
+      SupersetClient.post({
+        endpoint: `/api/v1/dataset/${datasetId}/column_usage`,
+        jsonPayload: { columns: batch },
+        signal,
+      }),
+    ),
+  );
+  return mergeColumnUsage(
+    responses.map(({ json }) => json.result as ColumnUsage),
+  );
+}
+
 export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
   const names = (columns: ColumnUsageMatches) =>
     Object.keys(columns).join(', ');
