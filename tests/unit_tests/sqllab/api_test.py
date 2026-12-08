@@ -288,3 +288,21 @@ def test_format_sql_reports_a_render_time_template_error(
 
     assert response.status_code == 422
     assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]
+
+
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+def test_format_sql_doris_sample_variance(
+    client: Any, full_api_access: None, engine: str
+) -> None:
+    """View query formatting must preserve the guarded sample aggregate."""
+    sql = (
+        "SELECT CASE WHEN COUNT(`sales amount`) < 2 THEN NULL "
+        "ELSE VAR_SAMP(`sales amount`) END AS `sample variance` FROM sales"
+    )
+
+    response = client.post(
+        "/api/v1/sqllab/format_sql/", json={"sql": sql, "engine": engine}
+    )
+
+    assert response.status_code == 200
+    assert " ".join(response.json["result"].split()) == sql

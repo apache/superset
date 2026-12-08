@@ -721,6 +721,28 @@ def test_format_show_tables() -> None:
     )
 
 
+@pytest.mark.parametrize("engine", ["doris", "pydoris"])
+@pytest.mark.parametrize(
+    "function,expected",
+    [
+        ("VAR_SAMP", "VAR_SAMP"),
+        ("VAR_POP", "VAR_POP"),
+        ("VARIANCE", "VAR_POP"),
+        ("STDDEV_SAMP", "STDDEV_SAMP"),
+        ("STDDEV_POP", "STDDEV_POP"),
+        ("STDDEV", "STDDEV_POP"),
+    ],
+)
+def test_format_doris_statistics(engine: str, function: str, expected: str) -> None:
+    """Both Doris URI names must preserve sample and population semantics."""
+    sql = f"SELECT {function.lower()}(v_double) FROM samples"  # noqa: S608
+
+    assert (
+        SQLScript(sql, engine).format()
+        == f"SELECT\n  {expected}(v_double)\nFROM samples"
+    )
+
+
 def test_format_no_dialect() -> None:
     """
     Test format with an engine that has no corresponding dialect.

@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 from urllib import parse
 
 from flask_babel import gettext as __, lazy_gettext as _
-from sqlalchemy import Float, Integer, Numeric, String, TEXT, text, types
+from sqlalchemy import case, Float, func, Integer, Numeric, String, TEXT, text, types
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
 from sqlalchemy.sql.elements import ColumnElement
@@ -153,10 +153,16 @@ class DorisEngineSpec(MySQLEngineSpec):
     # while technically supported by Doris, this generates invalid table identifiers
     supports_cross_catalog_queries = False
 
-    # `MySQLEngineSpec._extended_aggregations` (STDDEV_SAMP/VAR_SAMP) is verified
-    # against real MySQL behavior, not Doris's OLAP query engine; disable it here
-    # until someone confirms the same expressions against a live Doris instance.
-    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
+    # Verified against Doris 4.1.3. Doris returns zero for a single valid value;
+    # sample statistics are undefined for fewer than two values, so return NULL.
+    _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {
+        "STDDEV_SAMP": lambda column: case(
+            (func.count(column) < 2, None), else_=func.stddev_samp(column)
+        ),
+        "VAR_SAMP": lambda column: case(
+            (func.count(column) < 2, None), else_=func.var_samp(column)
+        ),
+    }
 
     _time_grain_expressions = {
         **MySQLEngineSpec._time_grain_expressions,
@@ -187,7 +193,12 @@ class DorisEngineSpec(MySQLEngineSpec):
             "server hostname. Add ssl_ca=<path to the CA certificate> in Additional "
             "parameters and use a Doris FE certificate that matches the host. A "
             "Doris FE on its default self-signed certificate fails to connect once "
-            "the switch is on."
+            "the switch is on.\n\n"
+            "For numeric columns, the Simple metric editor supports Sample Standard "
+            "Deviation (STDDEV_SAMP) and Sample Variance (VAR_SAMP). NULL inputs "
+            "are ignored. Superset returns NULL when a group has fewer than two "
+            "non-NULL values, including Doris versions that return zero for a "
+            "single valid value."
         ),
         "parameters": {
             "username": "User name",
