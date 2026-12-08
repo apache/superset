@@ -18,7 +18,7 @@
  */
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { ReactElement } from 'react';
+import { ElementType, Key, ReactElement } from 'react';
 import tinycolor from 'tinycolor2';
 import { render } from '@testing-library/react';
 import { userEvent } from '@superset-ui/core/spec';
@@ -37,6 +37,36 @@ import {
   TimePicker,
 } from '@superset-ui/core/components';
 
+type CreateElement = (
+  type: ElementType,
+  props: Record<string, unknown>,
+  key?: Key,
+) => ReactElement;
+
+// The app is compiled with `jsxImportSource: '@emotion/react'`, which the jest
+// babel config does not apply, so a `css` prop would stay an inert DOM
+// attribute. Routing elements that carry one through emotion's `jsx` makes the
+// real component styles reach the stylesheet these tests read.
+jest.mock('react/jsx-runtime', () => {
+  const actual = jest.requireActual<{
+    jsx: CreateElement;
+    jsxs: CreateElement;
+  }>('react/jsx-runtime');
+  const { jsx: emotionJsx } =
+    jest.requireActual<typeof import('@emotion/react')>('@emotion/react');
+  const withCssProp =
+    (create: CreateElement): CreateElement =>
+    (type, props, key) =>
+      props?.css
+        ? emotionJsx(type, key === undefined ? props : { ...props, key })
+        : create(type, props, key);
+  return {
+    ...actual,
+    jsx: withCssProp(actual.jsx),
+    jsxs: withCssProp(actual.jsxs),
+  };
+});
+
 /**
  * Guards for the built-in themes (`THEME_DEFAULT` / `THEME_DARK` in
  * `superset/config.py`), measured on the tokens the frontend resolves from
@@ -54,16 +84,26 @@ import {
  * antd aliases behind them (colorPrimaryHover, colorErrorHover) also color
  * outlined, text and ghost buttons and their borders, so overriding them would
  * lower those contrasts (see the hover non-regression tests at the end).
+ * The same holds for colorPrimaryBorder, which antd draws the focus outline
+ * with and also uses as the pressed fill of filled and text buttons: the
+ * Button ring must be recolored on its focus-visible state alone, and the
+ * pressed-state tests fail if the shared alias is overridden for Button.
  *
  * Most tests describe the desired state and fail on the current defaults.
  * The `keeps ...`, `does not regress` and `are not overridden` tests pass on the current defaults;
  * they pin behavior a fix must preserve (theme-configured values winning, the
- * border correction of NonTextContrastProvider, the dark theme).
+ * border correction of NonTextContrastProvider, the dark theme, the pressed
+ * state of filled and text buttons).
+ *
+ * The built-in light theme is only guarded on its own surface: the dark theme
+ * is a separate THEME_DARK, so a light-theme control placed on a dark container
+ * is not an asserted surface.
  *
  * What stays QA-evidence-only: jsdom does not evaluate `:focus-visible` or
  * paint, so the rendered outline offset, the keyboard-focus heuristics and the
  * on-screen ring are verified in a real browser, not here. The tests read the
- * CSS custom properties and stylesheet rules antd emits for the focus styles.
+ * CSS custom properties and stylesheet rules antd and emotion emit for the
+ * focus styles and apply the cascade (specificity, importance, order) to them.
  */
 const TEXT_CONTRAST = 4.5;
 const FOCUS_INDICATOR_CONTRAST = 3;
@@ -166,19 +206,110 @@ const cssVar = (root: HTMLElement, name: string) =>
 const shadowColor = (shadow: string) =>
   shadow.match(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})/)?.[1] ?? '';
 
+// Every style rule of the document, in cascade order, including the ones
+// nested in grouping rules such as @media.
+const collectStyleRules = (rules: CSSRule[]): CSSStyleRule[] =>
+  rules.flatMap(rule =>
+    (rule as CSSStyleRule).selectorText === undefined
+      ? collectStyleRules(Array.from((rule as CSSGroupingRule).cssRules ?? []))
+      : [rule as CSSStyleRule],
+  );
+const styleRules = () =>
+  collectStyleRules(
+    Array.from(document.styleSheets).flatMap(sheet =>
+      Array.from((sheet as CSSStyleSheet).cssRules),
+    ),
+  );
+
 // The declaration `property` of the first stylesheet rule whose selector
 // matches `selectorPattern`.
-const ruleDeclaration = (selectorPattern: RegExp, property: string) => {
-  const rules = Array.from(document.styleSheets).flatMap(sheet =>
-    Array.from((sheet as CSSStyleSheet).cssRules),
-  ) as CSSStyleRule[];
-  return (
-    rules
-      .filter(rule => selectorPattern.test(rule.selectorText ?? ''))
-      .map(rule => rule.style.getPropertyValue(property))
-      .find(Boolean) ?? ''
-  );
+const ruleDeclaration = (selectorPattern: RegExp, property: string) =>
+  styleRules()
+    .filter(rule => selectorPattern.test(rule.selectorText ?? ''))
+    .map(rule => rule.style.getPropertyValue(property))
+    .find(Boolean) ?? '';
+
+// A CSS variable's value on `root`, following var() references to a color.
+const resolveCssVar = (root: HTMLElement, name: string, depth = 0): string => {
+  const value = cssVar(root, name);
+  const reference = value.match(/^var\((--[\w-]+)\)$/);
+  return reference && depth < 10
+    ? resolveCssVar(root, reference[1], depth + 1)
+    : value;
 };
+
+const splitSelectors = (selectorText: string) =>
+  selectorText.split(/,(?![^(]*\))/).map(selector => selector.trim());
+
+// Specificity of one selector as a single comparable number: `:where()` adds
+// nothing and `:not(x)` counts as `x`.
+const selectorRank = (selector: string) => {
+  const bare = selector.replace(/:where\([^)]*\)/g, '');
+  const ids = bare.match(/#[\w-]+/g)?.length ?? 0;
+  const classes =
+    bare.match(/\.[\w-]+|\[[^\]]*\]|(?<!:):(?!not\b|where\b)[\w-]+/g)?.length ??
+    0;
+  const types = bare.match(/(?:^|[\s>+~])[a-z][\w-]*/gi)?.length ?? 0;
+  return ids * 1e6 + classes * 1e3 + types;
+};
+
+const declaredOutlineColor = (style: CSSStyleDeclaration) =>
+  style.getPropertyValue('outline-color') ||
+  style
+    .getPropertyValue('outline')
+    .match(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}|var\(--[\w-]+\))\s*$/)?.[1] ||
+  '';
+
+// The color of the outline `root` paints while keyboard-focused: the outline
+// declaration of the matching `:focus-visible` rule that wins the cascade
+// (importance, then specificity, then order), with var() resolved on `root`.
+// jsdom cannot evaluate `:focus-visible`, so the pseudo-class is dropped before
+// matching the element.
+const focusOutlineColor = (root: HTMLElement) => {
+  const candidates = styleRules().flatMap((rule, order) => {
+    const declared = declaredOutlineColor(rule.style);
+    if (!declared) {
+      return [];
+    }
+    const important =
+      rule.style.getPropertyPriority('outline-color') === 'important' ||
+      rule.style.getPropertyPriority('outline') === 'important';
+    return splitSelectors(rule.selectorText ?? '')
+      .filter(selector => selector.includes(':focus-visible'))
+      .filter(selector => {
+        const target = selector
+          .replace(/:where\([^)]*\)/g, '')
+          .replace(/:focus-visible/g, '')
+          .trim();
+        try {
+          return root.matches(target || '*');
+        } catch {
+          return false;
+        }
+      })
+      .map(selector => ({
+        important,
+        rank: selectorRank(selector),
+        order,
+        color: declared.startsWith('var(')
+          ? resolveCssVar(root, declared.slice(4, -1))
+          : declared,
+      }));
+  });
+  candidates.sort(
+    (a, b) =>
+      Number(a.important) - Number(b.important) ||
+      a.rank - b.rank ||
+      a.order - b.order,
+  );
+  return candidates.pop()?.color ?? '';
+};
+
+// Selectors of the style rules that read the CSS variable `name`.
+const variableReaders = (name: string) =>
+  styleRules()
+    .filter(rule => rule.cssText.includes(`var(${name})`))
+    .flatMap(rule => splitSelectors(rule.selectorText ?? ''));
 
 const ringElements: [string, ReactElement, string][] = [
   ['Input', <Input key="input" />, '--ant-input-active-shadow'],
@@ -281,27 +412,93 @@ test.each(ringElements)(
   },
 );
 
+// The outline the focused control actually paints, whichever rule or token
+// supplies it.
+const focusOutlineContrast = (element: ReactElement) =>
+  contrast(
+    focusOutlineColor(renderRoot(defaultTheme, element)),
+    tokens.colorBgContainer,
+  );
+
 test.each([
-  [
-    'Button',
-    <Button key="b" buttonStyle="primary" />,
-    /\.ant-btn:not\(:disabled\):focus-visible$/,
-  ],
-  ['Switch', <Switch key="s" />, /\.ant-switch:focus-visible$/],
-])(
-  '%s focus outline meets 3:1 against the page background',
-  (_name, element, selector) => {
-    const root = renderRoot(defaultTheme, element);
-    // antd draws the outline from the alias token colorPrimaryBorder.
-    expect(ruleDeclaration(selector, 'outline')).toContain(
-      'var(--ant-color-primary-border)',
+  'primary',
+  'secondary',
+  'tertiary',
+  'dashed',
+  'danger',
+  'link',
+] as const)(
+  '%s Button focus outline meets 3:1 against the page background',
+  buttonStyle => {
+    expect(
+      focusOutlineContrast(<Button buttonStyle={buttonStyle} />),
+    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+  },
+);
+
+test('Switch focus outline meets 3:1 against the page background', () => {
+  expect(focusOutlineContrast(<Switch />)).toBeGreaterThanOrEqual(
+    FOCUS_INDICATOR_CONTRAST,
+  );
+});
+
+// colorPrimaryBorder is the antd alias behind the outline, and also the pressed
+// fill of filled and text buttons. The outline must therefore be recolored on
+// the focus-visible state, not by overriding the alias for Button: these floors
+// are today's pressed-state contrast of the primary label on that fill.
+test.each([
+  ['light', 'filled', defaultTheme, 2.08],
+  ['light', 'text', defaultTheme, 3.42],
+  ['dark', 'filled', darkTheme, 2.67],
+  ['dark', 'text', darkTheme, 1.89],
+] as const)(
+  'pressed %s primary %s button keeps its label contrast',
+  (_mode, variant, theme, floor) => {
+    const root = renderRoot(
+      theme,
+      <Button buttonStyle="primary" color="primary" variant={variant} />,
     );
     expect(
       contrast(
-        cssVar(root, '--ant-color-primary-border'),
-        tokens.colorBgContainer,
+        resolveCssVar(root, '--ant-btn-text-color-active'),
+        resolveCssVar(root, '--ant-btn-bg-color-active'),
+        theme.theme.colorBgContainer,
       ),
-    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+    ).toBeGreaterThanOrEqual(floor);
+  },
+);
+
+// A component-scoped override of a ring token is only safe while antd reads it
+// in focused styles alone. These pass today and fail if antd starts reading
+// the token for another state.
+test.each([
+  ['Switch', <Switch key="s" />, '--ant-color-primary-border', /ant-switch/],
+  [
+    'Select',
+    <Select key="s" ariaLabel="a" options={[]} />,
+    '--ant-select-active-outline-color',
+    /ant-select/,
+  ],
+  ...ringElements
+    .filter(([name]) => name !== 'TimePicker')
+    .map(
+      ([name, element, shadowVar]) =>
+        [name, element, shadowVar, /ant-/] as [
+          string,
+          ReactElement,
+          string,
+          RegExp,
+        ],
+    ),
+])(
+  '%s ring token is read by focused styles only',
+  (_name, element, name, scope) => {
+    renderRoot(defaultTheme, element);
+    const readers = variableReaders(name).filter(selector =>
+      scope.test(selector),
+    );
+    expect(readers.length).toBeGreaterThan(0);
+    readers.forEach(selector => expect(selector).toMatch(/:focus|-focused/));
   },
 );
 
@@ -365,6 +562,8 @@ test.each([
       expect(
         sameColor(cssVar(root, '--ant-color-primary-border'), OWN_COLOR),
       ).toBe(true);
+      // And it is the ring the control paints, not one drawn over it.
+      expect(sameColor(focusOutlineColor(root), OWN_COLOR)).toBe(true);
     },
   );
 });
@@ -490,11 +689,10 @@ test.each([
   ).toBe(true);
 });
 
-test('hover foregrounds of outlined and ghost buttons keep their contrast', () => {
-  const lightRoot = renderRoot(defaultTheme, <Button buttonStyle="tertiary" />);
+test('dark theme hover foregrounds of outlined and ghost buttons keep their contrast', () => {
   const darkRoot = renderRoot(darkTheme, <Button buttonStyle="tertiary" />);
   const dark = darkTheme.theme;
-  // Dark theme on its own background (outlined/tertiary and danger buttons).
+  // The dark theme on its own background (outlined/tertiary and danger buttons).
   expect(
     contrast(
       cssVar(darkRoot, '--ant-color-primary-hover'),
@@ -507,11 +705,4 @@ test('hover foregrounds of outlined and ghost buttons keep their contrast', () =
       dark.colorBgContainer,
     ),
   ).toBeGreaterThanOrEqual(5.2);
-  // Light-theme hover colors used by ghost buttons on a dark surface.
-  expect(
-    contrast(cssVar(lightRoot, '--ant-color-primary-hover'), '#141414'),
-  ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
-  expect(
-    contrast(cssVar(lightRoot, '--ant-color-error-hover'), '#141414'),
-  ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
 });
