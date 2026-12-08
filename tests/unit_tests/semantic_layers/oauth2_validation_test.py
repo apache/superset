@@ -32,11 +32,10 @@ from superset.extensions.storage.secrets import SecretsState
 from superset.semantic_layers import drafts, oauth2_client
 from superset.semantic_layers.models import SemanticLayer
 from superset.utils import json
-from tests.unit_tests.semantic_layers.oauth2_client_test import (
+from tests.unit_tests.semantic_layers.oauth2_client_test import response
+from tests.unit_tests.semantic_layers.oauth2_fixtures import (
     Configuration,
-    flow as flow,
     Provider,
-    response,
 )
 
 
@@ -554,6 +553,25 @@ def test_sqlite_writer_reservation_is_dialect_specific(mocker: MockerFixture) ->
     connection.dialect.name = "postgresql"
     reserve_sqlite_writer(connection, drafts.SemanticLayerDraft.__table__)
     connection.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_resource_locks_compile_for_row_locking_databases(
+    mocker: MockerFixture, shared: bool
+) -> None:
+    """Saved-resource locks distinguish shared readers from lifecycle writers."""
+    from sqlalchemy.dialects import postgresql
+
+    from superset.semantic_layers.resource_lock import lock_resource
+
+    connection = mocker.Mock()
+    connection.dialect.name = "postgresql"
+    lock_resource(connection, SemanticLayer.__table__, uuid4(), shared=shared)
+    statement = connection.execute.call_args.args[0]
+    assert ("FOR SHARE" if shared else "FOR UPDATE") in str(
+        statement.compile(dialect=postgresql.dialect())
+    )
+    connection.execute.return_value.close.assert_called_once()
 
 
 def test_connection_execution_has_no_personal_epoch(

@@ -167,7 +167,9 @@ class UpdateSemanticLayerCommand(BaseCommand):
             # Claim the draft before cache invalidation or generation checks
             # lock its target, matching draft updates and promotion.
             load_draft(db.session, str(self._draft_uuid), lock=True)
-        if self._check_generation and "configuration" in self._properties:
+        if self._check_generation and (
+            "configuration" in self._properties or self._draft_uuid is not None
+        ):
             from sqlalchemy import select
 
             from superset.semantic_layers.resource_lock import lock_resource
@@ -186,6 +188,7 @@ class UpdateSemanticLayerCommand(BaseCommand):
                 raise SemanticLayerInvalidError(
                     _("Connection changed while this dialog was open; reopen it")
                 )
+        self._lock_rename()
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = json.dumps(
                 self._properties["configuration"]
@@ -207,28 +210,51 @@ class UpdateSemanticLayerCommand(BaseCommand):
         if self._draft_uuid is not None:
             from superset.semantic_layers.drafts import promote_draft
 
-            promote_draft(
-                str(self._draft_uuid),
-                self._model,
-                json.loads(
-                    self._properties.get("configuration", self._model.configuration)
-                ),
-                creating=False,
-            )
+            try:
+                promote_draft(
+                    str(self._draft_uuid),
+                    self._model,
+                    json.loads(
+                        self._properties.get("configuration", self._model.configuration)
+                    ),
+                    creating=False,
+                )
+            except ValueError:
+                raise SemanticLayerInvalidError(
+                    _("Connection changed while this dialog was open; reopen it")
+                ) from None
         return SemanticLayerDAO.update(self._model, attributes=self._properties)
+
+    def _lock_rename(self) -> None:
+        """Lock layer and view permissions after provider validation finishes."""
+        assert self._model
+        name = self._properties.get("name")
+        if name and name != self._model.name:
+            SemanticLayerDAO.lock_with_views(self._model.uuid)
 
     def validate(self) -> None:
         self._model = _load_modifiable_layer(self._uuid)
 
+        if "configuration" in self._properties or self._draft_uuid is not None:
+            from sqlalchemy.orm import object_session, Session
+
+            from superset.semantic_layers.resource_lock import initialize_generation
+
+            if isinstance(session := object_session(self._model), Session):
+                was_null = self._model.credential_generation is None
+                generation = initialize_generation(self._model, session)
+                if was_null and self._base_generation is None:
+                    self._base_generation = generation
+                if "configuration" in self._properties and not self._check_generation:
+                    # API clients without a browser baseline resolve placeholders
+                    # against a fresh snapshot, then compare it under the write lock.
+                    session.refresh(self._model)
+                    self._base_generation = self._model.credential_generation
+                    self._check_generation = True
+
         name = self._properties.get("name")
         if name and not SemanticLayerDAO.validate_update_uniqueness(self._uuid, name):
             raise SemanticLayerInvalidError(f"Name already exists: {name}")
-        if name and name != self._model.name:
-            # A rename rewrites every view's permission. Lock the layer, then
-            # its views, before the flush touches permission rows, so the lock
-            # order matches view writes, layer delete and purge.
-            SemanticLayerDAO.lock_with_views(self._model.uuid)
-
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = unmask_stored_configuration(
                 self._model.configuration,

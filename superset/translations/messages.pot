@@ -46,6 +46,9 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
+msgid "Authorization was not completed"
+msgstr ""
+
 msgid "Box"
 msgstr ""
 
@@ -56,6 +59,12 @@ msgid "Cached %s, expires %s"
 msgstr ""
 
 msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Configuration is unavailable"
+msgstr ""
+
+msgid "Create a private draft before authorizing"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -76,6 +85,9 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
+msgid "Invalid OAuth2 tab ID"
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
@@ -85,6 +97,15 @@ msgstr ""
 
 #, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+msgid "Unable to complete authorization; start again"
+msgstr ""
+
+msgid "Unable to start authorization"
+msgstr ""
+
+msgid "Unable to start the connection"
 msgstr ""
 
 msgid "Violin"

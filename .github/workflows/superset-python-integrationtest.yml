@@ -159,6 +159,10 @@ jobs:
         uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here # actionlint:ignore action
         with:
           run: celery-worker
+      - name: Semantic OAuth row-lock regressions (MySQL)
+        env:
+          SL_OAUTH_ADMIN_DATABASE_URI: mysql+mysqldb://root:root@127.0.0.1:13306/mysql
+        run: python scripts/test_semantic_oauth.py
       - name: Python integration tests (MySQL)
         run: |
           ./scripts/python_tests.sh
@@ -262,6 +266,10 @@ jobs:
         uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
         with:
           run: celery-worker
+      - name: Semantic OAuth row-lock regressions (PostgreSQL)
+        env:
+          SL_OAUTH_ADMIN_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/postgres
+        run: python scripts/test_semantic_oauth.py
       - name: Python integration tests (PostgreSQL)
         run: |
           ./scripts/python_tests.sh

@@ -327,7 +327,12 @@ export default function SemanticLayerModal({
           jsonPayload: {
             type,
             configuration,
-            ...(draft ? { draft_uuid: draft } : {}),
+            ...(draft
+              ? {
+                  draft_uuid: draft,
+                  base_generation: baseGenerationRef.current,
+                }
+              : {}),
             ...(semanticLayerUuid
               ? { semantic_layer_uuid: semanticLayerUuid }
               : {}),
@@ -558,7 +563,12 @@ export default function SemanticLayerModal({
                   base_generation: baseGenerationRef.current,
                 }
               : {}),
-            ...(draft ? { draft_uuid: draft } : {}),
+            ...(draft
+              ? {
+                  draft_uuid: draft,
+                  base_generation: baseGenerationRef.current,
+                }
+              : {}),
           },
         });
         if (request !== saveRequestRef.current) {
@@ -575,7 +585,12 @@ export default function SemanticLayerModal({
             name,
             type: selectedType,
             configuration: formData,
-            ...(draft ? { draft_uuid: draft } : {}),
+            ...(draft
+              ? {
+                  draft_uuid: draft,
+                  base_generation: baseGenerationRef.current,
+                }
+              : {}),
           },
         });
         // The server created the layer even if this dialog was closed. Only

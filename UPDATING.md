@@ -1496,6 +1496,10 @@ Personal OAuth reconnects also rotate a per-user authorization cache identity,
 so switching provider accounts cannot reuse the previous account's entries.
 Routine token refresh preserves that identity.
 
+Personal semantic-layer credentials use a separate, lazy connection pool per
+worker process. It inherits the metadata pool's size, overflow and timeout;
+budget metadata database connections for both pools when sizing deployments.
+
 The additive credential-generation column remains nullable for older writers
 during rolling deployments and application rollbacks. The new host initializes
 a missing generation under a resource lock before storing credentials. New
