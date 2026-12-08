@@ -49,6 +49,7 @@ def make_query(
     time_range: str | None = None,
     granularity: str | None = None,
     extras: dict[str, Any] | None = None,
+    raw_clauses: dict[str, str] | None = None,
 ) -> MagicMock:
     query = MagicMock()
     query.filter = filters or []
@@ -56,6 +57,7 @@ def make_query(
     query.time_shift = None
     query.granularity = granularity
     query.extras = extras or {}
+    query.raw_clauses = raw_clauses or {}
     return query
 
 
@@ -343,7 +345,7 @@ def test_legacy_time_column_range_is_listed(app_context: None) -> None:
 
 def test_custom_sql_is_listed(app_context: None, custom_sql_visible: None) -> None:
     query = make_query(
-        extras={"where": "(revenue > 100)", "having": "(SUM(x) > 5)"},
+        raw_clauses={"where": "(revenue > 100)", "having": "(SUM(x) > 5)"},
     )
 
     rows = build_filter_rows(query, make_datasource(), [], {})
@@ -354,10 +356,32 @@ def test_custom_sql_is_listed(app_context: None, custom_sql_visible: None) -> No
     ]
 
 
+def test_custom_sql_is_listed_as_written_not_as_rendered(
+    app_context: None, custom_sql_visible: None
+) -> None:
+    # By the time the rows are built, validation has rendered the clause's
+    # Jinja in ``extras``; the file lists the template the author wrote.
+    query = make_query(
+        extras={"where": "(owner = 'admin@example.com')"},
+        raw_clauses={"where": "(owner = '{{ current_user_email() }}')"},
+    )
+
+    rows = build_filter_rows(query, make_datasource(), [], {})
+
+    assert rows == [
+        row(
+            "Custom SQL",
+            "WHERE",
+            "(owner = '{{ current_user_email() }}')",
+            "Custom SQL",
+        ),
+    ]
+
+
 def test_custom_sql_is_hidden_from_guests_without_query_access(
     app_context: None,
 ) -> None:
-    query = make_query(extras={"where": "(tenant_id = 1)"})
+    query = make_query(raw_clauses={"where": "(tenant_id = 1)"})
 
     with (
         patch(
@@ -374,7 +398,7 @@ def test_custom_sql_is_hidden_from_guests_without_query_access(
 
 
 def test_custom_sql_is_shown_to_guests_with_query_access(app_context: None) -> None:
-    query = make_query(extras={"where": "(tenant_id = 1)"})
+    query = make_query(raw_clauses={"where": "(tenant_id = 1)"})
 
     with (
         patch(

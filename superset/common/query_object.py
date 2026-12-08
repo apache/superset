@@ -147,6 +147,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
     order_desc: bool
     orderby: list[OrderBy]
     post_processing: list[dict[str, Any]]
+    raw_clauses: dict[str, str]
     result_type: ChartDataResultType | None
     row_limit: int | None
     row_offset: int
@@ -234,6 +235,14 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.inner_to_dttm = kwargs.get("inner_to_dttm")
         self._rename_deprecated_fields(kwargs)
         self._move_deprecated_extra_fields(kwargs)
+        # The custom WHERE and HAVING SQL as the request gave it. Validation
+        # renders its Jinja and replaces it in ``extras``, and can run more than
+        # once, so the text as written is kept here for exports that list it.
+        self.raw_clauses = {
+            clause: sql
+            for clause in ("where", "having")
+            if isinstance(sql := self.extras.get(clause), str)
+        }
 
     def _set_annotation_layers(
         self, annotation_layers: list[dict[str, Any]] | None

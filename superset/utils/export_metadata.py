@@ -243,12 +243,18 @@ def _is_applied(column: Any, applied_columns: set[Any] | None) -> bool:
 
 
 def _custom_sql_rows(query_obj: QueryObject) -> list[FilterRow]:
-    """List the query's custom WHERE and HAVING SQL, if the user may see it."""
-    extras = query_obj.extras or {}
+    """
+    List the query's custom WHERE and HAVING SQL, if the user may see it.
+
+    The SQL is listed as the request gave it, before its Jinja is rendered:
+    a rendered template can expand to generated SQL or to values of the user
+    who exported, which do not belong in a file meant to be shared.
+    """
+    raw_clauses = query_obj.raw_clauses or {}
     clauses = [
         (clause.upper(), sql.strip())
         for clause in ("where", "having")
-        if isinstance(sql := extras.get(clause), str) and sql.strip()
+        if isinstance(sql := raw_clauses.get(clause), str) and sql.strip()
     ]
     if not clauses or not _can_view_custom_sql():
         return []
