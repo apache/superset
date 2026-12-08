@@ -75,6 +75,11 @@ export interface SemanticLayerConnectOptions {
  * State, requests and handlers of the semantic layer connect flow: picking a
  * type, loading and refreshing its configuration schema, and creating,
  * updating or clearing the cache of a layer. Rendering is left to the caller.
+ *
+ * Callers must render `<JsonForms>` only while `configSchema` is set, passing
+ * `formMiddleware`, `handleFormChange`, `validationMode`, `uiSchema` and
+ * `formData` to that one instance. Back and close clear `configSchema`, and
+ * the unmount is what discards notifications queued by the dismissed form.
  */
 export default function useSemanticLayerConnect({
   show,
