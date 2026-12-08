@@ -65,6 +65,11 @@ const DEFAULT_MAP_STYLE =
 const isSafari = () =>
   /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 
+// Image/PDF export copies each map canvas with drawImage, which only works for a
+// WebGL canvas created with preserveDrawingBuffer. deck.gl's own canvas already
+// preserves its buffer by default; without this the base map exports blank.
+const PRESERVE_DRAWING_BUFFER = { preserveDrawingBuffer: true };
+
 export type DeckGLContainerProps = {
   viewport: Viewport;
   setControlValue?: (control: string, value: JsonValue) => void;
@@ -185,7 +190,7 @@ export const DeckGLContainer = memo(
               {...viewState}
               onMove={onMove}
               mapStyle={mapStyle}
-              preserveDrawingBuffer={isSafari()}
+              preserveDrawingBuffer
               style={{ width, height }}
             >
               <DeckGLOverlayMapbox
@@ -198,9 +203,7 @@ export const DeckGLContainer = memo(
               {...viewState}
               onMove={onMove}
               mapStyle={mapStyle}
-              canvasContextAttributes={
-                isSafari() ? { preserveDrawingBuffer: true } : undefined
-              }
+              canvasContextAttributes={PRESERVE_DRAWING_BUFFER}
               style={{ width, height }}
             >
               <DeckGLOverlayMapLibre

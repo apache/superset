@@ -285,32 +285,43 @@ test('passes Mapbox styles through when a key exists', () => {
   expect(lastMapProps.mapboxAccessToken).toBe('pk.test');
 });
 
-test('preserves the MapLibre canvas on Safari for image export', () => {
-  Object.defineProperty(navigator, 'userAgent', {
-    value: 'Version/17.0 Safari/605.1.15',
-    configurable: true,
-  });
+const userAgents = [
+  ['Chrome', 'Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36'],
+  ['Safari', 'Version/17.0 Safari/605.1.15'],
+];
 
-  render(<MapLibre {...defaultProps} />);
+test.each(userAgents)(
+  'preserves the MapLibre canvas for image export on %s',
+  (_browser, userAgent) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: userAgent,
+      configurable: true,
+    });
 
-  expect(lastMapProps.canvasContextAttributes).toEqual({
-    preserveDrawingBuffer: true,
-  });
-});
+    render(<MapLibre {...defaultProps} />);
 
-test('preserves the Mapbox canvas on Safari for image export', () => {
-  Object.defineProperty(navigator, 'userAgent', {
-    value: 'Version/17.0 Safari/605.1.15',
-    configurable: true,
-  });
-  document.body.innerHTML = `<div id="app" data-bootstrap='${JSON.stringify({
-    common: { conf: { MAPBOX_API_KEY: 'pk.test' } },
-  })}'></div>`;
+    expect(lastMapProps.canvasContextAttributes).toEqual({
+      preserveDrawingBuffer: true,
+    });
+  },
+);
 
-  render(<MapLibre {...defaultProps} mapProvider="mapbox" />);
+test.each(userAgents)(
+  'preserves the Mapbox canvas for image export on %s',
+  (_browser, userAgent) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: userAgent,
+      configurable: true,
+    });
+    document.body.innerHTML = `<div id="app" data-bootstrap='${JSON.stringify({
+      common: { conf: { MAPBOX_API_KEY: 'pk.test' } },
+    })}'></div>`;
 
-  expect(lastMapProps.preserveDrawingBuffer).toBe(true);
-});
+    render(<MapLibre {...defaultProps} mapProvider="mapbox" />);
+
+    expect(lastMapProps.preserveDrawingBuffer).toBe(true);
+  },
+);
 
 test('handles undefined bounds gracefully', () => {
   render(<MapLibre {...defaultProps} bounds={undefined} />);

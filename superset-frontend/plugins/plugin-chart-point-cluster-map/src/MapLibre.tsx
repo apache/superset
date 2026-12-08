@@ -45,8 +45,10 @@ maplibregl.setWorkerUrl(`${__webpack_public_path__}maplibre-gl-worker.mjs`);
 
 const DEFAULT_MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 
-const isSafari = () =>
-  /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+// Image/PDF export copies each map canvas with drawImage, which only works for a
+// WebGL canvas created with preserveDrawingBuffer. Without it the base map
+// exports blank.
+const PRESERVE_DRAWING_BUFFER = { preserveDrawingBuffer: true };
 
 interface Viewport {
   longitude: number;
@@ -252,7 +254,7 @@ function MapLibre({
         style={{ width, height }}
         mapStyle={resolvedMapStyle}
         onMove={handleMove}
-        preserveDrawingBuffer={isSafari()}
+        preserveDrawingBuffer
       >
         {overlay}
       </MapboxMap>
@@ -265,9 +267,7 @@ function MapLibre({
       style={{ width, height }}
       mapStyle={resolvedMapStyle}
       onMove={handleMove}
-      canvasContextAttributes={
-        isSafari() ? { preserveDrawingBuffer: true } : undefined
-      }
+      canvasContextAttributes={PRESERVE_DRAWING_BUFFER}
     >
       {overlay}
     </MapLibreMap>
