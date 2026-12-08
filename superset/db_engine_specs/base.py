@@ -2113,6 +2113,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         try:
             script = SQLScript(sql, engine=cls.engine)
+            if not script.statements:
+                # No executable statements (empty, whitespace-only, or
+                # comment-only SQL) means there is no limit to extract.
+                return None
             return script.statements[-1].get_limit_value()
         except SupersetParseError:
             # SQL with a malformed LIMIT clause (e.g. LIMIT without a value) is
