@@ -1,0 +1,103 @@
+[
+  {
+    "name": "valid values",
+    "value": { "datasetId": 3, "column": "region", "values": ["EU", "US"] },
+    "expected": { "datasetId": 3, "column": "region", "values": ["EU", "US"] }
+  },
+  {
+    "name": "valid timeRange",
+    "value": { "datasetId": 3, "column": "ds", "timeRange": "Last month" },
+    "expected": { "datasetId": 3, "column": "ds", "timeRange": "Last month" }
+  },
+  {
+    "name": "datasetId 0",
+    "value": { "datasetId": 0, "column": "region", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "datasetId -1",
+    "value": { "datasetId": -1, "column": "region", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "datasetId 1.5",
+    "value": { "datasetId": 1.5, "column": "region", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "datasetId as a string",
+    "value": { "datasetId": "3", "column": "region", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "datasetId true",
+    "value": { "datasetId": true, "column": "region", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "empty column",
+    "value": { "datasetId": 3, "column": "", "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "missing column",
+    "value": { "datasetId": 3, "values": ["EU"] },
+    "expected": null
+  },
+  {
+    "name": "empty values",
+    "value": { "datasetId": 3, "column": "region", "values": [] },
+    "expected": null
+  },
+  {
+    "name": "empty values with a timeRange",
+    "value": {
+      "datasetId": 3,
+      "column": "region",
+      "values": [],
+      "timeRange": "Last month"
+    },
+    "expected": null
+  },
+  {
+    "name": "values and timeRange together keep the values form",
+    "value": {
+      "datasetId": 3,
+      "column": "region",
+      "values": ["EU"],
+      "timeRange": "Last month"
+    },
+    "expected": { "datasetId": 3, "column": "region", "values": ["EU"] }
+  },
+  {
+    "name": "empty timeRange",
+    "value": { "datasetId": 3, "column": "ds", "timeRange": "" },
+    "expected": null
+  },
+  {
+    "name": "neither values nor timeRange",
+    "value": { "datasetId": 3, "column": "ds" },
+    "expected": null
+  },
+  {
+    "name": "null",
+    "value": null,
+    "expected": null
+  },
+  {
+    "name": "a string",
+    "value": "region",
+    "expected": null
+  },
+  {
+    "name": "extra keys are dropped",
+    "value": {
+      "datasetId": 3,
+      "column": "region",
+      "values": ["EU"],
+      "label": "Region",
+      "op": "IN"
+    },
+    "expected": { "datasetId": 3, "column": "region", "values": ["EU"] }
+  }
+]
