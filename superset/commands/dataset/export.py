@@ -143,6 +143,11 @@ class ExportDatasetsCommand(ExportModelsCommand):
         # Always set cache_timeout from the property to ensure correct value
         payload["cache_timeout"] = model.cache_timeout
 
+        # Row level security rules linked to the dataset, by name: rule ids
+        # differ between instances, and the rules themselves are not exported.
+        if rls_filters := sorted(f.name for f in model.row_level_security_filters):
+            payload["rls_filters"] = rls_filters
+
         # SQLAlchemy returns column names as quoted_name objects which PyYAML cannot
         # serialize. Convert all keys to regular strings to fix YAML serialization.
         payload = {str(key): value for key, value in payload.items()}

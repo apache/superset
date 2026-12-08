@@ -49,7 +49,7 @@ from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
 )
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
     is_unfinished,
@@ -533,7 +533,62 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
-def import_dataset(  # noqa: C901
+def import_dataset(
+    config: dict[str, Any],
+    overwrite: bool = False,
+    force_data: bool = False,
+    ignore_permissions: bool = False,
+) -> SqlaTable:
+    """
+    Import a dataset from a config dict and link it to its RLS rules.
+
+    ``rls_filters`` names existing row level security rules. The dataset is
+    added to each rule's tables; the rules themselves are never created or
+    changed, and their other datasets stay linked. See ``_import_dataset`` for
+    how an existing dataset is matched.
+
+    :raises ImportFailedError: if a named rule does not exist, or the user may
+        not change row level security rules
+    """
+    rls_filters = _find_rls_filters(config, ignore_permissions)
+    dataset = _import_dataset(config, overwrite, force_data, ignore_permissions)
+    for rls_filter in rls_filters:
+        if dataset not in rls_filter.tables:
+            rls_filter.tables.append(dataset)
+    return dataset
+
+
+def _find_rls_filters(
+    config: dict[str, Any], ignore_permissions: bool
+) -> list[RowLevelSecurityFilter]:
+    """The RLS rules named in ``rls_filters``, which must all exist."""
+    names = set(config.get("rls_filters") or [])
+    if not names:
+        return []
+    if not ignore_permissions and not security_manager.can_access(
+        "can_write", "Row Level Security"
+    ):
+        raise ImportFailedError(
+            f"Dataset {config['table_name']!r} is protected by row level "
+            "security rules, and linking it to them requires can_write on "
+            "Row Level Security"
+        )
+    rls_filters = (
+        db.session.query(RowLevelSecurityFilter)
+        .filter(RowLevelSecurityFilter.name.in_(names))
+        .all()
+    )
+    if missing := names - {rls_filter.name for rls_filter in rls_filters}:
+        raise ImportFailedError(
+            f"Dataset {config['table_name']!r} is protected by row level "
+            f"security rules that do not exist: {', '.join(sorted(missing))}. "
+            "Create them before importing, so the dataset is not imported "
+            "unprotected."
+        )
+    return rls_filters
+
+
+def _import_dataset(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     force_data: bool = False,
