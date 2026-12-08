@@ -50,8 +50,13 @@ import {
  * its 1px border to the primary color (3.55:1 on white), which is a visible
  * state change. SC 2.4.13 (Focus Appearance, AAA) is out of scope.
  *
+ * Primary and danger button hover fills are deliberately not asserted: the
+ * antd aliases behind them (colorPrimaryHover, colorErrorHover) also color
+ * outlined, text and ghost buttons and their borders, so overriding them would
+ * lower those contrasts (see the hover non-regression tests at the end).
+ *
  * Most tests describe the desired state and fail on the current defaults.
- * The `keeps ...` and `does not regress` tests pass on the current defaults;
+ * The `keeps ...`, `does not regress` and `are not overridden` tests pass on the current defaults;
  * they pin behavior a fix must preserve (theme-configured values winning, the
  * border correction of NonTextContrastProvider, the dark theme).
  *
@@ -300,19 +305,6 @@ test.each([
   },
 );
 
-test.each([
-  ['primary', '--ant-color-primary-hover'],
-  ['danger', '--ant-color-error-hover'],
-])('the %s button label meets 4.5:1 on its hover fill', (style, hoverVar) => {
-  const root = renderRoot(
-    defaultTheme,
-    <Button buttonStyle={style as 'primary' | 'danger'}>Save</Button>,
-  );
-  expect(
-    contrast(tokens.colorTextLightSolid, cssVar(root, hoverVar)),
-  ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
-});
-
 // A theme's own values must keep winning over any default adjustment. These
 // pass on the current defaults and must keep passing after a fix.
 const OWN_COLOR = '#ff00ff';
@@ -415,4 +407,111 @@ test('dark theme secondary button label does not regress', () => {
   expect(rest).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryRest);
   expect(hover).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryHover);
   expect(active).toBeGreaterThanOrEqual(DARK_FLOOR.secondaryActive);
+});
+
+test.each([
+  ['width only', { controlOutlineWidth: 4 }, {}],
+  ['controlOutline only', { controlOutline: OWN_COLOR }, {}],
+])('keeps a theme-configured ring source (%s)', (_kind, token, components) => {
+  const theme = buildTheme({ ...lightSeeds, ...token }, 'default', components);
+  const select = renderRoot(theme, <Select ariaLabel="a" options={[]} />);
+  if ('controlOutlineWidth' in token) {
+    expect(cssVar(select, '--ant-control-outline-width')).toBe('4px');
+    ringElements.forEach(([, element, shadowVar]) => {
+      expect(cssVar(renderRoot(theme, element), shadowVar)).toContain('4px');
+    });
+  } else {
+    expect(
+      sameColor(cssVar(select, '--ant-select-active-outline-color'), OWN_COLOR),
+    ).toBe(true);
+  }
+});
+
+test.each([
+  ['Input', 'Input', '--ant-input-active-shadow'],
+  ['InputNumber', 'InputNumber', '--ant-input-number-active-shadow'],
+  ['DatePicker', 'DatePicker', '--ant-date-picker-active-shadow'],
+  ['TimePicker', 'DatePicker', '--ant-date-picker-active-shadow'],
+])(
+  'keeps a component-configured %s active shadow',
+  (name, componentKey, shadowVar) => {
+    const own = `0 0 0 3px ${OWN_COLOR_2}`;
+    const theme = buildTheme(lightSeeds, 'default', {
+      [componentKey]: { activeShadow: own },
+    });
+    const [, element] = ringElements.find(([n]) => n === name) ?? [];
+    expect(cssVar(renderRoot(theme, element as ReactElement), shadowVar)).toBe(
+      own,
+    );
+  },
+);
+
+test.each([
+  ['#707070 backgrounds', '#707070', 4.95],
+  ['#8c8c8c backgrounds', '#8c8c8c', 3.36],
+])(
+  "secondary button label keeps today's contrast on configured %s",
+  (_name, background, floor) => {
+    // A theme that sets the three secondary backgrounds but not the labels:
+    // the default label must not lose contrast against them (white on #707070
+    // is 4.952, white on #8c8c8c is 3.363).
+    const { theme } = buildTheme({
+      ...lightSeeds,
+      colorPrimary: '#ffffff',
+      buttonSecondaryBg: background,
+      buttonSecondaryHoverBg: background,
+      buttonSecondaryActiveBg: background,
+    });
+    secondaryContrasts(theme).forEach(ratio =>
+      expect(ratio).toBeGreaterThanOrEqual(floor),
+    );
+  },
+);
+
+// colorPrimaryHover / colorErrorHover also color outlined, text and ghost
+// buttons and their borders, so overriding them to fix a solid hover fill would
+// lower those contrasts. These pass today and pin that the aliases stay antd's.
+test.each([
+  ['light', defaultTheme],
+  ['dark', darkTheme],
+])('%s Button hover aliases are not overridden', (_mode, theme) => {
+  const root = renderRoot(theme, <Button buttonStyle="tertiary" />);
+  expect(
+    sameColor(
+      cssVar(root, '--ant-color-primary-hover'),
+      theme.theme.colorPrimaryHover,
+    ),
+  ).toBe(true);
+  expect(
+    sameColor(
+      cssVar(root, '--ant-color-error-hover'),
+      theme.theme.colorErrorHover,
+    ),
+  ).toBe(true);
+});
+
+test('hover foregrounds of outlined and ghost buttons keep their contrast', () => {
+  const lightRoot = renderRoot(defaultTheme, <Button buttonStyle="tertiary" />);
+  const darkRoot = renderRoot(darkTheme, <Button buttonStyle="tertiary" />);
+  const dark = darkTheme.theme;
+  // Dark theme on its own background (outlined/tertiary and danger buttons).
+  expect(
+    contrast(
+      cssVar(darkRoot, '--ant-color-primary-hover'),
+      dark.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(5.6);
+  expect(
+    contrast(
+      cssVar(darkRoot, '--ant-color-error-hover'),
+      dark.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(5.2);
+  // Light-theme hover colors used by ghost buttons on a dark surface.
+  expect(
+    contrast(cssVar(lightRoot, '--ant-color-primary-hover'), '#141414'),
+  ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
+  expect(
+    contrast(cssVar(lightRoot, '--ant-color-error-hover'), '#141414'),
+  ).toBeGreaterThanOrEqual(TEXT_CONTRAST);
 });
