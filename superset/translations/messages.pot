@@ -52,6 +52,12 @@ msgstr ""
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
+msgid "Cached %s, expires %s"
+msgstr ""
+
+msgid "Cached %s, no expiry set"
+msgstr ""
+
 msgid "Curve smoothness"
 msgstr ""
 
@@ -62,6 +68,12 @@ msgid "Distribution style"
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 #, python-format
@@ -1514,6 +1526,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -3749,6 +3764,9 @@ msgid "Choose a chart for displaying on the map"
 msgstr ""
 
 msgid "Choose a chart or dashboard not both"
+msgstr ""
+
+msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
 msgid "Choose a database..."
@@ -6356,9 +6374,6 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
 msgstr ""
 
-msgid "Duration (in seconds) of the caching timeout for this chart. Set to -1 to bypass the cache. Note this defaults to the dataset's timeout if undefined."
-msgstr ""
-
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
 msgstr ""
 
@@ -8421,6 +8436,9 @@ msgstr ""
 msgid "Ignore time"
 msgstr ""
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr ""
 
@@ -8484,6 +8502,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgstr ""
 
 msgid "In"
 msgstr ""
@@ -8954,6 +8976,9 @@ msgid "Jinja templating"
 msgstr ""
 
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
+msgstr ""
+
+msgid "Join"
 msgstr ""
 
 msgid "July"
@@ -9639,9 +9664,6 @@ msgid "Manage email report"
 msgstr ""
 
 msgid "Manage filters and customizations to set scoping, descriptions, and limitations. Create new elements for better dashboard insights."
-msgstr ""
-
-msgid "Manage your databases"
 msgstr ""
 
 msgid "Mandatory"
@@ -10500,12 +10522,6 @@ msgid "No data found"
 msgstr ""
 
 msgid "No data in file"
-msgstr ""
-
-msgid "No databases available"
-msgstr ""
-
-msgid "No databases match your search"
 msgstr ""
 
 msgid "No description available."
@@ -11377,6 +11393,9 @@ msgstr ""
 
 #, python-format
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
+msgstr ""
+
+msgid "Partition time-series options are not yet supported on semantic views. Choose \"Not Time Series\" or use a Line or Bar chart."
 msgstr ""
 
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
@@ -12288,6 +12307,9 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
@@ -12645,6 +12667,9 @@ msgid "Reset your %(app_name)s password"
 msgstr ""
 
 msgid "Resize"
+msgstr ""
+
+msgid "Resize column"
 msgstr ""
 
 #, python-format
@@ -13416,6 +13441,12 @@ msgstr ""
 msgid "Second"
 msgstr ""
 
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
+msgstr ""
+
 msgid "Secondary"
 msgstr ""
 
@@ -13515,6 +13546,9 @@ msgid "Select a column"
 msgstr ""
 
 msgid "Select a dashboard"
+msgstr ""
+
+msgid "Select a data connection"
 msgstr ""
 
 msgid "Select a database"
@@ -15658,9 +15692,6 @@ msgstr ""
 msgid "The draft changed since your revision; reload it."
 msgstr ""
 
-msgid "The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache."
-msgstr ""
-
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
 msgstr ""
 
@@ -15999,6 +16030,9 @@ msgid "The query has a syntax error."
 msgstr ""
 
 msgid "The query returned no data"
+msgstr ""
+
+msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
 msgstr ""
 
 #, python-format
@@ -16411,6 +16445,9 @@ msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
@@ -16947,6 +16984,9 @@ msgid "This field is used as a unique identifier to attach the calculated dimens
 msgstr ""
 
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
+msgstr ""
+
+msgid "This file contains fields this version of Superset does not recognize"
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -18116,6 +18156,9 @@ msgstr ""
 msgid "Use a log scale for the Y-axis"
 msgstr ""
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr ""
 
@@ -19008,6 +19051,9 @@ msgid "Y Axis Format"
 msgstr ""
 
 msgid "Y Axis Label"
+msgstr ""
+
+msgid "Y Axis Log Scale"
 msgstr ""
 
 msgid "Y Axis Minimum Interval"
