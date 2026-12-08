@@ -326,7 +326,7 @@ test('should post dashboard data with updated redux state', () => {
   const thunk = saveDashboardRequest(newDashboardData, 1, 'save_dash');
   thunk(dispatch, getState);
   expect(postStub.mock.calls.length).toBe(1);
-  const { jsonPayload } = postStub.mock.calls[0][0];
+  const [[{ jsonPayload }]] = postStub.mock.calls;
   const parsedJsonMetadata = JSON.parse(jsonPayload.json_metadata);
   expect(parsedJsonMetadata.positions[DASHBOARD_GRID_ID].parents).toStrictEqual(
     mockParentsList,
@@ -385,7 +385,7 @@ test('should post dashboard data with after confirm the overwrite values', async
     expect(getStub.mock.calls.length).toBe(0);
     expect(postStub.mock.calls.length).toBe(0);
     await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
-    const { body } = putStub.mock.calls[0][0];
+    const [[{ body }]] = putStub.mock.calls;
     expect(body).toBe(JSON.stringify(confirmedDashboardData));
   } finally {
     restoreFeatureFlagMock();
@@ -598,7 +598,7 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     ).toBe(false);
     expect(requestStub).not.toHaveBeenCalled();
     expect(putStub).not.toHaveBeenCalled();
-    const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+    const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
     expect(endpoint).toBe(`/api/v1/dashboard/${sourceDashboardId}/copy/`);
     const metadata = JSON.parse(jsonPayload.json_metadata);
     const { chartConfiguration, globalChartConfiguration } =

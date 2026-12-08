@@ -103,7 +103,7 @@ jobs:
 
           # Fail closed: if the diff base can't be resolved, check every file
           # instead of silently checking nothing. Previously an empty file list
-          # made `pre-commit run --files` a no-op that still reported success,
+          # made `prek run --files` a no-op that still reported success,
           # which let unlinted code reach master.
           if [ -z "${base}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "::notice::Could not resolve a diff base; falling back to --all-files."
@@ -159,17 +159,6 @@ jobs:
 
       - name: Install helm-docs
         run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
-
-      # Spike: run the existing .pre-commit-config.yaml through prek (a Rust
-      # reimplementation of pre-commit) instead of pre-commit itself, to see
-      # whether it's viable to speed up this job. CI-only — contributors keep
-      # installing/running `pre-commit` locally exactly as documented; nothing
-      # here changes that.
-      - name: Install prek
-        # From PyPI via Setup Python's uv: the curl|sh release installer had no
-        # retry, and a failed fetch left this step green so the next step died
-        # with `prek: command not found`. uv retries and fails loudly here.
-        run: uv pip install --system prek==0.4.11
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'

@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import time
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -26,7 +28,11 @@ from superset_core.tasks.types import TaskProperties, TaskScope, TaskStatus
 
 from superset.commands.tasks.exceptions import TaskNotAbortableError
 from superset.models.tasks import Task
-from superset.tasks.utils import get_active_dedup_key, get_finished_dedup_key
+from superset.tasks.utils import (
+    get_active_dedup_key,
+    get_finished_dedup_key,
+    naive_utcnow,
+)
 
 # Test constants
 TASK_UUID = UUID("e7765491-40c1-4f35-a4f5-06308e79310e")
@@ -1052,3 +1058,136 @@ def test_chart_policy_join_during_execution_survives_executor_write(
     assert fresh.properties_dict["is_abortable"] is True
     assert policy.routing_channels(fresh) == ["user:1:tabA", "user:1:tabB"]
     assert policy.on_unsubscribe(fresh, principal="user:1", client_ref="tabA") is False
+
+
+def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(
+    session_with_task: Session,
+) -> None:
+    """A PENDING task with no heartbeat past the queue timeout is returned.
+
+    Recent, heartbeating, Celery-id-carrying, running and DAG-deferred tasks are
+    not.
+    """
+    from superset.daos.tasks import TaskDAO
+
+    long_ago = datetime.now() - timedelta(days=2)
+    lost = create_task(session_with_task, task_key="lost")
+    recent = create_task(session_with_task, task_key="recent")
+    claimed = create_task(session_with_task, task_key="claimed")
+    picked_up = create_task(
+        session_with_task,
+        task_key="picked_up",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
+    running = create_task(
+        session_with_task, task_key="running", status=TaskStatus.IN_PROGRESS
+    )
+    dependent = create_task(session_with_task, task_key="dependent")
+    just_done = create_task(
+        session_with_task, task_key="just_done", status=TaskStatus.SUCCESS
+    )
+    backing_off = create_task(session_with_task, task_key="backing_off")
+    for task in (lost, claimed, picked_up, running, dependent, just_done, backing_off):
+        task.created_on = long_ago
+    recent.created_on = datetime.now()
+    claimed.last_heartbeat = datetime.now()
+    just_done.ended_at = naive_utcnow()
+    session_with_task.flush()
+    # The dependent waits on a prerequisite that is still running.
+    TaskDAO.add_dependencies(dependent.id, [running.id])
+    # This one is in its retry backoff right after a long prerequisite finished.
+    TaskDAO.add_dependencies(backing_off.id, [just_done.id])
+
+    assert TaskDAO.find_unclaimed(3600) == [lost.uuid]
+
+
+def test_find_unclaimed_does_not_fail_a_task_early_at_dst_spring_forward(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task queued at 01:59 EST is not past a 1h timeout at 03:00 EDT."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # 03:00 EDT is 07:00 UTC, one real minute after 01:59 EST.
+            clock = mocker.patch("superset.daos.tasks.datetime")
+            clock.now.return_value = datetime(2026, 3, 8, 3, 0)
+            mocker.patch.object(
+                TaskDAO, "_db_utcnow", return_value=datetime(2026, 3, 8, 7, 0)
+            )
+            queued = create_task(session_with_task, task_key="queued")
+            queued.created_on = datetime(2026, 3, 8, 1, 59)
+            session_with_task.flush()
+
+            assert TaskDAO.find_unclaimed(3600) == []
+    finally:
+        time.tzset()
+
+
+def test_find_unclaimed_does_not_fail_a_task_early_at_dst_fall_back(
+    session_with_task: Session,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task queued at 01:10 EST is not past a 1h timeout at 01:20 EST."""
+    from superset.daos.tasks import TaskDAO
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("Changing the process timezone requires tzset")
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "America/New_York")
+            time.tzset()
+            # 01:20 EST is 06:20 UTC. One hour earlier the local clock also read
+            # 01:20, in EDT, which is later than the task's 01:10.
+            clock = mocker.patch("superset.daos.tasks.datetime")
+            clock.now.return_value = datetime(2026, 11, 1, 1, 20)
+            mocker.patch.object(
+                TaskDAO, "_db_utcnow", return_value=datetime(2026, 11, 1, 6, 20)
+            )
+            queued = create_task(session_with_task, task_key="queued")
+            queued.created_on = datetime(2026, 11, 1, 1, 10)
+            session_with_task.flush()
+
+            assert TaskDAO.find_unclaimed(3600) == []
+    finally:
+        time.tzset()
+
+
+def test_conditional_status_update_require_unclaimed_skips_claimed_task(
+    session_with_task: Session,
+) -> None:
+    """With require_unclaimed, a task whose Celery id is written is left alone."""
+    from superset.daos.tasks import TaskDAO
+
+    unclaimed = create_task(session_with_task, task_key="unclaimed")
+    claimed = create_task(
+        session_with_task,
+        task_key="claimed",
+        properties=cast(
+            TaskProperties, {"private": {"framework": {"celery_task_id": "c-1"}}}
+        ),
+    )
+
+    for task, expected in ((unclaimed, True), (claimed, False)):
+        assert (
+            TaskDAO.conditional_status_update(
+                task_uuid=task.uuid,
+                new_status=TaskStatus.FAILURE,
+                expected_status=TaskStatus.PENDING,
+                set_ended_at=True,
+                require_unclaimed=True,
+            )
+            is expected
+        )
+    session_with_task.expire_all()
+    assert unclaimed.status == TaskStatus.FAILURE.value
+    assert claimed.status == TaskStatus.PENDING.value

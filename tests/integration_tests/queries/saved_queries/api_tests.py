@@ -1191,7 +1191,7 @@ class TestSavedQueryApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
         )
