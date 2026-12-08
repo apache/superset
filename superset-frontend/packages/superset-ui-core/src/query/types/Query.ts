@@ -184,6 +184,11 @@ export interface QueryContext {
    * server-side so it can be cancelled while still running.
    */
   client_id?: string;
+  /**
+   * For CSV exports: whether to add a file listing the applied filters.
+   * Keep in sync with ChartDataFilterMetadata in superset/common/chart_data.py
+   */
+  filter_metadata?: 'none' | 'separate';
 }
 
 // Keep in sync with superset/errors.py

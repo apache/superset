@@ -348,7 +348,7 @@ export const buildV1ChartDataPayload = async ({
   );
   if (filterMetadata !== FilterMetadata.None) {
     // A request-level export option, sent beside the query context.
-    (payload as JsonObject).filter_metadata = filterMetadata;
+    payload.filter_metadata = filterMetadata;
   }
   // Stamp each query with its forced-refresh nonce (its async task's UUID, from
   // the 202 `task_ids`, index-aligned to queries) for the synchronous read-back.
