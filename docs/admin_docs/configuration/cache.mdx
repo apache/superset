@@ -262,31 +262,41 @@ default) to disable the check.
 
 `superset.doctor.usage` reads recent `ChartDataRestApi.data` events from the
 `logs` table (see [Chart data events](./event-logging.mdx#chart-data-events)) and
-lists charts that need attention. `collect_usage_findings(days=7, limit=50000)`
-returns the findings and `usage_summary(days, limit)` returns them with the
-window, totals and per-chart numbers as JSON-serialisable data. It reads the
-newest rows by primary key within the time window, up to the row limit, reports
-the window it actually covered, and adds no index.
+lists charts that need attention. `analyze_usage(days=7, limit=50000)` scans once
+and returns the findings and a JSON-serialisable summary (window, totals and
+per-chart numbers); `collect_usage_findings` and `usage_summary` return one half
+each. The `logs` table has no index on the action, so the scan is bounded three
+ways: the time window, the row limit, and the newest 200,000 log ids
+(`SCAN_CAP`). The summary reports the id range scanned, the time actually
+covered and whether it was truncated. Each finding carries the same fields as a
+doctor `Result`, with the chart name and dashboards in `details`.
 
 For each chart and in total it reports the engine time misses spent (the sum of
 `query_ms`), an estimate of the engine time the cache saved (hits times the
-chart's median miss, with the number of timed misses it is based on), and the
-engine time of avoidable misses: misses that repeat a query payload requested
+chart's median miss, only with at least 5 timed misses, and the number it is
+based on), and the engine time of avoidable misses. A miss is avoidable when the
+same query payload was last written to the cache (by any miss, not by a hit)
 within the chart's cache timeout, so the entry should still have been cached.
-Charts are ranked by that avoidable time. It also flags a low hit rate (at
-least 20 requests), slow misses (p50 and p90 of `query_ms`), many distinct query
-payloads per chart, and forced refreshes well beyond what the cache timeout
-needs.
+Forced refreshes are not avoidable; they are reported on their own. A cache
+timeout of -1 disables caching and gets its own finding. Charts are ranked by
+avoidable engine time, then avoidable misses, then requests. It also flags a low
+hit rate (at least 20 requests), slow misses (p50 and p90 of `query_ms`, p90
+only with at least 10 timed misses), many distinct query payloads per chart, and
+forced refreshes well beyond what the cache timeout needs.
 
 Engine time is `query_ms`, the time Superset spent fetching data, not the time
 the warehouse spent on the query. Requests with `async_submitted` have no
 `query_ms`: they count as misses, are left out of the percentiles and are
-priced at the median miss, and the re-issued request that reads their result
-is not counted as a hit. The query payload stands in for the cache key, which
+priced at the median miss (reported as "unpriced" when the chart has no timed
+miss), and their cache lifetime is at least
+`GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL`. Re-issued requests that read an async
+result carry `async_read_back` and are neither hits nor requests; for async rows
+logged before that marker existed, the same number of hits is dropped instead.
+The query payload (`queries`, or `form_data`) stands in for the cache key, which
 also depends on per-user Jinja macros, row level security and impersonation, so
-some avoidable misses may not be avoidable. Rows logged before these fields
-existed are skipped and counted. With a custom `EVENT_LOGGER` that does not
-write to `logs`, the findings may be incomplete.
+some avoidable misses may not be avoidable. Non-JSON result formats are skipped.
+Rows logged before these fields existed are skipped and counted. With a custom
+`EVENT_LOGGER` that does not write to `logs`, the findings may be incomplete.
 
 ## Warming the Data Cache
 

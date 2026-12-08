@@ -17,12 +17,12 @@
 """
 Cache usage findings from recent chart data events in the ``logs`` table.
 
-Reads the newest ``ChartDataRestApi.data`` rows, capped by a row limit and a
-time window, and lists charts with a low cache hit rate, misses that repeat a
-query the cache should still hold, slow misses, many distinct query payloads,
-or more forced refreshes than their cache timeout warrants. Charts are ranked
-by the engine time their avoidable misses cost. It only reads; it adds no
-index and writes nothing.
+Reads the newest ``ChartDataRestApi.data`` rows, capped by a row limit, a time
+window and a scan cap on log ids, and lists charts with a low cache hit rate,
+misses that repeat a query the cache should still hold, slow misses, many
+distinct query payloads, or more forced refreshes than their cache timeout
+warrants. Charts are ranked by the engine time their avoidable misses cost. It
+only reads; it adds no index and writes nothing.
 
 Engine time is ``query_ms``: the time Superset spent fetching data, measured
 in the web process, not the time the warehouse spent on the query.
@@ -33,9 +33,10 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from flask import current_app
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
 from superset import db
@@ -49,13 +50,17 @@ from superset.utils.log import DBEventLogger
 
 OK, INFO, WARN = "ok", "info", "warn"
 AREA = "usage"
+# Shape of a registry entry, for when the doctor registry lands.
+CHECK = {"id": "usage_cache", "area": AREA, "needs": "metadata_db"}
 ACTION = "ChartDataRestApi.data"
 # Result types that return metadata or SQL text, not data, so they never miss.
 NON_DATA_RESULT_TYPES = {"query", "columns", "timegrains"}
 
+SCAN_CAP = 200000  # newest log ids scanned; the logs table has no index on action
 MIN_REQUESTS = 20  # requests a chart needs before its hit rate is judged
 LOW_HIT_RATE = 0.5
 MIN_MISSES = 5  # timed or avoidable misses needed to report on them
+MIN_P90_MISSES = 10  # timed misses needed for a p90
 SLOW_P90_MS = 5000
 SPLIT_RATIO = 0.5  # distinct query payloads per request
 MIN_FORCES = 10
@@ -64,22 +69,43 @@ FORCE_FACTOR = 3  # forced refreshes per cache expiry in the window
 
 @dataclass(frozen=True)
 class Finding:
-    """Mirrors ``superset.doctor.checks.Result`` so it can join the registry."""
+    """Same fields, in the same order, as ``superset.doctor.checks.Result``."""
 
     status: str
     message: str
     fix: str = ""
+    details: tuple[str, ...] = ()
     check: str = ""
     area: str = AREA
+
+
+class _Event(NamedTuple):
+    """One parsed log row, small enough to keep tens of thousands of."""
+
+    id: int
+    dttm: datetime
+    slice_id: int | None
+    dashboard_id: int | None
+    user_id: int | None
+    # hit, miss, async, read_back or a skip reason: no_details, not_data, no_chart
+    kind: str
+    ms: float | None
+    forced: bool
+    payload: int
+    has_payload: bool
 
 
 @dataclass
 class _Chart:
     hits: int = 0
+    legacy_hits: int = 0  # hits older than the first marked read back
+    legacy_async: int = 0  # async submissions older than the first marked read back
     forced: int = 0
-    # One (seconds since the same payload was last requested, query_ms) per
-    # miss; async submissions have no query_ms.
-    misses_seen: list[tuple[float | None, float | None]] = field(default_factory=list)
+    # One (seconds since the same payload was last written, query_ms, async) per
+    # miss; async submissions have no query_ms, forced misses no gap.
+    misses_seen: list[tuple[float | None, float | None, bool]] = field(
+        default_factory=list
+    )
     dashboards: set[int] = field(default_factory=set)
     users: set[int] = field(default_factory=set)
     payloads: set[int] = field(default_factory=set)
@@ -87,7 +113,7 @@ class _Chart:
 
     @property
     def miss_ms(self) -> list[float]:
-        return [ms for _, ms in self.misses_seen if ms is not None]
+        return [ms for _, ms, _ in self.misses_seen if ms is not None]
 
     @property
     def misses(self) -> int:
@@ -99,9 +125,9 @@ class _Chart:
 
     @property
     def _replays(self) -> int:
-        # With async queries each submitted request is re-issued and read from
-        # the cache once its tasks finish: drop that read so it is not a hit.
-        return min(self.hits, self.async_submitted)
+        # Async requests logged before read backs were marked are re-issued and
+        # read from the cache: drop that read so it is not a hit.
+        return min(self.legacy_hits, self.legacy_async)
 
     @property
     def requests(self) -> int:
@@ -116,26 +142,94 @@ class _Chart:
         return self.effective_hits / self.requests if self.requests else 0.0
 
 
-def _read_rows(since: datetime, limit: int) -> list[Any]:
-    # ponytail: no index on action/dttm; walking the primary key backwards stops
-    # at ``limit``, but a window with few chart data rows scans further.
-    return (
+def _parse(raw: str | None) -> dict[str, Any] | None:
+    try:
+        record = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _is_true(value: Any) -> bool:
+    return value is True or str(value).lower() in {"true", "1"}
+
+
+def _event(row: Any) -> _Event:
+    """Reduce a log row to the few fields the analysis needs."""
+    record = _parse(row.json)
+    kind, ms, source = "miss", None, None
+    if record is None or not (
+        record.get("async_submitted") or isinstance(record.get("query_ms"), list)
+    ):
+        kind = "no_details"  # logged before the cache fields existed, or failed
+    elif (
+        record.get("result_type") in NON_DATA_RESULT_TYPES
+        or str(record.get("result_format") or "json").lower() != "json"
+    ):
+        kind = "not_data"
+    elif row.slice_id is None:
+        kind = "no_chart"
+    else:
+        source = record.get("queries")
+        if source is None:
+            source = record.get("form_data")
+        if _is_true(record.get("async_read_back")):
+            kind = "read_back"
+        elif record.get("async_submitted"):
+            kind = "async"
+        else:
+            ran = [
+                ms
+                for ms in record["query_ms"]
+                if isinstance(ms, (int, float)) and not isinstance(ms, bool)
+            ]
+            kind, ms = ("miss", float(sum(ran))) if ran else ("hit", None)
+    return _Event(
+        row.id,
+        row.dttm,
+        row.slice_id,
+        row.dashboard_id,
+        row.user_id,
+        kind,
+        ms,
+        bool(record) and _is_true(record.get("force")),
+        # ponytail: the query payload stands in for the cache key, which also
+        # covers per-user macros, RLS and impersonation that the log lacks.
+        hash(json.dumps(source, sort_keys=True)),
+        isinstance(source, (list, dict)),
+    )
+
+
+def _read_events(since: datetime, limit: int) -> tuple[list[_Event], int, int]:
+    """Newest-first events, and the first and last log id that were scanned."""
+    # ponytail: no index on action/dttm; the id range is capped at SCAN_CAP, so a
+    # busy logs table with few chart data rows is covered only partly.
+    max_id = db.session.query(func.max(Log.id)).scalar()
+    if max_id is None:
+        return [], 0, 0
+    first_id = max(max_id - SCAN_CAP, 0) + 1
+    query = (
         db.session.query(
             Log.id, Log.dttm, Log.slice_id, Log.dashboard_id, Log.user_id, Log.json
         )
-        .filter(Log.action == ACTION, Log.dttm >= since)
+        .filter(Log.action == ACTION, Log.dttm >= since, Log.id >= first_id)
         .order_by(Log.id.desc())
         .limit(limit)
-        .all()
+        .yield_per(1000)
     )
+    return [_event(row) for row in query], first_id, max_id
+
+
+def _clean(name: str | None) -> str:
+    return "".join(c for c in name or "" if c.isprintable())[:80]
 
 
 def _chart_info(chart_ids: list[int]) -> dict[int, tuple[str, int | None]]:
     """Name and effective cache timeout of each chart."""
     config = current_app.config
-    default = (config.get("DATA_CACHE_CONFIG") or {}).get(
-        "CACHE_DEFAULT_TIMEOUT"
-    ) or config.get("CACHE_DEFAULT_TIMEOUT")
+    default = (config.get("DATA_CACHE_CONFIG") or {}).get("CACHE_DEFAULT_TIMEOUT")
+    if default is None:
+        default = config.get("CACHE_DEFAULT_TIMEOUT")
     info = {}
     for chart in (
         db.session.query(Slice)
@@ -145,20 +239,11 @@ def _chart_info(chart_ids: list[int]) -> dict[int, tuple[str, int | None]]:
         timeout = chart.cache_timeout
         if timeout is None and chart.datasource is not None:
             timeout = chart.datasource.cache_timeout
-        info[chart.id] = (chart.slice_name, default if timeout is None else timeout)
+        info[chart.id] = (
+            _clean(chart.slice_name),
+            default if timeout is None else timeout,
+        )
     return info
-
-
-def _parse(raw: str | None) -> dict[str, Any] | None:
-    try:
-        record = json.loads(raw) if raw else None
-    except (TypeError, ValueError):
-        return None
-    return record if isinstance(record, dict) else None
-
-
-def _is_forced(value: Any) -> bool:
-    return value is True or str(value).lower() in {"true", "1"}
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -170,73 +255,78 @@ def _seconds(ms: float) -> str:
     return f"{ms / 1000:,.1f} s"
 
 
-def _aggregate(rows: list[Any]) -> tuple[dict[int, _Chart], dict[str, int]]:
+def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]:
     charts: dict[int, _Chart] = {}
-    skipped = {"no_details": 0, "no_chart": 0, "not_data": 0}
-    last_seen: dict[tuple[int, int], datetime] = {}
-    for row in reversed(rows):  # oldest first, to measure gaps between repeats
-        record = _parse(row.json)
-        if record is None or not (
-            record.get("async_submitted") or isinstance(record.get("query_ms"), list)
-        ):
-            # Logged before the cache fields existed, or a failed request.
-            skipped["no_details"] += 1
+    skipped = {"no_details": 0, "no_chart": 0, "not_data": 0, "read_backs": 0}
+    # Rows older than the first marked read back predate the marker.
+    first_marked = min((e.id for e in events if e.kind == "read_back"), default=None)
+    last_write: dict[tuple[int, int], datetime] = {}
+    for event in reversed(events):  # oldest first, to measure gaps between writes
+        if event.kind in skipped:
+            skipped[event.kind] += 1
             continue
-        if record.get("result_type") in NON_DATA_RESULT_TYPES:
-            skipped["not_data"] += 1
+        if event.kind == "read_back":
+            skipped["read_backs"] += 1
             continue
-        if row.slice_id is None:
-            skipped["no_chart"] += 1
-            continue
-        chart = charts.setdefault(row.slice_id, _Chart())
-        # ponytail: the query payload stands in for the cache key, which also
-        # covers per-user macros, RLS and impersonation that the log lacks.
-        queries = record.get("queries")
-        payload = hash(json.dumps(queries, sort_keys=True))
-        previous = last_seen.get((row.slice_id, payload))
-        gap = (row.dttm - previous).total_seconds() if previous else None
-        last_seen[(row.slice_id, payload)] = row.dttm
-        if record.get("async_submitted"):
-            chart.misses_seen.append((gap, None))
-        elif ran := [ms for ms in record["query_ms"] if isinstance(ms, (int, float))]:
-            chart.misses_seen.append((gap, float(sum(ran))))
-        else:
+        chart = charts.setdefault(event.slice_id, _Chart())  # type: ignore[arg-type]
+        legacy = first_marked is None or event.id < first_marked
+        key = (event.slice_id, event.payload)
+        if event.kind == "hit":
             chart.hits += 1
-        chart.forced += _is_forced(record.get("force"))
-        if row.dashboard_id is not None:
-            chart.dashboards.add(row.dashboard_id)
-        if row.user_id is not None:
-            chart.users.add(row.user_id)
-        if isinstance(queries, list):
+            chart.legacy_hits += legacy  # hits do not extend the cache timeout
+        else:
+            written = last_write.get(key)  # type: ignore[arg-type]
+            gap = (
+                None
+                if event.forced or written is None
+                else (event.dttm - written).total_seconds()
+            )
+            last_write[key] = event.dttm  # type: ignore[index]
+            is_async = event.kind == "async"
+            chart.legacy_async += is_async and legacy
+            chart.misses_seen.append((gap, event.ms, is_async))
+        chart.forced += event.forced
+        if event.dashboard_id is not None:
+            chart.dashboards.add(event.dashboard_id)
+        if event.user_id is not None:
+            chart.users.add(event.user_id)
+        if event.has_payload:
             chart.with_payload += 1
-            chart.payloads.add(payload)
+            chart.payloads.add(event.payload)
     return charts, skipped
 
 
-def _cost(chart: _Chart, timeout: int | None) -> dict[str, Any]:
+def _cost(chart: _Chart, timeout: int | None, min_ttl: int = 0) -> dict[str, Any]:
     """
     Engine time spent on misses, saved by hits (estimated as hits times the
     chart's median timed miss) and lost to avoidable misses: misses that repeat
-    a payload requested within the cache timeout, so the entry should still
-    have been cached. Async misses have no ``query_ms`` and are priced at the
-    median timed miss.
+    a payload last written to the cache within the cache timeout, so the entry
+    should still have been cached. Hits do not extend the timeout, forced
+    misses are not counted, and a timeout of -1 disables the cache. Async
+    misses have no ``query_ms`` and are priced at the median timed miss.
     """
     p50 = _percentile(chart.miss_ms, 0.5) if chart.miss_ms else None
-    # A timeout of None or 0 never expires, and -1 disables the cache: every
-    # repeat could have been served from the cache.
-    avoidable = [
-        ms
-        for gap, ms in chart.misses_seen
-        if gap is not None and (not timeout or timeout < 0 or gap <= timeout)
-    ]
+    disabled = timeout is not None and timeout < 0
+    avoidable: list[float | None] = []
+    for gap, ms, is_async in [] if disabled else chart.misses_seen:
+        # A timeout of None or 0 never expires. Async results live at least
+        # GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL.
+        ttl = max(timeout, min_ttl) if timeout and is_async else timeout
+        if gap is not None and (not ttl or gap <= ttl):
+            avoidable.append(ms)
     timed = [ms for ms in avoidable if ms is not None]
+    unpriced = 0 if p50 is not None else len(avoidable) - len(timed)
     return {
         "timed_misses": chart.misses,
         "median_miss_ms": p50,
         "spent_ms": sum(chart.miss_ms),
-        "saved_ms": None if p50 is None else chart.effective_hits * p50,
+        "saved_ms": chart.effective_hits * p50
+        if p50 is not None and chart.misses >= MIN_MISSES
+        else None,
+        "cache_disabled": disabled,
         "avoidable_misses": len(avoidable),
         "avoidable_ms": sum(timed) + (len(avoidable) - len(timed)) * (p50 or 0.0),
+        "unpriced_async": unpriced,
         "target_hit_rate": (chart.effective_hits + len(avoidable)) / chart.requests
         if chart.requests
         else 0.0,
@@ -252,13 +342,17 @@ def _chart_findings(  # noqa: C901
     covered: timedelta,
 ) -> list[Finding]:
     dashboards = ", ".join(str(d) for d in sorted(chart.dashboards)) or "none"
-    label = f'Chart {chart_id} "{name}" (dashboards: {dashboards})'
+    label = f"Chart {chart_id}"
+    details = (f"chart: {name}", f"dashboards: {dashboards}")
     warm = (
         "warm it with the cache-warmup task (top_n_dashboards or dashboard_tags "
         "strategy in superset/tasks/cache.py)"
     )
     if cost["saved_ms"] is None:
-        engine = "No timed misses to estimate the engine time the cache saved."
+        engine = (
+            f"Too few timed misses ({chart.misses}, need {MIN_MISSES}) to "
+            "estimate the engine time the cache saved."
+        )
     else:
         engine = (
             f"Hits saved about {_seconds(cost['saved_ms'])} of engine time "
@@ -268,23 +362,42 @@ def _chart_findings(  # noqa: C901
         )
     findings = []
 
-    if cost["avoidable_misses"] >= MIN_MISSES:
-        priced = " (async misses priced at the median)" if chart.async_submitted else ""
+    if cost["cache_disabled"] and len(chart.misses_seen) >= MIN_MISSES:
         findings.append(
             Finding(
                 WARN,
-                f"{label}: {cost['avoidable_misses']} misses repeat a query "
-                f"requested within the cache timeout ({timeout or 'none'} s), "
+                f"{label}: caching is disabled (cache timeout {timeout}) and the "
+                f"chart missed {len(chart.misses_seen)} times.",
+                "Set cache_timeout on the chart or its dataset to a positive "
+                "number of seconds.",
+                details,
+                check="usage_cache_disabled",
+            )
+        )
+
+    if cost["avoidable_misses"] >= MIN_MISSES:
+        priced = " (async misses priced at the median)" if chart.async_submitted else ""
+        unpriced = (
+            f"; {cost['unpriced_async']} async misses unpriced"
+            if cost["unpriced_async"]
+            else ""
+        )
+        findings.append(
+            Finding(
+                WARN,
+                f"{label}: {cost['avoidable_misses']} misses repeat a query last "
+                f"written to the cache within its timeout ({timeout or 'none'} s), "
                 f"costing about {_seconds(cost['avoidable_ms'])} of engine "
-                f"time{priced}; the hit rate would rise from "
+                f"time{priced}{unpriced}; the hit rate would rise from "
                 f"{chart.hit_rate:.0%} to {cost['target_hit_rate']:.0%}.",
-                "The cached entry should still have been there: check for forced "
-                "refreshes, evictions in the cache backend (memory limit, or "
+                "The cached entry should still have been there: check for "
+                "evictions in the cache backend (memory limit, or "
                 "CACHE_THRESHOLD for SimpleCache and FileSystemCache) and per-user "
                 "cache keys (Jinja user macros, row level security, "
                 "impersonation). The same query payload stands in for the same "
                 "cache key, so per-user keys can make some of these unavoidable.",
-                "usage_avoidable_misses",
+                details,
+                check="usage_avoidable_misses",
             )
         )
 
@@ -312,11 +425,12 @@ def _chart_findings(  # noqa: C901
                 f"{chart.misses} misses, {chart.async_submitted} async submitted, "
                 f"{chart.forced} forced). {engine}",
                 fix,
-                "usage_hit_rate",
+                details,
+                check="usage_hit_rate",
             )
         )
 
-    if chart.misses >= MIN_MISSES:
+    if chart.misses >= MIN_P90_MISSES:
         p90 = _percentile(chart.miss_ms, 0.9)
         if p90 >= SLOW_P90_MS:
             findings.append(
@@ -329,7 +443,8 @@ def _chart_findings(  # noqa: C901
                     f"Raise cache_timeout and {warm} so viewers do not wait on the "
                     "query; if the query itself is slow, filter or pre-aggregate "
                     "the dataset.",
-                    "usage_slow_misses",
+                    details,
+                    check="usage_slow_misses",
                 )
             )
 
@@ -347,7 +462,8 @@ def _chart_findings(  # noqa: C901
                 "filters with many values or relative time ranges that change "
                 "per request, and give the dashboard default filters that "
                 "viewers share.",
-                "usage_cache_split",
+                details,
+                check="usage_cache_split",
             )
         )
 
@@ -365,7 +481,8 @@ def _chart_findings(  # noqa: C901
                     "Find what passes force=true (a report, a script or users "
                     "clicking Force refresh) and stop it, or set cache_timeout to "
                     "how often the data changes so normal reads stay fresh.",
-                    "usage_forced_refresh",
+                    details,
+                    check="usage_forced_refresh",
                 )
             )
     return findings
@@ -391,11 +508,15 @@ def _totals(charts: dict[int, _Chart], costs: dict[int, dict[str, Any]]) -> Any:
         "saved_ms_charts": len(saved),
         "avoidable_misses": avoidable,
         "avoidable_ms": round(sum(cost["avoidable_ms"] for cost in costs.values()), 1),
+        "unpriced_async": sum(cost["unpriced_async"] for cost in costs.values()),
         "target_hit_rate": round((hits + avoidable) / requests, 3) if requests else 0.0,
     }
 
 
-def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # noqa: C901
+def analyze_usage(  # noqa: C901
+    days: int = 7, limit: int = 50000
+) -> tuple[list[Finding], dict[str, Any]]:
+    """Scan the logs once; return the findings and the JSON-serialisable summary."""
     if days < 1 or limit < 1:
         raise ValueError("days and limit must be at least 1")
     now = naive_utcnow()
@@ -409,13 +530,15 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
                 "DBEventLogger, so chart data events may not reach the logs "
                 "table and these findings may be incomplete.",
                 "Analyze the ChartDataRestApi.data events in your logger's sink.",
-                "usage_event_logger",
+                check="usage_event_logger",
             )
         )
-    rows = _read_rows(since, limit)
-    truncated = len(rows) >= limit
-    start = rows[-1].dttm if truncated else since
+    events, first_id, last_id = _read_events(since, limit)
+    id_capped = first_id > 1 and (not events or events[-1].dttm > since)
+    truncated = len(events) >= limit or id_capped
+    start = events[-1].dttm if truncated and events else since
     covered = now - start
+    scanned = f"log ids {first_id}-{last_id}"
     summary: dict[str, Any] = {
         "window": {
             "days": days,
@@ -424,50 +547,69 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
             "until": now.isoformat(),
             "covered_from": start.isoformat(),
             "truncated": truncated,
+            "scanned_ids": [first_id, last_id],
+            "scan_cap": SCAN_CAP,
         },
-        "rows": len(rows),
+        "rows": len(events),
         "skipped": {},
         "totals": {},
         "charts": [],
     }
-    if not rows:
+    if not events:
         findings.append(
             Finding(
                 INFO,
-                f"No {ACTION} events in the logs table in the last {days} days: "
-                "it is empty, pruned, or no charts were viewed.",
+                f"No {ACTION} events in the logs table in the last {days} days "
+                f"({scanned}): it is empty, pruned, or no charts were viewed"
+                + (
+                    f", or they are older than the newest {SCAN_CAP} log ids."
+                    if id_capped
+                    else "."
+                ),
                 f"Keep at least {days} days of logs to analyze cache usage.",
-                "usage_coverage",
+                check="usage_coverage",
             )
         )
         summary["findings"] = [asdict(f) for f in findings]
         return findings, summary
 
-    charts, skipped = _aggregate(rows)
-    capped = f", capped at the newest {limit} rows" if truncated else ""
+    charts, skipped = _aggregate(events)
+    capped = ""
+    if len(events) >= limit:
+        capped = f", capped at the newest {limit} rows"
+    elif id_capped:
+        capped = f", capped at the newest {SCAN_CAP} log ids"
     findings.append(
         Finding(
             INFO,
-            f"Read {len(rows)} {ACTION} events from {start:%Y-%m-%d %H:%M} to "
+            f"Read {len(events)} {ACTION} events from {start:%Y-%m-%d %H:%M} to "
             f"{now:%Y-%m-%d %H:%M} UTC ({covered.total_seconds() / 86400:.1f} of "
-            f"{days} days{capped}). Skipped {skipped['no_details']} without cache "
-            f"details, {skipped['no_chart']} without a saved chart and "
-            f"{skipped['not_data']} non-data requests. "
+            f"{days} days{capped}; {scanned}). Skipped {skipped['no_details']} "
+            f"without cache details, {skipped['no_chart']} without a saved chart "
+            f"and {skipped['not_data']} non-data requests; {skipped['read_backs']} "
+            "async read backs are neither hits nor requests. "
             f"{sum(c.async_submitted for c in charts.values())} async submitted "
             "requests count as misses and have no query_ms.",
             "Raise the row limit to cover the whole window." if truncated else "",
-            "usage_coverage",
+            check="usage_coverage",
         )
     )
 
     # ponytail: one query for every chart seen, bounded by the row limit.
     info = _chart_info(list(charts)) if charts else {}
     timeouts = {chart_id: info.get(chart_id, ("", None))[1] for chart_id in charts}
+    min_ttl = current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL") or 0
     costs = {
-        chart_id: _cost(chart, timeouts[chart_id]) for chart_id, chart in charts.items()
+        chart_id: _cost(chart, timeouts[chart_id], min_ttl)
+        for chart_id, chart in charts.items()
     }
     totals = _totals(charts, costs)
     if charts:
+        unpriced = (
+            f" {totals['unpriced_async']} async misses unpriced."
+            if totals["unpriced_async"]
+            else ""
+        )
         findings.append(
             Finding(
                 INFO,
@@ -479,8 +621,8 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
                 f"{_seconds(totals['spent_ms'])}. {totals['avoidable_misses']} "
                 f"avoidable misses cost about {_seconds(totals['avoidable_ms'])}; "
                 f"without them the hit rate would be {totals['target_hit_rate']:.0%} "
-                f"instead of {totals['hit_rate']:.0%}. Engine time is Superset "
-                "fetch time, not warehouse time.",
+                f"instead of {totals['hit_rate']:.0%}.{unpriced} Engine time is "
+                "Superset fetch time, not warehouse time.",
                 check="usage_cost",
             )
         )
@@ -490,6 +632,7 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
         charts,
         key=lambda chart_id: (
             costs[chart_id]["avoidable_ms"],
+            costs[chart_id]["avoidable_misses"],
             charts[chart_id].requests,
         ),
         reverse=True,
@@ -523,7 +666,7 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
                 "forced": chart.forced,
                 "hit_rate": round(chart.hit_rate, 3),
                 "miss_p90_ms": _percentile(chart.miss_ms, 0.9)
-                if chart.miss_ms
+                if chart.misses >= MIN_P90_MISSES
                 else None,
                 "distinct_payloads": len(chart.payloads),
                 "users": len(chart.users),
@@ -555,9 +698,9 @@ def _analyze(days: int, limit: int) -> tuple[list[Finding], dict[str, Any]]:  # 
 
 def collect_usage_findings(days: int = 7, limit: int = 50000) -> list[Finding]:
     """Charts and dashboards whose cache use needs attention, costliest first."""
-    return _analyze(days, limit)[0]
+    return analyze_usage(days, limit)[0]
 
 
 def usage_summary(days: int = 7, limit: int = 50000) -> dict[str, Any]:
     """JSON-serialisable window, totals, per-chart numbers and findings."""
-    return _analyze(days, limit)[1]
+    return analyze_usage(days, limit)[1]
