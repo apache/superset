@@ -50,7 +50,6 @@ import {
   Menu,
   Icons,
   Typography,
-  TelemetryPixel,
   Drawer,
   Button,
 } from '@superset-ui/core/components';
@@ -154,7 +153,6 @@ const RightMenu = ({
     EXCEL_EXTENSIONS,
     ALLOWED_EXTENSIONS,
     HAS_GSHEETS_INSTALLED,
-    SCARF_ANALYTICS,
   } = useSelector<any, ExtensionConfigs>(state => state.common.conf);
   const [showDatabaseModal, setShowDatabaseModal] = useState<boolean>(false);
   const [showCSVUploadModal, setShowCSVUploadModal] = useState<boolean>(false);
@@ -949,15 +947,6 @@ const RightMenu = ({
           <Icons.LoginOutlined /> {t('Login')}
         </StyledAnchor>
       )}
-      <TelemetryPixel
-        version={navbarRight.version_string}
-        // Build details may be redacted to empty/null for non-admins; fall back
-        // to the component's "unknown" defaults instead of emitting empty path
-        // segments in the Scarf pixel URL.
-        sha={navbarRight.version_sha || undefined}
-        build={navbarRight.build_number || undefined}
-        enabled={SCARF_ANALYTICS !== false}
-      />
     </StyledDiv>
   );
 };

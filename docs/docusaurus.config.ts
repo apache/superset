@@ -989,8 +989,6 @@ const config: Config = {
               <a href="https://privacy.apache.org/policies/privacy-policy-public.html" target="_blank" rel="noreferrer">Privacy</a>
             </small>
           </p>
-          <!-- telemetry/analytics pixel: -->
-          <img referrerPolicy="no-referrer-when-downgrade" src="https://static.scarf.sh/a.png?x-pxid=39ae6855-95fc-4566-86e5-360d542b0a68" />
           `,
     },
     prism: {

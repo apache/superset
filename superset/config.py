@@ -3203,13 +3203,6 @@ SEMANTIC_LAYER_ALLOW_INTERNAL_HOSTS: bool = False
 # Enable/disable CSP warning
 CONTENT_SECURITY_POLICY_WARNING = True
 
-# Superset uses Scarf (https://about.scarf.sh/) to collect anonymous, aggregated
-# telemetry via a pixel rendered in the UI. Set the SCARF_ANALYTICS environment
-# variable to "false" to opt out. This value is exposed to the frontend through
-# the bootstrap payload so it takes effect at runtime, including in pre-built
-# images where the webpack build-time flag of the same name cannot be changed.
-SCARF_ANALYTICS = utils.cast_to_boolean(os.environ.get("SCARF_ANALYTICS", True))
-
 # Do you want Talisman enabled?
 TALISMAN_ENABLED = utils.cast_to_boolean(os.environ.get("TALISMAN_ENABLED", True))
 
@@ -3225,8 +3218,6 @@ TALISMAN_CONFIG = {
             "'self'",
             "blob:",
             "data:",
-            "https://apachesuperset.gateway.scarf.sh",
-            "https://static.scarf.sh/",
             # "https://cdn.brandfolder.io", # Uncomment when SLACK_ENABLE_AVATARS is True  # noqa: E501
             "ows.terrestris.de",
             "https://cdn.document360.io",
@@ -3272,8 +3263,6 @@ TALISMAN_DEV_CONFIG = {
             "'self'",
             "blob:",
             "data:",
-            "https://apachesuperset.gateway.scarf.sh",
-            "https://static.scarf.sh/",
             "https://cdn.brandfolder.io",
             "ows.terrestris.de",
             "https://cdn.document360.io",
