@@ -138,6 +138,21 @@ test('legacy rule aliases behave like their current pandas names', () => {
   expect(buildResampler(times, '1AS', 'sum').apply(values)).toEqual([10]);
 });
 
+test('labels calendar bins in years 0-99 literally, not as 19xx', () => {
+  const early = [utc('0050-03-15T00:00'), utc('0051-06-01T00:00')];
+  expect(buildResampler(early, '1YS', 'sum').labels.map(iso)).toEqual([
+    '0050-01-01T00:00',
+    '0051-01-01T00:00',
+  ]);
+  expect(buildResampler(early, '1YE', 'sum').labels.map(iso)).toEqual([
+    '0050-12-31T00:00',
+    '0051-12-31T00:00',
+  ]);
+  expect(
+    buildResampler(early.slice(0, 1), '1QE', 'sum').labels.map(iso),
+  ).toEqual(['0050-03-31T00:00']);
+});
+
 test('rejects rules and methods the legacy engine did not support', () => {
   expect(() => buildResampler(times, '1 fortnight', 'sum')).toThrow(
     'Unsupported resample rule',

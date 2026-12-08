@@ -147,6 +147,17 @@ function buildLabels(
 }
 
 /**
+ * Midnight UTC of a calendar date, with month/day overflow handled like
+ * Date.UTC. Unlike Date.UTC, years 0-99 stay literal instead of mapping
+ * to 1900-1999.
+ */
+function utcMidnight(year: number, month: number, day: number): number {
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  return date.getTime();
+}
+
+/**
  * Calendar anchors are numbered: anchor `k` is the k-th week ending on a
  * Sunday, or the k-th month / quarter / year counted from year 0.
  */
@@ -159,10 +170,10 @@ function anchorTime(freq: CalendarFrequency, k: number): number {
   const year = Math.floor(month / 12);
   const monthOfYear = month - year * 12;
   if (freq.anchor === 'begin') {
-    return Date.UTC(year, monthOfYear, 1);
+    return utcMidnight(year, monthOfYear, 1);
   }
   // last day of the period's final month
-  return Date.UTC(year, monthOfYear + freq.months, 0);
+  return utcMidnight(year, monthOfYear + freq.months, 0);
 }
 
 /** index of the period (week / month / quarter / year) containing `time` */
