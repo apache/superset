@@ -165,6 +165,7 @@ def log_provider_failure(
     *,
     view_id: int | None = None,
     layer_uuid: UUID | None = None,
+    level: int = logging.ERROR,
 ) -> None:
     """Log validated diagnostics and frame locations without provider-owned text."""
     try:
@@ -185,7 +186,8 @@ def log_provider_failure(
         frames: traceback.StackSummary = traceback.StackSummary.extract(
             traceback.walk_tb(error.__traceback__), lookup_lines=False
         )
-        logger.error(
+        logger.log(
+            level,
             "%s error=%s%s\nTraceback (exception text and source omitted):\n%s",
             message,
             type(error).__name__,
