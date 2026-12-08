@@ -127,3 +127,26 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
     from superset.sqllab.utils import is_export_sql_read_only
 
     assert is_export_sql_read_only("IF 1=1 SELECT 1 ELSE SELECT 2", "mssql")
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("FETCH NEXT FROM c INTO @v", True),
+        ("OPEN c", True),
+        ("CLOSE c", True),
+        ("DEALLOCATE c", True),
+        ("DECLARE c CURSOR FOR SELECT a FROM t", True),
+        ("GO\nDELETE\nFROM t", False),
+        ("FETCH NEXT FROM c INTO @v SELECT 1 INTO new_t", False),
+        ("OPEN c; DELETE FROM t", False),
+    ],
+)
+def test_export_sql_tsql_cursor_and_batch_classification(
+    engine: str, sql: str, expected: bool
+) -> None:
+    """Export uses the shared cursor exemptions without allowing adjacent writes."""
+    from superset.sqllab.utils import is_export_sql_read_only
+
+    assert is_export_sql_read_only(sql, engine) is expected

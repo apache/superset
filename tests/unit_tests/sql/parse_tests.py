@@ -10663,3 +10663,142 @@ def test_admin_commands_without_structured_node_are_mutating(
 def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> None:
     """Only SQL control flow with unmodeled bodies is unsafe to inspect for reruns."""
     assert SQLScript(sql, engine).has_opaque_scripting_body() is expected
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "FETCH NEXT FROM c INTO @v",
+        "FETCH NEXT FROM c INTO @v, @w",
+        "FETCH FROM c INTO @v",
+        "FETCH ABSOLUTE 2 FROM c INTO @v",
+        "FETCH NEXT FROM @c INTO @v",
+        "BEGIN FETCH NEXT FROM c INTO @v END",
+        "SET NOCOUNT ON FETCH NEXT FROM c INTO @v",
+    ],
+)
+def test_tsql_cursor_fetch_into_variables_is_read_only(engine: str, sql: str) -> None:
+    """A cursor fetch assigns variables rather than creating a table."""
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("head", ["OPEN", "CLOSE", "DEALLOCATE"])
+@pytest.mark.parametrize("cursor", ["c", "[c]", "@c"])
+def test_tsql_cursor_lifecycle_is_read_only(
+    engine: str, head: str, cursor: str
+) -> None:
+    """Cursor result-set management does not modify user data or schema."""
+    sql = f"{head} {cursor}"
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+    statement = SQLScript(sql, engine).statements[0]
+    assert not SQLStatement(
+        ast=statement._parsed,  # pylint: disable=protected-access
+        engine=engine,
+    ).is_mutating()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DECLARE c CURSOR FOR SELECT a FROM t",
+        "DECLARE c CURSOR FOR SELECT a FROM t FOR UPDATE OF a",
+        "BEGIN OPEN c CLOSE c DEALLOCATE c END",
+    ],
+)
+def test_tsql_cursor_declaration_and_nested_lifecycle_are_read_only(
+    engine: str, sql: str
+) -> None:
+    """Declaring or managing even an updatable cursor does not run an update."""
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "FETCH NEXT FROM c INTO @v DELETE FROM t",
+        "FETCH NEXT FROM c INTO @v SELECT 1 INTO new_t",
+        "BEGIN FETCH NEXT FROM c INTO @v SELECT 1 INTO #new_t END",
+        "BEGIN OPEN c DELETE FROM t END",
+        "OPEN c; DELETE FROM t",
+        "CLOSE c; UPDATE t SET a = 1",
+        "DEALLOCATE c; SELECT 1 INTO new_t",
+        "dbo.open 'x'",
+        "dbo.close 'x'",
+        "dbo.deallocate 'x'",
+        "[OPEN] c",
+    ],
+)
+def test_tsql_cursor_exceptions_do_not_hide_writes(engine: str, sql: str) -> None:
+    """Cursor exemptions must not hide other writes or procedure execution."""
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "head",
+    [
+        "GO",
+        "PRINT",
+        "FETCH",
+        "END",
+        "RENAME",
+        "SHOW",
+        "CALL",
+        "EXPLAIN",
+        "OPTIMIZE",
+        "PREPARE",
+        "RELEASE",
+        "SAVEPOINT",
+        "VACUUM",
+        "UPDATE STATISTICS",
+    ],
+)
+def test_tsql_command_first_multiline_write_is_mutating(engine: str, head: str) -> None:
+    """A command tokenizer must not fold the following write into a literal."""
+    sql = f"{head}\nDELETE\nFROM t"
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("separator", ["\v", "\f", "\u2028", "\u0085"])
+def test_tsql_non_newline_characters_do_not_end_line_comments(
+    engine: str, separator: str
+) -> None:
+    """T-SQL line comments terminate at CR/LF, not other whitespace characters."""
+    sql = f"SELECT 1 -- comment{separator}DELETE FROM t"  # noqa: S608
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("separator", ["\r", "\n", "\r\n"])
+def test_tsql_newline_ends_line_comment_before_write(
+    engine: str, separator: str
+) -> None:
+    """A write after a documented line-comment terminator remains visible."""
+    sql = f"SELECT 1 -- comment{separator}DELETE FROM t"  # noqa: S608
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("target", ["new_t", "#new_t", "@tablevar"])
+def test_tsql_fetch_does_not_change_later_select_into_policy(
+    engine: str, target: str
+) -> None:
+    """A SELECT after a FETCH retains the dialect's table/variable-INTO policy."""
+    sql = f"FETCH NEXT FROM c INTO @v SELECT 1 INTO {target}"
+    assert SQLStatement(sql, engine).is_mutating() is (
+        engine == "mssql" or target != "@tablevar"
+    )
+    assert SQLScript(sql, engine).has_mutation() is (
+        engine == "mssql" or target != "@tablevar"
+    )

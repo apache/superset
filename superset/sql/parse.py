@@ -2471,6 +2471,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    def _is_tsql_cursor_operation(self) -> bool:
+        """Recognize cursor management misparsed as an alias, not a procedure call."""
+        # sqlglot models OPEN/CLOSE/DEALLOCATE <cursor> as an alias. These only
+        # manage a result set; a qualified or quoted procedure with the same
+        # name must still take the bare-procedure path.
+        head = self._parsed.this
+        return (
+            isinstance(self._parsed, exp.Alias)
+            and isinstance(head, exp.Column)
+            and len(head.parts) == 1
+            and not head.this.quoted
+            and head.name.upper() in {"OPEN", "CLOSE", "DEALLOCATE"}
+        )
+
     def _has_mutating_tsql_batch(self) -> bool:
         """
         Check a Transact-SQL statement for writes the AST does not show.
@@ -2493,7 +2507,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         if self._dialect not in {Dialects.TSQL, Sybase}:
             return False
-        if isinstance(self._parsed, (exp.Condition, exp.Alias)):
+        if (
+            isinstance(self._parsed, (exp.Condition, exp.Alias))
+            and not self._is_tsql_cursor_operation()
+        ):
             return True
 
         tokens = _TSQLBatchTokenizer().tokenize(self.format(comments=False))
@@ -2505,6 +2522,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             else ""
             for token in tokens
         ]
+        fetching = False
         for index, word in enumerate(words):
             if not word:
                 continue
@@ -2516,11 +2534,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 TokenType.HASH,
             }:
                 continue
-            # INTO creates a table even when SELECT is hidden in an opaque
-            # batch body. Retain the generic Sybase parser's variable-INTO
-            # classification; MSSQL classifies even INTO @tablevar as a write.
+            if word in {"SELECT", "FETCH"}:
+                fetching = word == "FETCH"
+            # FETCH ... INTO @variable assigns a scalar, not a table. A later
+            # SELECT must restore the table-INTO check even in the same opaque
+            # batch. Retain Sybase's variable-INTO policy for SELECT as well.
             creates_table = word == "INTO" and not (
-                self._dialect == Sybase and words[index + 1 : index + 2] == ["@"]
+                (fetching or self._dialect == Sybase)
+                and words[index + 1 : index + 2] == ["@"]
             )
             if creates_table or self._starts_tsql_mutating_phrase(words, index):
                 return True
