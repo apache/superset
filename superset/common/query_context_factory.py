@@ -30,7 +30,7 @@ from superset.common.utils.time_range_utils import (
     get_column_types,
     get_own_filter_columns,
     get_time_column_filter,
-    get_usable_axis_column,
+    infers_main_time_column,
     select_time_range_filters,
 )
 from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
@@ -344,11 +344,11 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
             and query_object.granularity is None
             and bool(query_object.from_dttm or query_object.to_dttm)
             and (bool(query_object.time_range) or not other_temporal_filters)
-            and main_dttm_col in temporal_columns
             # An expression reading one datetime column takes the range on it.
-            and get_usable_axis_column(
+            and infers_main_time_column(
                 x_axis,
                 get_column_types(datasource),
+                main_dttm_col,
                 (form_data or {}).get("x_axis_time_filter_declined"),
                 get_own_filter_columns(
                     (
@@ -359,7 +359,6 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
                     (form_data or {}).get("extra_form_data"),
                 ),
             )
-            is None
         )
         if should_infer_filter_granularity:
             # The inferred column supplies the time-filter subject. It must not be

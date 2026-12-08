@@ -1947,6 +1947,36 @@ MULTI_WINDOW_CHARTS = [
         {"created_at", "ds"},
         id="always-filter-main-column",
     ),
+    # an unreadable Custom SQL x-axis: the query infers the main datetime
+    # column as its time column, and every time filter takes the range
+    pytest.param(
+        {
+            "x_axis": {
+                "expressionType": "SQL",
+                "sqlExpression": "COALESCE(created_at, ds)",
+                "label": "day",
+            },
+            "adhoc_filters": [_saved("updated_at", "2000-01-01 : 2001-01-01")],
+        },
+        {"time_range": WINDOW},
+        False,
+        {"ds", "updated_at"},
+        id="unreadable-two-column-axis",
+    ),
+    pytest.param(
+        {
+            "x_axis": {
+                "expressionType": "SQL",
+                "sqlExpression": "UPPER(country)",
+                "label": "x",
+            },
+            "adhoc_filters": [_saved("updated_at", "2000-01-01 : 2001-01-01")],
+        },
+        {"time_range": WINDOW},
+        False,
+        {"ds", "updated_at"},
+        id="unreadable-categorical-axis",
+    ),
 ]
 
 

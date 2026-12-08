@@ -688,6 +688,11 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
     filter the query adds on a temporal x-axis without one (#39681). Without
     it, every temporal filter takes the range, as before.
     """
+    from superset.common.utils.time_range_utils import (
+        get_column_types,
+        get_own_filter_columns,
+        infers_main_time_column,
+    )
     from superset.mcp_service.chart.chart_helpers import resolve_datasource
     from superset.utils.core import merge_extra_form_data
 
@@ -702,11 +707,8 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
         form_data, chart_id=chart.id, append_filters=bool(efd.get("filters"))
     )
     form_data["extra_form_data"] = deepcopy(dict(efd))
-    applied = merge_extra_form_data(
-        form_data,
-        resolve_datasource(chart.datasource_id, chart.datasource_type),
-        insert_filters=True,
-    )
+    datasource = resolve_datasource(chart.datasource_id, chart.datasource_type)
+    applied = merge_extra_form_data(form_data, datasource, insert_filters=True)
     columns: set[str] = _applied_filter_columns(chart.id, form_data, applied)
     # Legacy charts carry their temporal target directly in form data. The
     # merge writes a granularity_sqla override to ``granularity``, which the
@@ -725,6 +727,28 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
                 _USE_CHART_TOOLS,
             )
         legacy_columns.add(column)
+    main_dttm_col: object = getattr(datasource, "main_dttm_col", None)
+    if (
+        datasource is not None
+        and not legacy_columns
+        and infers_main_time_column(
+            form_data.get("x_axis"),
+            get_column_types(datasource),
+            main_dttm_col,
+            form_data.get("x_axis_time_filter_declined"),
+            get_own_filter_columns(
+                (
+                    (clause.get("subject"), bool(clause.get("isExtra")))
+                    for clause in form_data.get("adhoc_filters") or []
+                    if clause.get("operator") == TEMPORAL_RANGE
+                ),
+                efd,
+            ),
+        )
+    ):
+        # The query infers the main datetime column as its time column, as
+        # the query context factory does, and bounds it with the range.
+        columns.add(cast(str, main_dttm_col))
     # Two legacy targets that disagree leave which one the query bounds open.
     if len(legacy_columns) > 1 or not columns | legacy_columns:
         raise MCPDashboardScopeError(

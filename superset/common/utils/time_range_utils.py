@@ -543,6 +543,32 @@ def get_usable_axis_column(
     return axis_column
 
 
+def infers_main_time_column(
+    x_axis: object,
+    column_types: Mapping[str, bool],
+    main_dttm_col: object,
+    declined: object = None,
+    filter_columns: Collection[str] = (),
+) -> bool:
+    """Whether a query takes the main datetime column as its time column.
+
+    That is a Custom SQL x-axis whose datetime column is not known (it cannot
+    be read with certainty, or its filter was declined): with a time range and
+    no granularity, the query context factory infers the dataset's main
+    datetime column as granularity and bounds it.
+
+    :param filter_columns: the columns of the chart's own ``TEMPORAL_RANGE``
+        filters (see ``get_own_filter_columns``)
+    """
+    return bool(
+        is_adhoc_column(x_axis)  # type: ignore[arg-type]
+        and isinstance(main_dttm_col, str)
+        and column_types.get(main_dttm_col)
+        and get_usable_axis_column(x_axis, column_types, declined, filter_columns)
+        is None
+    )
+
+
 @dataclass(frozen=True)
 class TimeScope:
     """The time columns of a chart: where a time range lands (#39681).
