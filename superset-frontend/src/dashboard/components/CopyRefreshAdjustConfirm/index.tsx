@@ -18,6 +18,7 @@
  */
 import { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import type { JsonObject } from '@superset-ui/core';
 import {
   saveDashboardRequest,
@@ -28,7 +29,7 @@ import { SAVE_TYPE_NEWDASHBOARD_ADJUSTED } from 'src/dashboard/util/constants';
 import RefreshAdjustModal from './RefreshAdjustModal';
 
 const CopyRefreshAdjustConfirm = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const metadata = useSelector<
     RootState,
     DashboardState['copyRefreshAdjustMetadata']
