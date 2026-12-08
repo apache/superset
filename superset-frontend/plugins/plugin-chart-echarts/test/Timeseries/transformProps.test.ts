@@ -5583,6 +5583,51 @@ test('counts a visible series renamed by a metric verbose name in the stacked to
   expect(labels.filter(Boolean)).toEqual(['56']);
 });
 
+test('ignores legend state saved under the raw name once a metric gains a verbose name', () => {
+  // the legend state predates the verbose name, so it is keyed by the raw
+  // series names; the legend draws the renamed series as selected
+  const chartProps = {
+    ...createTestChartProps({
+      formData: {
+        metrics: ['sum__sales', 'count'],
+        groupby: ['platform'],
+        stack: StackControlsValue.Stack,
+        onlyTotal: true,
+        showValue: true,
+      },
+      queriesData: verboseNameQueriesData,
+      datasource: { verboseMap: { sum__sales: 'NA Sales' } },
+    }),
+    legendState: {
+      'sum__sales, PS4': false,
+      'sum__sales, Xbox': false,
+      'count, PS4': true,
+      'count, Xbox': false,
+    },
+  };
+
+  const { echartOptions } = transformProps(chartProps);
+  const series = echartOptions.series as VerboseNameTestSeries[];
+  const labels = series.map((s, seriesIndex) =>
+    s.label.formatter({
+      value: s.data[0],
+      dataIndex: 0,
+      seriesIndex,
+      seriesName: s.name,
+    }),
+  );
+
+  // 50 (NA Sales, PS4) + 40 (NA Sales, Xbox) + 6 (count, PS4): the stale
+  // raw-name entries no longer hide the NA Sales series from the total
+  expect(labels.filter(Boolean)).toEqual(['96']);
+  // and the legend draws them selected
+  const legend = echartOptions.legend as {
+    selected?: Record<string, boolean>;
+  };
+  expect(legend.selected?.['NA Sales, PS4']).not.toBe(false);
+  expect(legend.selected?.['NA Sales, Xbox']).not.toBe(false);
+});
+
 test('shows the metric verbose name on multi-metric time comparison series', () => {
   // ported from #37229
   const chartProps = createTestChartProps({

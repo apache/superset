@@ -606,7 +606,10 @@ export default function transformProps(
     : forecastRebasedData;
   // `legendState` is keyed by the rendered series names, while the totals and
   // value-label helpers look series up by their data keys. Mirror the state of
-  // each series renamed by getSeriesDisplayName onto its data key.
+  // each series renamed by getSeriesDisplayName onto its data key. A renamed
+  // legend entry with no state of its own (the legend state was saved before
+  // the metric had a verbose name) is drawn selected, so it counts as visible
+  // rather than inheriting a stale entry under its raw name.
   let dataKeyLegendState: LegendState | undefined;
   if (legendState) {
     const translated: LegendState = Object.create(null);
@@ -618,8 +621,16 @@ export default function transformProps(
       ...Object.keys(rebasedData[0] ?? {}),
     ]).forEach(key => {
       const displayName = getSeriesDisplayName(key);
-      if (displayName !== key && hasOwn(legendState, displayName)) {
+      if (displayName === key) {
+        return;
+      }
+      if (hasOwn(legendState, displayName)) {
         translated[key] = legendState[displayName];
+      } else if (
+        extractForecastSeriesContext(displayName).type ===
+        ForecastSeriesEnum.Observation
+      ) {
+        translated[key] = true;
       }
     });
     dataKeyLegendState = translated;
