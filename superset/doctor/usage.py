@@ -40,12 +40,9 @@ from flask_babel import gettext as _, lazy_gettext as _l
 from sqlalchemy import and_
 
 from superset import db
-from superset.connectors.sqla.models import SqlaTable
 from superset.doctor import events
 from superset.doctor.checks import Check, register_check, Result, threshold
 from superset.extensions import event_logger
-from superset.models.dashboard import Dashboard
-from superset.models.slice import Slice
 from superset.utils.dates import naive_utcnow
 from superset.utils.log import DBEventLogger
 
@@ -176,6 +173,10 @@ def _clean(name: str | None) -> str:
 
 def _chart_timeouts(chart_ids: list[int]) -> dict[int, int | None]:
     """Effective cache timeout of each chart, from two columns per chart."""
+    # Imported here: the CLI imports this module before the app is set up.
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.slice import Slice
+
     config = current_app.config
     default = (config.get("DATA_CACHE_CONFIG") or {}).get("CACHE_DEFAULT_TIMEOUT")
     if default is None:
@@ -207,6 +208,9 @@ def _names(
     chart_ids: list[int], dashboard_ids: list[int]
 ) -> tuple[dict[int, str], dict[int, str]]:
     """Chart names and dashboard titles, for the reported charts only."""
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
     charts = dict(
         db.session.query(Slice.id, Slice.slice_name).filter(Slice.id.in_(chart_ids))
     )
@@ -403,7 +407,6 @@ def _chart_findings(  # noqa: C901
             if cost["unpriced_async"]
             else ""
         )
-        suggested = cost["suggested_timeout"]
         findings.append(
             Result(
                 WARN,
@@ -432,9 +435,38 @@ def _chart_findings(  # noqa: C901
                 ),
                 details,
                 check="usage_avoidable_misses",
-                action=None
-                if suggested is None
-                else {
+            )
+        )
+
+    suggested = cost["suggested_timeout"]
+    if suggested is not None:
+        expired = sum(
+            1
+            for gap, _ms, _async in chart.misses_seen
+            if gap is not None and timeout is not None and timeout < gap <= suggested
+        )
+        findings.append(
+            Result(
+                INFO,
+                _(
+                    "%(chart)s: %(count)s misses repeat a query whose cached result "
+                    "had expired (cache timeout %(timeout)s s). A cache timeout of "
+                    "%(suggested)s s would have served them, with data up to "
+                    "%(suggested)s s old.",
+                    chart=label,
+                    count=expired,
+                    timeout=seconds,
+                    suggested=suggested,
+                ),
+                _(
+                    "If data up to %(suggested)s s old is fine for this chart, "
+                    "raise its cache_timeout to %(suggested)s s. Otherwise keep "
+                    "it and warm the cache instead.",
+                    suggested=suggested,
+                ),
+                details,
+                check="usage_expired_misses",
+                action={
                     "object_type": "chart",
                     "object_id": chart_id,
                     "field": "cache_timeout",

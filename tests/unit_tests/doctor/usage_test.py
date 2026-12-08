@@ -300,7 +300,7 @@ def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
     )
 
 
-def test_avoidable_misses_action_raises_the_timeout_to_the_longest_repeat_gap(
+def test_expired_misses_suggest_the_longest_repeat_gap_as_timeout(
     analyze: Any,
 ) -> None:
     analyze.chart_info.return_value = {1: 600}
@@ -309,8 +309,10 @@ def test_avoidable_misses_action_raises_the_timeout_to_the_longest_repeat_gap(
     rows = [_miss(ms=100.0, minutes_ago=10 * i) for i in range(9)]
     rows.append(_miss(ms=100.0, minutes_ago=90 + 34))
     findings, _ = analyze(rows)
-    avoidable = _checks(findings)["usage_avoidable_misses"]
-    assert avoidable.action == {
+    assert _checks(findings)["usage_avoidable_misses"].action is None
+    expired = _checks(findings)["usage_expired_misses"]
+    assert "1 misses repeat a query whose cached result had expired" in expired.message
+    assert expired.action == {
         "object_type": "chart",
         "object_id": 1,
         "field": "cache_timeout",
@@ -547,3 +549,22 @@ def test_event_cleans_ids_and_ignores_bool_query_ms() -> None:
     row = _row(query_ms=[True], cache_age_s=[None])
     assert usage._event(row).kind == "hit"
     assert usage._clean("a\x00b\n" + "x" * 100) == "ab" + "x" * 78
+
+
+def test_usage_module_does_not_import_models_at_import_time() -> None:
+    """The CLI imports the checks before the app is set up, so importing
+    superset.doctor.usage must not import the models."""
+    import ast
+    from pathlib import Path
+
+    import superset.doctor.usage as module
+
+    tree = ast.parse(Path(module.__file__).read_text())
+    top_level = [
+        node.module
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module
+    ]
+    assert not [
+        m for m in top_level if m.startswith(("superset.models", "superset.connectors"))
+    ]

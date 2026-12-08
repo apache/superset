@@ -289,13 +289,13 @@ forced refreshes well beyond what the cache timeout needs. The limits above
 (`min_requests`, `low_hit_rate`, `min_misses`, `min_p90_misses`, `slow_p90_ms`,
 `split_ratio`, `min_forces` and `force_factor`) are keys of `DOCTOR_THRESHOLDS`.
 
-An avoidable-miss finding carries an applicable action that sets the chart's
-`cache_timeout` to the smallest timeout that would have served every repeat of a
-query the chart missed: the longest gap, in seconds, between a miss and the
-write of the same query payload before it, rounded up and capped at 86,400
-(one day). Misses that repeat within the current timeout are evictions or
-per-user keys, which a longer timeout does not fix, so no action is offered
-unless some repeat came later than the current timeout. Nor is one for a chart
+Misses that repeat within the current timeout (avoidable misses) point to evictions or
+per-user cache keys, which a longer timeout does not fix, so that finding has no action.
+When some repeats came after the cached result had expired, a separate info finding
+(`usage_expired_misses`) carries an applicable action that sets the chart's `cache_timeout`
+to the longest such gap, in seconds, between a miss and the write of the same query payload
+before it, rounded up and capped at 86,400 (one day). Applying it means viewers can see data
+that old, so it is a choice for the chart's owner, not a fix. There is no action for a chart
 whose cache never expires or is disabled.
 
 Engine time is `query_ms`, the time Superset spent fetching data, not the time
