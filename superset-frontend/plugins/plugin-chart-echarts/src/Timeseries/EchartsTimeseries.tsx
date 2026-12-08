@@ -379,7 +379,9 @@ export default function EchartsTimeseries({
         ],
       });
     };
-    applyBaseline(baselineX);
+    if (baselineX !== xs[0]) {
+      applyBaseline(baselineX);
+    }
     drawHandle();
 
     return () => {
