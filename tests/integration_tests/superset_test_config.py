@@ -62,10 +62,19 @@ if "SUPERSET__SQLALCHEMY_EXAMPLES_URI" in os.environ:  # noqa: F405
 XDIST_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")  # noqa: F405
 
 
-def _xdist_sqlite_uri(uri: str) -> str:
+def _is_sqlite_file(uri: str) -> bool:
     url = make_url(uri)
-    if not XDIST_WORKER or url.get_backend_name() != "sqlite" or not url.database:
+    return (
+        url.get_backend_name() == "sqlite"
+        and bool(url.database)
+        and url.database != ":memory:"
+    )
+
+
+def _xdist_sqlite_uri(uri: str) -> str:
+    if not XDIST_WORKER or not _is_sqlite_file(uri):
         return uri
+    url = make_url(uri)
     root, ext = os.path.splitext(url.database)  # noqa: F405
     return url.set(database=f"{root}_{XDIST_WORKER}{ext}").render_as_string(
         hide_password=False
@@ -73,19 +82,27 @@ def _xdist_sqlite_uri(uri: str) -> str:
 
 
 if XDIST_WORKER:
+    # Only SQLite files get a per-worker copy. Workers sharing a MySQL or
+    # PostgreSQL metadata DB would race over the same rows, so refuse.
+    if not _is_sqlite_file(SQLALCHEMY_DATABASE_URI):
+        raise RuntimeError(
+            "pytest-xdist integration runs need a file-based SQLite metadata DB; "
+            f"got {make_url(SQLALCHEMY_DATABASE_URI).get_backend_name()!r}. "
+            "Run without -n for other backends."
+        )
     _base_db = make_url(SQLALCHEMY_DATABASE_URI).database
+    # A non-SQLite examples DB is left as is: its `database` is a server-side
+    # name, not a local file to copy or remove.
+    _examples_is_sqlite_file = _is_sqlite_file(SQLALCHEMY_EXAMPLES_URI)
     SQLALCHEMY_DATABASE_URI = _xdist_sqlite_uri(SQLALCHEMY_DATABASE_URI)
     SQLALCHEMY_EXAMPLES_URI = _xdist_sqlite_uri(SQLALCHEMY_EXAMPLES_URI)
-    if (
-        make_url(SQLALCHEMY_DATABASE_URI).get_backend_name() == "sqlite"
-        and not os.environ.get("SUPERSET_XDIST_DB_READY")  # noqa: F405
-    ):
+    if not os.environ.get("SUPERSET_XDIST_DB_READY"):  # noqa: F405
         import shutil
 
         _worker_db = make_url(SQLALCHEMY_DATABASE_URI).database
         shutil.copyfile(_base_db, _worker_db)
         _examples_db = make_url(SQLALCHEMY_EXAMPLES_URI).database
-        if _examples_db and _examples_db != _worker_db:
+        if _examples_is_sqlite_file and _examples_db != _worker_db:
             with contextlib.suppress(FileNotFoundError):
                 os.remove(_examples_db)  # noqa: F405
         os.environ["SUPERSET_XDIST_DB_READY"] = "1"  # noqa: F405

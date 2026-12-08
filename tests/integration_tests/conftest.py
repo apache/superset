@@ -133,9 +133,19 @@ def xdist_celery_worker() -> Any:
         yield
         return
 
+    import atexit
+    import signal
     import subprocess  # noqa: S404
     import sys
     import tempfile
+
+    def _die_with_parent() -> None:
+        # Linux: have the kernel SIGTERM the Celery worker if this xdist
+        # worker dies without reaching fixture teardown (crash, SIGKILL).
+        import ctypes
+
+        pr_set_pdeathsig = 1
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGTERM)
 
     log_path = os.path.join(tempfile.gettempdir(), f"celery_{worker_id}.log")
     with open(log_path, "w") as log_file:
@@ -154,13 +164,23 @@ def xdist_celery_worker() -> Any:
             stdout=log_file,
             stderr=subprocess.STDOUT,
             env=os.environ.copy(),
+            preexec_fn=_die_with_parent if sys.platform == "linux" else None,  # noqa: PLW1509
         )
+
+    def _stop() -> None:
+        if proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    # Also stop it on interpreter exit, for runs that end without teardown.
+    atexit.register(_stop)
     yield
-    proc.terminate()
-    try:
-        proc.wait(timeout=20)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    _stop()
 
 
 @pytest.fixture(autouse=True, scope="session")
