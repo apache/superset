@@ -2948,3 +2948,110 @@ def test_execute_query_preserves_rows_with_zero_query_limit(
     assert query.limiting_factor == (
         LimitingFactor.MEMORY if truncated else LimitingFactor.NOT_LIMITED
     )
+
+
+def _handle_query_error_session(
+    mocker: MockerFixture, app: SupersetApp, tmp_path: Any
+) -> tuple[Any, Any]:
+    """
+    Build a real SQLite-backed session holding one committed ``Query`` and patch
+    it in as ``sql_lab.db.session``. Returns ``(engine, session)``.
+    """
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'handle_error.db'}")
+    Query.__table__.create(engine)
+    database = MagicMock()
+    database.db_engine_spec = SqliteEngineSpec
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.dict(app.config, {"TROUBLESHOOTING_LINK": None})
+    session = Session(engine)
+    mocker.patch.object(sql_lab.db, "session", session)
+    return engine, session
+
+
+def test_handle_query_error_rolls_back_inactive_session(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    A failed flush leaves the session inactive (``is_active`` is False) and every
+    further operation raises ``PendingRollbackError`` until it is rolled back.
+    ``handle_query_error`` must roll back so ``refresh()`` works and the original
+    error is recorded on the persisted ``Query``.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=1,
+        client_id="a",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.commit()
+
+    session.add(Query(id=1, client_id="b", database_id=1, sql="SELECT 2"))
+    with pytest.raises(IntegrityError):
+        session.flush()
+    assert not session.is_active
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    assert session.is_active
+    assert payload["status"] == QueryStatus.FAILED
+    assert "boom" in payload["error"]
+    session.expire_all()
+    assert session.get(Query, 1).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
+
+
+def test_handle_query_error_keeps_active_session_untouched(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+) -> None:
+    """
+    With a healthy session, ``handle_query_error`` must not roll back: a ``Query``
+    that is flushed but not yet committed has to survive so ``refresh()`` finds it
+    and the failure is recorded.
+    """
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+
+    engine, session = _handle_query_error_session(mocker, app, tmp_path)
+    query = Query(
+        id=2,
+        client_id="c",
+        database_id=1,
+        sql="SELECT 1",
+        status=QueryStatus.RUNNING,
+    )
+    session.add(query)
+    session.flush()
+    assert session.is_active
+    rollback = mocker.spy(session, "rollback")
+
+    payload = sql_lab.handle_query_error(Exception("boom"), query)
+
+    rollback.assert_not_called()
+    assert payload["status"] == QueryStatus.FAILED
+    session.expire_all()
+    assert session.get(Query, 2).status == QueryStatus.FAILED
+    session.close()
+    engine.dispose()
