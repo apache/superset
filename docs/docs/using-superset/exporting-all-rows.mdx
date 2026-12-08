@@ -96,8 +96,10 @@ Flask-AppBuilder resource, and its `can_read on DataExport` permission has to
 be created and granted. Gamma and Alpha receive it automatically.
 
 Requesting an export needs the same export permission as a normal CSV download
-(`can_csv on Superset`, or `can_export_data` under
-`GRANULAR_EXPORT_CONTROLS`), plus read access to the chart or query.
+of the same thing, plus read access to the chart or query. That differs by
+surface: a chart export needs `can_csv on Superset`, a SQL Lab export needs
+`can_export_csv on SQLLab`. With `GRANULAR_EXPORT_CONTROLS` on, both need
+`can_export_data on Superset` instead.
 
 ## What the file contains
 
@@ -169,7 +171,7 @@ rather than by the request that queued the job.
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `FULL_DATA_EXPORT_KEY_PREFIX` | `"data-exports/"` | Key prefix for export objects: `{prefix}{kind}/{job_id}.csv`. A callable is resolved per export, inside the worker. |
+| `FULL_DATA_EXPORT_KEY_PREFIX` | `"data-exports/"` | Key prefix for export objects: `{prefix}{kind}/{job_id}.{ext}`, where `ext` is `csv` or `xlsx`. A callable is resolved per export, inside the worker. |
 | `FULL_DATA_EXPORT_LINK_TTL_SECONDS` | `86400` | Lifetime of the download link. |
 | `FULL_DATA_EXPORT_SOFT_TIME_LIMIT` | `3600` | When the task gives up and tells the requester it timed out. |
 | `FULL_DATA_EXPORT_HARD_TIME_LIMIT` | `3660` | When the worker process is killed. The backstop. |
@@ -203,5 +205,6 @@ Raise both together for exports that legitimately run longer.
   Superset's export storage has no delete operation at all — the dashboard
   Excel export behaves the same way — so set a bucket lifecycle rule that
   expires objects under `FULL_DATA_EXPORT_KEY_PREFIX`, at or after the link
-  lifetime. Uncapped exports can be large, so this matters more here than it
+  lifetime. Match on the prefix rather than an extension: the same prefix holds
+  both `.csv` and `.xlsx` objects. Uncapped exports can be large, so this matters more here than it
   does for a capped one.
