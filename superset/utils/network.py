@@ -344,7 +344,7 @@ def _resolve_addresses(
     claim: _SlotClaim = _SlotClaim(slots)
     # A full pool means slow, not unreachable: wait for a slot, but only for the
     # caller's own time. The slot count still bounds queued plus running lookups.
-    if not slots.acquire(timeout=timeout):
+    if not slots.acquire(timeout=max(deadline - time.monotonic(), 0)):
         raise TimeoutError("Provider DNS capacity exhausted")
     try:
         if deadline <= time.monotonic():

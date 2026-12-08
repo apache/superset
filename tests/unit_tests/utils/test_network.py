@@ -620,6 +620,45 @@ def test_interrupted_slot_holder_returns_its_slot(
     slots.release()
 
 
+@pytest.mark.parametrize(
+    ("timeout", "max_wait"),
+    [
+        (0.3, 0.21),  # Some budget is left: wait only for that.
+        (0.05, 0.0),  # Setup used it all: never pass a negative wait.
+    ],
+)
+def test_slot_wait_uses_only_the_budget_left_after_setup(
+    monkeypatch: pytest.MonkeyPatch, timeout: float, max_wait: float
+) -> None:
+    """Time spent before waiting for a slot comes out of the caller's budget."""
+    import time
+    from threading import BoundedSemaphore
+
+    from superset.utils import network
+
+    class SlowLock:
+        def __enter__(self) -> None:
+            time.sleep(0.1)  # Setup under the resolver lock takes a while.
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    waits: list[float | None] = []
+
+    class FullSlots(BoundedSemaphore):
+        def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+            waits.append(timeout)
+            return False
+
+    monkeypatch.setattr(network, "_RESOLVER_LOCK", SlowLock())
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", FullSlots(1))
+    with pytest.raises(TimeoutError):
+        network.resolve_public_addresses("fixture.test", 443, timeout=timeout)
+    assert len(waits) == 1
+    assert waits[0] is not None
+    assert 0 <= waits[0] <= max_wait
+
+
 def test_slot_won_after_the_deadline_is_returned_unused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
