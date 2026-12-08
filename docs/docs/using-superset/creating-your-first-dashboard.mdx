@@ -794,7 +794,8 @@ Imports (v1 dashboard and assets bundles, through the UI, the API or
 against the current interval list and minimum, whether the import creates a
 dashboard or overwrites one. A bundle carrying a bound the administrator removed
 is refused with the list message and nothing is imported; a dashboard it would
-have overwritten keeps its stored bound.
+have overwritten keeps its stored bound. A refused CLI import prints the message
+and each field error, and exits with code 1.
 
 Dashboard REST validation returns HTTP 422 with the existing `message` field map
 and an additional `errors` list containing `field`, `code`, and translated

@@ -15,9 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
@@ -26,13 +28,13 @@ from superset import db, security_manager
 from superset.commands.dashboard.importers.v0 import ImportDashboardsCommand
 from superset.commands.exceptions import CommandInvalidError
 from superset.connectors.sqla.models import SqlaTable
-from superset.exceptions import DashboardImportException
 from superset.models.core import Log
 from superset.models.dashboard import Dashboard
 from superset.utils import json
 
 POLICY = {"minimum_refresh_interval": 30}
 FILE = "dashboard_export.json"
+MIN_MAX = "Shortest interval must be shorter than or equal to the longest interval."
 
 
 def export(policy: Any = None, frequency: Any = 0, with_dataset: bool = False) -> str:
@@ -274,11 +276,14 @@ def test_v0_allow_only_policy_restores_and_rechecks_the_kept_limits(
     dashboard.json_metadata = json.dumps({"remote_id": 1, "auto_refresh_policy": kept})
     db.session.commit()
 
-    with pytest.raises(DashboardImportException) as excinfo:
+    with pytest.raises(CommandInvalidError) as excinfo:
         ImportDashboardsCommand({FILE: export({"auto_refresh_allowed": True})}).run()
-    assert "Shortest interval must be shorter than or equal to the longest" in str(
-        excinfo.value
-    )
+    assert excinfo.value.normalized_messages() == {
+        "json_metadata": {
+            "auto_refresh_policy.minimum_refresh_interval": [MIN_MAX],
+            "auto_refresh_policy.maximum_refresh_interval": [MIN_MAX],
+        }
+    }
     db.session.refresh(dashboard)
     assert dashboard.params_dict["auto_refresh_policy"] == kept
 
@@ -291,3 +296,50 @@ def test_v0_allow_only_policy_restores_and_rechecks_the_kept_limits(
         **kept,
         "auto_refresh_allowed": True,
     }
+
+
+def test_legacy_import_cli_prints_the_field_errors(
+    schema: Session, tmp_path: Path
+) -> None:
+    """The CLI prints the refusal and each field error, not only a traceback."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    path = tmp_path / FILE
+    path.write_text(export({"auto_refresh_allowed": False}, 60))
+
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+
+    assert result.exit_code == 1
+    assert "Error importing dashboard" in result.output
+    assert f"{FILE}.json_metadata.refresh_frequency: " in result.output
+    assert db.session.query(Dashboard).count() == 0
+
+
+def test_legacy_import_cli_over_an_existing_dashboard_prints_the_field_errors(
+    schema: Session, tmp_path: Path
+) -> None:
+    """An import over an existing dashboard, whose policy is combined with the
+    stored one, prints its refusal and field errors too."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    ImportDashboardsCommand({FILE: export({})}).run()
+    dashboard = db.session.query(Dashboard).one()
+    kept = {
+        "auto_refresh_allowed": False,
+        "minimum_refresh_interval": 3600,
+        "maximum_refresh_interval": 60,
+    }
+    dashboard.json_metadata = json.dumps({"remote_id": 1, "auto_refresh_policy": kept})
+    db.session.commit()
+    path = tmp_path / FILE
+    path.write_text(export({"auto_refresh_allowed": True}))
+
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+
+    assert result.exit_code == 1
+    assert "Error importing dashboard" in result.output
+    assert (
+        f"json_metadata.auto_refresh_policy.minimum_refresh_interval: {MIN_MAX}"
+    ) in result.output
+    db.session.refresh(dashboard)
+    assert dashboard.params_dict["auto_refresh_policy"] == kept

@@ -270,8 +270,12 @@ def import_dashboard(  # noqa: C901
         metadata = dashboard_to_import.params_dict
         if merge_stored_policy(metadata, old_policy):
             if errors := check_refresh_policy(metadata):
-                raise DashboardImportException(
-                    "; ".join(f"{error.field}: {error.message}" for error in errors)
+                field_errors: dict[str, list[str]] = {}
+                for error in errors:
+                    field_errors.setdefault(error.field, [error.message])
+                raise CommandInvalidError(
+                    "Error importing dashboard",
+                    [ValidationError({"json_metadata": field_errors})],
                 )
             dashboard_to_import.json_metadata = json.dumps(metadata)
         existing_dashboard.override(dashboard_to_import)
