@@ -86,9 +86,15 @@ const numberCases: NumberCase[] = [
     expected: '12.50%',
   },
   {
-    label: 'explicit smart format',
+    label: 'SMART_NUMBER falls back to saved metric format',
     chartFormat: NumberFormats.SMART_NUMBER,
     metricFormat: '.2f',
+    value: 1234.56,
+    expected: '1234.56',
+  },
+  {
+    label: 'SMART_NUMBER without saved metric format',
+    chartFormat: NumberFormats.SMART_NUMBER,
     value: 1234.56,
     expected: '1.23k',
   },
