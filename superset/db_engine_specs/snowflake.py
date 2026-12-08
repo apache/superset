@@ -23,6 +23,7 @@ from re import Pattern
 from typing import Any, Callable, cast, Optional, TYPE_CHECKING, TypedDict
 from urllib import parse
 
+import humanize
 import sqlalchemy as sa
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
@@ -804,6 +805,81 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
             return False
 
         return True
+
+    @classmethod
+    def get_allow_cost_estimate(cls, extra: dict[str, Any]) -> bool:
+        """Snowflake can estimate query cost with EXPLAIN USING JSON."""
+        return True
+
+    @classmethod
+    def estimate_statement_cost(
+        cls, database: Database, statement: str, cursor: Any
+    ) -> dict[str, Any]:
+        """
+        Return the partitions and bytes Snowflake plans to scan.
+
+        ``EXPLAIN`` compiles the statement without running it, so it needs no
+        warehouse, but compilation uses Cloud Services credits. Statements
+        Snowflake cannot plan (``SHOW``, DDL) make ``EXPLAIN`` fail. ``USING
+        JSON`` returns one row with one column holding the plan, whose
+        ``GlobalStats`` sum the pruning estimates over all table scans:
+        https://docs.snowflake.com/en/sql-reference/sql/explain
+        """
+        cursor.execute(f"EXPLAIN USING JSON {statement}")
+        row = cursor.fetchone()
+        if row is None:
+            return {
+                "bytes_scanned": None,
+                "partitions_scanned": None,
+                "partitions_total": None,
+            }
+        plan = json.loads(row[0])
+        stats = plan.get("GlobalStats") if isinstance(plan, dict) else None
+        if not isinstance(stats, dict):
+            stats = {}
+        return {
+            "bytes_scanned": stats.get("bytesAssigned"),
+            "partitions_scanned": stats.get("partitionsAssigned"),
+            "partitions_total": stats.get("partitionsTotal"),
+        }
+
+    @classmethod
+    def query_cost_formatter(
+        cls, raw_cost: list[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """
+        Show the scan estimate in readable units, next to the raw numbers.
+
+        The raw ``bytes_scanned`` and ``partitions_*`` values let a query be
+        compared with a rewrite of it. Every row has the same keys, blank when
+        Snowflake gave no estimate, since the result is shown as one table.
+        """
+
+        def raw(value: Any) -> str:
+            return "" if value is None else str(value)
+
+        cost = []
+        for row in raw_cost:
+            scanned = row.get("bytes_scanned")
+            assigned = row.get("partitions_scanned")
+            total = row.get("partitions_total")
+            cost.append(
+                {
+                    "Bytes scanned": (
+                        "" if scanned is None else humanize.naturalsize(scanned)
+                    ),
+                    "Partitions scanned": (
+                        ""
+                        if assigned is None or total is None
+                        else f"{humanize.intcomma(assigned)} of "
+                        f"{humanize.intcomma(total)}"
+                    ),
+                    "bytes_scanned": raw(scanned),
+                    "partitions_scanned": raw(assigned),
+                    "partitions_total": raw(total),
+                }
+            )
+        return cost
 
     @classmethod
     def build_sqlalchemy_uri(

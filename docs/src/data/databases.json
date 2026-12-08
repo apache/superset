@@ -7838,9 +7838,9 @@
       "get_metrics": false,
       "where_latest_partition": false,
       "expand_data": false,
-      "query_cost_estimation": false,
+      "query_cost_estimation": true,
       "sql_validation": false,
-      "score": 72,
+      "score": 82,
       "max_score": 201,
       "documentation": {
         "description": "Snowflake is a cloud-native data warehouse.",
