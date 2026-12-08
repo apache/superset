@@ -89,6 +89,9 @@ class QueryCacheManager:
         self.sql_rowcount = sql_rowcount
         self.queried_dttm = queried_dttm
         self.semantic_cache_status: str | None = semantic_cache_status
+        # TTL the stored value was written with, so a cache hit can report when
+        # it expires even if the timeout resolved for this request differs.
+        self.cache_timeout: int | None = None
         self.bq_memory_limited: bool = False
         self.bq_memory_limited_row_count: int = 0
         # Whether set_query_result actually persisted the value to the backend
@@ -125,6 +128,7 @@ class QueryCacheManager:
             self.queried_dttm = (
                 datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
             )
+            self.cache_timeout = timeout
 
             if self.status != QueryStatus.FAILED:
                 current_app.config["STATS_LOGGER"].incr("loaded_from_source")
@@ -154,6 +158,7 @@ class QueryCacheManager:
                 "semantic_cache_status": self.semantic_cache_status,
                 "queried_dttm": self.queried_dttm,
                 "dttm": self.queried_dttm,  # Backwards compatibility
+                "cache_timeout": timeout,
                 "bq_memory_limited": self.bq_memory_limited,
                 "bq_memory_limited_row_count": self.bq_memory_limited_row_count,
             }
@@ -241,6 +246,8 @@ class QueryCacheManager:
                     "queried_dttm", cache_value.get("dttm")
                 )
                 query_cache.cache_value = cache_value
+                # Absent for values written before the TTL was stored.
+                query_cache.cache_timeout = cache_value.get("cache_timeout")
                 query_cache.bq_memory_limited = cache_value.get(
                     "bq_memory_limited", False
                 )

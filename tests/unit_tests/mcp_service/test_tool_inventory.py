@@ -84,6 +84,7 @@ TOOL_BUDGETS = {
     "delete_dataset_column": 1_200,
     "delete_dataset_metric": 1_300,
     "duplicate_dashboard": 1_900,
+    "duplicate_chart": 2_600,
     "execute_sql": 2_100,
     "find_users": 1_500,
     "generate_bug_report": 2_600,
