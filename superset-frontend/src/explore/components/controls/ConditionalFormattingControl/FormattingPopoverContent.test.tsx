@@ -29,6 +29,7 @@ import {
   BoundUnit,
   ColorSchemeEnum,
   Comparator,
+  ConditionJoin,
   ObjectFormattingEnum,
   PercentDenominator,
 } from '@superset-ui/chart-controls';
@@ -1479,4 +1480,39 @@ test('rejects a second between condition whose left value is not smaller than th
     ),
   ).toBeInTheDocument();
   expect(onChange).not.toHaveBeenCalled();
+});
+
+test('keeps the second condition when saved where the second condition UI is off', async () => {
+  const onChange = jest.fn();
+  render(
+    <FormattingPopoverContent
+      config={{
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 5,
+        additionalCondition: {
+          column: 'column2',
+          operator: Comparator.LessThan,
+          targetValue: 3,
+        },
+        conditionJoin: ConditionJoin.Or,
+      }}
+      columns={columns}
+      onChange={onChange}
+    />,
+  );
+
+  fireEvent.click(await screen.findByText('Apply'));
+
+  await waitFor(() => {
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  const [[payload]] = onChange.mock.calls;
+  expect(payload.additionalCondition).toEqual({
+    column: 'column2',
+    operator: Comparator.LessThan,
+    targetValue: 3,
+  });
+  expect(payload.conditionJoin).toBe(ConditionJoin.Or);
 });

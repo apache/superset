@@ -1802,3 +1802,12 @@ test('getColorFromRow matches a boolean second condition with no target value', 
   expect(andFormatter.getColorFromRow!(data[1])).toBeUndefined();
   expect(orFormatter.getColorFromRow!(data[2])).toEqual('#FF0000');
 });
+
+test('getColorFromValue skips a rule that has a complete second condition', () => {
+  const [formatter] = getColorFormatters(
+    [{ ...salesOver5000, additionalCondition: statusOnHold }],
+    multiData,
+  );
+  expect(formatter.getColorFromValue(6000)).toBeUndefined();
+  expect(formatter.getColorFromRow!(multiData[0])).toEqual('#FF0000');
+});

@@ -757,6 +757,10 @@ export const FormattingPopoverContent = ({
         form.getFieldValue('conditionJoin') ?? ConditionJoin.And;
       result.useGradient = false;
     }
+    if (!allowAdditionalCondition && config?.additionalCondition) {
+      result.additionalCondition = config.additionalCondition;
+      result.conditionJoin = config.conditionJoin;
+    }
     onChange(metricOnly ? omitFormattingTargets(result) : result);
   };
   const handleColumnChange = (value: string) => {

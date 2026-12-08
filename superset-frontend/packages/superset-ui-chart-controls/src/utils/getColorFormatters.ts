@@ -630,6 +630,7 @@ export const getColorFormatters: MemoizedFn<GetColorFormatters> = memoizeOne(
               data,
               alpha,
             );
+            formatter.getColorFromValue = () => undefined;
           }
           acc.push(formatter);
         }
