@@ -317,35 +317,3 @@ class TestDatasetCertificationIsServed:
         assert info is not None
         assert info.certified_by is None
         assert info.certification_details is None
-
-
-class TestDatasetFilterCertificationColumns:
-    """The generic filters interface accepts the certification filter columns."""
-
-    def test_certified_filter_is_accepted(self) -> None:
-        from superset.mcp_service.dataset.schemas import DatasetFilter
-
-        dataset_filter = DatasetFilter.model_validate(
-            {"col": "certified", "opr": "eq", "value": True}
-        )
-
-        assert dataset_filter.col == "certified"
-        assert dataset_filter.value is True
-
-    def test_certified_by_filter_is_accepted(self) -> None:
-        from superset.mcp_service.dataset.schemas import DatasetFilter
-
-        dataset_filter = DatasetFilter.model_validate(
-            {"col": "certified_by", "opr": "eq", "value": "Data Analytics Team"}
-        )
-
-        assert dataset_filter.col == "certified_by"
-        assert dataset_filter.value == "Data Analytics Team"
-
-    def test_unknown_filter_column_still_rejected(self) -> None:
-        from superset.mcp_service.dataset.schemas import DatasetFilter
-
-        with pytest.raises(ValueError, match="certification_owner"):
-            DatasetFilter.model_validate(
-                {"col": "certification_owner", "opr": "eq", "value": "x"}
-            )

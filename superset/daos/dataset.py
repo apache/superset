@@ -72,19 +72,7 @@ PARTITION_MAPPING_ATTRIBUTES = frozenset(
 DATASET_CUSTOM_FIELDS: dict[str, list[str]] = {
     "database_name": ["eq", "like", "ilike"],
     "editor": ["eq", "in"],
-    "certified": ["eq"],
-    "certified_by": ["eq", "like", "ilike"],
 }
-
-# Dataset certification is stored in SqlaTable.extra as
-# {"certification": {"certified_by": ..., "details": ...}} — see
-# CertificationMixin and DatasetCertifiedFilter, which match on this marker.
-CERTIFICATION_MARKER = '%"certification":%'
-
-
-def _json_like_escape(value: str) -> str:
-    """Escape LIKE wildcards in a value matched with an explicit escape char."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class DatasetDAO(BaseDAO[SqlaTable]):
@@ -98,7 +86,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
     base_filter = DatasourceFilter
 
     @classmethod
-    def apply_column_operators(  # noqa: C901
+    def apply_column_operators(
         cls,
         query: Query,
         column_operators: list[ColumnOperator] | None = None,
@@ -163,54 +151,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                         SqlaTable.id.in_(editor_subq),  # type: ignore[attr-defined,unused-ignore]
                     )
                 )
-            elif c.col == "certified":
-                # Boolean flag derived from the extra JSON marker; true when
-                # extra contains {"certification": ...} (DatasetCertifiedFilter).
-                if isinstance(c.value, str):
-                    enabled = c.value.strip().lower() in {"true", "1", "yes"}
-                else:
-                    enabled = bool(c.value)
-                if enabled:
-                    query = query.filter(SqlaTable.extra.ilike(CERTIFICATION_MARKER))
-                else:
-                    query = query.filter(
-                        or_(
-                            SqlaTable.extra.is_(None),
-                            SqlaTable.extra.not_ilike(CERTIFICATION_MARKER),
-                        )
-                    )
-            elif c.col == "certified_by":
-                # Text match on the certified_by value inside the extra JSON.
-                operator_enum = ColumnOperatorEnum(c.opr)
-                if operator_enum == ColumnOperatorEnum.eq:
-                    escaped = _json_like_escape(str(c.value))
-                    query = query.filter(
-                        or_(
-                            SqlaTable.extra.ilike(
-                                f'%"certified_by": "{escaped}"%', escape="\\"
-                            ),
-                            SqlaTable.extra.ilike(
-                                f'%"certified_by":"{escaped}"%', escape="\\"
-                            ),
-                        )
-                    )
-                elif operator_enum in {
-                    ColumnOperatorEnum.like,
-                    ColumnOperatorEnum.ilike,
-                }:
-                    escaped = _json_like_escape(str(c.value))
-                    pattern = f'%"certified_by": "%{escaped}%"%'
-                    if operator_enum == ColumnOperatorEnum.ilike:
-                        query = query.filter(
-                            SqlaTable.extra.ilike(pattern, escape="\\")
-                        )
-                    else:
-                        query = query.filter(SqlaTable.extra.like(pattern, escape="\\"))
-                else:
-                    raise ValueError(
-                        f"Unsupported operator {c.opr!r} for certified_by; "
-                        "use eq, like, or ilike"
-                    )
             else:
                 remaining_operators.append(c)
 

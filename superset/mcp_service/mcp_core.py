@@ -392,14 +392,10 @@ class ModelListCore(BaseCore, Generic[L]):
         # Ensure computed columns have their dependencies loaded.
         # Humanized timestamps are derived from their raw counterparts —
         # if the raw column isn't loaded, the serializer produces null.
-        # Dataset certification fields are derived from the extra JSON the
-        # same way (see serialize_dataset_object).
         computed_deps: dict[str, str] = {
             "changed_on_humanized": "changed_on",
             "created_on_humanized": "created_on",
             "last_eval_dttm_humanized": "last_eval_dttm",
-            "certified_by": "extra",
-            "certification_details": "extra",
         }
         for computed, dependency in computed_deps.items():
             if computed in columns_to_load and dependency not in columns_to_load:
