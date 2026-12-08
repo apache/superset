@@ -10351,6 +10351,9 @@ msgstr ""
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot consist of whitespace only."
+msgstr ""
+
 msgid "Name is required"
 msgstr ""
 
@@ -18769,6 +18772,9 @@ msgid "When enabled, the axis will display labels for the minimum and maximum va
 msgstr ""
 
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
+msgstr ""
+
+msgid "When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads."
 msgstr ""
 
 msgid "When only a primary metric is provided, a categorical color scale is used."
