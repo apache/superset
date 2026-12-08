@@ -4509,6 +4509,20 @@ def remove_quotes(val: T) -> T:
     return val
 
 
+def partition_macro_table(name: str) -> Table:
+    """
+    The table a partition macro (e.g. ``latest_partition``) names.
+
+    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
+    part are removed. Unqualified parts are left unset for the caller to
+    resolve.
+
+    :param name: The table name passed to the macro
+    :returns: The table, as named
+    """
+    return Table(*[remove_quotes(part.strip()) for part in str(name).split(".")[::-1]])
+
+
 # Jinja macros that execute statements against the analytical database when
 # rendered; their table references are extracted before rendering, and the
 # macros are stubbed out during a validation-time render.
@@ -4613,14 +4627,7 @@ def process_jinja_sql(
             try:
                 if len(node.args) != 1:
                     raise nodes.Impossible()
-                tables.add(
-                    Table(
-                        *[
-                            remove_quotes(part.strip())
-                            for part in node.args[0].as_const().split(".")[::-1]
-                        ]
-                    )
-                )
+                tables.add(partition_macro_table(node.args[0].as_const()))
             except nodes.Impossible:
                 raise_for_unresolvable_macro()
 

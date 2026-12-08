@@ -51,7 +51,7 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
-from superset.sql.parse import remove_quotes, Table
+from superset.sql.parse import partition_macro_table, Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
 from superset.utils.class_utils import _Unset
@@ -1582,29 +1582,37 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     def _partition_table(self, table_name: str) -> Table:
         """
-        The table a partition macro reads: ``schema.table`` as given, or an
-        unqualified name in the processor's catalog and schema.
-        """
-        schema = self._schema
-        if "." in table_name:
-            schema, table_name = table_name.split(".")
-        return Table(table_name, schema, self._catalog)
+        The table a partition macro reads, after checking it may read it.
 
-    def _check_partition_table(self, table_name: str) -> None:
+        The name is read once, the way ``process_jinja_sql`` reads a constant
+        macro argument, and that same table is both checked and read. Parts
+        the name leaves out resolve to the processor's catalog and schema.
+
+        :raises ValueError: If the name is not ``schema.table`` or ``table``
+        """
+        table = partition_macro_table(table_name)
+        if table.catalog is not None:
+            raise ValueError(
+                "Partition macros take a table name as `schema.table` or `table`"
+            )
+        self._check_partition_table(table, table_name)
+        return table.qualify(catalog=self._catalog, schema=self._schema)
+
+    def _check_partition_table(self, table: Table, table_name: str) -> None:
         """
         Refuse a partition macro call on a table outside the allowed set.
 
-        The table is read the way ``process_jinja_sql`` reads a constant macro
-        argument, so a call it found in the template matches, and any other
+        ``table`` is the table as named in the macro call, so a call
+        ``process_jinja_sql`` found in the template matches, and any other
         call (one it could not see, such as a subscript or an alias) does not.
         A user with access to the whole database may read any table.
+
+        :param table: The table as named in the macro call, before qualifying
+        :param table_name: The name passed to the macro, for the error message
         """
         allowed = getattr(self, "_allowed_partition_tables", None)
         if allowed is None:
             return
-        table = Table(
-            *[remove_quotes(part.strip()) for part in str(table_name).split(".")[::-1]]
-        )
         if table not in allowed and not (
             security_manager.can_access_database(self._database)
         ):
@@ -1640,14 +1648,11 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
-        self._check_partition_table(table_name)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
             database=self._database, table=self._partition_table(table_name)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
-        self._check_partition_table(table_name)
-
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 

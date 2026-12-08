@@ -286,6 +286,40 @@ def test_render_and_authorize_sql_runs_partition_macros_it_checked(
     )
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT '{{ presto.latest_partition('secret. t ') }}'",
+        "SELECT '{{ presto.latest_partition('secret.\"t\"') }}'",
+        "SELECT '{{ presto.latest_partition(\"'secret'.t\") }}'",
+    ],
+)
+def test_render_and_authorize_sql_reads_the_partition_table_it_checked(
+    sql: str, app_context: None
+) -> None:
+    """
+    A partition macro reads the same table the check read from the template,
+    however the name is spaced or quoted.
+    """
+    from superset.sql.parse import process_jinja_sql, Table
+
+    database = _presto_database()
+    with (
+        mock.patch("superset.security_manager"),
+        mock.patch(
+            "superset.jinja_context.security_manager",
+            new=_jinja_security_manager(can_access_database=False),
+        ),
+    ):
+        checked = process_jinja_sql(sql, database, rendered_sql="").tables
+        render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
+
+    assert checked == {Table("t", "secret")}
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == (
+        Table("t", "secret")
+    )
+
+
 def test_render_and_authorize_sql_custom_processor_without_kwargs(
     app_context: None,
 ) -> None:
