@@ -1010,6 +1010,49 @@ class TestWebDriverPlaywrightErrorHandling:
         ]
         assert loading_locator_calls == []
 
+    @pytest.mark.parametrize(
+        "option_args, ignore_https_errors",
+        [([], False), (["--ignore-certificate-errors"], True)],
+    )
+    @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
+    @patch("superset.utils.webdriver._browser_manager")
+    @patch("superset.utils.webdriver.app")
+    def test_context_skips_certificate_checks_with_the_chromium_flag(
+        self,
+        mock_app: MagicMock,
+        mock_browser_manager: MagicMock,
+        option_args: list[str],
+        ignore_https_errors: bool,
+    ) -> None:
+        """Requests the context sends itself (``route.fetch``) skip certificate
+        checks exactly when Chromium is told to."""
+        mock_app.config = {
+            "WEBDRIVER_OPTION_ARGS": option_args,
+            "WEBDRIVER_WINDOW": {"pixel_density": 1},
+            "SCREENSHOT_PLAYWRIGHT_DEFAULT_TIMEOUT": 30000,
+            "SCREENSHOT_PLAYWRIGHT_WAIT_EVENT": "networkidle",
+            "SCREENSHOT_SELENIUM_HEADSTART": 0,
+            "SCREENSHOT_SELENIUM_ANIMATION_WAIT": 0,
+            "SCREENSHOT_REPLACE_UNEXPECTED_ERRORS": False,
+            "SCREENSHOT_TILED_ENABLED": False,
+            "SCREENSHOT_LOCATE_WAIT": 10,
+            "SCREENSHOT_LOAD_WAIT": 60,
+        }
+        mock_browser = MagicMock()
+        mock_browser_manager.get_browser.return_value = mock_browser
+        mock_context = mock_browser.new_context.return_value
+        mock_context.new_page.return_value.locator.return_value.screenshot.return_value = b"x"  # noqa: E501
+
+        with patch.object(WebDriverPlaywright, "auth", return_value=mock_context):
+            WebDriverPlaywright("chrome").get_screenshot(
+                "http://example.com", "test-element", MagicMock()
+            )
+
+        assert (
+            mock_browser.new_context.call_args.kwargs["ignore_https_errors"]
+            is ignore_https_errors
+        )
+
     @patch("superset.utils.webdriver.PLAYWRIGHT_AVAILABLE", True)
     @patch("superset.utils.webdriver._browser_manager")
     @patch("superset.utils.webdriver.logger")

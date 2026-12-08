@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, Callable, TYPE_CHECKING
 from urllib.parse import urljoin, urlparse
@@ -27,6 +28,8 @@ from werkzeug.http import parse_cookie
 
 from superset.security.session_invalidation import stamp_login_time
 from superset.utils.class_utils import load_class_from_name
+from superset.utils.link_redirect import normalize_redirect_url
+from superset.utils.screenshot_utils import PlaywrightError
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +79,12 @@ def _redirects_stay_on_origin(
     while response.status in REDIRECT_STATUSES:
         location = response.headers.get("location")
         if not location or hops >= MAX_REDIRECTS:
+            return False
+        # Browsers read some locations differently from urljoin (backslashes
+        # as slashes, control characters dropped), so the hop checked here
+        # might not be the one the browser requests. Such a location gets no
+        # header.
+        if normalize_redirect_url(location) != location:
             return False
         url = urljoin(url, location)
         if not is_same_origin(url):
@@ -186,13 +195,24 @@ class MachineAuthProvider:
                 return
 
             headers = {**request.headers, header_name: token}
-            response = route.fetch(headers=headers, max_redirects=0)
-            if request.method in ("GET", "HEAD") and _redirects_stay_on_origin(
-                route, response, headers, is_superset_request
-            ):
-                route.continue_(headers=headers)
-            else:
-                route.fulfill(response=response)
+            try:
+                response = route.fetch(headers=headers, max_redirects=0)
+                if request.method in ("GET", "HEAD") and _redirects_stay_on_origin(
+                    route, response, headers, is_superset_request
+                ):
+                    route.continue_(headers=headers)
+                else:
+                    route.fulfill(response=response)
+            except PlaywrightError as ex:
+                # A capture that stops while a request is in flight, a timeout or
+                # a dropped connection make these calls raise. Left uncaught, the
+                # error (whose message lists the request headers) is logged by
+                # Playwright and raised again from the next call on the shared
+                # browser, so it is handled here: only its type is logged, and the
+                # request is aborted.
+                logger.warning("Guest screenshot request failed: %s", type(ex).__name__)
+                with contextlib.suppress(PlaywrightError):
+                    route.abort()
 
         browser_context.clear_cookies()
         browser_context.route(is_superset_request, add_guest_token)

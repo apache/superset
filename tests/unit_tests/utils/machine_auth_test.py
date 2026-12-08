@@ -27,6 +27,7 @@ password change). These tests drive the real hook; nothing in
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock
@@ -47,6 +48,7 @@ from superset.security.session_invalidation import (
 )
 from superset.utils.core import override_query_log_context
 from superset.utils.machine_auth import MachineAuthProvider
+from superset.utils.screenshot_utils import PlaywrightError
 from tests.unit_tests.conftest import with_feature_flags
 from tests.unit_tests.fixtures.common import admin_user, after_each  # noqa: F401
 
@@ -187,6 +189,12 @@ class _FakeResponse:
         self.headers = {"location": location} if location else {}
 
 
+def _browser_location(location: str) -> str:
+    """A ``Location`` the way a browser reads it for http(s) URLs: backslashes
+    are slashes."""
+    return location.replace("\\", "/")
+
+
 class _FakeBrowser:
     """Loads URLs through the routes a browser context was given, the way
     Playwright does, and records every request that reaches a server.
@@ -224,7 +232,7 @@ class _FakeBrowser:
     def _follow(self, url: str, headers: dict[str, str]) -> None:
         response = self._send(url, headers)
         while response.status == 302:
-            url = urljoin(url, response.headers["location"])
+            url = urljoin(url, _browser_location(response.headers["location"]))
             response = self._send(url, headers)
 
     def load(self, url: str, method: str = "GET") -> list[tuple[str, dict[str, str]]]:
@@ -256,7 +264,7 @@ class _FakeBrowser:
 
         def fulfill(response: _FakeResponse) -> None:
             if response.status == 302:
-                next_url = urljoin(url, response.headers["location"])
+                next_url = urljoin(url, _browser_location(response.headers["location"]))
                 browser._follow(next_url, browser.own_headers)
 
         route.fetch.side_effect = fetch
@@ -366,14 +374,19 @@ def test_guest_token_does_not_follow_redirects_off_the_superset_origin(
     MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
 
     header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
-    for other_origin in (
-        "https://idp.example.com/authorize",
-        "http://superset:9090/authorize",  # same host, other port
-        "https://superset:8088/authorize",  # same host and port, other scheme
+    for location, other_origin in (
+        ("https://idp.example.com/authorize", "https://idp.example.com/authorize"),
+        # same host, other port
+        ("http://superset:9090/authorize", "http://superset:9090/authorize"),
+        # same host and port, other scheme
+        ("https://superset:8088/authorize", "https://superset:8088/authorize"),
+        # urljoin keeps these on Superset, a browser reads them as another host
+        ("/\\idp.example.com/authorize", "http://idp.example.com/authorize"),
+        ("\\\\idp.example.com/authorize", "http://idp.example.com/authorize"),
     ):
         redirects = {
             "http://superset:8088/superset/dashboard/1/": "/login/",
-            "http://superset:8088/login/": other_origin,
+            "http://superset:8088/login/": location,
         }
         for method in ("GET", "POST"):
             sent = _FakeBrowser(browser_context, redirects).load(
@@ -409,6 +422,33 @@ def test_guest_token_follows_redirects_within_the_superset_origin(
 
 
 @with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_token_skips_redirects_the_browser_reads_differently(
+    app: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A redirect whose location a browser reads differently from urljoin gets
+    no header, even when it looks same-origin, since the hop that was checked
+    might not be the one the browser requests."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+    mocker.patch.dict(app.config, {"WEBDRIVER_BASEURL": "http://superset:8088/"})
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    permalink = "http://superset:8088/superset/dashboard/p/k/"
+    sent = _FakeBrowser(
+        browser_context, {permalink: "/superset/dashboard/1/?x=a\\b"}
+    ).load(permalink)
+
+    assert [url for url, _ in sent] == [
+        permalink,
+        "http://superset:8088/superset/dashboard/1/?x=a/b",
+    ]
+    assert header_name not in sent[-1][1]
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
 def test_guest_browser_context_keeps_an_expired_token_expired(
     app: Any,
     mocker: MockerFixture,
@@ -430,3 +470,45 @@ def test_guest_browser_context_keeps_an_expired_token_expired(
 
     assert not isinstance(user, GuestUser)
     assert not user.is_authenticated
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+@pytest.mark.parametrize("abort_raises", [False, True])
+def test_guest_request_failure_is_contained(
+    app: Any,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    abort_raises: bool,
+) -> None:
+    """A guest request that fails in flight (the capture stopped, a timeout, a
+    dropped connection) is aborted without raising, and the token, which the
+    error message carries with the request headers, is not logged."""
+    guest_user = _guest_user(mocker)
+    browser_context = MagicMock()
+
+    MachineAuthProvider().authenticate_browser_context(browser_context, guest_user)
+
+    token = security_manager.encode_guest_token(guest_user.guest_token)
+    header_name = app.config["GUEST_TOKEN_HEADER_NAME"]
+    (matches, handler), _ = browser_context.route.call_args
+    url = urljoin(app.config["WEBDRIVER_BASEURL"], "api/v1/chart/data")
+    assert matches(url)
+    route = MagicMock()
+    route.request.url = url
+    route.request.method = "GET"
+    route.request.headers = {}
+    route.fetch.side_effect = PlaywrightError(
+        f"Route.fetch: Target page, context or browser has been closed\n"
+        f"  - {header_name}: {token}"
+    )
+    if abort_raises:
+        route.abort.side_effect = PlaywrightError("Route is already handled")
+
+    with caplog.at_level(logging.DEBUG):
+        handler(route)
+
+    route.abort.assert_called_once_with()
+    route.continue_.assert_not_called()
+    route.fulfill.assert_not_called()
+    assert "Guest screenshot request failed" in caplog.text
+    assert token not in caplog.text
