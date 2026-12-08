@@ -208,7 +208,7 @@ const SwitchContainer = ({
   </StyledSwitchContainer>
 );
 
-export const UploadDataModalTitle: FC<{ type: UploadType }> = ({ type }) => {
+const UploadDataModalTitle: FC<{ type: UploadType }> = ({ type }) => {
   const uploadTitles = {
     csv: t('CSV upload'),
     excel: t('Excel upload'),
