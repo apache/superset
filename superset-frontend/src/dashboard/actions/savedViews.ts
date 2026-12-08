@@ -193,6 +193,10 @@ export const loadSavedViews =
     const state = getState().dashboardSavedViews;
     if (state?.loaded && state.dashboardId === dashboardId) return;
     const { views, maxCount } = await fetchSavedViews(dashboardId);
+    const current = getState().dashboardSavedViews;
+    // A list requested before a save/delete must not erase that newer result.
+    if (current?.dashboardId === dashboardId && current.views !== state?.views)
+      return;
     if (getState().dashboardInfo.id === dashboardId) {
       dispatch(savedViewsLoaded(dashboardId, views, maxCount));
     }

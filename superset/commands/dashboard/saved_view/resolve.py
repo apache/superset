@@ -123,7 +123,9 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         except SupersetSecurityException:
             return None
         column = dataset.get_column(column_name)
-        if column is None:
+        if column is None or not (
+            column.is_string or column.is_numeric or column.is_boolean
+        ):
             return None
         return dataset, column_name
 
@@ -226,6 +228,8 @@ def resolve_view(
         values = (mask.get("filterState") or {}).get("value")
         if (
             conf.get("filterType") == SELECT_FILTER_TYPE
+            and (conf.get("controlValues") or {}).get("operatorType", "exact")
+            == "exact"
             and isinstance(values, list)
             and values
         ):

@@ -166,7 +166,14 @@ async def test_save_dashboard_view_from_a_permalink(mcp_server: object) -> None:
     )
     create.assert_called_once_with(
         3,
-        {"name": "APAC", "data_mask": {REGION: REGION_MASK}, "is_default": True},
+        {
+            "name": "APAC",
+            "data_mask": {
+                REGION: REGION_MASK,
+                QUARTER: CONFIGS[1]["defaultDataMask"],
+            },
+            "is_default": True,
+        },
     )
     assert result["view"]["name"] == "APAC"
     assert result["error"] is None
@@ -210,7 +217,10 @@ async def test_save_dashboard_view_reports_a_taken_name(mcp_server: object) -> N
         )
 
     # Without a permalink the dashboard's default selections are saved.
-    assert create.call_args.args[1]["data_mask"] == {}
+    assert create.call_args.args[1]["data_mask"] == {
+        REGION: {},
+        QUARTER: CONFIGS[1]["defaultDataMask"],
+    }
     assert result["error"] == (
         "You already have a view with this name on this dashboard."
     )

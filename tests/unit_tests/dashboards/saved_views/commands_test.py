@@ -591,3 +591,55 @@ def test_owner_lock_uses_for_update(as_user: Any, session: Session) -> None:
     assert len(statements) == 1
     assert statements[0]._for_update_arg is not None
     assert "ab_user.id" in str(statements[0])
+
+
+@pytest.mark.parametrize(
+    "operator", ["ilike_contains", "ilike_starts_with", "ilike_ends_with"]
+)
+def test_resolve_keeps_text_patterns_instead_of_checking_them_as_options(
+    dashboard: Any, as_user: Any, mocker: MockerFixture, operator: str
+) -> None:
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    metadata = json.loads(dashboard.json_metadata)
+    metadata["native_filter_configuration"][0]["controlValues"] = {
+        "operatorType": operator
+    }
+    dashboard.json_metadata = json.dumps(metadata)
+    mask = _select_mask("", "region", ["Euro"])
+    mask["extraFormData"]["filters"] = [
+        {"col": "region", "op": "ILIKE", "val": "%Euro%"}
+    ]
+    view = _create("Pattern", {FILTER_REGION: mask})
+    read_values = _mock_column_values(mocker, {"region": ["Europe & Central Asia"]})
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+    assert resolved is not None
+    assert resolved.skipped == []
+    assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["Euro"]
+    read_values.assert_not_called()
+
+
+def test_resolve_preserves_unsupported_column_types(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+) -> None:
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create("Complex", {FILTER_REGION: _select_mask("", "region", ["tag"])})
+    dataset = MagicMock(normalize_columns=False)
+    dataset.get_column.return_value = MagicMock(
+        is_string=False, is_numeric=False, is_boolean=False
+    )
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    read_values = mocker.patch(
+        "superset.datasource.api.get_cached_column_values",
+        return_value=([["tag"]], False),
+    )
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+    assert resolved is not None
+    assert resolved.skipped == []
+    assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["tag"]
+    read_values.assert_not_called()

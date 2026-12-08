@@ -79,18 +79,24 @@ async def save_dashboard_view(
     try:
         with event_logger.log_context(action="mcp.save_dashboard_view.lookup"):
             dashboard = get_dashboard(request.dashboard_id)
-        data_mask: dict[str, Any] = {}
+        # Capture defaults as selections, not as a pointer to future dashboard
+        # defaults. A permalink may contain only the filters it overrides.
+        data_mask: dict[str, Any] = {
+            filter_id: conf.get("defaultDataMask") or {}
+            for filter_id, conf in native_filter_configs(dashboard).items()
+        }
         if request.permalink_key:
             try:
                 with event_logger.log_context(
                     action="mcp.save_dashboard_view.permalink"
                 ):
-                    data_mask = get_dashboard_permalink_data_mask(
+                    overrides = get_dashboard_permalink_data_mask(
                         extract_dashboard_permalink_key(request.permalink_key),
                         dashboard.id,
                         str(dashboard.uuid),
                         dashboard.slug,
                     )
+                    data_mask.update(overrides)
             except (ValueError, DashboardPermalinkGetFailedError):
                 await ctx.warning(
                     "Permalink rejected: dashboard_id=%s" % (dashboard.id,)
