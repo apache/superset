@@ -433,19 +433,27 @@ assists people when migrating to a new version.
   outside the dashboard time window of a chart on that dataset (only the
   dashboard's constraints apply, not a chart's own saved filters). That includes
   the main datetime column a chart with an unreadable Custom SQL x-axis infers
-  as its time column. A chart that bounds one column keeps a single `time_range`
-  on it; with several, each window is a `TEMPORAL_RANGE` filter. A model's
-  `time_range` narrows the window on its `time_column`; without one, on the
-  column the charts' time filters name (the window it narrowed before this
-  change), else on the dataset's main datetime column (the tools' documented
-  default), and it is refused only when neither is a window column. Charts whose
-  two legacy time columns disagree, or whose temporal filter names no dataset
-  column, are still refused. The Jinja macros read the chart's form data from
-  the chart data request, wherever it comes from: a JSON request, a form-posted
-  export, Drill to Detail samples, a saved chart read with a dashboard context,
-  or an async query worker; they follow a dashboard Time Column override as the
-  query does, and see the filter the query adds on a temporal x-axis without one
-  (or on the main datetime column with "Always filter main datetime column"), so
+  as its time column, and the main datetime column a dataset with "Always filter
+  main datetime column" bounds next to a chart's Time Column. A chart that
+  bounds one column keeps a single `time_range` on it; with several, each window
+  is a `TEMPORAL_RANGE` filter. A model's `time_range` narrows the window on its
+  `time_column`; without one, on the column the charts' time filters name (the
+  window it narrowed before this change), else on the dataset's main datetime
+  column (the tools' documented default), and it is refused only when neither is
+  a window column. Because the column a chart's query bounds moved in four
+  shapes (an x-axis `ds` with only a saved `created_at` filter, and a readable
+  Custom SQL x-axis over `created_at`, over `ds`, or such as
+  `date(created_at) || ''`, each with a saved `updated_at` filter), the window
+  moved with it: a call with `time_range` and the previous window column as
+  `time_column` is refused there ("Omit time_column or set it to ..."), and a
+  `time_range` alone narrows the new window column. Charts whose two legacy time
+  columns disagree, or whose temporal filter names no dataset column, are still
+  refused. The Jinja macros read the chart's form data from the chart data
+  request, wherever it comes from: a JSON request, a form-posted export, Drill
+  to Detail samples, a saved chart read with a dashboard context, or an async
+  query worker; they follow a dashboard Time Column override as the query does,
+  and see the filter the query adds on a temporal x-axis without one (or on the
+  main datetime column with "Always filter main datetime column"), so
   `get_time_filter` and `get_filters` with `remove_filter=True` keep it out of
   the outer query. For a replayed legacy query (no x-axis or granularity), they
   read the chart form data's `granularity_sqla` as the query does. A query
