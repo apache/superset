@@ -96,16 +96,25 @@ const MAX_CUSTOM_LEGEND_WIDTH_RATIO = 0.4;
 
 const ScrollLegendControlsOverlay = styled.div<{
   controlBottomOffset: number;
+  controlTopOffset: number;
+  controlRightOffset: number;
   orientation: LegendOrientation;
 }>`
-  ${({ controlBottomOffset, orientation }) => {
+  ${({
+    controlBottomOffset,
+    controlRightOffset,
+    controlTopOffset,
+    orientation,
+  }) => {
     const positions = {
-      [LegendOrientation.Top]: `right: ${LEGEND_CONTROLS_INSET}px; top: 0;`,
+      [LegendOrientation.Top]: `right: ${
+        controlRightOffset + LEGEND_CONTROLS_INSET
+      }px; top: ${controlTopOffset}px;`,
       [LegendOrientation.Bottom]: `right: ${LEGEND_CONTROLS_INSET}px; bottom: -4px;`,
       [LegendOrientation.Left]: `left: ${LEGEND_CONTROLS_INSET}px; bottom: ${
         controlBottomOffset
       }px;`,
-      [LegendOrientation.Right]: `right: ${LEGEND_CONTROLS_INSET}px; top: 0;`,
+      [LegendOrientation.Right]: `right: ${LEGEND_CONTROLS_INSET}px; top: ${controlTopOffset}px;`,
     };
     return `
       position: absolute;
@@ -977,6 +986,19 @@ export default function EchartsTimeseries({
     !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
   const showSelectorControls = formData.showSelectorLegend !== false;
   const hasLegendControls = showSelectorControls || showHighlight;
+  const legendOrientation = formData.legendOrientation ?? LegendOrientation.Top;
+  const legendControlsTopOffset =
+    formData.zoomable &&
+    hasLegendControls &&
+    legendOrientation === LegendOrientation.Right
+      ? TIMESERIES_CONSTANTS.legendRightTopOffset + LEGEND_CONTROLS_VERTICAL_GAP
+      : 0;
+  const legendControlsRightOffset =
+    formData.zoomable &&
+    hasLegendControls &&
+    legendOrientation === LegendOrientation.Top
+      ? TIMESERIES_CONSTANTS.legendTopRightOffset
+      : 0;
   const nativeLegendOption = Array.isArray(echartOptions.legend)
     ? echartOptions.legend[0]
     : echartOptions.legend;
@@ -994,7 +1016,10 @@ export default function EchartsTimeseries({
     getMinimumChartLegendControlsWidth(showSelectorControls, showHighlight),
   );
   const legendControlsReservedWidth =
-    legendControlsWidth + LEGEND_CONTROLS_INSET + LEGEND_CONTROLS_GAP;
+    legendControlsWidth +
+    LEGEND_CONTROLS_INSET +
+    LEGEND_CONTROLS_GAP +
+    legendControlsRightOffset;
   const scrollLegendWidth = Math.max(width - legendControlsReservedWidth, 0);
   const chartEchartOptions = useMemo(() => {
     const options = getViableTimeseriesEchartOptions(
@@ -1022,7 +1047,8 @@ export default function EchartsTimeseries({
                   ? { bottom: 0, height: leftLegendHeight }
                   : formData.legendOrientation === LegendOrientation.Right
                     ? {
-                        top: LEGEND_CONTROLS_LEGEND_TOP,
+                        top:
+                          LEGEND_CONTROLS_LEGEND_TOP + legendControlsTopOffset,
                       }
                     : {
                         top: LEGEND_CONTROLS_VERTICAL_OFFSET,
@@ -1063,6 +1089,7 @@ export default function EchartsTimeseries({
     chartBodyHeight,
     echartOptions,
     formData.zoomable,
+    legendControlsTopOffset,
     highlightActive,
     leftLegendHeight,
     deselectedOpacity,
@@ -1136,13 +1163,16 @@ export default function EchartsTimeseries({
       ) : shouldRenderScrollLegendControls ? (
         <div style={{ position: 'relative', height: chartBodyHeight, width }}>
           <ScrollLegendControlsOverlay
+            data-test="scroll-legend-controls"
             ref={scrollLegendControlsRef}
             controlBottomOffset={
               formData.legendOrientation === LegendOrientation.Left
                 ? leftLegendHeight + LEGEND_CONTROLS_VERTICAL_GAP
                 : 0
             }
-            orientation={formData.legendOrientation ?? LegendOrientation.Top}
+            controlTopOffset={legendControlsTopOffset}
+            controlRightOffset={legendControlsRightOffset}
+            orientation={legendOrientation}
           >
             <ChartLegendControls
               highlightMode={highlightActive}

@@ -288,6 +288,40 @@ test.each([VizType.Line, VizType.Scatter])(
   },
 );
 
+test.each([
+  [LegendOrientation.Top, 2, '0px', '98px'],
+  [LegendOrientation.Right, 74, '38px', '8px'],
+])(
+  'positions %s scroll legend controls clear of the zoom toolbox',
+  async (orientation, legendTop, controlsTop, controlsRight) => {
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        echartOptions={{
+          legend: { data: ['Alpha', 'Beta'] },
+        }}
+        formData={{
+          ...defaultFormData,
+          legendOrientation: orientation,
+          legendType: LegendType.Scroll,
+          showLegend: true,
+          zoomable: true,
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+        right: controlsRight,
+        top: controlsTop,
+      });
+      expect(getLatestEchartProps().echartOptions.legend).toMatchObject({
+        top: legendTop,
+      });
+    });
+  },
+);
+
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
   const observeSpy = jest.fn();
