@@ -852,10 +852,22 @@ def get_since_until_from_temporal_filter(
 def get_since_until_from_query_object(
     query_object: QueryObject,
 ) -> tuple[datetime | None, datetime | None]:
-    """Resolve the explicit range or the temporal filter used by the main query."""
+    """Resolve the explicit range or the temporal filter used by the main query.
+
+    The filter is selected with the query's x-axis and declined answer, as the
+    query object factory selected the main query's bounds.
+    """
     time_range = query_object.time_range
     selected = (
-        get_time_range_filter(query_object.filter, query_object.columns)
+        get_time_range_filter(
+            query_object.filter,
+            query_object.columns,
+            # getattr: tests pass spec mocks, which lack attributes set in
+            # __init__.
+            getattr(query_object, "x_axis", None),
+            get_column_types(getattr(query_object, "datasource", None)),
+            getattr(query_object, "x_axis_time_filter_declined", None),
+        )
         if time_range is None
         else None
     )

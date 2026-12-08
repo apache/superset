@@ -1138,3 +1138,47 @@ def test_warmed_query_has_the_live_dashboard_cache_key(
         warmed_key = warmed.query_cache_key(warmed.queries[0])
     assert warmed.queries[0].filter == live.queries[0].filter
     assert warmed_key == live_key
+
+
+def test_comparison_outer_bounds_are_the_main_query_bounds(app_context: None) -> None:
+    """Without a time range, a comparison starts from the main query's bounds.
+
+    The main query takes them from the filter on the x-axis column, here a
+    relabelled axis over created_at; the comparison must select that same
+    filter, not the first temporal filter.
+    """
+    from superset.common.utils.time_range_utils import (
+        get_since_until_from_query_object,
+    )
+
+    axis = {"sqlExpression": "created_at", "label": "day"}
+    case = Case(AXES["none"], "none", (None, None, None), "none", False)
+    with _patched(case.dataset()):
+        query_object = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 1, "type": "table"},
+                queries=[
+                    {
+                        "columns": [{"columnType": "BASE_AXIS", **axis}],
+                        "metrics": [COUNT],
+                        "filters": [
+                            {"col": "ds", "op": TR, "val": "2000-01-01 : 2006-01-01"},
+                            {
+                                "col": "created_at",
+                                "op": TR,
+                                "val": "2004-01-01 : 2005-01-01",
+                            },
+                        ],
+                    }
+                ],
+                form_data={"x_axis": {"expressionType": "SQL", **axis}},
+            )
+            .queries[0]
+        )
+        outer = get_since_until_from_query_object(query_object)
+    assert (query_object.from_dttm, query_object.to_dttm) == (
+        datetime(2004, 1, 1),
+        datetime(2005, 1, 1),
+    )
+    assert outer == (query_object.from_dttm, query_object.to_dttm)
