@@ -420,6 +420,12 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
           maxHeight={maxHeight}
           maxWidth={maxWidth}
           onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
+          onHover={name =>
+            dispatchLegendAction({
+              seriesName: name ?? undefined,
+              type: name === null ? 'downplay' : 'highlight',
+            })
+          }
           onHighlightToggle={toggleHighlightMode}
           onInverse={() =>
             dispatchLegendAction({ type: 'legendInverseSelect' })

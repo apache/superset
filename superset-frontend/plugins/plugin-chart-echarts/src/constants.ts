@@ -146,7 +146,7 @@ export const DEFAULT_LEGEND_FORM_DATA: LegendFormData = {
 
 export const DEFAULT_HIGHLIGHT_FORM_DATA: HighlightFormData = {
   showHighlightLegend: false,
-  highlightOpacity: 1,
+  highlightOpacity: 0.3,
   highlightDeselectedSeries: [],
 };
 
