@@ -58,6 +58,12 @@ import newComponentFactory, {
 import removeUnreachableComponents from 'src/dashboard/util/removeUnreachableComponents';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
+import { t } from '@apache-superset/core/translation';
+import { addWarningToast } from 'src/components/MessageToasts/actions';
+import {
+  fillTabUrlNames,
+  resolveActiveTabs,
+} from 'src/dashboard/util/tabUrlNames';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import extractUrlParams from '../util/extractUrlParams';
@@ -352,8 +358,23 @@ export const hydrateDashboard =
     // The layout default only applies to a genuinely fresh load: no permalink
     // activeTabs, no stored activeTabs, and no deep-link (directPathToChild),
     // which the live Tabs component resolves on its own.
+    // Tab URL names are stored so that renaming a tab keeps its links working
+    fillTabUrlNames(layout);
+    // activeTabs may hold tab IDs or paths of tab URL names
+    const resolvedActiveTabs = activeTabs
+      ? resolveActiveTabs(layout, activeTabs)
+      : undefined;
+    if (resolvedActiveTabs?.unresolved.length) {
+      dispatch(
+        addWarningToast(
+          t(
+            'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+          ),
+        ),
+      );
+    }
     const seededActiveTabs =
-      activeTabs?.filter(tabId => layout[tabId]) ||
+      resolvedActiveTabs?.tabIds ||
       (dashboardState?.activeTabs?.length
         ? dashboardState.activeTabs
         : undefined) ||

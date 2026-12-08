@@ -37,8 +37,41 @@ type TabsState = {
 };
 
 const layout = {
-  'TAB-first': { type: 'TAB', parents: ['ROOT_ID', 'TABS-root'] },
-  'TAB-second': { type: 'TAB', parents: ['ROOT_ID', 'TABS-root'] },
+  ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
+  'TABS-root': {
+    type: 'TABS',
+    children: ['TAB-first', 'TAB-second'],
+    parents: ['ROOT_ID'],
+  },
+  'TAB-first': {
+    type: 'TAB',
+    children: ['CHART-1'],
+    parents: ['ROOT_ID', 'TABS-root'],
+    meta: { text: 'First' },
+  },
+  'TAB-second': {
+    type: 'TAB',
+    children: ['TABS-nested'],
+    parents: ['ROOT_ID', 'TABS-root'],
+    meta: { text: 'Second' },
+  },
+  'TABS-nested': {
+    type: 'TABS',
+    children: ['TAB-emea', 'TAB-apac'],
+    parents: ['ROOT_ID', 'TABS-root', 'TAB-second'],
+  },
+  'TAB-emea': {
+    type: 'TAB',
+    children: [],
+    parents: ['ROOT_ID', 'TABS-root', 'TAB-second', 'TABS-nested'],
+    meta: { text: 'EMEA' },
+  },
+  'TAB-apac': {
+    type: 'TAB',
+    children: [],
+    parents: ['ROOT_ID', 'TABS-root', 'TAB-second', 'TABS-nested'],
+    meta: { text: 'APAC', urlName: 'asia-pacific' },
+  },
   'CHART-1': {
     type: 'CHART',
     parents: ['ROOT_ID', 'TABS-root', 'TAB-first'],
@@ -91,24 +124,42 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/superset/dashboard/7/');
 });
 
-test('parses the active_tabs param into tab ids', () => {
-  expect(parseActiveTabsParam('TAB-a, TAB-b,,')).toEqual(['TAB-a', 'TAB-b']);
+test('parses the active_tabs param into entries', () => {
+  expect(parseActiveTabsParam('TAB-a, second/emea,,')).toEqual([
+    'TAB-a',
+    'second/emea',
+  ]);
   expect(parseActiveTabsParam(null)).toEqual([]);
 });
 
-test('writes the active tabs to the URL, sorted', () => {
-  setup({ activeTabs: ['TAB-b', 'TAB-a'] });
+test('writes the tabs on screen by URL name, nested tabs as a path', () => {
+  setup({ activeTabs: ['TAB-apac', 'TAB-second'] });
 
-  expect(new URLSearchParams(window.location.search).get('active_tabs')).toBe(
-    'TAB-a,TAB-b',
+  expect(window.location.search).toBe('?active_tabs=second/asia-pacific');
+});
+
+test('leaves out active tabs whose enclosing tab is not active', () => {
+  setup({ activeTabs: ['TAB-first', 'TAB-emea'] });
+
+  expect(window.location.search).toBe('?active_tabs=first');
+});
+
+test('rewrites a link that names the tabs by ID', () => {
+  window.history.replaceState(
+    {},
+    '',
+    '/superset/dashboard/7/?active_tabs=TAB-second%2CTAB-emea',
   );
+  setup({ activeTabs: ['TAB-second', 'TAB-emea'] });
+
+  expect(window.location.search).toBe('?active_tabs=second/emea');
 });
 
 test('follows the active tabs as they change and clears them', () => {
-  const { update } = setup({ activeTabs: ['TAB-a'] });
+  const { update } = setup({ activeTabs: ['TAB-first'] });
 
-  update({ activeTabs: ['TAB-c'] });
-  expect(window.location.search).toBe('?active_tabs=TAB-c');
+  update({ activeTabs: ['TAB-second', 'TAB-emea'] });
+  expect(window.location.search).toBe('?active_tabs=second/emea');
 
   update({ activeTabs: [] });
   expect(window.location.search).toBe('');
@@ -123,16 +174,16 @@ test('keeps the other params and the hash', () => {
   setup({ activeTabs: ['TAB-first'] });
 
   expect(window.location.search).toBe(
-    '?native_filters_key=abc&active_tabs=TAB-first',
+    '?native_filters_key=abc&active_tabs=first',
   );
   expect(window.location.hash).toBe('#CHART-1');
 });
 
 test('does not touch the URL in edit mode or before hydration', () => {
-  setup({ activeTabs: ['TAB-a'], editMode: true });
+  setup({ activeTabs: ['TAB-first'], editMode: true });
   expect(window.location.search).toBe('');
 
-  setup({ activeTabs: ['TAB-a'] }, false);
+  setup({ activeTabs: ['TAB-first'] }, false);
   expect(window.location.search).toBe('');
 });
 
@@ -144,7 +195,7 @@ test.each([
   '/dashboard-other/7/',
 ])('does not touch the URL outside a dashboard detail route: %s', path => {
   window.history.replaceState({}, '', `/superset${path}?custom=keep`);
-  setup({ activeTabs: ['TAB-a'] });
+  setup({ activeTabs: ['TAB-first'] });
 
   expect(window.location.search).toBe('?custom=keep');
 });
@@ -166,15 +217,15 @@ test.each([
     expect(window.location.pathname).toBe(
       `${appRoot}/dashboard/${dashboardId}/`,
     );
-    expect(window.location.search).toBe('?active_tabs=TAB-second');
+    expect(window.location.search).toBe('?active_tabs=second');
   },
 );
 
 test('does not sync stale tabs after navigating away from a dashboard', () => {
-  const { navigate, update } = setup({ activeTabs: ['TAB-a'] });
+  const { navigate, update } = setup({ activeTabs: ['TAB-first'] });
 
   navigate('/explore/?custom=keep');
-  update({ activeTabs: ['TAB-b'] });
+  update({ activeTabs: ['TAB-second'] });
 
   expect(window.location.pathname).toBe('/superset/explore/');
   expect(window.location.search).toBe('?custom=keep');
@@ -187,7 +238,7 @@ test('drops a deep link hash once the tabs on its path are deselected', () => {
 
   update({ activeTabs: ['TAB-second'] });
 
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
   expect(window.location.hash).toBe('');
 });
 
@@ -195,7 +246,7 @@ test('keeps a deep link hash while the tabs on its path stay selected', () => {
   window.history.replaceState({}, '', '/superset/dashboard/7/#CHART-1');
   setup({ activeTabs: ['TAB-first'] });
 
-  expect(window.location.search).toBe('?active_tabs=TAB-first');
+  expect(window.location.search).toBe('?active_tabs=first');
   expect(window.location.hash).toBe('#CHART-1');
 });
 
@@ -206,7 +257,7 @@ test('drops a hash targeting a chart once its tab is deselected', () => {
 
   update({ activeTabs: ['TAB-second'] });
 
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
   expect(window.location.hash).toBe('');
 });
 
@@ -216,18 +267,18 @@ test('keeps syncing on the address bar path after a navigation made outside the 
 
   update({ activeTabs: ['TAB-second'] });
   expect(window.location.pathname).toBe('/superset/dashboard/new-slug/');
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
 
   update({ activeTabs: ['TAB-first'] });
   expect(window.location.pathname).toBe('/superset/dashboard/new-slug/');
-  expect(window.location.search).toBe('?active_tabs=TAB-first');
+  expect(window.location.search).toBe('?active_tabs=first');
 });
 
 test('keeps a deep link hash while hydration has yet to reconcile its tab', () => {
   window.history.replaceState({}, '', '/superset/dashboard/7/#CHART-1');
   const { update } = setup({ activeTabs: ['TAB-second'] });
 
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
   expect(window.location.hash).toBe('#CHART-1');
 
   update({ activeTabs: ['TAB-first'] });
@@ -243,15 +294,15 @@ test('syncs tabs through the router on a dashboard with a non-ASCII slug', () =>
 
   update({ activeTabs: ['TAB-second'] });
 
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
-  expect(getHistory().location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
+  expect(getHistory().location.search).toBe('?active_tabs=second');
 });
 
 test('restores active_tabs after a save that drops the query without changing the slug', () => {
   window.history.replaceState(
     {},
     '',
-    '/superset/dashboard/7/?active_tabs=TAB-second',
+    '/superset/dashboard/7/?active_tabs=second',
   );
   const { update } = setup({ activeTabs: ['TAB-second'], editMode: true });
   window.history.replaceState({}, '', '/superset/dashboard/7/');
@@ -259,5 +310,5 @@ test('restores active_tabs after a save that drops the query without changing th
   update({ editMode: false });
 
   expect(window.location.pathname).toBe('/superset/dashboard/7/');
-  expect(window.location.search).toBe('?active_tabs=TAB-second');
+  expect(window.location.search).toBe('?active_tabs=second');
 });

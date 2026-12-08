@@ -1330,7 +1330,16 @@ test('syncs active tabs to the URL once the permalink hydration lands', async ()
     {
       dashboardInfo: { id: 1, metadata: {} },
       dashboardState: { sliceIds: [], activeTabs: ['TAB-previous'] },
-      dashboardLayout: { past: [], future: [], present: {} },
+      dashboardLayout: {
+        past: [],
+        future: [],
+        present: {
+          ROOT_ID: { type: 'ROOT', children: ['TABS-root'] },
+          'TABS-root': { type: 'TABS', children: ['TAB-saved', 'TAB-other'] },
+          'TAB-saved': { type: 'TAB', children: [], meta: { text: 'Saved' } },
+          'TAB-other': { type: 'TAB', children: [], meta: { text: 'Other' } },
+        },
+      },
       nativeFilters: { filters: {} },
       dataMask: {},
     },
@@ -1347,10 +1356,10 @@ test('syncs active tabs to the URL once the permalink hydration lands', async ()
   );
 
   try {
-    await waitFor(() => expect(activeTabsParam()).toBe('TAB-saved'));
+    await waitFor(() => expect(activeTabsParam()).toBe('saved'));
 
     store.dispatch(setActiveTabs(['TAB-other']));
-    await waitFor(() => expect(activeTabsParam()).toBe('TAB-other'));
+    await waitFor(() => expect(activeTabsParam()).toBe('other'));
   } finally {
     unmount();
     window.history.replaceState({}, '', '/');

@@ -57,6 +57,7 @@ import { useImmer } from 'use-immer';
 import { isEmpty, isEqual, debounce } from 'lodash-es';
 import { getInitialDataMask } from 'src/dataMask/reducer';
 import { URL_PARAMS } from 'src/constants';
+import { setReadableSearchParam } from 'src/dashboard/util/tabUrlNames';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
@@ -199,13 +200,13 @@ const publishDataMask = debounce(
       const latestActiveTabs = new URLSearchParams(window.location.search).get(
         URL_PARAMS.activeTabs.name,
       );
-      if (latestActiveTabs) {
-        newParams.set(URL_PARAMS.activeTabs.name, latestActiveTabs);
-      } else {
-        newParams.delete(URL_PARAMS.activeTabs.name);
-      }
       // Manually reconstruct the search string to preserve Rison filter encoding
-      let searchString = newParams.toString();
+      // and the readable separators of active_tabs
+      let searchString = setReadableSearchParam(
+        newParams.toString(),
+        URL_PARAMS.activeTabs.name,
+        latestActiveTabs,
+      );
       if (rawRisonFilterValue) {
         const separator = searchString ? '&' : '';
         searchString = `${searchString}${separator}f=${rawRisonFilterValue}`;

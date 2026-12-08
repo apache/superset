@@ -81,9 +81,10 @@ const hydrate = (
     user?: Record<string, unknown>;
     metadata?: Record<string, unknown>;
     charts?: unknown[];
+    dispatch?: jest.Mock;
   } = {},
 ) => {
-  const dispatch = jest.fn((action: unknown) => action);
+  const dispatch = overrides.dispatch ?? jest.fn((action: unknown) => action);
   const getState = () =>
     ({
       user: overrides.user ?? { roles: {}, userId: 1 },
@@ -248,6 +249,57 @@ test('a permalink activeTabs param drops tabs missing from the layout', () => {
   });
 
   expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+});
+
+const namedTabsPositionData = () => ({
+  ...flatTabsPositionData,
+  'TAB-1': {
+    ...flatTabsPositionData['TAB-1'],
+    meta: { text: 'Sales Overview' },
+  },
+  'TAB-2': {
+    ...flatTabsPositionData['TAB-2'],
+    meta: { text: 'Regions', urlName: 'regions', previousUrlNames: ['geo'] },
+  },
+});
+
+test('an activeTabs param resolves tab URL names and previous names', () => {
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['regions'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+  expect(
+    hydrate(namedTabsPositionData(), { activeTabs: ['geo'] }).data
+      .dashboardState.activeTabs,
+  ).toEqual(['TAB-2']);
+});
+
+test('stores the URL name of tabs that have none so a rename keeps it', () => {
+  const action = hydrate(namedTabsPositionData());
+
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.urlName).toBe(
+    'sales-overview',
+  );
+  expect(action.data.dashboardLayout.present['TAB-1'].meta.text).toBe(
+    'Sales Overview',
+  );
+});
+
+test('a link to a missing tab opens the first tab and explains why', () => {
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['deleted-tab'],
+    dispatch,
+  });
+
+  expect(action.data.dashboardState.activeTabs).toEqual([]);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+      }),
+    }),
+  );
 });
 
 test('a non-empty stored redux activeTabs value suppresses the layout default', () => {

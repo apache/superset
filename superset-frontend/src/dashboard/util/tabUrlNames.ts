@@ -1,0 +1,394 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+/**
+ * Readable tab names for the `active_tabs` URL param.
+ *
+ * Every tab has a URL name, stored in `meta.urlName` or derived from its
+ * title. A URL name is unique among the tabs that share the same enclosing
+ * tab, so a nested tab is addressed by the path of URL names from the
+ * outermost tab, e.g. `regions/emea`. Several paths are joined with commas.
+ * Tab IDs are accepted as well, so links made before URL names keep working.
+ *
+ * The same rules are implemented in `superset/dashboards/tab_url_names.py`;
+ * keep both in line.
+ */
+import { DASHBOARD_ROOT_ID } from './constants';
+import { TAB_TYPE } from './componentTypes';
+
+export const TAB_URL_NAME_MAX_LENGTH = 64;
+export const TAB_PATH_SEPARATOR = '/';
+export const TAB_ENTRY_SEPARATOR = ',';
+const MAX_PREVIOUS_URL_NAMES = 10;
+const DEFAULT_TAB_URL_NAME = 'tab';
+const URL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+interface TabLayoutNode {
+  type?: string;
+  children?: string[];
+  meta?: {
+    text?: string;
+    urlName?: unknown;
+    previousUrlNames?: unknown;
+    [key: string]: unknown;
+  };
+}
+
+export type TabLayout = Record<string, TabLayoutNode | undefined>;
+
+interface TabTree {
+  /** Tab IDs in layout (depth-first) order */
+  order: string[];
+  /** ID of the nearest enclosing tab, or null for outermost tabs */
+  scopeOf: Record<string, string | null>;
+}
+
+const treeCache = new WeakMap<TabLayout, TabTree>();
+const namesCache = new WeakMap<TabLayout, Record<string, string>>();
+
+function getTabTree(layout: TabLayout): TabTree {
+  const cached = treeCache.get(layout);
+  if (cached) {
+    return cached;
+  }
+  const order: string[] = [];
+  const scopeOf: Record<string, string | null> = {};
+  const visited = new Set<string>();
+  const stack: [string, string | null][] = [[DASHBOARD_ROOT_ID, null]];
+  while (stack.length) {
+    const [id, scope] = stack.pop()!;
+    const node = layout[id];
+    if (!visited.has(id) && node) {
+      visited.add(id);
+      let childScope = scope;
+      if (node.type === TAB_TYPE) {
+        order.push(id);
+        scopeOf[id] = scope;
+        childScope = id;
+      }
+      const children = Array.isArray(node.children) ? node.children : [];
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        if (typeof children[i] === 'string') {
+          stack.push([children[i], childScope]);
+        }
+      }
+    }
+  }
+  const tree = { order, scopeOf };
+  treeCache.set(layout, tree);
+  return tree;
+}
+
+/**
+ * Turns a title into lowercase ASCII letters and digits separated by single
+ * hyphens. Returns an empty string when nothing is left.
+ */
+export function slugifyTitle(title?: string | null): string {
+  return (
+    (title ?? '')
+      .normalize('NFKD')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[^\x00-\x7F]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, TAB_URL_NAME_MAX_LENGTH)
+      .replace(/-+$/, '')
+  );
+}
+
+/**
+ * Turns a tab title into a URL name.
+ */
+export function slugifyTabTitle(title?: string | null): string {
+  return slugifyTitle(title) || DEFAULT_TAB_URL_NAME;
+}
+
+export function isValidTabUrlName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    name.length <= TAB_URL_NAME_MAX_LENGTH &&
+    URL_NAME_PATTERN.test(name)
+  );
+}
+
+function getStoredUrlName(node?: TabLayoutNode): string | undefined {
+  const urlName = node?.meta?.urlName;
+  return isValidTabUrlName(urlName) ? urlName : undefined;
+}
+
+function getPreviousUrlNames(node?: TabLayoutNode): string[] {
+  const names = node?.meta?.previousUrlNames;
+  return Array.isArray(names) ? names.filter(isValidTabUrlName) : [];
+}
+
+function claimName(base: string, taken: Set<string>): string {
+  let name = base;
+  let suffix = 2;
+  while (taken.has(name)) {
+    name = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  taken.add(name);
+  return name;
+}
+
+/**
+ * Returns the URL name of every tab reachable from the root. Stored names are
+ * claimed first, in layout order; tabs without one get a name derived from
+ * their title. Clashes within the same enclosing tab get a numeric suffix.
+ */
+export function getTabUrlNames(layout: TabLayout): Record<string, string> {
+  const cached = namesCache.get(layout);
+  if (cached) {
+    return cached;
+  }
+  const { order, scopeOf } = getTabTree(layout);
+  const takenByScope = new Map<string | null, Set<string>>();
+  const taken = (scope: string | null) => {
+    if (!takenByScope.has(scope)) {
+      takenByScope.set(scope, new Set());
+    }
+    return takenByScope.get(scope)!;
+  };
+  const names: Record<string, string> = {};
+  order.forEach(id => {
+    const stored = getStoredUrlName(layout[id]);
+    if (stored) {
+      names[id] = claimName(stored, taken(scopeOf[id]));
+    }
+  });
+  order.forEach(id => {
+    if (!names[id]) {
+      names[id] = claimName(
+        slugifyTabTitle(layout[id]?.meta?.text),
+        taken(scopeOf[id]),
+      );
+    }
+  });
+  namesCache.set(layout, names);
+  return names;
+}
+
+/**
+ * Returns the IDs of the tab and of every tab enclosing it, outermost first.
+ */
+export function getTabPathIds(layout: TabLayout, tabId: string): string[] {
+  const { scopeOf } = getTabTree(layout);
+  if (!(tabId in scopeOf)) {
+    return [];
+  }
+  const path: string[] = [];
+  let current: string | null = tabId;
+  while (current && !path.includes(current)) {
+    path.unshift(current);
+    current = scopeOf[current];
+  }
+  return path;
+}
+
+/**
+ * Returns the URL path of a tab, e.g. `regions/emea`.
+ */
+export function getTabUrlPath(layout: TabLayout, tabId: string): string {
+  const names = getTabUrlNames(layout);
+  return getTabPathIds(layout, tabId)
+    .map(id => names[id])
+    .join(TAB_PATH_SEPARATOR);
+}
+
+/**
+ * Returns the active tabs that are on screen and enclose no other active tab
+ * on screen, in layout order. A tab is on screen when every tab enclosing it
+ * is active.
+ */
+export function getActiveLeafTabs(
+  layout: TabLayout,
+  activeTabs?: string[] | null,
+): string[] {
+  const active = new Set(activeTabs ?? []);
+  const { order, scopeOf } = getTabTree(layout);
+  const visible = order.filter(id =>
+    getTabPathIds(layout, id).every(pathId => active.has(pathId)),
+  );
+  const enclosing = new Set(
+    visible.map(id => scopeOf[id]).filter((id): id is string => !!id),
+  );
+  return visible.filter(id => !enclosing.has(id));
+}
+
+/**
+ * Builds the readable `active_tabs` value for the given active tabs, or null
+ * when no tab is on screen.
+ */
+export function buildActiveTabsParam(
+  layout: TabLayout,
+  activeTabs?: string[] | null,
+): string | null {
+  const paths = getActiveLeafTabs(layout, activeTabs).map(id =>
+    getTabUrlPath(layout, id),
+  );
+  return paths.length ? paths.join(TAB_ENTRY_SEPARATOR) : null;
+}
+
+function findInScope(
+  layout: TabLayout,
+  scope: string | null,
+  segment: string,
+): string | undefined {
+  const { order, scopeOf } = getTabTree(layout);
+  const names = getTabUrlNames(layout);
+  const candidates = order.filter(id => scopeOf[id] === scope);
+  const lower = segment.toLowerCase();
+  return (
+    candidates.find(id => id === segment) ??
+    candidates.find(id => names[id] === lower) ??
+    candidates.find(id => getPreviousUrlNames(layout[id]).includes(lower))
+  );
+}
+
+export interface ResolvedActiveTabs {
+  /** IDs of the tabs to activate */
+  tabIds: string[];
+  /** Entries naming a tab that does not exist */
+  unresolved: string[];
+}
+
+/**
+ * Resolves `active_tabs` entries, each a tab ID or a path of tab URL names
+ * (current or previous), to tab IDs. A path whose tail no longer exists still
+ * activates the tabs it could resolve.
+ */
+export function resolveActiveTabs(
+  layout: TabLayout,
+  entries: string[],
+): ResolvedActiveTabs {
+  const tabIds: string[] = [];
+  const unresolved: string[] = [];
+  const add = (id: string) => {
+    if (!tabIds.includes(id)) {
+      tabIds.push(id);
+    }
+  };
+  entries.forEach(entry => {
+    if (layout[entry]?.type === TAB_TYPE) {
+      add(entry);
+      return;
+    }
+    let scope: string | null = null;
+    const segments = entry.split(TAB_PATH_SEPARATOR);
+    for (let i = 0; i < segments.length; i += 1) {
+      const match = findInScope(layout, scope, segments[i].trim());
+      if (!match) {
+        unresolved.push(entry);
+        return;
+      }
+      add(match);
+      scope = match;
+    }
+  });
+  return { tabIds, unresolved };
+}
+
+/**
+ * Checks a URL name an editor typed for a tab. Returns an error message key
+ * or null when the name can be used.
+ */
+export function getTabUrlNameError(
+  layout: TabLayout,
+  tabId: string,
+  name: string,
+): 'format' | 'taken' | null {
+  if (!isValidTabUrlName(name)) {
+    return 'format';
+  }
+  const { order, scopeOf } = getTabTree(layout);
+  const names = getTabUrlNames(layout);
+  const scope = scopeOf[tabId] ?? null;
+  const taken = order.some(
+    id => id !== tabId && scopeOf[id] === scope && names[id] === name,
+  );
+  return taken ? 'taken' : null;
+}
+
+/**
+ * Returns the meta of a tab after an editor changed its URL name. The
+ * replaced name is kept so links that use it keep working.
+ */
+export function withTabUrlName<T extends TabLayoutNode['meta']>(
+  meta: T,
+  currentName: string,
+  nextName: string,
+): T {
+  const stored: unknown[] = Array.isArray(meta?.previousUrlNames)
+    ? meta.previousUrlNames
+    : [];
+  const previous = stored.filter(
+    (name): name is string => isValidTabUrlName(name) && name !== nextName,
+  );
+  if (currentName !== nextName && !previous.includes(currentName)) {
+    previous.unshift(currentName);
+  }
+  return {
+    ...meta,
+    urlName: nextName,
+    previousUrlNames: previous.slice(0, MAX_PREVIOUS_URL_NAMES),
+  } as T;
+}
+
+/**
+ * Stores the URL name of every tab that has none, so the name stays the same
+ * when the tab is renamed. Mutates the layout.
+ */
+export function fillTabUrlNames(layout: TabLayout): void {
+  const names = getTabUrlNames(layout);
+  Object.entries(names).forEach(([id, name]) => {
+    const node = layout[id];
+    if (node && node.meta?.urlName !== name) {
+      node.meta = { ...node.meta, urlName: name };
+    }
+  });
+  namesCache.delete(layout);
+}
+
+/**
+ * Encodes an `active_tabs` value for a query string, keeping the path and
+ * entry separators readable.
+ */
+export function encodeActiveTabsValue(value: string): string {
+  return encodeURIComponent(value).replace(/%2F/gi, '/').replace(/%2C/gi, ',');
+}
+
+/**
+ * Returns `search` (without the leading `?`) with `name` set to `value`, or
+ * removed when `value` is null. The value keeps readable separators.
+ */
+export function setReadableSearchParam(
+  search: string,
+  name: string,
+  value: string | null,
+): string {
+  const params = new URLSearchParams(search);
+  params.delete(name);
+  const rest = params.toString();
+  if (!value) {
+    return rest;
+  }
+  return `${rest}${rest ? '&' : ''}${name}=${encodeActiveTabsValue(value)}`;
+}

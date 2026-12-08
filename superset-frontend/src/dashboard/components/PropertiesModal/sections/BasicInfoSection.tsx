@@ -17,7 +17,14 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { FormItem, Input, FormInstance } from '@superset-ui/core/components';
+import {
+  Form,
+  FormItem,
+  Input,
+  FormInstance,
+} from '@superset-ui/core/components';
+import { Typography } from '@superset-ui/core/components/Typography';
+import { slugifyTitle } from 'src/dashboard/util/tabUrlNames';
 import { ModalFormField } from 'src/components/Modal';
 import { ValidationObject } from 'src/components/Modal/useModalValidation';
 
@@ -31,6 +38,10 @@ const BasicInfoSection = ({
   validationStatus,
 }: BasicInfoSectionProps) => {
   const titleValue = form.getFieldValue('title');
+  const watchedTitle = Form.useWatch('title');
+  const watchedSlug = Form.useWatch('slug');
+  // Slugs stay optional; a readable one is only suggested from the title
+  const suggestedSlug = watchedSlug?.trim() ? '' : slugifyTitle(watchedTitle);
   const hasError =
     validationStatus.basic?.hasErrors &&
     (!titleValue || titleValue.trim().length === 0);
@@ -73,6 +84,14 @@ const BasicInfoSection = ({
             type="text"
           />
         </FormItem>
+        {suggestedSlug && (
+          <Typography.Link
+            data-test="dashboard-slug-suggestion"
+            onClick={() => form.setFieldsValue({ slug: suggestedSlug })}
+          >
+            {t('Use suggested slug: %s', suggestedSlug)}
+          </Typography.Link>
+        )}
       </ModalFormField>
       <ModalFormField
         label={t('Description')}

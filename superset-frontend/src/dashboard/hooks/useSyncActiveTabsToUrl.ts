@@ -24,22 +24,27 @@ import { RoutePaths } from 'src/views/routePaths';
 import { navigateWithState } from 'src/utils/navigationUtils';
 import { TAB_TYPE } from 'src/dashboard/util/componentTypes';
 import type { RootState } from 'src/dashboard/types';
-
-const TAB_ID_SEPARATOR = ',';
+import {
+  buildActiveTabsParam,
+  setReadableSearchParam,
+  TAB_ENTRY_SEPARATOR,
+} from 'src/dashboard/util/tabUrlNames';
 
 /**
- * Parses the `active_tabs` URL param into a list of tab ids.
+ * Parses the `active_tabs` URL param into a list of entries, each a tab ID or
+ * a path of tab URL names.
  */
 export function parseActiveTabsParam(value: string | null): string[] {
   return (value ?? '')
-    .split(TAB_ID_SEPARATOR)
+    .split(TAB_ENTRY_SEPARATOR)
     .map(tabId => tabId.trim())
     .filter(Boolean);
 }
 
 /**
  * Keeps the `active_tabs` URL param in line with the dashboard's active tabs,
- * so that a link to the dashboard opens on the same tabs. Follows the redux
+ * so that a link to the dashboard opens on the same tabs. The param names the
+ * tabs on screen by their URL names, e.g. `regions/emea`. Follows the redux
  * state rather than tab clicks so that tabs restored from a permalink or from
  * the URL itself are reflected as well.
  *
@@ -106,22 +111,21 @@ export default function useSyncActiveTabsToUrl(enabled: boolean): void {
     const hashIsStale =
       Boolean(hashId) && reconciledHash.current === hashId && !hashTabsActive;
 
-    const params = new URLSearchParams(location.search);
-    const current = params.get(URL_PARAMS.activeTabs.name);
-    const next = activeTabs?.length ? [...activeTabs].sort().join(',') : null;
-    const currentNormalized = current
-      ? parseActiveTabsParam(current).sort().join(',')
-      : null;
-    if (currentNormalized === next) {
+    const current = new URLSearchParams(location.search).get(
+      URL_PARAMS.activeTabs.name,
+    );
+    const next = buildActiveTabsParam(layout, activeTabs);
+    // Links that name the tabs by ID or by a previous URL name are rewritten
+    // to the current URL names as well.
+    if (current === next) {
       return;
     }
 
-    if (next) {
-      params.set(URL_PARAMS.activeTabs.name, next);
-    } else {
-      params.delete(URL_PARAMS.activeTabs.name);
-    }
-    const search = params.toString();
+    const search = setReadableSearchParam(
+      location.search,
+      URL_PARAMS.activeTabs.name,
+      next,
+    );
     const hash = hashIsStale ? '' : location.hash;
     if (diverged) {
       navigateWithState(
