@@ -20,7 +20,7 @@
 every role. With ``GRANULAR_EXPORT_CONTROLS`` off, exports still check
 ``can_csv``, and ``superset init`` only gives it back to the built-in roles,
 so custom roles lost CSV download. This revision grants ``can_csv`` back to
-every role that holds a granular export permission.
+every role that holds ``can_export_data``.
 """
 
 from __future__ import annotations
@@ -103,11 +103,11 @@ def test_custom_role_keeps_csv_export_after_granular_migration(
     assert _perm_names(session, "CustomViewer") == sorted(GRANULAR | {"can_csv"})
 
 
-def test_grants_can_csv_to_roles_with_any_granular_permission(
+def test_grants_can_csv_only_to_roles_with_export_data(
     session: Session,
 ) -> None:
-    """``can_csv`` is recreated when missing and granted to every role holding
-    at least one granular export permission."""
+    """``can_csv`` is recreated when missing and granted only to roles holding
+    ``can_export_data``; image-only and clipboard-only roles never had data export."""
     export_data = _make_pvm(session, "can_export_data")
     export_image = _make_pvm(session, "can_export_image")
     copy_clipboard = _make_pvm(session, "can_copy_clipboard")
@@ -117,6 +117,7 @@ def test_grants_can_csv_to_roles_with_any_granular_permission(
         )
     )
     session.add(Role(name="ImageOnly", permissions=[export_image]))
+    session.add(Role(name="ClipboardOnly", permissions=[copy_clipboard]))
     session.add(Role(name="NoExport", permissions=[]))
     session.commit()
 
@@ -124,7 +125,8 @@ def test_grants_can_csv_to_roles_with_any_granular_permission(
     session.commit()
 
     assert _perm_names(session, "AllGranular") == sorted(GRANULAR | {"can_csv"})
-    assert _perm_names(session, "ImageOnly") == ["can_csv", "can_export_image"]
+    assert _perm_names(session, "ImageOnly") == ["can_export_image"]
+    assert _perm_names(session, "ClipboardOnly") == ["can_copy_clipboard"]
     assert _perm_names(session, "NoExport") == []
     assert _can_csv_count(session) == 1
 

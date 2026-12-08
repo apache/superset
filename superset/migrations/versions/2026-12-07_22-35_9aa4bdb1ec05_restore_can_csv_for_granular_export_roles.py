@@ -37,16 +37,14 @@ from superset.migrations.shared.security_converge import (  # noqa: E402
     Role,
 )
 
-GRANULAR_EXPORT_PERMISSIONS = (
-    "can_export_data",
-    "can_export_image",
-    "can_copy_clipboard",
-)
+# can_csv also gates data export with the flag off, so only roles that can
+# already export data get it back.
+GRANULAR_EXPORT_PERMISSIONS = ("can_export_data",)
 
 
 def do_upgrade(session: Session) -> None:
     """
-    Grant ``can_csv`` back to every role holding a granular export permission.
+    Grant ``can_csv`` back to every role holding ``can_export_data``.
 
     ``a1b2c3d4e5f6`` replaced ``can_csv`` with the granular export permissions
     on every role. With ``GRANULAR_EXPORT_CONTROLS`` off, exports are still
