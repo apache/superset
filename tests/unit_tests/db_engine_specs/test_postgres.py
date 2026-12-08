@@ -631,13 +631,19 @@ def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine(
 ):
     """
     DB Eng Specs (postgres): engines that inherit from the Postgres spec without
-    PostgreSQL's ``TO_TIMESTAMP(text, text)`` keep the plain ``CAST``.
+    PostgreSQL's ``TO_TIMESTAMP(text, text)`` (or, like Greenplum 6, without its
+    ``TZH`` pattern) keep the plain ``CAST``.
     """
     from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
+    from superset.db_engine_specs.greenplum import GreenplumEngineSpec
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 
     col = column("event_timestamp", type_=types.String())
-    for engine_spec in (CockroachDbEngineSpec, SnowflakeEngineSpec):
+    for engine_spec in (
+        CockroachDbEngineSpec,
+        GreenplumEngineSpec,
+        SnowflakeEngineSpec,
+    ):
         expr = engine_spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
         assert "TO_TIMESTAMP" not in _compile(expr)
 
