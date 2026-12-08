@@ -334,6 +334,23 @@ class ReportScheduleTargetDashboardDeletedError(CommandException):
     )
 
 
+class ReportScheduleDashboardReferenceMissingError(CommandException):
+    message = _(
+        "A dashboard filter or tab this report refers to no longer exists. "
+        "Update the report to refer to active filters and tabs."
+    )
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__(
+            _(
+                "This report refers to %(missing)s, which no longer exists on "
+                "the dashboard. Update the report to refer to active filters "
+                "and tabs.",
+                missing=", ".join(missing),
+            )
+        )
+
+
 class ReportSchedulePreviousWorkingError(CommandException):
     status = 429
     message = _("Report Schedule is still working, refusing to re-compute.")

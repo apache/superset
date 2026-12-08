@@ -335,16 +335,31 @@ class BaseReportScheduleCommand(BaseCommand):
         ):
             raise ReportScheduleForbiddenError()
 
+    def _is_reactivating(self, model: Any) -> bool:
+        """Whether this update switches an inactive report back on."""
+        return bool(
+            self._properties.get("active", getattr(model, "active", False))
+        ) and not getattr(model, "active", False)
+
     def _validate_report_extra(  # noqa: C901
         self, exceptions: list[ValidationError]
     ) -> None:
         extra: ReportScheduleExtra | None = self._properties.get("extra")
         dashboard = self._properties.get("dashboard")
+        model = getattr(self, "_model", None)
 
         # On PUT requests, dashboard may not be in the payload — fall back to the model
         if dashboard is None:
-            model = getattr(self, "_model", None)
             dashboard = getattr(model, "dashboard", None)
+
+        # Switching a report back on must re-check what it already refers to: the
+        # list toggle sends only ``active``, so without this the stored filter and
+        # tab ids are never validated and a report whose filter was deleted is
+        # re-enabled and then delivers the unfiltered dashboard. Scoped to the
+        # off→on transition so an unrelated edit can still save, leaving the user
+        # able to repair a report that refers to something deleted.
+        if extra is None and model is not None and self._is_reactivating(model):
+            extra = getattr(model, "extra", None)
 
         if extra is None or dashboard is None:
             return

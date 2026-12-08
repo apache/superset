@@ -46,6 +46,7 @@ from superset.commands.report.exceptions import (
     ReportScheduleClientErrorsException,
     ReportScheduleCsvFailedError,
     ReportScheduleCsvTimeout,
+    ReportScheduleDashboardReferenceMissingError,
     ReportScheduleDataFrameFailedError,
     ReportScheduleDataFrameTimeout,
     ReportScheduleExecuteUnexpectedError,
@@ -969,6 +970,28 @@ class BaseReportState:
                 user.username,
                 "the dashboard is withheld from this user",
             )
+
+    def _validate_dashboard_references(self) -> None:
+        """
+        Refuse to deliver a report that refers to a deleted filter or tab.
+
+        A filter or tab removed from the dashboard after the report was saved
+        cannot be honored. Delivering anyway would send the unfiltered
+        dashboard, or its whole layout, and record the run as a success, so the
+        recipients would have no way to tell the numbers were wrong.
+        """
+        if missing := self._report_schedule.missing_dashboard_references():
+            raise ReportScheduleDashboardReferenceMissingError(missing)
+
+    def _record_success(self) -> None:
+        """
+        Record a successful execution.
+
+        Any execution warnings are attached by :meth:`create_log`, so they must
+        not also be passed as the error message — doing so wrote every warning
+        into the log row twice.
+        """
+        self.update_report_schedule_and_log(ReportState.SUCCESS, error_message=None)
 
     def _add_execution_warnings(self, warnings: list[str]) -> None:
         """Record warnings, skipping any already recorded for this execution."""
@@ -2193,6 +2216,7 @@ class BaseReportState:
         :raises: CommandException
         """
         self._validate_recipients_policy()
+        self._validate_dashboard_references()
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
@@ -2410,6 +2434,8 @@ class BaseReportState:
                 ReportScheduleExecutorAccessDeniedError,
                 ReportScheduleExecutorNotFoundError,
                 ReportScheduleRecipientsNotAllowedError,
+                # A deleted filter or tab will not reappear on a retry.
+                ReportScheduleDashboardReferenceMissingError,
             ),
         ):
             self._reset_retry_counter()
@@ -2581,12 +2607,7 @@ class ReportNotTriggeredErrorState(BaseReportState):
             # Always reset on success regardless of feature flag — prevents
             # stale counters from being reused if the flag is later re-enabled.
             self._reset_retry_counter()
-            warning_message = (
-                ";".join(self._execution_warnings) if self._execution_warnings else None
-            )
-            self.update_report_schedule_and_log(
-                ReportState.SUCCESS, error_message=warning_message
-            )
+            self._record_success()
         except SoftTimeLimitExceeded:
             # Persist the terminal state inside the cleanup grace period rather
             # than spending it on an error notification. The task-level handler

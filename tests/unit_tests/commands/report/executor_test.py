@@ -264,6 +264,7 @@ def test_send_skips_policy_when_unrestricted(mocker: MockerFixture) -> None:
     schedule = Mock(spec=ReportSchedule)
     schedule.recipients = ["recipient"]
     schedule.working_timeout = None
+    schedule.missing_dashboard_references.return_value = []
     state = BaseReportState(schedule, datetime.utcnow(), uuid4())
     content = Mock()
     mocker.patch.object(state, "_get_notification_content", return_value=content)

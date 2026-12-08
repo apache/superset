@@ -17,6 +17,7 @@
 """A collection of ORM sqlalchemy models for Superset"""
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Optional
 
 import rison
@@ -289,6 +290,100 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         # builds the dashboard URL, so it must stay raw rison here.
         return rison.dumps(params), warnings
 
+    def _live_native_filter_ids(self) -> set[Any] | None:
+        """
+        Ids of the native filters configured on the live dashboard.
+
+        ``None`` means the dashboard's filter configuration could not be read
+        (no dashboard, malformed metadata), which callers treat as "cannot
+        tell" rather than "nothing exists".
+        """
+        dashboard = getattr(self, "dashboard", None)
+        if dashboard is None:
+            return None
+        try:
+            metadata = json.loads(dashboard.json_metadata or "{}")
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(metadata, dict):
+            return None
+        configuration = metadata.get("native_filter_configuration") or []
+        if not isinstance(configuration, list):
+            return None
+        return {f.get("id") for f in configuration if isinstance(f, dict)}
+
+    def _live_tab_ids(self) -> set[str] | None:
+        """
+        Ids present in the live dashboard's layout.
+
+        ``None`` means the layout could not be read, with the same meaning as
+        in :meth:`_live_native_filter_ids`.
+        """
+        dashboard = getattr(self, "dashboard", None)
+        if dashboard is None:
+            return None
+        try:
+            position = json.loads(dashboard.position_json or "{}")
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(position, dict):
+            return None
+        return set(position.keys())
+
+    @staticmethod
+    def _referenced_tab_ids(dashboard_state: Mapping[str, Any]) -> set[str]:
+        """Tab ids this report refers to, from its anchor and active tabs."""
+        tab_ids: set[str] = set()
+        active_tabs = dashboard_state.get("activeTabs")
+        if isinstance(active_tabs, list):
+            tab_ids.update(tab for tab in active_tabs if isinstance(tab, str))
+        if anchor := dashboard_state.get("anchor"):
+            try:
+                anchor_list = json.loads(anchor)
+            except (TypeError, ValueError):
+                anchor_list = anchor
+            if isinstance(anchor_list, list):
+                tab_ids.update(tab for tab in anchor_list if isinstance(tab, str))
+            elif isinstance(anchor, str):
+                # A single selected tab is stored as a bare id, not as JSON.
+                tab_ids.add(anchor)
+        return tab_ids
+
+    def missing_dashboard_references(self) -> list[str]:
+        """
+        Describe referenced dashboard objects that no longer exist.
+
+        A report stores the native filter ids and tab anchors chosen when it
+        was saved. Either can be deleted from the dashboard afterwards, which
+        would otherwise leave the report delivering the unfiltered dashboard or
+        its whole layout as if nothing were wrong. Anything that cannot be read
+        yields no references rather than failing the run.
+        """
+        dashboard_state = self.extra.get("dashboard") or {}
+        if not isinstance(dashboard_state, dict):
+            return []
+        missing: list[str] = []
+
+        native_filters = dashboard_state.get("nativeFilters")
+        live_filter_ids = self._live_native_filter_ids()
+        if live_filter_ids is not None and isinstance(native_filters, list):
+            missing.extend(
+                f"native filter {filter_id}"
+                for native_filter in native_filters
+                if isinstance(native_filter, dict)
+                and (filter_id := native_filter.get("nativeFilterId")) is not None
+                and filter_id not in live_filter_ids
+            )
+
+        if (live_tab_ids := self._live_tab_ids()) is not None:
+            missing.extend(
+                f"dashboard tab {tab_id}"
+                for tab_id in sorted(self._referenced_tab_ids(dashboard_state))
+                if tab_id not in live_tab_ids
+            )
+
+        return missing
+
     def _missing_native_filter_warnings(self, native_filters: Any) -> list[str]:
         """
         Warn about filters whose id no longer exists on the live dashboard.
@@ -298,19 +393,9 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         Anything that cannot be read (no dashboard, malformed metadata) yields
         no warnings rather than failing the run.
         """
-        dashboard = getattr(self, "dashboard", None)
-        if dashboard is None or not isinstance(native_filters, list):
+        live_ids = self._live_native_filter_ids()
+        if live_ids is None or not isinstance(native_filters, list):
             return []
-        try:
-            metadata = json.loads(dashboard.json_metadata or "{}")
-        except (TypeError, ValueError):
-            return []
-        if not isinstance(metadata, dict):
-            return []
-        configuration = metadata.get("native_filter_configuration") or []
-        if not isinstance(configuration, list):
-            return []
-        live_ids = {f.get("id") for f in configuration if isinstance(f, dict)}
         return [
             f"Native filter {native_filter_id} no longer exists on the dashboard; "
             "the report is sent without it"
