@@ -30,6 +30,9 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.utils import json
 from tests.unit_tests.mcp_service.conftest import regular_user
 
+BASE_URL = "https://bi.example.test"
+DASHBOARD_URL = f"{BASE_URL}/superset/dashboard/sales/"
+
 
 def _wrapped(value: str) -> str:
     return value
@@ -41,12 +44,14 @@ def _build_dashboard_mock(
     title: str = "Test Dashboard",
     uuid: str | None = "dashboard-uuid-1",
     position_json: str | None = None,
+    url: str | None = None,
 ) -> Mock:
     dashboard = Mock()
     dashboard.id = dashboard_id
     dashboard.dashboard_title = title
     dashboard.uuid = uuid
     dashboard.position_json = position_json
+    dashboard.url = url
     dashboard.slices = []
     return dashboard
 
@@ -487,17 +492,26 @@ def large_tabbed_layout() -> str:
     return json.dumps(position)
 
 
+@patch(
+    "superset.mcp_service.dashboard.schemas.get_superset_base_url",
+    return_value=BASE_URL,
+)
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
 @pytest.mark.asyncio
 async def test_layout_tabs_only_large_tree(
-    mock_find: Mock, mcp_server: FastMCP, large_tabbed_layout: str
+    mock_find: Mock,
+    mock_base_url: Mock,
+    mcp_server: FastMCP,
+    large_tabbed_layout: str,
 ) -> None:
     """All tabs fit comfortably under the guard without any chart positions."""
     from fastmcp.tools import ToolResult
 
     from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 
-    mock_find.return_value = _build_dashboard_mock(position_json=large_tabbed_layout)
+    mock_find.return_value = _build_dashboard_mock(
+        position_json=large_tabbed_layout, url="/superset/dashboard/sales/"
+    )
     async with Client(mcp_server) as client:
         result = await client.call_tool(
             "get_dashboard_layout", {"request": {"identifier": 1, "tabs_only": True}}
@@ -515,6 +529,7 @@ async def test_layout_tabs_only_large_tree(
         "parent_tab_id": None,
         "depth": 0,
         "chart_count": 32,
+        "url_name": "group-0",
     }
     assert tabs["TAB-leaf-0"] == {
         "id": "TAB-leaf-0",
@@ -522,6 +537,7 @@ async def test_layout_tabs_only_large_tree(
         "parent_tab_id": "TAB-group-0",
         "depth": 1,
         "chart_count": 4,
+        "url_name": "group-0/detail-0",
     }
     assert all("chart_ids" not in tab for tab in data["tab_tree"])
     # Master guards exact UTF-8 bytes; also bound the legacy bytes/4 estimate.
@@ -600,12 +616,16 @@ async def test_layout_default_response_unchanged(
                 "name": "Overview",
                 "parent_tab_id": None,
                 "chart_ids": [10],
+                "url_name": "overview",
+                "url": None,
             },
             {
                 "id": "TAB-2",
                 "name": "Details",
                 "parent_tab_id": None,
                 "chart_ids": [20],
+                "url_name": "details",
+                "url": None,
             },
         ],
         "charts": [
@@ -1221,3 +1241,138 @@ async def test_get_dashboard_layout_superset_error_reaches_signed_in_users_only(
     else:
         expected = f"Failed to get dashboard layout: {leak_marker}"
         assert all(expected in text for text in reported)
+
+
+def _nested_named_layout() -> str:
+    """Two top-level tabs; the second holds nested tabs with stored URL names."""
+    position = json.loads(_tabbed_layout())
+    position["TAB-2"]["meta"] = {
+        "text": "Régions & Markets",
+        "urlName": "regions",
+        "previousUrlNames": ["markets"],
+    }
+    position["TAB-2"]["children"] = ["TABS-2"]
+    position["TABS-2"] = {"type": "TABS", "children": ["TAB-3", "TAB-4"]}
+    position["TAB-3"] = {
+        "type": "TAB",
+        "meta": {"text": "EMEA", "previousUrlNames": ["europe"]},
+        "children": ["ROW-2"],
+    }
+    position["TAB-4"] = {"type": "TAB", "meta": {"text": "Overview"}, "children": []}
+    return json.dumps(position)
+
+
+@patch(
+    "superset.mcp_service.dashboard.schemas.get_superset_base_url",
+    return_value=BASE_URL,
+)
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize("tabs_only", [False, True])
+@pytest.mark.asyncio
+async def test_layout_tabs_carry_readable_url_names_and_links(
+    mock_find: Mock, mock_base_url: Mock, mcp_server: FastMCP, tabs_only: bool
+) -> None:
+    """Tabs give the active_tabs path and a link; the compact tree the path."""
+    mock_find.return_value = _build_dashboard_mock(
+        position_json=_nested_named_layout(), url="/superset/dashboard/sales/"
+    )
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout",
+            {"request": {"identifier": 1, "tabs_only": tabs_only}},
+        )
+    data = json.loads(result.content[0].text)
+    tabs = data["tab_tree"] if tabs_only else data["tabs"]
+    links = {tab["id"]: (tab["url_name"], tab.get("url")) for tab in tabs}
+    expected: dict[str, tuple[str, str | None]] = {
+        "TAB-1": ("overview", f"{DASHBOARD_URL}?active_tabs=overview"),
+        "TAB-2": ("regions", f"{DASHBOARD_URL}?active_tabs=regions"),
+        "TAB-3": ("regions/emea", f"{DASHBOARD_URL}?active_tabs=regions/emea"),
+        # Same title as TAB-1, but in another enclosing tab: no suffix needed.
+        "TAB-4": (
+            "regions/overview",
+            f"{DASHBOARD_URL}?active_tabs=regions/overview",
+        ),
+    }
+    if tabs_only:
+        expected = {tab_id: (path, None) for tab_id, (path, _) in expected.items()}
+        assert all("url" not in tab for tab in tabs)
+    assert links == expected
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize(
+    "tab, tab_id",
+    [
+        ("TAB-3", "TAB-3"),
+        ("regions/emea", "TAB-3"),
+        ("markets/europe", "TAB-3"),
+        ("regions", "TAB-2"),
+        ("regions/overview", "TAB-4"),
+        ("overview", "TAB-1"),
+        ("EMEA", "TAB-3"),
+        ("Régions & Markets", "TAB-2"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_layout_tab_selector_accepts_url_name_paths(
+    mock_find: Mock, mcp_server: FastMCP, tab: str, tab_id: str
+) -> None:
+    """IDs, current or previous URL name paths, and exact titles select a tab."""
+    mock_find.return_value = _build_dashboard_mock(position_json=_nested_named_layout())
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout", {"request": {"identifier": 1, "tab": tab}}
+        )
+    data = json.loads(result.content[0].text)
+    assert data["scope"]["tab_id"] == tab_id
+    assert data["tabs"][0]["id"] == tab_id
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize(
+    "tab, error_type",
+    [
+        ("emea", "tab_not_found"),  # nested URL names need their enclosing path
+        ("regions/missing", "tab_not_found"),
+        ("Overview", "ambiguous_tab"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_layout_tab_selector_url_name_errors(
+    mock_find: Mock, mcp_server: FastMCP, tab: str, error_type: str
+) -> None:
+    """A partial path never falls back to its prefix; duplicate titles stay
+    ambiguous even when one of them also reads as a URL name."""
+    mock_find.return_value = _build_dashboard_mock(position_json=_nested_named_layout())
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout", {"request": {"identifier": 1, "tab": tab}}
+        )
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == error_type
+    assert "tabs_only" in data["error"]
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@patch("superset.mcp_service.dashboard.permalink.get_dashboard_permalink")
+@pytest.mark.asyncio
+async def test_layout_permalink_keeps_url_name_selector(
+    mock_permalink: Mock, mock_find: Mock, mcp_server: FastMCP
+) -> None:
+    """Applying permalink state keeps the layout able to resolve URL names."""
+    mock_permalink.return_value = (
+        "shared-key",
+        {"dashboardId": "42", "state": {"activeTabs": ["TAB-1"]}},
+    )
+    mock_find.return_value = _build_dashboard_mock(
+        dashboard_id=42, position_json=_nested_named_layout()
+    )
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout",
+            {"request": {"permalink_key": "shared-key", "tab": "markets/europe"}},
+        )
+    data = json.loads(result.content[0].text)
+    assert data["is_permalink_state"] is True
+    assert data["scope"]["tab_id"] == "TAB-3"
