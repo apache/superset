@@ -1357,6 +1357,41 @@ def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
         )
 
 
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_postgres_rendered_sql_with_jinja_delimiters(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    Rendered SQL that still contains Jinja delimiters (from ``{% raw %}``) is
+    read as-is on Postgres: the schema resolution does not render it again,
+    so it neither errors nor reads different text from the text that runs.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    render = mocker.patch(
+        "superset.db_engine_specs.postgres.process_jinja_sql",
+        side_effect=AssertionError("rendered again"),
+    )
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    sm.raise_for_access(
+        database=database,
+        sql="SELECT '{% raw %}{{1,2},{3,4}}{% endraw %}'::int[][]",
+        schema="public",
+        rendered_sql="SELECT '{{1,2},{3,4}}'::int[][]",
+    )
+    render.assert_not_called()
+
+
 def _name_match_datasource(
     mocker: MockerFixture, *, is_virtual: bool, perm: str = "[db].[public].[sales]"
 ) -> MagicMock:

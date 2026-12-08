@@ -1536,6 +1536,28 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
 
     @classmethod
+    def get_default_schema_for_rendered_query(
+        cls,
+        database: Database,
+        query: Query,
+    ) -> str | None:
+        """
+        Return the default schema for a query whose ``sql`` is already rendered.
+
+        The text is read as-is, never rendered again, so the schema gate and the
+        resolution describe the exact text that runs. Engine specs whose
+        :meth:`get_default_schema_for_query` renders ``query.sql`` should
+        override this to skip that render.
+
+        :param database: The database the query runs on
+        :param query: The query, with already-rendered ``sql``
+        :returns: The default schema, or None
+        :raises SupersetSecurityException: If the engine rejects the script
+        """
+        cls.raise_for_default_schema_change(SQLScript(query.sql, engine=cls.engine))
+        return cls.get_default_schema_for_query(database, query)
+
+    @classmethod
     def get_default_schema_for_query(
         cls,
         database: Database,

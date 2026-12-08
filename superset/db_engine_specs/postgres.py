@@ -907,6 +907,21 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
         return super().get_default_schema_for_query(database, query, template_params)
 
     @classmethod
+    def get_default_schema_for_rendered_query(
+        cls,
+        database: Database,
+        query: Query,
+    ) -> str | None:
+        """
+        Return the default schema for a query whose ``sql`` is already rendered.
+
+        The search path check reads the text as-is, so Jinja delimiters left in
+        the rendered text (e.g. from ``{% raw %}``) are not rendered again.
+        """
+        cls.raise_for_default_schema_change(SQLScript(query.sql, engine=cls.engine))
+        return super().get_default_schema_for_query(database, query)
+
+    @classmethod
     def raise_for_default_schema_change(cls, script: SQLScript) -> None:
         if script.changes_default_schema():
             raise SupersetSecurityException(

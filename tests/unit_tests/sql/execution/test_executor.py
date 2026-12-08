@@ -2563,8 +2563,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
 ) -> None:
     """``_resolve_query_schema`` resolves through the query-aware
     ``get_default_schema_for_query`` (which runs per-query engine security gates),
-    handing it a transient probe Query that carries the request's SQL, schema,
-    catalog and template params."""
+    handing it a transient probe Query that carries the rendered SQL, schema and
+    catalog. The SQL is already rendered, so it is read as-is."""
     from superset.models.sql_lab import Query
     from superset.sql.execution.executor import SQLExecutor
 
@@ -2583,7 +2583,8 @@ def test_resolve_query_schema_uses_query_aware_resolution(
     assert probe.sql == "SELECT 1"
     assert probe.schema == "explicit"
     assert probe.catalog == "cat"
-    assert template_params == {"p": 1}
+    assert template_params is None
+    assert resolve_mock.call_args.kwargs == {"rendered": True}
 
 
 def test_resolve_query_schema_omits_blank_schema(

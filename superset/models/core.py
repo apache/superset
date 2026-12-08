@@ -1586,7 +1586,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1600,7 +1604,14 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         can change the default schema on a per-query basis; in other DB engine specs the
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
+
+        Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
+        read as-is, never rendered again, so it describes the text that runs.
         """  # noqa: E501
+        if rendered:
+            return self.db_engine_spec.get_default_schema_for_rendered_query(
+                self, query
+            )
         return self.db_engine_spec.get_default_schema_for_query(
             self, query, template_params
         )
@@ -1611,6 +1622,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None,
         catalog: str | None,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Resolve the effective per-query default schema for a SQL string through
@@ -1626,10 +1639,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
-        :param sql: Original (pre-render) SQL the query will execute
+        :param sql: SQL the query will execute: its Jinja source, or the
+            rendered text when ``rendered`` is True
         :param schema: Explicit per-query schema, if any
         :param catalog: Resolved catalog
         :param template_params: Jinja template parameters, if any
+        :param rendered: Whether ``sql`` is already rendered, in which case it is
+            read as-is rather than rendered again
         :returns: The runtime-resolved default schema, or None
         """
         from superset.models.sql_lab import Query
@@ -1642,7 +1658,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             user_id=utils.get_user_id(),
         )
         set_committed_value(probe_query, "database", self)
-        return self.get_default_schema_for_query(probe_query, template_params)
+        return self.get_default_schema_for_query(
+            probe_query, template_params, rendered=rendered
+        )
 
     @staticmethod
     def post_process_df(df: pd.DataFrame) -> pd.DataFrame:

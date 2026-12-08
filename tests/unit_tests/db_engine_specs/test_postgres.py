@@ -271,6 +271,63 @@ def test_raise_for_default_schema_change_reads_rendered_sql_as_is() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "rendered_sql",
+    [
+        "SELECT '{{1,2},{3,4}}'::int[][]",
+        "SELECT '{% not a tag %}' AS s",
+        "SELECT '{{ undefined_name.x }}' AS s",
+    ],
+)
+def test_get_default_schema_for_rendered_query_reads_sql_as_is(
+    mocker: MockerFixture, rendered_sql: str
+) -> None:
+    """
+    Rendered SQL can still contain Jinja delimiters (e.g. from ``{% raw %}``).
+    With ``rendered=True`` it is read as-is: not rendered again, and no error.
+    """
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.models.core import Database
+
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"postgresql": JinjaTemplateProcessor},
+    )
+    mocker.patch(
+        "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+        return_value=True,
+    )
+    render = mocker.patch("superset.db_engine_specs.postgres.process_jinja_sql")
+    database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    assert (
+        database.resolve_query_default_schema(rendered_sql, "foo", None, rendered=True)
+        == "foo"
+    )
+    render.assert_not_called()
+
+
+def test_get_default_schema_for_rendered_query_checks_search_path(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Rendered SQL is still checked for a statement that sets the search path.
+    """
+    database = mocker.MagicMock()
+    query = mocker.MagicMock()
+    query.sql = "SELECT '{{ x }}'; SET search_path TO bar; SELECT * FROM t"
+    query.schema = "foo"
+
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        spec.get_default_schema_for_rendered_query(database, query)
+    assert (
+        str(excinfo.value)
+        == "Users are not allowed to set a search path for security reasons."
+    )
+
+
 def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
     """
     A ``set_config('search_path', ...)`` call rebinds unqualified-name
