@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any, cast, Iterator, TYPE_CHECKING
 from uuid import UUID
 
@@ -41,6 +42,7 @@ from superset.exceptions import (
     SupersetException,
 )
 from superset.extensions import (
+    event_logger,
     security_manager,
 )
 from superset.semantic_layers.chart_types import validate_query_context_chart_type
@@ -459,6 +461,35 @@ def _capture_query_cancellation(query_context: "QueryContext") -> Iterator[None]
         yield
 
 
+def _log_async_query_event(
+    query_context: "QueryContext", result: "QueryAcquisitionResult"
+) -> None:
+    """Record async miss latency in the event log (the 202 request row has none).
+
+    ``query_ms`` is Superset's wall-clock fetch time, not pure warehouse time.
+    Cache hits (no fetch) and failed queries are not logged. Never fails the task.
+    """
+    try:
+        query_ns = result.timing.data_acquisition_ns
+        if query_ns is None or result.payload.get("status") == QueryStatus.FAILED:
+            return
+        slice_ = getattr(query_context, "slice_", None)
+        event_logger.log_with_context(
+            action="async_chart_query",
+            duration=timedelta(milliseconds=query_ns / 1_000_000),
+            log_to_statsd=False,
+            include_request_data=False,
+            job_id=str(get_context().task_uuid),
+            slice_id=getattr(slice_, "id", None),
+            dashboard_id=get_query_log_context().get("dashboard_id"),
+            is_cached=False,
+            query_ms=round(query_ns / 1_000_000, 2),
+            cache_key=result.payload.get(CACHE_KEY_PAYLOAD_KEY),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Failed to log async chart query event", exc_info=True)
+
+
 @task(
     name=CHART_QUERY_TASK,
     scope=TaskScope.SHARED,
@@ -551,6 +582,7 @@ def execute_chart_query(
             get_context().update_task(
                 payload={CACHE_KEY_PAYLOAD_KEY: cache_key}, immediate=True
             )
+        _log_async_query_event(query_context, result)
 
 
 def _query_task_cache_key(query_context: "QueryContext", index: int) -> str | None:
