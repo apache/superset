@@ -24,6 +24,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
@@ -122,6 +123,53 @@ describe('AnnotationLayersList', () => {
     });
     fireEvent.click(addButton);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  test('sends only editable fields when saving the same layer twice', async () => {
+    const [, { id, name }] = mocklayers;
+    const descr = 'Layer description';
+    const endpoint = `/api/v1/annotation_layer/${id}`;
+    let savedFields = { name, descr };
+    const routeNames = ['saved-layer-get', 'saved-layer-put'];
+    fetchMock.get(endpoint, () => ({ result: { id, ...savedFields } }), {
+      name: routeNames[0],
+    });
+    fetchMock.put(
+      endpoint,
+      ({ options }) => {
+        savedFields = JSON.parse(options.body as string) as typeof savedFields;
+        return { id, result: { ...savedFields, layer: id } };
+      },
+      { name: routeNames[1] },
+    );
+    try {
+      renderAnnotationLayersList();
+
+      let currentName = name;
+      for (const updatedName of ['First edit', 'Second edit']) {
+        const row = await screen.findByRole('row', { name: /layer 1/ });
+        fireEvent.click(within(row).getByTestId('edit-action'));
+        const modal = within(await screen.findByRole('dialog'));
+        const nameInput = await modal.findByDisplayValue(currentName);
+        fireEvent.change(nameInput, { target: { value: updatedName } });
+        fireEvent.click(modal.getByRole('button', { name: 'Save' }));
+        await waitFor(() =>
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+        );
+        currentName = updatedName;
+      }
+
+      const updates = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+      const bodies = updates.map(({ options }) =>
+        JSON.parse(options.body as string),
+      );
+      expect(bodies).toEqual([
+        { name: 'First edit', descr },
+        { name: 'Second edit', descr },
+      ]);
+    } finally {
+      fetchMock.removeRoutes({ names: routeNames });
+    }
   });
 
   test('fetches layers', async () => {
