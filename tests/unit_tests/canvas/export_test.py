@@ -416,3 +416,81 @@ def test_reads_published_definition_only(
     assert run_binding.call_args.args[0] == BINDING
     list(iter_canvas_widget_results(100, {}, {}))
     assert run_binding.call_args_list[1].args[0] == BINDING
+
+
+def test_describe_lists_filters_that_reach_a_same_dataset_widget(
+    canvas: Any, can_read: MagicMock
+) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    value = {"datasetId": 13, "column": "country", "values": ["FR", "DE"]}
+    info = describe_canvas_export(100, {"fsel": value}, {})
+
+    assert info.title == "Exec overview"
+    assert [(f.name, f.display_value) for f in info.applied_filters] == [
+        ("fsel", "FR, DE")
+    ]
+
+
+def test_describe_leaves_out_other_dataset_filters(
+    canvas: Any, can_read: MagicMock
+) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    other = {"datasetId": 99, "column": "country", "values": ["FR"]}
+
+    assert describe_canvas_export(100, {"fsel": other}, {}).applied_filters == []
+
+
+def test_describe_lists_cross_filters(canvas: Any, can_read: MagicMock) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    xchart_id = "ad5a6fa2-5172-4fc2-bdce-4e5f60718293"
+    raw = definition()
+    raw["nodes"]["tab-a"]["children"].append("xchart")
+    raw["nodes"]["xchart"] = {"widgetId": xchart_id}
+    canvas.definition = json.dumps(raw)
+    from superset.canvas.definition import registry
+
+    resolver = registry.get_widget_resolver()
+    resolver.entities[xchart_id] = ("xchart", "Country picker", {})
+
+    info = describe_canvas_export(100, {}, {"xchart": FR})
+
+    assert [(f.name, f.display_value) for f in info.applied_filters] == [
+        ("Country picker", "FR")
+    ]
+
+
+def test_describe_time_range_display(canvas: Any, can_read: MagicMock) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    value = {"datasetId": 13, "column": "ds", "timeRange": "Last week"}
+    info = describe_canvas_export(100, {"fsel": value}, {})
+
+    assert [f.display_value for f in info.applied_filters] == ["Last week"]
+
+
+def test_describe_url_is_absolute(
+    canvas: Any, can_read: MagicMock, mocker: MockerFixture
+) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    mocker.patch(
+        "superset.canvas.export.get_url_host",
+        return_value="https://superset.example.com/",
+    )
+
+    url = describe_canvas_export(100, {}, {}).url
+
+    assert url.startswith("https://superset.example.com/")
+    assert url.endswith("/canvas/100/")
+
+
+def test_describe_missing_canvas_raises_not_found(
+    canvas: Any, can_read: MagicMock
+) -> None:
+    from superset.canvas.export import describe_canvas_export
+
+    with pytest.raises(CanvasNotFoundError):
+        describe_canvas_export(101, {}, {})

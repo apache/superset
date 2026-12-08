@@ -27,12 +27,14 @@ import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urljoin
 from uuid import UUID
 
 from celery.exceptions import SoftTimeLimitExceeded
+from pydantic import ValidationError
 from superset_core.canvas import WidgetResolver
-from superset_core.canvas.export_types import CanvasWidgetResult
-from superset_core.exports.types import ChartQueryResult, SkipReason
+from superset_core.canvas.export_types import CanvasExportInfo, CanvasWidgetResult
+from superset_core.exports.types import AppliedFilter, ChartQueryResult, SkipReason
 from superset_core.widgets import Widget
 
 from superset import is_feature_enabled, security_manager
@@ -41,6 +43,7 @@ from superset.canvas.data import (
     resolve_placement,
     ResolvedPlacement,
     run_binding,
+    RuntimeFilter,
 )
 from superset.canvas.definition.placements import placement_types
 from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
@@ -55,6 +58,7 @@ from superset.commands.canvas.exceptions import (
 )
 from superset.daos.canvas import CanvasDAO
 from superset.models.canvas import Canvas
+from superset.utils.urls import get_url_host
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,7 @@ def can_export_canvas(canvas_id: int | UUID) -> bool:
 
 @dataclass(frozen=True)
 class _ReadCanvas:
+    canvas: Canvas
     definition: dict[str, Any]
     resolver: WidgetResolver
     types: dict[str, type[Widget]]
@@ -97,6 +102,7 @@ def _read(canvas_id: int | UUID) -> _ReadCanvas:
     definition = CanvasDAO.load(canvas)
     resolver = get_widget_resolver()
     return _ReadCanvas(
+        canvas=canvas,
         definition=definition,
         resolver=resolver,
         types=placement_types(definition["nodes"], get_widget_types(), resolver),
@@ -218,3 +224,61 @@ def iter_canvas_widget_results(
                 skipped_reason=SkipReason.GENERAL,
             )
         yield result
+
+
+def _display_value(runtime_filter: RuntimeFilter) -> str:
+    if runtime_filter.time_range:
+        return runtime_filter.time_range
+    return ", ".join(str(value) for value in runtime_filter.values)
+
+
+def describe_canvas_export(
+    canvas_id: int | UUID,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> CanvasExportInfo:
+    """Return the canvas title, absolute URL and the filters actually applied.
+
+    A filter is listed when it reaches a data widget bound to its own dataset;
+    one source is listed once. Raises CanvasNotFoundError without read access.
+    """
+    read = _read(canvas_id)
+    widgets = _data_widgets(read.definition, read.resolver, read.types)
+    applied: dict[str, RuntimeFilter] = {}
+    for node_id, placement in widgets.items():
+        try:
+            reaching = reaching_values(read.scopes, node_id, filters, cross_filters)
+        except ValidationError:
+            continue
+        for item in reaching:
+            if item.runtime_filter.dataset_id == placement.binding.get("datasetId"):
+                applied.setdefault(item.source_node_id, item.runtime_filter)
+
+    order = {
+        node_id: i for i, node_id in enumerate(reading_order(read.definition, ROOT_ID))
+    }
+    sources = sorted(applied, key=lambda source: order.get(source, len(order)))
+    widget_ids = {
+        source: read.definition["nodes"][source]["widgetId"]
+        for source in sources
+        if read.definition["nodes"].get(source, {}).get("widgetId")
+    }
+    entities = read.resolver.widgets(set(widget_ids.values()))
+    return CanvasExportInfo(
+        title=read.canvas.title,
+        url=urljoin(get_url_host(user_friendly=True), read.canvas.url.lstrip("/")),
+        applied_filters=[
+            AppliedFilter(
+                name=_source_name(source, widget_ids, entities),
+                display_value=_display_value(applied[source]),
+            )
+            for source in sources
+        ],
+    )
+
+
+def _source_name(
+    source: str, widget_ids: Mapping[str, str], entities: Mapping[str, Any]
+) -> str:
+    entity = entities.get(widget_ids.get(source, ""))
+    return entity.name if entity is not None else source
