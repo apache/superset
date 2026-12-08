@@ -145,6 +145,7 @@ superset/
 ### Code Comments
 - **Avoid time-specific language** - Don't use words like "now", "currently", "today" in code comments as they become outdated
 - **Write timeless comments** - Comments should remain accurate regardless of when they're read
+- **Architecture decisions** - See the [decision index](docs/decisions/README.md). For durable design choices, state the invariant next to the code and link directly to its decision record.
 
 ## Documentation Requirements
 
