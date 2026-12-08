@@ -295,7 +295,22 @@ mismatches fail explicitly without creating a replacement link. Missing and
 expired keys share an error because the permalink store does not distinguish
 them.
 
-After creating a dashboard permalink, `apply_dashboard_filters` attempts a
+With the `DASHBOARD_SAVED_VIEWS` feature flag on, agents can also work with
+the calling user's saved dashboard views, the named personal filter selections
+users keep in the dashboard filter bar. `list_dashboard_views` lists them,
+`save_dashboard_view` saves the selections of an `apply_dashboard_filters`
+`permalink_key` (or the dashboard defaults) under a name, and
+`set_dashboard_default_view` sets or clears the view the dashboard opens with
+for the user. `apply_dashboard_view` returns a permalink with the view applied
+and, unless `include_data` is false, the charts' data as `get_dashboard_data`
+returns it: filters the view does not cover keep their defaults, and charts run
+with the caller's own permissions and row level security. Selections of removed
+filters and select values that no longer exist are skipped and listed in
+`skipped`. Views are personal, so these tools need only `can_read` on
+`Dashboard`; they are refused for guest-token and anonymous users. In a
+dashboard-scoped conversation `apply_dashboard_view` only runs with
+`include_data=false`.
+
 best-effort `dashboard.filters_applied` realtime notification scoped to the
 calling principal. Its payload contains only `dashboard_id` and `permalink_key`;
 filter values and resolved state are not included. Consumers must resolve the
@@ -1420,6 +1435,7 @@ Each tool declares one or more required FAB permissions. The table below maps to
 | `list_charts`, `get_chart_info`, `get_chart_data`, `get_chart_preview`, `generate_chart`, `update_chart` | `can_read` on `Chart` (read), `can_write` on `Chart` (mutate)         |
 | `list_dashboards`, `get_dashboard_info`, `generate_dashboard`, `add_chart_to_existing_dashboard`         | `can_read` on `Dashboard` (read), `can_write` on `Dashboard` (mutate) |
 | `get_dashboard_data`                                                                                     | `can_read` on `Dashboard` **and** `can_read` on `Chart` (it reads chart data across the dashboard) |
+| `list_dashboard_views`, `save_dashboard_view`, `set_dashboard_default_view`, `apply_dashboard_view`       | `can_read` on `Dashboard` (views are personal); `apply_dashboard_view` with data also needs `can_read` on `Chart` |
 | `list_datasets`, `get_dataset_info`, `create_virtual_dataset`                                            | `can_read` on `Dataset` (read), `can_write` on `Dataset` (mutate)     |
 | `list_metrics`, `get_table`, `get_compatible_dimensions`, `get_compatible_metrics`                        | `can_read` on `Dataset`, plus a data-model metadata permission (`can_get_drill_info`, `can_get_or_create_dataset`, or `can_write` on `Dataset`); external semantic views also enforce their own datasource access check |
 | `list_databases`, `get_database_info`                                                                    | `can_read` on `Database`                                              |

@@ -1272,6 +1272,17 @@ def _refuse_canvas_rows(tool_name: str) -> Rewriter:
     return refuse
 
 
+def _gate_saved_view_rows(request: Any, scope: DashboardScope) -> Any:
+    """A saved view's own filters are not composed with the scope's."""
+    if _field(request, "include_data") is False:
+        return request
+    raise MCPDashboardScopeError(
+        "apply_dashboard_view returns chart rows filtered by a saved view, "
+        "which the active dashboard filters are not combined with.",
+        "Call it with include_data=false and read data with get_dashboard_data.",
+    )
+
+
 def _refuse_while_scoped(tool_name: str) -> Rewriter:
     def refuse(request: Any, scope: DashboardScope) -> Any:
         raise _refuse_definition_change(tool_name)
@@ -1316,6 +1327,7 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
     **{name: _refuse_while_scoped(name) for name in DEFINITION_CHANGING_TOOLS},
     "preview_widget": _refuse_canvas_rows("preview_widget"),
     "get_canvas_data": _refuse_canvas_rows("get_canvas_data"),
+    "apply_dashboard_view": _gate_saved_view_rows,
 }
 
 # Tools that return no dataset rows: metadata, links, and writes. Keep this an
@@ -1324,6 +1336,11 @@ SCOPE_REWRITERS: dict[str, Rewriter] = {
 SCOPE_NEUTRAL_TOOLS = frozenset(
     {
         "apply_dashboard_filters",
+        # Saved views hold the user's own selections and return no rows;
+        # apply_dashboard_view is gated in SCOPE_REWRITERS.
+        "list_dashboard_views",
+        "save_dashboard_view",
+        "set_dashboard_default_view",
         # Canvases are separate from the scoped dashboard, and their widgets
         # query as the viewer when rendered; these tools return no rows.
         "apply_canvas_draft_ops",

@@ -53,6 +53,7 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.mcp_service.utils.tool_errors import report_tool_error
 
 if TYPE_CHECKING:
+    from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
@@ -299,6 +300,17 @@ async def get_dashboard_data(
             timestamp=datetime.now(timezone.utc),
         )
 
+    return await collect_dashboard_data(dashboard, request, ctx)
+
+
+async def collect_dashboard_data(
+    dashboard: "Dashboard", request: GetDashboardDataRequest, ctx: Context
+) -> DashboardData | DashboardError:
+    """Fetch the bounded data of a resolved dashboard's charts.
+
+    The caller looks the dashboard up (which checks access); this enforces
+    the chart read permission and runs each chart with its applied filters.
+    """
     # Composing the core skips get_chart_data's Chart read gate, so enforce it
     # here. Guests stay supported: check_tool_permission honors the allow-list.
     from superset.mcp_service.auth import check_tool_permission

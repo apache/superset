@@ -169,6 +169,10 @@ Dashboard Management:
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
+- list_dashboard_views: List the calling user's saved views (named personal filter selections) of a dashboard
+- save_dashboard_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (read access; personal, never changes the dashboard)
+- apply_dashboard_view: Apply one of the user's saved views; returns a permalink and the charts' data with the view applied, plus any skipped selections
+- set_dashboard_default_view: Set or clear the view a dashboard opens with for the calling user
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
@@ -942,6 +946,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
 from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     add_chart_to_existing_dashboard,
     apply_dashboard_filters,
+    apply_dashboard_view,
     delete_dashboard,
     duplicate_dashboard,
     generate_dashboard,
@@ -949,6 +954,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     get_dashboard_datasets,
     get_dashboard_info,
     get_dashboard_layout,
+    list_dashboard_views,
     list_dashboards,
     manage_dashboard_certification,
     manage_dashboard_markdown,
@@ -957,6 +963,8 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     manage_native_filters,
     remove_chart_from_dashboard,
     restore_dashboard,
+    save_dashboard_view,
+    set_dashboard_default_view,
     update_dashboard,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
