@@ -855,7 +855,7 @@ test('keeps the dashboard filters opt-in when refreshing a chart-sourced annotat
         undefined,
       );
 
-      const { formData } = buildV1ChartDataPayloadSpy.mock.calls[0][0];
+      const [[{ formData }]] = buildV1ChartDataPayloadSpy.mock.calls;
       expect(formData.annotation_layers?.[0]).toEqual(
         expect.objectContaining({
           overrides: { filters: null, time_range: 'Last year' },

@@ -2527,6 +2527,9 @@ msgstr ""
 msgid "Apply custom CSS to the dashboard. Use class names or element selectors to target specific components."
 msgstr ""
 
+msgid "Apply dashboard filters"
+msgstr ""
+
 msgid "Apply date filter to children"
 msgstr ""
 
@@ -15414,6 +15417,9 @@ msgstr ""
 msgid "The `%(operation)s` post-processing operation references a column or level that is not in the query result: %(name)s"
 msgstr ""
 
+msgid "The `filters` override only accepts null"
+msgstr ""
+
 msgid "The affected charts or dashboards changed. Review the updated impact and type DELETE again to continue."
 msgstr ""
 
@@ -16847,6 +16853,12 @@ msgstr ""
 msgid ""
 "This controls whether the \"time_range\" field from the current\n"
 "                  view should be passed down to the chart containing the annotation data."
+msgstr ""
+
+msgid ""
+"This controls whether the dashboard filters and cross-filters\n"
+"                  applied to the current view should also be applied to the chart containing\n"
+"                  the annotation data. Filters on columns that chart does not have are skipped."
 msgstr ""
 
 msgid ""
