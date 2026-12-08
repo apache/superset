@@ -142,7 +142,7 @@ def test_the_export_is_named_and_keyed_by_the_chart(
     assert queued.call_args.kwargs["target"] == "slice:12"
 
 
-def test_an_unsaved_chart_is_keyed_by_its_datasource(
+def test_an_unsaved_chart_is_keyed_by_its_query(
     session: Session,
     client: Any,
     full_api_access: None,
@@ -157,8 +157,50 @@ def test_an_unsaved_chart_is_keyed_by_its_datasource(
 
     _post(client)
 
-    assert queued.call_args.kwargs["target"].startswith("datasource:")
+    assert queued.call_args.kwargs["target"].startswith("query:")
     assert queued.call_args.kwargs["payload"]["slice_id"] is None
+
+
+def test_two_unsaved_charts_on_one_dataset_do_not_block_each_other(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """Keyed on the datasource, two Explore tabs over the same dataset shared
+    a lock, so exporting one answered 409 for the other."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.slice_ = None
+
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"]}]})
+    first = queued.call_args.kwargs["target"]
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["b"]}]})
+    second = queued.call_args.kwargs["target"]
+
+    assert first != second
+
+
+def test_the_same_unsaved_chart_keeps_one_lock(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The lock still has to stop the same unsaved chart being queued twice."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.slice_ = None
+
+    _post(client)
+    first = queued.call_args.kwargs["target"]
+    _post(client)
+
+    assert queued.call_args.kwargs["target"] == first
 
 
 def _only_query(**attrs: Any) -> MagicMock:

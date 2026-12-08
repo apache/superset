@@ -176,7 +176,7 @@ class DataExportRestApi(BaseSupersetApi):
             description: The job_id from the export request's response
           responses:
             200:
-              description: The .csv file as an attachment
+              description: The exported file as an attachment, .csv or .xlsx
             410:
               description: The link is unknown, expired, or the export failed
             501:
