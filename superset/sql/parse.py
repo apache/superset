@@ -576,6 +576,11 @@ class RLSAsPredicateTransformer(RLSTransformer):
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
+            # A join with no condition parses as a CROSS JOIN, which cannot take
+            # an ON clause in most dialects. Filtering a cross join on the
+            # predicate is the same as an inner join on it.
+            if (join.args.get("kind") or "").upper() == "CROSS":
+                join.set("kind", None)
             join.set("on", predicate)
 
         return node

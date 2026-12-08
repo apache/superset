@@ -268,9 +268,13 @@ VERIFIED_PRESENT_BUT_UNLISTED = {
 #     now(1, 2, 3)     -> no function matches signature `now(UInt8, UInt8, UInt8)`
 # AND, OR and XOR are operators there, as DIV and RLIKE are, and are not
 # callable: xor(1) answers "missing lhs or rhs for the binary operator".
+# dayofweek is ClickHouse's toDayOfWeek, whose optional mode and timezone
+# arguments newer sqlglot passes through to a ClickHouse call; Databend's
+# takes the date alone.
 CLICKHOUSE_ACCEPTS_UNVALIDATED = {
     "and",
     "date_part",
+    "dayofweek",
     "extract",
     "json_agg",
     "md5",
