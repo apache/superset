@@ -543,6 +543,27 @@ def get_usable_axis_column(
     return axis_column
 
 
+def always_bounds_main_time_column(
+    time_column: object,
+    main_dttm_col: object,
+    datetime_columns: Collection[str],
+    always: object,
+) -> bool:
+    """Whether a query bounding ``time_column`` also bounds the main column.
+
+    On a dataset that always filters its main datetime column, a query whose
+    time column (granularity) is another column bounds the main datetime
+    column with the same range, as ``ExploreMixin.get_sqla_query`` does.
+    """
+    return bool(
+        always
+        and time_column
+        and isinstance(main_dttm_col, str)
+        and main_dttm_col in datetime_columns
+        and main_dttm_col != time_column
+    )
+
+
 def infers_main_time_column(
     x_axis: object,
     column_types: Mapping[str, bool],

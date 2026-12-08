@@ -692,8 +692,15 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
     range: with the chart's datasource, its time columns only, including a
     filter the query adds on a temporal x-axis without one (#39681). Without
     it, every temporal filter takes the range, as before.
+
+    A chart with a Time Column (a legacy ``granularity_sqla`` or a dashboard
+    override) and a filter on another time column can get a window that its
+    query does not bound with the range (the merge re-subjects or targets the
+    filter, the query keeps its own range): the answer is then narrower than
+    the chart's, never wider.
     """
     from superset.common.utils.time_range_utils import (
+        always_bounds_main_time_column,
         get_column_types,
         get_own_filter_columns,
         infers_main_time_column,
@@ -753,6 +760,19 @@ def _chart_time_columns(chart: Slice | None, efd: Mapping[str, Any]) -> frozense
     ):
         # The query infers the main datetime column as its time column, as
         # the query context factory does, and bounds it with the range.
+        columns.add(cast(str, main_dttm_col))
+    column_types = get_column_types(datasource)
+    if any(
+        always_bounds_main_time_column(
+            column,
+            main_dttm_col,
+            {name for name, is_dttm in column_types.items() if is_dttm},
+            getattr(datasource, "always_filter_main_dttm", False),
+        )
+        for column in legacy_columns
+    ):
+        # A dataset that always filters its main datetime column bounds it next
+        # to the chart's Time Column.
         columns.add(cast(str, main_dttm_col))
     # Two legacy targets that disagree leave which one the query bounds open.
     if len(legacy_columns) > 1 or not columns | legacy_columns:

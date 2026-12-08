@@ -2196,3 +2196,90 @@ def test_temporal_filter_without_a_column_is_still_refused(
             {"time_range": WINDOW},
             _window_table(),
         )
+
+
+def _tile_where_bounds(
+    chart_form_data: dict[str, Any], efd: dict[str, Any], table: Any
+) -> set[str]:
+    """The columns the tile's SQL bounds from the dashboard window's start."""
+    from superset.common.query_context_factory import QueryContextFactory
+
+    x_axis = chart_form_data.get("x_axis")
+    query: dict[str, Any] = {
+        "columns": [
+            {"columnType": "BASE_AXIS", "sqlExpression": x_axis, "label": x_axis}
+        ]
+        if isinstance(x_axis, str)
+        else ["client"],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "count"}
+        ],
+        "filters": [
+            {"col": flt["subject"], "op": "TEMPORAL_RANGE", "val": flt["comparator"]}
+            for flt in chart_form_data.get("adhoc_filters", [])
+        ],
+        "time_range": efd["time_range"],
+    }
+    if granularity := efd.get("granularity_sqla") or chart_form_data.get(
+        "granularity_sqla"
+    ):
+        query["granularity"] = granularity
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    ):
+        tile = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 3, "type": "table"},
+                queries=[query],
+                form_data={**chart_form_data, "extra_form_data": efd},
+            )
+            .queries[0]
+        )
+    sql: str = table.get_query_str(tile.to_dict())
+    return set(re.findall(r"(\w+) >= '2004-01-01 00:00:00'", sql))
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+@pytest.mark.parametrize(
+    ("chart_form_data", "efd", "expected"),
+    [
+        pytest.param(
+            {"granularity_sqla": "created_at", "adhoc_filters": []},
+            {"time_range": WINDOW},
+            {"created_at", "ds"},
+            id="legacy-time-column",
+        ),
+        pytest.param(
+            {"adhoc_filters": []},
+            {"time_range": WINDOW, "granularity_sqla": "updated_at"},
+            {"updated_at", "ds"},
+            id="table-with-override",
+        ),
+        pytest.param(
+            {"x_axis": "ds", "adhoc_filters": []},
+            {"time_range": WINDOW, "granularity_sqla": "updated_at"},
+            {"updated_at", "ds"},
+            id="axis-ds-with-override",
+        ),
+        pytest.param(
+            {"granularity_sqla": "created_at", "adhoc_filters": []},
+            {"time_range": WINDOW, "granularity_sqla": "updated_at"},
+            {"updated_at", "ds"},
+            id="legacy-time-column-with-override",
+        ),
+    ],
+)
+def test_dataset_query_windows_the_always_filtered_main_column(
+    app_context: None,
+    tool_name: str,
+    chart_form_data: dict[str, Any],
+    efd: dict[str, Any],
+    expected: set[str],
+) -> None:
+    """A dataset that always filters its main column bounds it next to the
+    Time Column, so the answer stays within that window too."""
+    table = _window_table(always=True)
+    rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
+    assert set(_windows(rewritten)) == expected
+    assert _tile_where_bounds(chart_form_data, efd, table) == expected
