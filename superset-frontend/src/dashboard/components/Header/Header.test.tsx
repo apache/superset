@@ -1520,15 +1520,30 @@ const cachedChartState = {
     },
   },
   dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  dashboardInfo: {
+    ...initialState.dashboardInfo,
+    metadata: { show_chart_timestamps: true },
+  },
 };
 
-test('shows cached data age by default when a chart is cached', () => {
+test('shows cached data age when chart query timestamps are on', () => {
   setup(cachedChartState);
   expect(screen.getByTestId('cache-freshness-indicator')).toBeInTheDocument();
 });
 
+test('hides cached data age when chart query timestamps are off', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...initialState.dashboardInfo, metadata: {} },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
 test('hides cached data age when no chart is cached', () => {
   setup({
+    ...cachedChartState,
     charts: {
       1: {
         chartStatus: 'rendered',
@@ -1557,7 +1572,7 @@ test('hides cached data age in edit mode', () => {
 test('hides cached data age when embedded', () => {
   setup({
     ...cachedChartState,
-    dashboardInfo: { ...initialState.dashboardInfo, userId: undefined },
+    dashboardInfo: { ...cachedChartState.dashboardInfo, userId: undefined },
   });
   expect(
     screen.queryByTestId('cache-freshness-indicator'),

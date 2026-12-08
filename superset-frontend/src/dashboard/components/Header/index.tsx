@@ -709,12 +709,15 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       ),
       !editMode && !isEmbedded && !isMobile && metadataBar,
-      !editMode && !isEmbedded && !isMobile && (
-        <CacheFreshnessIndicator
-          key="cache-freshness-indicator"
-          userCanEdit={userCanEdit}
-        />
-      ),
+      !editMode &&
+        !isEmbedded &&
+        !isMobile &&
+        dashboardInfo.metadata?.show_chart_timestamps && (
+          <CacheFreshnessIndicator
+            key="cache-freshness-indicator"
+            userCanEdit={userCanEdit}
+          />
+        ),
       <ViewListExtension
         key="dashboard-header-extension"
         viewId={ViewLocations.dashboard.header}
