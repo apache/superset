@@ -39,6 +39,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
@@ -76,9 +77,23 @@ def _on_import_error(ex: Exception) -> None:
     the transaction rolls back.
 
     An ``ImportFailedError`` names what the bundle must change, e.g. a secret it
-    must provide; re-raising it bare would leave only "unknown reason".
+    must provide; re-raising it bare would leave only "unknown reason". The same
+    holds for the errors ``validate`` raises for a bundle the client can fix:
+    the ``CommandInvalidError`` carrying the per-file validation messages, and
+    ``IncorrectVersionError`` for a missing or unsupported metadata file. Both
+    are 422 client errors, so they must reach the caller unchanged instead of
+    being reported as a server-side failure.
     """
-    if isinstance(ex, (SemanticReferenceError, ImportFailedError, ForbiddenError)):
+    if isinstance(
+        ex,
+        (
+            SemanticReferenceError,
+            ImportFailedError,
+            ForbiddenError,
+            CommandInvalidError,
+            IncorrectVersionError,
+        ),
+    ):
         raise ex
     on_error(ex, catches=(Exception,), reraise=ImportFailedError)
 
@@ -138,6 +153,8 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
+        self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
+        self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
@@ -380,6 +397,7 @@ class ImportAssetsCommand(BaseCommand):
 
     def validate(self) -> None:
         exceptions: list[ValidationError] = []
+        self.warnings.clear()
 
         # verify that the metadata file is present and valid
         try:
@@ -398,6 +416,8 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_private_keys,
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
+            ignore_unknown_fields=self.ignore_unknown_fields,
+            warnings=self.warnings,
         )
         self._prevent_overwrite_existing_assets(exceptions)
 

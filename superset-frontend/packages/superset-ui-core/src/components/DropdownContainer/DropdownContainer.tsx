@@ -316,15 +316,20 @@ export const DropdownContainer = forwardRef(
       [ref],
     );
 
-    // Closes the popover when scrolling on the document
+    // Closes the popover when scrolling on the document, except while focus is
+    // inside it, since iOS scrolls the page when an input opens the keyboard
     useEffect(() => {
       document.onscroll = popoverVisible
-        ? () => setPopoverVisible(false)
+        ? () => {
+            if (!targetRef.current?.contains(document.activeElement)) {
+              setPopoverVisible(false);
+            }
+          }
         : null;
       return () => {
         document.onscroll = null;
       };
-    }, [popoverVisible]);
+    }, [popoverVisible, targetRef]);
 
     return (
       <div

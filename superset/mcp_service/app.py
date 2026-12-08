@@ -466,10 +466,11 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
    Use aggregation="sum" for all-time totals, "mean" for averages, "max"/"min" for extremes.
    DIAGNOSIS: if a Big Number with Trendline shows wrong values, check
    form_data["aggregation"] — missing/LAST_VALUE means the chart shows only the last data
-   point, not a total. Fix by calling update_chart with a complete Big Number config:
+   point, not a total. Fix by calling update_chart with a Big Number config:
    chart_type="big_number", metric=<metric>, show_trendline=True,
-   temporal_column=<date_col>, aggregation="sum". update_chart requires the full
-   config — omitting chart_type or metric causes a validation error.)
+   temporal_column=<date_col>, aggregation="sum". config must include
+   chart_type and metric (required for big_number); omitted optional settings
+   keep their saved values.)
 - chart_type="table": Data table for detailed views
 - chart_type="table", viz_type="ag-grid-table": Interactive AG Grid table
 - chart_type="pie": Pie chart for proportional data (set donut=True for donut)
@@ -512,7 +513,7 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
 For all other viz_types (Funnel, Gauge, etc.) it will be null —
@@ -531,15 +532,49 @@ Query Examples:
 - My dashboards: list_dashboards(request={{"created_by_me": true}})
 - My databases: list_databases(request={{"created_by_me": true}})
 To modify an existing chart (add filters, change metrics, etc.):
-1. get_chart_info(request={{"identifier": <chart_id>}})
-   -> examine current configuration
-2. update_chart(request={{
+1. Read before you write. form_data (the chart's configuration) is NOT
+   returned by default, so request it explicitly:
+   get_chart_info(request={{
+     "identifier": <chart_id>,
+     "select_columns": ["id", "slice_name", "viz_type", "datasource_id",
+                        "datasource_type", "filters", "form_data"]
+   }}) -> examine the current configuration
+   - form_data is returned as stored, using Superset's internal control names;
+     it is not wrapped or rewritten. With form_data_key or permalink_key it is
+     the unsaved/permalink state (is_unsaved_state / is_permalink_state).
+   - form_data, filters and datasource fields are null when the user's role
+     cannot view dataset metadata.
+   - If the response has _response_truncated=true, form_data may be clipped;
+     request fewer select_columns before relying on it.
+2. Map what you need into the update_chart config shape (call
+   get_chart_type_schema(chart_type) for the fields). Do NOT pass form_data
+   back as config.
+3. update_chart(request={{
      "identifier": <chart_id>, "config": {{...}}
    }}) -> by default (generate_preview=True) this only returns a preview
    explore URL — nothing is persisted until the user clicks Save in Explore.
    Pass generate_preview=False to persist the change immediately instead.
    Do NOT tell the user the chart has been updated unless you called
    update_chart with generate_preview=False.
+update_chart semantics:
+- You do not need to restate the whole chart. config must still include
+  chart_type and that type's required fields, and the metrics/dimensions/
+  columns and filters you send replace the saved ones, so list every one the
+  chart should keep.
+- Omitted settings keep their saved values on both preview and save
+  (filters, time range, display options, xy kind, table viz_type, big_number
+  show_trendline), except on a dataset_id/view_id rebind, which drops
+  dataset-bound settings such as filters and time range. Pass an explicit
+  value to change or clear one, e.g. filters=[] removes the saved filters.
+- To rename only, omit config and pass chart_name.
+- To add columns to a table chart, use add_columns instead of config; existing
+  columns and metrics are kept.
+- Changing chart_type keeps only the datasource, filters, time range and a few
+  shared display settings (color scheme, number/date/currency format, legend);
+  give a complete config for the new type.
+To copy a chart, read it the same way, then call generate_chart with
+dataset_id=<datasource_id> (or view_id=<datasource_id> when datasource_type
+is "semantic_view") and a config rebuilt from its form_data.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 
