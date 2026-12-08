@@ -60,7 +60,6 @@ jest.mock('src/core/editors', () => {
   };
 });
 
-// Add cleanup after each test
 afterEach(async () => {
   cleanup();
   mockResize.mockClear();

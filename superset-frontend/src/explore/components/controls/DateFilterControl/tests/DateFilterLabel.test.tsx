@@ -119,7 +119,6 @@ test('DateFilter should be applied the global config time_filter from the store'
       }),
     ),
   );
-  // the label should be 'Last week'
   expect(screen.getByText('Last week')).toBeInTheDocument();
 
   await userEvent.click(screen.getByText('Last week'));

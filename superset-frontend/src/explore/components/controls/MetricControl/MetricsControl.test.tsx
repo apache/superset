@@ -30,7 +30,6 @@ import AdhocMetric, {
 } from 'src/explore/components/controls/MetricControl/AdhocMetric';
 import { AGGREGATES } from 'src/explore/constants';
 
-// Add cleanup after each test
 afterEach(async () => {
   cleanup();
   // Wait for any pending effects to complete

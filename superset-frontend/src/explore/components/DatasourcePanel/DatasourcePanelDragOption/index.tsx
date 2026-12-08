@@ -83,7 +83,6 @@ export default function DatasourcePanelDragOption(
     [type, value, compatibleMetrics, compatibleDimensions],
   );
 
-  // Create a unique ID for this draggable item
   const draggableId = useMemo(() => {
     if (type === DndItemType.Column) {
       const col = value as ColumnMeta;

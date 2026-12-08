@@ -145,7 +145,6 @@ test('toggles back to formatted SQL when Format switch is clicked', async () => 
     expect(fetchMock.callHistory.calls(formatSqlEndpoint)).toHaveLength(1),
   );
 
-  // Click to format SQL
   fireEvent.click(formatButton);
 
   await waitFor(() => expect(container).toHaveTextContent(mockProps.sql));

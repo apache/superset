@@ -61,7 +61,6 @@ const ContourControl = ({ onChange, ...props }: ContourControlProps) => {
   );
 
   useEffect(() => {
-    // add z-index to contours
     const newContours = contours.map((contour, index) => ({
       ...contour,
       zIndex: (index + 1) * 10,

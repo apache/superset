@@ -52,7 +52,6 @@ function getCodeControlMapStateToProps() {
   return codeControl.config.mapStateToProps;
 }
 
-// Separator control panel config
 test('Separator control panel config defaults language to markdown when markup_type is missing', () => {
   const mapStateToProps = getCodeControlMapStateToProps();
   const state: Partial<ControlPanelState> = {};

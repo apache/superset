@@ -54,7 +54,6 @@ afterAll(() => {
   getChartControlPanelRegistry().remove('test-chart');
 });
 
-// Helper: build ExploreState for getControlsState
 const buildExploreState = (controlOverrides: Record<string, any> = {}) => ({
   datasource: { type: 'table' },
   controls: Object.fromEntries(

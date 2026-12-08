@@ -957,7 +957,6 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
     isFeatureEnabled(FeatureFlag.Matrixify) &&
     !MATRIXIFY_INCOMPATIBLE_CHARTS.has(form_data.viz_type as VizType);
 
-  // Check if matrixify is enabled in form_data
   const matrixifyIsEnabled =
     form_data.matrixify_enable === true &&
     ((form_data.matrixify_mode_rows !== undefined &&

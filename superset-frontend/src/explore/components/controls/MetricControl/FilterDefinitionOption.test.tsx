@@ -23,7 +23,6 @@ import AdhocMetric, {
   EXPRESSION_TYPES,
 } from 'src/explore/components/controls/MetricControl/AdhocMetric';
 
-// Add cleanup after each test
 afterEach(async () => {
   cleanup();
   // Wait for any pending effects to complete

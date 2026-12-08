@@ -20,7 +20,6 @@ import { renderHook, cleanup } from '@testing-library/react';
 import { TestDataset } from '@superset-ui/chart-controls';
 import { useDatePickerInAdhocFilter } from './useDatePickerInAdhocFilter';
 
-// Add cleanup after each test
 afterEach(async () => {
   cleanup();
   // Wait for any pending effects to complete

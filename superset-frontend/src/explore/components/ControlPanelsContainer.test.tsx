@@ -538,7 +538,6 @@ test('should stay on Matrixify tab when matrixify is enabled', async () => {
     (featureFlag: FeatureFlag) => featureFlag === FeatureFlag.Matrixify,
   );
 
-  // Register control panel for line chart
   getChartControlPanelRegistry().registerValue('line', {
     controlPanelSections: [],
   });
@@ -598,7 +597,6 @@ test('should automatically switch to Matrixify tab when matrixify becomes enable
     (featureFlag: FeatureFlag) => featureFlag === FeatureFlag.Matrixify,
   );
 
-  // Register control panel for line chart
   getChartControlPanelRegistry().registerValue('line', {
     controlPanelSections: [],
   });

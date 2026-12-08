@@ -21,7 +21,6 @@ import { EMPTY_STRING, NULL_STRING } from 'src/utils/common';
 import { getSimpleSQLExpression } from '.';
 import { Operators } from '../constants';
 
-// Add cleanup after each test
 afterEach(async () => {
   cleanup();
   // Wait for any pending effects to complete

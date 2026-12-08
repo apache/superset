@@ -242,7 +242,6 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
   const metadataBar = useExploreMetadataBar(metadata, slice ?? null);
   const oldSliceName = slice?.slice_name;
 
-  // Capture initial form data for new charts
   const [initialFormDataForNewChart] = useState(() =>
     !slice ? { ...formData, chartTitle: oldSliceName } : null,
   );

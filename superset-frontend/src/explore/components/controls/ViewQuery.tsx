@@ -116,7 +116,6 @@ const ViewQuery: FC<ViewQueryProps> = props => {
         backend = datasetBackend;
       }
 
-      // Format the SQL query
       const formatResponse = await SupersetClient.post({
         endpoint: `/api/v1/sqllab/format_sql/`,
         body: JSON.stringify({

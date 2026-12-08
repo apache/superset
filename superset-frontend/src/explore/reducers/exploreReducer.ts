@@ -481,7 +481,6 @@ export default function exploreReducer(
         controlName === 'viz_type' && value !== state.controls.viz_type?.value;
       let currentControlsState = state.controls;
       if (isVizSwitch) {
-        // get StandardizedFormData from source form_data
         const sfd = new StandardizedFormData(state.form_data);
         const transformed = sfd.transform(value as string, state);
         new_form_data = transformed.formData;

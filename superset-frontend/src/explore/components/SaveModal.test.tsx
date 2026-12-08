@@ -881,7 +881,6 @@ test('chart placement logic finds row with available space', () => {
     return null;
   };
 
-  // Test case 1: Should find row with space
   expect(findRowWithSpace(positionJson1, ['row1'])).toBe('row1');
 
   // Test case 2: Should not find row (full)

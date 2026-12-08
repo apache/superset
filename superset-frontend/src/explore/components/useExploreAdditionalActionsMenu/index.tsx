@@ -1180,7 +1180,6 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    // View query
     menuItems.push({
       key: MENU_KEYS.VIEW_QUERY,
       label: (
