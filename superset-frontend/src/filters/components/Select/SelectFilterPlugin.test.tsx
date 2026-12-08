@@ -2002,7 +2002,13 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
 
   // A parent filter change cascades a clear into this dependent filter while
   // the LIKE debounce is still pending.
-  rerender(<SelectFilterPlugin {...likeProps} cascadeReinitTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...likeProps}
+      filterState={{ value: undefined }}
+      cascadeReinitTrigger
+    />,
+  );
 
   await waitFor(() => {
     expect(input).toHaveValue('');
@@ -2261,6 +2267,36 @@ test('re-initialization settles on null when the re-scoped options no longer off
   );
 });
 
+test('re-initialization leaves a value settled while the options were loading alone', async () => {
+  // The user can still use the control while its options refetch. A pick (or a
+  // clear-all) made in that window is the answer, not the default.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  setDataMaskMock.mockClear();
+
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: ['other'] }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitTrigger
+    />,
+  );
+  await act(async () => {});
+
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
 test('re-initialization reports back so the filter bar can drop the latch', async () => {
   const setDataMaskMock = jest.fn();
   const onCascadeReinitComplete = jest.fn();
@@ -2325,7 +2361,13 @@ test('cascade clear publishes an empty server search after a settled search', as
 
   // A parent filter change cascades a clear into this dependent filter: the
   // stale server-side search term must not keep scoping the refetched options.
-  rerender(<SelectFilterPlugin {...props} cascadeReinitTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      cascadeReinitTrigger
+    />,
+  );
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);
@@ -2361,7 +2403,13 @@ test('cascade clear cancels a pending search-all debounce', async () => {
   // Typed but not yet settled: the server search is still pending.
   await userEvent.type(combobox, 'ab');
 
-  rerender(<SelectFilterPlugin {...props} cascadeReinitTrigger />);
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      cascadeReinitTrigger
+    />,
+  );
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);

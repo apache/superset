@@ -163,6 +163,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     filterBarOrientation,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeReinitPending,
     cascadeReinitTrigger,
     onCascadeReinitComplete,
   } = props;
@@ -539,9 +540,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // Skip default values when clearAllTrigger is active to prevent
     // defaults from being applied during Clear All operation
     if (!clearAllTrigger) {
-      if (cascadeReinitTrigger) {
-        // Resolved by the re-initialization effect below, which waits for the
-        // options the parent's new value scopes.
+      if (cascadeReinitPending) {
+        // Resolved by the re-initialization effect below once the options the
+        // parent's new value scopes arrive. Initializing from the ones on hand
+        // would apply a default the new scope may not even offer.
         return;
       }
       if (defaultToFirstItem && !userClearedRef.current) {
@@ -618,9 +620,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     setDataMask(dataMask);
   }, [JSON.stringify(dataMask)]);
 
-  // Everything a reset drops except the value itself: the pending edits, the
-  // search term (locally and on the server) and the Select's own input.
-  const resetViewState = useCallback(() => {
+  // Drops the local value, so the clauses this filter contributes go with it.
+  const clearFilterState = useCallback(() => {
     dispatchDataMask({
       type: 'filterState',
       extraFormData: {},
@@ -629,6 +630,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         label: undefined,
       },
     });
+  }, [dispatchDataMask]);
+
+  // Drops what the user was in the middle of: the pending edits, the search
+  // term (locally and on the server) and the Select's own input. Kept apart
+  // from the value, because a re-initialization always discards these while it
+  // only sometimes gets to decide the value.
+  const resetSearchState = useCallback(() => {
     settleSearch.cancel();
     settleLikeValue.cancel();
     // A search the user already ran left a server-side subset in ownState;
@@ -653,19 +661,21 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // disappears instead of being re-fired through onSearch and re-scoping
     // the refetched options to an invisible search term.
     setResetToken(token => token + 1);
-  }, [dispatchDataMask, settleLikeValue, settleSearch]);
+  }, [settleLikeValue, settleSearch]);
 
   useEffect(() => {
     if (clearAllTrigger) {
-      resetViewState();
+      resetSearchState();
+      clearFilterState();
       updateDataMask(null);
       onClearAllComplete?.(formData.nativeFilterId);
     }
   }, [
     clearAllTrigger,
+    clearFilterState,
     formData.nativeFilterId,
     onClearAllComplete,
-    resetViewState,
+    resetSearchState,
     updateDataMask,
   ]);
 
@@ -677,7 +687,18 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     if (!cascadeReinitTrigger) {
       return;
     }
-    resetViewState();
+    resetSearchState();
+    if (filterState.value != null) {
+      // The control stays usable while its options reload, so a value picked
+      // in that window is the answer and there is nothing left to resolve. An
+      // empty value is not one: that is this cascade's own staging.
+      onCascadeReinitComplete?.(formData.nativeFilterId);
+      return;
+    }
+    clearFilterState();
+    // A cascade re-initializes the filter, so an earlier manual clear does not
+    // stand in the way of the default it resolves to.
+    userClearedRef.current = false;
     const resolved = defaultToFirstItem
       ? data[0]
         ? (groupby.map(col => data[0][col]) as string[])

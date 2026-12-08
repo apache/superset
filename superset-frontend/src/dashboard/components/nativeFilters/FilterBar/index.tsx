@@ -458,10 +458,11 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Persisted values reach the applied state through the sync effect
         // rather than this callback, so any other first emission is a genuine
         // user selection.
+        // Keyed on the filter's configuration rather than on the latch still
+        // being held: the plugin reports the latch complete in the same pass
+        // that stages its value, and the value reaches here a commit later.
         const isAutoSeedInit =
-          prevValue === undefined &&
-          (!!filter.controlValues?.defaultToFirstItem ||
-            cascadeReinitTriggers[filter.id]);
+          prevValue === undefined && hasDefaultToResolve(filters[filter.id]);
         // A filter being (re)initialized from persisted state re-emits its own
         // saved mask on mount: first the reducer's empty extraFormData, then
         // its saved clauses. Those synchronization emissions are not user
@@ -547,7 +548,6 @@ const FilterBar: FC<FiltersBarProps> = ({
       dataMaskApplied,
       inScopeFilterIds,
       filters,
-      cascadeReinitTriggers,
     ],
   );
 

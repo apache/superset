@@ -2789,6 +2789,89 @@ test.each([
   });
 });
 
+test('one parent change resolves a whole chain of dependent filters', async () => {
+  // Country -> City -> District. City has a default and resolves it against
+  // the newly scoped options; District has none and ends cleared, through its
+  // grandparent rather than its own parent's change.
+  setupCascadeCityData({ USA: ['New York'], UK: ['London'] });
+  const cityId = 'NATIVE_FILTER-cascade-chain-city';
+  const districtId = 'NATIVE_FILTER-cascade-chain-district';
+  const cityFilter = createFilter({
+    id: cityId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    defaultDataMask: {
+      filterState: { value: ['London'] },
+      extraFormData: { filters: [{ col: 'city', op: 'IN', val: ['London'] }] },
+    },
+    chartsInScope: [18],
+  });
+  const districtFilter = createFilter({
+    id: districtId,
+    name: 'District',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'district' } }],
+    cascadeParentIds: [cityId],
+    chartsInScope: [18],
+  });
+  const parentFilter = createCascadeState().nativeFilters.filters[parentId];
+  const state = {
+    ...createCascadeState(),
+    nativeFilters: {
+      filters: {
+        [parentId]: parentFilter,
+        [cityId]: cityFilter,
+        [districtId]: districtFilter,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...createCascadeState().dashboardInfo,
+      metadata: {
+        native_filter_configuration: [parentFilter, cityFilter, districtFilter],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [cityId]: createDataMask(cityId, ['New York'], {
+        filters: [{ col: 'city', op: 'IN', val: ['New York'] }],
+      }),
+      [districtId]: createDataMask(districtId, ['Queens'], {
+        filters: [{ col: 'district', op: 'IN', val: ['Queens'] }],
+      }),
+    },
+  };
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[cityId]?.filterState?.value,
+    ).toEqual(['London']);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[districtId]?.filterState?.value,
+  ).toBeNull();
+  expect(
+    (store.getState() as RootState).dataMask[districtId]?.extraFormData,
+  ).toEqual({});
+});
+
 test('changing a parent filter value leaves a dependent Time child alone', async () => {
   // Nothing a parent selects scopes a time range, so there is no reason to
   // discard the one the user picked.

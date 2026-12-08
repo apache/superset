@@ -53,6 +53,7 @@ export default function transformProps(
     setFilterActive = noOp,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeReinitPending,
     cascadeReinitTrigger,
     onCascadeReinitComplete,
   } = hooks;
@@ -84,6 +85,7 @@ export default function transformProps(
     isOverflowingFilterBar: displaySettings?.isOverflowingFilterBar,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeReinitPending,
     cascadeReinitTrigger,
     onCascadeReinitComplete,
   };

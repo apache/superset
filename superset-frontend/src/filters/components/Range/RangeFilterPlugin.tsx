@@ -399,6 +399,12 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
     // be taken at face value here.
     if (cascadeReinitTrigger) {
       onCascadeReinitComplete?.(formData.nativeFilterId ?? '');
+      // The control stays usable while its domain reloads, so a range picked
+      // in that window is the answer and the branches below handle it. An
+      // empty range is not one: that is this cascade's own staging.
+      const settledMeanwhile =
+        filterState.value != null &&
+        !isEqualArray(filterState.value, [null, null]);
       const defaultIsStillValid =
         !!defaultValue &&
         validateRange(
@@ -408,7 +414,7 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
           enableEmptyFilter,
           enableSingleValue,
         ).isValid;
-      if (defaultIsStillValid) {
+      if (defaultIsStillValid && !settledMeanwhile) {
         setInputValue(defaultValue);
         setError(null);
         updateDataMaskValue(defaultValue);
