@@ -806,7 +806,6 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                     duration = until_comparison - since_comparison
                 time_unit = "DAY"
 
-            delta_in_days = duration.days if duration is not None else None
             if time_unit:
                 if duration is not None and _since is not None:
                     if duration < timedelta(0):
