@@ -120,6 +120,9 @@ def processor(mock_query_context):
     processor._qc_datasource.get_offset_custom_or_inherit = (
         ExploreMixin.get_offset_custom_or_inherit.__get__(processor._qc_datasource)
     )
+    processor._qc_datasource._inherit_time_bounds = (
+        ExploreMixin._inherit_time_bounds.__get__(processor._qc_datasource)
+    )
     processor._qc_datasource._get_temporal_column_for_filter = (
         ExploreMixin._get_temporal_column_for_filter.__get__(processor._qc_datasource)
     )
@@ -2698,6 +2701,63 @@ def test_grouping_sets_fallback_handles_adhoc_and_physical_columns() -> None:
     # Grand total level has no groupby columns.
     assert captured_columns[2] == []
     assert captured_limits == [None, None, None]
+
+
+def test_grouping_sets_fallback_limits_every_level_by_series_columns() -> None:
+    """
+    The native GROUPING SETS path puts the series-limit join under every level,
+    so totals cover only the top series. The fallback must flag every level
+    (including the grand total, which does not select the series column) so the
+    datasource applies the same limit.
+    """
+    from datetime import timedelta
+
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import QueryResult
+
+    mock_datasource = MagicMock()
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["region", "product"],
+        series_columns=["region"],
+        series_limit=2,
+        metrics=["avg_metric"],
+        grouping_sets=[["region", "product"], ["product"], ["region"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+
+    seen: list[tuple[list[Any], Any, Any, Any]] = []
+
+    def fake_get_query_result(sub_query: QueryObject) -> QueryResult:
+        seen.append(
+            (
+                list(sub_query.columns),
+                sub_query.series_limit,
+                sub_query.series_columns,
+                sub_query.extras.get("series_limit_all_levels"),
+            )
+        )
+        return QueryResult(
+            df=pd.DataFrame({"metric": [1]}),
+            query="SELECT 1",
+            duration=timedelta(seconds=0),
+        )
+
+    mock_datasource.get_query_result.side_effect = fake_get_query_result
+
+    processor._grouping_sets_fallback(query_obj)
+
+    assert [columns for columns, *_ in seen] == [
+        ["region", "product"],
+        ["product"],
+        ["region"],
+        [],
+    ]
+    assert all(limit == 2 for _, limit, _, _ in seen)
+    assert all(series == ["region"] for _, _, series, _ in seen)
+    assert all(flag is True for *_, flag in seen)
+    assert "series_limit_all_levels" not in query_obj.extras
 
 
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
