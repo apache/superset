@@ -1050,6 +1050,7 @@ def test_import(
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip")}
     client.post(
@@ -1062,6 +1063,7 @@ def test_import(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1131,6 +1133,7 @@ def test_import_with_encrypted_extra_secrets(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1168,6 +1171,7 @@ def test_import_invalid_json_form_field(
         return_value={"metadata.yaml": "version: 1.0.0\n"},
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip"), field: value}
     response = client.post(
@@ -4451,3 +4455,102 @@ def test_connection_parses_encrypted_extra_once(
     paths.assert_called_once()
     expirations.assert_called_once()
     assert paths.call_args.args[0] is expirations.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_dbapi_programming_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A `ProgrammingError` raised while connecting (e.g. dialect initialization
+    against a Postgres-compatible engine) is reported like other connection errors.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = ProgrammingError(
+        "show standard_conforming_strings", {}, Exception("unrecognized parameter")
+    )
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = error
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_unmarked_dbapi_error_not_masked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A DBAPIError not marked as coming from a Database engine (e.g. a Superset
+    metadata-DB failure) is not reported as a customer connection error.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = ProgrammingError(
+        "select 1", {}, Exception("metadata failure")
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 500
+    assert "error connecting to the database" not in response.get_data(as_text=True)
+
+
+def test_schemas_dialect_initialize_error_is_marked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A real failure in `dialect.initialize()` on first connect (no pre-set marker)
+    is marked by the engine's `handle_error` listener and returns the 422.
+    """
+    from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    initialize = SQLiteDialect_pysqlite.initialize
+
+    def failing_initialize(self: Any, connection: Any) -> None:
+        initialize(self, connection)
+        connection.exec_driver_sql("SHOW standard_conforming_strings")
+
+    mocker.patch.object(SQLiteDialect_pysqlite, "initialize", failing_initialize)
+    database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get("/api/v1/database/1/schemas/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}

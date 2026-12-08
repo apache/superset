@@ -243,6 +243,37 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
     db.session.commit.assert_not_called()
 
 
+def test_persist_celery_task_id_does_not_overwrite_a_finished_task(
+    session: Session,
+) -> None:
+    """A late pickup leaves a task the reaper already failed untouched."""
+    from superset.daos.tasks import TaskDAO
+    from superset.models.tasks import Task
+    from superset.tasks.scheduler import _persist_celery_task_id
+
+    Task.metadata.create_all(session.get_bind())
+    task = Task(
+        task_type="t", task_key="late", scope="private", status="pending", dedup_key="k"
+    )
+    session.add(task)
+    session.flush()
+
+    # The reaper fails the row while the worker holds its stale PENDING copy.
+    assert TaskDAO.conditional_status_update(
+        task.uuid,
+        TaskStatus.FAILURE,
+        expected_status=TaskStatus.PENDING,
+        properties={"error_message": "never picked up"},
+        set_ended_at=True,
+    )
+    _persist_celery_task_id(task, "celery-late")
+
+    session.expire_all()
+    assert task.status == TaskStatus.FAILURE.value
+    assert task.properties_dict.get("error_message") == "never picked up"
+    assert "celery_task_id" not in task.properties
+
+
 class _ServerSupersetException(SupersetException):
     status = 500
 
