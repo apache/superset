@@ -556,8 +556,48 @@ def test_get_timestamp_expr_string_column_parses_python_date_format(
     col = column("event_timestamp", type_=types.String())
     expr = spec.get_timestamp_expr(col, pdf, "P1D")
     assert _compile(expr) == (
-        "DATE_TRUNC('day', TO_TIMESTAMP(event_timestamp || ' +00',"
-        f" '{mask} TZH') AT TIME ZONE 'UTC')"
+        "DATE_TRUNC('day', (TO_TIMESTAMP('+00 ' || (event_timestamp),"
+        f" 'TZH {mask}') AT TIME ZONE 'UTC'))"
+    )
+
+
+def test_get_timestamp_expr_string_column_ignores_text_past_the_format() -> None:
+    """
+    DB Eng Specs (postgres): a value with more text than its ``python_date_format``
+    describes still parses at the described precision.
+
+    ``TO_TIMESTAMP`` ignores input past the end of its template, so the ``+00``
+    offset goes before the value. With the offset after it, ``TZH`` would read the
+    leftover text instead: ``2024-03-09 07:05:04`` under ``%Y-%m-%d %H:%M`` would
+    take ``:04`` as a UTC offset and bucket at 03:00 instead of 07:00, and a
+    seconds value past ``:15`` would fail the query.
+    """
+    col = column("event_timestamp", type_=types.String())
+    expr = spec.get_timestamp_expr(col, "%Y-%m-%d %H:%M", "PT1H")
+    compiled = _compile(expr)
+    assert compiled == (
+        "DATE_TRUNC('hour', (TO_TIMESTAMP('+00 ' || (event_timestamp),"
+        " 'TZH YYYY-MM-DD HH24:MI') AT TIME ZONE 'UTC'))"
+    )
+    assert compiled.index("'+00 '") < compiled.index("event_timestamp")
+
+
+def test_get_timestamp_expr_string_column_parenthesized_for_addon_grains(
+    mocker: MockerFixture,
+) -> None:
+    """
+    DB Eng Specs (postgres): the parsed value is parenthesized, so an add-on grain
+    such as ``{col}::date`` casts the whole timestamp, not the ``'UTC'`` literal
+    that ``AT TIME ZONE`` binds to.
+    """
+    col = column("event_timestamp", type_=types.String())
+    mocker.patch.object(
+        spec, "get_time_grain_expressions", return_value={"P1D": "{col}::date"}
+    )
+    expr = spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
+    assert _compile(expr) == (
+        "(TO_TIMESTAMP('+00 ' || (event_timestamp), 'TZH DD/MM/YYYY')"
+        " AT TIME ZONE 'UTC')::date"
     )
 
 

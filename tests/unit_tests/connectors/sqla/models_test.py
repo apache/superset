@@ -212,8 +212,8 @@ def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> 
     )
 
     assert rendered == (
-        "DATE_TRUNC('month', TO_TIMESTAMP(event_date || ' +00', 'DD/MM/YYYY TZH')"
-        " AT TIME ZONE 'UTC')"
+        "DATE_TRUNC('month', (TO_TIMESTAMP('+00 ' || (event_date),"
+        " 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
     )
 
 

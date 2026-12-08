@@ -466,7 +466,9 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         02:30 on a spring-forward night in Europe/Paris) doesn't exist and moves
         an hour. The text is parsed as UTC instead (``+00`` read by ``TZH``) and
         converted back with ``AT TIME ZONE 'UTC'``, which keeps the wall-clock
-        value and gives the ``TIMESTAMP`` type a plain ``CAST`` would.
+        value and gives the ``TIMESTAMP`` type a plain ``CAST`` would. The offset
+        goes first because ``TO_TIMESTAMP`` ignores input past the end of the
+        template, so text the format doesn't describe is never read as an offset.
         """
         if (
             pdf
@@ -475,7 +477,8 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
-                f"TO_TIMESTAMP({{col}} || ' +00', '{template} TZH') AT TIME ZONE 'UTC'"
+                "(TO_TIMESTAMP('+00 ' || ({col}), "
+                f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
         return "CAST({col} AS TIMESTAMP)"
 
