@@ -17,7 +17,15 @@
 import click
 from flask.cli import with_appcontext
 
-from superset.doctor.checks import CHECKS, FAIL, INFO, run_checks, WARN
+from superset.doctor.checks import (
+    CHECKS,
+    FAIL,
+    get_checks,
+    INFO,
+    redact,
+    run_checks,
+    WARN,
+)
 
 COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
 
@@ -28,8 +36,8 @@ COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
     "--check",
     "check_ids",
     multiple=True,
-    type=click.Choice([check.id for check in CHECKS]),
-    help="Run only this check. Can be repeated.",
+    help=f"Run only this check: one of {', '.join(CHECKS)}, or a check from "
+    "DOCTOR_EXTRA_CHECKS. Can be repeated.",
 )
 @click.option("--strict", is_flag=True, help="Exit with 1 when a check warns.")
 def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
@@ -37,7 +45,21 @@ def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
 
     Only reads config. Exits with 1 when a check fails, or warns with --strict.
     """
-    results = run_checks(check_ids)
+    # Validated here, not with click.Choice, so DOCTOR_EXTRA_CHECKS ids work.
+    try:
+        checks = get_checks()
+    except Exception as ex:  # pylint: disable=broad-except
+        # A bad DOCTOR_EXTRA_CHECKS entry, such as a module that cannot be
+        # imported, is a setup error, not a failed check.
+        reason = (str(ex).splitlines() or [type(ex).__name__])[0]
+        raise click.UsageError(redact(reason)) from ex
+    known = [check.id for check in checks]
+    if unknown := [check_id for check_id in check_ids if check_id not in known]:
+        raise click.BadParameter(
+            f"Unknown check {', '.join(unknown)}. Choose from {', '.join(known)}.",
+            param_hint="'--check'",
+        )
+    results = run_checks(check_ids, checks=checks)
 
     width = max((len(r.check) for r in results), default=0)
     area = None

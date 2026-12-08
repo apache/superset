@@ -334,18 +334,29 @@ def test_async_queries(
 # ---- runner ---------------------------------------------------------------
 
 
+def _check(check_id: str, area: str = "Area", **kwargs: Any) -> checks.Check:
+    return checks.Check(
+        check_id,
+        area,
+        check_id.title(),
+        lambda: [checks.Result(OK, check_id, details=("chart 1: Sales",))],
+        **kwargs,
+    )
+
+
+EXTRA = _check("extra", "Cache")
+
+
+def _registry(mocker: MockerFixture, *registered: checks.Check) -> None:
+    mocker.patch.object(checks, "CHECKS", {c.id: c for c in registered})
+
+
 def test_run_checks(mocker: MockerFixture) -> None:
     def broken() -> list[checks.Result]:
         raise RuntimeError("redis://:pw@r/0 refused\nDETAIL: long driver text")
 
-    mocker.patch.object(
-        checks,
-        "CHECKS",
-        [
-            checks.Check("broken", "Area", broken),
-            checks.Check("fine", "Area", lambda: [checks.Result(OK, "fine")]),
-        ],
-    )
+    _registry(mocker, checks.Check("broken", "Area", "Broken", broken), _check("fine"))
+    rollback = mocker.patch.object(checks.db.session, "rollback")
 
     results = checks.run_checks()
     assert [(r.check, r.area, r.status) for r in results] == [
@@ -353,4 +364,124 @@ def test_run_checks(mocker: MockerFixture) -> None:
         ("fine", "Area", OK),
     ]
     assert results[0].message == "Check could not run: redis://***@r/0 refused"
+    rollback.assert_called_once()
     assert [r.check for r in checks.run_checks(("fine",))] == ["fine"]
+
+
+def test_run_checks_unknown_id(mocker: MockerFixture) -> None:
+    _registry(mocker, _check("fine"))
+
+    with pytest.raises(ValueError, match="Unknown check: nope."):
+        checks.run_checks(["fine", "nope"])
+
+
+def test_run_checks_write_needs_write(mocker: MockerFixture) -> None:
+    _registry(mocker, _check("reads"), _check("writes", needs="write"))
+
+    assert [r.check for r in checks.run_checks()] == ["reads"]
+    assert [r.check for r in checks.run_checks(write=True)] == ["reads", "writes"]
+    (skipped,) = checks.run_checks(["writes"])
+    assert (skipped.status, skipped.message) == (
+        INFO,
+        "Skipped. The check needs write=True.",
+    )
+
+
+@pytest.mark.parametrize("verbose, details", [(False, ()), (True, ("chart 1: Sales",))])
+def test_run_checks_keeps_details_when_verbose(
+    mocker: MockerFixture, verbose: bool, details: tuple[str, ...]
+) -> None:
+    _registry(mocker, _check("fine"))
+
+    (result,) = checks.run_checks(verbose=verbose)
+    assert result.details == details
+
+
+def test_details_are_redacted() -> None:
+    result = checks.Result(INFO, "m", details=("db redis://:pw@r/0",))
+
+    assert result.details == ("db redis://***@r/0",)
+
+
+def test_check_rejects_unknown_needs() -> None:
+    with pytest.raises(ValueError, match="unknown needs"):
+        _check("typo", needs={"config", "writes"})
+
+
+def test_check_needs_is_a_frozenset() -> None:
+    assert _check("a").needs == frozenset({"config"})
+    assert _check("b", needs="write").needs == frozenset({"write"})
+    assert _check("c", needs=["network", "write"]).needs == {"network", "write"}
+
+
+def test_run_checks_accepts_a_single_id(mocker: MockerFixture) -> None:
+    _registry(mocker, _check("fine"), _check("other"))
+
+    assert [r.check for r in checks.run_checks("fine")] == ["fine"]
+
+
+def test_run_checks_uses_the_checks_it_is_given(mocker: MockerFixture) -> None:
+    get = mocker.patch.object(checks, "get_checks")
+
+    assert [r.check for r in checks.run_checks(checks=[_check("given")])] == ["given"]
+    get.assert_not_called()
+
+
+def test_result_text_has_no_control_characters() -> None:
+    result = checks.Result(INFO, "a\nb\x1b[31m", "c\td", ("chart 1: x\ry",))
+
+    assert (result.message, result.fix, result.details) == (
+        "a b [31m",
+        "c d",
+        ("chart 1: x y",),
+    )
+
+
+def test_register_check(mocker: MockerFixture) -> None:
+    _registry(mocker)
+
+    assert checks.register_check(EXTRA) is EXTRA
+    assert checks.CHECKS == {"extra": EXTRA}
+    with pytest.raises(ValueError, match="already registered"):
+        checks.register_check(EXTRA)
+
+
+def test_extra_check_that_is_also_registered_is_not_a_repeat(
+    mocker: MockerFixture,
+) -> None:
+    """get_checks() runs again for every run_checks() call."""
+    _registry(mocker, EXTRA)
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [EXTRA]})
+
+    assert [c.id for c in checks.get_checks()] == ["extra"]
+    assert [c.id for c in checks.get_checks()] == ["extra"]
+    assert [r.check for r in checks.run_checks()] == ["extra"]
+
+
+@pytest.mark.parametrize("extra", [EXTRA, "tests.unit_tests.doctor.checks_test.EXTRA"])
+def test_extra_checks_from_config(mocker: MockerFixture, extra: Any) -> None:
+    """Extra checks join their area's group, after the registered checks."""
+    _registry(mocker, _check("backends", "Cache"), _check("async", "Async"))
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [extra]})
+
+    assert [c.id for c in checks.get_checks()] == ["backends", "extra", "async"]
+    assert [r.check for r in checks.run_checks(["extra"])] == ["extra"]
+
+
+@pytest.mark.parametrize(
+    "extra, error",
+    [
+        (_check("extra", "Cache"), "repeats the check id 'extra'"),
+        ("tests.unit_tests.doctor.checks_test._check", "is not a Check"),
+    ],
+)
+def test_bad_extra_checks(mocker: MockerFixture, extra: Any, error: str) -> None:
+    _registry(mocker, EXTRA)
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [extra]})
+
+    with pytest.raises((TypeError, ValueError), match=error):
+        checks.get_checks()
+
+
+def test_builtin_checks_are_registered() -> None:
+    assert list(checks.CHECKS) == ["cache-backends", "shared-keyspace", "async-queries"]

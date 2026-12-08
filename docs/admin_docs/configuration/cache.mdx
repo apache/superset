@@ -689,11 +689,17 @@ superset doctor
 
 Options:
 
-- `--check` followed by a check name runs only that check; repeat it to run several.
+- `--check` followed by a check name, including one from `DOCTOR_EXTRA_CHECKS`, runs only that check; repeat it to run several.
 - `--strict` exits with 1 when a check warns, for use in CI or after a deploy.
 
-The command exits with 1 when a check fails, including a check that cannot run, and with 0
-otherwise. Credentials in URLs are replaced with `***` in all output.
+The command exits with 1 when a check fails, including a check that cannot run, with 2 for a usage
+error such as an unknown check name or a `DOCTOR_EXTRA_CHECKS` entry that cannot be imported, and
+with 0 otherwise. Credentials in URLs are replaced with `***` in all output.
+
+To add checks of your own, list `superset.doctor.checks.Check` objects, or their import paths, in
+`DOCTOR_EXTRA_CHECKS`. Each check has an id, an area, a title, a function that returns a list of
+`Result`s, and `needs`, a set of `config`, `metadata_db`, `network` and `write`. Checks that need
+`write` run only when asked for.
 
 :::resources
 

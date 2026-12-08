@@ -15,27 +15,30 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Configuration checks for caching.
+Deployment checks behind ``superset doctor``.
 
 Each check returns a list of results with a status (``ok``, ``info``, ``warn``,
-``fail``), a message and a suggested fix. The checks only read config and the
-cache backends ``cache_manager`` already built, so they open no connections,
-query no database and write nothing.
+``fail``), a message and a suggested fix. Checks live in a registry so the CLI
+and other callers share them through ``run_checks()``; deployments add their own
+with ``register_check()`` or the ``DOCTOR_EXTRA_CHECKS`` config key. A check's
+``needs`` says what it touches. Heavy imports (models, redis) happen inside the
+checks, so importing this module stays cheap.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any, Callable, get_args, Iterable, Literal
 
 from cachelib.redis import RedisCache
 from flask import current_app
 from flask_caching.backends import FileSystemCache, NullCache, SimpleCache
 from flask_caching.backends.rediscache import RedisClusterCache, RedisSentinelCache
+from werkzeug.utils import import_string
 
 from superset import is_feature_enabled
-from superset.extensions import cache_manager
+from superset.extensions import cache_manager, db
 
 OK, INFO, WARN, FAIL = "ok", "info", "warn", "fail"
 
@@ -64,6 +67,8 @@ REQUIRED_CACHES = {
     "EXTENSIONS_EPHEMERAL_STORAGE": "Extension state is not kept",
 }
 
+# Control characters, such as a newline in a chart title, would break the output.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SECRETS = [
     # Everything between "://" and the last "@" of a URL, so passwords that
     # contain an unencoded "@" or "/" are covered too.
@@ -74,6 +79,7 @@ _SECRETS = [
 
 def redact(text: str) -> str:
     """Replace credentials in any URL in ``text`` with ``***``."""
+    text = _CONTROL.sub(" ", text)
     for pattern, replacement in _SECRETS:
         text = pattern.sub(replacement, text)
     return text
@@ -84,19 +90,52 @@ class Result:
     status: str
     message: str
     fix: str = ""
+    # The objects behind a finding, such as "chart 12: Sales"; run_checks()
+    # keeps them only when verbose.
+    details: tuple[str, ...] = ()
     check: str = ""
     area: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "message", redact(self.message))
         object.__setattr__(self, "fix", redact(self.fix))
+        object.__setattr__(self, "details", tuple(map(redact, self.details)))
+
+
+# What a check touches: only config and the backends cache_manager built, the
+# metadata database, a network service such as Redis, or writes (which only run
+# when asked for). A check lists everything it needs.
+Needs = Literal["config", "metadata_db", "network", "write"]
 
 
 @dataclass(frozen=True)
 class Check:
     id: str
     area: str
+    title: str
     run: Callable[[], list[Result]]
+    needs: frozenset[Needs] = frozenset({"config"})
+
+    def __post_init__(self) -> None:
+        # A bare string is one need, not a set of characters.
+        needs = {self.needs} if isinstance(self.needs, str) else set(self.needs)
+        # A typo here would run a write check without write=True.
+        if unknown := needs - set(get_args(Needs)):
+            raise ValueError(f"Check {self.id!r} has unknown needs {sorted(unknown)}.")
+        object.__setattr__(self, "needs", frozenset(needs))
+
+
+# ---- Registry --------------------------------------------------------------
+
+CHECKS: dict[str, Check] = {}
+
+
+def register_check(check: Check) -> Check:
+    """Add a check to the registry. Check ids are unique."""
+    if check.id in CHECKS:
+        raise ValueError(f"A check with id {check.id!r} is already registered.")
+    CHECKS[check.id] = check
+    return check
 
 
 def _cache_backend(name: str) -> Any:
@@ -165,6 +204,9 @@ def check_cache_backends() -> list[Result]:
     return results
 
 
+register_check(Check("cache-backends", "Cache", "Cache backends", check_cache_backends))
+
+
 def check_shared_keyspace() -> list[Result]:
     """
     A cache with an empty key prefix on the Redis db of the Celery broker or
@@ -222,6 +264,16 @@ def check_shared_keyspace() -> list[Result]:
     return results or [Result(OK, "No cache shares Celery's Redis keys.")]
 
 
+register_check(
+    Check(
+        "shared-keyspace",
+        "Cache",
+        "Redis keys shared with Celery",
+        check_shared_keyspace,
+    )
+)
+
+
 # ---- Async -----------------------------------------------------------------
 
 
@@ -261,23 +313,77 @@ def check_async_queries() -> list[Result]:
     return [Result(OK, f"GLOBAL_ASYNC_QUERIES is on with {type(backend).__name__}.")]
 
 
-CHECKS: list[Check] = [
-    Check("cache-backends", "Cache", check_cache_backends),
-    Check("shared-keyspace", "Cache", check_shared_keyspace),
-    Check("async-queries", "Async", check_async_queries),
-]
+register_check(
+    Check("async-queries", "Async", "Async queries data cache", check_async_queries)
+)
 
 
-def run_checks(check_ids: tuple[str, ...] = ()) -> list[Result]:
-    """Run the selected checks (all by default) and tag results with their check."""
-    results = []
-    for check in CHECKS:
-        if check_ids and check.id not in check_ids:
+# ---- Runner ----------------------------------------------------------------
+
+
+def get_checks() -> list[Check]:
+    """
+    The registered checks and those in ``DOCTOR_EXTRA_CHECKS`` (``Check``
+    objects or their import paths), grouped by area in first-seen order.
+    """
+    checks = list(CHECKS.values())
+    for extra in current_app.config.get("DOCTOR_EXTRA_CHECKS") or []:
+        check = import_string(extra) if isinstance(extra, str) else extra
+        if not isinstance(check, Check):
+            raise TypeError(f"DOCTOR_EXTRA_CHECKS entry {extra!r} is not a Check.")
+        # A module that registers its check and is also listed here is the same
+        # check, not a repeat.
+        if CHECKS.get(check.id) is check:
             continue
-        try:
-            check_results = check.run()
-        except Exception as ex:  # pylint: disable=broad-except
-            reason = (str(ex).splitlines() or [type(ex).__name__])[0]
-            check_results = [Result(FAIL, f"Check could not run: {reason}")]
-        results += [replace(r, check=check.id, area=check.area) for r in check_results]
+        if any(c.id == check.id for c in checks):
+            raise ValueError(f"DOCTOR_EXTRA_CHECKS repeats the check id {check.id!r}.")
+        checks.append(check)
+    areas = list(dict.fromkeys(c.area for c in checks))
+    return sorted(checks, key=lambda c: areas.index(c.area))
+
+
+def run_checks(
+    ids: str | Iterable[str] | None = None,
+    *,
+    write: bool = False,
+    verbose: bool = False,
+    checks: list[Check] | None = None,
+) -> list[Result]:
+    """
+    Run the selected checks (all by default) and tag results with their check.
+
+    Checks that need ``write`` only run with ``write=True``; selected by id
+    without it, they report that they were skipped. Result details are kept only
+    with ``verbose=True``. Pass ``checks`` from ``get_checks()`` to run those
+    instead of resolving them again. Raises ``ValueError`` for an unknown id.
+    """
+    checks = get_checks() if checks is None else checks
+    selected = {ids} if isinstance(ids, str) else set(ids or ())
+    if unknown := selected - {c.id for c in checks}:
+        raise ValueError(f"Unknown check: {', '.join(sorted(unknown))}.")
+    results = []
+    for check in checks:
+        if selected and check.id not in selected:
+            continue
+        if "write" in check.needs and not write:
+            if not selected:
+                continue
+            check_results = [Result(INFO, "Skipped. The check needs write=True.")]
+        else:
+            try:
+                check_results = check.run()
+            except Exception as ex:  # pylint: disable=broad-except
+                # Leave the session usable for the checks that follow.
+                db.session.rollback()  # pylint: disable=consider-using-transaction
+                reason = (str(ex).splitlines() or [type(ex).__name__])[0]
+                check_results = [Result(FAIL, f"Check could not run: {reason}")]
+        results += [
+            replace(
+                r,
+                details=r.details if verbose else (),
+                check=check.id,
+                area=check.area,
+            )
+            for r in check_results
+        ]
     return results

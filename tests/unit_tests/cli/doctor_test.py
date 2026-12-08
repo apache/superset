@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
+from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.cli.doctor import doctor
@@ -84,7 +85,7 @@ def test_check_option_reaches_runner(mocker: MockerFixture) -> None:
     )
 
     assert result.exit_code == 0, result.output
-    run.assert_called_once_with(("async-queries", "cache-backends"))
+    run.assert_called_once_with(("async-queries", "cache-backends"), checks=mocker.ANY)
 
 
 def test_unknown_check_is_a_usage_error(mocker: MockerFixture) -> None:
@@ -92,6 +93,35 @@ def test_unknown_check_is_a_usage_error(mocker: MockerFixture) -> None:
 
     assert result.exit_code == 2
     run.assert_not_called()
+
+
+def test_extra_check_registered_and_listed_runs_end_to_end(
+    mocker: MockerFixture,
+) -> None:
+    """A module that registers its check and is also listed in the config."""
+    mine = checks.Check("mine", "Mine", "Mine", lambda: [CheckResult(OK, "mine ok")])
+    mocker.patch.object(checks, "CHECKS", {"mine": mine})
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": [mine]})
+
+    result = CliRunner().invoke(doctor, ["--check", "mine"])
+
+    assert result.exit_code == 0, result.output
+    assert "mine ok" in result.output
+
+
+@pytest.mark.parametrize(
+    "error", [ImportError("No module named 'vpn'"), SyntaxError("bad (vpn.py, line 3)")]
+)
+def test_extra_check_that_cannot_be_imported_is_a_usage_error(
+    mocker: MockerFixture, error: Exception
+) -> None:
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": ["vpn.check"]})
+    mocker.patch.object(checks, "import_string", side_effect=error)
+
+    result = CliRunner().invoke(doctor, [])
+
+    assert result.exit_code == 2
+    assert str(error) in result.output
 
 
 def test_failing_check_is_redacted_end_to_end(mocker: MockerFixture) -> None:
@@ -102,7 +132,9 @@ def test_failing_check_is_redacted_end_to_end(mocker: MockerFixture) -> None:
             "Error connecting to redis://admin:p@ss/w0rd@redis:6379/0?password=t0ken"
         )
 
-    mocker.patch.object(checks, "CHECKS", [checks.Check("broken", "Cache", broken)])
+    mocker.patch.object(
+        checks, "CHECKS", {"broken": checks.Check("broken", "Cache", "Broken", broken)}
+    )
     result = CliRunner().invoke(doctor, [])
 
     assert result.exit_code == 1

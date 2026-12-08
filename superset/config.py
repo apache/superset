@@ -1721,6 +1721,13 @@ EXTENSIONS_PERSISTENT_STORAGE: dict[str, Any] = {
 # store cache keys by datasource UID (via CacheKey) for custom processing/invalidation
 STORE_CACHE_KEYS_IN_METADATA_DB = False
 
+# Extra checks for `superset doctor`, added after the built-in ones: a list of
+# superset.doctor.checks.Check objects or their import paths, such as
+# "my_company.doctor.vpn_check". A check's `needs` lists what it touches
+# ("config", "metadata_db", "network" and/or "write"); checks that need "write"
+# only run when asked for.
+DOCTOR_EXTRA_CHECKS: list[Any] = []
+
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.
 # Native filter queries use `DATA_CACHE_CONFIG` as their backend, but their TTL can be
 # configured independently here because they often require fresher data (e.g., for
