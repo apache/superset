@@ -1208,6 +1208,20 @@ class BaseDatasource(
         """
         return []
 
+    def filter_value_order_may_matter(
+        self,
+        query_obj: QueryObjectDict,  # pylint: disable=unused-argument
+    ) -> bool:
+        """Whether the order of IN filter values could reach the executed SQL.
+
+        True unless a datasource can rule it out, so a datasource that does
+        not override this keeps the value order in its cache keys.
+
+        :param query_obj: The dict representation of a query object
+        :return: True if the value order must stay in the cache key
+        """
+        return True
+
     def __hash__(self) -> int:
         return hash(self.uid)
 

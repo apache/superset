@@ -29,7 +29,12 @@ from pandas.errors import DataError
 from pytest_mock import MockerFixture
 
 from superset.common.query_object import QueryObject
-from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.connectors.sqla.models import (
+    BaseDatasource,
+    SqlaTable,
+    SqlMetric,
+    TableColumn,
+)
 from superset.exceptions import InvalidPostProcessingError, QueryObjectValidationError
 from superset.models.core import Database
 from superset.semantic_layers.models import SemanticView
@@ -518,6 +523,21 @@ def test_cache_key_keeps_value_order_for_other_operators(
         _filtered_query_object(table, "TEMPORAL_RANGE", ["a", "b"]).cache_key()
         != _filtered_query_object(table, "TEMPORAL_RANGE", ["b", "a"]).cache_key()
     )
+
+
+def test_cache_key_skips_guard_for_already_sorted_in_filter(
+    mocker: MockerFixture,
+) -> None:
+    """A list already in sorted order has nothing to normalize."""
+    _template_processing_on(mocker)
+    spy = mocker.spy(SqlaTable, "get_templatable_statements")
+    _filtered_query_object(_table("SELECT '{{ 1 }}'"), "IN", ["KR", "US"]).cache_key()
+    assert spy.call_count == 0
+
+
+def test_base_datasource_keeps_in_filter_value_order() -> None:
+    """A datasource that does not override the guard keeps the order."""
+    assert BaseDatasource().filter_value_order_may_matter({}) is True
 
 
 def test_cache_key_leaves_scalar_in_filter_value_as_is(
