@@ -127,12 +127,6 @@ def _data_widgets(
     return widgets
 
 
-def data_widget_ids(definition: dict[str, Any], resolver: WidgetResolver) -> list[str]:
-    """Data widget placement ids in reading order, across all tabs."""
-    types = placement_types(definition["nodes"], get_widget_types(), resolver)
-    return list(_data_widgets(definition, resolver, types))
-
-
 def _widget_uuid(widget_id: str | None) -> UUID | None:
     # Stored ids that aren't UUIDs are kept as written by the definition schema.
     try:

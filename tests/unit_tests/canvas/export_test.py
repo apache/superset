@@ -322,12 +322,6 @@ def test_iter_reading_order_across_tabs(
     ]
 
 
-def test_data_widget_ids_in_reading_order(resolver: UuidResolver) -> None:
-    from superset.canvas.export import data_widget_ids
-
-    assert data_widget_ids(definition(), resolver) == ["chart", "chart2"]
-
-
 def test_iter_skips_failing_widget(
     canvas: Any, can_read: MagicMock, run_binding: MagicMock
 ) -> None:

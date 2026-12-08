@@ -79,9 +79,9 @@ def iter_canvas_widget_results(
     no queries, logged, instead of raising; this includes a filter value that
     passes the shape check but is not a valid ``RuntimeFilter``, or more than 100
     filters reaching the widget, which fail the widget rather than being dropped.
-    A missing or unreadable canvas
-    yields nothing. A Celery soft time limit propagates. Callers must check
-    ``can_export_canvas()`` and ``can_export_data()`` first.
+    A missing or unreadable canvas yields nothing. A Celery soft time limit
+    propagates. Callers must check ``can_export_canvas()`` and
+    ``can_export_data()`` first.
 
     :param canvas_id: The canvas ID or UUID.
     :param filters: Filter values, keyed by the node that sets them.

@@ -38,6 +38,10 @@ from pydantic import (
 )
 from superset_core.canvas import StoredWidget, WidgetResolver
 
+from superset.commands.canvas.exceptions import (
+    CanvasPlacementNotFoundError,
+    CanvasPlacementUnboundError,
+)
 from superset.exceptions import QueryObjectValidationError
 from superset.widgets.controls import (
     ColumnFilter,
@@ -113,12 +117,6 @@ def resolve_placement(
     Find a placement's ``dataBinding``, from its widget entity when the node
     holds one and from the node's own props otherwise.
     """
-    # Imported here: superset.commands.* imports this module.
-    from superset.commands.canvas.exceptions import (
-        CanvasPlacementNotFoundError,
-        CanvasPlacementUnboundError,
-    )
-
     node = definition["nodes"].get(placement_id)
     if node is None:
         raise CanvasPlacementNotFoundError()
