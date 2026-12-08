@@ -24,7 +24,7 @@ The downgrade is lossy: converting back to an integer column rounds (or, on
 some databases, truncates) fractional offsets to whole hours.
 
 Revision ID: 5a779852c303
-Revises: e399e0f6519e
+Revises: 8e42487476ee
 Create Date: 2026-12-07 12:00:00.000000
 
 """
@@ -40,7 +40,7 @@ logger = logging.getLogger("alembic.env")
 
 # revision identifiers, used by Alembic.
 revision = "5a779852c303"
-down_revision = "e399e0f6519e"
+down_revision = "8e42487476ee"
 
 TABLES = ("tables", "tables_version")
 
