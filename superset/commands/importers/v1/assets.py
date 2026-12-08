@@ -40,6 +40,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportFailedError,
 )
+from superset.commands.importers.exceptions import IncorrectVersionError
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
@@ -78,9 +79,23 @@ def _on_import_error(ex: Exception) -> None:
     the transaction rolls back.
 
     An ``ImportFailedError`` names what the bundle must change, e.g. a secret it
-    must provide; re-raising it bare would leave only "unknown reason".
+    must provide; re-raising it bare would leave only "unknown reason". The same
+    holds for the errors ``validate`` raises for a bundle the client can fix:
+    the ``CommandInvalidError`` carrying the per-file validation messages, and
+    ``IncorrectVersionError`` for a missing or unsupported metadata file. Both
+    are 422 client errors, so they must reach the caller unchanged instead of
+    being reported as a server-side failure.
     """
-    if isinstance(ex, (SemanticReferenceError, ImportFailedError, ForbiddenError)):
+    if isinstance(
+        ex,
+        (
+            SemanticReferenceError,
+            ImportFailedError,
+            ForbiddenError,
+            CommandInvalidError,
+            IncorrectVersionError,
+        ),
+    ):
         raise ex
     if isinstance(ex, CommandInvalidError) and is_feature_enabled(
         "AUTO_REFRESH_POLICY"
