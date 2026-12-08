@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import importlib
+import time
 from datetime import datetime
 
 import numpy as np
@@ -705,3 +707,24 @@ def test_resample_keeps_modern_rules(rule: str, df: pd.DataFrame) -> None:
 )
 def test_normalize_resample_rule(rule: str, expected: str) -> None:
     assert normalize_resample_rule(rule) == expected
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        " " * 50_000,
+        "1" * 50_000,
+        "1H" + "1" * 50_000,
+        " " * 50_000 + "1",
+    ],
+)
+def test_normalize_resample_rule_long_rule_is_linear(
+    rule: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # pandas' own parsing is skipped so only the term parsing here is timed; a
+    # parse that backtracks takes tens of seconds on rules this long
+    module = importlib.import_module("superset.utils.pandas_postprocessing.resample")
+    monkeypatch.setattr(module, "_is_valid_rule", lambda rule: False)
+    start = time.perf_counter()
+    assert normalize_resample_rule(rule) == rule
+    assert time.perf_counter() - start < 1

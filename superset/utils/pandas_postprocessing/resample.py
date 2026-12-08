@@ -65,7 +65,7 @@ LEGACY_FREQ_ALIASES = {
 # then an optional ``-ANCHOR`` suffix (``2A-DEC``, ``Q-JAN``, ``SM-15``). A
 # compound rule such as ``1H30T`` is a sequence of terms.
 _FREQ_TERM_PATTERN = re.compile(
-    r"(?P<multiplier>\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)?\s*)"
+    r"(?P<multiplier>\s*[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)\s*)?)"
     r"(?P<unit>[A-Za-z]+)"
     r"(?P<anchor>-[A-Za-z0-9]+)?"
 )
@@ -119,19 +119,24 @@ def normalize_resample_rule(rule: str) -> str:
     """
     if not isinstance(rule, str) or _is_valid_rule(rule):
         return rule
-    terms = _FREQ_TERM_PATTERN.findall(rule)
-    if "".join("".join(term) for term in terms) != rule.rstrip():
-        # not a plain sequence of terms
-        return rule
-    normalized = _FREQ_TERM_PATTERN.sub(
-        lambda term: (
+    # match the terms back to back and stop at the first gap, so the parse
+    # stays linear in the length of the rule
+    end = len(rule.rstrip())
+    pos = 0
+    parts: list[str] = []
+    while pos < end:
+        term = _FREQ_TERM_PATTERN.match(rule, pos, end)
+        if term is None:
+            # not a plain sequence of terms
+            return rule
+        parts.append(
             f"{term.group('multiplier')}"
             f"{_normalize_unit(term.group('unit'))}"
             # pandas 2 also read anchors case-insensitively (``Q-jan``)
             f"{(term.group('anchor') or '').upper()}"
-        ),
-        rule,
-    )
+        )
+        pos = term.end()
+    normalized = "".join(parts) + rule[end:]
     return normalized if _is_valid_rule(normalized) else rule
 
 
