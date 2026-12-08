@@ -45,13 +45,14 @@ function createValueFormatter(locale: Partial<FormatLocaleDefinition> = {}) {
       return float4PointFormatter(value);
     }
     if (absoluteValue > 0.000001) {
-      const micro = siFormatter(value * 1000000);
-      // A value just under 0.001 rounds up to "1k" micro,
-      // so show it as 0.001 rather than "1kµ"
-      if (micro.endsWith('k')) {
+      // A value just under 0.001 rounds up to 1000 micro at three significant
+      // digits, which would read "1kµ", so show it as 0.001 instead. This
+      // checks the rounded value rather than the text, which a locale's
+      // `numerals` can change.
+      if (Number((absoluteValue * 1000000).toPrecision(3)) >= 1000) {
         return float4PointFormatter(value);
       }
-      return `${micro}µ`;
+      return `${siFormatter(value * 1000000)}µ`;
     }
     return siFormatter(value);
   };
