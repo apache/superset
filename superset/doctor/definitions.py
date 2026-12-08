@@ -30,6 +30,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from flask_babel import lazy_gettext as _l
 from sqlalchemy import and_, func, or_
 
 from superset import is_feature_enabled
@@ -347,8 +348,7 @@ def check_per_user_databases() -> list[Result]:
 register_check(
     Check(
         "per-user-macros",
-        "Definitions",
-        "Per-user Jinja macros",
+        _l("Definitions"),
         check_per_user_macros,
         needs=frozenset({"metadata_db"}),
     )
@@ -356,8 +356,7 @@ register_check(
 register_check(
     Check(
         "per-user-databases",
-        "Definitions",
-        "Per-user database caching",
+        _l("Definitions"),
         check_per_user_databases,
         needs=frozenset({"metadata_db"}),
     )

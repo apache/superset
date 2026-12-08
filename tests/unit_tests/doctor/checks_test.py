@@ -432,6 +432,30 @@ def test_redis_memory_coordination_backend(
         assert "also holds DISTRIBUTED_COORDINATION_CONFIG" in results[0].message
 
 
+@pytest.mark.parametrize("policy", ["volatile-lru", "allkeys-lru"])
+def test_redis_memory_coordination_locks_are_evicted_by_volatile_too(
+    mocker: MockerFixture, policy: str
+) -> None:
+    """Locks have a TTL, so volatile-* evicts them; Celery queues survive it."""
+    from superset.coordination.cache_backend import RedisCacheBackend
+    from superset.utils.cache_manager import CacheManager
+
+    mocker.patch.object(
+        CacheManager,
+        "distributed_coordination",
+        new_callable=PropertyMock,
+        return_value=RedisCacheBackend(host="r", port=6379, db=3),
+    )
+    _celery(mocker, None)
+    _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
+    _memory(mocker, maxmemory=1, maxmemory_policy=policy)
+
+    (result,) = checks.check_redis_memory()
+    assert result.status == WARN
+    assert "separate one" in result.fix
+    assert "volatile-* policy" not in result.fix
+
+
 def test_redis_memory_errors_are_info_and_redacted(mocker: MockerFixture) -> None:
     _celery(mocker, None)
     _backends(mocker, DATA_CACHE_CONFIG=_redis())
@@ -781,7 +805,6 @@ def _check(check_id: str, area: str = "Area", **kwargs: Any) -> checks.Check:
     return checks.Check(
         check_id,
         area,
-        check_id.title(),
         lambda: [checks.Result(OK, check_id, details=("chart 1: Sales",))],
         **kwargs,
     )
@@ -798,7 +821,7 @@ def test_run_checks(mocker: MockerFixture) -> None:
     def broken() -> list[checks.Result]:
         raise RuntimeError("redis://:pw@r/0 refused\nDETAIL: long driver text")
 
-    _registry(mocker, checks.Check("broken", "Area", "Broken", broken), _check("fine"))
+    _registry(mocker, checks.Check("broken", "Area", broken), _check("fine"))
     rollback = mocker.patch.object(checks.db.session, "rollback")
 
     results = checks.run_checks()
@@ -826,7 +849,7 @@ def test_run_checks_write_needs_write(mocker: MockerFixture) -> None:
     (skipped,) = checks.run_checks(["writes"])
     assert (skipped.status, skipped.message) == (
         INFO,
-        "Skipped. The check needs write=True.",
+        "Skipped. Run with --write (CLI) or write=True to run this check.",
     )
 
 
@@ -846,13 +869,43 @@ def test_details_are_redacted() -> None:
     assert result.details == ("db redis://***@r/0",)
 
 
-def test_result_details_are_capped() -> None:
+def test_run_checks_caps_details_once(mocker: MockerFixture) -> None:
+    """replace() re-runs __post_init__; a second cut would read "and 1 more"."""
     details = tuple(f"chart {i}" for i in range(checks.MAX_DETAILS + 7))
+    many = checks.Check(
+        "many", "Area", lambda: [checks.Result(INFO, "m", details=details)]
+    )
+    few = checks.Check(
+        "few", "Area", lambda: [checks.Result(INFO, "m", details=details[:3])]
+    )
+    _registry(mocker, many, few)
 
-    result = checks.Result(INFO, "m", details=details)
+    many_result, few_result = checks.run_checks(verbose=True)
+    assert many_result.details == (*details[: checks.MAX_DETAILS], "and 7 more")
+    assert few_result.details == details[:3]
+    assert checks.run_checks(verbose=False)[0].details == ()
 
-    assert result.details == (*details[: checks.MAX_DETAILS], "and 7 more")
-    assert checks.Result(INFO, "m", details=details[:3]).details == details[:3]
+
+def test_extra_check_that_registers_on_import(mocker: MockerFixture) -> None:
+    """A module that calls register_check() on import is not a repeat."""
+    _registry(mocker)
+    late = _check("late")
+    mocker.patch.dict(current_app.config, {"DOCTOR_EXTRA_CHECKS": ["some.module.late"]})
+
+    def import_and_register(path: str) -> checks.Check:
+        return checks.register_check(late)
+
+    mocker.patch.object(checks, "import_string", side_effect=import_and_register)
+
+    assert [c.id for c in checks.get_checks()] == ["late"]
+
+
+def test_results_hold_plain_strings_for_lazy_text() -> None:
+    from flask_babel import lazy_gettext
+
+    result = checks.Result(INFO, lazy_gettext("m"), lazy_gettext("f"))  # type: ignore[arg-type]
+
+    assert (type(result.message), type(result.fix)) == (str, str)
 
 
 def test_check_rejects_unknown_needs() -> None:
