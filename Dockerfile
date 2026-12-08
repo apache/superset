@@ -190,7 +190,7 @@ COPY --chmod=755 docker/*.sh /app/docker/
 ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
     UV_SYSTEM_CERTS=true
 
-RUN pip install --no-cache-dir --upgrade "uv>=0.11.0"
+RUN pip install --no-cache-dir --upgrade "pip>=26.2" "uv>=0.11.0"
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv
