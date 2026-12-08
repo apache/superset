@@ -48,7 +48,9 @@ def run_canvas_widget(
     Does not check the export permission; callers must call
     ``can_export_canvas()`` and ``can_export_data()`` first. Unlike
     ``iter_canvas_widget_results``, failures raise and ``skipped_reason`` is
-    always ``None`` on the returned result.
+    always ``None`` on the returned result. A filter value that passes the shape
+    check but is not a valid ``RuntimeFilter``, or more than 100 filters reaching
+    the widget, fails the widget rather than being dropped, so this raises.
 
     :param canvas_id: The canvas ID or UUID.
     :param node_id: The ID of the widget node in the canvas.
@@ -74,7 +76,10 @@ def iter_canvas_widget_results(
 
     Widgets come in reading order across all tabs. A widget whose query fails
     yields a result with ``skipped_reason`` set to ``SkipReason.GENERAL`` and
-    no queries, logged, instead of raising. A missing or unreadable canvas
+    no queries, logged, instead of raising; this includes a filter value that
+    passes the shape check but is not a valid ``RuntimeFilter``, or more than 100
+    filters reaching the widget, which fail the widget rather than being dropped.
+    A missing or unreadable canvas
     yields nothing. A Celery soft time limit propagates. Callers must check
     ``can_export_canvas()`` and ``can_export_data()`` first.
 
@@ -95,8 +100,9 @@ def describe_canvas_export(
     Describe the canvas for an export: title, URL and applied filters.
 
     ``applied_filters`` lists, in reading order, each filter and cross-filter
-    value that reaches at least one data widget bound to that filter's dataset.
-    Each entry's ``name`` is the title of the node that sets it.
+    value that converts to a ``RuntimeFilter`` and reaches at least one data
+    widget bound to that filter's dataset. Each entry's ``name`` is the setting
+    node's title and ``display_value`` is the values joined, or the time range.
 
     :param canvas_id: The canvas ID or UUID.
     :param filters: Filter values, keyed by the node that sets them.
