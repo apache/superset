@@ -121,6 +121,21 @@ def test_columns_empty_columns_key_does_not_shadow_groupby() -> None:
     assert columns_from_form_data(form_data) == ["country"]
 
 
+def test_columns_scalar_groupby_is_coerced_to_list() -> None:
+    # A single-select ``groupby`` control (e.g. heatmap_v2's Y axis, or a
+    # heatmap chart migrated via ``MigrateHeatmapChart``) stores the dimension
+    # as a bare string. It must be coerced to a one-element list rather than
+    # crashing on ``str.copy()``.
+    form_data = {"x_axis": "day", "groupby": "hour"}
+    assert columns_from_form_data(form_data) == ["day", "hour"]
+
+
+def test_columns_scalar_columns_is_coerced_to_list() -> None:
+    # The raw-columns branch must likewise tolerate a scalar ``columns`` value.
+    form_data = {"columns": "region"}
+    assert columns_from_form_data(form_data) == ["region"]
+
+
 def test_build_context_maps_groupby_metrics_and_filters() -> None:
     form_data = {
         "groupby": ["country"],
@@ -403,6 +418,58 @@ def test_table_groupby_time_column_without_time_range_is_bucketed() -> None:
     assert query["columns"] == ["order_date"]
     assert query["extras"]["time_grain_sqla"] == "P1Y"
     assert query["granularity"] == "order_date"
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_table_grains_every_temporal_groupby_and_keeps_first_axis_first(
+    viz_type: str,
+) -> None:
+    form_data = {
+        "groupby": ["category", "EndDate", "StartDate"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "temporal_columns_lookup": {"EndDate": True, "StartDate": True},
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ][0]
+
+    assert query["columns"] == [
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "EndDate",
+            "label": "EndDate",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+        },
+        "category",
+        {
+            "timeGrain": "P1M",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "StartDate",
+            "label": "StartDate",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+        },
+    ]
+
+
+def test_table_temporal_dimensions_use_dashboard_grain_override() -> None:
+    form_data = {
+        "groupby": ["StartDate", "EndDate"],
+        "metrics": ["count"],
+        "time_grain_sqla": "P1D",
+        "extra_form_data": {"time_grain_sqla": "P1M"},
+        "temporal_columns_lookup": {"StartDate": True, "EndDate": True},
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "table")[
+        "queries"
+    ][0]
+
+    assert [column["timeGrain"] for column in query["columns"]] == ["P1M", "P1M"]
 
 
 def test_simple_having_filter_rejected_by_default_but_not_where_only() -> None:

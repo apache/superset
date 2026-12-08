@@ -50,8 +50,13 @@ def test_unsupported_chart_image_translates_validation_error() -> None:
     from superset.exceptions import QueryObjectValidationError
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
+    from superset.semantic_layers.models import SemanticView
 
-    chart: Slice = Slice(datasource_type="semantic_view", viz_type="histogram_v2")
+    chart: Slice = Slice(
+        datasource_type="semantic_view",
+        viz_type="histogram_v2",
+        semantic_view=SemanticView(id=1),
+    )
     error: pytest.ExceptionInfo[BadRequest]
     with (
         patch(

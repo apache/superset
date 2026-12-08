@@ -54,6 +54,7 @@ from superset.mcp_service.chart.schemas import (
     GanttChartConfig,
     GaugeChartConfig,
     HandlebarsChartConfig,
+    HeatmapChartConfig,
     HistogramChartConfig,
     MCP_DASHBOARD_TIME_FILTER_SUBJECT,
     MixedTimeseriesChartConfig,
@@ -74,6 +75,10 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     resolve_exact_first_casefold,
 )
 from superset.mcp_service.common.error_schemas import DatasetContext
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    tool_error_message,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 from superset.utils.core import DatasourceType, FilterOperator, remove_duplicates
@@ -227,13 +232,14 @@ def validate_chart_dataset(
         )
 
     except (AttributeError, ValueError, RuntimeError, SQLAlchemyError) as e:
-        logger.exception("Error validating chart dataset %s: %s", datasource_id, e)
+        summary = f"Error validating dataset (ID: {datasource_id})"
+        log_tool_exception(summary, e, dataset_id=datasource_id)
         return DatasetValidationResult(
             is_valid=False,
             dataset_id=datasource_id,
             dataset_name=None,
             warnings=[],
-            error=f"Error validating dataset (ID: {datasource_id}): {str(e)}",
+            error=tool_error_message(summary, e),
         )
 
 
@@ -2841,6 +2847,27 @@ def scrub_dataset_bound_form_data(
     }
 
 
+def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
+    """Map heatmap config to Superset form_data (viz_type ``heatmap_v2``).
+
+    Matches the frontend Heatmap buildQuery contract: an ``x_axis`` column and
+    a single ``groupby`` Y column form the two axes, one ``metric`` colours
+    the cells, and ``normalize_across`` selects the rank-normalization range.
+    The Y axis is a single-select ``groupby`` (not a list).
+    """
+    form_data: Dict[str, Any] = {
+        "viz_type": "heatmap_v2",
+        "x_axis": config.x_axis.name,
+        "groupby": config.y_axis.name,
+        "metric": create_metric_object(config.metric),
+        "normalize_across": config.normalize_across,
+        "normalized": config.normalized,
+        "row_limit": config.row_limit,
+    }
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
+
+
 def map_radar_config(config: RadarChartConfig) -> Dict[str, Any]:
     """Map radar config to Superset form_data (viz_type ``radar``).
 
@@ -3526,6 +3553,14 @@ def _bubble_chart_what(config: BubbleChartConfig) -> str:
     x_label = config.x.label or config.x.name or config.x.sql_expression
     y_label = config.y.label or config.y.name or config.y.sql_expression
     return f"{config.entity.name}: {x_label} vs {y_label}"
+
+
+def _heatmap_chart_what(config: HeatmapChartConfig) -> str:
+    """Build the 'what' portion for a heatmap chart name."""
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{config.x_axis.name} vs {config.y_axis.name} by {metric_label}"
 
 
 def _radar_chart_what(config: RadarChartConfig) -> str:

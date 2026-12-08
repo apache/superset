@@ -879,3 +879,71 @@ def test_pinot_function_names_preserved(function_name: str, sample_args: str) ->
     assert function_name.upper() in generated.upper(), (
         f"Function {function_name} not preserved in output: {generated}"
     )
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        (
+            "SELECT DATEDIFF('DAY', start_ts, end_ts) FROM events",
+            "SELECT DATEDIFF('DAY', start_ts, end_ts) FROM events",
+        ),
+        (
+            "SELECT dateDiff('hour', start_ts, end_ts) FROM events",
+            "SELECT DATEDIFF('HOUR', start_ts, end_ts) FROM events",
+        ),
+        (
+            "SELECT DATEDIFF('MINUTE', CAST(a AS TIMESTAMP), NOW()) FROM events",
+            "SELECT DATEDIFF('MINUTE', CAST(a AS TIMESTAMP), NOW()) FROM events",
+        ),
+    ],
+)
+def test_pinot_datediff_roundtrip(sql: str, expected: str) -> None:
+    """
+    Test that Pinot's three-argument DATEDIFF(unit, start, end) keeps all of its
+    arguments when parsed and generated back.
+
+    The MySQL dialect only knows the two-argument DATEDIFF(end, start), and used to
+    drop the end timestamp, which Pinot then rejects.
+    """
+    assert sqlglot.parse_one(sql, Pinot).sql(dialect=Pinot) == expected
+
+
+@pytest.mark.parametrize(
+    "read,sql,expected",
+    [
+        # MySQL's DATEDIFF(end, start) counts days
+        (
+            "mysql",
+            "SELECT DATEDIFF(end_ts, start_ts)",
+            "DATEDIFF('DAY', start_ts, end_ts)",
+        ),
+        (
+            "trino",
+            "SELECT DATE_DIFF('day', start_ts, end_ts)",
+            "DATEDIFF('DAY', start_ts, end_ts)",
+        ),
+    ],
+)
+def test_pinot_datediff_from_other_dialects(read: str, sql: str, expected: str) -> None:
+    """
+    Test that a date difference from another dialect keeps its meaning (end - start)
+    when generated as Pinot SQL.
+    """
+    assert expected in sqlglot.transpile(sql, read=read, write=Pinot)[0]
+
+
+def test_pinot_datediff_to_other_dialects() -> None:
+    """
+    Test that Pinot's DATEDIFF keeps its meaning when generated for other dialects.
+    """
+    sql = "SELECT DATEDIFF('DAY', start_ts, end_ts) FROM events"
+    parsed = sqlglot.parse_one(sql, Pinot)
+
+    assert (
+        parsed.sql(dialect="mysql") == "SELECT DATEDIFF(end_ts, start_ts) FROM events"
+    )
+    assert (
+        parsed.sql(dialect="trino")
+        == "SELECT DATE_DIFF('DAY', start_ts, end_ts) FROM events"
+    )
