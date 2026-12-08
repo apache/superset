@@ -63,6 +63,20 @@ test('description input has an accessible name', async () => {
   expect(await screen.findByLabelText('Tag description')).toBeInTheDocument();
 });
 
+test('requires a non-blank name to create a tag', () => {
+  render(<TagModal {...mockedProps} />);
+  const name = screen.getByRole('textbox', { name: 'Tag name' });
+  const save = screen.getByRole('button', { name: 'Save' });
+
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: '   ' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: '\u00A0\uFEFF' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: ' Sales ' } });
+  expect(save).toBeEnabled();
+});
+
 test.each(['Cancel', 'Save', 'Close'])(
   'reopening the create form after %s clears the name and chart',
   async action => {
@@ -176,4 +190,27 @@ test('renders correctly in edit mode', () => {
   expect(screen.getByPlaceholderText(/name of your tag/i)).toHaveValue(
     editTag.name,
   );
+});
+
+test('requires a non-blank name to edit a tag', () => {
+  fetchMock.get(fetchEditFetchObjects, [[]]);
+  const user = { id: 1, first_name: 'Joe', last_name: 'Smith' };
+  const editTag: Tag = {
+    id: 1,
+    name: 'Test Tag',
+    description: 'A test tag',
+    type: 'dashboard',
+    changed_on_delta_humanized: '',
+    created_on_delta_humanized: '',
+    created_by: user,
+    changed_by: user,
+  };
+
+  render(<TagModal {...mockedProps} editTag={editTag} />);
+  const name = screen.getByRole('textbox', { name: 'Tag name' });
+  const save = screen.getByRole('button', { name: 'Save' });
+
+  expect(save).toBeEnabled();
+  fireEvent.change(name, { target: { value: '   ' } });
+  expect(save).toBeDisabled();
 });

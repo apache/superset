@@ -552,15 +552,32 @@ class RLSAsPredicateTransformer(RLSTransformer):
         if not predicate:
             return node
 
+        # A table in parentheses, ``(tbl)`` or ``((tbl)) AS t``, and the table heading
+        # a parenthesised join group, ``(tbl JOIN other ON ...)``, parse as a
+        # ``Subquery`` wrapping the table. Attach the predicate where the outermost
+        # wrapper sits, as for a bare table, qualified by the name visible there.
+        table_alias = node.args.get("alias")
+        target: exp.Expression = node
+        while isinstance(target.parent, exp.Subquery) and target.arg_key == "this":
+            target = target.parent
+            if wrapper_alias := target.args.get("alias"):
+                if node.args.get("joins"):
+                    # The alias names the whole join group and hides the table's
+                    # own name, so no qualifier reaches only this table's columns.
+                    raise ValueError(
+                        "Cannot apply a predicate to a table heading an aliased "
+                        "join group"
+                    )
+                table_alias = wrapper_alias
+
         # Qualify with the parsed alias node, not the ``node.alias`` string (which drops
         # quoting and could inject SQL); use the table when the alias has no name.
-        table_alias = node.args.get("alias")
         qualifier = (table_alias and table_alias.this) or node.this
         for column in predicate.find_all(exp.Column):
             column.set("table", qualifier.copy())
 
-        if isinstance(node.parent, exp.From):
-            select = node.parent.parent
+        if isinstance(target.parent, exp.From):
+            select = target.parent.parent
             if where := select.args.get("where"):
                 predicate = exp.And(
                     this=predicate,
@@ -568,14 +585,19 @@ class RLSAsPredicateTransformer(RLSTransformer):
                 )
             select.set("where", exp.Where(this=predicate))
 
-        elif isinstance(node.parent, exp.Join):
-            join = node.parent
+        elif isinstance(target.parent, exp.Join):
+            join = target.parent
             if on := join.args.get("on"):
                 predicate = exp.And(
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
             join.set("on", predicate)
+
+        else:
+            raise ValueError(
+                "Cannot apply a predicate to a table read outside FROM or JOIN"
+            )
 
         return node
 
@@ -4582,20 +4604,24 @@ def process_jinja_sql(
             globals=processor.env.globals,
         )
         # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
+        # neutralization (e.g. via a subscript or dynamic attribute lookup)
+        # does not execute during this render. Every namespace holding them
+        # is stubbed, not only the processor's own: some processors expose
+        # the same macros under a second name (``presto`` on Trino, ``hive``
+        # on Spark).
         context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
+        for name, value in list(context.items()):
+            if isinstance(value, dict) and any(
+                callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+            ):
+                context[name] = {
+                    key: (
+                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
+                        if key in PARTITION_MACRO_NAMES and callable(macro)
+                        else macro
+                    )
+                    for key, macro in value.items()
+                }
         rendered_sql = template.render(context)
 
     parsed_script = SQLScript(

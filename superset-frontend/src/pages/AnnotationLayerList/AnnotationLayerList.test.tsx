@@ -162,7 +162,7 @@ test('sends only editable fields when saving the same layer twice', async () => 
 test.each(['Add', 'Save'])(
   'disables %s for a whitespace-only annotation layer name',
   async action => {
-    const layer = mocklayers[1];
+    const [, layer] = mocklayers;
     renderAnnotationLayersList();
 
     if (action === 'Save') {

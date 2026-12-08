@@ -94,6 +94,7 @@ async def _validate_non_destructive_sql(
             from superset.jinja_context import get_template_processor
 
             tp = get_template_processor(database=database)
+            tp.set_default_location(request.catalog, request.schema_name)
             sql_to_check = tp.process_template(request.sql, **template_params)
 
             script = SQLScript(sql_to_check, database.db_engine_spec.engine)
