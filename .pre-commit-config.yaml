@@ -92,6 +92,10 @@ repos:
       - id: check-yaml
         exclude: ^helm/superset/templates/
       - id: debug-statements
+      - id: detect-private-key
+        # PEM header strings used as placeholders, UI hints and synthetic
+        # test values, not real keys.
+        exclude: ^tests/|\.test\.tsx$|^superset/translations/|^docs/user_docs_versioned_docs/version-6\.0\.0/configuration/databases\.mdx$|^superset-frontend/src/features/databases/DatabaseModal/DatabaseConnectionForm/EmbeddedCredentialsField\.tsx$
       - id: end-of-file-fixer
         exclude: .*/lerna\.json$|^docs/static/img/logos/
       - id: trailing-whitespace
