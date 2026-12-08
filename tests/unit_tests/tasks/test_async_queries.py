@@ -920,7 +920,7 @@ def test_log_async_query_event_without_request_context(
     logged: list[dict[str, Any]] = []
 
     class StubLogger(AbstractEventLogger):
-        def log(self, user_id, action, *args, **kwargs):  # type: ignore[no-untyped-def]
+        def log(self, user_id, action, *args, **kwargs):
             logged.append({"action": action, **kwargs})
 
     stub = StubLogger()
