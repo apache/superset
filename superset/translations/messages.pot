@@ -8424,6 +8424,9 @@ msgstr ""
 msgid "Ignore time"
 msgstr ""
 
+msgid "Ignore unrecognized fields and import the rest"
+msgstr ""
+
 msgid "Image (PNG) embedded in email"
 msgstr ""
 
@@ -8487,6 +8490,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
+msgstr ""
 
 msgid "In"
 msgstr ""
@@ -11373,6 +11380,9 @@ msgstr ""
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
 msgstr ""
 
+msgid "Partition time-series options are not yet supported on semantic views. Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 
@@ -12639,6 +12649,9 @@ msgid "Reset your %(app_name)s password"
 msgstr ""
 
 msgid "Resize"
+msgstr ""
+
+msgid "Resize column"
 msgstr ""
 
 #, python-format
@@ -15998,6 +16011,9 @@ msgstr ""
 msgid "The query returned no data"
 msgstr ""
 
+msgid "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size."
+msgstr ""
+
 #, python-format
 msgid "The query was killed after %(sqllab_timeout)s seconds. It might be too complex, or the database might be under heavy load."
 msgstr ""
@@ -16944,6 +16960,9 @@ msgid "This field is used as a unique identifier to attach the calculated dimens
 msgstr ""
 
 msgid "This field is used as a unique identifier to attach the metric to charts. It is also used as the alias in the SQL query."
+msgstr ""
+
+msgid "This file contains fields this version of Superset does not recognize"
 msgstr ""
 
 msgid "This file is not a supported dashboard export. Re-export the dashboard from a compatible Superset version, then retry with the new ZIP file."
@@ -18113,6 +18132,9 @@ msgstr ""
 msgid "Use a log scale for the Y-axis"
 msgstr ""
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr ""
 
@@ -19005,6 +19027,9 @@ msgid "Y Axis Format"
 msgstr ""
 
 msgid "Y Axis Label"
+msgstr ""
+
+msgid "Y Axis Log Scale"
 msgstr ""
 
 msgid "Y Axis Minimum Interval"
