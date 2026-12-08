@@ -28,10 +28,36 @@ logger = logging.getLogger(__name__)
 
 HashAlgorithm = Literal["md5", "sha256"]
 
+
+def md5_non_security(data: bytes = b"") -> Any:
+    """
+    An MD5 hash object for digests that carry no security claim.
+
+    Cache keys, checksums and legacy UUID namespaces need a specific digest
+    value, not a strong one. ``usedforsecurity=False`` says so, which lets
+    OpenSSL resolve MD5 from the default provider rather than the FIPS one;
+    without it every MD5 call raises ``UnsupportedDigestmodError`` on a
+    FIPS-enabled host. The digest produced is byte-for-byte the same, so
+    values stored by earlier versions still match.
+
+    Note this covers a FIPS *policy* that gates MD5. A build that drops MD5
+    from its provider set altogether still rejects these calls, so anything
+    that may legitimately change its digest (as opposed to reproducing a
+    stored one) should prefer SHA-256 outright.
+
+    Args:
+        data: Optional initial data to hash
+
+    Returns:
+        A hashlib MD5 hash object
+    """
+    return hashlib.md5(data, usedforsecurity=False)
+
+
 # Hash function lookup table for efficient dispatch
 _HASH_FUNCTIONS: dict[str, Callable[[bytes], str]] = {
     "sha256": lambda data: hashlib.sha256(data).hexdigest(),
-    "md5": lambda data: hashlib.md5(data).hexdigest(),  # noqa: S324
+    "md5": lambda data: md5_non_security(data).hexdigest(),
 }
 
 
