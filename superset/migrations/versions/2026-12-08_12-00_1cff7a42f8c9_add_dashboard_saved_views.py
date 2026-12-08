@@ -17,7 +17,7 @@
 """add dashboard_saved_views table
 
 Revision ID: 1cff7a42f8c9
-Revises: e399e0f6519e
+Revises: c74a534819bf
 Create Date: 2026-12-08 12:00:00.000000
 
 """
@@ -42,7 +42,7 @@ from superset.utils.core import MediumText
 
 # revision identifiers, used by Alembic.
 revision = "1cff7a42f8c9"
-down_revision = "e399e0f6519e"
+down_revision = "c74a534819bf"
 
 TABLE_NAME = "dashboard_saved_views"
 

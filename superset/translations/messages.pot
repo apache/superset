@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-08 04:16+0000\n"
+"POT-Creation-Date: 2026-12-08 18:26+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,12 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
-msgstr ""
 
 #, python-format
 msgid ""
@@ -306,6 +300,10 @@ msgstr ""
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid "%(username)s is named in %(setting)s; change that setting before deleting the account."
 msgstr ""
 
 #, python-format
@@ -1494,6 +1492,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -3165,6 +3166,14 @@ msgstr ""
 
 #, python-format
 msgid "Cached %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
 msgstr ""
 
 msgid "Calculate contribution per series or row"
@@ -6370,6 +6379,12 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
 msgstr ""
 
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
+msgstr ""
+
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
 msgstr ""
 
@@ -8975,6 +8990,9 @@ msgid "Jinja templating"
 msgstr ""
 
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
+msgstr ""
+
+msgid "Join"
 msgstr ""
 
 msgid "July"
@@ -12329,6 +12347,9 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
@@ -13480,6 +13501,12 @@ msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
@@ -15072,6 +15099,9 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
+msgid "Superset needs at least one active administrator, and this is the last one."
+msgstr ""
+
 msgid "Supported databases"
 msgstr ""
 
@@ -16520,6 +16550,9 @@ msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
@@ -19325,6 +19358,9 @@ msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
+msgstr ""
+
+msgid "You cannot delete your own account."
 msgstr ""
 
 #, python-format
