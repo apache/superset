@@ -41,9 +41,11 @@ exactly.
 After splicing, the result is parsed again and checked: every read that has
 predicates must have them ``AND``-ed into the condition that filters it (its
 ``SELECT``'s ``WHERE``, or its join's ``ON``). A statement whose reads can't be
-filtered that way (a parenthesised table read, ``FROM (t)``, for example)
-raises ``RLSSpliceError``, and ``SQLStatement.apply_rls`` then filters it with
-the AST-based sub-query method instead.
+filtered that way (a parenthesised table read, ``FROM (t)``, a table alias
+that renames its columns, ``t AS x(a, b)``, or a predicate holding a
+sub-query, for example) raises ``RLSSpliceError``, and
+``SQLStatement.apply_rls`` then filters it with the AST-based sub-query method
+instead.
 
 Known limitations:
   - SQL that fails to parse under the chosen dialect raises a ``ParseError``
@@ -100,6 +102,8 @@ _CLAUSE_ENDS = {
     TokenType.UNION,
     TokenType.INTERSECT,
     TokenType.EXCEPT,
+    # the end of the statement, which a comment can follow
+    TokenType.SEMICOLON,
 }
 
 _JOIN_STARTS = {
@@ -357,6 +361,12 @@ def _qualify_predicate(
     alias (or name), mirroring ``RLSAsPredicateTransformer``.
     """
     predicate = sqlglot.and_(*predicates)
+    if predicate.find(exp.Query):
+        # Qualifying every column would also qualify the sub-query's own
+        # columns with the table's alias, changing which table they read.
+        raise RLSSpliceError(
+            f"The predicate for table {table_node.name} holds a sub-query"
+        )
     table_alias = table_node.args.get("alias")
     qualifier = (table_alias and table_alias.this) or table_node.this
     for column in predicate.find_all(exp.Column):
@@ -444,7 +454,7 @@ def apply_rls_splice(
     check_tokenizations_agree(sql, dialect)
     resolved_dialect = sqlglot.Dialect.get_or_raise(dialect)
     tokens = list(resolved_dialect.tokenize(sql))
-    tree = sqlglot.parse_one(sql, dialect=dialect)
+    tree = _parse_single_statement(sql, dialect)
     reads = find_rls_reads(tree, rules, dialect)
     if not reads:
         return sql, False
@@ -454,6 +464,26 @@ def apply_rls_splice(
     )
     _check_inserted_text(check_tokenizations_agree(result, dialect), inserted)
     return result, True
+
+
+def _parse_single_statement(sql: str, dialect: DialectType) -> exp.Expression:
+    """
+    Parse ``sql`` as exactly one statement.
+
+    A comment after the statement's ``;`` parses as an extra ``Semicolon``
+    expression, which ``parse_one`` would wrap with the statement in a
+    ``Block``; such trailing expressions are dropped here.
+
+    :raises RLSSpliceError: When ``sql`` doesn't hold exactly one statement.
+    """
+    statements = [
+        statement
+        for statement in sqlglot.parse(sql, dialect=dialect)
+        if statement is not None and not isinstance(statement, exp.Semicolon)
+    ]
+    if len(statements) != 1:
+        raise RLSSpliceError("Splicing needs exactly one statement")
+    return statements[0]
 
 
 def _apply_splices(
@@ -536,6 +566,15 @@ def _splices_for_reads(
         parent = source.parent
         select = parent.parent if parent else None
         _check_read_shape(source, select)
+        if (
+            isinstance(parent, (exp.From, exp.Join))
+            and isinstance(select, exp.Select)
+            and not _where_filters_read(parent, select)
+        ):
+            raise RLSSpliceError(
+                f"Table {source.name} is on the null-supplying side of a later "
+                "outer join"
+            )
         if isinstance(parent, exp.From) and isinstance(select, exp.Select):
             _, ends, predicates = where_groups.setdefault(id(select), (select, [], []))
             ends.append(table_end)
@@ -587,13 +626,17 @@ def _check_read_shape(source: exp.Table, select: exp.Expression | None) -> None:
     Refuse reads whose rows a condition next to them doesn't describe.
 
     ``PIVOT``, ``UNPIVOT``, ``TABLESAMPLE`` and ``MATCH_RECOGNIZE`` change the
-    rows the ``WHERE`` (or ``ON``) sees.
+    rows the ``WHERE`` (or ``ON``) sees, and an alias that renames the table's
+    columns, ``t AS x(a, b)``, changes what the predicate's column names refer
+    to.
 
     :raises RLSSpliceError: For such a read.
     """
+    alias = source.args.get("alias")
     if (
         source.args.get("pivots")
         or source.args.get("sample")
+        or (alias is not None and alias.args.get("columns"))
         or (isinstance(select, exp.Select) and select.args.get("match"))
     ):
         raise RLSSpliceError(f"No condition to extend for table {source.name}")
@@ -639,6 +682,31 @@ def _join_takes_no_condition(
         return False
     previous = [token for token in tokens if token.end < min(starts)]
     return bool(previous) and previous[-1].token_type == TokenType.COMMA
+
+
+def _where_filters_read(
+    parent: exp.From | exp.Join,
+    select: exp.Select,
+) -> bool:
+    """
+    Does a ``WHERE`` condition on the read in ``parent`` keep the same rows as
+    filtering the table before the join?
+
+    It doesn't when a ``RIGHT`` or ``FULL`` join follows the read in its
+    ``SELECT``: that join adds rows with the read's columns all ``NULL``, which
+    the ``WHERE`` would then drop. A read in a join's ``ON`` isn't affected, as
+    the ``ON`` filters the table before the later join.
+    """
+    joins = select.args.get("joins") or []
+    if isinstance(parent, exp.Join):
+        if parent.args.get("on") is not None or not _is_inner_join(parent):
+            return True
+        position = next(
+            (index for index, join in enumerate(joins) if join is parent),
+            len(joins),
+        )
+        joins = joins[position + 1 :]
+    return all(join.side not in {"RIGHT", "FULL"} for join in joins)
 
 
 def _is_inner_join(join: exp.Join) -> bool:
@@ -759,7 +827,11 @@ def _filtering_condition(node: exp.Table) -> exp.Expression | None:
         parent.args.get("on") is not None or not _is_inner_join(parent)
     ):
         return parent.args.get("on") if _on_restricts_table(parent) else None
-    if isinstance(parent, (exp.From, exp.Join)) and (where := select.args.get("where")):
+    if (
+        isinstance(parent, (exp.From, exp.Join))
+        and _where_filters_read(parent, select)
+        and (where := select.args.get("where"))
+    ):
         return where.this
     return None
 
@@ -891,7 +963,8 @@ def _find_where_splice(
     """
     kind, idx = _scan_until_scope_boundary(tokens, anchor, stop_at_join=False)
     if trailing_clauses and (
-        idx is None or tokens[idx].token_type == TokenType.R_PAREN
+        idx is None
+        or tokens[idx].token_type in {TokenType.R_PAREN, TokenType.SEMICOLON}
     ):
         raise RLSSpliceError("No position for the WHERE clause")
     if kind == "where" and idx is not None:

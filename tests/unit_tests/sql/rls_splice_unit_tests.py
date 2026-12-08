@@ -19,7 +19,7 @@ import pytest
 import sqlglot
 from sqlglot import Dialect, exp
 
-from superset.sql.parse import SQLStatement, Table
+from superset.sql.parse import RLSMethod, SQLStatement, Table
 from superset.sql.rls_splice import (
     _after_previous_token,
     _apply_splices,
@@ -454,3 +454,34 @@ def test_verify_rls_splice_checks_spliced_text() -> None:
             None,
             spliced_sql=spliced,
         )
+
+
+def test_apply_rls_splice_refuses_more_than_one_statement() -> None:
+    """
+    Splicing needs exactly one statement; a comment after its ``;`` is fine.
+    """
+    rules = _rules({Table("t"): ["org = 1"]})
+    with pytest.raises(RLSSpliceError, match="exactly one statement"):
+        apply_rls_splice("SELECT 1; SELECT * FROM t", rules)
+    assert apply_rls_splice("SELECT * FROM t; -- done", rules) == (
+        "SELECT * FROM t WHERE t.org = 1; -- done",
+        True,
+    )
+
+
+def test_apply_rls_splice_falls_back_when_no_read_is_spliced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    When splicing reports nothing to filter but the statement has reads with
+    predicates, ``apply_rls`` uses the sub-query method instead.
+    """
+    monkeypatch.setattr(
+        "superset.sql.rls_splice.apply_rls_splice",
+        lambda sql, rules, dialect=None: (sql, False),
+    )
+    statement = SQLStatement("SELECT * FROM t", "postgresql")
+    assert statement.apply_rls(
+        None, None, {Table("t"): ["org = 1"]}, RLSMethod.AS_PREDICATE_SPLICE
+    )
+    assert "org = 1" in statement.format()

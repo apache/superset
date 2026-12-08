@@ -3738,6 +3738,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         from superset.sql.rls_splice import (
             apply_rls_splice,
+            find_rls_reads,
             RLSRules,
             RLSSpliceError,
             verify_rls_splice,
@@ -3759,6 +3760,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 self._source_sql, rules, dialect=self._dialect
             )
             if not applied:
+                if find_rls_reads(self._parsed, rules, self._dialect):
+                    # The statement has reads to filter, but the source text
+                    # gave none: filter it with the sub-query method instead.
+                    return None
                 # Nothing to filter: keep the statement as written.
                 self._raw_sql = self._source_sql
                 self._raw_sql_key = self._tree_key()

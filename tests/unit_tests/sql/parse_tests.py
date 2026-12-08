@@ -11258,12 +11258,21 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
         "SELECT * FROM a FULL JOIN secret ON a.id = secret.id",
         "SELECT * FROM a FULL OUTER JOIN secret ON a.id = secret.id",
         "SELECT * FROM a JOIN b ON a.id = b.id RIGHT JOIN secret ON b.id = secret.id",
+        # a ``WHERE`` condition drops the rows a later ``RIGHT``/``FULL`` join
+        # adds with the table's columns all ``NULL``
+        "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id",
+        "SELECT * FROM secret FULL JOIN a ON a.id = secret.id",
+        "SELECT * FROM secret LEFT JOIN b ON 1 = 1 RIGHT JOIN a ON 1 = 1",
+        "SELECT * FROM a CROSS JOIN secret RIGHT JOIN b ON a.id = b.id",
+        "SELECT * FROM a, secret FULL JOIN b ON a.id = b.id",
     ],
 )
 def test_splice_outer_join_preserved_side_uses_subquery(sql: str) -> None:
     """
     An ``ON`` condition doesn't remove rows from the preserved side of an outer
-    join, so a table there is filtered with the sub-query method.
+    join, and a ``WHERE`` condition removes the rows a later ``RIGHT`` or
+    ``FULL`` join adds for a table on its null-supplying side, so such a table
+    is filtered with the sub-query method.
     """
     rules = {Table("secret", "public"): ["tenant_id = 42"]}
     statement, applied = _splice(sql, rules)
@@ -11285,13 +11294,8 @@ def test_splice_outer_join_preserved_side_uses_subquery(sql: str) -> None:
             "WHERE secret.tenant_id = 42",
         ),
         (
-            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id",
-            "SELECT * FROM secret RIGHT JOIN a ON a.id = secret.id "
-            "WHERE secret.tenant_id = 42",
-        ),
-        (
-            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id",
-            "SELECT * FROM secret FULL JOIN a ON a.id = secret.id "
+            "SELECT * FROM a RIGHT JOIN b ON a.id = b.id CROSS JOIN secret",
+            "SELECT * FROM a RIGHT JOIN b ON a.id = b.id CROSS JOIN secret "
             "WHERE secret.tenant_id = 42",
         ),
     ],
@@ -11299,7 +11303,8 @@ def test_splice_outer_join_preserved_side_uses_subquery(sql: str) -> None:
 def test_splice_outer_join_predicate_placement(sql: str, expected: str) -> None:
     """
     A table on the null-supplying side of a ``LEFT`` join takes its predicate in
-    the ``ON``; a ``FROM`` table takes it in the ``WHERE``.
+    the ``ON``; a ``FROM`` or ``CROSS JOIN`` table that no later ``RIGHT`` or
+    ``FULL`` join follows takes it in the ``WHERE``.
     """
     statement, applied = _splice(sql, {Table("secret", "public"): ["tenant_id = 42"]})
     assert applied
