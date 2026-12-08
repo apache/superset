@@ -7008,7 +7008,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         is_native_date = isinstance(sql_type, sa.Date) and not isinstance(
             sql_type, sa.DateTime
         )
-        offset_hours = 0
+        offset_hours: float = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
                 self.db_engine_spec,
