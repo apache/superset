@@ -167,6 +167,7 @@ export default function transformProps(
     showProgress,
     overlap,
     roundCap,
+    showAxisLabel = true,
     showAxisTick,
     showSplitLine,
     splitNumber,
@@ -346,6 +347,7 @@ export default function transformProps(
     },
   };
   const axisLabel = {
+    show: showAxisLabel,
     distance: -axisLabelDistance,
     fontSize,
     formatter: numberFormatter,

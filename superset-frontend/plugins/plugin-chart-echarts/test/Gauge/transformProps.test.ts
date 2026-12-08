@@ -820,6 +820,123 @@ describe('Min/Max calculation and axis labels', () => {
 
     expect(series.max).toBeGreaterThan(series.min);
   });
+
+  test('defaults axisLabel.show to true when showAxisLabel is omitted (legacy charts) or true', () => {
+    const queriesData = [{ colnames: ['count'], data: [{ count: 50 }] }];
+
+    const legacyProps = new ChartProps({
+      formData: {
+        ...baseFormData,
+        minVal: 0,
+        maxVal: 100,
+      },
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const legacyResult = transformProps(legacyProps as EchartsGaugeChartProps);
+    const [legacySeries] = (legacyResult.echartOptions as any).series;
+    expect(legacySeries.axisLabel.show).toBe(true);
+
+    const explicitProps = new ChartProps({
+      formData: {
+        ...baseFormData,
+        minVal: 0,
+        maxVal: 100,
+        showAxisLabel: true,
+      },
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const explicitResult = transformProps(
+      explicitProps as EchartsGaugeChartProps,
+    );
+    const [explicitSeries] = (explicitResult.echartOptions as any).series;
+    expect(explicitSeries.axisLabel.show).toBe(true);
+
+    const undefinedProps = new ChartProps({
+      formData: {
+        ...baseFormData,
+        minVal: 0,
+        maxVal: 100,
+        showAxisLabel: undefined,
+      },
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+    const undefinedResult = transformProps(
+      undefinedProps as EchartsGaugeChartProps,
+    );
+    const [undefinedSeries] = (undefinedResult.echartOptions as any).series;
+    expect(undefinedSeries.axisLabel.show).toBe(true);
+  });
+
+  test('sets axisLabel.show to false when showAxisLabel is false while keeping detail and title intact', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: false,
+      groupby: ['year'],
+    };
+    const queriesData = [
+      {
+        colnames: ['year', 'count'],
+        data: [{ year: 2024, count: 50 }],
+      },
+    ];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.axisLabel.show).toBe(false);
+    expect(series.detail).toBeDefined();
+    expect(series.data[0].detail.show).not.toBe(false);
+    expect(series.data[0].title.show).not.toBe(false);
+    expect(series.data[0].name).toBe('year: 2024');
+  });
+
+  test('keeps axisLabel.show false when intervals are configured while preserving interval arc colors', () => {
+    const formData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: false,
+      intervals: '50,100',
+      intervalColors: ['#ff0000', '#00ff00'],
+    };
+    const queriesData = [{ colnames: ['count'], data: [{ count: 50 }] }];
+
+    const chartProps = new ChartProps({
+      formData,
+      width: 800,
+      height: 600,
+      queriesData,
+      theme: supersetTheme,
+    });
+
+    const result = transformProps(chartProps as EchartsGaugeChartProps);
+    const [series] = (result.echartOptions as any).series;
+
+    expect(series.axisLabel.show).toBe(false);
+    expect(series.axisLine.lineStyle.color).toEqual([
+      [0.5, '#ff0000'],
+      [1, '#00ff00'],
+    ]);
+  });
 });
 
 describe('getIntervalBoundsAndColors', () => {
