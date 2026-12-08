@@ -51,7 +51,7 @@ const SqlAlchemyTab = ({
     <>
       <StyledInputContainer>
         <div className="control-label">
-          {t('Display Name')}
+          {t('Display name')}
           <span className="required">*</span>
         </div>
         <div className="input-container">

@@ -53,3 +53,15 @@ test('labels the Athena S3 field as the query results location', () => {
   ).toBeInTheDocument();
   expect(screen.getByRole('textbox')).not.toBeRequired();
 });
+
+test('descriptive help sits in the label tooltip, not under the field', () => {
+  renderField('account', true);
+
+  expect(screen.getByText('Account identifier')).toBeInTheDocument();
+  expect(
+    screen.queryByText(
+      'Copy the identifier of the account you are trying to connect to.',
+    ),
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Show info tooltip')).toBeInTheDocument();
+});

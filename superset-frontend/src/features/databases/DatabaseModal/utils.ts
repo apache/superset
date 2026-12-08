@@ -65,3 +65,10 @@ export function normalizeMetadataCacheTimeouts<
     metadata_cache_timeout: normalized,
   }) as T;
 }
+
+/**
+ * Ref callback that scrolls an element into view when it mounts, so an error
+ * rendered at the end of a long form isn't left below the fold.
+ */
+export const revealOnMount = (element: HTMLElement | null) =>
+  element?.scrollIntoView?.({ block: 'nearest' });

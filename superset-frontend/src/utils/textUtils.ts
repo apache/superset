@@ -20,8 +20,14 @@ export interface SupersetTextConfig {
   DB_IMAGES?: Record<string, string>;
   DB_CONNECTION_ALERTS?: {
     DEFAULT?: {
+      /** Popover title and text when `popover_*` aren't set. */
       message?: string;
       description?: string;
+      /** The quiet step 2 line and the link that opens the IP list. */
+      lead?: string;
+      link?: string;
+      popover_title?: string;
+      popover_description?: string;
     };
     ADD_DATABASE?: {
       message?: string;

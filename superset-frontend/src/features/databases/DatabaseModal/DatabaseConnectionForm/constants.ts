@@ -43,26 +43,26 @@ import { DRUID_ENGINE, DRUID_FORM_FIELD_MAP } from './DruidParameters';
 import { MSSQL_ENGINE, MSSQL_FORM_FIELD_MAP } from './MssqlParameters';
 import SSHTunnelSwitch from '../SSHTunnelSwitch';
 
+// Same order as the semantic layer form: credentials, connection details,
+// options, and the display name last.
 export const FormFieldOrder = [
+  'username',
+  'password',
+  'access_token',
+  'credentials_info',
+  'service_account_info',
   'host',
   'port',
+  // Account before database, as in the Snowflake semantic layer form.
+  'account',
   'database',
   'materializedb_cluster',
   'default_catalog',
   'default_schema',
-  'username',
-  'password',
-  'access_token',
   'http_path',
   'http_path_field',
-  'database_name',
   'project_id',
   'catalog',
-  'credentials_info',
-  'service_account_info',
-  'query',
-  'encryption',
-  'account',
   'warehouse',
   'role',
   'aws_access_key_id',
@@ -71,9 +71,12 @@ export const FormFieldOrder = [
   's3_staging_dir',
   'schema_name',
   'work_group',
+  'query',
+  'encryption',
   'ssh',
   'oauth2_client_info',
   'embedded_credentials',
+  'database_name',
 ];
 
 const extensionsRegistry = getExtensionsRegistry();

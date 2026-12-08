@@ -22,11 +22,11 @@ import { DatabaseParameters, FieldPropTypes } from '../../types';
 
 const FIELD_TEXT_MAP = {
   account: {
-    label: t('Account'),
-    helpText: t(
+    label: t('Account identifier'),
+    tooltip: t(
       'Copy the identifier of the account you are trying to connect to.',
     ),
-    placeholder: t('e.g. xy12345.us-east-2.aws'),
+    placeholder: t('e.g. myorg-myaccount'),
   },
   materializedb_cluster: {
     label: t('Cluster'),
@@ -40,7 +40,7 @@ const FIELD_TEXT_MAP = {
   },
   role: {
     label: t('Role'),
-    placeholder: t('e.g. AccountAdmin'),
+    placeholder: t('e.g. analyst'),
     className: 'form-group-w-50',
   },
   aws_access_key_id: {
@@ -63,7 +63,7 @@ const FIELD_TEXT_MAP = {
     className: 'form-group-w-50',
   },
   work_group: {
-    label: t('Work Group'),
+    label: t('Work group'),
     placeholder: t('e.g. primary'),
     className: 'form-group-w-50',
   },
@@ -89,7 +89,9 @@ export const validatedInputField = ({
     validationMethods={{ onBlur: getValidation }}
     errorMessage={validationErrors?.[field]}
     placeholder={FIELD_TEXT_MAP[field as FieldTextMapKey].placeholder}
-    helpText={FIELD_TEXT_MAP[field as 'account']?.helpText}
+    helpText={FIELD_TEXT_MAP[field as 's3_staging_dir']?.helpText}
+    hasTooltip={!!FIELD_TEXT_MAP[field as 'account']?.tooltip}
+    tooltipText={FIELD_TEXT_MAP[field as 'account']?.tooltip}
     label={FIELD_TEXT_MAP[field as FieldTextMapKey].label || field}
     onChange={changeMethods.onParametersChange}
     className={FIELD_TEXT_MAP[field as 'warehouse' | 'role'].className || field}
