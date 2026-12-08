@@ -1069,7 +1069,9 @@ def test_find_by_uuids_share_locks_prerequisites(mocker: MockerFixture) -> None:
 
     assert TaskDAO.find_by_uuids([TASK_UUID]) == []
 
-    query.filter.return_value.with_for_update.assert_called_once_with(read=True)
+    query.filter.return_value.with_for_update.assert_called_once_with(
+        read=True, key_share=True
+    )
 
 
 def test_find_unclaimed_returns_only_old_pending_tasks_no_worker_picked_up(

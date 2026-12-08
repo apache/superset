@@ -135,7 +135,7 @@ class TaskPruneCommand(BaseCommand):
                 db.session.execute(
                     pending_dependents.where(
                         TaskDependency.depends_on_task_id.in_(batch_ids)
-                    ).with_for_update(read=True)
+                    )
                 )
                 .scalars()
                 .all()

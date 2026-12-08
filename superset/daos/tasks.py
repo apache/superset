@@ -729,7 +729,10 @@ class TaskDAO(BaseDAO[Task]):
         # Share-lock so TaskPruneCommand cannot delete a prerequisite (and
         # cascade away the new edge) before the submitting transaction commits.
         return (
-            cls._query().filter(Task.uuid.in_(uuids)).with_for_update(read=True).all()
+            cls._query()
+            .filter(Task.uuid.in_(uuids))
+            .with_for_update(read=True, key_share=True)
+            .all()
         )
 
     @classmethod
