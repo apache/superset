@@ -60,6 +60,11 @@ export type SavedViewsState = {
   maxCount: number;
   /** The view whose selections were last applied; null for the dashboard default. */
   activeViewId: string | null;
+  /**
+   * The active view's selections as they were applied, without any that had
+   * to be skipped. Changes are measured against these.
+   */
+  activeSelections: Record<string, DataMask> | null;
   /** True while the dashboard shows the default view it was opened with. */
   openedWithDefault: boolean;
   partialApply: PartialApply | null;

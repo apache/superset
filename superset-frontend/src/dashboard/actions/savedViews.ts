@@ -119,6 +119,7 @@ export const savedViewActivated = (
   type: SAVED_VIEW_ACTIVATED,
   dashboardId,
   viewId: resolved?.view.id ?? null,
+  selections: resolved?.data_mask ?? null,
   openedWithDefault,
   partialApply:
     resolved && resolved.skipped.length
@@ -244,6 +245,7 @@ export const createSavedView =
       type: SAVED_VIEW_ACTIVATED,
       dashboardId,
       viewId: view.id,
+      selections: view.data_mask,
     });
     return view;
   };

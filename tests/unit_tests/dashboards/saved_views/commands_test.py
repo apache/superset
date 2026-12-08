@@ -393,6 +393,31 @@ def test_resolve_skips_removed_filters_and_missing_values(
     ]
 
 
+def test_resolve_ignores_removed_filters_the_view_left_empty(
+    dashboard: Any, as_user: Any, session: Session
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    empty = {"extraFormData": {}, "filterState": {"value": None}, "ownState": {}}
+    view = _create("Empty quarter", {FILTER_QUARTER: empty})
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                _select_filter(FILTER_REGION, "Region", "region"),
+            ]
+        }
+    )
+    session.commit()
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert resolved.skipped == []
+    assert resolved.data_mask == {}
+
+
 def test_resolve_drops_filter_when_no_saved_value_is_left(
     dashboard: Any, as_user: Any, mocker: MockerFixture
 ):

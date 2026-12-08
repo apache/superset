@@ -289,26 +289,15 @@ export default function SavedViewsControl({
           },
         ]
       : []),
+    { type: 'divider' },
+    {
+      type: 'group',
+      key: 'saved-views-help',
+      label: atLimit
+        ? t('You can save up to %s views on a dashboard.', maxCount)
+        : t('★ = opens by default for you. Only you see your views.'),
+    },
   ];
-
-  const renderPopup = (menu: ReactNode) => (
-    <div>
-      {menu}
-      <Typography.Text
-        type="secondary"
-        css={css`
-          display: block;
-          padding: ${theme.sizeUnit * 2}px ${theme.sizeUnit * 3}px;
-          font-size: ${theme.fontSizeSM}px;
-          background: ${theme.colorBgElevated};
-        `}
-      >
-        {atLimit
-          ? t('You can save up to %s views on a dashboard.', maxCount)
-          : t('★ = opens by default for you. Only you see your views.')}
-      </Typography.Text>
-    </div>
-  );
 
   if (!available || !dashboardId || !getNativeFilters(filters).length) {
     return null;
@@ -327,7 +316,6 @@ export default function SavedViewsControl({
         ],
       }}
       trigger={['click']}
-      popupRender={renderPopup}
     >
       {trigger}
     </Dropdown>

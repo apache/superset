@@ -109,7 +109,7 @@ test('hasChangesFromView compares applied values with the view', () => {
     'NATIVE_FILTER-region': { filterState: { value: ['APAC'] } },
   });
 
-  expect(hasChangesFromView(filters, applied, apac)).toBe(false);
+  expect(hasChangesFromView(filters, applied, apac.data_mask)).toBe(false);
   // Against the dashboard default, APAC differs from EMEA.
   expect(hasChangesFromView(filters, applied, null)).toBe(true);
   expect(
@@ -119,7 +119,7 @@ test('hasChangesFromView compares applied values with the view', () => {
         ...applied,
         'NATIVE_FILTER-quarter': { id: 'q', filterState: { value: ['Q1'] } },
       } as DataMaskStateWithId,
-      apac,
+      apac.data_mask,
     ),
   ).toBe(true);
 });

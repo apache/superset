@@ -86,19 +86,17 @@ const normalizeValue = (value: unknown): string | null => {
 };
 
 /**
- * Whether the applied native filter values differ from a view's, or from the
- * dashboard default when `view` is null. Filters that pick their first value
- * on their own are not counted against an empty default.
+ * Whether the applied native filter values differ from a view's selections,
+ * or from the dashboard default when `selections` is null. Filters that pick
+ * their first value on their own are not counted against an empty default.
  */
 export const hasChangesFromView = (
   filters: Filters,
   dataMask: DataMaskStateWithId,
-  view: SavedView | null,
+  selections: Record<string, DataMask> | null,
 ): boolean =>
   getNativeFilters(filters).some(filter => {
-    const baseline = view
-      ? (view.data_mask[filter.id] ?? filter.defaultDataMask)
-      : filter.defaultDataMask;
+    const baseline = selections?.[filter.id] ?? filter.defaultDataMask;
     const expected = normalizeValue(baseline?.filterState?.value);
     const actual = normalizeValue(dataMask[filter.id]?.filterState?.value);
     if (
@@ -127,7 +125,16 @@ export const summarizeSelections = (
   filters: Filters,
   filterNames: Record<string, string> = {},
 ): string => {
-  const parts = Object.entries(selections).flatMap(([filterId, mask]) => {
+  // The dashboard's filter order first, then filters it no longer has.
+  const order = Object.keys(filters);
+  const rank = (filterId: string) => {
+    const index = order.indexOf(filterId);
+    return index === -1 ? order.length : index;
+  };
+  const entries = Object.entries(selections).sort(
+    ([a], [b]) => rank(a) - rank(b),
+  );
+  const parts = entries.flatMap(([filterId, mask]) => {
     const value = describeValue(mask);
     if (value === null) return [];
     const name = filters[filterId]?.name ?? filterNames[filterId] ?? filterId;

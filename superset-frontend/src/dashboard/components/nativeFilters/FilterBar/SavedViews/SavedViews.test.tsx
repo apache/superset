@@ -418,3 +418,41 @@ test('the default view bar offers the dashboard default', async () => {
     screen.queryByTestId('saved-view-default-banner'),
   ).not.toBeInTheDocument();
 });
+
+test('a partially applied view is not marked as changed', async () => {
+  const resolvedUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}/resolved`;
+  const stored: SavedView = {
+    ...apac,
+    data_mask: {
+      [REGION]: { filterState: { value: ['APAC', 'Oceania'] } },
+    },
+  };
+  fetchMock.get(resolvedUrl, {
+    result: {
+      view: stored,
+      data_mask: { [REGION]: { filterState: { value: ['APAC'] } } },
+      skipped: [
+        {
+          filter_id: REGION,
+          filter_name: 'Region',
+          reason: 'values_missing',
+          values: ['Oceania'],
+        },
+      ],
+    },
+  });
+  const { store } = renderControl(
+    FilterBarOrientation.Vertical,
+    stateWith({ savedViews: { views: [stored] } }),
+  );
+
+  await userEvent.click(screen.getByTestId('saved-views-trigger'));
+  await userEvent.click(await screen.findByText('APAC weekly'));
+
+  await waitFor(() =>
+    expect(store.getState().dashboardSavedViews.partialApply?.viewId).toBe(
+      apac.id,
+    ),
+  );
+  expect(screen.queryByTestId('saved-views-changed')).not.toBeInTheDocument();
+});

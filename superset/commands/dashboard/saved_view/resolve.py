@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SELECT_FILTER_TYPE = "filter_select"
+NO_TIME_RANGE = "No filter"
 # Bound on the narrowed value searches one resolution may run when a column
 # has more distinct values than a single page holds.
 MAX_VALUE_SEARCHES = 10
@@ -169,6 +170,14 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         return missing
 
 
+def _has_value(mask: dict[str, Any]) -> bool:
+    """Whether a saved selection holds a value, rather than an empty filter."""
+    value = (mask.get("filterState") or {}).get("value")
+    if isinstance(value, list):
+        return any(item is not None for item in value)
+    return value not in (None, "", NO_TIME_RANGE)
+
+
 def _without_values(mask: dict[str, Any], missing: list[Any]) -> dict[str, Any]:
     """Return a copy of a select filter's mask without the missing values."""
     result = copy.deepcopy(mask)
@@ -197,6 +206,9 @@ def resolve_view(
     for filter_id, mask in view.data_mask.items():
         conf = configs.get(filter_id)
         if conf is None:
+            if not _has_value(mask):
+                # The view only kept this filter empty; nothing is lost.
+                continue
             skipped.append(
                 {
                     "filter_id": filter_id,

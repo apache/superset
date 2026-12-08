@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { DataMask } from '@superset-ui/core';
 import type {
   PartialApply,
   SavedView,
@@ -42,6 +43,7 @@ export type SavedViewsAction =
       type: typeof SAVED_VIEW_ACTIVATED;
       dashboardId: number;
       viewId: string | null;
+      selections?: Record<string, DataMask> | null;
       openedWithDefault?: boolean;
       partialApply?: PartialApply | null;
     }
@@ -54,6 +56,7 @@ export const initialSavedViewsState: SavedViewsState = {
   views: [],
   maxCount: 25,
   activeViewId: null,
+  activeSelections: null,
   openedWithDefault: false,
   partialApply: null,
 };
@@ -85,9 +88,9 @@ export default function savedViewsReducer(
         loaded: true,
         views,
         maxCount: action.maxCount,
-        activeViewId: views.some(view => view.id === current.activeViewId)
-          ? current.activeViewId
-          : null,
+        ...(views.some(view => view.id === current.activeViewId)
+          ? {}
+          : { activeViewId: null, activeSelections: null }),
       };
     }
     case SAVED_VIEW_UPSERTED: {
@@ -98,7 +101,14 @@ export default function savedViewsReducer(
             ? { ...view, is_default: false }
             : view,
         );
-      return { ...state, views: sortViews([...others, action.view]) };
+      return {
+        ...state,
+        views: sortViews([...others, action.view]),
+        activeSelections:
+          state.activeViewId === action.view.id
+            ? action.view.data_mask
+            : state.activeSelections,
+      };
     }
     case SAVED_VIEW_REMOVED:
       return {
@@ -106,6 +116,8 @@ export default function savedViewsReducer(
         views: state.views.filter(view => view.id !== action.viewId),
         activeViewId:
           state.activeViewId === action.viewId ? null : state.activeViewId,
+        activeSelections:
+          state.activeViewId === action.viewId ? null : state.activeSelections,
         openedWithDefault:
           state.activeViewId === action.viewId
             ? false
@@ -119,6 +131,7 @@ export default function savedViewsReducer(
       return {
         ...forDashboard(state, action.dashboardId),
         activeViewId: action.viewId,
+        activeSelections: action.viewId ? (action.selections ?? null) : null,
         openedWithDefault: action.openedWithDefault ?? false,
         partialApply: action.partialApply ?? null,
       };

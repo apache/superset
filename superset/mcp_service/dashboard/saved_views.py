@@ -104,8 +104,14 @@ def summarize_selections(
     filter_names: dict[str, str],
 ) -> str:
     """Describe selections as 'Region: EMEA · Quarter: Q4'."""
+    order = list(configs)
+
+    def rank(filter_id: str) -> int:
+        # The dashboard's filter order first, then filters it no longer has.
+        return order.index(filter_id) if filter_id in order else len(order)
+
     parts = []
-    for filter_id, mask in data_mask.items():
+    for filter_id, mask in sorted(data_mask.items(), key=lambda item: rank(item[0])):
         if (value := _describe(mask)) is None:
             continue
         name = (configs.get(filter_id) or {}).get("name") or filter_names.get(
