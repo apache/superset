@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from typing import Any, Callable, get_args, Iterable, Literal
 
@@ -60,6 +61,9 @@ CELERY_URLS = {
 }
 # What clear() on a cache in the same Redis db would drop for each Celery URL.
 CELERY_DATA = {"broker_url": "queued Celery tasks", "result_backend": "task results"}
+COORDINATION = "DISTRIBUTED_COORDINATION_CONFIG"
+# Connect and read timeout for the one-off client that reads Redis INFO.
+REDIS_INFO_TIMEOUT_SECONDS = 2
 # Caches Superset needs to work, and what breaks without a usable backend.
 REQUIRED_CACHES = {
     "FILTER_STATE_CACHE_CONFIG": "Dashboard filter state is not kept",
@@ -170,6 +174,33 @@ def _celery_setting(names: tuple[str, ...]) -> str:
     return ""
 
 
+def _celery_redis_urls() -> list[tuple[str, str, tuple[str, int] | None]]:
+    """
+    (label, url, endpoint) of each Celery URL that points at Redis; the
+    endpoint is ``None`` when the URL does not parse.
+    """
+    import redis
+
+    found = []
+    for label, names in CELERY_URLS.items():
+        url = _celery_setting(names)
+        # Kombu's socket form (redis+socket://) is not checked.
+        if not url.startswith(("redis://", "rediss://")):
+            continue
+        try:
+            endpoint = _endpoint(redis.from_url(url))
+        except Exception:  # pylint: disable=broad-except
+            endpoint = None
+        found.append((label, url, endpoint))
+    return found
+
+
+def _join(labels: list[str]) -> str:
+    return (
+        labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+    )
+
+
 # ---- Cache ----------------------------------------------------------------
 
 
@@ -256,21 +287,12 @@ def check_shared_keyspace() -> list[Result]:
     caches only an explicit ``""`` matters; a cachelib ``RESULTS_BACKEND`` has
     no prefix unless ``key_prefix`` is passed.
     """
-    import redis
-
     results = []
     celery: dict[tuple[str, int], list[str]] = {}
-    for label, names in CELERY_URLS.items():
-        url = _celery_setting(names)
-        # Kombu's socket form (redis+socket://) is not checked.
-        if not url.startswith(("redis://", "rediss://")):
-            continue
-        try:
-            endpoint = _endpoint(redis.from_url(url))
-        except Exception:  # pylint: disable=broad-except
+    for label, url, endpoint in _celery_redis_urls():
+        if endpoint is None:
             results.append(Result(INFO, f"Could not parse Celery {label} {url}."))
-            continue
-        if endpoint:
+        else:
             celery.setdefault(endpoint, []).append(label)
 
     caches = [(name, _cache_backend(name)) for name in CACHE_CONFIGS]
@@ -310,6 +332,138 @@ register_check(
         "Cache",
         "Redis keys shared with Celery",
         check_shared_keyspace,
+    )
+)
+
+
+def _redis_info(client: Any) -> Any:
+    """``INFO memory`` from a one-off client with short timeouts and no retries."""
+    import redis
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+
+    pool = client.connection_pool
+    one_off = redis.ConnectionPool(
+        connection_class=pool.connection_class,
+        **{
+            **pool.connection_kwargs,
+            "socket_connect_timeout": REDIS_INFO_TIMEOUT_SECONDS,
+            "socket_timeout": REDIS_INFO_TIMEOUT_SECONDS,
+            "retry": Retry(NoBackoff(), 0),
+        },
+    )
+    try:
+        return redis.Redis(connection_pool=one_off).info("memory")
+    finally:
+        one_off.disconnect()
+
+
+def _eviction_sensitive_servers() -> dict[str, list[str]]:
+    """
+    Redis servers that also hold keys eviction must not drop: the Celery broker's
+    queues and the coordination backend's locks. Keyed by server, since the
+    eviction policy covers all of its databases.
+    """
+    servers: dict[str, list[str]] = defaultdict(list)
+    for label, _, endpoint in _celery_redis_urls():
+        if label == "broker_url" and endpoint:
+            servers[endpoint[0]].append("the Celery broker")
+    coordination = cache_manager.distributed_coordination
+    # A Sentinel or Cluster coordination backend has no fixed server to compare.
+    if isinstance(coordination, RedisCache) and not isinstance(
+        coordination, (RedisClusterCache, RedisSentinelCache)
+    ):
+        if endpoint := _endpoint(getattr(coordination, "_write_client", None)):
+            servers[endpoint[0]].append(COORDINATION)
+    return servers
+
+
+def check_redis_memory() -> list[Result]:
+    others = _eviction_sensitive_servers()
+    results = []
+    coordination = cache_manager.distributed_coordination
+    if isinstance(coordination, (RedisClusterCache, RedisSentinelCache)):
+        kind = "Cluster" if isinstance(coordination, RedisClusterCache) else "Sentinel"
+        results.append(
+            Result(
+                INFO,
+                f"{COORDINATION} uses {kind}, so whether a cache server's eviction "
+                "can drop its locks is not checked.",
+            )
+        )
+    # Cache names per server, since one INFO call covers all of them.
+    servers: dict[str, tuple[Any, list[str]]] = {}
+    for name in CACHE_CONFIGS:
+        backend = _cache_backend(name)
+        if isinstance(backend, (RedisClusterCache, RedisSentinelCache)):
+            kind = type(backend).__name__
+            results.append(Result(INFO, f"{name}: {kind} is not inspected."))
+            continue
+        if not isinstance(backend, RedisCache):
+            continue
+        client = getattr(backend, "_write_client", None)
+        endpoint = _endpoint(client)
+        if endpoint is None:
+            results.append(Result(INFO, f"{name}: no Redis client to inspect."))
+            continue
+        servers.setdefault(endpoint[0], (client, []))[1].append(name)
+    for server, (client, names) in servers.items():
+        label = _join(names)
+        try:
+            info = _redis_info(client)
+        except Exception as ex:  # pylint: disable=broad-except
+            results.append(Result(INFO, f"{label}: could not read INFO memory: {ex}"))
+            continue
+        if not isinstance(info, dict) or "maxmemory_policy" not in info:
+            results.append(Result(INFO, f"{label}: INFO memory reply not recognized."))
+            continue
+        results.append(_memory_result(label, info, others.get(server, [])))
+    return results or [Result(OK, "No Redis cache backend to inspect.")]
+
+
+def _memory_result(name: str, info: dict[str, Any], others: list[str]) -> Result:
+    policy = info["maxmemory_policy"]
+    used = info.get("used_memory_human", "?")
+    usage = f"{used} of {info.get('maxmemory_human', '?')}"
+    if not info.get("maxmemory"):
+        return Result(
+            INFO,
+            f"{name}: Redis has no maxmemory limit (using {used}). It grows until "
+            "the host runs out of memory.",
+            "Set maxmemory and an eviction policy.",
+        )
+    if others:
+        # Evicting any key could drop queued tasks or locks.
+        if policy.startswith("allkeys"):
+            return Result(
+                WARN,
+                f"{name}: maxmemory_policy is {policy} ({usage}) on a server that "
+                f"also holds {_join(others)}, which eviction can remove.",
+                "Move the caches to their own Redis instance, or use a volatile-* "
+                "policy.",
+            )
+        return Result(
+            OK,
+            f"{name}: maxmemory_policy is {policy} ({usage}), shared with "
+            f"{_join(others)}.",
+        )
+    if policy == "noeviction":
+        return Result(
+            WARN,
+            f"{name}: maxmemory_policy is noeviction ({usage}). Cache writes fail "
+            "when Redis is full.",
+            "Use an evicting policy such as allkeys-lru.",
+        )
+    return Result(OK, f"{name}: maxmemory_policy is {policy} ({usage}).")
+
+
+register_check(
+    Check(
+        "redis-memory",
+        "Cache",
+        "Redis memory limit and eviction policy",
+        check_redis_memory,
+        needs=frozenset({"network"}),
     )
 )
 

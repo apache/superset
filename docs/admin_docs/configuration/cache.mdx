@@ -675,7 +675,8 @@ deployments where low latency and reduced database load are important.
 
 `superset doctor` checks the cache settings on this page and prints one line per finding with a
 status (`ok`, `info`, `warn` or `fail`), a message and a suggested fix. Without `--write`, the
-checks only read configuration: they open no connections, query no database and write nothing.
+checks write nothing. `redis-memory` connects to each Redis cache server with a short timeout to
+read `INFO memory`; the other checks only read configuration.
 
 ```bash
 superset doctor
@@ -686,6 +687,7 @@ superset doctor
 | `cache-backends` | The backend of each cache config. `NullCache` is a warning for `DATA_CACHE_CONFIG` (chart results are never cached) and for `FILTER_STATE_CACHE_CONFIG`, `EXPLORE_FORM_DATA_CACHE_CONFIG`, `CHART_QUERY_CANCEL_CACHE_CONFIG` and `EXTENSIONS_EPHEMERAL_STORAGE`, which Superset needs for filter state, Explore form data, the Stop button and extension state. A per-process `SimpleCache` on those four is reported as info. |
 | `cache-write` | Only with `--write`: writes, reads and deletes a short-lived `superset_doctor_` key on each cache that is not `NullCache`, including `SupersetMetastoreCache` caches, which write to the metadata database. A lost value or an error is a failure. |
 | `shared-keyspace` | A cache with an empty key prefix (`CACHE_KEY_PREFIX = ""`, or a SQL Lab `RESULTS_BACKEND` built without `key_prefix`) on the Redis database of the Celery broker or result backend. Superset itself never calls `clear()` on a cache, but if anything does (a shell, a script or an extension), it runs `FLUSHDB` and also drops queued Celery tasks or task results. Without a `CACHE_KEY_PREFIX`, flask-caching uses `flask_cache_`, which is fine. Caches that share the same non-empty prefix are also fine. Sentinel and Cluster caches, the distributed coordination backend and `redis+socket://` Celery URLs are not checked. |
+| `redis-memory` | `maxmemory_policy` and memory use from `INFO memory`, read once per Redis server, for all the caches on it, with a 2 second timeout and no retries. No `maxmemory` limit is info. `noeviction` with a limit is a warning, since cache writes then fail when Redis is full, unless the same server also holds the Celery broker or `DISTRIBUTED_COORDINATION_CONFIG`; there an `allkeys-*` policy is the warning, since it can evict queued tasks or locks. Sentinel and Cluster caches are reported as not inspected, and a Sentinel or Cluster coordination backend is reported as info, since its server is not compared. |
 | `async-queries` | With `GLOBAL_ASYNC_QUERIES` enabled, a data cache that workers and web servers cannot share: `SimpleCache` is a warning, and `FileSystemCache` needs the same `CACHE_DIR` on every web server and worker. With `NullCache`, async is refused and chart requests run synchronously (info). |
 
 Options:

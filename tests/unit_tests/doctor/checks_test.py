@@ -24,6 +24,7 @@ import pytest
 from flask import current_app, Flask
 from flask_caching import Cache
 from flask_caching.backends import FileSystemCache, NullCache, SimpleCache
+from flask_caching.backends.rediscache import RedisClusterCache, RedisSentinelCache
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -352,6 +353,140 @@ def test_shared_keyspace_malformed_url_is_info(mocker: MockerFixture) -> None:
     )
 
 
+# ---- redis memory ---------------------------------------------------------
+
+
+def _memory(mocker: MockerFixture, **info: Any) -> MagicMock:
+    return mocker.patch.object(
+        checks,
+        "_redis_info",
+        return_value={"used_memory_human": "10M", "maxmemory_human": "1G", **info},
+    )
+
+
+@pytest.mark.parametrize(
+    "broker, info, status",
+    [
+        (None, {"maxmemory": 1, "maxmemory_policy": "noeviction"}, WARN),
+        (None, {"maxmemory": 1, "maxmemory_policy": "allkeys-lru"}, OK),
+        (None, {"maxmemory": 0, "maxmemory_policy": "noeviction"}, INFO),
+        # The same server also holds the Celery queue, in another db.
+        ("redis://r/5", {"maxmemory": 1, "maxmemory_policy": "noeviction"}, OK),
+        ("redis://r/5", {"maxmemory": 1, "maxmemory_policy": "allkeys-lru"}, WARN),
+        ("redis://r/5", {"maxmemory": 1, "maxmemory_policy": "volatile-lru"}, OK),
+        # Another server.
+        ("redis://q/0", {"maxmemory": 1, "maxmemory_policy": "allkeys-lru"}, OK),
+    ],
+)
+def test_redis_memory_policy(
+    mocker: MockerFixture, broker: str | None, info: dict[str, Any], status: str
+) -> None:
+    _celery(mocker, {"broker_url": broker})
+    _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
+    _memory(mocker, **info)
+
+    (result,) = checks.check_redis_memory()
+    assert result.status == status
+    if broker and status == WARN:
+        assert "also holds the Celery broker" in result.message
+        assert "volatile-*" in result.fix
+
+
+@pytest.mark.parametrize(
+    "kind, statuses",
+    [(None, [WARN]), ("Sentinel", [INFO, OK]), ("Cluster", [INFO, OK])],
+)
+def test_redis_memory_coordination_backend(
+    mocker: MockerFixture, kind: str | None, statuses: list[str]
+) -> None:
+    """Locks of a coordination backend on the same server can be evicted."""
+    from superset.coordination.cache_backend import (
+        RedisCacheBackend,
+        RedisSentinelCacheBackend,
+    )
+    from superset.utils.cache_manager import CacheManager
+
+    coordination = {
+        "Sentinel": MagicMock(spec=RedisSentinelCacheBackend),
+        "Cluster": MagicMock(spec=RedisClusterCache),
+    }.get(kind or "", None) or RedisCacheBackend(host="r", port=6379, db=3)
+    mocker.patch.object(
+        CacheManager,
+        "distributed_coordination",
+        new_callable=PropertyMock,
+        return_value=coordination,
+    )
+    _celery(mocker, None)
+    _backends(mocker, DATA_CACHE_CONFIG=_redis(CACHE_REDIS_HOST="r"))
+    _memory(mocker, maxmemory=1, maxmemory_policy="allkeys-lru")
+
+    results = checks.check_redis_memory()
+    assert _statuses(results) == statuses
+    if kind:
+        assert results[0].message.startswith(
+            f"DISTRIBUTED_COORDINATION_CONFIG uses {kind}"
+        )
+    else:
+        assert "also holds DISTRIBUTED_COORDINATION_CONFIG" in results[0].message
+
+
+def test_redis_memory_errors_are_info_and_redacted(mocker: MockerFixture) -> None:
+    _celery(mocker, None)
+    _backends(mocker, DATA_CACHE_CONFIG=_redis())
+    mocker.patch.object(
+        checks, "_redis_info", side_effect=OSError("redis://:pw@r/0 refused")
+    )
+
+    (result,) = checks.check_redis_memory()
+    assert result.status == INFO
+    assert result.message == (
+        "DATA_CACHE_CONFIG: could not read INFO memory: redis://***@r/0 refused"
+    )
+
+
+def test_redis_memory_groups_caches_per_server_and_skips_cluster_and_sentinel(
+    mocker: MockerFixture,
+) -> None:
+    _celery(mocker, None)
+    _backends(
+        mocker,
+        CACHE_CONFIG=_redis(CACHE_REDIS_DB=1),
+        DATA_CACHE_CONFIG=_redis(CACHE_REDIS_DB=2),
+        THUMBNAIL_CACHE_CONFIG=MagicMock(spec=RedisClusterCache),
+        FILTER_STATE_CACHE_CONFIG=MagicMock(spec=RedisSentinelCache),
+    )
+    info = _memory(mocker, maxmemory=1, maxmemory_policy="allkeys-lru")
+
+    results = checks.check_redis_memory()
+    assert _statuses(results) == [INFO, INFO, OK]
+    assert results[2].message.startswith("CACHE_CONFIG and DATA_CACHE_CONFIG: ")
+    info.assert_called_once()
+
+
+def test_redis_memory_without_redis(mocker: MockerFixture) -> None:
+    _celery(mocker, None)
+    _backends(mocker, DATA_CACHE_CONFIG=SimpleCache())
+    info = _memory(mocker)
+
+    assert _statuses(checks.check_redis_memory()) == [OK]
+    info.assert_not_called()
+
+
+def test_redis_info_uses_short_timeouts_without_retries(
+    mocker: MockerFixture,
+) -> None:
+    import redis
+
+    pool = mocker.spy(redis, "ConnectionPool")
+
+    with pytest.raises(redis.ConnectionError):
+        checks._redis_info(redis.Redis(host="127.0.0.1", port=1))  # noqa: SLF001
+
+    kwargs = pool.call_args.kwargs
+    assert kwargs["socket_connect_timeout"] == kwargs["socket_timeout"] == 2
+    assert kwargs["retry"].get_retries() == 0
+
+
 # ---- async ----------------------------------------------------------------
 
 
@@ -535,5 +670,6 @@ def test_builtin_checks_are_registered() -> None:
         "cache-backends",
         "cache-write",
         "shared-keyspace",
+        "redis-memory",
         "async-queries",
     ]
