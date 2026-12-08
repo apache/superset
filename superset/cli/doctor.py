@@ -44,11 +44,17 @@ COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
     is_flag=True,
     help="Also run checks that write, such as a test key on each cache.",
 )
+@click.option(
+    "--verbose", "-v", is_flag=True, help="List the objects behind a finding."
+)
 @click.option("--strict", is_flag=True, help="Exit with 1 when a check warns.")
-def doctor(check_ids: tuple[str, ...], write: bool, strict: bool) -> None:
+def doctor(
+    check_ids: tuple[str, ...], write: bool, verbose: bool, strict: bool
+) -> None:
     """Check the deployment's cache configuration.
 
-    Without --write nothing is written. Exits with 1 when a check fails, or
+    Without --write nothing is written; some checks read the metadata database
+    or Redis INFO. Exits with 1 when a check fails, or
     warns with --strict.
     """
     # Validated here, not with click.Choice, so DOCTOR_EXTRA_CHECKS ids work.
@@ -65,9 +71,10 @@ def doctor(check_ids: tuple[str, ...], write: bool, strict: bool) -> None:
             f"Unknown check {', '.join(unknown)}. Choose from {', '.join(known)}.",
             param_hint="'--check'",
         )
-    results = run_checks(check_ids, write=write, checks=checks)
+    results = run_checks(check_ids, write=write, verbose=verbose, checks=checks)
 
     width = max((len(r.check) for r in results), default=0)
+    indent = " " * (width + 10)
     area = None
     for result in results:
         if result.area != area:
@@ -76,7 +83,9 @@ def doctor(check_ids: tuple[str, ...], write: bool, strict: bool) -> None:
         status = click.style(f"{result.status:<6}", fg=COLORS[result.status])
         click.echo(f"  {status}{result.check:<{width}}  {result.message}")
         if result.fix:
-            click.echo(f"{' ' * (width + 10)}fix: {result.fix}")
+            click.echo(f"{indent}fix: {result.fix}")
+        for detail in result.details:
+            click.echo(f"{indent}- {detail}")
     counts = {s: sum(r.status == s for r in results) for s in (FAIL, WARN, INFO)}
     warnings = f"{counts[WARN]} warning{'' if counts[WARN] == 1 else 's'}"
     click.echo(f"\n{counts[FAIL]} failed, {warnings}, {counts[INFO]} info.")

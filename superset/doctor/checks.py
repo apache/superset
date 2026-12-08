@@ -72,6 +72,8 @@ REQUIRED_CACHES = {
     "EXTENSIONS_EPHEMERAL_STORAGE": "Extension state is not kept",
 }
 
+# Most details a result keeps; the rest is summarized as "and N more".
+MAX_DETAILS = 50
 # Control characters, such as a newline in a chart title, would break the output.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SECRETS = [
@@ -104,7 +106,11 @@ class Result:
     def __post_init__(self) -> None:
         object.__setattr__(self, "message", redact(self.message))
         object.__setattr__(self, "fix", redact(self.fix))
-        object.__setattr__(self, "details", tuple(map(redact, self.details)))
+        details = tuple(self.details)
+        if len(details) > MAX_DETAILS:
+            more = f"and {len(details) - MAX_DETAILS} more"
+            details = (*details[:MAX_DETAILS], more)
+        object.__setattr__(self, "details", tuple(map(redact, details)))
 
 
 # What a check touches: only config and the backends cache_manager built, the
@@ -193,6 +199,10 @@ def _celery_redis_urls() -> list[tuple[str, str, tuple[str, int] | None]]:
             endpoint = None
         found.append((label, url, endpoint))
     return found
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _join(labels: list[str]) -> str:
@@ -464,6 +474,59 @@ register_check(
         "Redis memory limit and eviction policy",
         check_redis_memory,
         needs=frozenset({"network"}),
+    )
+)
+
+
+# ---- Cache timeouts --------------------------------------------------------
+
+
+def check_cache_timeouts() -> list[Result]:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.constants import CACHE_DISABLED_TIMEOUT
+    from superset.models.core import Database
+    from superset.models.slice import Slice
+
+    sources: list[tuple[str, Any, Any, Any]] = [
+        ("chart", Slice, Slice.cache_timeout, Slice.slice_name),
+        ("dataset", SqlaTable, SqlaTable._cache_timeout, SqlaTable.table_name),  # noqa: SLF001
+        ("database", Database, Database.cache_timeout, Database.database_name),
+    ]
+    meanings = {
+        0: ("never expires", "Set a finite timeout unless the data never changes."),
+        CACHE_DISABLED_TIMEOUT: (
+            "bypasses the cache, so every load queries the database",
+            "Clear the timeout to inherit the default unless caching must be off.",
+        ),
+    }
+    results = []
+    for timeout, (meaning, fix) in meanings.items():
+        counts, details = [], []
+        for noun, model, column, name in sources:
+            # Fetches only the matching ids and names; no COUNT over the table.
+            rows = db.session.query(model.id, name).filter(column == timeout).all()
+            if rows:
+                counts.append(_plural(len(rows), noun))
+                details += [f"{noun} {row_id}: {row_name}" for row_id, row_name in rows]
+        if counts:
+            results.append(
+                Result(
+                    INFO,
+                    f"{', '.join(counts)} with cache_timeout {timeout} ({meaning}).",
+                    fix,
+                    tuple(details),
+                )
+            )
+    return results or [Result(OK, "No chart, dataset or database sets 0 or -1.")]
+
+
+register_check(
+    Check(
+        "cache-timeouts",
+        "Cache timeouts",
+        "Cache timeouts of 0 or -1",
+        check_cache_timeouts,
+        needs=frozenset({"metadata_db"}),
     )
 )
 

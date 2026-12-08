@@ -86,7 +86,10 @@ def test_check_option_reaches_runner(mocker: MockerFixture) -> None:
 
     assert result.exit_code == 0, result.output
     run.assert_called_once_with(
-        ("async-queries", "cache-backends"), write=False, checks=mocker.ANY
+        ("async-queries", "cache-backends"),
+        write=False,
+        verbose=False,
+        checks=mocker.ANY,
     )
 
 
@@ -94,7 +97,25 @@ def test_write_option_reaches_runner(mocker: MockerFixture) -> None:
     result, run = _invoke(mocker, [], "--write")
 
     assert result.exit_code == 0, result.output
-    run.assert_called_once_with((), write=True, checks=mocker.ANY)
+    run.assert_called_once_with((), write=True, verbose=False, checks=mocker.ANY)
+
+
+def test_verbose_option_prints_details(mocker: MockerFixture) -> None:
+    results = [
+        CheckResult(
+            INFO,
+            "Two charts.",
+            check="cache-timeouts",
+            area="Cache",
+            details=("chart 1: Sales", "chart 2: Costs"),
+        )
+    ]
+    result, run = _invoke(mocker, results, "-v")
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once_with((), write=False, verbose=True, checks=mocker.ANY)
+    lines = result.output.splitlines()
+    assert lines[2:4] == [" " * 24 + "- chart 1: Sales", " " * 24 + "- chart 2: Costs"]
 
 
 def test_unknown_check_is_a_usage_error(mocker: MockerFixture) -> None:

@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock
@@ -487,6 +488,73 @@ def test_redis_info_uses_short_timeouts_without_retries(
     assert kwargs["retry"].get_retries() == 0
 
 
+# ---- database-backed checks -----------------------------------------------
+
+
+@pytest.fixture
+def objects(session: Session) -> dict[str, Any]:
+    from superset import db
+    from superset.connectors.sqla.models import Database, SqlaTable
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    Dashboard.metadata.create_all(session.get_bind())
+    database = Database(database_name="warehouse", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="sales", database=database, cache_timeout=-1)
+    plain = SqlaTable(table_name="plain", database=database)
+    db.session.add_all([dataset, plain])
+    db.session.flush()
+
+    def chart(name: str, table: SqlaTable, **kwargs: Any) -> Slice:
+        return Slice(
+            slice_name=name,
+            datasource_id=table.id,
+            datasource_type="table",
+            **kwargs,
+        )
+
+    forever = chart("forever", plain, cache_timeout=0)
+    deleted = chart("deleted", plain, cache_timeout=0, deleted_at=datetime(2026, 1, 1))
+    short = chart("short", plain, cache_timeout=10)
+    inherits = chart("inherits", plain)
+    bypass = chart("bypass", dataset)
+
+    def dashboard(title: str, metadata: str, slices: list[Slice]) -> Dashboard:
+        return Dashboard(dashboard_title=title, json_metadata=metadata, slices=slices)
+
+    db.session.add_all(
+        [
+            dashboard("Ops", '{"refresh_frequency": 10}', [short]),
+            dashboard("Daily", '{"refresh_frequency": 300}', [inherits, forever]),
+            dashboard("Live", '{"refresh_frequency": 30}', [bypass]),
+            dashboard("Broken", "{refresh_frequency", [inherits]),
+            dashboard("Off", '{"refresh_frequency": 0}', [inherits]),
+            deleted,
+        ]
+    )
+    db.session.flush()
+    return {"database": database}
+
+
+def test_cache_timeouts(objects: dict[str, Any]) -> None:
+    zero, bypass = checks.check_cache_timeouts()
+
+    # The soft-deleted chart is not counted.
+    assert (zero.status, bypass.status) == (INFO, INFO)
+    assert zero.message.startswith("1 chart with cache_timeout 0 (never expires)")
+    assert bypass.message.startswith("1 dataset with cache_timeout -1")
+    assert [d.split(": ")[1] for d in zero.details] == ["forever"]
+    assert [d.split(": ")[1] for d in bypass.details] == ["sales"]
+
+
+def test_cache_timeouts_ok(session: Session) -> None:
+    from superset.models.dashboard import Dashboard
+
+    Dashboard.metadata.create_all(session.get_bind())
+
+    assert _statuses(checks.check_cache_timeouts()) == [OK]
+
+
 # ---- async ----------------------------------------------------------------
 
 
@@ -585,6 +653,15 @@ def test_details_are_redacted() -> None:
     assert result.details == ("db redis://***@r/0",)
 
 
+def test_result_details_are_capped() -> None:
+    details = tuple(f"chart {i}" for i in range(checks.MAX_DETAILS + 7))
+
+    result = checks.Result(INFO, "m", details=details)
+
+    assert result.details == (*details[: checks.MAX_DETAILS], "and 7 more")
+    assert checks.Result(INFO, "m", details=details[:3]).details == details[:3]
+
+
 def test_check_rejects_unknown_needs() -> None:
     with pytest.raises(ValueError, match="unknown needs"):
         _check("typo", needs={"config", "writes"})
@@ -671,5 +748,6 @@ def test_builtin_checks_are_registered() -> None:
         "cache-write",
         "shared-keyspace",
         "redis-memory",
+        "cache-timeouts",
         "async-queries",
     ]
