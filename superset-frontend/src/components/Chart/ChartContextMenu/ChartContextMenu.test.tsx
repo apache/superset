@@ -216,11 +216,9 @@ test('dropdown wrapper renders the menu and keeps the same DOM node across re-re
 
   await userEvent.click(screen.getByTestId('open-context-menu'));
 
-  const wrapperBefore = await waitFor(() =>
-    screen.getByTestId('chart-context-menu'),
-  );
+  const wrapperBefore = await screen.findByTestId('chart-context-menu');
   expect(
-    within(wrapperBefore as HTMLElement).getByText('Drill to detail'),
+    within(wrapperBefore).getByText('Drill to detail'),
   ).toBeInTheDocument();
 
   rerender(<TestWrapper />);
