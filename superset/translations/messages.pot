@@ -10757,6 +10757,9 @@ msgstr ""
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
 
+msgid "Not available yet"
+msgstr ""
+
 msgid "Not currently mapped to the partition column."
 msgstr ""
 
@@ -19820,6 +19823,9 @@ msgstr ""
 msgid "day of the week"
 msgstr ""
 
+msgid "days"
+msgstr ""
+
 msgid "deck.gl 3D Hexagon"
 msgstr ""
 
@@ -19894,6 +19900,10 @@ msgstr ""
 
 #. do-not-translate
 msgid "dttm"
+msgstr ""
+
+#, python-format
+msgid "e.g. %(example)s"
 msgstr ""
 
 msgid "e.g. ********"
@@ -20069,6 +20079,9 @@ msgid "here"
 msgstr ""
 
 msgid "hour"
+msgstr ""
+
+msgid "hours"
 msgstr ""
 
 msgid "in"
@@ -20281,6 +20294,9 @@ msgstr ""
 msgid "p99"
 msgstr ""
 
+msgid "pages"
+msgstr ""
+
 msgid "pending"
 msgstr ""
 
@@ -20369,6 +20385,9 @@ msgid "row"
 msgstr ""
 
 msgid "rowlevelsecurity"
+msgstr ""
+
+msgid "rows"
 msgstr ""
 
 msgid "run as"
