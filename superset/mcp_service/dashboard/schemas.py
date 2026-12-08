@@ -4220,6 +4220,14 @@ class SaveDashboardViewRequest(DashboardViewReference):
         False, description="Open the dashboard with this view for the user"
     )
 
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str) -> str:
+        """Match the REST API's rejection of whitespace-only view names."""
+        if not value.strip():
+            raise ValueError("Name cannot be blank")
+        return value
+
 
 class SaveDashboardViewResponse(BaseModel):
     """Response schema for save_dashboard_view."""

@@ -23,6 +23,7 @@ from uuid import UUID
 
 import pytest
 from fastmcp import Client
+from pydantic import ValidationError
 
 from superset.commands.dashboard.saved_view.exceptions import (
     DashboardSavedViewDisabledError,
@@ -33,7 +34,10 @@ from superset.commands.dashboard.saved_view.resolve import (
     ResolvedDashboardSavedView,
 )
 from superset.mcp_service.dashboard.saved_views import chart_filters
-from superset.mcp_service.dashboard.schemas import DashboardData
+from superset.mcp_service.dashboard.schemas import (
+    DashboardData,
+    SaveDashboardViewRequest,
+)
 from superset.utils import json
 
 REGION = "NATIVE_FILTER-region"
@@ -43,6 +47,14 @@ OTHER_UUID = UUID("55555555-5555-5555-5555-555555555555")
 
 TOOLS = "superset.mcp_service.dashboard.tool"
 HELPERS = "superset.mcp_service.dashboard.saved_views"
+
+
+@pytest.mark.parametrize("name", [" ", "\t\n", "\u2003"])
+def test_save_dashboard_view_rejects_blank_name(name: str) -> None:
+    """MCP must reject names the REST schema and save dialog refuse."""
+    with pytest.raises(ValidationError, match="Name cannot be blank"):
+        SaveDashboardViewRequest(dashboard_id=3, name=name)
+
 
 CONFIGS: list[dict[str, Any]] = [
     {
