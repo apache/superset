@@ -367,7 +367,7 @@
     "fast-xml-parser": "^5.8.0",
     "glob": "^14.0.2",
     "minimatch": "^11.0.1",
-    "nwsapi": "^2.2.24",
+    "nwsapi": "2.2.24",
     "tar": "^8.0.2",
     "texture-compressor": {
       "image-size": "^2.0.3"
