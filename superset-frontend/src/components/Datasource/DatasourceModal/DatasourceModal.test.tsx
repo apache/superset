@@ -45,7 +45,6 @@ const SAVE_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7?override_columns=*';
 const GET_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7';
 const GET_DATABASE_ENDPOINT = 'glob:*/api/v1/database/?q=*';
 const SOURCE_COLUMNS_ENDPOINT = 'glob:*/datasource/external_metadata_by_name/*';
-const PENDING_SYNC_WARNING = /have not been applied and will not be saved/;
 
 const mockedProps = {
   datasource: mockDatasource['7__table'],
@@ -239,26 +238,30 @@ test('shows existing dataset certification in Settings', async () => {
   );
 });
 
-test('warns on save while a column sync preview is open', async () => {
+test('disables save while a column sync preview is open', async () => {
   fetchMock.get(SOURCE_COLUMNS_ENDPOINT, [
     { column_name: 'brand_new', type: 'VARCHAR', is_dttm: false },
   ]);
+  await waitForSaveEnabled();
   await userEvent.click(screen.getByTestId('collection-tab-Columns'));
   await userEvent.click(
     screen.getByRole('button', { name: /sync columns from source/i }),
   );
   await screen.findByText(/review the changes from the source/i);
 
-  fireEvent.click(screen.getByTestId('datasource-modal-save'));
+  const saveButton = screen.getByTestId('datasource-modal-save');
+  expect(saveButton).toBeDisabled();
+  await userEvent.hover(saveButton.parentElement as HTMLElement);
+  expect(
+    await screen.findByText(
+      'Apply or Discard the changes from "Sync columns from source" first.',
+    ),
+  ).toBeInTheDocument();
 
-  expect(await screen.findByText(PENDING_SYNC_WARNING)).toBeInTheDocument();
-});
-
-test('does not warn on save without a column sync preview', async () => {
-  fireEvent.click(screen.getByTestId('datasource-modal-save'));
-
-  await screen.findByRole('button', { name: 'Confirm' });
-  expect(screen.queryByText(PENDING_SYNC_WARNING)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await waitFor(() =>
+    expect(screen.getByTestId('datasource-modal-save')).toBeEnabled(),
+  );
 });
 
 test('should render error dialog', async () => {

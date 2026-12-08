@@ -364,16 +364,6 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 here may affect other charts
                 in undesirable ways.`)}
         />
-        {hasPendingSync && (
-          <Alert
-            css={theme => ({ marginBottom: theme.marginSM })}
-            type="warning"
-            showIcon={false}
-            message={t(
-              'The changes from "Sync columns from source" have not been applied and will not be saved. Click Cancel, then Apply or Discard.',
-            )}
-          />
-        )}
         {sqlChanged && (
           <div
             css={theme => ({
@@ -408,7 +398,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {t('Are you sure you want to save and apply changes?')}
       </div>
     ),
-    [hasPendingSync, sqlChanged, syncColumns],
+    [sqlChanged, syncColumns],
   );
 
   useEffect(() => {
@@ -470,7 +460,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               isSaving ||
               isLoadingDatasource ||
               errors.length > 0 ||
-              currentDatasource.is_managed_externally
+              currentDatasource.is_managed_externally ||
+              hasPendingSync
             }
             tooltip={
               currentDatasource.is_managed_externally
@@ -479,7 +470,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                   )
                 : errors.length > 0
                   ? errors.join('\n')
-                  : ''
+                  : hasPendingSync
+                    ? t(
+                        'Apply or Discard the changes from "Sync columns from source" first.',
+                      )
+                    : ''
             }
           >
             {t('Save')}

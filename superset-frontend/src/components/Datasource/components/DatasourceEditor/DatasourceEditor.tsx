@@ -287,7 +287,6 @@ interface DatasourceEditorOwnProps {
   addSuccessToast: (msg: string) => void;
   addDangerToast: (msg: string) => void;
   setIsEditing?: (isEditing: boolean) => void;
-  /** Called when a "Sync columns from source" preview opens or closes. */
   onPendingSyncChange?: (pending: boolean) => void;
   currencies?: string[];
 }
