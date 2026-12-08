@@ -67,6 +67,11 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(0.000023)).toBe('23µ');
         expect(formatter(0.000001)).toBe('1µ');
       });
+      test('formats numbers that round up to 0.001 as 0.001, not as micron', () => {
+        expect(formatter(0.000999)).toBe('999µ');
+        expect(formatter(0.0009995)).toBe('0.001');
+        expect(formatter(0.0009999)).toBe('0.001');
+      });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(0.0000001)).toBe('100n');
       });
@@ -107,6 +112,11 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(-0.0002300001)).toBe('-230µ');
         expect(formatter(-0.000023)).toBe('-23µ');
         expect(formatter(-0.000001)).toBe('-1µ');
+      });
+      test('formats numbers that round down to -0.001 as -0.001, not as micron', () => {
+        expect(formatter(-0.000999)).toBe('-999µ');
+        expect(formatter(-0.0009995)).toBe('-0.001');
+        expect(formatter(-0.0009999)).toBe('-0.001');
       });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(-0.0000001)).toBe('-100n');
@@ -150,6 +160,9 @@ describe('createSmartNumberFormatter(options)', () => {
         expect(formatter(0.0002300001)).toBe('+230µ');
         expect(formatter(0.000023)).toBe('+23µ');
         expect(formatter(0.000001)).toBe('+1µ');
+      });
+      test('formats numbers that round up to 0.001 as 0.001, not as micron', () => {
+        expect(formatter(0.0009999)).toBe('+0.001');
       });
       test('formats numbers that are less than 0.000001 as SI format with precision 3', () => {
         expect(formatter(0.0000001)).toBe('+100n');

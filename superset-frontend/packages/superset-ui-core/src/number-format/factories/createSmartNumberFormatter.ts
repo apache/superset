@@ -45,7 +45,13 @@ function createValueFormatter(locale: Partial<FormatLocaleDefinition> = {}) {
       return float4PointFormatter(value);
     }
     if (absoluteValue > 0.000001) {
-      return `${siFormatter(value * 1000000)}µ`;
+      const micro = siFormatter(value * 1000000);
+      // A value just under 0.001 rounds up to "1k" micro,
+      // so show it as 0.001 rather than "1kµ"
+      if (micro.endsWith('k')) {
+        return float4PointFormatter(value);
+      }
+      return `${micro}µ`;
     }
     return siFormatter(value);
   };
