@@ -2951,7 +2951,7 @@ class TestDatasetApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3028,7 +3028,7 @@ class TestDatasetApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("dataset")
@@ -3060,7 +3060,7 @@ class TestDatasetApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # clean up
         database = (
@@ -3183,7 +3183,7 @@ class TestDatasetApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
