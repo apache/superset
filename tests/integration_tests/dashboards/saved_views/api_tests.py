@@ -180,7 +180,11 @@ def test_saved_views_disabled(dashboard: Dashboard, test_client, login_as) -> No
     ],
 )
 def test_saved_views_refuse_anonymous_users(
-    dashboard: Dashboard, test_client, method: str, suffix: str, payload: dict | None
+    dashboard: Dashboard,
+    test_client,
+    method: str,
+    suffix: str,
+    payload: dict[str, Any] | None,
 ) -> None:
     # FAB may reject before the command, depending on the Public role's grants.
     response = getattr(test_client, method)(_url(dashboard, suffix), json=payload)
