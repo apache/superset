@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -178,5 +179,7 @@ def test_real_run_against_test_app() -> None:
 
     # The test app's NullCache data cache warns but does not fail.
     assert result.exit_code == 0, result.output
-    assert "warn  cache-backends   DATA_CACHE_CONFIG uses NullCache." in result.output
+    assert re.search(
+        r"warn  cache-backends +DATA_CACHE_CONFIG uses NullCache\.", result.output
+    )
     assert {"Cache", "Async"} <= set(result.output.splitlines())

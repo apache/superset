@@ -172,14 +172,16 @@ def _endpoint(client: Any) -> tuple[str, int] | None:
     return server, int(kwargs.get("db") or 0)
 
 
-def _celery_setting(names: tuple[str, ...]) -> str:
+def _celery_config(key: str) -> Any:
     celery_config = current_app.config.get("CELERY_CONFIG")
+    if isinstance(celery_config, dict):
+        return celery_config.get(key)
+    return getattr(celery_config, key, None)
+
+
+def _celery_setting(names: tuple[str, ...]) -> str:
     for name in names:
-        if isinstance(celery_config, dict):
-            value = celery_config.get(name)
-        else:
-            value = getattr(celery_config, name, None)
-        if value:
+        if value := _celery_config(name):
             return str(value)
     return ""
 
@@ -203,6 +205,45 @@ def _celery_redis_urls() -> list[tuple[str, str, tuple[str, int] | None]]:
             endpoint = None
         found.append((label, url, endpoint))
     return found
+
+
+def _scheduled_tasks() -> set[Any]:
+    """Task names in the Celery beat schedule, in either spelling Celery accepts."""
+    schedule = (
+        _celery_config("beat_schedule") or _celery_config("CELERYBEAT_SCHEDULE") or {}
+    )
+    return {entry.get("task") for entry in schedule.values() if isinstance(entry, dict)}
+
+
+def _estimate_rows(table: str) -> int | None:
+    """Planner row estimate; never runs ``COUNT(*)``. ``None`` when unknown."""
+    from sqlalchemy import text
+
+    queries = {
+        "postgresql": "SELECT reltuples::bigint FROM pg_class "
+        "WHERE oid = to_regclass(:table)",
+        "mysql": "SELECT table_rows FROM information_schema.tables "
+        "WHERE table_schema = DATABASE() AND table_name = :table",
+    }
+    query = queries.get(db.session.get_bind().dialect.name)
+    if query is None:
+        return None
+    try:
+        rows = db.session.execute(text(query), {"table": table}).scalar()
+    except Exception:  # pylint: disable=broad-except
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        return None
+    # Postgres reports -1 for a table that was never analyzed.
+    return int(rows) if rows is not None and rows >= 0 else None
+
+
+def _about_rows(table: str) -> str:
+    import humanize
+
+    rows = _estimate_rows(table)
+    return (
+        f" ({table}: about {humanize.intword(rows)} rows)" if rows is not None else ""
+    )
 
 
 def _plural(count: int, noun: str) -> str:
@@ -728,6 +769,70 @@ def check_async_queries() -> list[Result]:
 
 register_check(
     Check("async-queries", "Async", "Async queries data cache", check_async_queries)
+)
+
+
+# ---- Housekeeping ----------------------------------------------------------
+
+
+def check_prune_key_value() -> list[Result]:
+    from superset.extensions.metastore_cache import SupersetMetastoreCache
+
+    names = [
+        name
+        for name in CACHE_CONFIGS
+        if isinstance(_cache_backend(name), SupersetMetastoreCache)
+    ]
+    if not names:
+        return [Result(OK, "No cache uses SupersetMetastoreCache.")]
+    if "prune_key_value" in _scheduled_tasks():
+        return [Result(OK, "prune_key_value is scheduled.")]
+    return [
+        Result(
+            INFO,
+            f"{_plural(len(names), 'cache')} use SupersetMetastoreCache, but "
+            "prune_key_value is not scheduled, so expired entries stay in the "
+            f"key_value table{_about_rows('key_value')}.",
+            'Add a "prune_key_value" task to CELERY_CONFIG.beat_schedule '
+            "(see the commented example in superset/config.py).",
+            tuple(names),
+        )
+    ]
+
+
+register_check(
+    Check(
+        "prune-key-value",
+        "Housekeeping",
+        "Pruning of expired metastore cache entries",
+        check_prune_key_value,
+        needs=frozenset({"metadata_db"}),
+    )
+)
+
+
+def check_cache_keys_table() -> list[Result]:
+    if not current_app.config.get("STORE_CACHE_KEYS_IN_METADATA_DB"):
+        return [Result(OK, "STORE_CACHE_KEYS_IN_METADATA_DB is off.")]
+    return [
+        Result(
+            INFO,
+            "STORE_CACHE_KEYS_IN_METADATA_DB is on. cache_keys rows are only "
+            f"removed by the cache invalidation API{_about_rows('cache_keys')}.",
+            "Turn it off unless you invalidate caches by datasource, or prune "
+            "the cache_keys table yourself.",
+        )
+    ]
+
+
+register_check(
+    Check(
+        "cache-keys-table",
+        "Housekeeping",
+        "Growth of the cache_keys table",
+        check_cache_keys_table,
+        needs=frozenset({"metadata_db"}),
+    )
 )
 
 

@@ -671,6 +671,86 @@ def test_async_queries(
     assert _statuses(checks.check_async_queries()) == [status]
 
 
+# ---- housekeeping ---------------------------------------------------------
+
+
+def test_prune_key_value_not_scheduled(mocker: MockerFixture) -> None:
+    _celery(mocker, None)
+    (result,) = checks.check_prune_key_value()
+
+    assert result.status == INFO
+    assert result.message.startswith(
+        "4 caches use SupersetMetastoreCache, but prune_key_value is not scheduled"
+    )
+    assert result.details == tuple(METASTORE_CACHES)
+
+
+@pytest.mark.parametrize("key", ["beat_schedule", "CELERYBEAT_SCHEDULE"])
+def test_prune_key_value_matches_task_not_entry_name(
+    mocker: MockerFixture, key: str
+) -> None:
+    _celery(mocker, {key: {"nightly": {"task": "prune_key_value"}}})
+
+    assert _statuses(checks.check_prune_key_value()) == [OK]
+
+
+def test_prune_key_value_without_metastore_cache(mocker: MockerFixture) -> None:
+    _celery(mocker, None)
+    _backends(mocker)
+
+    assert checks.check_prune_key_value()[0].message == (
+        "No cache uses SupersetMetastoreCache."
+    )
+
+
+@pytest.mark.parametrize(
+    "dialect, estimate, suffix",
+    [
+        ("postgresql", 4_200_000, " (key_value: about 4.2 million rows)"),
+        ("postgresql", -1, ""),
+        ("mysql", 12, " (key_value: about 12 rows)"),
+        ("sqlite", 12, ""),
+    ],
+)
+def test_row_estimate(
+    mocker: MockerFixture, dialect: str, estimate: int, suffix: str
+) -> None:
+    session = mocker.patch.object(checks.db, "session")
+    session.get_bind.return_value.dialect.name = dialect
+    session.execute.return_value.scalar.return_value = estimate
+
+    assert checks._about_rows("key_value") == suffix  # noqa: SLF001
+    if dialect == "sqlite":
+        session.execute.assert_not_called()
+    else:
+        assert "COUNT" not in str(session.execute.call_args[0][0]).upper()
+
+
+def test_row_estimate_error_is_unknown(mocker: MockerFixture) -> None:
+    session = mocker.patch.object(checks.db, "session")
+    session.get_bind.return_value.dialect.name = "postgresql"
+    session.execute.side_effect = RuntimeError("permission denied")
+
+    assert checks._about_rows("key_value") == ""  # noqa: SLF001
+    session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("enabled, status", [(True, INFO), (False, OK)])
+def test_cache_keys_table(mocker: MockerFixture, enabled: bool, status: str) -> None:
+    mocker.patch.dict(current_app.config, {"STORE_CACHE_KEYS_IN_METADATA_DB": enabled})
+    about = mocker.patch.object(
+        checks, "_about_rows", return_value=" (cache_keys: about 3 million rows)"
+    )
+
+    (result,) = checks.check_cache_keys_table()
+    assert result.status == status
+    if enabled:
+        about.assert_called_once_with("cache_keys")
+        assert result.message.endswith("(cache_keys: about 3 million rows).")
+    else:
+        about.assert_not_called()
+
+
 # ---- runner ---------------------------------------------------------------
 
 
@@ -841,4 +921,6 @@ def test_builtin_checks_are_registered() -> None:
         "cache-timeouts",
         "auto-refresh",
         "async-queries",
+        "prune-key-value",
+        "cache-keys-table",
     ]
