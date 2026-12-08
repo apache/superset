@@ -176,6 +176,10 @@ const ActionLogList: LazyExoticComponent<any> = lazyWithRetry(
   () => import(/* webpackChunkName: "ActionLogList" */ 'src/pages/ActionLog'),
 );
 
+const Doctor = lazyWithRetry(
+  () => import(/* webpackChunkName: "Doctor" */ 'src/pages/Doctor'),
+);
+
 const Login = lazyWithRetry(
   () => import(/* webpackChunkName: "Login" */ 'src/pages/Login'),
 );
@@ -293,6 +297,10 @@ export const routes: Routes = [
   { path: RoutePaths.USER_INFO, Component: UserInfo, mobileSupported: true },
   { path: RoutePaths.ACTION_LOG, Component: ActionLogList },
 ];
+
+if (isFeatureEnabled(FeatureFlag.DoctorUi)) {
+  routes.push({ path: RoutePaths.DOCTOR, Component: Doctor });
+}
 
 if (isFeatureEnabled(FeatureFlag.TaggingSystem)) {
   routes.push({ path: RoutePaths.ALL_ENTITIES, Component: AllEntities });

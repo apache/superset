@@ -701,6 +701,9 @@ Options:
 - `--write` also runs the checks that write, such as `cache-write`.
 - `--verbose` (`-v`) lists the charts, datasets, dashboards or caches behind a finding.
 - `--strict` exits with 1 when a check warns, for use in CI or after a deploy.
+- `--export PATH` also writes a report for review, as Markdown (JSON when the path ends in
+  `.json`). `--export -` writes it to stdout and moves the usual output to stderr. The export
+  includes each finding's details, as with `--verbose`.
 
 The command exits with 1 when a check fails, including a check that cannot run, with 2 for a usage
 error such as an unknown check name or a `DOCTOR_EXTRA_CHECKS` entry that cannot be imported, and
@@ -710,6 +713,30 @@ To add checks of your own, list `superset.doctor.checks.Check` objects, or their
 `DOCTOR_EXTRA_CHECKS`. Each check has an id, an area, a title, a function that returns a list of
 `Result`s, and `needs`, a set of `config`, `metadata_db`, `network` and `write`. Checks that need
 `write` run only when asked for.
+
+### Exporting for review
+
+The export holds the findings with their fixes, an environment summary and a short prompt that
+asks an AI agent (or a colleague) to answer with concrete `superset_config.py` changes, or steps
+in the Superset UI or API. It does not ask for SQL to run against the metadata database.
+The environment summary lists only names: the Superset version, the class of each cache backend
+and the number of databases per engine, read from the scheme of each connection URI. It never
+holds config values, URLs or passwords. Findings can name objects such as charts and
+databases, and the export includes those names and details, so they go to whatever AI you give
+the report to. Read it before you send it outside your organization.
+
+### Doctor page
+
+With the `DOCTOR_UI` feature flag on, admins get a **Settings > Doctor** page that runs the
+same checks, groups them by area, and has **Refresh** and **Export for review** buttons. The
+page and its API are admin only (the `Doctor` permission is in the admin-only list). They never
+run the checks that write, and some checks read the metadata database:
+
+- `GET /api/v1/doctor/` returns `{"results": [...], "generated_at": ...}`, with each result's details.
+- `GET /api/v1/doctor/export/` returns the Markdown report as a download. Add `format=json` for
+  JSON.
+
+Both answer 404 while `DOCTOR_UI` is off. The `superset doctor` command works without the flag.
 
 :::resources
 

@@ -787,6 +787,10 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # instances (SIPs: apache/superset#44989 and apache/superset#44875)
     # @lifecycle: development
     "CANVAS": False,
+    # Enables the admin-only Doctor page and /api/v1/doctor/, which run the
+    # `superset doctor` checks (never those that write) and export them for review
+    # @lifecycle: development
+    "DOCTOR_UI": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,

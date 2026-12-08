@@ -27,6 +27,7 @@ from pytest_mock import MockerFixture
 from superset.cli.doctor import doctor
 from superset.doctor import checks
 from superset.doctor.checks import FAIL, INFO, OK, Result as CheckResult, WARN
+from superset.utils import json
 
 
 def _invoke(
@@ -183,3 +184,61 @@ def test_real_run_against_test_app() -> None:
         r"warn  cache-backends +DATA_CACHE_CONFIG uses NullCache\.", result.output
     )
     assert {"Cache", "Async"} <= set(result.output.splitlines())
+
+
+DETAIL_RESULT = CheckResult(
+    WARN,
+    "Slow charts.",
+    details=("chart 12: Sales",),
+    check="cache-backends",
+    area="Cache",
+)
+
+
+@pytest.mark.parametrize(
+    "statuses, exit_code", [([OK, INFO], 0), ([OK, WARN], 0), ([WARN, FAIL], 1)]
+)
+def test_export_to_stdout_keeps_exit_codes(
+    mocker: MockerFixture, statuses: list[str], exit_code: int
+) -> None:
+    result, _ = _invoke(mocker, [_result(s) for s in statuses], "--export", "-")
+
+    assert result.exit_code == exit_code, result.output
+    # stdout carries the report alone; the table moves to stderr.
+    assert result.stdout.startswith("# Superset doctor report\n")
+    assert "## Review request" in result.stdout
+    assert "failed," not in result.stdout
+    assert "failed," in result.stderr
+
+
+def test_export_to_file_has_details_but_table_does_not(
+    mocker: MockerFixture, tmp_path: Any
+) -> None:
+    path = tmp_path / "report.md"
+    result, run = _invoke(mocker, [DETAIL_RESULT], "--export", str(path))
+
+    assert result.exit_code == 0, result.output
+    assert run.call_args.kwargs["verbose"] is True
+    assert "0 failed, 1 warning, 0 info." in result.stdout
+    assert "chart 12" not in result.stdout
+    report = path.read_text(encoding="utf-8")
+    assert "- **warn** `cache-backends`: Slow charts." in report
+    assert "  - chart 12: Sales" in report
+
+
+def test_export_json(mocker: MockerFixture, tmp_path: Any) -> None:
+    path = tmp_path / "report.json"
+    result, _ = _invoke(mocker, [DETAIL_RESULT], "--export", str(path))
+
+    assert result.exit_code == 0, result.output
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    assert bundle["results"][0]["details"] == ["chart 12: Sales"]
+
+
+def test_unwritable_export_is_a_usage_error(
+    mocker: MockerFixture, tmp_path: Any
+) -> None:
+    path = tmp_path / "missing" / "report.md"
+    result, _ = _invoke(mocker, [_result(OK)], "--export", str(path))
+
+    assert result.exit_code == 2, result.output

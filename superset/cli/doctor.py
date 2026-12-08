@@ -23,11 +23,27 @@ from superset.doctor.checks import (
     get_checks,
     INFO,
     redact,
+    Result,
     run_checks,
     WARN,
 )
+from superset.doctor.export import build_bundle, to_markdown
+from superset.utils import json
 
 COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
+
+
+def _write_export(results: list[Result], export_path: str) -> None:
+    bundle = build_bundle(results)
+    if export_path.endswith(".json"):
+        report = json.dumps(bundle, indent=2) + "\n"
+    else:
+        report = to_markdown(bundle)
+    try:
+        with click.open_file(export_path, "w", encoding="utf-8") as export:
+            export.write(report)
+    except OSError as ex:
+        raise click.BadParameter(str(ex), param_hint="'--export'") from ex
 
 
 @click.command()
@@ -48,8 +64,20 @@ COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
     "--verbose", "-v", is_flag=True, help="List the objects behind a finding."
 )
 @click.option("--strict", is_flag=True, help="Exit with 1 when a check warns.")
+@click.option(
+    "--export",
+    "export_path",
+    type=click.Path(dir_okay=False, allow_dash=True),
+    help="Also write the results, with details, an environment summary and a "
+    "review prompt to this file, as Markdown (JSON when it ends in .json). "
+    "Use - for stdout.",
+)
 def doctor(
-    check_ids: tuple[str, ...], write: bool, verbose: bool, strict: bool
+    check_ids: tuple[str, ...],
+    write: bool,
+    verbose: bool,
+    strict: bool,
+    export_path: str | None,
 ) -> None:
     """Check the deployment's cache configuration.
 
@@ -71,7 +99,13 @@ def doctor(
             f"Unknown check {', '.join(unknown)}. Choose from {', '.join(known)}.",
             param_hint="'--check'",
         )
-    results = run_checks(check_ids, write=write, verbose=verbose, checks=checks)
+    results = run_checks(
+        check_ids, write=write, verbose=verbose or bool(export_path), checks=checks
+    )
+    if export_path:
+        _write_export(results, export_path)
+    # With --export -, stdout carries the report alone.
+    err = export_path == "-"
 
     width = max((len(r.check) for r in results), default=0)
     indent = " " * (width + 10)
@@ -79,16 +113,17 @@ def doctor(
     for result in results:
         if result.area != area:
             area = result.area
-            click.echo(area)
+            click.echo(area, err=err)
         status = click.style(f"{result.status:<6}", fg=COLORS[result.status])
-        click.echo(f"  {status}{result.check:<{width}}  {result.message}")
+        click.echo(f"  {status}{result.check:<{width}}  {result.message}", err=err)
         if result.fix:
-            click.echo(f"{indent}fix: {result.fix}")
-        for detail in result.details:
-            click.echo(f"{indent}- {detail}")
+            click.echo(f"{indent}fix: {result.fix}", err=err)
+        if verbose:
+            for detail in result.details:
+                click.echo(f"{indent}- {detail}", err=err)
     counts = {s: sum(r.status == s for r in results) for s in (FAIL, WARN, INFO)}
     warnings = f"{counts[WARN]} warning{'' if counts[WARN] == 1 else 's'}"
-    click.echo(f"\n{counts[FAIL]} failed, {warnings}, {counts[INFO]} info.")
+    click.echo(f"\n{counts[FAIL]} failed, {warnings}, {counts[INFO]} info.", err=err)
 
     if counts[FAIL] or (strict and counts[WARN]):
         raise SystemExit(1)
