@@ -676,8 +676,8 @@ deployments where low latency and reduced database load are important.
 `superset doctor` checks the cache settings on this page and prints one line per finding with a
 status (`ok`, `info`, `warn` or `fail`), a message and a suggested fix. Without `--write`, the
 checks write nothing. `redis-memory` connects to each Redis cache server with a short timeout to
-read `INFO memory`, `cache-timeouts` reads the metadata database, and the other checks only read
-configuration.
+read `INFO memory`, `cache-timeouts` and `auto-refresh` read the metadata database, and the other
+checks only read configuration.
 
 ```bash
 superset doctor
@@ -690,6 +690,7 @@ superset doctor
 | `shared-keyspace` | A cache with an empty key prefix (`CACHE_KEY_PREFIX = ""`, or a SQL Lab `RESULTS_BACKEND` built without `key_prefix`) on the Redis database of the Celery broker or result backend. Superset itself never calls `clear()` on a cache, but if anything does (a shell, a script or an extension), it runs `FLUSHDB` and also drops queued Celery tasks or task results. Without a `CACHE_KEY_PREFIX`, flask-caching uses `flask_cache_`, which is fine. Caches that share the same non-empty prefix are also fine. Sentinel and Cluster caches, the distributed coordination backend and `redis+socket://` Celery URLs are not checked. |
 | `redis-memory` | `maxmemory_policy` and memory use from `INFO memory`, read once per Redis server, for all the caches on it, with a 2 second timeout and no retries. No `maxmemory` limit is info. `noeviction` with a limit is a warning, since cache writes then fail when Redis is full, unless the same server also holds the Celery broker or `DISTRIBUTED_COORDINATION_CONFIG`; there an `allkeys-*` policy is the warning, since it can evict queued tasks or locks. Sentinel and Cluster caches are reported as not inspected, and a Sentinel or Cluster coordination backend is reported as info, since its server is not compared. |
 | `cache-timeouts` | Charts, datasets and databases with `cache_timeout` 0 (never expires) or -1 (bypasses the cache, so every load queries the database), as info. `--verbose` lists them. |
+| `auto-refresh` | In `force` mode, the default for `DASHBOARD_AUTO_REFRESH_MODE`, dashboards that auto-refresh more often than every 60 seconds, since each refresh bypasses the cache for every open viewer (info). In `fetch` mode, dashboards that refresh more often than the cache timeout of their charts, resolved from the chart, dataset, database, `DATA_CACHE_CONFIG` and `CACHE_DEFAULT_TIMEOUT` in that order (warning). `--verbose` lists the dashboards and charts. Dashboards with auto refresh off are skipped in SQL. |
 | `async-queries` | With `GLOBAL_ASYNC_QUERIES` enabled, a data cache that workers and web servers cannot share: `SimpleCache` is a warning, and `FileSystemCache` needs the same `CACHE_DIR` on every web server and worker. With `NullCache`, async is refused and chart requests run synchronously (info). |
 
 Options:

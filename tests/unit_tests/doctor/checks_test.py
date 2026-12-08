@@ -555,6 +555,96 @@ def test_cache_timeouts_ok(session: Session) -> None:
     assert _statuses(checks.check_cache_timeouts()) == [OK]
 
 
+def test_auto_refresh_sql_leaves_out_dashboards_with_refresh_off(
+    objects: dict[str, Any],
+) -> None:
+    from superset import db
+    from superset.models.dashboard import Dashboard
+
+    titles = {
+        title
+        for (title,) in db.session.query(Dashboard.dashboard_title).filter(
+            *checks._refresh_filters()  # noqa: SLF001
+        )
+    }
+
+    # "Off" stores "refresh_frequency": 0; "Broken" is left to the Python check.
+    assert titles == {"Ops", "Daily", "Live", "Broken"}
+    assert {d[1] for d in checks._refreshing_dashboards()} == {  # noqa: SLF001
+        "Ops",
+        "Daily",
+        "Live",
+    }
+
+
+def test_auto_refresh_force_mode(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    mocker.patch.dict(current_app.config, {"DASHBOARD_AUTO_REFRESH_MODE": "force"})
+    (result,) = checks.check_auto_refresh()
+
+    assert result.status == INFO
+    assert result.message.startswith("2 dashboards with auto refresh under 60")
+    assert sorted(d.split(": ")[1] for d in result.details) == [
+        "Live (every 30s)",
+        "Ops (every 10s)",
+    ]
+
+
+def _fetch_mode(mocker: MockerFixture) -> None:
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DASHBOARD_AUTO_REFRESH_MODE": "fetch",
+            "DATA_CACHE_CONFIG": {
+                "CACHE_TYPE": "RedisCache",
+                "CACHE_DEFAULT_TIMEOUT": 3600,
+            },
+        },
+    )
+    _backends(mocker, DATA_CACHE_CONFIG=SimpleCache())
+
+
+def test_auto_refresh_fetch_mode(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    _fetch_mode(mocker)
+    (result,) = checks.check_auto_refresh()
+
+    # Ops: chart timeout 10 matches its 10s refresh; Live: the dataset's -1
+    # bypasses the cache. Daily: "inherits" resolves to 3600 > 300 and
+    # "forever" never expires.
+    assert result.status == WARN
+    assert result.message.startswith("1 dashboard with auto refresh shorter")
+    assert len(result.details) == 2
+    assert all(": Daily (every 300s)" in d for d in result.details)
+    assert any("inherits (cache_timeout 3600)" in d for d in result.details)
+    assert any("forever (cache_timeout 0)" in d for d in result.details)
+
+
+def test_auto_refresh_fetch_mode_database_timeout(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    from superset import db
+
+    objects["database"].cache_timeout = 60
+    db.session.flush()
+    _fetch_mode(mocker)
+    (result,) = checks.check_auto_refresh()
+
+    # "inherits" now resolves to the database's 60s, below the 300s refresh.
+    assert not any("inherits" in d for d in result.details)
+
+
+def test_auto_refresh_fetch_mode_null_cache(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    mocker.patch.dict(current_app.config, {"DASHBOARD_AUTO_REFRESH_MODE": "fetch"})
+    _backends(mocker)
+
+    assert _statuses(checks.check_auto_refresh()) == [OK]
+
+
 # ---- async ----------------------------------------------------------------
 
 
@@ -749,5 +839,6 @@ def test_builtin_checks_are_registered() -> None:
         "shared-keyspace",
         "redis-memory",
         "cache-timeouts",
+        "auto-refresh",
         "async-queries",
     ]

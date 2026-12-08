@@ -64,6 +64,10 @@ CELERY_DATA = {"broker_url": "queued Celery tasks", "result_backend": "task resu
 COORDINATION = "DISTRIBUTED_COORDINATION_CONFIG"
 # Connect and read timeout for the one-off client that reads Redis INFO.
 REDIS_INFO_TIMEOUT_SECONDS = 2
+# In force mode every auto refresh bypasses the cache, so the database load grows
+# with the number of open viewers. Superset offers 10 and 30 second intervals, so
+# shorter ones are reported as info, not as a warning.
+FORCE_REFRESH_MIN_SECONDS = 60
 # Caches Superset needs to work, and what breaks without a usable backend.
 REQUIRED_CACHES = {
     "FILTER_STATE_CACHE_CONFIG": "Dashboard filter state is not kept",
@@ -526,6 +530,158 @@ register_check(
         "Cache timeouts",
         "Cache timeouts of 0 or -1",
         check_cache_timeouts,
+        needs=frozenset({"metadata_db"}),
+    )
+)
+
+
+# ---- Auto refresh ----------------------------------------------------------
+
+
+def _refresh_filters() -> list[Any]:
+    """
+    SQL that keeps dashboards that may auto-refresh. Saved dashboards store
+    ``"refresh_frequency": 0`` when it is off, so those spellings are left out;
+    any other spelling is settled in Python.
+    """
+    from superset.models.dashboard import Dashboard
+
+    column = Dashboard.json_metadata
+    return [
+        column.like("%refresh_frequency%"),
+        *(
+            column.notlike(f'%"refresh_frequency":{space}0{end}%')
+            for space in ("", " ")
+            for end in (",", "}")
+        ),
+    ]
+
+
+def _refreshing_dashboards() -> list[tuple[int, str, int]]:
+    from superset.models.dashboard import Dashboard
+    from superset.utils import json
+
+    dashboards = []
+    for dashboard_id, title, metadata in (
+        db.session.query(
+            Dashboard.id, Dashboard.dashboard_title, Dashboard.json_metadata
+        )
+        .filter(*_refresh_filters())
+        .yield_per(500)
+    ):
+        try:
+            frequency = int(json.loads(metadata).get("refresh_frequency") or 0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if frequency > 0:
+            dashboards.append((dashboard_id, title, frequency))
+    return dashboards
+
+
+def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
+    """
+    Chart cache timeouts per auto-refreshing dashboard: chart, then dataset,
+    then database, then DATA_CACHE_CONFIG, then CACHE_DEFAULT_TIMEOUT, the same
+    order ``QueryContextProcessor`` resolves for a saved chart.
+    """
+    from sqlalchemy import and_, func
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.models.dashboard import Dashboard, dashboard_slices
+    from superset.models.slice import Slice
+
+    default = current_app.config["DATA_CACHE_CONFIG"].get("CACHE_DEFAULT_TIMEOUT")
+    if default is None:
+        default = current_app.config["CACHE_DEFAULT_TIMEOUT"]
+    rows = (
+        db.session.query(
+            dashboard_slices.c.dashboard_id,
+            Slice.id,
+            Slice.slice_name,
+            func.coalesce(
+                Slice.cache_timeout,
+                SqlaTable._cache_timeout,  # noqa: SLF001
+                Database.cache_timeout,
+            ),
+        )
+        .join(Dashboard, Dashboard.id == dashboard_slices.c.dashboard_id)
+        .join(Slice, Slice.id == dashboard_slices.c.slice_id)
+        .outerjoin(
+            SqlaTable,
+            and_(Slice.datasource_type == "table", Slice.datasource_id == SqlaTable.id),
+        )
+        .outerjoin(Database, SqlaTable.database)
+        .filter(*_refresh_filters())
+        .yield_per(500)
+    )
+    timeouts: dict[int, list[tuple[int, str, int]]] = defaultdict(list)
+    for dashboard_id, chart_id, name, timeout in rows:
+        timeouts[dashboard_id].append(
+            (chart_id, name, default if timeout is None else timeout)
+        )
+    return timeouts
+
+
+def check_auto_refresh() -> list[Result]:
+    dashboards = _refreshing_dashboards()
+    if current_app.config.get("DASHBOARD_AUTO_REFRESH_MODE") != "fetch":
+        fast = [d for d in dashboards if d[2] < FORCE_REFRESH_MIN_SECONDS]
+        if not fast:
+            return [
+                Result(
+                    OK,
+                    "No dashboard auto-refreshes more often than every "
+                    f"{FORCE_REFRESH_MIN_SECONDS} seconds in force mode.",
+                )
+            ]
+        return [
+            Result(
+                INFO,
+                f"{_plural(len(fast), 'dashboard')} with auto refresh under "
+                f"{FORCE_REFRESH_MIN_SECONDS} seconds in force mode. Each refresh "
+                "bypasses the cache for every open viewer.",
+                f"Raise refresh_frequency to {FORCE_REFRESH_MIN_SECONDS} seconds or "
+                'more, or set DASHBOARD_AUTO_REFRESH_MODE = "fetch".',
+                tuple(f"dashboard {i}: {title} (every {s}s)" for i, title, s in fast),
+            )
+        ]
+
+    if isinstance(_cache_backend("DATA_CACHE_CONFIG"), NullCache):
+        return [Result(OK, "Fetch mode with NullCache: refreshes always query.")]
+    timeouts = _effective_timeouts() if dashboards else {}
+    flagged, details = 0, []
+    for dashboard_id, title, frequency in dashboards:
+        # 0 never expires; -1 bypasses the cache, so those refreshes do query.
+        stale = [
+            f"dashboard {dashboard_id}: {title} (every {frequency}s), "
+            f"chart {chart_id}: {name} (cache_timeout {timeout})"
+            for chart_id, name, timeout in timeouts.get(dashboard_id, [])
+            if timeout == 0 or timeout > frequency
+        ]
+        flagged += bool(stale)
+        details += stale
+    if not flagged:
+        return [Result(OK, "No dashboard refreshes faster than its charts' cache.")]
+    return [
+        Result(
+            WARN,
+            f"{_plural(flagged, 'dashboard')} with auto refresh shorter than the cache "
+            "timeout of their charts. Refreshes redraw the cached result until it "
+            "expires.",
+            "Lower those charts' cache timeout to the refresh interval, or "
+            "refresh less often.",
+            tuple(details),
+        )
+    ]
+
+
+register_check(
+    Check(
+        "auto-refresh",
+        "Auto refresh",
+        "Dashboard auto refresh against the cache",
+        check_auto_refresh,
         needs=frozenset({"metadata_db"}),
     )
 )
