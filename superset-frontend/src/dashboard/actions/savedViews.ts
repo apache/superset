@@ -40,6 +40,7 @@ import {
   DEFAULT_VIEW_BANNER_DISMISSED,
   PARTIAL_APPLY_DISMISSED,
   SAVED_VIEW_ACTIVATED,
+  SAVED_VIEW_APPLY_STARTED,
   SAVED_VIEW_REMOVED,
   SAVED_VIEW_UPSERTED,
   SAVED_VIEWS_LOADED,
@@ -52,6 +53,8 @@ type SavedViewsThunk<R = void> = ThunkAction<
   unknown,
   AnyAction
 >;
+
+let nextApplyRequestId = 0;
 
 const endpoint = (dashboardId: number, suffix = '') =>
   `/api/v1/dashboard/${dashboardId}/saved_views/${suffix}`;
@@ -190,13 +193,24 @@ export const loadSavedViews =
     const state = getState().dashboardSavedViews;
     if (state?.loaded && state.dashboardId === dashboardId) return;
     const { views, maxCount } = await fetchSavedViews(dashboardId);
-    dispatch(savedViewsLoaded(dashboardId, views, maxCount));
+    if (getState().dashboardInfo.id === dashboardId) {
+      dispatch(savedViewsLoaded(dashboardId, views, maxCount));
+    }
   };
 
 export const applySavedView =
   (dashboardId: number, viewId: string): SavedViewsThunk<ResolvedSavedView> =>
-  async dispatch => {
+  async (dispatch, getState) => {
+    nextApplyRequestId += 1;
+    const requestId = nextApplyRequestId;
+    dispatch({ type: SAVED_VIEW_APPLY_STARTED, dashboardId, requestId });
     const resolved = await fetchResolvedSavedView(dashboardId, viewId);
+    // A slower request must not override a later choice or another dashboard.
+    if (
+      getState().dashboardInfo.id !== dashboardId ||
+      getState().dashboardSavedViews?.applyRequestId !== requestId
+    )
+      return resolved;
     dispatch(applySelections(resolved.data_mask));
     dispatch(savedViewActivated(dashboardId, resolved));
     dispatch(logViewApplied(dashboardId, resolved, 'picker'));
@@ -206,6 +220,12 @@ export const applySavedView =
 export const applyDashboardDefault =
   (dashboardId: number): SavedViewsThunk =>
   async dispatch => {
+    nextApplyRequestId += 1;
+    dispatch({
+      type: SAVED_VIEW_APPLY_STARTED,
+      dashboardId,
+      requestId: nextApplyRequestId,
+    });
     dispatch(applySelections({}));
     dispatch(savedViewActivated(dashboardId, null));
   };
@@ -240,7 +260,8 @@ export const createSavedView =
       },
     });
     const view: SavedView = json.result;
-    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    if (getState().dashboardInfo.id !== dashboardId) return view;
+    dispatch({ type: SAVED_VIEW_UPSERTED, dashboardId, view });
     dispatch({
       type: SAVED_VIEW_ACTIVATED,
       dashboardId,
@@ -258,7 +279,8 @@ export const updateSavedViewFilters =
     const view = await putView(dashboardId, viewId, {
       data_mask: getNativeFilterSelections(nativeFilters.filters, dataMask),
     });
-    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    if (getState().dashboardInfo.id !== dashboardId) return view;
+    dispatch({ type: SAVED_VIEW_UPSERTED, dashboardId, view });
     if (getState().dashboardSavedViews?.partialApply?.viewId === viewId) {
       dispatch(dismissPartialApply());
     }
@@ -267,21 +289,24 @@ export const updateSavedViewFilters =
 
 export const renameSavedView =
   (dashboardId: number, viewId: string, name: string): SavedViewsThunk =>
-  async dispatch => {
+  async (dispatch, getState) => {
     const view = await putView(dashboardId, viewId, { name });
-    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    if (getState().dashboardInfo.id !== dashboardId) return;
+    dispatch({ type: SAVED_VIEW_UPSERTED, dashboardId, view });
   };
 
 export const setDefaultSavedView =
   (dashboardId: number, viewId: string, isDefault: boolean): SavedViewsThunk =>
-  async dispatch => {
+  async (dispatch, getState) => {
     const view = await putView(dashboardId, viewId, { is_default: isDefault });
-    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    if (getState().dashboardInfo.id !== dashboardId) return;
+    dispatch({ type: SAVED_VIEW_UPSERTED, dashboardId, view });
   };
 
 export const deleteSavedView =
   (dashboardId: number, viewId: string): SavedViewsThunk =>
-  async dispatch => {
+  async (dispatch, getState) => {
     await SupersetClient.delete({ endpoint: endpoint(dashboardId, viewId) });
-    dispatch({ type: SAVED_VIEW_REMOVED, viewId });
+    if (getState().dashboardInfo.id !== dashboardId) return;
+    dispatch({ type: SAVED_VIEW_REMOVED, dashboardId, viewId });
   };

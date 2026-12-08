@@ -56,6 +56,7 @@ export type PartialApply = {
 export type SavedViewsState = {
   dashboardId: number | null;
   loaded: boolean;
+  applyRequestId?: number;
   views: SavedView[];
   maxCount: number;
   /** The view whose selections were last applied; null for the dashboard default. */

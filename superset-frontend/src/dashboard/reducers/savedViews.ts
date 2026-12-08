@@ -27,18 +27,24 @@ export const SAVED_VIEWS_LOADED = 'SAVED_VIEWS_LOADED';
 export const SAVED_VIEW_UPSERTED = 'SAVED_VIEW_UPSERTED';
 export const SAVED_VIEW_REMOVED = 'SAVED_VIEW_REMOVED';
 export const SAVED_VIEW_ACTIVATED = 'SAVED_VIEW_ACTIVATED';
+export const SAVED_VIEW_APPLY_STARTED = 'SAVED_VIEW_APPLY_STARTED';
 export const DEFAULT_VIEW_BANNER_DISMISSED = 'DEFAULT_VIEW_BANNER_DISMISSED';
 export const PARTIAL_APPLY_DISMISSED = 'PARTIAL_APPLY_DISMISSED';
 
 export type SavedViewsAction =
+  | {
+      type: typeof SAVED_VIEW_APPLY_STARTED;
+      dashboardId: number;
+      requestId: number;
+    }
   | {
       type: typeof SAVED_VIEWS_LOADED;
       dashboardId: number;
       views: SavedView[];
       maxCount: number;
     }
-  | { type: typeof SAVED_VIEW_UPSERTED; view: SavedView }
-  | { type: typeof SAVED_VIEW_REMOVED; viewId: string }
+  | { type: typeof SAVED_VIEW_UPSERTED; dashboardId: number; view: SavedView }
+  | { type: typeof SAVED_VIEW_REMOVED; dashboardId: number; viewId: string }
   | {
       type: typeof SAVED_VIEW_ACTIVATED;
       dashboardId: number;
@@ -80,6 +86,11 @@ export default function savedViewsReducer(
   action: SavedViewsAction,
 ): SavedViewsState {
   switch (action.type) {
+    case SAVED_VIEW_APPLY_STARTED:
+      return {
+        ...forDashboard(state, action.dashboardId),
+        applyRequestId: action.requestId,
+      };
     case SAVED_VIEWS_LOADED: {
       const current = forDashboard(state, action.dashboardId);
       const views = sortViews(action.views);
@@ -94,7 +105,8 @@ export default function savedViewsReducer(
       };
     }
     case SAVED_VIEW_UPSERTED: {
-      const others = state.views
+      const current = forDashboard(state, action.dashboardId);
+      const others = current.views
         .filter(view => view.id !== action.view.id)
         .map(view =>
           action.view.is_default && view.is_default
@@ -102,15 +114,16 @@ export default function savedViewsReducer(
             : view,
         );
       return {
-        ...state,
+        ...current,
         views: sortViews([...others, action.view]),
         activeSelections:
-          state.activeViewId === action.view.id
+          current.activeViewId === action.view.id
             ? action.view.data_mask
-            : state.activeSelections,
+            : current.activeSelections,
       };
     }
     case SAVED_VIEW_REMOVED:
+      if (state.dashboardId !== action.dashboardId) return state;
       return {
         ...state,
         views: state.views.filter(view => view.id !== action.viewId),

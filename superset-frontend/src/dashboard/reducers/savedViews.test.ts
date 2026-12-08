@@ -49,6 +49,7 @@ test('views are kept sorted by name', () => {
 test('a new default view unsets the previous one', () => {
   const state = savedViewsReducer(loaded, {
     type: SAVED_VIEW_UPSERTED,
+    dashboardId: 1,
     view: view('c', 'Gamma', true),
   });
   expect(
@@ -66,6 +67,7 @@ test('removing the active view returns to the dashboard default', () => {
   expect(active.activeViewId).toBe('a');
   const removed = savedViewsReducer(active, {
     type: SAVED_VIEW_REMOVED,
+    dashboardId: 1,
     viewId: 'a',
   });
   expect(removed.activeViewId).toBeNull();
@@ -90,4 +92,14 @@ test('another dashboard starts from a clean state', () => {
     dashboardId: 2,
     loaded: true,
   });
+});
+
+test('saving before a new dashboard list loads does not retain the previous dashboard views', () => {
+  const state = savedViewsReducer(loaded, {
+    type: SAVED_VIEW_UPSERTED,
+    dashboardId: 2,
+    view: view('c', 'New'),
+  });
+  expect(state.dashboardId).toBe(2);
+  expect(state.views.map(item => item.id)).toEqual(['c']);
 });

@@ -92,6 +92,17 @@ test('getDataMaskForView falls back to each filter default', () => {
   ]);
 });
 
+test('an explicitly cleared saved selection never substitutes the dashboard default', () => {
+  const masks = getDataMaskForView(filters, {
+    'NATIVE_FILTER-region': {
+      extraFormData: {},
+      filterState: { value: [] },
+    },
+  });
+  expect(masks['NATIVE_FILTER-region'].filterState?.value).toEqual([]);
+  expect(masks['NATIVE_FILTER-region'].extraFormData).toEqual({});
+});
+
 test('getDataMaskForView with no selections gives the dashboard default', () => {
   const masks = getDataMaskForView(filters, {});
   expect(masks['NATIVE_FILTER-region'].filterState).toEqual({
@@ -138,6 +149,25 @@ test('hasChangesFromView ignores filters that select their first value', () => {
   } as unknown as DataMaskStateWithId;
 
   expect(hasChangesFromView(firstItem, applied, null)).toBe(false);
+});
+
+test('a first-item filter can change away from an explicitly empty saved selection', () => {
+  const firstItem = {
+    ...filters,
+    'NATIVE_FILTER-quarter': {
+      ...filters['NATIVE_FILTER-quarter'],
+      controlValues: { defaultToFirstItem: true },
+    },
+  } as unknown as Filters;
+  const applied = {
+    'NATIVE_FILTER-region': { id: 'r', filterState: { value: ['EMEA'] } },
+    'NATIVE_FILTER-quarter': { id: 'q', filterState: { value: ['Q1'] } },
+  } as DataMaskStateWithId;
+  expect(
+    hasChangesFromView(firstItem, applied, {
+      'NATIVE_FILTER-quarter': { filterState: { value: null } },
+    }),
+  ).toBe(true);
 });
 
 test('summarizeSelections names filters and skips empty ones', () => {

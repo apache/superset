@@ -102,7 +102,8 @@ export const hasChangesFromView = (
     if (
       expected === null &&
       actual !== null &&
-      filter.controlValues?.defaultToFirstItem
+      filter.controlValues?.defaultToFirstItem &&
+      !selections?.[filter.id]
     ) {
       return false;
     }
