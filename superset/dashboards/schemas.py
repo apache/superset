@@ -118,7 +118,7 @@ openapi_spec_methods_override = {
 }
 
 CUSTOM_TIME_PRESET_REGEX = re.compile(
-    r"^(Last) [1-9][0-9]* (second|minute|hour|day|week|month|quarter|year)s?$"
+    r"^(Last) [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$"
 )
 
 
