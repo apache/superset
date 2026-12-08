@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate only refreshes the pinned base-image digests in the root Dockerfile; Dependabot (.github/dependabot.yml) owns npm, pip and GitHub Actions updates.",
+  "description": "Renovate only refreshes the pinned base-image digests and the uv release in the root Dockerfile; Dependabot (.github/dependabot.yml) owns npm, pip and GitHub Actions updates.",
   "extends": ["config:recommended", "docker:pinDigests"],
   "enabledManagers": ["dockerfile", "custom.regex"],
   "includePaths": ["Dockerfile"],
@@ -22,9 +22,9 @@
       "enabled": false
     },
     {
-      "description": "uv is a build tool copied into the Python stages (the UV_IMAGE ARG, consumed by `FROM ${UV_IMAGE} AS uv`), not a base image, so keep its release current too.",
-      "matchManagers": ["dockerfile"],
-      "matchDepNames": ["ghcr.io/astral-sh/uv"],
+      "description": "uv is a build tool the Python stages install from PyPI (the Dockerfile's UV_VERSION ARG), not a base image, so keep its release current too.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["uv"],
       "matchUpdateTypes": ["minor", "patch"],
       "enabled": true
     },
@@ -44,6 +44,14 @@
       "depNameTemplate": "python",
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Track the uv release pinned in the Dockerfile's UV_VERSION ARG, which the base stage installs with pip before removing pip.",
+      "managerFilePatterns": ["/^Dockerfile$/"],
+      "matchStrings": ["ARG UV_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "uv",
+      "datasourceTemplate": "pypi"
     }
   ]
 }

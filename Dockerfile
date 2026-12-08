@@ -25,10 +25,8 @@
 # (e.g. the py311/py312 presets) replaces both.
 ARG PY_VER=3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
-# uv image the Python stages copy their uv binaries from. Override it to pull
-# from a registry mirror when ghcr.io is unreachable or rate limited, e.g.
-# --build-arg UV_IMAGE=<mirror>/astral-sh/uv:<tag>@sha256:<digest>
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af
+# uv release the Python stages install (from PyPI, refreshed by Renovate).
+ARG UV_VERSION=0.13.13
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
@@ -175,12 +173,6 @@ RUN npm run build
 
 
 ######################################################################
-# uv binaries, from the image named by UV_IMAGE. A named stage, since
-# COPY --from doesn't expand build args in every builder.
-######################################################################
-FROM ${UV_IMAGE} AS uv
-
-######################################################################
 # Base python layer
 ######################################################################
 FROM python:${PY_VER} AS python-base
@@ -197,15 +189,17 @@ RUN useradd --user-group -d ${SUPERSET_HOME} -m --no-log-init --shell /bin/bash 
 COPY --chmod=755 docker/*.sh /app/docker/
 
 # Use the system CA store for every download in the Python stages, rather than
-# the CA list uv bundles. UV_SYSTEM_CERTS needs uv>=0.11.0.
+# the CA lists pip and uv bundle. UV_SYSTEM_CERTS needs uv>=0.11.0.
 ENV UV_SYSTEM_CERTS=true
 
-# uv handles every Python install in the image, so it is copied in from its
-# official image (UV_IMAGE, pinned by digest, refreshed by Renovate) and the
-# pip that the python base image bundles is removed, so it doesn't ship in the
-# image. Derived images install packages with `uv pip install`.
-COPY --from=uv /uv /uvx /usr/local/bin/
-RUN uv pip uninstall --system pip
+# uv handles every Python install in the image. The pip that the python base
+# image bundles installs the pinned uv release, then is removed, so pip
+# doesn't ship in the image. Derived images install packages with
+# `uv pip install`.
+ARG UV_VERSION
+RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
+    pip install --no-cache-dir "uv==${UV_VERSION}" \
+    && uv pip uninstall --system pip
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv
