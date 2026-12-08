@@ -7369,6 +7369,94 @@ class GetChartSqlRequest(BaseModel):
         return self
 
 
+class GetChartPerformanceRequest(BaseModel):
+    """Request schema for get_chart_performance."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    identifier: int | str = Field(
+        ...,
+        description="Chart identifier - numeric ID or UUID string.",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+    window_days: int = Field(
+        default=7,
+        ge=1,
+        le=30,
+        description=(
+            "Days of request logs to read; at most the newest 200,000 log rows "
+            "are scanned"
+        ),
+    )
+    max_rows: int = Field(
+        default=1000, ge=1, le=10_000, description="Most log rows to read"
+    )
+
+
+class ChartRequestStats(BaseModel):
+    """Recent chart data requests from the event log (logs table)."""
+
+    cache_miss_query_ms_total: float | None = Field(
+        None,
+        description=(
+            "Sum of query_ms over queries that missed the cache: fetch time a "
+            "higher cache hit rate could avoid"
+        ),
+    )
+    cache_hit_rate: float | None = Field(
+        None, description="cached_queries / (cached_queries + executed_queries)"
+    )
+    window_days: int = Field(..., description="Requested window in days")
+    row_cap: int = Field(..., description="Most rows read")
+    requests: int = Field(..., description="Rows read")
+    capped: bool = Field(..., description="True if the row cap was reached")
+    id_capped: bool = Field(
+        ...,
+        description=(
+            "True if only the newest log ids were scanned, so the window "
+            "covered may be shorter than window_days"
+        ),
+    )
+    covered_from: str | None = Field(None, description="Oldest row read (UTC)")
+    covered_to: str | None = Field(None, description="Newest row read (UTC)")
+    requests_with_query_details: int = Field(
+        ..., description="Rows carrying query_ms/cache_age_s fields"
+    )
+    async_submitted_requests: int = Field(
+        ..., description="Rows that scheduled async queries"
+    )
+    cached_queries: int = Field(..., description="Queries served from the cache")
+    executed_queries: int = Field(..., description="Queries that ran")
+    query_ms_p50: float | None = Field(None, description="Median query_ms")
+    query_ms_p95: float | None = Field(None, description="95th percentile query_ms")
+    query_ms_max: float | None = Field(None, description="Largest query_ms")
+    max_row_count: int | None = Field(None, description="Largest row count")
+
+
+class ChartPerformance(BaseModel):
+    """Cache settings and recent request stats of a chart."""
+
+    chart_id: int = Field(..., description="Chart ID")
+    chart_name: str | None = Field(None, description="Chart name")
+    request_stats: ChartRequestStats | None = Field(
+        None,
+        description=(
+            "Recent request stats, led by engine time spent on cache misses "
+            "(admins only)"
+        ),
+    )
+    cache_timeout: int = Field(..., description="Effective data cache timeout (s)")
+    cache_timeout_source: str = Field(
+        ...,
+        description=(
+            "Where the timeout comes from: chart, dataset (its own timeout or "
+            "its database's), DATA_CACHE_CONFIG or CACHE_DEFAULT_TIMEOUT"
+        ),
+    )
+    cache_backend: str = Field(..., description="DATA_CACHE_CONFIG CACHE_TYPE")
+    notes: list[str] = Field(default_factory=list, description="Caveats")
+
+
 class ChartSql(BaseModel):
     """Response containing the rendered SQL for a chart."""
 

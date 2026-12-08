@@ -450,6 +450,32 @@ writes to the existing chart commands and does not bypass that prerequisite or
 chart edit permissions. Link generation alone does not establish that a chart
 was saved or that a provider query executed successfully.
 
+## Chart cache performance
+
+`get_chart_performance` (`read` on `Chart`, read-only, runs no chart query)
+returns, first, the engine time spent on cache misses
+(`cache_miss_query_ms_total`) and the cache hit rate over recent chart data
+requests, then the effective data cache timeout and where it is set (`chart`,
+`dataset` for the dataset's own timeout or its database's,
+`DATA_CACHE_CONFIG` or `CACHE_DEFAULT_TIMEOUT`) and the `DATA_CACHE_CONFIG`
+cache type.
+
+Request stats are for admins only and need the default `DBEventLogger`. They
+are read from the chart's `ChartDataRestApi.data` rows of the `logs` table,
+newest first, within `window_days` (default 7, at most 30) and at most
+`max_rows` rows (default 1,000). The `logs` table has no index on `action` or
+`slice_id`, so the read is also limited to the newest 200,000 log ids: one
+range scan of at most that many rows per call. On a busy instance that can
+cover less than `window_days`; the response reports the window actually
+covered (`covered_from`, `covered_to`), whether either cap was hit
+(`capped`, `id_capped`), and says so when the table is empty or pruned.
+
+The `query_ms` and `cache_age_s` fields are optional: they are added to the
+chart data event by apache/superset PR #47121. Rows without them only count
+as requests. `query_ms` is Superset's wall-clock time fetching from the
+datasource, not warehouse execution time, and async queries
+(`GLOBAL_ASYNC_QUERIES`) carry none, so the miss time is a lower bound there.
+
 ## Canvas authoring and recovery
 
 Canvas tools require the `CANVAS` feature flag and the caller's Canvas permissions.

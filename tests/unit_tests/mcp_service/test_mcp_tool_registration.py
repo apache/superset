@@ -76,6 +76,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_catalog": "next_cursor",
     "get_chart_data": "query_results",
     "get_chart_info": "slice_name",
+    "get_chart_performance": "cache_timeout",
     "get_chart_preview": "explore_url",
     "get_chart_sql": "sql",
     "get_chart_type_schema": "chart_type",
