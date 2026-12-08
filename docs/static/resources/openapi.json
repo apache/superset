@@ -676,6 +676,9 @@
       },
       "AnnotationRestApi.get": {
         "properties": {
+          "dimensions": {
+            "nullable": true
+          },
           "end_dttm": {
             "format": "date-time",
             "nullable": true,
@@ -735,6 +738,9 @@
           "created_by": {
             "$ref": "#/components/schemas/AnnotationRestApi.get_list.User1"
           },
+          "dimensions": {
+            "nullable": true
+          },
           "end_dttm": {
             "format": "date-time",
             "nullable": true,
@@ -792,6 +798,16 @@
       },
       "AnnotationRestApi.post": {
         "properties": {
+          "dimensions": {
+            "additionalProperties": {
+              "items": {},
+              "minItems": 1,
+              "type": "array"
+            },
+            "description": "Dimension values the annotation applies to, keyed by column name, for example {\"country\": [\"USA\", \"Canada\"]}. An annotation layer that applies dashboard filters hides the annotation when none of its values for a filtered column pass the filter. An annotation without values for a column passes every filter on that column.",
+            "nullable": true,
+            "type": "object"
+          },
           "end_dttm": {
             "description": "The annotation end date time",
             "format": "date-time",
@@ -828,6 +844,16 @@
       },
       "AnnotationRestApi.put": {
         "properties": {
+          "dimensions": {
+            "additionalProperties": {
+              "items": {},
+              "minItems": 1,
+              "type": "array"
+            },
+            "description": "Dimension values the annotation applies to, keyed by column name, for example {\"country\": [\"USA\", \"Canada\"]}. An annotation layer that applies dashboard filters hides the annotation when none of its values for a filtered column pass the filter. An annotation without values for a column passes every filter on that column.",
+            "nullable": true,
+            "type": "object"
+          },
           "end_dttm": {
             "description": "The annotation end date time",
             "format": "date-time",

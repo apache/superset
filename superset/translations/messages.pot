@@ -6045,6 +6045,10 @@ msgstr ""
 msgid "Dimensions contain qualitative values such as names, dates, or geographical data. Use dimensions to categorize, segment, and reveal the details in your data. Dimensions affect the level of detail in the view."
 msgstr ""
 
+#, python-brace-format
+msgid "Dimensions must be a JSON object of column names and lists of values, for example {\"country\": [\"USA\", \"Canada\"]}"
+msgstr ""
+
 msgid "Directional"
 msgstr ""
 
@@ -11168,6 +11172,10 @@ msgid "Optional name of the data column."
 msgstr ""
 
 msgid "Optional warning about use of this metric"
+msgstr ""
+
+#, python-brace-format
+msgid "Optional. The dimension values this annotation applies to, for example {\"country\": [\"USA\", \"Canada\"]}. Annotation layers that apply dashboard filters hide the annotation when none of its values pass a filter."
 msgstr ""
 
 #, no-python-format
@@ -16857,8 +16865,15 @@ msgstr ""
 
 msgid ""
 "This controls whether the dashboard filters and cross-filters\n"
-"                  applied to the current view should also be applied to the chart containing\n"
-"                  the annotation data. Filters on columns that chart does not have are skipped."
+"                applied to the current view should also be applied to the annotations.\n"
+"                An annotation is hidden when none of its dimension values pass a filter.\n"
+"                Annotations without dimensions for a filtered column are always shown."
+msgstr ""
+
+msgid ""
+"This controls whether the dashboard filters and cross-filters\n"
+"                applied to the current view should also be applied to the chart containing\n"
+"                the annotation data. Filters on columns that chart does not have are skipped."
 msgstr ""
 
 msgid ""
