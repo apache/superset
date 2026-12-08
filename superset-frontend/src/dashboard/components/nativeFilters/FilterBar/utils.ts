@@ -21,6 +21,7 @@ import { t } from '@apache-superset/core/translation';
 import {
   DataMask,
   DataMaskStateWithId,
+  DataMaskWithId,
   ExtraFormData,
   Filter,
   FilterState,
@@ -297,6 +298,28 @@ export const stripLimitFlags = <T extends DataMask>(dataMask: T): T =>
         ]),
       }
     : dataMask;
+
+/**
+ * The applied mask for the bar's selection, keeping the selected limit flags
+ * while both hold the same value: Redux never stores them, so syncing a value
+ * the bar applied on its own would otherwise drop its error.
+ */
+export const keepLimitFlags = (
+  selected: DataMaskWithId | undefined,
+  applied: DataMaskWithId,
+): DataMaskWithId =>
+  selected?.filterState?.limitInvalid &&
+  isEqual(selected.filterState.value, applied.filterState?.value)
+    ? {
+        ...applied,
+        filterState: {
+          ...applied.filterState,
+          limitInvalid: true,
+          validateMessage: selected.filterState.validateMessage,
+          validateStatus: 'error',
+        },
+      }
+    : applied;
 
 /**
  * A failure as the filter shows it: "Longer than 90 days" style text for the

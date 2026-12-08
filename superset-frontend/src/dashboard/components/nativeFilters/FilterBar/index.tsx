@@ -82,6 +82,7 @@ import {
   getFiltersToApply,
   isRequiredFirst,
   selectTimeFiltersKeptOnClear,
+  keepLimitFlags,
   stripLimitFlags,
   useServerMarks,
   useTimeRangeLimitsMode,
@@ -596,7 +597,7 @@ const FilterBar: FC<FiltersBarProps> = ({
           const notInitialized = !prev[filterId];
 
           if (appliedChanged || notInitialized) {
-            updated[filterId] = appliedMask;
+            updated[filterId] = keepLimitFlags(prev[filterId], appliedMask);
             hasChanges = true;
           }
         });

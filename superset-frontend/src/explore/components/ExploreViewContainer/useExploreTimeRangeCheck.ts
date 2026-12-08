@@ -141,7 +141,9 @@ function optionReasonsOf(
   return reasons;
 }
 
-type Answer = { key: string; calls: ChartRangesCall[] } | { key: string };
+type Answer =
+  | { key: string; run: number; calls: ChartRangesCall[] }
+  | { key: string; run: number };
 
 /**
  * Check the ranges of the request Explore would send now with the chart
@@ -172,6 +174,7 @@ export default function useExploreTimeRangeCheck({
   const dispatch =
     useDispatch<ThunkDispatch<LimitsRootState, undefined, AnyAction>>();
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const checkRun = useRef(0);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef({ checkKey, formData, ownState, force, controls });
   latest.current = { checkKey, formData, ownState, force, controls };
@@ -212,6 +215,8 @@ export default function useExploreTimeRangeCheck({
       return undefined;
     }
     setAnswer(null);
+    checkRun.current += 1;
+    const run = checkRun.current;
     dispatch(
       setTimeRangeCheck({
         key: checkKey,
@@ -234,7 +239,7 @@ export default function useExploreTimeRangeCheck({
       } catch {
         // The chart can't build its request; its own run shows the usual error.
         if (current) {
-          setAnswer({ key: checkKey });
+          setAnswer({ key: checkKey, run });
         }
         return;
       }
@@ -251,7 +256,7 @@ export default function useExploreTimeRangeCheck({
       }
       const calls = await fetchChartRanges([entry, ...options]);
       if (current && latest.current.checkKey === checkKey) {
-        setAnswer({ key: checkKey, calls });
+        setAnswer({ key: checkKey, run, calls });
       }
     }, CHECK_DEBOUNCE_MS);
     return () => {
@@ -270,7 +275,14 @@ export default function useExploreTimeRangeCheck({
   ]);
 
   useEffect(() => {
-    if (!enabled || !answer || answer.key !== checkKey) {
+    // An answer from an earlier run is stale even under the same key: the
+    // limits may have been read again before this component rendered them.
+    if (
+      !enabled ||
+      !answer ||
+      answer.key !== checkKey ||
+      answer.run !== checkRun.current
+    ) {
       return;
     }
     if (!('calls' in answer)) {
