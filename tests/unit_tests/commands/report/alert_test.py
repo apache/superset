@@ -403,13 +403,19 @@ def test_operator_validator_requires_consecutive_matching_results(
 
 
 @pytest.mark.parametrize(
-    "current_value,previous_values,direction,threshold,expected",
+    "current_value,previous_values,direction,operator,threshold,expected",
     [
-        (120.0, [100.0], "increase", 20, True),
-        (115.0, [100.0], "increase", 20, False),
-        (75.0, [100.0], "decrease", 20, True),
-        (90.0, [100.0], "decrease", 20, False),
-        (-60.0, [-100.0], "increase", 40, True),
+        (120.0, [100.0], "increase", ">=", 20, True),
+        (115.0, [100.0], "increase", ">=", 20, False),
+        (75.0, [100.0], "decrease", ">=", 20, True),
+        (90.0, [100.0], "decrease", ">=", 20, False),
+        (-60.0, [-100.0], "increase", ">=", 40, True),
+        (105.0, [100.0], "increase", "<", 10, True),
+        (50.0, [100.0], "increase", "<", 10, False),
+        (150.0, [100.0], "decrease", "<", 10, False),
+        (95.0, [100.0], "decrease", "<", 10, True),
+        (100.0, [100.0], "increase", "<", 10, False),
+        (100.0, [100.0], "decrease", "<", 10, False),
     ],
 )
 def test_percent_change_validator_compares_single_run(
@@ -417,6 +423,7 @@ def test_percent_change_validator_compares_single_run(
     current_value: float,
     previous_values: list[float],
     direction: str,
+    operator: str,
     threshold: float,
     expected: bool,
 ) -> None:
@@ -436,7 +443,7 @@ def test_percent_change_validator_compares_single_run(
     report_schedule_mock = mocker.Mock(
         validator_type=ReportScheduleValidatorType.OPERATOR,
         validator_config_json=(
-            '{"op": ">=", "threshold": '
+            f'{{"op": "{operator}", "threshold": '
             f'{threshold}, "mode": "percent_change", '
             f'"direction": "{direction}", "consecutive_checks": 1'
             "}"
@@ -451,12 +458,19 @@ def test_percent_change_validator_compares_single_run(
 
 
 @pytest.mark.parametrize(
-    "previous_values,expected",
-    [([85.0, 100.0], True), ([95.0, 100.0], False)],
+    "current_value,previous_values,operator,threshold,expected",
+    [
+        (72.0, [85.0, 100.0], ">", 10, True),
+        (72.0, [95.0, 100.0], ">", 10, False),
+        (85.0, [100.0, 70.0], "<", 20, False),
+    ],
 )
 def test_percent_change_validator_requires_consecutive_matching_changes(
     mocker: MockerFixture,
+    current_value: float,
     previous_values: list[float],
+    operator: str,
+    threshold: float,
     expected: bool,
 ) -> None:
     mocker.patch(
@@ -465,7 +479,7 @@ def test_percent_change_validator_requires_consecutive_matching_changes(
     )
     mocker.patch(
         "superset.commands.report.alert.AlertCommand._execute_query",
-        return_value=pd.DataFrame({"value": [72.0]}),
+        return_value=pd.DataFrame({"value": [current_value]}),
     )
     find_results = mocker.patch(
         "superset.commands.report.alert.ReportScheduleDAO.find_recent_alert_results",
@@ -475,7 +489,8 @@ def test_percent_change_validator_requires_consecutive_matching_changes(
     report_schedule_mock = mocker.Mock(
         validator_type=ReportScheduleValidatorType.OPERATOR,
         validator_config_json=(
-            '{"op": ">", "threshold": 10, "mode": "percent_change", '
+            f'{{"op": "{operator}", "threshold": {threshold}, '
+            '"mode": "percent_change", '
             '"direction": "decrease", "consecutive_checks": 2}'
         ),
         id=1,
