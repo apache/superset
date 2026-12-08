@@ -448,6 +448,18 @@ def _build_summary_serializer(max_desc: int) -> Any:
 
 def _tool_allowed_for_current_user(tool: Any) -> bool:
     """Return whether the current Flask user can see this tool in search results."""
+    return bool(_filter_tools_by_current_user_permission([tool]))
+
+
+def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
+    """Filter search candidates to tools the current user can execute.
+
+    The user is resolved with ``get_user_from_request`` on every search, the
+    same resolution tool calls use: the presented token wins, and ``g.user``
+    set by external middleware is only a fallback when no token is present.
+    A rejected token therefore hides every tool even if ``g.user`` is set,
+    matching ``RBACToolVisibilityMiddleware``'s fail-closed path.
+    """
     try:
         from flask import g, has_app_context
 
@@ -459,19 +471,19 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
             MCPNoAuthSourceError,
         )
 
-        def _check() -> bool:
-            if not getattr(g, "user", None):
-                try:
-                    g.user = get_user_from_request()
-                except MCPNoAuthSourceError:
-                    return is_tool_visible_without_user(tool)
-                except (PermissionError, ValueError):
-                    # Rejected API-key, JWT, or guest credentials deny all tools,
-                    # matching RBACToolVisibilityMiddleware's fail-closed path.
-                    return False
-                if g.user is None:
-                    return False
-            return is_tool_visible_to_current_user(tool)
+        def _check() -> list[Any]:
+            try:
+                g.user = get_user_from_request()
+            except MCPNoAuthSourceError:
+                return [tool for tool in tools if is_tool_visible_without_user(tool)]
+            except (PermissionError, ValueError):
+                # Rejected API-key, JWT, or guest credentials deny all tools.
+                # Clear the middleware identity, as tool calls do on rejection.
+                g.pop("user", None)
+                return []
+            if g.user is None:
+                return []
+            return [tool for tool in tools if is_tool_visible_to_current_user(tool)]
 
         if has_app_context():
             return _check()
@@ -479,12 +491,7 @@ def _tool_allowed_for_current_user(tool: Any) -> bool:
             return _check()
     except (AttributeError, RuntimeError, ValueError):
         logger.debug("Could not evaluate tool search permission", exc_info=True)
-        return False
-
-
-def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
-    """Filter search candidates to tools the current user can execute."""
-    return [tool for tool in tools if _tool_allowed_for_current_user(tool)]
+        return []
 
 
 async def _filter_visible_tools(tools: Sequence[Any]) -> Sequence[Any]:

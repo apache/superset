@@ -112,10 +112,7 @@ class QueryEstimationCommand(BaseCommand):
         db_engine_spec = self._database.db_engine_spec
         parsed_script = SQLScript(sql, engine=db_engine_spec.engine)
 
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-            db_engine_spec.engine,
-            set(),
-        )
+        disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
         if disallowed_functions and parsed_script.check_functions_present(
             disallowed_functions
         ):
@@ -138,6 +135,9 @@ class QueryEstimationCommand(BaseCommand):
         catalog: str | None = None
         effective_schema = ""
         if disallowed_tables or rls_enabled:
+            # The resolver below checks a render of the source; also check the
+            # text that is estimated.
+            db_engine_spec.raise_for_default_schema_change(parsed_script)
             catalog = self._catalog or self._database.get_default_catalog()
             resolved_schema = self._database.resolve_query_default_schema(
                 self._sql, self._schema, catalog, self._template_params
@@ -199,6 +199,7 @@ class QueryEstimationCommand(BaseCommand):
         if self._template_params:
             # Access is already checked in validate() before any rendering.
             template_processor = get_template_processor(self._database)
+            template_processor.set_default_location(self._catalog, self._schema or None)
             try:
                 sql = template_processor.process_template(sql, **self._template_params)
             except TemplateError as ex:
