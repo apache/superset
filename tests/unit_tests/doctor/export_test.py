@@ -79,11 +79,20 @@ def test_markdown_report(mocker: MockerFixture) -> None:
             ("chart 12: Sales",),
             "shared-keyspace",
             "Cache",
+            {
+                "object_type": "chart",
+                "object_id": 12,
+                "field": "cache_timeout",
+                "value": 3600,
+            },
         ),
         Result(OK, "Off.", check="async-queries", area="Async"),
     ]
 
     report = to_markdown(build_bundle(results))
+
+    assert "  - Suggested change: chart 12 cache_timeout -> 3600\n" in report
+    assert report.count("Suggested change") == 1
 
     assert report.startswith("# Superset doctor report\n")
     assert "- Database engines: mysql (1)" in report
