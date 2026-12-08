@@ -333,6 +333,85 @@ test.each([
   { a: null, b: 0, sign: -1 },
   { a: 'a', b: undefined, sign: 1 },
   { a: null, b: undefined, sign: 0 },
+  // BIGINT columns arrive as native bigint, alone or next to numbers.
+  { a: 9007199254740993n, b: 10000000000000000n, sign: -1 },
+  { a: 10n, b: 2, sign: 1 },
+  { a: 2, b: 10n, sign: -1 },
+  { a: 1, b: 1n, sign: 0 },
+  // Beyond Number.MAX_SAFE_INTEGER: no rounding through Number().
+  { a: 9007199254740993n, b: 9007199254740992, sign: 1 },
+  { a: null, b: 1n, sign: -1 },
 ])('compareSortKeys($a, $b) has sign $sign', ({ a, b, sign }) => {
   expect(Math.sign(compareSortKeys(a, b))).toBe(sign);
+});
+
+test('keeps the numerically larger BIGINT group when the partition limit prunes a tie', () => {
+  Partition(container, {
+    ...props,
+    partitionLimit: 1,
+    data: [
+      {
+        name: 'sum__num',
+        val: 100,
+        // As strings these sort the other way round ("9..." > "1...").
+        children: [
+          { name: 9007199254740993n, val: 50 },
+          { name: 10000000000000000n, val: 50 },
+        ],
+      } as unknown as PartitionDataNode,
+    ],
+  });
+  const labels = Array.from(container.querySelectorAll('svg g text')).map(
+    text => text.textContent,
+  );
+
+  expect(labels.slice(1)).toEqual(['10000000000000000: 50']);
+});
+
+// A NULL timestamp on a time series must still get the <NULL> label
+// rather than timeFormat(null)'s "null".
+const NULL_DATE_TS = Date.UTC(2020, 0, 1);
+const nullDateData = transformData(
+  [
+    { __timestamp: null, gender: 'boy', value: 10 },
+    { __timestamp: NULL_DATE_TS, gender: 'girl', value: 20 },
+  ],
+  {
+    groupbyLabels: ['gender'],
+    metricLabels: ['value'],
+    timeSeriesOption: 'time_series',
+  },
+) as unknown as PartitionDataNode[];
+
+function renderNullDateChart(): SVGGElement[] {
+  Partition(container, {
+    ...props,
+    data: nullDateData,
+    levels: ['gender'],
+    metrics: ['value'],
+    timeSeriesOption: 'time_series',
+  });
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+test('labels a NULL date as <NULL> on a time series chart', () => {
+  const labels = renderNullDateChart().map(
+    group => group.querySelector('text')?.textContent,
+  );
+
+  expect(labels).toContain(`${NULL_STRING}: 10`);
+  expect(labels).toContain('2020-01-01: 20');
+  expect(labels.some(label => label?.startsWith('null'))).toBe(false);
+});
+
+test('shows a NULL date as <NULL> in the time series tooltip', () => {
+  const nullDate = renderNullDateChart().find(
+    group => group.querySelector('text')?.textContent === `${NULL_STRING}: 10`,
+  );
+  if (!nullDate) throw new Error('expected a <NULL> date node');
+
+  const body = hoverGroup(nullDate).querySelector('tbody')?.textContent;
+
+  expect(body).toContain(NULL_STRING);
+  expect(body).not.toContain('null');
 });

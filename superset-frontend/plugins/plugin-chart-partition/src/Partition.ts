@@ -44,9 +44,14 @@ export function formatNodeName(value: unknown): string {
   return value === null || value === undefined ? NULL_STRING : String(value);
 }
 
+function isNumeric(value: unknown): value is number | bigint {
+  return typeof value === 'number' || typeof value === 'bigint';
+}
+
 /**
- * Ascending comparator for raw dimension values: numbers compare as
- * numbers, everything else as strings, and null/undefined sort lowest.
+ * Ascending comparator for raw dimension values: numbers and bigints
+ * (BIGINT columns arrive as native bigint) compare numerically, everything
+ * else as strings, and null/undefined sort lowest.
  */
 export function compareSortKeys(a: unknown, b: unknown): number {
   const aMissing = a === null || a === undefined;
@@ -54,8 +59,12 @@ export function compareSortKeys(a: unknown, b: unknown): number {
   if (aMissing || bMissing) {
     return Number(bMissing) - Number(aMissing);
   }
-  if (typeof a === 'number' && typeof b === 'number') {
-    return a - b;
+  if (isNumeric(a) && isNumeric(b)) {
+    // Relational operators compare number and bigint exactly, without
+    // the precision loss of converting either side; subtraction would
+    // throw on a mixed pair.
+    if (a < b) return -1;
+    return a > b ? 1 : 0;
   }
   const aText = String(a);
   const bText = String(b);
