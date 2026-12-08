@@ -284,6 +284,7 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
   );
   const { groupby, enableSingleValue, enableEmptyFilter, defaultValue } =
     formData;
+  const { cascadeReinitTrigger, onCascadeReinitComplete } = props;
 
   // Get the display mode from formData
   const rangeDisplayMode =
@@ -391,6 +392,30 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
       return;
     }
 
+    // A parent change re-initializes this filter: its configured default comes
+    // back when the re-scoped domain still admits it, and otherwise it falls
+    // through to the clear sentinel below and settles empty. The latch is only
+    // handed over once min/max belong to the parent's new value, so they can
+    // be taken at face value here.
+    if (cascadeReinitTrigger) {
+      onCascadeReinitComplete?.(formData.nativeFilterId ?? '');
+      const defaultIsStillValid =
+        !!defaultValue &&
+        validateRange(
+          defaultValue,
+          min,
+          max,
+          enableEmptyFilter,
+          enableSingleValue,
+        ).isValid;
+      if (defaultIsStillValid) {
+        setInputValue(defaultValue);
+        setError(null);
+        updateDataMaskValue(defaultValue);
+        return;
+      }
+    }
+
     // Clear sentinel takes priority over the error revalidation below. The
     // filter bar stages [null, null] (plus a validateStatus of 'error' for
     // required filters) when a parent filter changes or Clear All is
@@ -453,12 +478,16 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
       setInputValue(filterState.value);
       updateDataMaskValue(filterState.value);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     JSON.stringify(filterState.value),
     manualBounds,
     enableEmptyFilter,
     enableSingleValue,
     col,
+    cascadeReinitTrigger,
+    min,
+    max,
   ]);
 
   // Get just the filter behavior text without the range information (which is shown in the tooltip)

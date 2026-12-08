@@ -2002,7 +2002,7 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
 
   // A parent filter change cascades a clear into this dependent filter while
   // the LIKE debounce is still pending.
-  rerender(<SelectFilterPlugin {...likeProps} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...likeProps} cascadeReinitTrigger />);
 
   await waitFor(() => {
     expect(input).toHaveValue('');
@@ -2059,7 +2059,7 @@ test('cascade clear re-seeds a defaultToFirstItem filter from the re-scoped opti
   // The parent changed: the cascade stages an undefined value and clears this
   // filter. The options on hand still belong to the old parent selection.
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger />);
   await act(async () => {});
 
   // The filter bar consumes the trigger and starts loading the re-scoped
@@ -2126,7 +2126,7 @@ test('cascade clear settles a defaultToFirstItem filter on null when the re-scop
   setDataMaskMock.mockClear();
 
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger />);
   await act(async () => {});
 
   rerender(
@@ -2183,7 +2183,24 @@ const cascadeDefaultReduxState = {
   },
 };
 
-test('cascade clear restores a configured default that the re-scoped options still offer', async () => {
+// A parent change re-initializes this filter. The filter bar stages an
+// undefined value and holds the latch; FilterValue only hands the latch to the
+// plugin once the options it holds are the ones the parent's new value scopes,
+// so the latch and those options arrive together.
+const reinitialize = (
+  props: ReturnType<typeof cascadeDefaultProps>,
+  data: Record<string, string>[],
+) => (
+  <SelectFilterPlugin
+    {...props}
+    filterState={{ value: undefined }}
+    formData={{ ...props.formData, groupby: ['gender'] }}
+    data={data}
+    cascadeReinitTrigger
+  />
+);
+
+test('re-initialization restores a configured default that the re-scoped options still offer', async () => {
   const setDataMaskMock = jest.fn();
   const props = cascadeDefaultProps(setDataMaskMock);
 
@@ -2193,30 +2210,7 @@ test('cascade clear restores a configured default that the re-scoped options sti
   );
   setDataMaskMock.mockClear();
 
-  // The parent changed: the cascade stages an undefined value and clears this
-  // filter. The options on hand still belong to the old parent selection.
-  const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
-  await act(async () => {});
-
-  rerender(
-    <SelectFilterPlugin
-      {...clearedProps}
-      formData={{ ...props.formData, groupby: ['gender'] }}
-      isRefreshing
-    />,
-  );
-  await act(async () => {});
-
-  // The re-scoped options arrive and still include the default.
-  rerender(
-    <SelectFilterPlugin
-      {...clearedProps}
-      formData={{ ...props.formData, groupby: ['gender'] }}
-      isRefreshing={false}
-      data={[{ gender: 'girl' }, { gender: 'other' }]}
-    />,
-  );
+  rerender(reinitialize(props, [{ gender: 'girl' }, { gender: 'other' }]));
 
   await waitFor(() => {
     expect(setDataMaskMock).toHaveBeenLastCalledWith(
@@ -2227,7 +2221,7 @@ test('cascade clear restores a configured default that the re-scoped options sti
   });
 });
 
-test('cascade clear settles on null when the re-scoped options no longer offer the configured default', async () => {
+test('re-initialization settles on null when the re-scoped options no longer offer the configured default', async () => {
   const setDataMaskMock = jest.fn();
   const props = cascadeDefaultProps(setDataMaskMock);
 
@@ -2237,29 +2231,9 @@ test('cascade clear settles on null when the re-scoped options no longer offer t
   );
   setDataMaskMock.mockClear();
 
-  const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeClearTrigger />);
-  await act(async () => {});
-
-  rerender(
-    <SelectFilterPlugin
-      {...clearedProps}
-      formData={{ ...props.formData, groupby: ['gender'] }}
-      isRefreshing
-    />,
-  );
-  await act(async () => {});
-
   // The new parent selection excludes the default, so the filter settles on an
   // explicit empty value rather than re-applying a value it cannot offer.
-  rerender(
-    <SelectFilterPlugin
-      {...clearedProps}
-      formData={{ ...props.formData, groupby: ['gender'] }}
-      isRefreshing={false}
-      data={[{ gender: 'other' }]}
-    />,
-  );
+  rerender(reinitialize(props, [{ gender: 'other' }]));
 
   await waitFor(() => {
     expect(setDataMaskMock).toHaveBeenLastCalledWith(
@@ -2269,14 +2243,13 @@ test('cascade clear settles on null when the re-scoped options no longer offer t
     );
   });
 
-  // And it stays empty: the init effect must not re-apply the default it just
-  // turned down when the next render arrives.
+  // And it stays empty once the latch is dropped: the init effect must not
+  // re-apply the default the re-initialization just turned down.
   rerender(
     <SelectFilterPlugin
-      {...clearedProps}
+      {...props}
       filterState={{ value: null }}
       formData={{ ...props.formData, groupby: ['gender'] }}
-      isRefreshing={false}
       data={[{ gender: 'other' }]}
     />,
   );
@@ -2288,89 +2261,28 @@ test('cascade clear settles on null when the re-scoped options no longer offer t
   );
 });
 
-// A filter remounted while a parent selection scopes its options: the pending
-// re-seed flag is gone (an errored query that recovered, an orientation
-// switch, an out-of-scope child whose tab returned), so the init effect is
-// what decides whether the configured default still applies.
-const remountedWithDefault = (
-  setDataMaskMock: jest.Mock,
-  overrides: { extraFormData?: object; data?: Record<string, string>[] } = {},
-) => {
-  const props = buildSelectFilterProps({
-    formData: {
-      multiSelect: false,
-      defaultValue: ['girl'],
-      extraFormData: overrides.extraFormData ?? {
-        filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
-      },
-    },
-    filterState: { value: undefined },
-    setDataMask: setDataMaskMock,
-  });
-  return (
+test('re-initialization reports back so the filter bar can drop the latch', async () => {
+  const setDataMaskMock = jest.fn();
+  const onCascadeReinitComplete = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  rerender(
     <SelectFilterPlugin
       {...props}
-      data={overrides.data ?? [{ gender: 'other' }]}
-    />
-  );
-};
-
-const remountReduxState = {
-  useRedux: true,
-  initialState: {
-    nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
-    dataMask: {
-      'test-filter': { extraFormData: {}, filterState: { value: undefined } },
-    },
-  },
-};
-
-test('a filter remounted under a parent selection drops a default the scoped options no longer offer', async () => {
-  const setDataMaskMock = jest.fn();
-  render(remountedWithDefault(setDataMaskMock), remountReduxState);
-
-  await waitFor(() => {
-    expect(setDataMaskMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        filterState: expect.objectContaining({ value: null }),
-      }),
-    );
-  });
-});
-
-test('a filter remounted under a parent selection keeps a default the scoped options still offer', async () => {
-  const setDataMaskMock = jest.fn();
-  render(
-    remountedWithDefault(setDataMaskMock, {
-      data: [{ gender: 'girl' }, { gender: 'other' }],
-    }),
-    remountReduxState,
+      filterState={{ value: undefined }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }]}
+      cascadeReinitTrigger
+      onCascadeReinitComplete={onCascadeReinitComplete}
+    />,
   );
 
   await waitFor(() => {
-    expect(setDataMaskMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        filterState: expect.objectContaining({ value: ['girl'] }),
-      }),
-    );
-  });
-});
-
-test('a filter with no parent selection keeps a default that is not among its options', async () => {
-  const setDataMaskMock = jest.fn();
-  // A creatable filter may legitimately default to a value the column does not
-  // (yet) hold, so an unscoped filter must not have its default second-guessed.
-  render(
-    remountedWithDefault(setDataMaskMock, { extraFormData: {} }),
-    remountReduxState,
-  );
-
-  await waitFor(() => {
-    expect(setDataMaskMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        filterState: expect.objectContaining({ value: ['girl'] }),
-      }),
-    );
+    expect(onCascadeReinitComplete).toHaveBeenCalledWith('test-filter');
   });
 });
 
@@ -2413,7 +2325,7 @@ test('cascade clear publishes an empty server search after a settled search', as
 
   // A parent filter change cascades a clear into this dependent filter: the
   // stale server-side search term must not keep scoping the refetched options.
-  rerender(<SelectFilterPlugin {...props} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...props} cascadeReinitTrigger />);
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);
@@ -2449,7 +2361,7 @@ test('cascade clear cancels a pending search-all debounce', async () => {
   // Typed but not yet settled: the server search is still pending.
   await userEvent.type(combobox, 'ab');
 
-  rerender(<SelectFilterPlugin {...props} cascadeClearTrigger />);
+  rerender(<SelectFilterPlugin {...props} cascadeReinitTrigger />);
   await act(async () => {});
   act(() => {
     jest.advanceTimersByTime(1000);

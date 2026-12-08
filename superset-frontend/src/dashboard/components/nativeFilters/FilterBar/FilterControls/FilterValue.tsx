@@ -143,8 +143,8 @@ const FilterValue: FC<FilterValueProps> = ({
   validateStatus,
   clearAllTrigger,
   onClearAllComplete,
-  cascadeClearTrigger,
-  onCascadeClearComplete,
+  cascadeReinitTrigger,
+  onCascadeReinitComplete,
 }) => {
   const theme = useTheme() as SupersetTheme;
   const { id, targets, filterType } = filter;
@@ -508,6 +508,17 @@ const FilterValue: FC<FilterValueProps> = ({
     }
   }, [dispatch, isCustomization]);
 
+  // A filter re-initializing after a parent change must not resolve its
+  // default against options fetched for the parent's previous value, so the
+  // latch is held back until the data on hand matches the current
+  // dependencies. `formData` is the form the loaded `state` was fetched for.
+  const dataMatchesDependencies =
+    !isRefreshing &&
+    !isLoading &&
+    isEqual(formData.extra_form_data ?? {}, dependencies);
+  const resolvedCascadeReinitTrigger =
+    cascadeReinitTrigger && dataMatchesDependencies;
+
   const hooks = useMemo(
     () => ({
       setDataMask,
@@ -518,8 +529,8 @@ const FilterValue: FC<FilterValueProps> = ({
       setFilterActive,
       clearAllTrigger,
       onClearAllComplete,
-      cascadeClearTrigger,
-      onCascadeClearComplete,
+      cascadeReinitTrigger: resolvedCascadeReinitTrigger,
+      onCascadeReinitComplete,
     }),
     [
       setDataMask,
@@ -530,8 +541,8 @@ const FilterValue: FC<FilterValueProps> = ({
       unsetFocusedFilter,
       clearAllTrigger,
       onClearAllComplete,
-      cascadeClearTrigger,
-      onCascadeClearComplete,
+      resolvedCascadeReinitTrigger,
+      onCascadeReinitComplete,
     ],
   );
 

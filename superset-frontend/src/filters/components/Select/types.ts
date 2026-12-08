@@ -74,9 +74,9 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
   clearAllTrigger?: Record<string, boolean>;
-  cascadeClearTrigger?: boolean;
+  cascadeReinitTrigger?: boolean;
   onClearAllComplete?: (filterId: string) => void;
-  onCascadeClearComplete?: (filterId: string) => void;
+  onCascadeReinitComplete?: (filterId: string) => void;
 } & PluginFilterHooks;
 
 export const DEFAULT_FORM_DATA: PluginFilterSelectCustomizeProps = {

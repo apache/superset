@@ -2228,6 +2228,113 @@ function setupCascadeChartData() {
   );
 }
 
+// Returns the parent's countries for the country query and the given cities
+// for the city query, so a cascade re-scopes the child's options for real.
+function setupCascadeCityData(citiesByCountry: Record<string, string[]>) {
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    // The country filter is multi-select, so the request carries every country
+    // picked so far; the latest pick is the one whose cities are wanted.
+    const selectedCountries: string[] = (
+      JSON.parse(body).form_data?.extra_form_data?.filters ?? []
+    ).flatMap((clause: { col: string; val: string[] }) =>
+      clause.col === 'country' ? clause.val : [],
+    );
+    const country = selectedCountries[selectedCountries.length - 1] ?? 'USA';
+    return {
+      result: [
+        {
+          data: (citiesByCountry[country] ?? []).map(city => ({ city })),
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+}
+
+// A required child whose values depend on `parentId`, defaulting to `city`.
+function createCascadeDefaultState(childDefault: string) {
+  const defaultChildId = 'NATIVE_FILTER-cascade-default-city';
+  const defaultChild = createFilter({
+    id: defaultChildId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { enableEmptyFilter: true },
+    defaultDataMask: {
+      filterState: { value: [childDefault] },
+      extraFormData: {
+        filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
+      },
+    },
+    chartsInScope: [18],
+  });
+  const baseState = createCascadeState();
+  return {
+    defaultChildId,
+    state: {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [defaultChildId]: defaultChild,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            defaultChild,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [defaultChildId]: createDataMask(defaultChildId, [childDefault], {
+          filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
+        }),
+      },
+    },
+  };
+}
+
+async function changeCountryToUk() {
+  const parentLabel = await screen.findByText('Country');
+  const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+  const parentSelect = within(parentFormItem).getByRole('combobox');
+  await act(async () => {
+    await userEvent.click(parentSelect);
+  });
+  const ukOption = await screen.findByText('UK');
+  await act(async () => {
+    await userEvent.click(ukOption);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+}
+
 test('changing a parent filter value clears the child selection', async () => {
   setupCascadeChartData();
   // Spy must be created inside the test: earlier tests in this file restore
@@ -2276,7 +2383,7 @@ test('changing a parent filter value clears the child selection', async () => {
 });
 
 test('changing a parent filter value re-seeds a defaultToFirstItem child', async () => {
-  setupCascadeChartData();
+  setupCascadeCityData({ USA: ['Champaign'], UK: ['London', 'Manchester'] });
   const defaultFirstChildId = 'NATIVE_FILTER-cascade-default-first';
   const defaultFirstChild = createFilter({
     id: defaultFirstChildId,
@@ -2347,14 +2454,16 @@ test('changing a parent filter value re-seeds a defaultToFirstItem child', async
     await userEvent.click(applyBtn);
   });
 
-  // The defaultToFirstItem child is cascade-staged with undefined (not null)
-  // so the Select plugin re-seeds the first option of the new scoped set.
-  const childCall = updateDataMaskSpy.mock.calls.find(
-    call => call[0] === defaultFirstChildId,
-  );
+  // The child re-initializes against the options the new parent value scopes,
+  // so Apply commits the first of those rather than a pending empty value.
+  const childCall = updateDataMaskSpy.mock.calls
+    .filter(call => call[0] === defaultFirstChildId)
+    .at(-1);
   expect(childCall).toBeDefined();
-  expect(childCall![1]?.filterState?.value).toBeUndefined();
-  expect(childCall![1]?.extraFormData).toEqual({});
+  expect(childCall![1]?.filterState?.value).toEqual(['London']);
+  expect(childCall![1]?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['London'] },
+  ]);
 });
 
 test('a defaultToFirstItem child applied before its options load commits the first option once they arrive', async () => {
@@ -2488,113 +2597,6 @@ test('a defaultToFirstItem child applied before its options load commits the fir
   ).toEqual([{ col: 'city', op: 'IN', val: ['London'] }]);
 });
 
-// Returns the parent's countries for the country query and the given cities
-// for the city query, so a cascade re-scopes the child's options for real.
-function setupCascadeCityData(citiesByCountry: Record<string, string[]>) {
-  fetchMock.removeRoutes();
-  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
-    const body = String(options.body);
-    if (!body.includes('"city"')) {
-      return {
-        result: [
-          {
-            data: [{ country: 'USA' }, { country: 'UK' }],
-            colnames: ['country'],
-            coltypes: [1],
-            applied_filters: [],
-          },
-        ],
-      };
-    }
-    // The country filter is multi-select, so the request carries every country
-    // picked so far; the latest pick is the one whose cities are wanted.
-    const selectedCountries: string[] = (
-      JSON.parse(body).form_data?.extra_form_data?.filters ?? []
-    ).flatMap((clause: { col: string; val: string[] }) =>
-      clause.col === 'country' ? clause.val : [],
-    );
-    const country = selectedCountries[selectedCountries.length - 1] ?? 'USA';
-    return {
-      result: [
-        {
-          data: (citiesByCountry[country] ?? []).map(city => ({ city })),
-          colnames: ['city'],
-          coltypes: [1],
-          applied_filters: [],
-        },
-      ],
-    };
-  });
-}
-
-// A required child whose values depend on `parentId`, defaulting to `city`.
-function createCascadeDefaultState(childDefault: string) {
-  const defaultChildId = 'NATIVE_FILTER-cascade-default-city';
-  const defaultChild = createFilter({
-    id: defaultChildId,
-    name: 'City',
-    filterType: 'filter_select',
-    targets: [{ datasetId: 7, column: { name: 'city' } }],
-    cascadeParentIds: [parentId],
-    controlValues: { enableEmptyFilter: true },
-    defaultDataMask: {
-      filterState: { value: [childDefault] },
-      extraFormData: {
-        filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
-      },
-    },
-    chartsInScope: [18],
-  });
-  const baseState = createCascadeState();
-  return {
-    defaultChildId,
-    state: {
-      ...baseState,
-      nativeFilters: {
-        filters: {
-          [parentId]: baseState.nativeFilters.filters[parentId],
-          [defaultChildId]: defaultChild,
-        },
-        filtersState: {},
-      },
-      dashboardInfo: {
-        ...baseState.dashboardInfo,
-        metadata: {
-          native_filter_configuration: [
-            baseState.dashboardInfo.metadata.native_filter_configuration[0],
-            defaultChild,
-          ],
-          chart_configuration: {},
-        },
-      },
-      dataMask: {
-        [parentId]: createDataMask(parentId, ['USA'], {
-          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
-        }),
-        [defaultChildId]: createDataMask(defaultChildId, [childDefault], {
-          filters: [{ col: 'city', op: 'IN', val: [childDefault] }],
-        }),
-      },
-    },
-  };
-}
-
-async function changeCountryToUk() {
-  const parentLabel = await screen.findByText('Country');
-  const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
-  const parentSelect = within(parentFormItem).getByRole('combobox');
-  await act(async () => {
-    await userEvent.click(parentSelect);
-  });
-  const ukOption = await screen.findByText('UK');
-  await act(async () => {
-    await userEvent.click(ukOption);
-  });
-  await act(async () => {
-    jest.advanceTimersByTime(1000);
-  });
-}
-
 test('a parent change returns a dependent child to its default when the default is still an option', async () => {
   setupCascadeCityData({
     USA: ['New York', 'London'],
@@ -2666,6 +2668,182 @@ test('a parent change leaves a dependent child empty when its default is no long
     .getByText('City')
     .closest('.ant-form-item') as HTMLElement;
   expect(within(cityFormItem).queryByTitle('New York')).not.toBeInTheDocument();
+});
+
+test.each([
+  {
+    name: 'returns a dependent Range child to its default when the re-scoped domain still admits it',
+    domain: { min: 0, max: 100 },
+    expected: [20, 60],
+  },
+  {
+    name: 'settles a dependent Range child empty when the re-scoped domain excludes its default',
+    domain: { min: 0, max: 10 },
+    expected: [null, null],
+  },
+])('changing a parent filter value $name', async ({ domain, expected }) => {
+  // The same rule as a Select child, for the other filter type that can depend
+  // on another: resolve the configured default against the newly scoped data.
+  const rangeChildId = 'NATIVE_FILTER-cascade-default-age';
+  const rangeChildFilter = createFilter({
+    id: rangeChildId,
+    name: 'Age',
+    filterType: 'filter_range',
+    targets: [{ datasetId: 7, column: { name: 'age' } }],
+    cascadeParentIds: [parentId],
+    defaultDataMask: {
+      filterState: { value: [20, 60] },
+      extraFormData: {
+        filters: [
+          { col: 'age', op: '>=', val: 20 },
+          { col: 'age', op: '<=', val: 60 },
+        ],
+      },
+    },
+    chartsInScope: [18],
+  });
+  const parentFilter = createFilter({
+    id: parentId,
+    name: 'Country',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'country' } }],
+    chartsInScope: [18],
+  });
+  const state = {
+    ...stateWithoutNativeFilters,
+    dashboardInfo: {
+      id: 1,
+      dash_edit_perm: true,
+      filterBarOrientation: FilterBarOrientation.Vertical,
+      metadata: {
+        native_filter_configuration: [parentFilter, rangeChildFilter],
+        chart_configuration: {},
+      },
+    },
+    dashboardState: {
+      ...stateWithoutNativeFilters.dashboardState,
+      activeTabs: ['ROOT_ID'],
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [rangeChildId]: createDataMask(rangeChildId, [20, 60], {
+        filters: [
+          { col: 'age', op: '>=', val: 20 },
+          { col: 'age', op: '<=', val: 60 },
+        ],
+      }),
+    },
+    nativeFilters: {
+      filters: { [parentId]: parentFilter, [rangeChildId]: rangeChildFilter },
+      filtersState: {},
+    },
+  };
+
+  // The age domain narrows once the parent's new value scopes it.
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"age"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    return {
+      result: [
+        {
+          data: [body.includes('"UK"') ? domain : { min: 0, max: 100 }],
+          colnames: ['min', 'max'],
+          coltypes: [0, 0],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[rangeChildId]?.filterState
+        ?.value,
+    ).toEqual(expected);
+  });
+});
+
+test('changing a parent filter value leaves a dependent Time child alone', async () => {
+  // Nothing a parent selects scopes a time range, so there is no reason to
+  // discard the one the user picked.
+  setupCascadeCityData({ USA: ['New York'], UK: ['London'] });
+  const timeChildId = 'NATIVE_FILTER-cascade-time';
+  const timeChildFilter = createFilter({
+    id: timeChildId,
+    name: 'Period',
+    filterType: 'filter_time',
+    targets: [{ datasetId: 7, column: { name: 'ds' } }],
+    cascadeParentIds: [parentId],
+    chartsInScope: [18],
+  });
+  const parentFilter = createCascadeState().nativeFilters.filters[parentId];
+  const state = {
+    ...createCascadeState(),
+    nativeFilters: {
+      filters: { [parentId]: parentFilter, [timeChildId]: timeChildFilter },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...createCascadeState().dashboardInfo,
+      metadata: {
+        native_filter_configuration: [parentFilter, timeChildFilter],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [timeChildId]: createDataMask(timeChildId, 'Last month', {
+        time_range: 'Last month',
+      }),
+    },
+  };
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await changeCountryToUk();
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  expect(
+    (store.getState() as RootState).dataMask[timeChildId]?.filterState?.value,
+  ).toEqual('Last month');
+  expect(
+    (store.getState() as RootState).dataMask[timeChildId]?.extraFormData,
+  ).toEqual({ time_range: 'Last month' });
 });
 
 test('changing a parent filter value clears a dependent Range child with [null, null]', async () => {
