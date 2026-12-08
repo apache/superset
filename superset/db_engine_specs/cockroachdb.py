@@ -28,6 +28,10 @@ class CockroachDbEngineSpec(PostgresEngineSpec):
     engine = "cockroachdb"
     engine_name = "CockroachDB"
 
+    # ``TO_TIMESTAMP(text, text)`` with PostgreSQL templates is not verified
+    # against CockroachDB, so temporal string columns keep the plain ``CAST``.
+    supports_to_timestamp_template = False
+
     # `PostgresEngineSpec._extended_aggregations` (MEDIAN/STDDEV_SAMP/VAR_SAMP)
     # is verified against real Postgres behavior, not CockroachDB's distributed
     # query engine; disable it here until someone confirms the same expressions

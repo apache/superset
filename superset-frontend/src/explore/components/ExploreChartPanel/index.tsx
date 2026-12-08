@@ -124,8 +124,8 @@ const Styles = styled.div<{ showSplite: boolean }>`
   }
 
   .gutter {
-    border-top: 1px solid ${({ theme }) => theme.colorSplit};
-    border-bottom: 1px solid ${({ theme }) => theme.colorSplit};
+    border-top: 1px solid ${({ theme }) => theme.colorBorder};
+    border-bottom: 1px solid ${({ theme }) => theme.colorBorder};
     width: ${({ theme }) => theme.sizeUnit * 9}px;
     margin: ${({ theme }) => theme.sizeUnit * GUTTER_SIZE_FACTOR}px auto;
   }
@@ -161,6 +161,7 @@ const createOwnStateWithChartState = (
 const ExploreChartPanel = ({
   chart,
   slice,
+  sliceName,
   vizType,
   ownState,
   triggerRender,
@@ -317,6 +318,7 @@ const ExploreChartPanel = ({
       >
         {chartPanelWidth && chartPanelHeight && (
           <ChartContainer
+            sliceName={sliceName}
             width={Math.floor(chartPanelWidth)}
             height={chartPanelHeight}
             ownState={mergedOwnState}

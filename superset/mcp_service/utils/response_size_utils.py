@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any, Dict, List, NamedTuple, Union
 
@@ -652,6 +653,11 @@ def _spec(
 COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
     "add_chart_to_existing_dashboard": _spec("dashboard", "dashboard"),
     "apply_dashboard_filters": _spec("dashboard"),
+    "apply_canvas_draft_ops": _spec("canvas draft", "ops"),
+    "commit_canvas_draft": _spec("canvas draft"),
+    "create_canvas": _spec("canvas", "ops"),
+    "create_canvas_draft": _spec("canvas draft"),
+    "delete_canvas_draft": _spec("canvas draft"),
     "create_dataset": _spec("dataset"),
     "create_dataset_column": _spec("dataset", "column"),
     "create_dataset_metric": _spec("dataset", "metric"),
@@ -675,6 +681,7 @@ COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
     "restore_dashboard": _spec("dashboard", reports_success=True),
     "restore_dataset": _spec("dataset", reports_success=True),
     "save_sql_query": _spec("saved query"),
+    "update_canvas": _spec("canvas"),
     "update_chart": _spec("chart", "chart", reports_success=True),
     "update_dashboard": _spec("dashboard", "dashboard"),
     "update_dataset": _spec("dataset", "updated_properties"),
@@ -1134,30 +1141,26 @@ def _bisect_row_limit(
     row_field: str,
     original_rows: List[Any],
     max_bytes: int,
+    update_metadata: Callable[[int], None],
 ) -> int:
     """Binary-search for the largest row prefix that keeps data under limit.
 
-    Mutates ``data[row_field]`` during the search and leaves it at the final
-    kept count on return.  Returns the number of rows kept (>= 1 if the
-    original list was non-empty).
+    Measures the complete candidate, including count-dependent metadata.
+    Returns zero when no row fits; the caller can still return metadata alone.
     """
     lo, hi = 0, len(original_rows)
     while lo < hi:
         mid = (lo + hi + 1) // 2
         data[row_field] = original_rows[:mid]
+        update_metadata(mid)
         if get_response_size_bytes(data) <= max_bytes:
             lo = mid
         else:
             hi = mid - 1
 
-    kept = lo
-    if kept == 0 and original_rows:
-        # Even a single row is too large — keep it anyway so the caller gets
-        # at least some data rather than an empty list.
-        kept = 1
-
-    data[row_field] = original_rows[:kept]
-    return kept
+    data[row_field] = original_rows[:lo]
+    update_metadata(lo)
+    return lo
 
 
 def _bisect_string_length(
@@ -1211,6 +1214,8 @@ def _truncate_rows_field(
     row_field: str,
     max_bytes: int,
     advice: str,
+    *,
+    query_dataset: bool = False,
 ) -> list[str] | None:
     """Try to bisect ``data[row_field]`` down to fit the limit.
 
@@ -1222,35 +1227,44 @@ def _truncate_rows_field(
     if not original_rows:
         return None
 
-    # Reserve space for the truncation-note metadata *before* bisecting so
-    # the search already accounts for it, rather than measuring fit on bare
-    # row data and finding out only afterward that appending the note
-    # pushed the payload back over the limit. The placeholder uses
-    # original_count for both halves of "X of Y rows", which is the
-    # longest the real note can ever be (kept <= original_count).
-    placeholder_note = (
-        f"Result truncated: {original_count} of {original_count} rows returned "
-        f"(limit ~{max_bytes:,} bytes). {advice}"
-    )
-    data["_response_truncated"] = True
-    data["_truncation_notes"] = [placeholder_note]
+    original_metadata = {
+        key: data[key]
+        for key in ("summary", "warnings", "total_rows", "row_count", "truncated")
+        if key in data
+    }
 
-    kept = _bisect_row_limit(data, row_field, original_rows, max_bytes)
-
-    if kept < original_count:
-        notes = [
+    def update_metadata(kept: int) -> None:
+        """Measure exactly the metadata that will accompany this row prefix."""
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
             f"Result truncated: {kept} of {original_count} rows returned "
             f"(limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept == 0 else "")
         ]
-        data["_truncation_notes"] = notes
+        if query_dataset:
+            data["total_rows"] = None
+            data["summary"] = f"{kept} rows returned (size truncated)."
+            data["warnings"] = [
+                *(original_metadata.get("warnings") or []),
+                "Result truncated: response size limit.",
+            ]
         if "row_count" in data:
             data["row_count"] = kept
-        return notes
+        if "truncated" in data:
+            data["truncated"] = True
 
-    # Reserving headroom turned out not to be needed after all — no rows
-    # were actually dropped, so undo the placeholder metadata.
+    kept = _bisect_row_limit(data, row_field, original_rows, max_bytes, update_metadata)
+    if kept < original_count:
+        return data["_truncation_notes"]
+
+    # No rows were dropped, so restore the original metadata.
     del data["_response_truncated"]
     del data["_truncation_notes"]
+    for key in ("summary", "warnings", "total_rows", "row_count", "truncated"):
+        if key in original_metadata:
+            data[key] = original_metadata[key]
+        else:
+            data.pop(key, None)
     return None
 
 
@@ -1262,51 +1276,60 @@ def _truncate_chart_query_results(
     if not isinstance(query_results, list) or not query_results:
         return None
 
-    row_lists = [data.get("data", [])]
-    row_lists.extend(
-        result.get("data", [])
+    results_with_data = [
+        result
         for result in query_results
         if isinstance(result, dict) and isinstance(result.get("data"), list)
-    )
+    ]
+    row_lists = [
+        data.get("data", []),
+        *(result["data"] for result in results_with_data),
+    ]
     originals = [list(rows) for rows in row_lists]
     if not any(originals):
         return None
 
     original_count = sum(len(rows) for rows in originals[1:])
-    data["_response_truncated"] = True
-    data["_truncation_notes"] = [
-        f"Result truncated: {original_count} of {original_count} rows returned "
-        f"across multiple queries "
-        f"(limit ~{max_bytes:,} bytes). {advice}"
+    counted_results = [data, *results_with_data]
+    original_counts = [
+        {"row_count": result["row_count"]} if "row_count" in result else {}
+        for result in counted_results
     ]
+
+    def apply_cap(cap: int) -> int:
+        """Update rows and their exact response-wide truncation metadata."""
+        for rows, original in zip(row_lists, originals, strict=False):
+            rows[:] = original[:cap]
+        kept_count = sum(len(rows) for rows in row_lists[1:])
+        data["row_count"] = len(row_lists[0])
+        for result in results_with_data:
+            result["row_count"] = len(result["data"])
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
+            f"Result truncated: {kept_count} of {original_count} rows returned "
+            f"across multiple queries (limit ~{max_bytes:,} bytes). {advice}"
+            + (" No single row fits; select fewer columns." if kept_count == 0 else "")
+        ]
+        return kept_count
 
     lo, hi = 0, max(len(rows) for rows in originals)
     while lo < hi:
         cap = (lo + hi + 1) // 2
-        for rows, original in zip(row_lists, originals, strict=False):
-            rows[:] = original[:cap]
+        apply_cap(cap)
         if get_response_size_bytes(data) <= max_bytes:
             lo = cap
         else:
             hi = cap - 1
 
-    cap = max(lo, 1)
-    for rows, original in zip(row_lists, originals, strict=False):
-        rows[:] = original[:cap]
-    kept_count = sum(len(rows) for rows in row_lists[1:])
+    kept_count = apply_cap(lo)
     if kept_count >= original_count:
         del data["_response_truncated"]
         del data["_truncation_notes"]
+        for result, counts in zip(counted_results, original_counts, strict=False):
+            result.pop("row_count", None)
+            result.update(counts)
         return None
 
-    data["row_count"] = len(row_lists[0])
-    for result in query_results:
-        if isinstance(result, dict) and isinstance(result.get("data"), list):
-            result["row_count"] = len(result["data"])
-    data["_truncation_notes"] = [
-        f"Result truncated: {kept_count} of {original_count} rows returned "
-        f"across multiple queries (limit ~{max_bytes:,} bytes). {advice}"
-    ]
     return data["_truncation_notes"]
 
 
@@ -1387,7 +1410,8 @@ def truncate_query_result(
     QueryDatasetResponse, GetChartDataResponse) that contain a ``rows`` or
     ``data`` field. Note that summary/column-level statistics (e.g.
     ``summary``, per-column ``null_count``/``unique_count``, ``insights``)
-    describe the pre-truncation dataset and are not recomputed here; callers
+    describe the pre-truncation dataset and are not recomputed here, except
+    query_dataset's summary, warnings and completeness metadata. Other callers
     rely on ``_truncation_notes`` and the true ``total_rows`` to catch this.
 
     Args:
@@ -1424,7 +1448,13 @@ def truncate_query_result(
 
     notes = _truncate_chart_query_results(data, max_bytes, advice)
     if notes is None:
-        notes = _truncate_rows_field(data, row_field, max_bytes, advice)
+        notes = _truncate_rows_field(
+            data,
+            row_field,
+            max_bytes,
+            advice,
+            query_dataset=tool_name == "query_dataset",
+        )
     if notes is None:
         notes = _truncate_named_string_field(
             data,

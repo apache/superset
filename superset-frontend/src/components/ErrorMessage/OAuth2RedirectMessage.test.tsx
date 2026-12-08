@@ -20,7 +20,7 @@
 import * as reduxHooks from 'react-redux';
 import { Provider } from 'react-redux';
 import { createStore, Store } from 'redux';
-import { act, render, waitFor } from 'spec/helpers/testing-library';
+import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import { ErrorLevel, ErrorSource, ErrorTypeEnum } from '@superset-ui/core';
 import { reRunQuery } from 'src/SqlLab/actions/sqlLab';
 import { triggerQuery } from 'src/components/Chart/chartAction';
@@ -88,27 +88,45 @@ jest.mock('src/dashboard/actions/dashboardState', () => ({
 const mockDispatch = jest.fn();
 jest.spyOn(reduxHooks, 'useDispatch').mockReturnValue(mockDispatch);
 
+type OAuthMessage = { tabId?: string };
+
+const globalWithBroadcastChannel = global as unknown as {
+  BroadcastChannel: jest.Mock;
+};
+
 // Capture the channel instance created by the component so tests can drive its
 // onmessage handler and assert it gets closed on unmount.
-let capturedChannel: {
-  onmessage: ((event: any) => void) | null;
+type MockChannel = {
+  onmessage: ((event: { data: OAuthMessage }) => void) | null;
   close: jest.Mock;
 };
+let channels: MockChannel[];
 const channelCloseMock = jest.fn();
 
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
-  capturedChannel = { onmessage: null, close: channelCloseMock };
-  (global as any).BroadcastChannel = jest
+  channels = [];
+  globalWithBroadcastChannel.BroadcastChannel = jest
     .fn()
-    .mockImplementation(() => capturedChannel);
+    .mockImplementation(() => {
+      const channel: MockChannel = {
+        onmessage: null,
+        close: jest.fn(() => {
+          channel.onmessage = null;
+          channelCloseMock();
+        }),
+      };
+      channels.push(channel);
+      return channel;
+    });
 });
 
-function simulateBroadcastMessage(data: any) {
-  capturedChannel.onmessage?.({ data });
+function simulateBroadcastMessage(data: OAuthMessage) {
+  channels.forEach(channel => channel.onmessage?.({ data }));
 }
 
-function simulateStorageMessage(data: any) {
+function simulateStorageMessage(data: OAuthMessage) {
   window.dispatchEvent(
     new StorageEvent('storage', {
       key: 'oauth2_auth_complete',
@@ -137,171 +155,648 @@ const setup = (overrides = {}, store: Store = mockStore) => (
   </Provider>
 );
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('OAuth2RedirectMessage Component', () => {
-  test('renders without crashing and displays the correct initial UI elements', () => {
-    const { getByText } = render(setup());
+test('renders without crashing and displays the correct initial UI elements', () => {
+  const { getByText } = render(setup());
 
-    expect(getByText(/Authorization needed/i)).toBeInTheDocument();
-    expect(getByText(/provide authorization/i)).toBeInTheDocument();
+  expect(getByText(/Authorization needed/i)).toBeInTheDocument();
+  expect(getByText(/provide authorization/i)).toBeInTheDocument();
+});
+
+test('renders the prose body without preformatted/monospace styling so it wraps within the popover', () => {
+  const { container } = render(setup());
+
+  // The OAuth2 body is prose, not a stack trace, so it must not be styled as
+  // preformatted (monospace + pre-wrap). Otherwise it renders as a single
+  // unwrapped line that balloons the SQL Lab popover width.
+  const description = container.querySelector('[data-testid="description"]');
+  expect(description).not.toBeNull();
+  expect(description).not.toHaveStyle({ whiteSpace: 'pre-wrap' });
+});
+
+test('renders the authorization link pointing at the OAuth2 URL', () => {
+  const { getByText } = render(setup());
+
+  const linkElement = getByText(/provide authorization/i).closest('a');
+  expect(linkElement).toHaveAttribute('href', 'https://example.com');
+  expect(linkElement).toHaveAttribute('target', '_blank');
+});
+
+test('closes the BroadcastChannel on unmount', () => {
+  const { unmount } = render(setup());
+
+  expect(globalWithBroadcastChannel.BroadcastChannel).toHaveBeenCalledWith(
+    'oauth',
+  );
+  unmount();
+  expect(channelCloseMock).toHaveBeenCalled();
+});
+
+test('dispatches reRunQuery action when a message with correct tab ID is received for SQL Lab', async () => {
+  render(setup());
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
   });
+  expect(reRunQuery).toHaveBeenCalledTimes(1);
+});
 
-  test('renders the prose body without preformatted/monospace styling so it wraps within the popover', () => {
-    const { container } = render(setup());
+test('dispatches reRunQuery action when storage event has matching tab ID', async () => {
+  render(setup());
 
-    // The OAuth2 body is prose, not a stack trace, so it must not be styled as
-    // preformatted (monospace + pre-wrap). Otherwise it renders as a single
-    // unwrapped line that balloons the SQL Lab popover width.
-    const description = container.querySelector('[data-testid="description"]');
-    expect(description).not.toBeNull();
-    expect(description).not.toHaveStyle({ whiteSpace: 'pre-wrap' });
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
   });
+});
 
-  test('renders the authorization link pointing at the OAuth2 URL', () => {
-    const { getByText } = render(setup());
+test('waits for the SQL Lab query before consuming the completion', async () => {
+  const initialState = {
+    sqlLab: {
+      queries: {},
+      queryEditors: [{ id: 'editor-id', latestQueryId: 'query-id' }],
+      tabHistory: ['editor-id'],
+    },
+    explore: { slice: null },
+    charts: {},
+    dashboardInfo: {},
+  };
+  const delayedQueryStore = createStore(
+    (state: typeof initialState = initialState, action) =>
+      action.type === 'load-query'
+        ? {
+            ...state,
+            sqlLab: {
+              ...state.sqlLab,
+              queries: { 'query-id': { sql: 'SELECT * FROM table' } },
+            },
+          }
+        : state,
+  );
+  render(setup({}, delayedQueryStore));
 
-    const linkElement = getByText(/provide authorization/i).closest('a');
-    expect(linkElement).toHaveAttribute('href', 'https://example.com');
-    expect(linkElement).toHaveAttribute('target', '_blank');
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  expect(reRunQuery).not.toHaveBeenCalled();
+
+  act(() => {
+    delayedQueryStore.dispatch({ type: 'load-query' });
   });
+  simulateStorageMessage({ tabId: 'tabId' });
 
-  test('closes the BroadcastChannel on unmount', () => {
-    const { unmount } = render(setup());
-
-    expect((global as any).BroadcastChannel).toHaveBeenCalledWith('oauth');
-    unmount();
-    expect(channelCloseMock).toHaveBeenCalled();
+  await waitFor(() => {
+    expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
   });
+});
 
-  test('dispatches reRunQuery action when a message with correct tab ID is received for SQL Lab', async () => {
-    render(setup());
+test('dispatches triggerQuery action for explore source upon receiving a correct message', async () => {
+  render(setup({ source: 'explore' }));
 
-    simulateBroadcastMessage({ tabId: 'tabId' });
-    simulateStorageMessage({ tabId: 'tabId' });
+  simulateBroadcastMessage({ tabId: 'tabId' });
 
-    await waitFor(() => {
-      expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
-    });
+  await waitFor(() => {
+    expect(triggerQuery).toHaveBeenCalledWith(true, 123);
+  });
+});
+
+test('dispatches onRefresh action for dashboard source upon receiving a correct message', async () => {
+  render(setup({ source: 'dashboard' }));
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    // Chart IDs are converted to numbers by the component via chartList.map(Number)
+    expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 0, 'dashboard-id');
+  });
+});
+
+test('ignores messages with a mismatched tab ID', () => {
+  render(setup());
+
+  simulateBroadcastMessage({ tabId: 'someOtherTab' });
+
+  expect(reRunQuery).not.toHaveBeenCalled();
+});
+
+test('dispatches triggerQuery with UNSAVED_CHART_ID for explore source when no saved chart exists', async () => {
+  render(setup({ source: 'explore' as ErrorSource }, mockStoreUnsavedChart));
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(triggerQuery).toHaveBeenCalledWith(true, UNSAVED_CHART_ID);
+  });
+});
+
+test('dispatches invalidateTags for Schemas when source is crud', async () => {
+  render(setup({ source: 'crud' as ErrorSource }));
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(api.util.invalidateTags).toHaveBeenCalledWith([
+      { type: 'Schemas', id: 'LIST' },
+      { type: 'Catalogs', id: 'LIST' },
+      'Tables',
+      'TableMetadatas',
+    ]);
+  });
+});
+
+test('runs scoped mitigation once instead of CRUD invalidation', async () => {
+  const errorMitigationFunction = jest.fn();
+  render(
+    setup({
+      source: 'crud' as ErrorSource,
+      errorMitigationFunction,
+    }),
+  );
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
+  });
+  expect(api.util.invalidateTags).not.toHaveBeenCalled();
+});
+
+test('dispatches only once when both BroadcastChannel and storage signals arrive', async () => {
+  render(setup());
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
     expect(reRunQuery).toHaveBeenCalledTimes(1);
   });
+});
 
-  test('dispatches reRunQuery action when storage event has matching tab ID', async () => {
-    render(setup());
-
-    simulateStorageMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
+test('falls back to storage events when BroadcastChannel construction throws', async () => {
+  globalWithBroadcastChannel.BroadcastChannel = jest
+    .fn()
+    .mockImplementation(() => {
+      throw new Error('blocked');
     });
+
+  render(setup());
+
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
+  });
+});
+
+test('re-processes a later signal when the first arrived before state was ready', async () => {
+  const initialState = {
+    sqlLab: {
+      queries: {},
+      queryEditors: [{ id: 'editor-id' }],
+      tabHistory: ['editor-id'],
+    },
+    explore: { slice: { slice_id: 123 } },
+    charts: { '1': {}, '2': {} },
+    dashboardInfo: { id: 'dashboard-id' },
+  };
+  type DynamicStoreState = typeof initialState;
+  type DynamicStoreAction = { type: string };
+  const dynamicStore = createStore(
+    (state: DynamicStoreState = initialState, action: DynamicStoreAction) => {
+      if (action.type === 'SET_READY') {
+        return {
+          ...state,
+          sqlLab: {
+            ...state.sqlLab,
+            queries: { 'query-id': { sql: 'SELECT * FROM table' } },
+            queryEditors: [{ id: 'editor-id', latestQueryId: 'query-id' }],
+          },
+        };
+      }
+      return state;
+    },
+  );
+
+  const addEventListenerSpy = jest.spyOn(window, 'addEventListener');
+
+  render(
+    <Provider store={dynamicStore}>
+      <OAuth2RedirectMessage {...defaultProps} />
+    </Provider>,
+  );
+
+  const storageListenerCalls = () =>
+    addEventListenerSpy.mock.calls.filter(([type]) => type === 'storage')
+      .length;
+
+  // First signal arrives before the SQL Lab query state is populated;
+  // nothing dispatches and `handled` must NOT be flipped.
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  expect(reRunQuery).not.toHaveBeenCalled();
+  expect(globalWithBroadcastChannel.BroadcastChannel).toHaveBeenCalledTimes(1);
+  expect(storageListenerCalls()).toBe(1);
+
+  // Query state becomes available, then the storage fallback signal fires.
+  act(() => {
+    dynamicStore.dispatch({ type: 'SET_READY' });
   });
 
-  test('waits for the SQL Lab query before consuming the completion', async () => {
-    const initialState = {
-      sqlLab: {
-        queries: {},
-        queryEditors: [{ id: 'editor-id', latestQueryId: 'query-id' }],
-        tabHistory: ['editor-id'],
+  // This unrelated
+  // Redux update must not tear down and recreate the channel or its
+  // storage listener: a regression that restores the old (state-dependent)
+  // deps would still happen to pass this test's final assertion otherwise,
+  // since the mock always hands back the same captured channel either way.
+  expect(globalWithBroadcastChannel.BroadcastChannel).toHaveBeenCalledTimes(1);
+  expect(channelCloseMock).not.toHaveBeenCalled();
+  expect(storageListenerCalls()).toBe(1);
+
+  simulateStorageMessage({ tabId: 'tabId' });
+
+  await waitFor(() => {
+    expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
+  });
+
+  addEventListenerSpy.mockRestore();
+});
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => state,
+  });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+function followAuthorizationLink(getByText: (text: RegExp) => HTMLElement) {
+  const link = getByText(/provide authorization/i).closest('a');
+  // jsdom doesn't open new tabs; stop the default so it doesn't try to navigate.
+  link?.addEventListener('click', event => event.preventDefault(), {
+    once: true,
+  });
+  fireEvent.click(link!);
+}
+
+// The default fixture's redirect URI (https://redirect.example.com) is on a
+// different origin than the page (jsdom's http://localhost), so the OAuth2
+// tab's BroadcastChannel/storage signals can never reach this tab.
+afterEach(() => {
+  jest.runOnlyPendingTimers();
+  jest.useRealTimers();
+  // Drop the own-property override so the jsdom getter applies again.
+  delete (document as unknown as { visibilityState?: string }).visibilityState;
+});
+
+test('refreshes the dashboard when the user returns from the authorization tab', async () => {
+  const { getByText } = render(setup({ source: 'dashboard' }));
+
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  expect(onRefresh).not.toHaveBeenCalled();
+  setVisibility('visible');
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+
+  await waitFor(() => {
+    expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 0, 'dashboard-id');
+  });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+test('re-runs the chart when the user returns from a separate authorization window', async () => {
+  const { getByText } = render(setup({ source: 'explore' }));
+
+  followAuthorizationLink(getByText);
+  act(() => {
+    window.dispatchEvent(new Event('blur'));
+  });
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+
+  await waitFor(() => {
+    expect(triggerQuery).toHaveBeenCalledWith(true, 123);
+  });
+});
+
+test('does not re-run on tab switches without following the authorization link', () => {
+  render(setup({ source: 'dashboard' }));
+
+  setVisibility('hidden');
+  setVisibility('visible');
+  act(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
+test('does not re-run before the user has left the tab', () => {
+  const { getByText } = render(setup({ source: 'dashboard' }));
+
+  followAuthorizationLink(getByText);
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
+test('does not refresh twice when the completion signal also arrives', async () => {
+  const { getByText } = render(setup({ source: 'dashboard' }));
+
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  setVisibility('visible');
+
+  await waitFor(() => {
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
+  'does not repeat a successful speculative retry on completion for %s',
+  source => {
+    const { getByText } = render(setup({ source }));
+
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+
+    const action = {
+      sqllab: reRunQuery,
+      explore: triggerQuery,
+      dashboard: onRefresh,
+      crud: api.util.invalidateTags,
+    }[source];
+    expect(action).toHaveBeenCalledTimes(1);
+
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'tabId' });
+    expect(action).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('does not repeat successful scoped mitigation on completion', () => {
+  const errorMitigationFunction = jest.fn();
+  const { getByText } = render(
+    setup({ source: 'crud', errorMitigationFunction }),
+  );
+
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
+
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
+  expect(api.util.invalidateTags).not.toHaveBeenCalled();
+});
+
+test('keeps waiting for the same-origin signal when the callback is on this origin', () => {
+  const { getByText } = render(
+    setup({
+      source: 'dashboard',
+      error: {
+        ...defaultProps.error,
+        extra: {
+          ...defaultProps.error.extra,
+          redirect_uri: `${window.location.origin}/api/v1/database/oauth2/`,
+        },
       },
-      explore: { slice: null },
-      charts: {},
-      dashboardInfo: {},
-    };
-    const delayedQueryStore = createStore(
-      (state: typeof initialState = initialState, action) =>
-        action.type === 'load-query'
-          ? {
-              ...state,
-              sqlLab: {
-                ...state.sqlLab,
-                queries: { 'query-id': { sql: 'SELECT * FROM table' } },
-              },
-            }
-          : state,
+    }),
+  );
+
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+
+  expect(onRefresh).not.toHaveBeenCalled();
+
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+});
+
+test.each(['broadcast', 'storage'] as const)(
+  'retries the original %s completion after a new OAuth2 error ID',
+  channel => {
+    const retry = jest.fn();
+    const { getByText, rerender } = render(
+      setup({ source: 'crud', errorMitigationFunction: retry }),
     );
-    render(setup({}, delayedQueryStore));
-
-    simulateBroadcastMessage({ tabId: 'tabId' });
-    expect(reRunQuery).not.toHaveBeenCalled();
-
-    act(() => {
-      delayedQueryStore.dispatch({ type: 'load-query' });
-    });
-    simulateStorageMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      expect(reRunQuery).toHaveBeenCalledWith({ sql: 'SELECT * FROM table' });
-    });
-  });
-
-  test('dispatches triggerQuery action for explore source upon receiving a correct message', async () => {
-    render(setup({ source: 'explore' }));
-
-    simulateBroadcastMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      expect(triggerQuery).toHaveBeenCalledWith(true, 123);
-    });
-  });
-
-  test('dispatches onRefresh action for dashboard source upon receiving a correct message', async () => {
-    render(setup({ source: 'dashboard' }));
-
-    simulateBroadcastMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      // Chart IDs are converted to numbers by the component via chartList.map(Number)
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 0, 'dashboard-id');
-    });
-  });
-
-  test('ignores messages with a mismatched tab ID', () => {
-    render(setup());
-
-    simulateBroadcastMessage({ tabId: 'someOtherTab' });
-
-    expect(reRunQuery).not.toHaveBeenCalled();
-  });
-
-  test('dispatches triggerQuery with UNSAVED_CHART_ID for explore source when no saved chart exists', async () => {
-    render(setup({ source: 'explore' as ErrorSource }, mockStoreUnsavedChart));
-
-    simulateBroadcastMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      expect(triggerQuery).toHaveBeenCalledWith(true, UNSAVED_CHART_ID);
-    });
-  });
-
-  test('dispatches invalidateTags for Schemas when source is crud', async () => {
-    render(setup({ source: 'crud' as ErrorSource }));
-
-    simulateBroadcastMessage({ tabId: 'tabId' });
-
-    await waitFor(() => {
-      expect(api.util.invalidateTags).toHaveBeenCalledWith([
-        { type: 'Schemas', id: 'LIST' },
-        { type: 'Catalogs', id: 'LIST' },
-        'Tables',
-        'TableMetadatas',
-      ]);
-    });
-  });
-
-  test('runs scoped mitigation once instead of CRUD invalidation', async () => {
-    const errorMitigationFunction = jest.fn();
-    render(
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(retry).toHaveBeenCalledTimes(1);
+    rerender(
       setup({
-        source: 'crud' as ErrorSource,
-        errorMitigationFunction,
+        source: 'crud',
+        errorMitigationFunction: retry,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'new-tab-id' },
+        },
       }),
     );
-
+    retry.mockClear();
+    const complete =
+      channel === 'broadcast'
+        ? simulateBroadcastMessage
+        : simulateStorageMessage;
+    complete({ tabId: 'tabId' });
+    expect(retry).toHaveBeenCalledTimes(1);
     simulateBroadcastMessage({ tabId: 'tabId' });
     simulateStorageMessage({ tabId: 'tabId' });
+    expect(retry).toHaveBeenCalledTimes(1);
+  },
+);
 
-    await waitFor(() => {
-      expect(errorMitigationFunction).toHaveBeenCalledTimes(1);
-    });
-    expect(api.util.invalidateTags).not.toHaveBeenCalled();
+test.each(['broadcast', 'storage'] as const)(
+  'retains the original %s completion across the retry loading unmount',
+  channel => {
+    const retry = jest.fn();
+    const { getByText, unmount } = render(
+      setup({ source: 'crud', errorMitigationFunction: retry }),
+    );
+    followAuthorizationLink(getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(retry).toHaveBeenCalledTimes(1);
+    unmount();
+    retry.mockClear();
+    const complete =
+      channel === 'broadcast'
+        ? simulateBroadcastMessage
+        : simulateStorageMessage;
+    complete({ tabId: 'tabId' });
+    render(
+      setup({
+        source: 'crud',
+        errorMitigationFunction: retry,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'new-tab-id' },
+        },
+      }),
+    );
+    expect(retry).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('retries a predecessor completion after the replacement prompt remounts', () => {
+  const retry = jest.fn();
+  const props = {
+    source: 'crud',
+    oauth2RetryKey: 'operation-a',
+    errorMitigationFunction: retry,
+  };
+  const first = render(setup(props));
+  followAuthorizationLink(first.getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  first.unmount();
+  retry.mockClear();
+  const nextProps = {
+    ...props,
+    error: {
+      ...defaultProps.error,
+      extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+    },
+  };
+  render(setup(nextProps));
+  const unrelatedRetry = jest.fn();
+  render(
+    setup({
+      ...nextProps,
+      oauth2RetryKey: 'operation-b',
+      errorMitigationFunction: unrelatedRetry,
+    }),
+  );
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(unrelatedRetry).not.toHaveBeenCalled();
+});
+
+test('expires retained completion listeners after an abandoned speculative retry', () => {
+  const first = render(setup({ source: 'dashboard' }));
+  followAuthorizationLink(first.getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  first.unmount();
+  jest.mocked(onRefresh).mockClear();
+  act(() => {
+    jest.advanceTimersByTime(5 * 60 * 1000);
   });
+  render(
+    setup({
+      source: 'dashboard',
+      error: {
+        ...defaultProps.error,
+        extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+      },
+    }),
+  );
+  simulateBroadcastMessage({ tabId: 'tabId' });
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
+test.each(['sqllab', 'explore', 'dashboard', 'crud'] as const)(
+  'retries a new %s error after loading and the original completion',
+  source => {
+    const action = {
+      sqllab: reRunQuery,
+      explore: triggerQuery,
+      dashboard: onRefresh,
+      crud: api.util.invalidateTags,
+    }[source];
+    const first = render(setup({ source }));
+    followAuthorizationLink(first.getByText);
+    setVisibility('hidden');
+    setVisibility('visible');
+    expect(action).toHaveBeenCalledTimes(1);
+    first.unmount();
+    simulateStorageMessage({ tabId: 'tabId' });
+    render(
+      setup({
+        source,
+        error: {
+          ...defaultProps.error,
+          extra: { ...defaultProps.error.extra, tab_id: 'replacement-id' },
+        },
+      }),
+    );
+    expect(action).toHaveBeenCalledTimes(2);
+    simulateBroadcastMessage({ tabId: 'tabId' });
+    simulateStorageMessage({ tabId: 'replacement-id' });
+    expect(action).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('stale disposal preserves the replacement retained retry for a shared key', () => {
+  const props = (tabId: string, retry: () => void) => ({
+    source: 'crud',
+    oauth2RetryKey: 'shared-metadata',
+    errorMitigationFunction: retry,
+    error: {
+      ...defaultProps.error,
+      extra: { ...defaultProps.error.extra, tab_id: tabId },
+    },
+  });
+  const firstRetry = jest.fn();
+  const first = render(setup(props('first-flow', firstRetry)));
+  followAuthorizationLink(first.getByText);
+  setVisibility('hidden');
+  setVisibility('visible');
+  first.rerender(setup(props('first-replacement', firstRetry)));
+
+  const secondRetry = jest.fn();
+  const second = render(setup(props('second-flow', secondRetry)));
+  const links = second.getAllByText(/provide authorization/i);
+  followAuthorizationLink(() => links[links.length - 1]);
+  setVisibility('hidden');
+  setVisibility('visible');
+  expect(secondRetry).toHaveBeenCalledTimes(1);
+
+  // The first prompt still holds the entry replaced by the second prompt.
+  simulateStorageMessage({ tabId: 'first-replacement' });
+  expect(firstRetry).toHaveBeenCalledTimes(2);
+  first.unmount();
+  second.unmount();
+  secondRetry.mockClear();
+  simulateStorageMessage({ tabId: 'second-flow' });
+  render(setup(props('second-replacement', secondRetry)));
+  expect(secondRetry).toHaveBeenCalledTimes(1);
+});
+
+test('confirmed retry disarms refocus after the OAuth2 flow ID changes', () => {
+  const retry = jest.fn();
+  const props = { source: 'crud', errorMitigationFunction: retry };
+  const { getByText, rerender } = render(setup(props));
+  followAuthorizationLink(getByText);
+  setVisibility('hidden');
+  simulateStorageMessage({ tabId: 'tabId' });
+  expect(retry).toHaveBeenCalledTimes(1);
+  rerender(
+    setup({
+      ...props,
+      error: {
+        ...defaultProps.error,
+        extra: { ...defaultProps.error.extra, tab_id: 'confirmed-replacement' },
+      },
+    }),
+  );
+  setVisibility('visible');
+  act(() => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(retry).toHaveBeenCalledTimes(1);
 });

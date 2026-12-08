@@ -145,6 +145,7 @@ def contribution(
     time_shifts: list[str] | None = None,
     rename_columns: list[str] | None = None,
     contribution_totals: dict[str, float] | None = None,
+    window_row_limit: int | None = None,
 ) -> DataFrame:
     """
     Calculate cell contribution to row/column total for numeric columns.
@@ -160,8 +161,23 @@ def contribution(
     :param rename_columns: The new labels for the calculated contribution columns.
                            The original columns will not be removed.
     :param orientation: calculate by dividing cell with row/column total
+    :param contribution_totals: Column totals to divide by instead of the sums
+                                of ``df``.
+    :param window_row_limit: Set when ``df`` is one page of a result limited to
+                             this many rows: the shares are of that whole
+                             window, so ``contribution_totals`` (the window's
+                             sums) are required. Part of the cache key.
     :return: DataFrame with contributions.
     """
+    if window_row_limit is not None and not contribution_totals:
+        # Dividing by the page's own rows would give shares of the page.
+        raise InvalidPostProcessingError(
+            _(
+                "Percentages over the row limit need the totals of the first "
+                "%(row_limit)s rows, and none were computed.",
+                row_limit=window_row_limit,
+            )
+        )
     contribution_df = df.copy()
     # Filled out of place: the selection is a slice of `contribution_df`, and
     # an in-place fill on a slice warns under pandas 2 and is dropped outright

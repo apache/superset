@@ -89,17 +89,23 @@ import { StreamingExportModal } from 'src/components/StreamingExportModal';
 import { useStreamingExport } from 'src/components/StreamingExportModal/useStreamingExport';
 import { useConfirmModal } from 'src/hooks/useConfirmModal';
 import { makeUrl, openInNewTab, redirect } from 'src/utils/navigationUtils';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+  withDownloadReason,
+} from 'src/utils/downloadReason';
 import ExploreCtasResultsButton from '../ExploreCtasResultsButton';
 import ExploreResultsButton from '../ExploreResultsButton';
 import HighlightedSql from '../HighlightedSql';
 import PanelToolbar from 'src/components/PanelToolbar';
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 
 enum LimitingFactor {
   Query = 'QUERY',
   QueryAndDropdown = 'QUERY_AND_DROPDOWN',
   Dropdown = 'DROPDOWN',
   NotLimited = 'NOT_LIMITED',
+  Memory = 'MEMORY',
 }
 
 export interface ResultSetProps {
@@ -369,31 +375,59 @@ const ResultSet = ({
         schema: query?.schema,
       };
 
-      const handleDownloadCsv = (event: React.MouseEvent<HTMLElement>) => {
-        logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+      const handleDownloadCsv = async (
+        event: React.MouseEvent<HTMLElement>,
+      ) => {
+        const confirmLimit =
+          limitingFactor === LimitingFactor.Dropdown && limit === rowsCount;
+        if (!isDownloadReasonRequired() && !confirmLimit) {
+          // Flag off: keep the anchor's native navigation (cmd/ctrl-click,
+          // "open in new tab", ...) exactly as before.
+          logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+          return;
+        }
+        // Take over the navigation so the reason / confirm dialog runs first.
+        event.preventDefault();
 
-        if (limitingFactor === LimitingFactor.Dropdown && limit === rowsCount) {
-          event.preventDefault();
+        // Ask for the reason before the LIMIT confirm so the dialogs never stack.
+        let downloadReason = '';
+        if (isDownloadReasonRequired()) {
+          const reason = await requestDownloadReason();
+          if (reason === null) {
+            return; // the user cancelled the download reason dialog
+          }
+          downloadReason = reason;
+        }
 
+        const downloadCsv = () => {
+          // Only log once the download really starts (not on a cancelled dialog).
+          logAction(LOG_ACTIONS_SQLLAB_DOWNLOAD_CSV, {});
+          // `getExportCsvUrl` already runs the path through `makeUrl`;
+          // `redirect` re-applies `ensureAppRoot` idempotently and routes
+          // the sink through navigationUtils' barriers (scheme allowlist,
+          // userinfo rejection, backslash rejection), which is a
+          // strict superset of what `sanitizeUrl` from master PR #40546
+          // provides.
+          redirect(
+            withDownloadReason(getExportCsvUrl(query.id), downloadReason),
+          );
+        };
+
+        if (confirmLimit) {
           showConfirm({
             title: t('Download is on the way'),
             body: t(
               'Downloading %(rows)s rows based on the LIMIT configuration. If you want the entire result set, you need to adjust the LIMIT.',
               { rows: rowsCount.toLocaleString() },
             ),
-            onConfirm: () => {
-              // `getExportCsvUrl` already runs the path through `makeUrl`;
-              // `redirect` re-applies `ensureAppRoot` idempotently and routes
-              // the sink through navigationUtils' barriers (scheme allowlist,
-              // userinfo rejection, backslash rejection), which is a
-              // strict superset of what `sanitizeUrl` from master PR #40546
-              // provides.
-              redirect(getExportCsvUrl(query.id));
-            },
+            onConfirm: downloadCsv,
             confirmText: t('Confirm'),
             cancelText: t('Close'),
           });
+          return;
         }
+
+        downloadCsv();
       };
 
       const defaultPrimaryActions = (
@@ -422,20 +456,34 @@ const ResultSet = ({
                   href: getExportCsvUrl(query.id),
                 })}
               data-test="export-csv-button"
-              onClick={e => {
+              onClick={async e => {
                 if (!canExportData) return;
                 const useStreaming = shouldUseStreamingExport();
 
                 if (useStreaming) {
                   e.preventDefault();
+                  let downloadReason = '';
+                  if (isDownloadReasonRequired()) {
+                    const reason = await requestDownloadReason();
+                    if (reason === null) return;
+                    downloadReason = reason;
+                  }
                   setShowStreamingModal(true);
 
                   startExport({
-                    url: makeUrl('/api/v1/sqllab/export_streaming/'),
+                    url: withDownloadReason(
+                      makeUrl('/api/v1/sqllab/export_streaming/'),
+                      downloadReason,
+                    ),
                     payload: { client_id: query.id },
                     exportType: 'csv',
                     exportSource: 'sqllab',
-                    expectedRows: rows,
+                    // A memory-capped result shows fewer rows than the
+                    // uncapped export streams, so its count is no estimate.
+                    expectedRows:
+                      query.limitingFactor === LimitingFactor.Memory
+                        ? undefined
+                        : rows,
                   });
                 } else {
                   handleDownloadCsv(e);
@@ -526,6 +574,17 @@ const ResultSet = ({
         'The number of rows displayed is limited to %(rows)d by the query and limit dropdown.',
         { rows },
       );
+    } else if (limitingFactor === LimitingFactor.Memory) {
+      limitMessage =
+        csv && canExportData
+          ? t(
+              'The number of rows displayed is limited to %(rows)d due to memory constraints. CSV downloads rerun eligible read-only queries up to the query limit. Scripts with writes, opaque control-flow blocks on any engine, and BigQuery statements that cannot be fully parsed export only stored rows, which may remain memory-capped. Without stored results, their downloads fail.',
+              { rows },
+            )
+          : t(
+              'The number of rows displayed is limited to %(rows)d due to memory constraints.',
+              { rows },
+            );
     } else if (shouldUseDefaultDropdownAlert) {
       limitMessage = t(
         'The number of rows displayed is limited to %(rows)d by the dropdown.',
@@ -729,6 +788,7 @@ const ResultSet = ({
         filterText: searchText,
         expandedColumns,
         allowHTML,
+        expandLongText: true,
         themeOverrides: resultsGridThemeOverrides,
       };
 

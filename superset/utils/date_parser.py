@@ -19,7 +19,8 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
 
@@ -48,6 +49,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.constants import InstantTimeComparison, LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
+from superset.utils.dates import normalize_time_bound
 
 ParserElement.enable_packrat()
 
@@ -154,7 +156,9 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
-    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0])
+    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0]).replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
 
 
 def is_parseable_human_timedelta(human_readable: str | None) -> bool:
@@ -209,7 +213,9 @@ def parse_human_timedelta(
     source_dttm = dttm_from_timetuple(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
-    return get_past_or_future(human_readable, source_time) - source_dttm
+    return get_past_or_future(human_readable, source_time) - source_dttm.replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
 
 
 def parse_past_timedelta(
@@ -495,6 +501,17 @@ def is_no_time_range(time_range: str | None) -> bool:
     return time_range == NO_TIME_RANGE or time_range == _(NO_TIME_RANGE)
 
 
+def get_comparable_bounds(
+    since: datetime, until: datetime
+) -> tuple[datetime, datetime]:
+    """Use legacy wall-clock ordering for mixed bounds without mutating them."""
+    if (since.utcoffset() is None) != (until.utcoffset() is None):
+        # No common timezone exists at the parser layer, so mixed bounds are
+        # ordered by their wall-clock values.
+        return since.replace(tzinfo=None), until.replace(tzinfo=None)
+    return since, until
+
+
 def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901
     time_range: str | None = None,
     since: str | None = None,
@@ -503,6 +520,8 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     relative_start: str | None = None,
     relative_end: str | None = None,
     instant_time_comparison_range: str | None = None,
+    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
+    | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Return `since` and `until` date time tuple from string representations of
     time_range, since, until and time_shift.
@@ -656,6 +675,33 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
                 ),
             ),
             (
+                # Pattern for "last day of [scope] [unit]" — mirrors the
+                # "first day of" pattern with an end-of modifier.
+                # e.g., "last day of this quarter", "last day of next month"
+                r"^(?:last\s{1,5}day\s{1,5}of|last\s{1,5}of)\s{1,5}"
+                r"(this|last|next|prior)\s{1,5}"
+                r"([0-9]+)?\s{0,5}"
+                r"(day|week|month|quarter|year)s?$",
+                lambda scope, delta, unit: handle_modifier_and_unit(
+                    "end of",
+                    scope,
+                    delta,
+                    unit,
+                    get_relative_base(unit, relative_start),
+                ),
+            ),
+            (
+                # Pattern for "last day of the [unit]" / "last of the [unit]"
+                # - single date with default scope.
+                # e.g., "last of the month", "last day of the quarter"
+                r"^(?:last\s{1,5}day\s{1,5}of|last\s{1,5}of)\s{1,5}"
+                r"(?:the\s{1,5})?"
+                r"(week|month|quarter|year)$",
+                lambda unit: handle_modifier_and_unit(
+                    "end of", "this", "", unit, get_relative_base(unit, relative_start)
+                ),
+            ),
+            (
                 r"^(this|last|next|prior)\s{1,5}"
                 r"([0-9]+)?\s{0,5}"
                 + _RELATIVE_UNIT_PATTERN
@@ -730,8 +776,23 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         from superset import feature_flag_manager
 
         if feature_flag_manager.is_feature_enabled("CHART_PLUGINS_EXPERIMENTAL"):
+            if (
+                instant_time_comparison_range == InstantTimeComparison.INHERITED
+                and _since
+                and _until
+                and (_since.utcoffset() is not None or _until.utcoffset() is not None)
+            ):
+                _since, _until = (
+                    time_range_normalizer(_since, _until)
+                    if time_range_normalizer
+                    else (
+                        normalize_time_bound(_since).replace(tzinfo=timezone.utc),
+                        normalize_time_bound(_until).replace(tzinfo=timezone.utc),
+                    )
+                )
+
             time_unit = ""
-            delta_in_days = None
+            duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
                 time_unit = "YEAR"
             elif instant_time_comparison_range == InstantTimeComparison.MONTH:
@@ -739,32 +800,33 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
             elif instant_time_comparison_range == InstantTimeComparison.WEEK:
                 time_unit = "WEEK"
             elif instant_time_comparison_range == InstantTimeComparison.INHERITED:
-                delta_in_days = (_until - _since).days if _since and _until else None
+                if _since and _until:
+                    since_comparison, until_comparison = get_comparable_bounds(
+                        _since, _until
+                    )
+                    duration = until_comparison - since_comparison
                 time_unit = "DAY"
 
             if time_unit:
-                strtfime_since = (
-                    _since.strftime("%Y-%m-%dT%H:%M:%S") if _since else relative_start
-                )
-                strtfime_until = (
-                    _until.strftime("%Y-%m-%dT%H:%M:%S") if _until else relative_end
-                )
+                if duration is not None and _since is not None:
+                    if duration < timedelta(0):
+                        raise ValueError(_("From date cannot be larger than to date"))
+                    return _since - duration, _since
+
+                iso_since = _since.isoformat() if _since else relative_start
+                iso_until = _until.isoformat() if _until else relative_end
 
                 since_and_until = [
-                    (
-                        f"DATEADD(DATETIME('{strtfime_since}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
-                    (
-                        f"DATEADD(DATETIME('{strtfime_until}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
+                    f"DATEADD(DATETIME('{iso_since}'), -1, {time_unit})",
+                    f"DATEADD(DATETIME('{iso_until}'), -1, {time_unit})",
                 ]
 
                 _since, _until = map(datetime_eval, since_and_until)
 
-    if _since and _until and _since > _until:
-        raise ValueError(_("From date cannot be larger than to date"))
+    if _since and _until:
+        since_comparison, until_comparison = get_comparable_bounds(_since, _until)
+        if since_comparison > until_comparison:
+            raise ValueError(_("From date cannot be larger than to date"))
 
     return _since, _until
 
@@ -1061,6 +1123,11 @@ def datetime_eval(datetime_expression: str | None = None) -> datetime | None:
             return datetime_parser().parse_string(datetime_expression)[0].eval()
         except ParseException as ex:
             raise ValueError(ex) from ex
+        except RecursionError as ex:
+            # The expression grammar recurses once per nesting level, so a
+            # pathological or pasted expression exhausts the interpreter stack
+            # before the parser can report it as a parse failure.
+            raise ValueError(_("Expression is nested too deeply")) from ex
     return None
 
 
