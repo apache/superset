@@ -407,6 +407,69 @@ def test_raise_for_access_guest_user_deck_multi_child_requires_child_datasource(
         sm.raise_for_access(query_context=query_context)
 
 
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_raise_for_access_guest_user_deck_multi_child_row_expanding_rejected(
+    mocker: MockerFixture,
+    app_context: None,
+    result_type: str,
+) -> None:
+    """
+    A layer request reached through a valid container is still limited to the
+    result types the layer renders: asking the layer for ``samples`` or
+    ``drill_detail`` is rejected before any datasource lookup, while the
+    ``results`` request ``Multi.tsx`` sends keeps working.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "can_access_schema", return_value=False)
+    mocker.patch.object(sm, "is_editor", return_value=False)
+    mocker.patch.object(sm, "can_access_dashboard", return_value=True)
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=None)
+    mocker.patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda feature: feature == "EMBEDDED_SUPERSET",
+    )
+
+    child_datasource: MagicMock = mocker.MagicMock(id=7, type="table")
+    parent_slc = mocker.MagicMock()
+    parent_slc.params = json.dumps({"viz_type": "deck_multi", "deck_slices": [42]})
+    child_slc = mocker.MagicMock(datasource_id=7, datasource_type="table")
+    dashboard = mocker.MagicMock()
+    dashboard.slices = [parent_slc]
+
+    query_mock = mocker.patch.object(sm.session, "query")
+    query_mock.return_value.filter.return_value.one_or_none.side_effect = [
+        dashboard,
+        parent_slc,
+        child_slc,
+    ]
+
+    query_context = mocker.MagicMock()
+    query_context.slice_ = None
+    query_context.datasource = child_datasource
+    query_context.result_type = "results"
+    query_context.form_data = {
+        "dashboardId": 10,
+        "slice_id": 42,
+        "parent_slice_id": 41,
+    }
+    query_context.queries = [
+        SimpleNamespace(columns=["LON", "LAT"], metrics=[], result_type=None)
+    ]
+
+    # The request Multi.tsx sends for the layer is granted.
+    sm.raise_for_access(query_context=query_context)
+
+    query_context.queries[0].result_type = result_type
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        sm.raise_for_access(query_context=query_context)
+    assert (
+        excinfo.value.error.error_type
+        == SupersetErrorType.DASHBOARD_SECURITY_ACCESS_ERROR
+    )
+
+
 def test_raise_for_access_guest_user_tampered_id(
     mocker: MockerFixture,
     app_context: None,
@@ -2317,6 +2380,76 @@ def test_query_context_modified_drill_to_detail_row_expanding_result_type_allowe
     qc.slice_ = None
     qc.form_data = {"dashboardId": 10}
     qc.queries = [query]
+    assert not query_context_modified(qc)
+
+
+def _layer_chart_ctx(mocker: MockerFixture, query: SimpleNamespace) -> MagicMock:
+    """
+    A deck.gl Multiple Layers layer request as ``Multi.tsx`` builds it: the
+    layer chart's ``slice_id`` plus the container's ``parent_slice_id``, with
+    no stored chart resolved for the layer.
+    """
+    qc = mocker.MagicMock()
+    qc.slice_ = None
+    qc.result_type = None
+    qc.form_data = {
+        "dashboardId": 10,
+        "slice_id": 42,
+        "parent_slice_id": 41,
+        "viz_type": "deck_scatter",
+    }
+    qc.queries = [query]
+    return qc
+
+
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_query_context_modified_layer_chart_row_expanding_result_type_blocked(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """
+    A request naming a chart that did not resolve to a stored chart (a deck.gl
+    layer chart reached through its container) may not ask for a result type
+    that replaces the query's columns with every datasource column.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"], metrics=[], groupby=[], result_type=result_type
+    )
+    assert query_context_modified(_layer_chart_ctx(mocker, query))
+
+
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_query_context_modified_layer_chart_context_row_expanding_blocked(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """The context-level result type is checked as well as the per-query one."""
+    query = SimpleNamespace(
+        columns=["LON", "LAT"], metrics=[], groupby=[], result_type=None
+    )
+    qc = _layer_chart_ctx(mocker, query)
+    qc.result_type = result_type
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["results", "full", None])
+def test_query_context_modified_layer_chart_results_request_allowed(
+    mocker: MockerFixture,
+    result_type: Optional[str],
+) -> None:
+    """
+    The request ``Multi.tsx`` sends for each layer (``result_type: results``,
+    the layer's own columns, the container's filters merged in) is unchanged.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"],
+        metrics=[],
+        groupby=[],
+        result_type=None,
+        extras={"where": "(num > 0)"},
+    )
+    qc = _layer_chart_ctx(mocker, query)
+    qc.result_type = result_type
     assert not query_context_modified(qc)
 
 
