@@ -71,9 +71,10 @@ class UpdateRLSRuleCommand(BaseCommand):
         # use the duplicate-name response to enumerate rule names.
         # Any update mutates the rule, including one that rebinds it to other
         # tables, which lifts the filter from the tables it leaves. The caller
-        # must therefore access the rule's current tables, and the new ones
-        # when ``tables`` is present.
-        raise_for_datasource_access(self._model.tables)
+        # must therefore access the rule's current tables, archived ones
+        # included, and the new ones when ``tables`` is present.
+        current_tables = RLSDAO.get_tables(self._model)
+        raise_for_datasource_access(current_tables)
         if "tables" in self._properties:
             tables = (
                 db.session.query(SqlaTable)

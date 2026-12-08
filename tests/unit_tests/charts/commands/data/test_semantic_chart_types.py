@@ -26,6 +26,7 @@ from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.common.query_context import QueryContext
 from superset.exceptions import QueryObjectValidationError
 from superset.models.slice import Slice
+from superset.semantic_layers.models import SemanticView
 from superset.utils import json
 
 UNSUPPORTED_CHARTS: list[tuple[str, str]] = [
@@ -79,6 +80,38 @@ def test_ordinary_dataset_chart_types_unchanged(viz_type: str, label: str) -> No
 def test_supported_semantic_chart_types_unchanged(viz_type: str) -> None:
     """Supported visualizations still validate on semantic views."""
     context: Mock = _context(viz_type)
+    ChartDataCommand(context).validate()
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "time_series",
+        "agg_mean",
+        "agg_sum",
+        "point_diff",
+        "point_percent",
+        "point_factor",
+        "adv_anal",
+    ],
+)
+@pytest.mark.parametrize("datasource_type", ["semantic_view", "table"])
+def test_partition_time_options(option: str, datasource_type: str) -> None:
+    """Partition time options are refused on semantic views, not on datasets."""
+    context: Mock = _context("partition", datasource_type)
+    context.form_data = {"viz_type": "partition", "time_series_option": option}
+    if datasource_type == "table":
+        ChartDataCommand(context).validate()
+        return
+    with pytest.raises(QueryObjectValidationError, match="Partition time-series"):
+        ChartDataCommand(context).validate()
+    context.get_payload.assert_not_called()
+
+
+def test_partition_not_time_series_is_allowed() -> None:
+    """The default Partition option validates on semantic views."""
+    context: Mock = _context("partition")
+    context.form_data = {"viz_type": "partition", "time_series_option": "not_time"}
     ChartDataCommand(context).validate()
 
 
@@ -211,7 +244,12 @@ def test_cached_image_refused_before_read(full_api_access: None, surface: str) -
     """Existing image bytes must not bypass the semantic visualization policy."""
     from superset.charts.api import ChartRestApi
 
-    chart: Slice = Slice(id=1, viz_type="histogram_v2", datasource_type="semantic_view")
+    chart: Slice = Slice(
+        id=1,
+        viz_type="histogram_v2",
+        datasource_type="semantic_view",
+        semantic_view=SemanticView(id=1),
+    )
     api: ChartRestApi = ChartRestApi()
     api.datamodel = Mock()
     api.datamodel.get.return_value = chart
@@ -281,7 +319,12 @@ def test_dashboard_download_allows_refusal_tile(
         ScreenshotCachePayload,
     )
 
-    chart: Slice = Slice(id=1, viz_type="histogram_v2", datasource_type="semantic_view")
+    chart: Slice = Slice(
+        id=1,
+        viz_type="histogram_v2",
+        datasource_type="semantic_view",
+        semantic_view=SemanticView(id=1),
+    )
     dashboard: Dashboard = Dashboard(id=1, slices=[chart])
     api: DashboardRestApi = DashboardRestApi()
     api.datamodel = Mock()

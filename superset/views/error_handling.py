@@ -37,6 +37,7 @@ from flask_wtf.csrf import CSRFError
 from sqlalchemy import exc
 from werkzeug.exceptions import HTTPException
 
+from superset.commands.database.exceptions import DatabaseTestConnectionFailedError
 from superset.commands.exceptions import CommandException, CommandInvalidError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -122,15 +123,25 @@ def log_superset_error_exception(
     ``SupersetErrorException`` keeps its WARNING with a traceback. SQL Lab
     reconstructs serialized errors as ``SupersetErrorsException``; suppress its
     traceback only when the nonempty error list contains nothing but redirects.
+
+    A failed "test connection" (bad credentials, unreachable host, TLS
+    mismatch, etc.) is likewise an expected outcome of the user poking at
+    their own connection settings, not a signal of a Superset-side problem,
+    so it's downgraded the same way.
     """
-    if isinstance(ex, OAuth2RedirectError) or (
-        isinstance(ex, SupersetErrorsException)
-        and ex.errors
-        and all(
-            error.error_type == SupersetErrorType.OAUTH2_REDIRECT for error in ex.errors
+    if (
+        isinstance(ex, DatabaseTestConnectionFailedError)
+        or isinstance(ex, OAuth2RedirectError)
+        or (
+            isinstance(ex, SupersetErrorsException)
+            and ex.errors
+            and all(
+                error.error_type == SupersetErrorType.OAUTH2_REDIRECT
+                for error in ex.errors
+            )
         )
     ):
-        logger.debug("%s: OAuth2 authorization required", type(ex).__name__)
+        logger.debug("%s: %s", type(ex).__name__, message)
         return
     logger.warning(message, exc_info=True)
 
@@ -180,6 +191,32 @@ def handle_ssh_tunnel_error(ex: sshtunnel.BaseSSHTunnelForwarderError) -> FlaskR
     )
 
 
+def handle_metadata_db_error(
+    f: Callable[..., FlaskResponse],
+) -> Callable[..., FlaskResponse]:
+    """
+    Answer a Superset metadata-database schema error with a generic 500.
+
+    A missing table or column in the metadata database is a server-side fault the
+    caller cannot fix, so it stays a 500. The driver error embeds the SQL
+    statement and its parameters, so only a generic message is returned. The
+    session is rolled back so later work in the request (for example event
+    logging) does not run inside an aborted transaction.
+    """
+
+    def wraps(self: Any, *args: Any, **kwargs: Any) -> FlaskResponse:
+        try:
+            return f(self, *args, **kwargs)
+        except (exc.ProgrammingError, exc.InternalError):
+            from superset import db
+
+            logger.warning("Metadata database schema error", exc_info=True)
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_500(message="Fatal error")
+
+    return functools.update_wrapper(wraps, f)
+
+
 def handle_api_exception(  # noqa: C901
     f: Callable[..., FlaskResponse],
 ) -> Callable[..., FlaskResponse]:
@@ -203,7 +240,7 @@ def handle_api_exception(  # noqa: C901
             return json_error_response([ex.error], status=ex.status)
         except SupersetException as ex:
             logger_func, _ = get_logger_from_status(ex.status)
-            logger_func(ex.message, exc_info=True)
+            logger_func(ex.message, exc_info=ex.status >= 500)
             return json_error_response(
                 utils.error_msg_from_exception(ex), status=ex.status
             )
@@ -255,7 +292,7 @@ def set_app_error_handlers(app: Flask) -> None:  # noqa: C901
     @app.errorhandler(SupersetException)
     def show_superset_exception(ex: SupersetException) -> FlaskResponse:
         logger_func, _ = get_logger_from_status(ex.status)
-        logger_func(ex.message, exc_info=True)
+        logger_func(ex.message, exc_info=ex.status >= 500)
 
         if "text/html" in request.accept_mimetypes and not app.config["DEBUG"]:
             path = files("superset") / "static/assets/500.html"
@@ -345,7 +382,7 @@ def set_app_error_handlers(app: Flask) -> None:  # noqa: C901
         a validation error) keep their status and JSON body whatever the
         ``Accept`` header says.
         """
-        logger.warning("CommandException", exc_info=True)
+        logger.warning("CommandException", exc_info=ex.status >= 500)
 
         if (
             ex.status >= 500

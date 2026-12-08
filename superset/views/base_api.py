@@ -40,6 +40,7 @@ from flask_login import current_user
 from marshmallow import fields, Schema
 from sqlalchemy import and_, distinct, func
 from sqlalchemy.orm.query import Query
+from werkzeug.exceptions import BadRequest
 
 from superset import is_feature_enabled
 from superset.exceptions import InvalidPayloadFormatError
@@ -299,6 +300,33 @@ def validate_feature_flags(
         return wrapper
 
     return decorate
+
+
+def _get_search_filter_class(
+    search_filters: dict[str, list[BaseFilter | type[BaseFilter]]],
+    rison_filter: dict[str, Any],
+) -> type[BaseFilter] | None:
+    """
+    Find the filter class an API declares for a Rison filter's column/operation.
+
+    Search filters hold both filter instances (built by FAB's filter converter)
+    and filter classes (declared in an API's ``search_filters``).
+
+    :param search_filters: The API's search filters, keyed by column name
+    :param rison_filter: A ``{"col", "opr", "value"}`` filter from the request
+    :returns: The matching filter class, or ``None`` if the API declares none
+    """
+    if not {"col", "opr", "value"} <= rison_filter.keys():
+        return None
+    for search_filter in search_filters.get(rison_filter["col"], []):
+        filter_class = (
+            type(search_filter)
+            if isinstance(search_filter, BaseFilter)
+            else search_filter
+        )
+        if filter_class.arg_name == rison_filter["opr"]:
+            return filter_class
+    return None
 
 
 class RelatedFieldFilter:
@@ -587,6 +615,14 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         etc.) — see issue #33828 for the original report on the dataset
         endpoint.
 
+        Filter operations are resolved against this API's own search filters
+        first. ``Filters.rest_add_filters`` looks operations up in FAB's
+        process-wide ``map_args_filter`` (``arg_name`` -> the filter class most
+        recently instantiated with that name) before the API's search filters,
+        so filter classes from different APIs that share an ``arg_name`` (e.g.
+        ``is_editable`` on charts, dashboards and datasets) would otherwise be
+        applied to the wrong resource.
+
         :param rison_args: Arguments parsed from the API request's
             Rison-encoded ``q`` parameter.
         :returns: A request-scoped ``Filters`` instance joined with the
@@ -596,7 +632,17 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
             search_columns=self.search_columns,
             search_filters=self.search_filters,
         )
-        filters.rest_add_filters(rison_args.get(API_FILTERS_RIS_KEY, []))
+        search_filters = filters.get_search_filters()
+        unresolved_filters = []
+        for rison_filter in rison_args.get(API_FILTERS_RIS_KEY, []):
+            filter_class = _get_search_filter_class(search_filters, rison_filter)
+            if filter_class is None:
+                unresolved_filters.append(rison_filter)
+            else:
+                filters.add_filter(
+                    rison_filter["col"], filter_class, rison_filter["value"]
+                )
+        filters.rest_add_filters(unresolved_filters)
         return filters.get_joined_filters(self._base_filters)
 
     def _get_related_filter(
@@ -764,6 +810,26 @@ class BaseSupersetModelRestApi(BaseSupersetApiMixin, ModelRestApi):
         duration, response = time_function(super().delete_headless, pk)
         self.send_stats_metrics(response, self.delete.__name__, duration)
         return response
+
+    def _sanitize_page_args(self, page: int, page_size: int) -> tuple[int, int]:
+        """
+        Reject a negative ``page`` before it reaches
+        ``DataModel.apply_pagination``, which computes a SQL ``OFFSET`` as
+        ``page * page_size``. FAB's base implementation
+        (``flask_appbuilder.api.BaseModelApi._sanitize_page_args``) clamps
+        ``page_size``'s bounds but never validates ``page`` itself, so a
+        client-supplied negative page (e.g. ``q=(page:-1)``) flows straight
+        into the query and Postgres raises
+        ``InvalidRowCountInResultOffsetClause`` ("OFFSET must not be
+        negative"), surfacing as an unhandled 500
+        (SUPERSET-PYTHON-1CKR) instead of a 400. Overriding here covers
+        every endpoint that calls ``_handle_page_args``/``_sanitize_page_args``
+        (``get_list``, ``related``, ``distinct``) for all REST API
+        subclasses, not just charts.
+        """
+        if page < 0:
+            raise BadRequest(f"Page number must not be negative, got page={page}")
+        return super()._sanitize_page_args(page, page_size)
 
     def ensure_access_list_write_access(self, column_name: str) -> Optional[Response]:
         """Restrict access-list related fields to users with write access."""
