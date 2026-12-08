@@ -23,12 +23,17 @@ import {
   screen,
   userEvent,
   waitFor,
+  within,
 } from 'spec/helpers/testing-library';
 import Doctor from 'src/pages/Doctor';
 
 const mockAddDangerToast = jest.fn();
+const mockAddSuccessToast = jest.fn();
 jest.mock('src/components/MessageToasts/withToasts', () => ({
-  useToasts: () => ({ addDangerToast: mockAddDangerToast }),
+  useToasts: () => ({
+    addDangerToast: mockAddDangerToast,
+    addSuccessToast: mockAddSuccessToast,
+  }),
 }));
 
 const doctorEndpoint = 'glob:*/api/v1/doctor/';
@@ -112,4 +117,163 @@ test('a failed export shows a toast and stays on the page', async () => {
     ),
   );
   expect(screen.getByText('GLOBAL_ASYNC_QUERIES is off.')).toBeInTheDocument();
+});
+
+const action = {
+  object_type: 'chart',
+  object_id: 12,
+  field: 'cache_timeout',
+  value: 3600,
+};
+const record = {
+  suggestion: {
+    object_type: 'chart',
+    object_id: 12,
+    field: 'cache_timeout',
+    current: 60,
+    proposed: 3600,
+    reason: '',
+    finding_id: '',
+  },
+  object_uuid: 'b7a1c2d3-0000-4000-8000-000000000001',
+  applied_version_uuid: 'b7a1c2d3-0000-4000-8000-000000000002',
+  restore_version_uuid: 'b7a1c2d3-0000-4000-8000-000000000003',
+  applied_at: '2026-12-09T01:02:03',
+};
+
+const mockActionResult = () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(doctorEndpoint, {
+    generated_at: '2026-12-09T00:00:00+00:00',
+    results: [
+      {
+        status: 'warn',
+        message: 'Chart 12 misses its cache.',
+        fix: '',
+        details: [],
+        check: 'chart-cache',
+        area: 'Cache',
+        action,
+      },
+    ],
+  });
+  fetchMock.get('glob:*/api/v1/chart/12', { result: { cache_timeout: 60 } });
+};
+
+test('Apply confirms old and new values, then Undo restores', async () => {
+  mockActionResult();
+  fetchMock.post('glob:*/api/v1/doctor/actions/apply', { result: record });
+  fetchMock.post('glob:*/api/v1/doctor/actions/undo', {
+    result: { value: 60 },
+  });
+  renderDoctor();
+  await screen.findByText('Chart 12 misses its cache.');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(
+    await screen.findByText(
+      'Change cache_timeout of chart 12 from 60 to 3600. You can undo it from this page.',
+    ),
+  ).toBeInTheDocument();
+  const dialog = screen.getByRole('dialog');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
+
+  expect(
+    await screen.findByText(/Applied: chart 12 cache_timeout from 60 to 3600/),
+  ).toBeInTheDocument();
+  const applyCall = fetchMock.callHistory.lastCall(
+    'glob:*/api/v1/doctor/actions/apply',
+  );
+  expect(JSON.parse(applyCall?.options.body as string)).toEqual({
+    object_type: 'chart',
+    object_id: 12,
+    field: 'cache_timeout',
+    current: 60,
+    proposed: 3600,
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+  await waitFor(() =>
+    expect(mockAddSuccessToast).toHaveBeenCalledWith(
+      'Restored cache_timeout to 60',
+    ),
+  );
+  const undoCall = fetchMock.callHistory.lastCall(
+    'glob:*/api/v1/doctor/actions/undo',
+  );
+  expect(JSON.parse(undoCall?.options.body as string)).toEqual(record);
+  expect(
+    await screen.findByRole('button', { name: 'Apply' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Undo' }),
+  ).not.toBeInTheDocument();
+});
+
+test('Measure shows before and after counts or not enough data', async () => {
+  mockActionResult();
+  fetchMock.post('glob:*/api/v1/doctor/actions/apply', { result: record });
+  fetchMock.get('glob:*/api/v1/doctor/actions/measure?*', {
+    result: {
+      status: 'not_enough_data',
+      reason: 'Fewer than 30 requests with a known hit or miss.',
+      before: { hits: 4, misses: 6, miss_query_ms_p50: 210 },
+      after: { hits: 9, misses: 1, miss_query_ms_p50: null },
+    },
+  });
+  renderDoctor();
+  await screen.findByText('Chart 12 misses its cache.');
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await userEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Apply',
+    }),
+  );
+
+  await userEvent.click(await screen.findByRole('button', { name: 'Measure' }));
+
+  expect(
+    await screen.findByText(
+      'Before: 4 hits, 6 misses, median miss time 210 ms',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('After: 9 hits, 1 misses, median miss time unknown'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Not enough data: Fewer than 30 requests with a known hit or miss.',
+    ),
+  ).toBeInTheDocument();
+  const url = fetchMock.callHistory.lastCall(
+    'glob:*/api/v1/doctor/actions/measure?*',
+  )?.url;
+  expect(url).toContain('since=2026-12-09T01%3A02%3A03');
+  expect(url).toContain('object_type=chart');
+});
+
+test('a refused apply shows the server message in a toast', async () => {
+  mockActionResult();
+  fetchMock.post('glob:*/api/v1/doctor/actions/apply', {
+    status: 409,
+    body: { message: 'cache_timeout is now 120, not 60.' },
+  });
+  renderDoctor();
+  await screen.findByText('Chart 12 misses its cache.');
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await userEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Apply',
+    }),
+  );
+
+  await waitFor(() =>
+    expect(mockAddDangerToast).toHaveBeenCalledWith(
+      'Could not apply the change: cache_timeout is now 120, not 60.',
+    ),
+  );
+  expect(
+    screen.queryByRole('button', { name: 'Undo' }),
+  ).not.toBeInTheDocument();
 });

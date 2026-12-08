@@ -21,8 +21,10 @@ import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import {
+  Button,
   Card,
   Label,
+  Modal,
   type LabelType,
   Loading,
   Typography,
@@ -37,6 +39,45 @@ export type DoctorResult = {
   details: string[];
   check: string;
   area: string;
+  // A change the page can apply for this finding.
+  action?: DoctorAction | null;
+};
+
+export type DoctorAction = {
+  object_type: 'chart' | 'dataset';
+  object_id: number;
+  field: string;
+  value: number | null;
+};
+
+type Suggestion = {
+  object_type: DoctorAction['object_type'];
+  object_id: number;
+  field: string;
+  current: number | null;
+  proposed: number | null;
+};
+
+// What apply returns; undo takes it back unchanged.
+type AppliedChange = {
+  suggestion: Suggestion;
+  object_uuid: string;
+  applied_version_uuid: string;
+  restore_version_uuid: string;
+  applied_at: string;
+};
+
+type MeasureWindow = {
+  hits: number;
+  misses: number;
+  miss_query_ms_p50: number | null;
+};
+
+type Measurement = {
+  status: 'ok' | 'not_enough_data';
+  reason?: string;
+  before?: MeasureWindow;
+  after?: MeasureWindow;
 };
 
 const STATUS_LABEL: Record<DoctorResult['status'], LabelType> = {
@@ -67,8 +108,182 @@ const Content = styled.div`
     .doctor-fix {
       margin: ${theme.sizeUnit}px 0 ${theme.sizeUnit * 3}px;
     }
+    .doctor-action {
+      display: flex;
+      gap: ${theme.sizeUnit * 2}px;
+      align-items: center;
+      margin-bottom: ${theme.sizeUnit * 3}px;
+    }
   `}
 `;
+
+const showValue = (value: number | null) =>
+  value === null ? t('not set') : String(value);
+
+const actionKey = ({ object_type, object_id, field }: DoctorAction) =>
+  `${object_type}-${object_id}-${field}`;
+
+const describeWindow = (label: string, window: MeasureWindow) =>
+  t(
+    '%s: %s hits, %s misses, median miss time %s',
+    label,
+    window.hits,
+    window.misses,
+    window.miss_query_ms_p50 === null
+      ? t('unknown')
+      : t('%s ms', window.miss_query_ms_p50),
+  );
+
+function ResultAction({
+  action,
+  record,
+  onRecord,
+}: {
+  action: DoctorAction;
+  record?: AppliedChange;
+  onRecord: (key: string, record?: AppliedChange) => void;
+}) {
+  const { addDangerToast, addSuccessToast } = useToasts();
+  const [pending, setPending] = useState<Suggestion | null>(null);
+  const [measurement, setMeasurement] = useState<Measurement | null>(null);
+  const fail =
+    (describe: (error: string) => string) => async (response: Response) => {
+      const { error } = await getClientErrorObject(response);
+      addDangerToast(describe(String(error)));
+    };
+
+  // The suggestion carries the value shown in the confirmation, so the server
+  // refuses the change if the object was edited since.
+  const confirm = () =>
+    SupersetClient.get({
+      endpoint: `/api/v1/${action.object_type}/${action.object_id}`,
+    })
+      .then(({ json }) =>
+        setPending({
+          object_type: action.object_type,
+          object_id: action.object_id,
+          field: action.field,
+          current: json.result[action.field] ?? null,
+          proposed: action.value,
+        }),
+      )
+      .catch(fail(error => t('Could not read the current value: %s', error)));
+
+  const apply = () => {
+    const suggestion = pending;
+    setPending(null);
+    SupersetClient.post({
+      endpoint: '/api/v1/doctor/actions/apply',
+      jsonPayload: suggestion,
+    })
+      .then(({ json }) => {
+        setMeasurement(null);
+        onRecord(actionKey(action), json.result);
+      })
+      .catch(fail(error => t('Could not apply the change: %s', error)));
+  };
+
+  const undo = () =>
+    SupersetClient.post({
+      endpoint: '/api/v1/doctor/actions/undo',
+      jsonPayload: record,
+    })
+      .then(({ json }) => {
+        addSuccessToast(
+          t('Restored %s to %s', action.field, showValue(json.result.value)),
+        );
+        setMeasurement(null);
+        onRecord(actionKey(action));
+      })
+      .catch(fail(error => t('Could not undo the change: %s', error)));
+
+  const measure = () => {
+    if (!record) return;
+    // applied_at is naive UTC; send it as is so no local offset is added.
+    const params = new URLSearchParams({
+      object_type: action.object_type,
+      object_id: String(action.object_id),
+      since: record.applied_at,
+    });
+    SupersetClient.get({
+      endpoint: `/api/v1/doctor/actions/measure?${params}`,
+    })
+      .then(({ json }) => setMeasurement(json.result))
+      .catch(fail(error => t('Could not measure the change: %s', error)));
+  };
+
+  return (
+    <>
+      <div className="doctor-action">
+        {record ? (
+          <>
+            <Typography.Text>
+              {t(
+                'Applied: %s %s %s from %s to %s at %s UTC.',
+                action.object_type,
+                action.object_id,
+                action.field,
+                showValue(record.suggestion.current),
+                showValue(record.suggestion.proposed),
+                record.applied_at,
+              )}
+            </Typography.Text>
+            <Button buttonSize="small" buttonStyle="secondary" onClick={undo}>
+              {t('Undo')}
+            </Button>
+            <Button
+              buttonSize="small"
+              buttonStyle="secondary"
+              onClick={measure}
+            >
+              {t('Measure')}
+            </Button>
+          </>
+        ) : (
+          <Button buttonSize="small" buttonStyle="primary" onClick={confirm}>
+            {t('Apply')}
+          </Button>
+        )}
+      </div>
+      {measurement && (
+        <div className="doctor-fix">
+          {measurement.before && (
+            <Typography.Paragraph type="secondary">
+              {describeWindow(t('Before'), measurement.before)}
+            </Typography.Paragraph>
+          )}
+          {measurement.after && (
+            <Typography.Paragraph type="secondary">
+              {describeWindow(t('After'), measurement.after)}
+            </Typography.Paragraph>
+          )}
+          {measurement.status === 'not_enough_data' && (
+            <Typography.Paragraph type="secondary">
+              {t('Not enough data: %s', measurement.reason ?? '')}
+            </Typography.Paragraph>
+          )}
+        </div>
+      )}
+      <Modal
+        show={pending !== null}
+        title={t('Apply this change?')}
+        onHide={() => setPending(null)}
+        onHandledPrimaryAction={apply}
+        primaryButtonName={t('Apply')}
+      >
+        {pending &&
+          t(
+            'Change %s of %s %s from %s to %s. You can undo it from this page.',
+            pending.field,
+            pending.object_type,
+            pending.object_id,
+            showValue(pending.current),
+            showValue(pending.proposed),
+          )}
+      </Modal>
+    </>
+  );
+}
 
 function Doctor() {
   const { addDangerToast } = useToasts();
@@ -95,6 +310,20 @@ function Doctor() {
   }, [addDangerToast]);
   const [results, setResults] = useState<DoctorResult[] | null>(null);
   const [generatedAt, setGeneratedAt] = useState('');
+  // Applied changes by object and field, kept here so Refresh does not drop
+  // them. Not persisted: reloading the page forgets them.
+  const [records, setRecords] = useState<Record<string, AppliedChange>>({});
+  const setRecord = useCallback((key: string, record?: AppliedChange) => {
+    setRecords(current => {
+      const next = { ...current };
+      if (record) {
+        next[key] = record;
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
+  }, []);
 
   const load = useCallback(() => {
     setResults(null);
@@ -164,6 +393,13 @@ function Doctor() {
                       >
                         {t('Fix: %s', result.fix)}
                       </Typography.Paragraph>
+                    )}
+                    {result.action && (
+                      <ResultAction
+                        action={result.action}
+                        record={records[actionKey(result.action)]}
+                        onRecord={setRecord}
+                      />
                     )}
                     {result.details?.length > 0 && (
                       <details className="doctor-fix">

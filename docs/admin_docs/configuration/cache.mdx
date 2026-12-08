@@ -780,17 +780,34 @@ restore commands, so they can only change objects they own.
   version is the one directly before its applied version and that version changed only the
   suggested field.
 - `GET /measure?object_type=…&object_id=…&since=…` reads `ChartDataRestApi.data` events from the
-  `logs` table. It compares the time from `since` to now with a window of the same length, moved
-  back by whole weeks so both cover the same hours of the week. For each window it reports the
-  log rows, cache hits, misses and unknowns, the hit rate, and the median `query_ms` of misses with
-  its sample size. `query_ms` is the time Superset spent fetching data, not warehouse time.
+  `logs` table through `superset.doctor.events`. It compares the time from `since` to now with a
+  window of the same length, moved back by whole weeks so both cover the same hours of the week.
+  For each window it reports the requests, cache hits, misses and unknowns, the hit rate, and the
+  median `query_ms` of misses with its sample size. `query_ms` is the time Superset spent fetching
+  data, not warehouse time. Each request counts once: a hit when every query was served from the
+  cache, a miss when any query ran. An async request queued for a worker is a miss whose time is
+  unknown, so it adds no `query_ms` sample. The client's read-back of an async result is neither a
+  hit nor a miss: it is reported as `read_backs` and left out of the requests. Rows from before
+  the per-query fields (`query_ms`, `cache_age_s`) fall back to `is_cached`, and a row that cannot
+  tell is an unknown.
   `since` can be at most 30 days ago, and a dataset can have at most 500 saved charts. A dataset is
-  measured over the saved charts' queries, so unsaved Explore queries are not counted. Only the newest
-  200,000 log ids are read, so a window that starts before them is reported as capped. The result is `not_enough_data`, with no change reported, when either window has
-  fewer than 30 queries with a known hit or miss. It is also `not_enough_data` when either window
-  reaches the 50,000-row limit or starts before the newest 200,000 log ids, or when the `logs` table has no events, for example because it was
-  pruned or a custom `EVENT_LOGGER` is in use. Rows without the per-query fields (`query_ms`,
-  `cache_age_s`) fall back to `is_cached`.
+  measured over the saved charts' requests, so unsaved Explore queries are not counted. Only the
+  newest `DOCTOR_THRESHOLDS["scan_cap"]` log ids (200,000 by default) are read, so a window that
+  starts before them is reported as capped. The result is `not_enough_data`, with no change
+  reported, when either window has fewer than 30 requests with a known hit or miss. It is also
+  `not_enough_data` when either window reaches the 50,000-row limit or starts before the scanned
+  log ids, or when the `logs` table has no events, for example because it was pruned or a custom
+  `EVENT_LOGGER` is in use.
+
+On the Doctor page, a finding that carries a suggested change has an **Apply** button. It reads
+the object's current value and opens a confirmation that names the object, the field and the old
+and new values; confirming calls `POST /apply` with them, so the change is refused if the value
+changed in between. After the change, the finding shows the applied record with **Undo**, which
+sends the record to `POST /undo`, and **Measure**, which calls `GET /measure` with the apply time
+as `since` and shows the before and after hits, misses and median miss time, or why there is not
+enough data yet. The page keeps the record only while it is open: reloading it forgets the record,
+and the change can then be undone from the object's version history. Errors, such as a refused
+apply or undo, show as toasts.
 
 :::resources
 
