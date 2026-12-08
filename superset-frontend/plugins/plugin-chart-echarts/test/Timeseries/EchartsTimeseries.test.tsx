@@ -18,7 +18,12 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { AxisType, DTTM_ALIAS, TimeGranularity } from '@superset-ui/core';
+import {
+  AxisType,
+  DTTM_ALIAS,
+  TimeGranularity,
+  VizType,
+} from '@superset-ui/core';
 import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
 import { logging } from '@apache-superset/core/utils';
@@ -30,7 +35,7 @@ import {
   TimeseriesChartTransformedProps,
 } from '../../src/Timeseries/types';
 import type { EchartsProps } from '../../src/types';
-import { LegendOrientation } from '../../src/types';
+import { LegendOrientation, LegendType } from '../../src/types';
 
 jest.mock('@visx/responsive', () => ({
   ParentSize: ({
@@ -184,11 +189,24 @@ function renderTimeseries(
     onLegendScroll: jest.fn(),
     ...overrides,
   };
-  return render(
+  const view = render(
     <ThemeProvider theme={supersetTheme}>
       <EchartsTimeseries {...props} />
     </ThemeProvider>,
   );
+  return {
+    ...view,
+    rerenderTimeseries: (
+      overrides: Partial<TimeseriesChartTransformedProps>,
+    ) => {
+      Object.assign(props, overrides);
+      view.rerender(
+        <ThemeProvider theme={supersetTheme}>
+          <EchartsTimeseries {...props} />
+        </ThemeProvider>,
+      );
+    },
+  };
 }
 
 function getLatestEchartProps() {
@@ -474,15 +492,63 @@ test('ondragend redraws the handle at its current position', () => {
   ).toBe(true);
 });
 
-test('removes the baseline graphic on unmount', () => {
+test('preserves the dragged baseline when Highlight is toggled and disabled', async () => {
+  const formData = {
+    rebasePercentChange: true,
+    legendType: LegendType.Scroll,
+    showHighlightLegend: true,
+    showLegend: true,
+    showSelectorLegend: true,
+    vizType: VizType.Line,
+  };
+  const echartOptions = {
+    legend: { data: ['Series 1'] },
+    series: [{ data: BASE_SERIES_DATA, name: 'Series 1' }],
+  };
+  const { rerenderTimeseries } = renderTimeseries({
+    formData: formData as any,
+    echartOptions: echartOptions as any,
+  });
+  const graphic = getBaselineGraphic();
+  graphic.ondrag.call({ x: PX_PER_UNIT - 4, y: 0 });
+  graphic.ondragend();
+
+  mockChart.setOption.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight' }));
+
+  await waitFor(() => {
+    const rebasedCall = mockChart.setOption.mock.calls.find(([option]) =>
+      Array.isArray(option?.series),
+    );
+    expect(rebasedCall?.[0].series[0].data).toEqual([
+      [0, (1 + 10) / (1 + 20) - 1],
+      [1, 0],
+      [2, (1 + 30) / (1 + 20) - 1],
+    ]);
+    expect(getBaselineGraphic()).toMatchObject({
+      id: 'percent-change-baseline',
+      x: PX_PER_UNIT - 4,
+    });
+  });
+
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({
+    formData: { ...formData, rebasePercentChange: false } as any,
+    echartOptions: echartOptions as any,
+  });
+
+  expect(mockChart.setOption).not.toHaveBeenCalledWith({
+    graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
+  });
+});
+
+test('does not mutate chart graphics on unmount', () => {
   const { unmount } = renderTimeseries();
   mockChart.setOption.mockClear();
 
   unmount();
 
-  expect(mockChart.setOption).toHaveBeenCalledWith({
-    graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
-  });
+  expect(mockChart.setOption).not.toHaveBeenCalled();
 });
 
 test('does not touch the chart instance when rebase is disabled', () => {
@@ -1014,12 +1080,17 @@ test.each(['order_date', 'Order date'])(
   async label => {
     const onContextMenu = jest.fn();
     const timestamp = Date.UTC(2003, 9, 1);
+    const xAxis = {
+      label,
+      column: 'order_date',
+      type: AxisType.Category,
+    };
     renderTimeseries({
       onContextMenu,
       groupby: [],
       resolvedTimeGrain: TimeGranularity.MONTH,
       formData: { ...DEFAULT_FORM_DATA, xAxisForceCategorical: true },
-      xAxis: { label, column: 'order_date', type: AxisType.Category },
+      xAxis,
       coltypeMapping: { order_date: GenericDataType.Temporal },
     });
     await getLatestEchartProps().eventHandlers?.contextmenu?.({

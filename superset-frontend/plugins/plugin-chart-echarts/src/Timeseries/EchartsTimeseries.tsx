@@ -370,17 +370,15 @@ export default function EchartsTimeseries({
         ],
       });
     };
+    applyBaseline(baselineX);
     drawHandle();
 
     return () => {
       if (dragFrame !== null) {
         cancelAnimationFrame(dragFrame);
       }
-      chart.setOption({
-        graphic: [{ id: 'percent-change-baseline', $action: 'remove' }],
-      });
     };
-  }, [rebaseEnabled, echartOptions, width, height, theme]);
+  }, [rebaseEnabled, echartOptions, width, height, theme, highlightActive]);
   const extraControlRef = useRef<HTMLDivElement>(null);
   const [extraControlHeight, setExtraControlHeight] = useState(0);
   useEffect(() => {
