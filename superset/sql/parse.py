@@ -3108,11 +3108,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Whether the statement carries any row-limiting clause at all.
 
         Read off the parsed statement rather than its text, so a column named
-        `limit_amount` or the string `'LIMIT 5'` is not mistaken for one, and
-        `LIMIT ALL` -- which bounds nothing -- correctly reports False.
+        `limit_amount` or the string `'LIMIT 5'` is not mistaken for one.
         """
+        # `LIMIT n BY x` bounds each group, not the result set, and survives
+        # the cap removal because SQL Lab wraps the query.
+        if self._has_limit_by():
+            return False
         return any(
-            self._parsed.args.get(arg) is not None for arg in ("limit", "fetch", "top")
+            (node := self._parsed.args.get(arg)) is not None
+            # `LIMIT ALL` parses as `Limit(expression=Var(ALL))` and
+            # `LIMIT NULL` as `Limit(expression=Null())`. Both bound nothing.
+            and not isinstance(node.args.get("expression"), (exp.Var, exp.Null))
+            for arg in ("limit", "fetch", "top")
         )
 
     def get_limit_value(self) -> int | None:

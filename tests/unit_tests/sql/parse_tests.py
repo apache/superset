@@ -10554,13 +10554,23 @@ def test_has_opaque_scripting_body(engine: str, sql: str, expected: bool) -> Non
         ("mssql", "SELECT TOP 10 PERCENT a FROM t", True),
         # Bounds nothing, so it is not a limit.
         ("postgresql", "SELECT a FROM t LIMIT ALL", False),
+        ("snowflake", "SELECT a FROM t LIMIT NULL", False),
+        # Bounds each group, not the result.
+        ("clickhouse", "SELECT a FROM t LIMIT 1 BY a", False),
+        ("clickhouse", "SELECT a FROM t LIMIT 2 OFFSET 1 BY a", False),
         ("postgresql", "SELECT a FROM t", False),
         # Neither of these is a limit, however much they look like one.
         ("postgresql", "SELECT limit_amount FROM t", False),
         ("postgresql", "SELECT a FROM t WHERE x = 'LIMIT 5'", False),
+        # No parsed representation to inspect; the cap removal refuses instead.
+        ("kustokql", "StormEvents | take 10", False),
     ],
 )
 def test_bounds_rows(engine: str, sql: str, expected: bool) -> None:
     """Separates "bounds nothing" from "bounds something we cannot read as a
-    number", which ``get_limit_value`` reports identically as ``None``."""
-    assert SQLStatement(sql, engine).bounds_rows() is expected
+    number", which ``get_limit_value`` reports identically as ``None``.
+
+    Built through ``SQLScript`` so a dialect with no parsed representation
+    (KQL) exercises the ``BaseSQLStatement`` default too.
+    """
+    assert SQLScript(sql, engine).statements[-1].bounds_rows() is expected
