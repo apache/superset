@@ -46,10 +46,16 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
+msgid "Based on the latest 10,000 requests only."
+msgstr ""
+
 msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "Could not load usage data: %s"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -70,11 +76,29 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
+msgid "Event logging to the database is disabled"
+msgstr ""
+
+msgid "Last 7 days: %s, %s from cache."
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
+msgid "No chart loads in the last 7 days"
+msgstr ""
+
+msgid "Queries that missed the cache took %s median, %s p90."
+msgstr ""
+
 msgid "Show inner box"
+msgstr ""
+
+msgid "Show last 7 days usage"
+msgstr ""
+
+msgid "Usage data is not available: event logging to the database is disabled"
 msgstr ""
 
 msgid "Violin"
