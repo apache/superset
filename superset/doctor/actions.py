@@ -34,7 +34,6 @@ from typing import Any
 from uuid import UUID
 
 from flask_babel import gettext as _
-from sqlalchemy import func
 
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
@@ -43,10 +42,10 @@ from superset.commands.dataset.update import UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.chart import ChartDAO
 from superset.daos.dataset import DatasetDAO
+from superset.doctor.events import ACTION, parse_event, scan_range
 from superset.extensions import db, event_logger
 from superset.models.core import Log
 from superset.models.slice import Slice
-from superset.utils import json
 from superset.utils.dates import naive_utcnow
 from superset.utils.log import DBEventLogger
 from superset.versioning.queries import current_live_version_uuid, list_versions
@@ -64,15 +63,12 @@ OBJECTS: dict[str, tuple[Any, Any, Any, Any]] = {
 }
 FIELDS = {"cache_timeout"}
 
-CHART_DATA_ACTION = "ChartDataRestApi.data"
 # Rows read per window; a window that reaches it is reported as truncated.
 ROW_LIMIT = 50_000
-# Newest log ids scanned; the logs table has no index on action or time.
-SCAN_CAP = 200_000
 # Longest span from ``since`` to now, and most charts of a dataset, measured.
 MAX_WINDOW = timedelta(days=30)
 MAX_CHARTS = 500
-# Queries with a known hit or miss needed in each window to compare them.
+# Requests with a known hit or miss needed in each window to compare them.
 MIN_SAMPLES = 30
 
 
@@ -272,71 +268,40 @@ def undo(record: AppliedChange) -> Any:
     return getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field)
 
 
-def _query_outcomes(record: dict[str, Any]) -> tuple[int, int, int, list[float]]:
-    """(hits, misses, unknown, miss query_ms) of one chart data event."""
-    if record.get("async_submitted"):
-        # The queries ran in a worker: at least one missed, time not recorded.
-        return 0, 1, 0, []
-    cached = record.get("is_cached")
-    query_ms = record.get("query_ms")
-    if isinstance(query_ms, list):
-        # Per-query fields: a query that ran has query_ms, even when is_cached
-        # is true because a loaded cache entry was discarded.
-        ages = record.get("cache_age_s")
-        ages = ages if isinstance(ages, list) else []
-        flags = cached if isinstance(cached, list) else []
-        hits = misses = unknown = 0
-        times: list[float] = []
-        for i, ms in enumerate(query_ms):
-            if isinstance(ms, (int, float)):
-                misses += 1
-                times.append(float(ms))
-            elif (i < len(ages) and ages[i] is not None) or (
-                i < len(flags) and flags[i] is True
-            ):
-                hits += 1
-            else:
-                unknown += 1
-        return hits, misses, unknown, times
-    if isinstance(cached, list):
-        # Older rows: is_cached only, null for a query that ran.
-        hits = sum(1 for flag in cached if flag is True)
-        return hits, len(cached) - hits, 0, []
-    if cached is True:
-        return 1, 0, 0, []
-    return 0, 0, 1, []
-
-
 def _window(
-    slice_ids: list[int], start: datetime, end: datetime, first_id: int
+    slice_ids: list[int], start: datetime, end: datetime, ids: range
 ) -> dict[str, Any]:
     rows = (
-        db.session.query(Log.dttm, Log.json)
+        db.session.query(Log.id, Log.dttm, Log.slice_id, Log.dashboard_id, Log.json)
         .filter(
-            Log.action == CHART_DATA_ACTION,
+            Log.action == ACTION,
             Log.slice_id.in_(slice_ids),
             Log.dttm >= start,
             Log.dttm < end,
-            Log.id >= first_id,
+            Log.id >= ids.start,
+            Log.id < ids.stop,
         )
         .order_by(Log.dttm.desc())
         .limit(ROW_LIMIT)
         .all()
-        if slice_ids
+        if slice_ids and ids
         else []
     )
-    hits = misses = unknown = 0
+    hits = misses = unknown = read_backs = 0
     times: list[float] = []
-    for row in rows:
-        try:
-            record = json.loads(row.json or "{}")
-        except (TypeError, ValueError):
-            record = {}
-        outcome = _query_outcomes(record if isinstance(record, dict) else {})
-        hits += outcome[0]
-        misses += outcome[1]
-        unknown += outcome[2]
-        times += outcome[3]
+    for event in map(parse_event, rows):
+        if event.async_read_back:
+            # Reads back a result an async task cached: neither a hit nor a miss.
+            read_backs += 1
+        elif event.is_cached is None:
+            unknown += 1
+        elif event.is_cached:
+            hits += 1
+        else:
+            misses += 1
+            # None for an async submission: the queries ran in a worker.
+            if event.query_ms is not None:
+                times.append(event.query_ms)
     known = hits + misses
     return {
         "start": start.isoformat(),
@@ -345,10 +310,11 @@ def _window(
         "covered_start": rows[-1].dttm.isoformat() if rows else None,
         "covered_end": rows[0].dttm.isoformat() if rows else None,
         "truncated": len(rows) >= ROW_LIMIT,
-        # Only the newest SCAN_CAP log ids are read, so an older window may be
-        # partly missing.
-        "scan_capped": first_id > 1 and (not rows or rows[-1].dttm > start),
-        "requests": len(rows),
+        # Only the newest log ids are read, so an older window may be partly
+        # missing.
+        "scan_capped": ids.start > 1 and (not rows or rows[-1].dttm > start),
+        "requests": len(rows) - read_backs,
+        "read_backs": read_backs,
         "hits": hits,
         "misses": misses,
         "unknown": unknown,
@@ -403,7 +369,7 @@ def measure(
     slice_ids = [obj.id] if object_type == "chart" else _dataset_chart_ids(obj)
     if object_type == "dataset":
         notes.append(
-            f"Counts chart data queries of the dataset's {len(slice_ids)} saved "
+            f"Counts chart data requests of the dataset's {len(slice_ids)} saved "
             "charts; unsaved Explore queries are not counted."
         )
     result: dict[str, Any] = {
@@ -421,23 +387,22 @@ def measure(
     # of the week (weekday and hour) and do not overlap.
     length = now - since
     shift = timedelta(weeks=math.ceil(length / timedelta(weeks=1)))
-    max_id = db.session.query(func.max(Log.id)).scalar() or 0
-    first_id = max(max_id - SCAN_CAP, 0) + 1
-    before = _window(slice_ids, since - shift, now - shift, first_id)
-    after = _window(slice_ids, since, now, first_id)
+    ids = scan_range()
+    before = _window(slice_ids, since - shift, now - shift, ids)
+    after = _window(slice_ids, since, now, ids)
     result.update(before=before, after=after)
 
     if before["truncated"] or after["truncated"]:
         reason = f"A window has more than {ROW_LIMIT} log rows; use a shorter one."
     elif before["scan_capped"] or after["scan_capped"]:
         reason = (
-            f"Only the newest {SCAN_CAP} log ids are read, and a window starts "
+            f"Only the newest {len(ids)} log ids are read, and a window starts "
             "before them; use a shorter one."
         )
     elif not before["requests"] and not after["requests"]:
         reason = "No chart data events; the logs table may be empty or pruned."
     elif min(w["hits"] + w["misses"] for w in (before, after)) < MIN_SAMPLES:
-        reason = f"Fewer than {MIN_SAMPLES} queries with a known hit or miss."
+        reason = f"Fewer than {MIN_SAMPLES} requests with a known hit or miss."
     else:
         before_ms, after_ms = before["miss_query_ms_p50"], after["miss_query_ms_p50"]
         return {

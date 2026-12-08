@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from flask import current_app
 from flask_appbuilder import Model
 from pytest_mock import MockerFixture
 from sqlalchemy.orm import Session
@@ -358,7 +359,7 @@ def test_measure_rejects_a_dataset_with_too_many_charts(
 def test_measure_reports_a_window_older_than_the_scanned_ids(
     logs: Session, mocker: MockerFixture
 ) -> None:
-    mocker.patch.object(actions, "SCAN_CAP", 50)
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 50}})
     add_events(logs, SINCE + timedelta(hours=1), 100, is_cached=[True])
     result = measure("chart", 1, SINCE, now=NOW)
     assert result["after"]["scan_capped"]
@@ -367,20 +368,29 @@ def test_measure_reports_a_window_older_than_the_scanned_ids(
     assert "newest 50 log ids" in result["reason"]
 
 
-@pytest.mark.parametrize(
-    "record, outcome",
-    [
-        ({"async_submitted": True}, (0, 1, 0, [])),
-        ({"is_cached": True}, (1, 0, 0, [])),
-        ({"is_cached": [True, None]}, (1, 1, 0, [])),
-        # A re-query keeps is_cached true; query_ms decides.
-        ({"is_cached": [True], "query_ms": [12.5]}, (0, 1, 0, [12.5])),
-        ({"query_ms": [None], "cache_age_s": [None]}, (0, 0, 1, [])),
-        ({}, (0, 0, 1, [])),
-    ],
-)
-def test_query_outcomes(record: dict[str, Any], outcome: tuple[Any, ...]) -> None:
-    assert actions._query_outcomes(record) == outcome
+def test_measure_skips_async_read_backs(logs: Session) -> None:
+    add_events(logs, SINCE + timedelta(hours=1), 40, is_cached=[True])
+    # Read-backs of async results are cached rows but are not hits.
+    add_events(logs, SINCE + timedelta(hours=2), 7, async_read_back="true")
+
+    after = measure("chart", 1, SINCE, now=NOW)["after"]
+
+    assert (after["hits"], after["misses"], after["unknown"]) == (40, 0, 0)
+    assert after["read_backs"] == 7
+    assert after["requests"] == 40
+
+
+def test_measure_counts_async_submissions_as_misses_with_unknown_time(
+    logs: Session,
+) -> None:
+    add_events(logs, SINCE + timedelta(hours=1), 3, async_submitted=True)
+    add_events(logs, SINCE + timedelta(hours=2), 2, query_ms=[50.0])
+
+    after = measure("chart", 1, SINCE, now=NOW)["after"]
+
+    assert (after["hits"], after["misses"]) == (0, 5)
+    assert after["miss_query_ms_samples"] == 2
+    assert after["miss_query_ms_p50"] == 50.0
 
 
 # ---- round trip on real version history -------------------------------------
