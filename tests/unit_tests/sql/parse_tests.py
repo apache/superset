@@ -61,6 +61,7 @@ from superset.sql.parse import (
     RLSMethod,
     sanitize_clause,
     split_kql,
+    sql_keyword_words,
     SQLGLOT_DIALECTS,
     SQLScript,
     SQLStatement,
@@ -9407,6 +9408,43 @@ def test_folds_unquoted_object_names(engine: str, expected: bool) -> None:
     ids, a Google Sheets URL), so callers keep their exact-match behavior.
     """
     assert folds_unquoted_object_names(engine) is expected
+
+
+@pytest.mark.parametrize(
+    "word",
+    ["case", "end", "order", "first", "desc", "null", "between", "int", "varchar"],
+)
+def test_sql_keyword_words(word: str) -> None:
+    """
+    ``sql_keyword_words`` has every word of the keywords of the supported
+    dialects' tokenizers, casefolded, multi-word keywords (``ORDER BY``)
+    split into their words.
+    """
+    sql_keyword_words.cache_clear()
+    assert word in sql_keyword_words()
+    assert "created_at" not in sql_keyword_words()
+
+
+def test_sql_keyword_words_skips_uninstalled_plugin_dialect(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dialect named by string in ``SQLGLOT_DIALECTS`` whose plugin isn't
+    installed has no tokenizer to read: its keywords are skipped, the others
+    are kept.
+    """
+    sql_keyword_words.cache_clear()
+    mocker.patch.dict(
+        "superset.sql.parse.SQLGLOT_DIALECTS",
+        {"not_installed": "not_an_installed_dialect"},
+        clear=True,
+    )
+    try:
+        keywords = sql_keyword_words()
+    finally:
+        sql_keyword_words.cache_clear()
+    assert "select" in keywords
+    assert "end" in keywords
 
 
 def test_folds_unquoted_object_names_uninstalled_plugin_dialect(
