@@ -528,7 +528,7 @@ class PrestoBaseEngineSpec(BaseEngineSpec, metaclass=ABCMeta):
         if order_by:
             l = []  # noqa: E741
             for field, desc in order_by:
-                l.append(field + " DESC" if desc else "")
+                l.append(f"{field} DESC" if desc else field)
             order_by_clause = "ORDER BY " + ", ".join(l)
 
         where_clause = ""
