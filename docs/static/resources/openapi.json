@@ -25204,7 +25204,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The .csv file as an attachment"
+            "description": "The exported file as an attachment, .csv or .xlsx"
           },
           "410": {
             "description": "The link is unknown, expired, or the export failed"

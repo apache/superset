@@ -104,6 +104,7 @@ from superset.utils.error_sanitization import (
     redact_sensitive_query_fields,
     sanitize_error_message,
 )
+from superset.utils.hashing import hash_from_dict
 from superset.utils.timing_metrics import (
     emit_pre_handler_timer,
     start_pre_handler_timer,
@@ -628,11 +629,15 @@ class ChartDataRestApi(ChartRestApi):
         """What the one-export-at-a-time lock is keyed on.
 
         Per chart, so a saved chart cannot be queued twice at once. An unsaved
-        chart in Explore has no id to key on, so its datasource stands in.
+        chart in Explore has no id, and its datasource alone is too coarse:
+        two Explore tabs on the same dataset are different charts and should
+        not block each other. The query itself identifies it instead. (The
+        lock is per user as well, so one user's export never blocks another's
+        -- see ``export_lock_params``.)
         """
         if (slice_ := query_context.slice_) is not None:
             return f"slice:{slice_.id}"
-        return f"datasource:{json_body.get('datasource')}"
+        return f"query:{hash_from_dict(json_body)}"
 
     def _full_export_payload(
         self,
