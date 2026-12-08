@@ -518,14 +518,16 @@ def test_unsupported_model_does_not_prevent_supported_models_from_purging(
         assert call(model, ANY, dry_run, max_per_run=None) in purge.call_args_list
     assert result["would_purge" if dry_run else "purged"] == {
         "dashboards": 1,
+        "semantic_views": 1,
         "slices": 1,
         "tables": 1,
     }
     outcome: str = "would_purge" if dry_run else "purged"
-    assert gauge.call_count == 3
+    assert gauge.call_count == 4
     gauge.assert_has_calls(
         [
             call(f"deletion_retention.{outcome}.dashboards", 1),
+            call(f"deletion_retention.{outcome}.semantic_views", 1),
             call(f"deletion_retention.{outcome}.slices", 1),
             call(f"deletion_retention.{outcome}.tables", 1),
         ],

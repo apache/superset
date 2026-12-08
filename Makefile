@@ -87,12 +87,12 @@ pre-commit:
 	# setup pre commit dependencies
 	pip install uv
 	uv pip install -r requirements/development.txt
-	pre-commit install
+	prek install
 
 format: py-format js-format
 
 py-format: pre-commit
-	pre-commit run black --all-files
+	prek run ruff-format --all-files
 
 js-format:
 	cd superset-frontend; npm run format

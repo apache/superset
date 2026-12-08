@@ -131,6 +131,61 @@ def test_validate_db_uri(mocker: MockerFixture) -> None:
         BaseEngineSpec.validate_database_uri(URL.create("sqlite"))
 
 
+@pytest.mark.parametrize("functions", [["url"], ("url",)])
+def test_get_disallowed_sql_functions_accepts_sequences(
+    mocker: MockerFixture, functions: list[str] | tuple[str, ...]
+) -> None:
+    """Configured sequences are accepted for inherited engine entries."""
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    mocker.patch(
+        "flask.current_app.config",
+        {"DISALLOWED_SQL_FUNCTIONS": {"clickhouse": functions}},
+    )
+    assert ClickHouseConnectEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+
+def test_get_disallowed_sql_functions_inherits_through_hierarchy(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dialect engine spec resolves the functions configured for the engine
+    strings it inherits, not only those keyed under its own ``engine`` string.
+    """
+    from superset.db_engine_specs.clickhouse import (
+        ClickHouseConnectEngineSpec,
+        ClickHouseEngineSpec,
+    )
+    from superset.db_engine_specs.mariadb import MariaDBEngineSpec
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    mocker.patch(
+        "flask.current_app.config",
+        {
+            "DISALLOWED_SQL_FUNCTIONS": {
+                "mysql": {"load_file", "version"},
+                "clickhouse": {"url"},
+            }
+        },
+    )
+
+    # ``mariadb`` subclasses ``mysql`` but carries its own ``engine`` string, so
+    # a direct keyed lookup would miss ``mysql``'s configured functions.
+    assert MariaDBEngineSpec.engine == "mariadb"
+    assert MariaDBEngineSpec.get_disallowed_sql_functions() == {"load_file", "version"}
+
+    # ``clickhousedb`` (the modern connect driver) subclasses ``clickhouse``.
+    assert ClickHouseConnectEngineSpec.engine == "clickhousedb"
+    assert ClickHouseConnectEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+    # A parent engine that owns its entry still resolves exactly that set.
+    assert MySQLEngineSpec.get_disallowed_sql_functions() == {"load_file", "version"}
+    assert ClickHouseEngineSpec.get_disallowed_sql_functions() == {"url"}
+
+    # An engine with no configured entry anywhere in its hierarchy resolves empty.
+    assert BaseEngineSpec.get_disallowed_sql_functions() == set()
+
+
 @pytest.mark.parametrize(
     "original,expected",
     [
