@@ -702,3 +702,66 @@ test('a second search filter renders as a pill instead of being dropped', async 
   await userEvent.type(description, 'smith{Enter}');
   expect(mockUpdateFilterValue).toHaveBeenCalledWith(1, 'smith');
 });
+
+test('a multiple select filter applies once, when its panel closes', async () => {
+  render(
+    <UIFilters
+      filters={[
+        {
+          Header: 'Tag',
+          key: 'tag',
+          id: 'tags',
+          input: 'select' as const,
+          selectMode: 'multiple' as const,
+          operator: ListViewFilterOperator.Contains,
+          selects: [
+            { label: 'finance', value: 1 },
+            { label: 'weekly', value: 2 },
+          ],
+        },
+      ]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+  const pill = screen.getByTestId('compact-filter-pill');
+
+  await userEvent.click(pill);
+  await userEvent.click(await screen.findByText('finance'));
+  await userEvent.click(screen.getByText('weekly'));
+  expect(mockUpdateFilterValue).not.toHaveBeenCalled();
+
+  await userEvent.click(pill);
+  expect(mockUpdateFilterValue).toHaveBeenCalledTimes(1);
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
+    { label: 'finance', value: 1 },
+    { label: 'weekly', value: 2 },
+  ]);
+});
+
+test('a multiple select filter applies the picks when Escape closes it', async () => {
+  render(
+    <UIFilters
+      filters={[
+        {
+          Header: 'Tag',
+          key: 'tag',
+          id: 'tags',
+          input: 'select' as const,
+          selectMode: 'multiple' as const,
+          operator: ListViewFilterOperator.Contains,
+          selects: [{ label: 'finance', value: 1 }],
+        },
+      ]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.click(screen.getByTestId('compact-filter-pill'));
+  await userEvent.click(await screen.findByText('finance'));
+  await userEvent.keyboard('{Escape}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
+    { label: 'finance', value: 1 },
+  ]);
+});

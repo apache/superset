@@ -56,7 +56,7 @@ repos:
         # fixture as its ONLY input: a type that resolves one way with the
         # whole tree loaded and another way in a scoped per-PR run (e.g.
         # UUIDMixin.uuid, see tests/mypy_fixtures/uuid_mixin_nullable.py).
-        # Manual stage, so neither a local `pre-commit run --all-files` nor
+        # Manual stage, so neither a local `prek run --all-files` nor
         # the per-PR / nightly runs of the main hook pick it up; CI invokes
         # it explicitly, one fixture at a time, in
         # .github/workflows/pre-commit.yml. --no-incremental keeps it from
