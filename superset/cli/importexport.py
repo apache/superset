@@ -48,20 +48,18 @@ def _error_lines(errors: Any, path: str = "") -> Iterator[str]:
 
 def _echo_refusal(ex: Exception) -> bool:
     """
-    Print why an import was refused, with each field error on its own line.
-    Returns False for an exception that isn't a validation refusal.
+    Print why an import was refused, with each field error on its own line, or
+    the exception's ``cli_hint`` when it has one. Returns False for an exception
+    that isn't a validation refusal.
     """
     # pylint: disable=import-outside-toplevel
     from superset.commands.exceptions import CommandInvalidError
-    from superset.time_range_limits.adjustments import (
-        TimeRangeAdjustmentsRequiredError,
-    )
 
     if not isinstance(ex, CommandInvalidError):
         return False
     click.secho(str(ex), fg="red", err=True)
-    if isinstance(ex, TimeRangeAdjustmentsRequiredError):
-        click.echo("Run the command again with --adjust-time-ranges.", err=True)
+    if hint := getattr(ex, "cli_hint", None):
+        click.echo(hint, err=True)
         return True
     for line in _error_lines(ex.normalized_messages()):
         click.echo(f"  {line}", err=True)

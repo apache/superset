@@ -429,3 +429,91 @@ def test_legacy_import_cli_prints_the_field_errors(
         f"{message}"
     ) in result.output
     assert db.session.query(Dashboard).count() == 0
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+@pytest.mark.parametrize(
+    "look_back,lines",
+    [
+        (
+            {"quantity": 5, "time_grain": "P1D"},
+            [
+                "existing.json.dashboards.0.json_metadata.time_range_limits."
+                "max_look_forward.quantity: Look-back and look-forward can't both be "
+                "0: no time range would fit."
+            ],
+        ),
+        (
+            {"quantity": "five", "time_grain": "P1D"},
+            [
+                "existing.json.dashboards.0.json_metadata.time_range_limits."
+                "max_look_back.quantity: max_look_back.quantity: must be a whole "
+                "number from 0 to 9999"
+            ],
+        ),
+    ],
+    ids=["combined", "malformed"],
+)
+def test_legacy_import_cli_over_an_existing_dashboard_prints_the_field_errors(
+    session: Session,
+    mocker: MockerFixture,
+    tmp_path: Path,
+    look_back: dict[str, object],
+    lines: list[str],
+) -> None:
+    """An import over an existing dashboard, whose policy is combined with the
+    stored one, prints its refusal and field errors too."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    global_limits = {
+        **days_policy(60),
+        "max_look_back": {"quantity": 0, "time_grain": "P1D"},
+        "max_look_forward": {"quantity": 30, "time_grain": "P1D"},
+    }
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": global_limits})
+    stored = json.dumps({"remote_id": 1234, "time_range_limits": global_limits})
+    db.session.add(Dashboard(dashboard_title="Original", json_metadata=stored))
+    db.session.commit()
+    content = json.loads(legacy_file("Existing", 60))
+    metadata = json.loads(content["dashboards"][0]["__Dashboard__"]["json_metadata"])
+    metadata["time_range_limits"]["max_look_back"] = look_back
+    metadata["time_range_limits"]["max_look_forward"] = {
+        "quantity": 0,
+        "time_grain": "P1D",
+    }
+    content["dashboards"][0]["__Dashboard__"]["json_metadata"] = json.dumps(metadata)
+    path = tmp_path / "existing.json"
+    path.write_text(json.dumps(content))
+
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+
+    assert result.exit_code == 1
+    assert "Error importing dashboard" in result.output
+    for line in lines:
+        assert line in result.output
+    assert db.session.query(Dashboard).one().json_metadata == stored
+
+
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_legacy_import_cli_over_an_existing_dashboard_prints_the_consent_hint(
+    session: Session, mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A looser file over an existing dashboard asks for consent: the CLI prints
+    the changes and the flag that agrees to them."""
+    from superset.cli.importexport import legacy_import_dashboards
+
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": days_policy(60)})
+    stored = json.dumps({"remote_id": 1234, "time_range_limits": days_policy(60)})
+    db.session.add(Dashboard(dashboard_title="Original", json_metadata=stored))
+    db.session.commit()
+    path = tmp_path / "looser.json"
+    path.write_text(legacy_file("Looser", 90))
+
+    result = CliRunner().invoke(legacy_import_dashboards, ["-p", str(path)])
+
+    assert result.exit_code == 1
+    assert "90 days" in result.output
+    assert "Run the command again with --adjust-time-ranges." in result.output
+    assert db.session.query(Dashboard).one().json_metadata == stored

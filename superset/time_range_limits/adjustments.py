@@ -202,6 +202,8 @@ class TimeRangeDefaultsInvalidError(CommandInvalidError):
 class TimeRangeAdjustmentsRequiredError(CommandInvalidError):
     """A copy or import would change time ranges the caller hasn't agreed to."""
 
+    cli_hint = "Run the command again with --adjust-time-ranges."
+
     def __init__(self, adjustments: Sequence[TimeRangeAdjustment]) -> None:
         self.adjustments = list(adjustments)
         self.fingerprint = adjustments_fingerprint(self.adjustments)
