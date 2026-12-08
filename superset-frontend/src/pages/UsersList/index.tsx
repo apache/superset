@@ -398,32 +398,15 @@ function UsersList({ user }: UsersListProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('First name'),
-        key: 'first_name',
-        id: 'first_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Last name'),
-        key: 'last_name',
-        id: 'last_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Username'),
-        key: 'username',
+        Header: t('Search'),
+        key: 'search',
         id: 'username',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Email'),
-        key: 'email',
-        id: 'email',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.UserAllText,
+        placeholder: t('Search users'),
+        toolTipDescription: t(
+          'Searches first name, last name, username and email',
+        ),
       },
       {
         Header: t('Is active?'),

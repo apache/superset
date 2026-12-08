@@ -293,7 +293,7 @@ test('should not show overlap error when editing existing breakpoint', async () 
     },
   ];
 
-  const editingBreakpoint = existingBreakpoints[0];
+  const [editingBreakpoint] = existingBreakpoints;
   renderComponent({
     colorBreakpoints: existingBreakpoints,
     value: editingBreakpoint,

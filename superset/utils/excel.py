@@ -208,7 +208,12 @@ def df_to_excel(
     df = quote_formulas(strip_timezones_for_excel(df))
 
     # pylint: disable=abstract-class-instantiated
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    # write URL-like text as plain strings, not links (see StreamingXlsxWriter)
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"strings_to_urls": False}},
+    ) as writer:
         df.to_excel(writer, **kwargs)
 
         if number_format and writer.sheets:
