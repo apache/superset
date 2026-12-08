@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, ReactElement } from 'react';
+import { useState, ReactElement, type Ref } from 'react';
 import {
   render as rtlRender,
   screen,
@@ -30,6 +30,7 @@ import type { editors } from '@apache-superset/core';
 import AceEditorProvider from './AceEditorProvider';
 
 type EditorProps = editors.EditorProps;
+type EditorHandle = editors.EditorHandle;
 
 const mockEventHandlers: Record<string, (() => void) | undefined> = {};
 
@@ -43,8 +44,19 @@ type MockEditorProps = {
 };
 let mockEditorProps: MockEditorProps = {};
 
+// Imperative edits go through the real editor API, which makes react-ace
+// fire its onChange synchronously; mirror that so handle edits reach the
+// provider's batching the way they do in the app.
+let mockDocument = '';
+const emitMockDocument = (nextDocument: string) => {
+  mockDocument = nextDocument;
+  mockEditorProps.onChange?.(nextDocument);
+};
+
 const mockEditor = {
   focus: jest.fn(),
+  setValue: jest.fn((nextValue: string) => emitMockDocument(nextValue)),
+  insert: jest.fn((text: string) => emitMockDocument(`${mockDocument}${text}`)),
   getCursorPosition: jest.fn(() => ({ row: 1, column: 5 })),
   getSelection: jest.fn(() => ({
     getRange: () => ({
@@ -52,7 +64,12 @@ const mockEditor = {
       end: { row: 0, column: 10 },
     }),
   })),
-  commands: { addCommand: jest.fn() },
+  commands: {
+    addCommand: jest.fn(),
+    exec: jest.fn((name: string) => {
+      if (name === 'removeline') emitMockDocument('');
+    }),
+  },
   selection: {
     on: jest.fn((event: string, handler: () => void) => {
       mockEventHandlers[event] = handler;
@@ -62,18 +79,26 @@ const mockEditor = {
 
 let mockOnLoadCallback: ((editor: typeof mockEditor) => void) | undefined;
 
-jest.mock('@superset-ui/core/components', () => ({
-  __esModule: true,
-  FullSQLEditor: jest.fn((props: MockEditorProps) => {
-    mockEditorProps = props;
-    mockOnLoadCallback = props.onLoad;
-    return <div data-test="sql-editor" />;
-  }),
-  JsonEditor: () => <div data-test="json-editor" />,
-  MarkdownEditor: () => <div data-test="markdown-editor" />,
-  CssEditor: () => <div data-test="css-editor" />,
-  ConfigEditor: () => <div data-test="config-editor" />,
-}));
+jest.mock('@superset-ui/core/components', () => {
+  const { forwardRef, useImperativeHandle } = jest.requireActual('react');
+  return {
+    __esModule: true,
+    // forwardRef so the provider's imperative handle reaches mockEditor
+    // through `ref.current.editor`, as it reaches Ace through react-ace.
+    FullSQLEditor: forwardRef(
+      (props: MockEditorProps, ref: Ref<{ editor: typeof mockEditor }>) => {
+        useImperativeHandle(ref, () => ({ editor: mockEditor }));
+        mockEditorProps = props;
+        mockOnLoadCallback = props.onLoad;
+        return <div data-test="sql-editor" />;
+      },
+    ),
+    JsonEditor: () => <div data-test="json-editor" />,
+    MarkdownEditor: () => <div data-test="markdown-editor" />,
+    CssEditor: () => <div data-test="css-editor" />,
+    ConfigEditor: () => <div data-test="config-editor" />,
+  };
+});
 
 const render = (ui: ReactElement) =>
   rtlRender(<ThemeProvider theme={supersetTheme}>{ui}</ThemeProvider>);
@@ -83,6 +108,7 @@ afterEach(() => {
   jest.clearAllMocks();
   mockOnLoadCallback = undefined;
   mockEditorProps = {};
+  mockDocument = '';
   Object.keys(mockEventHandlers).forEach(key => delete mockEventHandlers[key]);
 });
 
@@ -282,4 +308,30 @@ test('a pending value is delivered when the editor unmounts mid-keystroke', asyn
   unmount();
 
   await waitFor(() => expect(onChange).toHaveBeenCalledWith('abcX'));
+});
+
+test('imperative edits reach onChange before returning, so edit-then-run sees the new SQL', async () => {
+  // SQL Lab's executeQuery reads the SQL from Redux, which this onChange
+  // feeds. `editor.setValue(sql); sqlLab.executeQuery()` must not run the
+  // previous SQL because the change was still waiting for the batched flush.
+  let storedSql = 'SELECT 1';
+  const onChange = jest.fn((sql: string) => {
+    storedSql = sql;
+  });
+  const onReady = jest.fn();
+  renderEditor({ onChange, onReady, value: storedSql });
+  const handle: EditorHandle = onReady.mock.calls[0][0];
+
+  handle.setValue('SELECT 2');
+  expect(storedSql).toBe('SELECT 2');
+
+  handle.insertText(' + 1');
+  expect(storedSql).toBe('SELECT 2 + 1');
+
+  handle.executeCommand('removeline');
+  expect(storedSql).toBe('');
+
+  // The microtasks the edits queued find nothing left to deliver.
+  await Promise.resolve();
+  expect(onChange).toHaveBeenCalledTimes(3);
 });

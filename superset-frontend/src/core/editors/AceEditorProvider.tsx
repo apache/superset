@@ -95,10 +95,16 @@ const toAceAnnotation = (annotation: EditorAnnotation) => ({
 
 /**
  * Creates an EditorHandle implementation backed by an Ace editor instance.
+ *
+ * `flushPendingChange` delivers any document change the provider is still
+ * holding for its batched onChange. Methods that edit the document call it
+ * before returning, so a caller that edits and then reads consumer state
+ * (e.g. `editor.setValue(sql)` followed by running the query) sees the edit.
  */
 const createAceEditorHandle = (
   aceEditorRef: React.RefObject<AceEditor>,
   completionProviders: React.MutableRefObject<Map<string, CompletionProvider>>,
+  flushPendingChange: () => void,
 ): EditorHandle => ({
   focus: () => {
     aceEditorRef.current?.editor?.focus();
@@ -108,6 +114,7 @@ const createAceEditorHandle = (
 
   setValue: (value: string) => {
     aceEditorRef.current?.editor?.setValue(value, -1);
+    flushPendingChange();
   },
 
   getCursorPosition: (): Position => {
@@ -155,12 +162,14 @@ const createAceEditorHandle = (
 
   insertText: (text: string) => {
     aceEditorRef.current?.editor?.insert(text);
+    flushPendingChange();
   },
 
   executeCommand: (commandName: string) => {
     const editor = aceEditorRef.current?.editor;
     if (editor?.commands) {
       editor.commands.exec(commandName, editor, {});
+      flushPendingChange();
     }
   },
 
@@ -286,6 +295,8 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
     // editor.setValue() mid-keystroke, collapsing the multi-selection and
     // moving a cursor to the document end. Buffer the latest value and flush
     // once per task so only the final document value reaches the consumer.
+    // Edits made through the imperative handle flush before returning, since
+    // their callers expect consumer state to reflect the edit straight away.
     const pendingValueRef = useRef<string | null>(null);
     const flushScheduledRef = useRef(false);
     const onChangeRef = useRef(onChange);
@@ -344,8 +355,13 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
 
     // Create the handle (memoized to prevent recreation on every render)
     const handle = useMemo(
-      () => createAceEditorHandle(aceEditorRef, completionProviders),
-      [],
+      () =>
+        createAceEditorHandle(
+          aceEditorRef,
+          completionProviders,
+          flushPendingValue,
+        ),
+      [flushPendingValue],
     );
 
     // Expose handle via ref
