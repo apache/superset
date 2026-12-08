@@ -26,7 +26,8 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.doctor import usage
-from superset.doctor.usage import Finding, INFO, OK, WARN
+from superset.doctor.checks import CHECKS, Result, run_checks
+from superset.doctor.usage import INFO, OK, WARN
 from superset.utils import json
 from superset.utils.log import DBEventLogger
 
@@ -69,12 +70,17 @@ def analyze(mocker: MockerFixture) -> Any:
     mocker.patch.object(usage, "naive_utcnow", return_value=NOW)
     mocker.patch.object(usage, "event_logger", DBEventLogger())
     chart_info = mocker.patch.object(
-        usage, "_chart_info", return_value={1: ("Sales", DAY), 2: ("Users", DAY)}
+        usage, "_chart_timeouts", return_value={1: DAY, 2: DAY}
+    )
+    mocker.patch.object(
+        usage,
+        "_names",
+        side_effect=lambda ids, _: ({1: "Sales", 2: "Users"}, {}),
     )
 
     def run(
         rows: list[Any], days: int = 7, limit: int = 1000
-    ) -> tuple[list[Finding], dict[str, Any]]:
+    ) -> tuple[list[Result], dict[str, Any]]:
         # Rows are newest first, as the query returns them; ids grow with time.
         events = []
         for i, row in enumerate(rows):
@@ -91,7 +97,7 @@ def analyze(mocker: MockerFixture) -> Any:
     return run
 
 
-def _checks(findings: list[Finding]) -> dict[str, Finding]:
+def _checks(findings: list[Result]) -> dict[str, Result]:
     return {f.check: f for f in findings}
 
 
@@ -180,7 +186,7 @@ def test_forced_refreshes(analyze: Any) -> None:
 def test_forced_refreshes_within_timeout_are_not_flagged(
     analyze: Any,
 ) -> None:
-    analyze.chart_info.return_value = {1: ("Sales", 600)}
+    analyze.chart_info.return_value = {1: 600}
     findings, _ = analyze([_hit() for _ in range(30)] + [_miss(force=True)] * 12)
     assert "usage_forced_refresh" not in _checks(findings)
 
@@ -239,7 +245,7 @@ def test_custom_event_logger(analyze: Any, mocker: MockerFixture) -> None:
 
 
 def test_cost_numbers(analyze: Any) -> None:
-    analyze.chart_info.return_value = {1: ("Sales", 3600)}
+    analyze.chart_info.return_value = {1: 3600}
     timeline = [  # oldest first, minutes before NOW
         _miss(ms=1000.0, minutes_ago=300),  # first request: unavoidable
         _hit(minutes_ago=290),
@@ -360,28 +366,52 @@ def test_read_events_newest_first_within_window(
     assert (len(events), first_id) == (2, 4)  # only ids 4 and 5 are scanned
 
 
-def test_chart_info_resolves_timeouts(mocker: MockerFixture) -> None:
-    charts = [
-        SimpleNamespace(id=1, slice_name="a", cache_timeout=60, datasource=None),
-        SimpleNamespace(
-            id=2,
-            slice_name="b",
-            cache_timeout=None,
-            datasource=SimpleNamespace(cache_timeout=120),
-        ),
-        SimpleNamespace(id=3, slice_name="c", cache_timeout=None, datasource=None),
-    ]
+def test_chart_timeouts_resolve_chart_then_dataset_then_default(
+    mocker: MockerFixture,
+) -> None:
     query = mocker.patch.object(usage.db.session, "query")
-    query.return_value.options.return_value.filter.return_value = charts
+    query.return_value.outerjoin.return_value.filter.return_value = [
+        (1, 60, None),
+        (2, None, 120),
+        (3, None, None),
+    ]
     mocker.patch.dict(
         current_app.config,
         {"DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 300}},
     )
-    assert usage._chart_info([1, 2, 3]) == {1: ("a", 60), 2: ("b", 120), 3: ("c", 300)}
+    assert usage._chart_timeouts([1, 2, 3]) == {1: 60, 2: 120, 3: 300}
+
+
+def test_names_are_loaded_for_the_given_ids_only(mocker: MockerFixture) -> None:
+    query = mocker.patch.object(usage.db.session, "query")
+    query.return_value.filter.side_effect = [[(1, "a\x00b")], [(10, "Sales")]]
+    assert usage._names([1], [10]) == ({1: "ab"}, {10: "Sales"})
+
+
+def test_only_the_costliest_charts_get_names(
+    analyze: Any, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(usage, "TOP_CHARTS", 1)
+    analyze.chart_info.return_value = {1: DAY, 2: DAY}
+    rows = [_miss(slice_id=2) for _ in range(6)] + [_miss(slice_id=1)]
+    _, summary = analyze(rows)
+    assert [c["chart_id"] for c in summary["charts"]] == [2]
+    usage._names.assert_called_once_with([2], [10])  # type: ignore[attr-defined]
+
+
+def test_usage_is_a_registered_check(mocker: MockerFixture) -> None:
+    check = CHECKS["usage"]
+    assert check.needs == {"metadata_db"}
+    findings = [Result(WARN, "Chart 1: slow.", details=("chart: a",))]
+    mocker.patch.object(usage, "analyze_usage", return_value=(findings, {}))
+    results = run_checks("usage", verbose=True, checks=[check])
+    assert [(r.status, r.check, r.area, r.details) for r in results] == [
+        (WARN, "usage", "Usage", ("chart: a",))
+    ]
 
 
 def test_hits_do_not_extend_the_timeout(analyze: Any) -> None:
-    analyze.chart_info.return_value = {1: ("Sales", 3600)}
+    analyze.chart_info.return_value = {1: 3600}
     timeline = [
         _miss(minutes_ago=120),
         _hit(minutes_ago=90),  # 30 min
@@ -393,7 +423,7 @@ def test_hits_do_not_extend_the_timeout(analyze: Any) -> None:
 
 
 def test_forced_misses_are_not_avoidable_but_still_write(analyze: Any) -> None:
-    analyze.chart_info.return_value = {1: ("Sales", 3600)}
+    analyze.chart_info.return_value = {1: 3600}
     timeline = [
         _miss(minutes_ago=100),
         _miss(minutes_ago=90, force=True),  # counted as forced, not avoidable
@@ -405,7 +435,7 @@ def test_forced_misses_are_not_avoidable_but_still_write(analyze: Any) -> None:
 
 
 def test_disabled_cache_is_its_own_finding(analyze: Any) -> None:
-    analyze.chart_info.return_value = {1: ("Sales", -1)}
+    analyze.chart_info.return_value = {1: -1}
     findings, summary = analyze([_miss(minutes_ago=100 + i) for i in range(6)])
     checks = _checks(findings)
     assert "usage_cache_disabled" in checks

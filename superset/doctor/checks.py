@@ -836,6 +836,11 @@ register_check(
 )
 
 
+# Checks in their own modules register themselves when imported. This stays at
+# the bottom: the module needs Check, Result and register_check from here.
+import superset.doctor.usage  # noqa: E402, F401, I001
+
+
 # ---- Runner ----------------------------------------------------------------
 
 

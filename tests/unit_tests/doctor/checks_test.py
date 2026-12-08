@@ -923,4 +923,5 @@ def test_builtin_checks_are_registered() -> None:
         "async-queries",
         "prune-key-value",
         "cache-keys-table",
+        "usage",
     ]

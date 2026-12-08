@@ -36,22 +36,20 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from flask import current_app
-from sqlalchemy import func
-from sqlalchemy.orm import joinedload
+from sqlalchemy import and_, func
 
 from superset import db
 from superset.connectors.sqla.models import SqlaTable
+from superset.doctor.checks import Check, register_check, Result
 from superset.extensions import event_logger
 from superset.models.core import Log
+from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.utils import json
 from superset.utils.dates import naive_utcnow
 from superset.utils.log import DBEventLogger
 
 OK, INFO, WARN = "ok", "info", "warn"
-AREA = "usage"
-# Shape of a registry entry, for when the doctor registry lands.
-CHECK = {"id": "usage_cache", "area": AREA, "needs": "metadata_db"}
 ACTION = "ChartDataRestApi.data"
 # Result types that return metadata or SQL text, not data, so they never miss.
 NON_DATA_RESULT_TYPES = {"query", "columns", "timegrains"}
@@ -65,18 +63,9 @@ SLOW_P90_MS = 5000
 SPLIT_RATIO = 0.5  # distinct query payloads per request
 MIN_FORCES = 10
 FORCE_FACTOR = 3  # forced refreshes per cache expiry in the window
-
-
-@dataclass(frozen=True)
-class Finding:
-    """Same fields, in the same order, as ``superset.doctor.checks.Result``."""
-
-    status: str
-    message: str
-    fix: str = ""
-    details: tuple[str, ...] = ()
-    check: str = ""
-    area: str = AREA
+TOP_CHARTS = 20  # charts reported, costliest first; names are loaded for these only
+MAX_DASHBOARDS = 5  # dashboards listed per chart
+ID_CHUNK = 500  # ids per IN clause
 
 
 class _Event(NamedTuple):
@@ -173,6 +162,7 @@ def _event(row: Any) -> _Event:
         source = record.get("queries")
         if source is None:
             source = record.get("form_data")
+        # async_read_back is written by apache/superset#47176, not by this module.
         if _is_true(record.get("async_read_back")):
             kind = "read_back"
         elif record.get("async_submitted"):
@@ -193,8 +183,8 @@ def _event(row: Any) -> _Event:
         kind,
         ms,
         bool(record) and _is_true(record.get("force")),
-        # ponytail: the query payload stands in for the cache key, which also
-        # covers per-user macros, RLS and impersonation that the log lacks.
+        # The query payload stands in for the cache key, which also depends on
+        # per-user macros, RLS and impersonation that the log lacks.
         hash(json.dumps(source, sort_keys=True)),
         isinstance(source, (list, dict)),
     )
@@ -202,8 +192,8 @@ def _event(row: Any) -> _Event:
 
 def _read_events(since: datetime, limit: int) -> tuple[list[_Event], int, int]:
     """Newest-first events, and the first and last log id that were scanned."""
-    # ponytail: no index on action/dttm; the id range is capped at SCAN_CAP, so a
-    # busy logs table with few chart data rows is covered only partly.
+    # There is no index on action or dttm, so the scan is limited to the newest
+    # SCAN_CAP ids: a busy logs table with few chart data rows is covered partly.
     max_id = db.session.query(func.max(Log.id)).scalar()
     if max_id is None:
         return [], 0, 0
@@ -224,26 +214,46 @@ def _clean(name: str | None) -> str:
     return "".join(c for c in name or "" if c.isprintable())[:80]
 
 
-def _chart_info(chart_ids: list[int]) -> dict[int, tuple[str, int | None]]:
-    """Name and effective cache timeout of each chart."""
+def _chart_timeouts(chart_ids: list[int]) -> dict[int, int | None]:
+    """Effective cache timeout of each chart, from two columns per chart."""
     config = current_app.config
     default = (config.get("DATA_CACHE_CONFIG") or {}).get("CACHE_DEFAULT_TIMEOUT")
     if default is None:
         default = config.get("CACHE_DEFAULT_TIMEOUT")
-    info = {}
-    for chart in (
-        db.session.query(Slice)
-        .options(joinedload(Slice.table).joinedload(SqlaTable.database))
-        .filter(Slice.id.in_(chart_ids))
-    ):
-        timeout = chart.cache_timeout
-        if timeout is None and chart.datasource is not None:
-            timeout = chart.datasource.cache_timeout
-        info[chart.id] = (
-            _clean(chart.slice_name),
-            default if timeout is None else timeout,
+    timeouts: dict[int, int | None] = {}
+    for start in range(0, len(chart_ids), ID_CHUNK):
+        for chart_id, chart_timeout, table_timeout in (
+            db.session.query(Slice.id, Slice.cache_timeout, SqlaTable.cache_timeout)
+            .outerjoin(
+                SqlaTable,
+                and_(
+                    Slice.datasource_id == SqlaTable.id,
+                    Slice.datasource_type == "table",
+                ),
+            )
+            .filter(Slice.id.in_(chart_ids[start : start + ID_CHUNK]))
+        ):
+            timeout = chart_timeout if chart_timeout is not None else table_timeout
+            timeouts[chart_id] = default if timeout is None else timeout
+    return timeouts
+
+
+def _names(
+    chart_ids: list[int], dashboard_ids: list[int]
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Chart names and dashboard titles, for the reported charts only."""
+    charts = dict(
+        db.session.query(Slice.id, Slice.slice_name).filter(Slice.id.in_(chart_ids))
+    )
+    dashboards = dict(
+        db.session.query(Dashboard.id, Dashboard.dashboard_title).filter(
+            Dashboard.id.in_(dashboard_ids)
         )
-    return info
+    )
+    return (
+        {key: _clean(name) for key, name in charts.items()},
+        {key: _clean(title) for key, title in dashboards.items()},
+    )
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -258,7 +268,8 @@ def _seconds(ms: float) -> str:
 def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]:
     charts: dict[int, _Chart] = {}
     skipped = {"no_details": 0, "no_chart": 0, "not_data": 0, "read_backs": 0}
-    # Rows older than the first marked read back predate the marker.
+    # Rows older than the first read back marked by #47176 have no marker and
+    # fall back to the older heuristic (see _Chart._replays).
     first_marked = min((e.id for e in events if e.kind == "read_back"), default=None)
     last_write: dict[tuple[int, int], datetime] = {}
     for event in reversed(events):  # oldest first, to measure gaps between writes
@@ -340,8 +351,15 @@ def _chart_findings(  # noqa: C901
     timeout: int | None,
     cost: dict[str, Any],
     covered: timedelta,
-) -> list[Finding]:
-    dashboards = ", ".join(str(d) for d in sorted(chart.dashboards)) or "none"
+    titles: dict[int, str],
+) -> list[Result]:
+    listed = sorted(chart.dashboards)[:MAX_DASHBOARDS]
+    dashboards = ", ".join(
+        f"{d} ({titles[d]})" if d in titles else str(d) for d in listed
+    )
+    if len(chart.dashboards) > MAX_DASHBOARDS:
+        dashboards += f" and {len(chart.dashboards) - MAX_DASHBOARDS} more"
+    dashboards = dashboards or "none"
     label = f"Chart {chart_id}"
     details = (f"chart: {name}", f"dashboards: {dashboards}")
     warm = (
@@ -364,7 +382,7 @@ def _chart_findings(  # noqa: C901
 
     if cost["cache_disabled"] and len(chart.misses_seen) >= MIN_MISSES:
         findings.append(
-            Finding(
+            Result(
                 WARN,
                 f"{label}: caching is disabled (cache timeout {timeout}) and the "
                 f"chart missed {len(chart.misses_seen)} times.",
@@ -383,7 +401,7 @@ def _chart_findings(  # noqa: C901
             else ""
         )
         findings.append(
-            Finding(
+            Result(
                 WARN,
                 f"{label}: {cost['avoidable_misses']} misses repeat a query last "
                 f"written to the cache within its timeout ({timeout or 'none'} s), "
@@ -418,7 +436,7 @@ def _chart_findings(  # noqa: C901
                 f"between views, or {warm}."
             )
         findings.append(
-            Finding(
+            Result(
                 WARN,
                 f"{label}: cache hit rate {chart.hit_rate:.0%} over "
                 f"{chart.requests} requests ({chart.effective_hits} hits, "
@@ -434,7 +452,7 @@ def _chart_findings(  # noqa: C901
         p90 = _percentile(chart.miss_ms, 0.9)
         if p90 >= SLOW_P90_MS:
             findings.append(
-                Finding(
+                Result(
                     WARN,
                     f"{label}: misses take p50 {cost['median_miss_ms']:.0f} ms, "
                     f"p90 {p90:.0f} ms over {chart.misses} misses (Superset fetch "
@@ -453,7 +471,7 @@ def _chart_findings(  # noqa: C901
         and len(chart.payloads) >= SPLIT_RATIO * chart.with_payload
     ):
         findings.append(
-            Finding(
+            Result(
                 INFO,
                 f"{label}: {len(chart.payloads)} distinct query payloads in "
                 f"{chart.with_payload} requests, so the cache is split across "
@@ -472,7 +490,7 @@ def _chart_findings(  # noqa: C901
         expiries = covered.total_seconds() / timeout if timeout else 0.0
         if chart.forced > FORCE_FACTOR * max(expiries, 1.0):
             findings.append(
-                Finding(
+                Result(
                     WARN,
                     f"{label}: {chart.forced} forced refreshes in "
                     f"{covered.total_seconds() / 86400:.1f} days, while a cache "
@@ -515,7 +533,7 @@ def _totals(charts: dict[int, _Chart], costs: dict[int, dict[str, Any]]) -> Any:
 
 def analyze_usage(  # noqa: C901
     days: int = 7, limit: int = 50000
-) -> tuple[list[Finding], dict[str, Any]]:
+) -> tuple[list[Result], dict[str, Any]]:
     """Scan the logs once; return the findings and the JSON-serialisable summary."""
     if days < 1 or limit < 1:
         raise ValueError("days and limit must be at least 1")
@@ -524,7 +542,7 @@ def analyze_usage(  # noqa: C901
     findings = []
     if not isinstance(event_logger, DBEventLogger):
         findings.append(
-            Finding(
+            Result(
                 INFO,
                 f"EVENT_LOGGER is {type(event_logger).__name__}, not "
                 "DBEventLogger, so chart data events may not reach the logs "
@@ -557,7 +575,7 @@ def analyze_usage(  # noqa: C901
     }
     if not events:
         findings.append(
-            Finding(
+            Result(
                 INFO,
                 f"No {ACTION} events in the logs table in the last {days} days "
                 f"({scanned}): it is empty, pruned, or no charts were viewed"
@@ -580,7 +598,7 @@ def analyze_usage(  # noqa: C901
     elif id_capped:
         capped = f", capped at the newest {SCAN_CAP} log ids"
     findings.append(
-        Finding(
+        Result(
             INFO,
             f"Read {len(events)} {ACTION} events from {start:%Y-%m-%d %H:%M} to "
             f"{now:%Y-%m-%d %H:%M} UTC ({covered.total_seconds() / 86400:.1f} of "
@@ -595,9 +613,9 @@ def analyze_usage(  # noqa: C901
         )
     )
 
-    # ponytail: one query for every chart seen, bounded by the row limit.
-    info = _chart_info(list(charts)) if charts else {}
-    timeouts = {chart_id: info.get(chart_id, ("", None))[1] for chart_id in charts}
+    # Timeouts are two columns per chart, in chunks; names only for the top ones.
+    found = _chart_timeouts(list(charts)) if charts else {}
+    timeouts = {chart_id: found.get(chart_id) for chart_id in charts}
     min_ttl = current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL") or 0
     costs = {
         chart_id: _cost(chart, timeouts[chart_id], min_ttl)
@@ -611,7 +629,7 @@ def analyze_usage(  # noqa: C901
             else ""
         )
         findings.append(
-            Finding(
+            Result(
                 INFO,
                 f"Over {covered.total_seconds() / 86400:.1f} days, cache hits "
                 f"saved about {_seconds(totals['saved_ms'])} of engine time "
@@ -637,11 +655,17 @@ def analyze_usage(  # noqa: C901
         ),
         reverse=True,
     )
+    top = ranked[:TOP_CHARTS]
+    names, titles = (
+        _names(top, sorted({d for c in top for d in charts[c].dashboards}))
+        if top
+        else ({}, {})
+    )
     attention = []
     candidates = 0
-    for chart_id in ranked:
+    for chart_id in top:
         chart, cost, timeout = charts[chart_id], costs[chart_id], timeouts[chart_id]
-        name = info[chart_id][0] if chart_id in info else "(deleted)"
+        name = names.get(chart_id, "(deleted)")
         chart_findings = []
         if (
             chart.requests >= MIN_REQUESTS
@@ -651,7 +675,7 @@ def analyze_usage(  # noqa: C901
         ):
             candidates += 1
             chart_findings = _chart_findings(
-                chart_id, chart, name, timeout, cost, covered
+                chart_id, chart, name, timeout, cost, covered, titles
             )
         attention.extend(chart_findings)
         summary["charts"].append(
@@ -682,10 +706,10 @@ def analyze_usage(  # noqa: C901
         )
     if not attention:
         attention.append(
-            Finding(
+            Result(
                 OK,
-                f"No chart needs attention among {candidates} charts with "
-                "enough requests.",
+                f"No chart needs attention among {candidates} of the "
+                f"{len(top)} costliest charts with enough requests.",
                 check="usage_hit_rate",
             )
         )
@@ -696,7 +720,7 @@ def analyze_usage(  # noqa: C901
     return findings, summary
 
 
-def collect_usage_findings(days: int = 7, limit: int = 50000) -> list[Finding]:
+def collect_usage_findings(days: int = 7, limit: int = 50000) -> list[Result]:
     """Charts and dashboards whose cache use needs attention, costliest first."""
     return analyze_usage(days, limit)[0]
 
@@ -704,3 +728,19 @@ def collect_usage_findings(days: int = 7, limit: int = 50000) -> list[Finding]:
 def usage_summary(days: int = 7, limit: int = 50000) -> dict[str, Any]:
     """JSON-serialisable window, totals, per-chart numbers and findings."""
     return analyze_usage(days, limit)[1]
+
+
+def check_usage() -> list[Result]:
+    """The doctor check: findings from the last 7 days, newest 50,000 rows."""
+    return analyze_usage()[0]
+
+
+register_check(
+    Check(
+        "usage",
+        "Usage",
+        "Chart cache usage in recent chart data events",
+        check_usage,
+        needs=frozenset({"metadata_db"}),
+    )
+)

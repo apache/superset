@@ -268,8 +268,11 @@ per-chart numbers); `collect_usage_findings` and `usage_summary` return one half
 each. The `logs` table has no index on the action, so the scan is bounded three
 ways: the time window, the row limit, and the newest 200,000 log ids
 (`SCAN_CAP`). The summary reports the id range scanned, the time actually
-covered and whether it was truncated. Each finding carries the same fields as a
-doctor `Result`, with the chart name and dashboards in `details`.
+covered and whether it was truncated. The findings are doctor `Result` objects
+with the chart name and dashboards in `details`, and the same analysis runs as the
+`usage` check of `superset doctor` (the last 7 days, at most 50,000 rows; add
+`-v` for the details). Only the 20 costliest charts are reported and named;
+the totals cover every chart in the window.
 
 For each chart and in total it reports the engine time misses spent (the sum of
 `query_ms`), an estimate of the engine time the cache saved (hits times the
@@ -290,8 +293,10 @@ the warehouse spent on the query. Requests with `async_submitted` have no
 priced at the median miss (reported as "unpriced" when the chart has no timed
 miss), and their cache lifetime is at least
 `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL`. Re-issued requests that read an async
-result carry `async_read_back` and are neither hits nor requests; for async rows
-logged before that marker existed, the same number of hits is dropped instead.
+result carry `async_read_back` and are neither hits nor requests. That marker
+is written by apache/superset#47176, not by this change; for rows logged
+without it, the older heuristic applies: the same number of hits as async
+submissions is dropped instead.
 The query payload (`queries`, or `form_data`) stands in for the cache key, which
 also depends on per-user Jinja macros, row level security and impersonation, so
 some avoidable misses may not be avoidable. Non-JSON result formats are skipped.
