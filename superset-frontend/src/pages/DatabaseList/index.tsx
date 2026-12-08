@@ -123,6 +123,8 @@ type SemanticLayerDeletePreview =
       item: ConnectionItem;
       dependentViewCount: number;
       dependentViewNames: string[];
+      /** Archived views the caller may see; they also block the delete. */
+      archivedViewCount: number;
     }
   | { status: 'failed'; item: ConnectionItem };
 
@@ -149,6 +151,19 @@ function SemanticLayerViewsNotice({
   // A reachable layer always has all of its views counted (the layer's perm
   // and its views' perms travel together), so zero means genuinely empty —
   // never access-filtered.
+  if (preview.dependentViewCount === 0 && preview.archivedViewCount > 0) {
+    return (
+      <p>
+        {tn(
+          'This semantic layer cannot be deleted because it still contains %s archived semantic view. Open Recently Archived and delete it permanently first.',
+          'This semantic layer cannot be deleted because it still contains %s archived semantic views. Open Recently Archived and delete them permanently first.',
+          preview.archivedViewCount,
+          preview.archivedViewCount,
+        )}
+      </p>
+    );
+  }
+
   if (preview.dependentViewCount === 0) {
     return (
       <p>
@@ -438,7 +453,7 @@ function DatabaseList({
     useState<SemanticLayerDeletePreview | null>(null);
   const layerStillHasViews =
     slDeletePreview?.status === 'loaded' &&
-    slDeletePreview.dependentViewCount > 0;
+    slDeletePreview.dependentViewCount + slDeletePreview.archivedViewCount > 0;
 
   const [allowUploads, setAllowUploads] = useState<boolean>(false);
   const isAdmin = isUserAdmin(fullUser);
@@ -500,16 +515,39 @@ function DatabaseList({
     setSLDeleting(false);
     const lookupId = slDeleteLookupRef.current;
     setSlDeletePreview({ status: 'loading', item });
-    return SupersetClient.get({
-      endpoint: `/api/v1/datasource/?q=${rison.encode_uri({
-        filters: [{ col: 'semantic_layer_uuid', opr: 'eq', value: item.uuid }],
-        order_column: 'table_name',
-        order_direction: 'asc',
-        page: 0,
-        page_size: MAX_DEPENDENT_VIEWS_LISTED,
-      })}`,
-    })
-      .then(({ json = {} }) => {
+    // Archived views also block the delete; the count is best effort, since
+    // the server refuses the delete either way.
+    const archivedLookup: Promise<number> = isFeatureEnabled(
+      FeatureFlag.SoftDelete,
+    )
+      ? SupersetClient.get({
+          endpoint: `/api/v1/semantic_view/?q=${rison.encode_uri({
+            filters: [
+              { col: 'semantic_layer_uuid', opr: 'eq', value: item.uuid },
+              { col: 'id', opr: 'semantic_view_deleted_state', value: 'only' },
+            ],
+            page_size: 1,
+          })}`,
+        }).then(
+          ({ json = {} }) => json.count ?? 0,
+          () => 0,
+        )
+      : Promise.resolve(0);
+    return Promise.all([
+      SupersetClient.get({
+        endpoint: `/api/v1/datasource/?q=${rison.encode_uri({
+          filters: [
+            { col: 'semantic_layer_uuid', opr: 'eq', value: item.uuid },
+          ],
+          order_column: 'table_name',
+          order_direction: 'asc',
+          page: 0,
+          page_size: MAX_DEPENDENT_VIEWS_LISTED,
+        })}`,
+      }),
+      archivedLookup,
+    ])
+      .then(([{ json = {} }, archivedViewCount]) => {
         if (slDeleteLookupRef.current !== lookupId) return;
         setSlDeletePreview({
           status: 'loaded',
@@ -518,6 +556,7 @@ function DatabaseList({
           dependentViewNames: (json.result ?? []).map(
             (view: { table_name: string }) => view.table_name,
           ),
+          archivedViewCount,
         });
       })
       .catch(() => {

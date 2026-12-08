@@ -1815,7 +1815,7 @@ const controlledTransport = (rejectOnAbort = false) => {
               return;
             }
             rows.set(signal, { result: result[0], call });
-            const counts = result[1];
+            const [, counts] = result;
             const label = `COUNT_DISTINCT(${query.metrics[0].column!.column_name})`;
             const combinations = query.columns.reduce<Record<string, string>[]>(
               (paths, column) => {

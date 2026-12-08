@@ -22,7 +22,6 @@ This module contains shared logic for chart configuration mapping and explore li
 generation that can be used by both generate_chart and generate_explore_link tools.
 """
 
-import hashlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
@@ -75,9 +74,14 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     resolve_exact_first_casefold,
 )
 from superset.mcp_service.common.error_schemas import DatasetContext
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    tool_error_message,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 from superset.utils.core import DatasourceType, FilterOperator, remove_duplicates
+from superset.utils.hashing import md5_non_security
 
 logger = logging.getLogger(__name__)
 
@@ -228,13 +232,14 @@ def validate_chart_dataset(
         )
 
     except (AttributeError, ValueError, RuntimeError, SQLAlchemyError) as e:
-        logger.exception("Error validating chart dataset %s: %s", datasource_id, e)
+        summary = f"Error validating dataset (ID: {datasource_id})"
+        log_tool_exception(summary, e, dataset_id=datasource_id)
         return DatasetValidationResult(
             is_valid=False,
             dataset_id=datasource_id,
             dataset_name=None,
             warnings=[],
-            error=f"Error validating dataset (ID: {datasource_id}): {str(e)}",
+            error=tool_error_message(summary, e),
         )
 
 
@@ -1289,9 +1294,7 @@ def create_metric_object(col: ColumnRef) -> Dict[str, Any] | str:
             "label": col.label,
             "optionName": (
                 "metric_sql_"
-                + hashlib.md5(
-                    col.sql_expression.encode("utf-8"), usedforsecurity=False
-                ).hexdigest()[:8]
+                + md5_non_security(col.sql_expression.encode("utf-8")).hexdigest()[:8]
             ),
             "hasCustomLabel": has_custom_label,
             "datasourceWarning": False,
