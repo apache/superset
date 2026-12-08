@@ -3435,6 +3435,9 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 - Minimum modulus size of 2048 bit for SHA256 Diffie-Hellman key-exchange algorithm.
 - SHA256/SHA512 Diffie-Hellman key-exchange algorithm.
 - SHA2-based signature with RSA keys.
+
+### Event logger payload redaction
+
 - Event loggers now receive redacted request payloads.
   `AbstractEventLogger.log_with_context` masks sensitive values in the records
   it passes to `log()`: values under sensitive key names, the credentials and
