@@ -1063,3 +1063,65 @@ def test_update_id_refs_handles_null_native_filter_lists() -> None:
         fixed_null_targets["metadata"]["native_filter_configuration"][0]["targets"]
         is None
     )
+
+
+MALFORMED_POSITION: dict[str, Any] = {
+    "DASHBOARD_VERSION_KEY": "v2",
+    "CHART-OK": {"type": "CHART", "meta": {"uuid": "uuid1", "chartId": 101}},
+    "CHART-NO-CHART-ID": {"type": "CHART", "meta": {"uuid": "uuid2"}},
+    "CHART-NO-META": {"type": "CHART"},
+    "CHART-NULL-META": {"type": "CHART", "meta": None},
+    "CHART-STRING-META": {"type": "CHART", "meta": "corrupt"},
+    "CHART-DICT-UUID": {"type": "CHART", "meta": {"uuid": {"a": 1}, "chartId": 7}},
+    "CHART-LIST-UUID": {"type": "CHART", "meta": {"uuid": ["x"], "chartId": 8}},
+    "CHART-LIST-CHART-ID": {"type": "CHART", "meta": {"uuid": "uuid3", "chartId": []}},
+    "NO-TYPE": {"meta": {"uuid": "uuid4", "chartId": 9}},
+    "ROW-1": {"type": "ROW", "meta": {}},
+}
+
+
+def test_build_uuid_to_id_map_skips_malformed_position_entries() -> None:
+    """
+    Malformed position entries (no ``type``, missing or non-dict ``meta``,
+    non-string ``uuid``, missing or unhashable ``chartId``) are skipped instead
+    of raising ``KeyError``/``TypeError``.
+    """
+    from superset.commands.dashboard.importers.v1.utils import build_uuid_to_id_map
+
+    assert build_uuid_to_id_map(MALFORMED_POSITION) == {"uuid1": 101}
+
+
+def test_find_chart_uuids_skips_malformed_position_entries() -> None:
+    """
+    Every well-formed chart UUID is found, including one without a ``chartId``,
+    and malformed entries are skipped.
+    """
+    from superset.commands.dashboard.importers.v1.utils import find_chart_uuids
+
+    assert find_chart_uuids(MALFORMED_POSITION) == {"uuid1", "uuid2", "uuid3"}
+
+
+def test_update_id_refs_skips_malformed_position_entries() -> None:
+    """
+    ``update_id_refs`` remaps the well-formed chart nodes and leaves malformed
+    ones untouched instead of failing the import.
+    """
+    import copy
+
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = {
+        "position": copy.deepcopy(MALFORMED_POSITION),
+        "metadata": {"timed_refresh_immune_slices": [101, 7]},
+    }
+    fixed = update_id_refs(config, {"uuid1": 1, "uuid2": 2, "uuid3": 3}, {})
+
+    position = fixed["position"]
+    assert position["CHART-OK"]["meta"]["chartId"] == 1
+    assert position["CHART-NO-CHART-ID"]["meta"]["chartId"] == 2
+    assert position["CHART-LIST-CHART-ID"]["meta"]["chartId"] == 3
+    assert position["CHART-NO-META"] == {"type": "CHART"}
+    assert position["CHART-NULL-META"]["meta"] is None
+    assert position["CHART-DICT-UUID"]["meta"] == {"uuid": {"a": 1}, "chartId": 7}
+    assert position["NO-TYPE"]["meta"]["chartId"] == 9
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]

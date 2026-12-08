@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from superset import db, security_manager
@@ -36,8 +37,24 @@ logger = logging.getLogger(__name__)
 JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
 
 
+def _iter_chart_metas(position: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield the ``meta`` dict of every ``CHART`` node that carries a string UUID.
+
+    Nodes with a missing ``type``, a missing or non-dict ``meta``, or a ``uuid``
+    that is not a string are skipped, so a malformed ``position`` entry does not
+    abort the whole import. The exporter skips the same shapes; see
+    ``superset.commands.dashboard.export._stabilize_chart_ids``.
+    """
+    for child in position.values():
+        if not isinstance(child, dict) or child.get("type") != "CHART":
+            continue
+        meta = child.get("meta")
+        if isinstance(meta, dict) and isinstance(meta.get("uuid"), str):
+            yield meta
+
+
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
-    return set(build_uuid_to_id_map(position))
+    return {meta["uuid"] for meta in _iter_chart_metas(position)}
 
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
@@ -58,13 +75,9 @@ def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
 
 def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
     return {
-        child["meta"]["uuid"]: child["meta"]["chartId"]
-        for child in position.values()
-        if (
-            isinstance(child, dict)
-            and child["type"] == "CHART"
-            and "uuid" in child["meta"]
-        )
+        meta["uuid"]: meta["chartId"]
+        for meta in _iter_chart_metas(position)
+        if isinstance(meta.get("chartId"), (int, str))
     }
 
 
@@ -152,14 +165,9 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
 
     # fix position
     position = fixed.get("position", {})
-    for child in position.values():
-        if (
-            isinstance(child, dict)
-            and child["type"] == "CHART"
-            and "uuid" in child["meta"]
-            and child["meta"]["uuid"] in chart_ids
-        ):
-            child["meta"]["chartId"] = chart_ids[child["meta"]["uuid"]]
+    for meta in _iter_chart_metas(position):
+        if meta["uuid"] in chart_ids:
+            meta["chartId"] = chart_ids[meta["uuid"]]
 
     # fix native filter references
     for native_filter in (
