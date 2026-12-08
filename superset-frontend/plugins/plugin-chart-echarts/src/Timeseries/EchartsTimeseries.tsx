@@ -1115,6 +1115,12 @@ export default function EchartsTimeseries({
               maxHeight={customLegendMaxHeight}
               maxWidth={customLegendMaxWidth}
               onAll={() => dispatchLegendAction({ type: 'legendAllSelect' })}
+              onHover={name =>
+                dispatchLegendAction({
+                  seriesName: name ?? undefined,
+                  type: name === null ? 'downplay' : 'highlight',
+                })
+              }
               onHighlightToggle={toggleHighlightMode}
               onInverse={() =>
                 dispatchLegendAction({ type: 'legendInverseSelect' })

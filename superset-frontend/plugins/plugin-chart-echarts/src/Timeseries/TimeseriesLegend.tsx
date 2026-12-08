@@ -105,6 +105,7 @@ export type TimeseriesLegendProps = TimeseriesCustomLegend & {
   // Bounds vertical (Left/Right) legends, whose labels truncate to fit.
   maxWidth?: number;
   onAll: () => void;
+  onHover?: (name: string | null) => void;
   onHighlightToggle: () => void;
   onInverse: () => void;
   onToggle: (name: string) => void;
@@ -117,6 +118,7 @@ function TimeseriesLegend({
   maxHeight,
   maxWidth,
   onAll,
+  onHover,
   onHighlightToggle,
   onInverse,
   onToggle,
@@ -173,6 +175,8 @@ function TimeseriesLegend({
                     onToggle(item.name);
                   }
                 }}
+                onMouseEnter={() => onHover?.(item.name)}
+                onMouseLeave={() => onHover?.(null)}
               >
                 <TimeseriesLegendIcon
                   color={item.color}
