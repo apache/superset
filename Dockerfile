@@ -186,11 +186,15 @@ RUN useradd --user-group -d ${SUPERSET_HOME} -m --no-log-init --shell /bin/bash 
 COPY --chmod=755 docker/*.sh /app/docker/
 
 # Use the system CA store for every download in the Python stages, rather than
-# the CA lists pip and uv bundle. UV_SYSTEM_CERTS needs uv>=0.11.0.
-ENV PIP_CERT=/etc/ssl/certs/ca-certificates.crt \
-    UV_SYSTEM_CERTS=true
+# the CA list uv bundles. UV_SYSTEM_CERTS needs uv>=0.11.0.
+ENV UV_SYSTEM_CERTS=true
 
-RUN pip install --no-cache-dir --upgrade "pip>=26.2" "uv>=0.11.0"
+# uv handles every Python install in the image, so it is copied in from its
+# official image (pinned by digest, refreshed by Renovate) and the pip that
+# the python base image bundles is removed, so it doesn't ship in the image.
+# Derived images install packages with `uv pip install`.
+COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /uvx /usr/local/bin/
+RUN uv pip uninstall --system pip
 
 # Using uv as it's faster/simpler than pip
 RUN uv venv /app/.venv

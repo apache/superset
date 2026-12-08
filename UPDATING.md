@@ -25,6 +25,10 @@ assists people when migrating to a new version.
 ## Next
 
 - The default Superset Docker image now uses Python 3.12.
+- [47111](https://github.com/apache/superset/pull/47111): The Docker images no longer ship `pip`; every
+  Python install in them goes through `uv`. Images built `FROM apache/superset` that run `pip install`
+  should switch to `uv pip install` (as in the
+  [Docker builds docs](https://superset.apache.org/admin-docs/installation/docker-builds)).
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.

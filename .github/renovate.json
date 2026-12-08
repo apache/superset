@@ -22,6 +22,13 @@
       "enabled": false
     },
     {
+      "description": "uv is a build tool copied into the Python stages (COPY --from=ghcr.io/astral-sh/uv), not a base image, so keep its release current too.",
+      "matchManagers": ["dockerfile"],
+      "matchDepNames": ["ghcr.io/astral-sh/uv"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "enabled": true
+    },
+    {
       "description": "Refresh all base-image digests in one weekly PR so the Node and Python stages are rebuilt together.",
       "matchManagers": ["dockerfile", "custom.regex"],
       "matchUpdateTypes": ["digest", "pinDigest"],
