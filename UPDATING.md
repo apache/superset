@@ -428,19 +428,26 @@ assists people when migrating to a new version.
   data and dashboard exports. Drill to Detail and its export carry an
   MCP-generated chart's time filter column
   (`_mcp_dashboard_time_filter_subject`), and MCP `query_dataset` and
-  `get_table` calls scoped to a dashboard window the column each chart query
-  bounds. The Jinja macros read the chart's form data from the chart data
-  request, wherever it comes from: a JSON request, a form-posted export, Drill
-  to Detail samples, a saved chart read with a dashboard context, or an async
-  query worker; they follow a dashboard Time Column override as the query does,
-  and see the filter the query adds on a temporal x-axis without one (or on the
-  main datetime column with "Always filter main datetime column"), so
-  `get_time_filter` and `get_filters` with `remove_filter=True` keep it out of
-  the outer query. For a replayed legacy query (no x-axis or granularity), they
-  read the chart form data's `granularity_sqla` as the query does. A query
-  context that carries no chart form data, such as an API client posting only
-  `queries`, gives the macros no x-axis: unless its query has a Time Column,
-  they apply the range to every time filter, as before. Explore opened from a
+  `get_table` calls scoped to a dashboard window every column the charts'
+  queries bound with the dashboard range, AND-ed, so the answer never has a row
+  a chart does not show. A chart that bounds one column keeps a single
+  `time_range` on it; with several, each window is a `TEMPORAL_RANGE` filter and
+  a model's `time_range` must name, as `time_column`, the window it narrows.
+  Charts whose two legacy time columns disagree, or whose temporal filter names
+  no dataset column, are still refused. The Jinja macros read the chart's form
+  data from the chart data request, wherever it comes from: a JSON request, a
+  form-posted export, Drill to Detail samples, a saved chart read with a
+  dashboard context, or an async query worker; they follow a dashboard Time
+  Column override as the query does, and see the filter the query adds on a
+  temporal x-axis without one (or on the main datetime column with "Always
+  filter main datetime column"), so `get_time_filter` and `get_filters` with
+  `remove_filter=True` keep it out of the outer query. For a replayed legacy
+  query (no x-axis or granularity), they read the chart form data's
+  `granularity_sqla` as the query does. A query context that carries no chart
+  form data, such as an API client posting only `queries`, gives the macros no
+  x-axis: unless its query has a Time Column, they apply the range to every time
+  filter, as before. The legacy Explore view (`/explore/` POST) scopes the range
+  with the datasource, as `/api/v1/explore/` does. Explore opened from a
   dashboard reads the chart's time columns from the new `time_scope` field of
   the Explore payload (`GET /api/v1/explore/`), computed with the rules the
   query uses, and adds the dashboard's Time Column override and cross-filtered
@@ -480,7 +487,14 @@ assists people when migrating to a new version.
   chart has no Time Column (such as an MCP-generated chart whose dashboard time
   filter column is its x-axis and that has no time filter), it behaves as
   before. Each comparison offset starts from the main query, so a second
-  relative offset is no longer shifted twice.
+  relative offset is no longer shifted twice. Dashboard cache warm-up applies
+  the dashboard range as the live dashboard does, so it fills the cache key the
+  dashboard reads; a chart whose saved query context has no form data is warmed
+  with the chart's own form data. Rolling upgrade: a new frontend sends Drill to
+  Detail fields (`x_axis`, `x_axis_time_filter_declined`, `extra_form_data`,
+  `_mcp_dashboard_time_filter_subject`) that an older API pod's samples schema
+  rejects as unknown, so Drill to Detail returns 400 from not-yet-upgraded pods
+  until every pod runs this version.
 
 - Semantic-view column pickers only offer saved dimensions, including for older metadata without feature declarations. `ADHOC_COLUMN_EXPRESSIONS` remains importable but is reserved and grants no capability. Providers must use recognized SDK enum members; raw-string declarations are ignored. SQL dataset expression controls are unchanged.
 
