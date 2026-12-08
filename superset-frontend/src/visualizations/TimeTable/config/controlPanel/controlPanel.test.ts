@@ -32,7 +32,7 @@ test('should have time series time section', () => {
 });
 
 test('should have query section with required controls', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const { controlSetRows } = querySection!;
 
   expect(querySection).toBeDefined();
@@ -47,7 +47,7 @@ test('should have query section with required controls', () => {
 });
 
 test('should have column collection control', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const columnCollectionRow = querySection!.controlSetRows.find(
     (row: any) =>
       Array.isArray(row) &&
@@ -68,7 +68,7 @@ test('should have column collection control', () => {
 });
 
 test('should have URL control', () => {
-  const querySection = controlPanelConfig.controlPanelSections[1];
+  const [, querySection] = controlPanelConfig.controlPanelSections;
   const urlRow = querySection!.controlSetRows.find(
     (row: any) =>
       Array.isArray(row) && row.length === 1 && row[0].name === 'url',

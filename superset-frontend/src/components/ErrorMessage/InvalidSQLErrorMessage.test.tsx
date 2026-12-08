@@ -88,7 +88,7 @@ test('displays the SQL error line and column indicator', async () => {
 
   // Check for caret (`^`) under the error column
   const preTags = container.querySelectorAll('pre');
-  const secondPre = preTags[1];
+  const [, secondPre] = preTags;
   expect(secondPre).toHaveTextContent('^');
 
   unmount();
