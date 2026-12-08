@@ -78,6 +78,8 @@ REQUIRED_CACHES = {
 
 # Most details a result keeps; the rest is summarized as "and N more".
 MAX_DETAILS = 50
+# Most rows a check reads from one metadata table; results say when it is hit.
+ROW_LIMIT = 5000
 # Control characters, such as a newline in a chart title, would break the output.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _SECRETS = [
@@ -248,6 +250,25 @@ def _about_rows(table: str) -> str:
 
 def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def limited(query: Any) -> tuple[list[Any], bool]:
+    """At most ``ROW_LIMIT`` rows of ``query``, and whether there were more."""
+    rows = query.limit(ROW_LIMIT + 1).all()
+    return rows[:ROW_LIMIT], len(rows) > ROW_LIMIT
+
+
+# Where to open an object that a finding names.
+OBJECT_LINKS = {
+    "chart": "/explore/?slice_id={}",
+    "dataset": "/explore/?datasource_type=table&datasource_id={}",
+    "database": "/databaseview/list/",
+}
+
+
+def describe(kind: str, object_id: int, name: str | None) -> str:
+    """'chart 12: Sales (/explore/?slice_id=12)' for a finding's details."""
+    return f"{kind} {object_id}: {name} ({OBJECT_LINKS[kind].format(object_id)})"
 
 
 def _join(labels: list[str]) -> str:
@@ -546,18 +567,32 @@ def check_cache_timeouts() -> list[Result]:
     }
     results = []
     for timeout, (meaning, fix) in meanings.items():
-        counts, details = [], []
+        counts, details, capped = [], [], []
         for noun, model, column, name in sources:
             # Fetches only the matching ids and names; no COUNT over the table.
-            rows = db.session.query(model.id, name).filter(column == timeout).all()
+            rows, hit = limited(
+                db.session.query(model.id, name)
+                .filter(column == timeout)
+                .order_by(model.id)
+            )
+            if hit:
+                capped.append(f"{noun}s")
             if rows:
                 counts.append(_plural(len(rows), noun))
-                details += [f"{noun} {row_id}: {row_name}" for row_id, row_name in rows]
+                details += [
+                    describe(noun, row_id, row_name) for row_id, row_name in rows
+                ]
         if counts:
+            note = (
+                f" Read only the first {ROW_LIMIT} matching {_join(capped)}."
+                if capped
+                else ""
+            )
             results.append(
                 Result(
                     INFO,
-                    f"{', '.join(counts)} with cache_timeout {timeout} ({meaning}).",
+                    f"{', '.join(counts)} with cache_timeout {timeout} ({meaning})."
+                    f"{note}",
                     fix,
                     tuple(details),
                 )
@@ -844,6 +879,11 @@ def get_checks() -> list[Check]:
     The registered checks and those in ``DOCTOR_EXTRA_CHECKS`` (``Check``
     objects or their import paths), grouped by area in first-seen order.
     """
+    # Importing registers these; they import this module, so not at its top.
+    from superset.doctor import (
+        definitions,  # noqa: F401  # pylint: disable=unused-import,import-outside-toplevel
+    )
+
     checks = list(CHECKS.values())
     for extra in current_app.config.get("DOCTOR_EXTRA_CHECKS") or []:
         check = import_string(extra) if isinstance(extra, str) else extra

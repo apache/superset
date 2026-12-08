@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -543,8 +544,30 @@ def test_cache_timeouts(objects: dict[str, Any]) -> None:
     assert (zero.status, bypass.status) == (INFO, INFO)
     assert zero.message.startswith("1 chart with cache_timeout 0 (never expires)")
     assert bypass.message.startswith("1 dataset with cache_timeout -1")
-    assert [d.split(": ")[1] for d in zero.details] == ["forever"]
-    assert [d.split(": ")[1] for d in bypass.details] == ["sales"]
+    [chart_detail] = zero.details
+    assert re.fullmatch(
+        r"chart (\d+): forever \(/explore/\?slice_id=\1\)", chart_detail
+    )
+    assert bypass.details == (
+        "dataset 1: sales (/explore/?datasource_type=table&datasource_id=1)",
+    )
+
+
+def test_cache_timeouts_row_limit(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    mocker.patch.object(checks, "ROW_LIMIT", 1)
+    from superset.models.slice import Slice
+
+    checks.db.session.add(
+        Slice(slice_name="second", datasource_type="table", cache_timeout=0)
+    )
+    checks.db.session.flush()
+
+    zero, _ = checks.check_cache_timeouts()
+
+    assert len(zero.details) == 1
+    assert zero.message.endswith("Read only the first 1 matching charts.")
 
 
 def test_cache_timeouts_ok(session: Session) -> None:
@@ -913,6 +936,8 @@ def test_bad_extra_checks(mocker: MockerFixture, extra: Any, error: str) -> None
 
 
 def test_builtin_checks_are_registered() -> None:
+    from superset.doctor import definitions  # noqa: F401
+
     assert list(checks.CHECKS) == [
         "cache-backends",
         "cache-write",
@@ -923,4 +948,6 @@ def test_builtin_checks_are_registered() -> None:
         "async-queries",
         "prune-key-value",
         "cache-keys-table",
+        "per-user-macros",
+        "per-user-databases",
     ]
