@@ -1995,7 +1995,8 @@ def test_dataset_query_windows_every_column_the_chart_bounds(
     """A chart bounding several columns gives one window per column, all AND-ed.
 
     They are exactly the columns the tile's own query bounds with the
-    dashboard range, so the answer never has a row the tile does not show.
+    dashboard range, so the answer never has a row outside the tile's
+    dashboard time window.
     """
     table = _window_table(always)
     rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)

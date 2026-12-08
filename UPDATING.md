@@ -430,46 +430,51 @@ assists people when migrating to a new version.
   (`_mcp_dashboard_time_filter_subject`), and MCP `query_dataset` and
   `get_table` calls scoped to a dashboard window every column the charts'
   queries bound with the dashboard range, AND-ed, so the answer never has a row
-  a chart does not show. A chart that bounds one column keeps a single
-  `time_range` on it; with several, each window is a `TEMPORAL_RANGE` filter and
-  a model's `time_range` must name, as `time_column`, the window it narrows.
-  Charts whose two legacy time columns disagree, or whose temporal filter names
-  no dataset column, are still refused. The Jinja macros read the chart's form
-  data from the chart data request, wherever it comes from: a JSON request, a
-  form-posted export, Drill to Detail samples, a saved chart read with a
-  dashboard context, or an async query worker; they follow a dashboard Time
-  Column override as the query does, and see the filter the query adds on a
-  temporal x-axis without one (or on the main datetime column with "Always
-  filter main datetime column"), so `get_time_filter` and `get_filters` with
-  `remove_filter=True` keep it out of the outer query. For a replayed legacy
-  query (no x-axis or granularity), they read the chart form data's
-  `granularity_sqla` as the query does. A query context that carries no chart
-  form data, such as an API client posting only `queries`, gives the macros no
-  x-axis: unless its query has a Time Column, they apply the range to every time
-  filter, as before. The legacy Explore view (`/explore/` POST) scopes the range
-  with the datasource, as `/api/v1/explore/` does. Explore opened from a
-  dashboard reads the chart's time columns from the new `time_scope` field of
-  the Explore payload (`GET /api/v1/explore/`), computed with the rules the
-  query uses, and adds the dashboard's Time Column override and cross-filtered
-  columns; for datasources other than SQL datasets the payload has no
-  `time_scope`, and Explore shows the dashboard range on every time filter. A
-  time x-axis or Sunburst cross-filter's range lands on the cross-filtered
-  column and on the target chart's time columns. A Custom SQL x-axis that reads
-  exactly one datetime column is bounded on that column instead of the main
-  datetime column; the main column stays bounded when the chart has a filter on
-  it, or with "Always filter main datetime column", which bounds the main column
-  whenever the range lands on the x-axis column of a chart without a Time
-  Column; otherwise datasets partitioned by the main column lose partition
-  pruning for these charts. A Custom SQL x-axis containing, unquoted, a SQL
-  keyword of a supported dialect or a date part (such as `END`, `FIRST`, `DESC`,
-  `DATE` or `MONTH`) that is also the name of a dataset column cannot be read
-  with certainty: a dataset with a real `date`, `time` or `month` column loses
-  this for an expression that uses that name unquoted, and quoting it (`"date"`)
-  restores it. A dashboard Time Column override re-subjects only the chart's
-  time filter (its x-axis filter, else a filter on the Time Column, else its
-  first time filter); its other time filters keep their own subject and range,
-  where every `TEMPORAL_RANGE` filter took the override's column before (the
-  #36985 test
+  outside the dashboard time window of a chart on that dataset (only the
+  dashboard's constraints apply, not a chart's own saved filters). That includes
+  the main datetime column a chart with an unreadable Custom SQL x-axis infers
+  as its time column. A chart that bounds one column keeps a single `time_range`
+  on it; with several, each window is a `TEMPORAL_RANGE` filter. A model's
+  `time_range` narrows the window on its `time_column`; without one, on the
+  column the charts' time filters name (the window it narrowed before this
+  change), else on the dataset's main datetime column (the tools' documented
+  default), and it is refused only when neither is a window column. Charts whose
+  two legacy time columns disagree, or whose temporal filter names no dataset
+  column, are still refused. The Jinja macros read the chart's form data from
+  the chart data request, wherever it comes from: a JSON request, a form-posted
+  export, Drill to Detail samples, a saved chart read with a dashboard context,
+  or an async query worker; they follow a dashboard Time Column override as the
+  query does, and see the filter the query adds on a temporal x-axis without one
+  (or on the main datetime column with "Always filter main datetime column"), so
+  `get_time_filter` and `get_filters` with `remove_filter=True` keep it out of
+  the outer query. For a replayed legacy query (no x-axis or granularity), they
+  read the chart form data's `granularity_sqla` as the query does. A query
+  context that carries no chart form data, such as an API client posting only
+  `queries`, gives the macros no x-axis: unless its query has a Time Column,
+  they apply the range to every time filter, as before. The legacy Explore view
+  (`/explore/` POST) scopes the range with the datasource, as `/api/v1/explore/`
+  does. Explore opened from a dashboard reads the chart's time columns from the
+  new `time_scope` field of the Explore payload (`GET /api/v1/explore/`),
+  computed with the rules the query uses, and adds the dashboard's Time Column
+  override and cross-filtered columns; for datasources other than SQL datasets
+  the payload has no `time_scope`, and Explore shows the dashboard range on
+  every time filter. A time x-axis or Sunburst cross-filter's range lands on the
+  cross-filtered column and on the target chart's time columns. A Custom SQL
+  x-axis that reads exactly one datetime column is bounded on that column
+  instead of the main datetime column; the main column stays bounded when the
+  chart has a filter on it, or with "Always filter main datetime column", which
+  bounds the main column whenever the range lands on the x-axis column of a
+  chart without a Time Column; otherwise datasets partitioned by the main column
+  lose partition pruning for these charts. A Custom SQL x-axis containing,
+  unquoted, a SQL keyword of a supported dialect or a date part (such as `END`,
+  `FIRST`, `DESC`, `DATE` or `MONTH`) that is also the name of a dataset column
+  cannot be read with certainty: a dataset with a real `date`, `time` or `month`
+  column loses this for an expression that uses that name unquoted, and quoting
+  it (`"date"`) restores it. A dashboard Time Column override re-subjects only
+  the chart's time filter (its x-axis filter, else a filter on the Time Column,
+  else its first time filter); its other time filters keep their own subject and
+  range, where every `TEMPORAL_RANGE` filter took the override's column before
+  (the #36985 test
   `test_granularity_sqla_override_updates_temporal_range_filter_subject` asserts
   this rule). Charts with no x-axis, a non-temporal or declined x-axis, a Custom
   SQL x-axis whose datetime column cannot be read with certainty, or a table,
@@ -477,21 +482,22 @@ assists people when migrating to a new version.
   comparisons included, unless a Time Column (a dashboard Time Column override
   or a legacy `granularity_sqla`) makes their time column known. Without a time
   range, a chart with a temporal x-axis takes its time bounds only from a filter
-  on that x-axis, so a chart with no such filter has empty `from_dttm`/`to_dttm`
-  and a new cache key. A time comparison of a chart with known time columns
-  bounds exactly the columns the main query bounds: its granularity is the
-  chart's Time Column or x-axis column, no longer the x-axis label (which a
-  non-datetime label turned into the main datetime column), and a date-range
-  offset replaces the range on every compared column; without known time
-  columns, without a time range, or when the range bounds no filter and the
-  chart has no Time Column (such as an MCP-generated chart whose dashboard time
-  filter column is its x-axis and that has no time filter), it behaves as
-  before. Each comparison offset starts from the main query, so a second
-  relative offset is no longer shifted twice. Dashboard cache warm-up applies
-  the dashboard range as the live dashboard does, so it fills the cache key the
-  dashboard reads; a chart whose saved query context has no form data is warmed
-  with the chart's own form data. Rolling upgrade: a new frontend sends Drill to
-  Detail fields (`x_axis`, `x_axis_time_filter_declined`, `extra_form_data`,
+  on that x-axis, and so does its time comparison, so a chart with no such
+  filter has empty `from_dttm`/`to_dttm` and a new cache key. A time comparison
+  of a chart with known time columns bounds exactly the columns the main query
+  bounds: its granularity is the chart's Time Column or x-axis column, no longer
+  the x-axis label (which a non-datetime label turned into the main datetime
+  column), and a date-range offset replaces the range on every compared column;
+  without known time columns, without a time range, or when the range bounds no
+  filter and the chart has no Time Column (such as an MCP-generated chart whose
+  dashboard time filter column is its x-axis and that has no time filter), it
+  behaves as before. Each comparison offset starts from the main query, so a
+  second relative offset is no longer shifted twice. Dashboard cache warm-up
+  applies the dashboard range as the live dashboard does, so it fills the cache
+  key the dashboard reads; a chart whose saved query context has no form data is
+  built, and warmed, with the chart's own form data, with or without dashboard
+  defaults. Rolling upgrade: a new frontend sends Drill to Detail fields
+  (`x_axis`, `x_axis_time_filter_declined`, `extra_form_data`,
   `_mcp_dashboard_time_filter_subject`) that an older API pod's samples schema
   rejects as unknown, so Drill to Detail returns 400 from not-yet-upgraded pods
   until every pod runs this version.

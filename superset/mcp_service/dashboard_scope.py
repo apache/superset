@@ -41,8 +41,9 @@ one class while a scope is active:
 * anything else, including extension tools and tools added later: refused.
 
 A dashboard time range windows every column the queried charts' queries bound
-with it, each window AND-ed, so a dataset answer never has a row a chart does
-not show.
+with it, each window AND-ed, so a dataset answer never has a row outside the
+dashboard time window of a chart on that dataset. Only the dashboard's
+constraints apply: a chart's own saved filters do not.
 
 A refusal is always explicit. Scope that cannot be applied is never dropped.
 """
@@ -837,7 +838,8 @@ def dashboard_constraints(
     Time windows require an unambiguous temporal target on every affected chart
     backed by the queried datasets; the dataset's main datetime is not a fallback.
     The window applies to every column those charts' queries bound with it, so
-    the answer is narrowed by each and never widens beyond any chart's view.
+    the answer never has a row outside the dashboard time window of any of
+    those charts (their own saved filters are not applied).
     """
     charts = _dashboard_slices(scope) if dataset_ids is not None else []
     chart_filters = (
