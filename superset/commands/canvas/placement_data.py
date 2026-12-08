@@ -19,7 +19,12 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from superset.canvas.data import PlacementData, run_binding, RuntimeFilter
+from superset.canvas.data import (
+    PlacementData,
+    resolve_placement,
+    run_binding,
+    RuntimeFilter,
+)
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.query_errors import canvas_query_error, CanvasQueryFailedError
 from superset.canvas.versions import version_snapshot
@@ -28,8 +33,6 @@ from superset.commands.canvas.draft import load_draft
 from superset.commands.canvas.exceptions import (
     CanvasDraftNotFoundError,
     CanvasNotFoundError,
-    CanvasPlacementNotFoundError,
-    CanvasPlacementUnboundError,
 )
 from superset.daos.canvas import CanvasDAO
 
@@ -79,16 +82,6 @@ class GetPlacementDataCommand(BaseCommand):
             definition = version_snapshot(canvas, self._version_uuid)["definition"]
         else:
             definition = CanvasDAO.load(canvas)
-        node = definition["nodes"].get(self._placement_id)
-        if node is None:
-            raise CanvasPlacementNotFoundError()
-        props = node.get("props") or {}
-        if widget_id := node.get("widgetId"):
-            widget = resolver.widgets({widget_id}).get(widget_id)
-            props = widget.props if widget is not None else {}
-        binding = props.get("dataBinding")
-        if not isinstance(binding, dict) or not isinstance(
-            binding.get("datasetId"), int
-        ):
-            raise CanvasPlacementUnboundError()
-        self._binding = binding
+        self._binding = resolve_placement(
+            definition, self._placement_id, resolver
+        ).binding

@@ -888,3 +888,25 @@ def test_command_query_failure_retains_classification_and_original_traceback(
     assert (
         exc_info.value.error.errors[0].error_type == SupersetErrorType.INVALID_SQL_ERROR
     )
+
+
+def test_resolve_placement_reads_entity_binding(
+    canvas: Any, widget_types: FakeResolver
+) -> None:
+    from superset.canvas.data import resolve_placement
+    from superset.commands.canvas.exceptions import (
+        CanvasPlacementNotFoundError,
+        CanvasPlacementUnboundError,
+    )
+
+    definition = json.loads(canvas.definition)
+
+    resolved = resolve_placement(definition, "chart", widget_types)
+    assert resolved.binding == BINDING
+    assert resolved.widget_id == "chart-1"
+    assert resolved.widget is not None
+
+    with pytest.raises(CanvasPlacementUnboundError):
+        resolve_placement(definition, "text", widget_types)
+    with pytest.raises(CanvasPlacementNotFoundError):
+        resolve_placement(definition, "nope", widget_types)
