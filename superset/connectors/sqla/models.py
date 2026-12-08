@@ -89,6 +89,7 @@ from superset.connectors.sqla.partition_mapping import (
     value_round_trips,
 )
 from superset.connectors.sqla.utils import (
+    _has_jinja_markers,
     get_columns_description,
     get_physical_table_metadata,
     get_virtual_table_metadata,
@@ -3213,7 +3214,7 @@ class SqlaTable(
         if processor not in (JinjaTemplateProcessor, *DEFAULT_PROCESSORS.values()):
             return True
         return any(
-            "{{" in statement or "{%" in statement
+            _has_jinja_markers(statement)
             for statement in self.get_templatable_statements(query_obj)
         )
 

@@ -765,12 +765,20 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # its order. A template can read that order (``filter_values('x')[0]``),
         # so skip this when the datasource cannot rule that out. Reordering is
         # detected on the sort keys, not ``==``, since ``1 == 1.0 == True``.
+        # Lists that mix value types keep their order: SQLAlchemy types an IN
+        # bind from its first value, so ``[1, 1.5]`` renders ``IN (1, 1)`` while
+        # ``[1.5, 1]`` renders ``IN (1.5, 1)``. A configured SQL_QUERY_MUTATOR
+        # also sees the original order; one that reads it is not supported here.
         set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
         normalized_filter: list[Any] = []
         reordered = False
         for flt in self.filter:
             val = flt.get("val")
-            if str(flt.get("op")).upper() in set_ops and isinstance(val, list):
+            if (
+                str(flt.get("op")).upper() in set_ops
+                and isinstance(val, list)
+                and len({type(value) for value in val}) == 1
+            ):
                 keys = [sort_key(value) for value in val]
                 if keys != sorted(keys):
                     reordered = True
@@ -868,9 +876,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         unless the datasource can rule it out, and always True with a
         chart-backed annotation layer: its source chart runs inside this
         request, where ``filter_values()`` reads this request's form data, and
-        its records are cached on this entry.
+        its records are cached on this entry. Also True with time offsets: the
+        comparison queries can render expressions this query does not, and
+        their rows are cached on this entry too.
         """
-        if any(
+        if self.time_offsets or any(
             layer.get("sourceType") in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
             for layer in self.annotation_layers
         ):

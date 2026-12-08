@@ -22,6 +22,7 @@ from unittest.mock import call, patch, PropertyMock
 
 import pandas as pd
 import pytest
+import sqlalchemy as sa
 from flask_appbuilder.security.sqla.models import User
 from pandas import DataFrame
 from pandas.errors import DataError
@@ -467,8 +468,8 @@ def test_cache_key_ignores_in_filter_value_order(
     """
     _template_processing_on(mocker)
     table = _table()
-    picked_first = _filtered_query_object(table, op, ["US", "KR", 3, "3"])
-    picked_last = _filtered_query_object(table, op, ["3", 3, "KR", "US"])
+    picked_first = _filtered_query_object(table, op, ["US", "KR", "3"])
+    picked_last = _filtered_query_object(table, op, ["3", "KR", "US"])
     assert picked_first.cache_key() == picked_last.cache_key()
 
 
@@ -534,14 +535,13 @@ def test_cache_key_leaves_scalar_in_filter_value_as_is(
 @pytest.mark.parametrize(
     "picked_first, picked_last",
     [
-        ([None, "a"], ["a", None]),
         ([True, False], [False, True]),
+        ([3, 1, 2], [2, 3, 1]),
+        ([1.5, 0.5], [0.5, 1.5]),
         (
             [datetime(2020, 1, 1), datetime(2019, 1, 1)],
             [datetime(2019, 1, 1), datetime(2020, 1, 1)],
         ),
-        # 1 == 1.0 == True, so reordering must be detected on the sort keys.
-        ([1, 1.0, "1"], ["1", 1.0, 1]),
         ([["x", 1], ["y"]], [["y"], ["x", 1]]),
     ],
 )
@@ -554,6 +554,56 @@ def test_cache_key_ignores_in_filter_value_order_for_any_value_type(
         _filtered_query_object(table, "IN", picked_first).cache_key()
         == _filtered_query_object(table, "IN", picked_last).cache_key()
     )
+
+
+@pytest.mark.parametrize(
+    "picked_first, picked_last",
+    [
+        ([1, 1.5], [1.5, 1]),
+        ([None, "a"], ["a", None]),
+        # 1 == 1.0 == True, so the types must be compared, not the values.
+        ([1, True], [True, 1]),
+        ([1, 1.0, "1"], ["1", 1.0, 1]),
+    ],
+)
+def test_cache_key_keeps_in_filter_value_order_for_mixed_value_types(
+    mocker: MockerFixture, picked_first: list[Any], picked_last: list[Any]
+) -> None:
+    """
+    SQLAlchemy types an IN bind from its first value, so a list that mixes
+    types can render different SQL in each order. Keep such lists as they are.
+    """
+    _template_processing_on(mocker)
+    table = _table()
+    assert (
+        _filtered_query_object(table, "IN", picked_first).cache_key()
+        != _filtered_query_object(table, "IN", picked_last).cache_key()
+    )
+
+
+def test_mixed_int_float_in_list_renders_differently_by_order() -> None:
+    """The reason mixed lists keep their order: the literal SQL differs."""
+
+    def render(values: list[Any]) -> str:
+        clause = sa.column("country", sa.String).in_(values)
+        return str(clause.compile(compile_kwargs={"literal_binds": True}))
+
+    assert render([1, 1.5]) != render([1.5, 1])
+
+
+def test_cache_key_keeps_in_filter_value_order_with_time_offsets(
+    mocker: MockerFixture,
+) -> None:
+    """Comparison queries can render other expressions and share this entry."""
+    _template_processing_on(mocker)
+    table = _table()
+    picked_first = _filtered_query_object(
+        table, "IN", ["US", "KR"], time_offsets=["1 year ago"]
+    )
+    picked_last = _filtered_query_object(
+        table, "IN", ["KR", "US"], time_offsets=["1 year ago"]
+    )
+    assert picked_first.cache_key() != picked_last.cache_key()
 
 
 def test_cache_key_ignores_in_filter_value_order_for_enum_operator(
