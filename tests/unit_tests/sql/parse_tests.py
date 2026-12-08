@@ -2492,6 +2492,16 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
         ("SET NOCOUNT ON\nSELECT 1 -- x\nDELETE FROM t", "mssql"),
         ("SET NOCOUNT ON\nSELECT 1\nDELETE t", "mssql"),
         ("SET NOCOUNT ON\nSELECT 1\nCOMMIT", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nSHUTDOWN", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nDBCC FREEPROCCACHE", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1\nRECONFIGURE", "mssql"),
+        ("SET NOCOUNT ON\nSELECT 1 AS x\nENABLE TRIGGER tr ON t", "mssql"),
+        # Only a line holding just GO (and a count) separates batches.
+        ("SET NOCOUNT ON\nGO DELETE FROM t", "mssql"),
+        # A command head keeps the space after it when the batch is rebuilt,
+        # so a statement spread over lines stays one statement.
+        ("RENAME OBJECT t\nTO u", "mssql"),
+        ("UPDATE STATISTICS t\nWITH FULLSCAN", "mssql"),
         # A batch with a piece that cannot be parsed into a statement is
         # refused as a whole.
         ("SET STATISTICS IO ON\nSELECT 1", "mssql"),
@@ -2538,8 +2548,18 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
         # Write text inside a string or a quoted name is not a statement.
         "SET NOCOUNT ON\nSELECT 'a\nDELETE FROM t' AS x",
         "SET NOCOUNT ON\nSELECT 1 AS [a\nDELETE FROM t]",
-        # One long statement costs one parse per line, well within budget.
-        "SET NOCOUNT ON\nSELECT a\n" + ", a\n" * 100 + "FROM t",
+        # Pieces are only cut before lines that open with a statement
+        # keyword, so a statement over many lines costs a handful of parses.
+        "SET NOCOUNT ON\nSELECT a\n" + ", a\n" * 300 + "FROM t",
+        "SET NOCOUNT ON\n;WITH c AS (SELECT 1 AS a)\nSELECT a FROM c",
+        # Variable names and unreserved keywords used as column names are
+        # not statements.
+        "DECLARE @start DATE = '2024-01-01', @end DATE = '2024-02-01'\n"
+        "SELECT * FROM t WHERE d BETWEEN @start AND @end",
+        "SET NOCOUNT ON\nSELECT enable, get FROM t",
+        # A quoted GO on a line of its own is a value, not a batch separator.
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE status =\n'GO'",
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\n[GO]",
     ],
 )
 def test_has_mutation_tsql_read_batches(sql: str) -> None:
@@ -2557,6 +2577,15 @@ def test_tsql_batch_untokenizable_is_mutating(mocker: MockerFixture) -> None:
         "superset.sql.parse.sqlglot.tokenize",
         side_effect=sqlglot.errors.TokenError("boom"),
     )
+    assert statement.is_mutating()
+
+
+def test_tsql_batch_parsed_characters_budget(mocker: MockerFixture) -> None:
+    """A T-SQL batch whose splitting parses too much text counts as mutating."""
+    statement = SQLStatement("SET NOCOUNT ON\nSELECT 1 AS a", "mssql")
+    assert not statement.is_mutating()
+    mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_PER_CHAR", 1)
+    mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_ALLOWANCE", 0)
     assert statement.is_mutating()
 
 

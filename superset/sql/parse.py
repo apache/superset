@@ -2544,11 +2544,15 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         return False
 
-    # Upper bound on the parses ``_tsql_batch_is_mutating`` spends splitting
-    # one opaque T-SQL batch. Splitting can re-parse the text between every
-    # pair of line boundaries, so a batch that needs more counts as mutating
-    # rather than costing a quadratic number of parses.
+    # Upper bounds on the work ``_tsql_batch_is_mutating`` spends splitting
+    # one opaque T-SQL batch: the number of parses, and the characters parsed
+    # in all (a multiple of the batch length plus a fixed allowance).
+    # Splitting can re-parse the text between every pair of cut points, so a
+    # batch that needs more counts as mutating rather than costing a
+    # quadratic amount of parsing.
     _TSQL_BATCH_MAX_PARSES = 256
+    _TSQL_BATCH_PARSED_CHARS_PER_CHAR = 16
+    _TSQL_BATCH_PARSED_CHARS_ALLOWANCE = 64 * 1024
 
     # Keywords that can begin a T-SQL statement. Without delimiters, sqlglot
     # can read one of these as an alias of the line before it, or drop it
@@ -2619,6 +2623,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
+    # The statement keywords SQL Server does not reserve, so they are valid
+    # unquoted column and table names (`SELECT enable, get FROM t`). As a
+    # name they are only suspect where they could be the next line's
+    # statement read as an alias.
+    _TSQL_UNRESERVED_STATEMENT_KEYWORDS: frozenset[str] = frozenset(
+        {"DISABLE", "ENABLE", "GET", "MOVE", "RECEIVE", "SEND", "THROW"}
+    )
+
     @classmethod
     def _tsql_statement_keyword_counts(cls, text: str) -> Counter[str]:
         """
@@ -2667,26 +2679,47 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         Check that parsing a T-SQL piece kept every statement keyword in it.
 
-        SQL Server never reads a bare statement keyword as a name, so a parse
+        SQL Server never reads a bare reserved keyword as a name, so a parse
         that holds one as an unquoted name, or whose rendering back to T-SQL
         has fewer of some keyword than the piece, does not show what the
-        server runs.
+        server runs. Variable names (`@end`) are not keywords, and an
+        unreserved keyword is only suspect as an alias.
 
         :param piece: The T-SQL text that was parsed
         :param parsed: The statements it parsed into
         :return: True if no statement keyword was read as a name or dropped
         """
         if any(
-            node.name.upper() in cls._TSQL_STATEMENT_KEYWORDS
+            cls._tsql_name_is_statement_keyword(node)
             for ast in parsed
             for node in ast.find_all(exp.Identifier, exp.Var)
-            if not node.args.get("quoted")
         ):
             return False
         rendered = cls._tsql_statement_keyword_counts(
             ";\n".join(ast.sql(dialect=Dialects.TSQL) for ast in parsed)
         )
         return not cls._tsql_statement_keyword_counts(piece) - rendered
+
+    @classmethod
+    def _tsql_name_is_statement_keyword(cls, node: exp.Expression) -> bool:
+        """
+        Check whether a parsed name is a T-SQL statement keyword.
+
+        :param node: An ``exp.Identifier`` or ``exp.Var`` from a parsed piece
+        :return: True for an unquoted name that SQL Server would read as the
+            start of a statement: a reserved statement keyword anywhere other
+            than a variable name, or an unreserved one used as an alias
+        """
+        name = node.name.upper()
+        if (
+            node.args.get("quoted")
+            or name not in cls._TSQL_STATEMENT_KEYWORDS
+            or isinstance(node.parent, (exp.Parameter, exp.SessionParameter))
+        ):
+            return False
+        if name in cls._TSQL_UNRESERVED_STATEMENT_KEYWORDS:
+            return isinstance(node.parent, (exp.Alias, exp.TableAlias))
+        return True
 
     @staticmethod
     def _tsql_batch_lines(text: str) -> list[list[list[Token]]] | None:
@@ -2726,7 +2759,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         batches: list[list[list[Token]]] = [[]]
         for line in lines:
-            if line[0].text.upper() == "GO" and (
+            if (
+                line[0].text.upper() == "GO"
+                and line[0].token_type not in {TokenType.STRING, TokenType.IDENTIFIER}
+            ) and (
                 len(line) == 1
                 or len(line) == 2
                 and line[1].token_type == TokenType.NUMBER
@@ -2743,11 +2779,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         T-SQL needs no delimiter between the statements of a batch, so a
         newline-separated batch such as ``SET NOCOUNT ON`` followed by a
         ``SELECT`` reaches sqlglot as one opaque ``exp.Command``. The text is
-        cut at line boundaries outside parentheses, and at ``GO`` separator
-        lines, into the longest pieces that each parse into structured
-        statements; each statement is then classified on its own. Cuts only
-        fall between tokens, so a string literal or comment spanning lines is
-        never split.
+        cut before lines (outside parentheses) that open with a statement
+        keyword, and at ``GO`` separator lines, into the longest pieces that
+        each parse into structured statements; each statement is then
+        classified on its own. Cuts only fall between tokens, so a string
+        literal or comment spanning lines is never split.
 
         The batch is mutating when any statement is, and also when any part
         of it cannot be parsed into structured statements, since that part
@@ -2756,21 +2792,43 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :return: True if the batch writes, or cannot be fully classified
         """
         body = self._parsed.expression
-        text = self._parsed.name + (
-            body.name if isinstance(body, exp.Literal) else str(body or "")
+        # sqlglot strips the whitespace between the head and the body, so it
+        # is put back: `RENAME OBJECT t` must not be rebuilt as `RENAMEOBJECT t`.
+        text = (
+            self._parsed.name
+            + " "
+            + (body.name if isinstance(body, exp.Literal) else str(body or ""))
         )
         if (batches := self._tsql_batch_lines(text)) is None:
             return True
 
         statements: list[exp.Expression] = []
-        budget = self._TSQL_BATCH_MAX_PARSES
+        parses_left = self._TSQL_BATCH_MAX_PARSES
+        chars_left = (
+            self._TSQL_BATCH_PARSED_CHARS_PER_CHAR * len(text)
+            + self._TSQL_BATCH_PARSED_CHARS_ALLOWANCE
+        )
         for batch in batches:
+            # Only a line that opens with a statement keyword (or a `;`) can
+            # start a statement, so pieces are only cut before those lines.
+            cuts = [
+                index
+                for index, line in enumerate(batch)
+                if index == 0
+                or line[0].token_type == TokenType.SEMICOLON
+                or line[0].text.upper() in self._TSQL_STATEMENT_KEYWORDS
+            ]
+            cuts.append(len(batch))
             start = 0
-            while start < len(batch):
-                for end in range(len(batch), start, -1):
-                    if (budget := budget - 1) < 0:
+            while start < len(cuts) - 1:
+                for end in range(len(cuts) - 1, start, -1):
+                    piece = text[
+                        batch[cuts[start]][0].start : batch[cuts[end] - 1][-1].end + 1
+                    ]
+                    parses_left -= 1
+                    chars_left -= len(piece)
+                    if parses_left < 0 or chars_left < 0:
                         return True
-                    piece = text[batch[start][0].start : batch[end - 1][-1].end + 1]
                     if (parsed := self._parse_tsql_piece(piece)) is not None:
                         statements.extend(parsed)
                         start = end
