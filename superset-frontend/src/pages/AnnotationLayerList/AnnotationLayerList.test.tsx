@@ -124,7 +124,7 @@ test('renders a modal', async () => {
 });
 
 test('sends only editable fields when saving the same layer twice', async () => {
-  const { id, name } = mocklayers[1];
+  const [, { id, name }] = mocklayers;
   const descr = 'Layer description';
   const endpoint = `/api/v1/annotation_layer/${id}`;
   let savedFields = { name, descr };
