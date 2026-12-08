@@ -121,6 +121,9 @@ def processor(mock_query_context):
     processor._qc_datasource.get_offset_custom_or_inherit = (
         ExploreMixin.get_offset_custom_or_inherit.__get__(processor._qc_datasource)
     )
+    processor._qc_datasource._inherit_time_bounds = (
+        ExploreMixin._inherit_time_bounds.__get__(processor._qc_datasource)
+    )
     processor._qc_datasource._get_temporal_column_for_filter = (
         ExploreMixin._get_temporal_column_for_filter.__get__(processor._qc_datasource)
     )
@@ -4305,7 +4308,7 @@ def test_date_range_comparison_on_a_declined_axis_compares_as_before(
     assert query_object.time_range_targets is None
     with patch("superset.models.helpers.feature_flag_manager") as flags:
         flags.is_feature_enabled.return_value = True
-        clone, _offset = dataset._offset_query_object(
+        clone, _offset, _alignment = dataset._offset_query_object(
             query_object,
             "2003-01-01 : 2004-01-01",
             query_object.from_dttm,
@@ -4323,7 +4326,7 @@ def test_comparison_without_a_known_time_column_is_masters(app_context: None) ->
     dataset, query_object = _factory_query(
         "country", [_range("ship_date", "No filter")]
     )
-    clone, _offset = dataset._offset_query_object(
+    clone, _offset, _alignment = dataset._offset_query_object(
         query_object, "1 year ago", query_object.from_dttm, query_object.to_dttm, False
     )
     assert clone.granularity == "country"
@@ -4342,7 +4345,7 @@ def test_date_range_comparison_of_an_mcp_chart_without_filters_is_masters(
     assert query_object.time_range_targets == frozenset()
     with patch("superset.models.helpers.feature_flag_manager") as flags:
         flags.is_feature_enabled.return_value = True
-        clone, _offset = dataset._offset_query_object(
+        clone, _offset, _alignment = dataset._offset_query_object(
             query_object,
             "2003-01-01 : 2004-01-01",
             query_object.from_dttm,

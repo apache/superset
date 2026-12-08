@@ -24,7 +24,9 @@ from superset.common.query_object import DEPRECATED_FIELDS, QueryObject
 from superset.common.utils.time_range_utils import (
     get_column_types,
     get_since_until_from_time_range,
+    get_time_range_filter,
     get_time_range_from_filters,
+    get_time_range_normalizer,
 )
 from superset.superset_typing import Column
 from superset.utils.core import (
@@ -103,16 +105,35 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
             preserve_null_row_limit=preserve_null_row_limit,
         )
 
+        filters, columns = kwargs.get("filters"), kwargs.get("columns")
+        granularity = kwargs.get("granularity")
+        column_types = get_column_types(datasource_model_instance)
         processed_time_range = get_time_range_from_filters(
             time_range,
-            kwargs.get("filters"),
-            kwargs.get("columns"),
+            filters,
+            columns,
             x_axis,
-            get_column_types(datasource_model_instance),
+            column_types,
             x_axis_time_filter_declined,
         )
+        time_filter = (
+            get_time_range_filter(
+                filters, columns, x_axis, column_types, x_axis_time_filter_declined
+            )
+            if time_range is None and granularity is None
+            else None
+        )
         from_dttm, to_dttm = get_since_until_from_time_range(
-            processed_time_range, time_shift, processed_extras
+            processed_time_range,
+            time_shift,
+            processed_extras,
+            time_range_normalizer=get_time_range_normalizer(
+                datasource_model_instance,
+                granularity,
+                filter_column=time_filter.get("col")
+                if time_filter is not None
+                else None,
+            ),
         )
         kwargs["from_dttm"] = from_dttm
         kwargs["to_dttm"] = to_dttm

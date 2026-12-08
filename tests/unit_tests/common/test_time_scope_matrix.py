@@ -637,7 +637,7 @@ def check_comparison(
         with patch("superset.models.helpers.feature_flag_manager") as flags:
             flags.is_feature_enabled.return_value = True
             try:
-                clone, _offset = dataset._offset_query_object(
+                clone, _offset, _alignment = dataset._offset_query_object(
                     query_object,
                     offset,
                     cast(datetime, query_object.from_dttm),
@@ -875,7 +875,7 @@ def test_comparison_whitelist_fires_without_a_label_bound(app_context: None) -> 
     dataset = context.datasource
     with patch("superset.models.helpers.feature_flag_manager") as flags:
         flags.is_feature_enabled.return_value = False
-        clone, _offset = dataset._offset_query_object(  # type: ignore[attr-defined]
+        clone, _offset, _alignment = dataset._offset_query_object(  # type: ignore[attr-defined]
             query_object,
             "1 year ago",
             query_object.from_dttm,
