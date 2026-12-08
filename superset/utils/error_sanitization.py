@@ -183,9 +183,9 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
     and are redacted for embedded (guest token) viewers regardless of the
     permission.
 
-    Used by ``/api/v1/chart/data``, ``/datasource/samples`` (Drill to detail)
-    and the legacy ``/api/v1/query/``, which all return query-context payloads,
-    so the three apply one rule.
+    Used by ``/api/v1/chart/data``, ``/datasource/samples`` (Drill to detail),
+    ``/api/v1/datasource/<type>/<id>/query`` and the legacy ``/api/v1/query/``,
+    which all return query-context payloads, so they apply one rule.
 
     The guest decision is resolved once here -- ``is_sanitization_required``
     fails closed for a guest whose principal can't be resolved -- and threaded

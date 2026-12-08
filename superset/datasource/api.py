@@ -72,6 +72,7 @@ from superset.utils.core import (
     SqlExpressionType,
 )
 from superset.utils.error_sanitization import (
+    redact_sensitive_query_fields,
     sanitize_error_message,
     sanitize_superset_errors,
 )
@@ -1139,6 +1140,10 @@ class DatasourceRestApi(BaseSupersetApi):
                 queries[0]["data"],
                 mimetype="application/vnd.apache.arrow.stream",
             )
+        # The JSON payload carries the generated SQL under ``query``. Apply the
+        # same redaction as ``/api/v1/chart/data``: the SQL is returned only to
+        # principals with "can view query on Dashboard".
+        redact_sensitive_query_fields(queries)
         response = make_response(
             json.dumps(
                 {"result": queries},
