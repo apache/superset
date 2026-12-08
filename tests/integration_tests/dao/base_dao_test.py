@@ -360,7 +360,6 @@ def test_base_dao_create_with_item(app_context: Session) -> None:
     assert created.username == "created_with_item"
     assert created.first_name == "Created"
 
-    # Verify it's in the session
     assert created in db.session
 
     # Commit and verify it persists

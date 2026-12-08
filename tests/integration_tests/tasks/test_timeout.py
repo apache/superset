@@ -161,11 +161,9 @@ class TestTimeoutHandling(SupersetTestCase):
             args=[str(task_obj.uuid), "test_timeout_abortable", (), {}]
         )
 
-        # Verify execution completed
         assert result.successful()
         assert result.result["status"] == TaskStatus.TIMED_OUT.value
 
-        # Verify abort handler was called
         assert _handler_state["abort_called"]
 
     def test_user_abort_results_in_aborted_status(self) -> None:

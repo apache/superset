@@ -64,7 +64,6 @@ class TestTagCreationMySQLCompatibility(SupersetTestCase):
         # Create tag using get_tag function
         tag = get_tag(tag_name, db.session, TagType.custom)
 
-        # Verify the tag was created
         assert tag is not None, "Tag should be created"
         assert tag.id is not None, "Tag should have an ID after creation"
 
@@ -123,7 +122,6 @@ class TestTagCreationMySQLCompatibility(SupersetTestCase):
 
         db.session.commit()
 
-        # Verify all tags were created successfully
         assert len(created_tags) == len(tag_names), "All tags should be created"
 
         for tag_name in tag_names:
@@ -207,7 +205,6 @@ class TestTagCreationMySQLCompatibility(SupersetTestCase):
 
         db.session.commit()
 
-        # Verify in database
         retrieved_tag = db.session.query(Tag).filter_by(name=expected_name).first()
         assert retrieved_tag is not None, "Tag should exist with stripped name"
 

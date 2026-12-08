@@ -86,7 +86,6 @@ def test_results_backend_write_failure(
             log_params=dict(),  # noqa: C408
         )
 
-    # Verify exception message
     assert "Failed to store query results" in str(exc_info.value.error.message)
 
     # Refresh query from database to get updated state
