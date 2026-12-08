@@ -19,8 +19,12 @@
 import codecs
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
-from superset.commands.streaming_export.base import encode_csv_stream
+from superset.commands.streaming_export.base import (
+    _is_customer_caused_db_error,
+    encode_csv_stream,
+)
 
 
 def test_encode_csv_stream_writes_bom_once() -> None:
@@ -49,3 +53,28 @@ def test_encode_csv_stream_uses_configured_encoding(encoding: str) -> None:
     data = b"".join(encode_csv_stream(chunks, encoding))
 
     assert data == "".join(chunks).encode(encoding)
+
+
+def test_is_customer_caused_db_error_matches_account_suspension() -> None:
+    """A Snowflake billing-suspension error is flagged as customer-caused."""
+    ex = OperationalError(
+        "SELECT 1",
+        {},
+        Exception(
+            "000666 (57014): Your account is suspended due to lack of payment method."
+        ),
+    )
+
+    assert _is_customer_caused_db_error(ex) is True
+
+
+def test_is_customer_caused_db_error_ignores_other_db_errors() -> None:
+    """A generic DBAPI error is not flagged as customer-caused."""
+    ex = OperationalError("SELECT 1", {}, Exception("connection reset by peer"))
+
+    assert _is_customer_caused_db_error(ex) is False
+
+
+def test_is_customer_caused_db_error_ignores_non_dbapi_errors() -> None:
+    """Non-DBAPIError exceptions (e.g. plain bugs) are never flagged."""
+    assert _is_customer_caused_db_error(ValueError("boom")) is False

@@ -131,10 +131,14 @@ def test_get_default_instructions_read_form_data_before_write() -> None:
 
 
 def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
-    """Copying a semantic-view chart targets view_id, not dataset_id."""
+    """Copies retain the source family instead of rebuilding a generate config."""
     flat = " ".join(get_default_instructions().split())
 
-    assert 'view_id=<datasource_id> when datasource_type is "semantic_view"' in flat
+    assert "use duplicate_chart" in flat
+    assert "Omit config for an exact copy" in flat
+    assert "Semantic overrides follow update_chart validation" in flat
+    assert "IDENTICAL preview config" in flat
+    assert "a config rebuilt from its form_data" not in flat
 
 
 def _mock_flask_config(app_name: str) -> MagicMock:
