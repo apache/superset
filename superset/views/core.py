@@ -279,9 +279,11 @@ class Superset(BaseSupersetView):
 
         form_data["datasource"] = str(datasource_id) + "__" + cast(str, datasource_type)
 
-        # On explore, merge legacy and extra filters into the form data
+        # On explore, merge legacy and extra filters into the form data. The
+        # datasource scopes a dashboard time range to the chart's time columns,
+        # as the Explore API does.
         utils.convert_legacy_filters_into_adhoc(form_data)
-        utils.merge_extra_filters(form_data)
+        utils.merge_extra_filters(form_data, datasource)
 
         # merge request url params
         if request.method == "GET":

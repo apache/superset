@@ -404,3 +404,30 @@ def test_get_explore_falls_through_on_failed_cache_write(
         query_string={"form_data": json.dumps({"datasource": "7__table"})},
     ):
         assert get_explore_redirect_url() is None
+
+
+def test_post_explore_scopes_the_time_range_with_the_datasource(
+    mocker: MockerFixture,
+) -> None:
+    """The legacy Explore view merges dashboard filters as the Explore API does.
+
+    With the datasource, a dashboard time range lands on the chart's time
+    columns (#39681) instead of on every temporal filter.
+    """
+    from superset.views import core as views_core
+
+    merge = mocker.spy(views_core.utils, "merge_extra_filters")
+    form_data: dict[str, Any] = {
+        "datasource": "7__table",
+        "viz_type": "echarts_timeseries_bar",
+        "x_axis": "ds",
+        "adhoc_filters": [],
+        "extra_form_data": {"time_range": "Last week"},
+    }
+    with current_app.test_request_context(
+        "/explore/", method="POST", data={"form_data": json.dumps(form_data)}
+    ):
+        inspect.unwrap(Superset.explore)(Superset())
+    datasource = views_core.DatasourceDAO.get_datasource.return_value  # type: ignore[attr-defined]
+    assert merge.call_count == 1
+    assert merge.call_args.args[1:] == (datasource,)

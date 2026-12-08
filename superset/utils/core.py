@@ -1411,15 +1411,21 @@ def merge_extra_form_data(  # noqa: C901
         if adhoc_filter.get("operator") == FilterOperator.TEMPORAL_RANGE
     ]
 
-    targets, time_filter, scoped, inserts = _time_range_target_filters(
-        form_data,
-        temporal_filters,
-        time_range,
-        granularity_sqla_override,
-        append_filters,
-        datasource,
-        chart_form_data,
-        append_adhoc_filters,
+    # Without temporal filters, only the filters the factory adds need the
+    # chart's time columns, so the datasource's columns are not read otherwise.
+    targets, time_filter, scoped, inserts = (
+        _time_range_target_filters(
+            form_data,
+            temporal_filters,
+            time_range,
+            granularity_sqla_override,
+            append_filters,
+            datasource,
+            chart_form_data,
+            append_adhoc_filters,
+        )
+        if temporal_filters or insert_filters
+        else ([], None, datasource is not None, [])
     )
     for temporal_filter in targets:
         _update_existing_temporal_filter(
