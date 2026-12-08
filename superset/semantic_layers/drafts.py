@@ -135,12 +135,17 @@ def _draft_target(
     from superset.semantic_layers.models import SemanticLayer
 
     target_id = data["semantic_layer_uuid"]
-    lock_resource(db.session.connection(), SemanticLayer.__table__, target_id)
+    statement = select(SemanticLayer).where(SemanticLayer.uuid == target_id)
+    target = db.session.scalar(statement)
+    if target is None or not current_user_can_modify_object(target):
+        raise ValueError("Connection is unavailable")
+    target.raise_for_access()
+    shared = target.credential_generation is not None
+    lock_resource(
+        db.session.connection(), SemanticLayer.__table__, target_id, shared=shared
+    )
     target = db.session.scalar(
-        select(SemanticLayer)
-        .where(SemanticLayer.uuid == target_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
+        statement.with_for_update(read=shared).execution_options(populate_existing=True)
     )
     if target is None or not current_user_can_modify_object(target):
         raise ValueError("Connection is unavailable")
@@ -152,6 +157,7 @@ def _draft_target(
     ):
         raise ValueError("Connection changed while this dialog was open; reopen it")
     if target.credential_generation is None:
+        lock_resource(db.session.connection(), SemanticLayer.__table__, target_id)
         target.credential_generation = uuid4()
     return target
 

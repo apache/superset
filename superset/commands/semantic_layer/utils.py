@@ -40,7 +40,13 @@ def validate_configuration(
 ) -> None:
     """Validate provider configuration without exposing values in error traces."""
     try:
-        layer_class.configuration_class.model_validate(configuration)
+        parsed = layer_class.configuration_class.model_validate(configuration)
+        from superset_core.semantic_layers.oauth2 import OAuth2Config
+
+        from superset.semantic_layers.oauth2_client import _binding
+
+        if isinstance(oauth := layer_class.get_oauth2_config(parsed), OAuth2Config):
+            _binding(oauth)
     except ValidationError as ex:
         # Messages and context can contain credentials even when input is omitted.
         # Retain only structural paths and error codes, never the original cause.

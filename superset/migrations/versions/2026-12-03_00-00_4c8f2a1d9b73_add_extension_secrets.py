@@ -18,7 +18,7 @@
 """Create private OAuth credentials and configuration drafts.
 
 Revision ID: 4c8f2a1d9b73
-Revises: d8b11b8e1abb
+Revises: 8e42487476ee, c74a534819bf
 Create Date: 2026-12-03 00:00:00.000000
 """
 
@@ -33,7 +33,7 @@ from superset.extensions import encrypted_field_factory
 from superset.migrations.shared.utils import create_index, create_table, drop_table
 
 revision = "4c8f2a1d9b73"
-down_revision = "d8b11b8e1abb"
+down_revision = ("8e42487476ee", "c74a534819bf")
 
 
 def _audit_columns() -> list[sa.Column]:

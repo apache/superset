@@ -28,7 +28,7 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
-from sqlalchemy import create_engine, select
+from sqlalchemy import Column, create_engine, Integer, MetaData, select, Table
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
@@ -44,6 +44,10 @@ from tests.unit_tests.extensions.storage.conftest import create_context, set_use
 def secret_engine(tmp_path: Path) -> Iterator[Engine]:
     """Use independent connections, as web requests and workers do."""
     engine = create_engine(f"sqlite:///{tmp_path / 'private.db'}")
+    users = Table("ab_user", MetaData(), Column("id", Integer, primary_key=True))
+    users.create(engine)
+    with engine.begin() as connection:
+        connection.execute(users.insert(), [{"id": 42}, {"id": 43}])
     ExtensionSecret.__table__.create(engine)
     yield engine
     engine.dispose()
@@ -87,6 +91,7 @@ def test_credentials_progress_with_an_exhausted_request_pool(
         assert isolated.pool is not engine.pool
         assert isolated.pool.size() == engine.pool.size() == 1
         assert isolated is credential_bind(outer, ExtensionSecret)
+        assert list(isolated.dispatch.engine_connect)
         SecretsState.set("token", "committed")
         assert SecretsState.get("token") == "committed"
         # Exceptions in an independent write return its pool slot and leave
@@ -95,6 +100,11 @@ def test_credentials_progress_with_an_exhausted_request_pool(
             SecretsState.set("token", "x" * 65537)
         assert isolated.pool.checkedout() == 0
         assert engine.pool.checkedout() == 1
+        with isolated.connect() as connection:
+            stale_connection = connection.connection.dbapi_connection
+        # Simulate a server closing a socket after it returned to the pool.
+        stale_connection.close()
+        assert SecretsState.get("token") == "committed"
         outer.rollback()
         assert SecretsState.get("token") == "committed"
         isolated.dispose()

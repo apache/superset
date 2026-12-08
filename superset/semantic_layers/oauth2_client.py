@@ -370,7 +370,10 @@ def configuration_actions(
         tokens = SecretsState.get(TOKEN_KEY) if semantic_secret_resource.get() else None
     except ValueError:
         tokens = None
-    connected = bool(tokens and tokens.get("binding") == _binding(config))
+    try:
+        connected = bool(tokens and tokens.get("binding") == _binding(config))
+    except ValueError:
+        connected = False
     return [
         SemanticLayerAction(
             id="oauth2",

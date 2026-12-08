@@ -16,7 +16,10 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useDispatch, useSelector } from 'react-redux';
+import { useEffect, useRef } from 'react';
+
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
 import { ExplorePageState } from 'src/explore/types';
 import { RootState } from 'src/dashboard/types';
@@ -25,27 +28,273 @@ import { triggerQuery } from 'src/components/Chart/chartAction';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { UNSAVED_CHART_ID } from 'src/explore/constants';
 import { api } from 'src/hooks/apiResources/queryApi';
-import useOAuth2Completion from 'src/hooks/useOAuth2Completion';
 import { t } from '@apache-superset/core/translation';
 import { QueryResponse } from '@superset-ui/core';
 
 import type { ErrorMessageComponentProps } from './types';
 import { ErrorAlert } from './ErrorAlert';
 
+const OAUTH_CHANNEL_NAME = 'oauth';
+const OAUTH_STORAGE_EVENT_KEY = 'oauth2_auth_complete';
+
+// A speculative retry can unmount the error while loading. Keep its completion
+// listener alive until a replacement error can retry, or the flow expires.
+interface PendingRetry {
+  tabId: string;
+  tabIds: Set<string>;
+  completedTabId?: string;
+  notify?: () => void;
+  dispose: () => void;
+}
+const pendingRetries = new Map<string, PendingRetry>();
+
+/** Retain issued flow IDs and completion signals across a speculative retry. */
+function rememberRetry(key: string, tabId: string): void {
+  const previous = pendingRetries.get(key);
+  const tabIds = previous?.tabIds ?? new Set<string>();
+  const completedTabId = previous?.completedTabId;
+  tabIds.add(tabId);
+  previous?.dispose();
+  let channel: BroadcastChannel | undefined;
+  let pending: PendingRetry;
+  let expiry: ReturnType<typeof setTimeout>;
+  const complete = (completedTabId?: string) => {
+    if (completedTabId && tabIds.has(completedTabId)) {
+      pending.completedTabId = completedTabId;
+      pending.notify?.();
+    }
+  };
+  const storage = (event: StorageEvent) => {
+    if (event.key === OAUTH_STORAGE_EVENT_KEY && event.newValue) {
+      try {
+        complete((JSON.parse(event.newValue) as { tabId?: string }).tabId);
+      } catch {
+        // Ignore malformed completion messages.
+      }
+    }
+  };
+  pending = {
+    tabId,
+    tabIds,
+    completedTabId,
+    dispose: () => {
+      clearTimeout(expiry);
+      channel?.close();
+      window.removeEventListener('storage', storage);
+      // A stale holder must not drop a newer entry that replaced this one.
+      if (pendingRetries.get(key) === pending) {
+        pendingRetries.delete(key);
+      }
+    },
+  };
+  // Bound listener retention when a retry succeeds or the operation is abandoned.
+  expiry = setTimeout(() => pending.dispose(), 5 * 60 * 1000);
+  pendingRetries.set(key, pending);
+  window.addEventListener('storage', storage);
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(OAUTH_CHANNEL_NAME);
+      channel.onmessage = event => complete(event.data?.tabId);
+    }
+  } catch {
+    // The storage listener also works when BroadcastChannel is restricted.
+  }
+}
+
 interface OAuth2RedirectExtra {
   url: string;
   tab_id: string;
+  redirect_uri?: string;
 }
 
+/*
+ * The OAuth2 tab can only signal completion over same-origin channels. If the
+ * callback is served from another origin (e.g. `DATABASE_OAUTH2_REDIRECT_URI`
+ * points at a canonical hostname while the user browses an alias), no signal
+ * will ever reach this tab.
+ */
+const isCrossOriginCallback = (redirectUri?: string): boolean => {
+  if (!redirectUri) {
+    return false;
+  }
+  try {
+    return (
+      new URL(redirectUri, window.location.href).origin !==
+      window.location.origin
+    );
+  } catch {
+    return false;
+  }
+};
+
+/*
+ * Component for starting OAuth2 dance.
+ *
+ * When a user without credentials tries to access a database that supports OAuth2, the
+ * backend will raise an exception with the custom error `OAUTH2_REDIRECT`. This will
+ * cause the frontend to display this component, which informs the user that they need
+ * to authenticate in order to access the data.
+ *
+ * The component has a URL that is used to start the OAuth2 dance for the given
+ * database. When the user clicks the link a new browser tab will open, where they can
+ * authorize Superset to access the data. Once authorization is successful the user will
+ * be redirected back to Superset, and their personal access token is stored, so it can
+ * be used in subsequent connections. If a refresh token is also present in the response,
+ * it will also be stored.
+ *
+ * After the token has been stored, the opened tab will broadcast a message to the
+ * original tab and close itself. This component, running on the original tab, listens
+ * for same-origin BroadcastChannel and storage notifications and re-runs the query
+ * for the user once it receives the success message — be it in SQL Lab, Explore, or
+ * a dashboard. Both tabs share a "tab ID" (a UUID generated by the backend) which is
+ * echoed back so the original tab only reacts to its own OAuth2 flow.
+ *
+ * When the callback lives on a different origin those channels can't deliver the
+ * message, so instead the query is re-run once the user comes back to this tab
+ * after following the authorization link.
+ */
 function OAuth2RedirectPrompt({
   error,
   closable,
   onComplete,
+  retryKey,
 }: ErrorMessageComponentProps<OAuth2RedirectExtra> & {
-  onComplete: () => void | boolean;
+  onComplete: () => boolean | void;
+  retryKey: string;
 }) {
   const { extra, level } = error;
-  useOAuth2Completion(extra.tab_id, onComplete);
+  const lastHandledTabIdRef = useRef<string>();
+  const awaitingReturnRef = useRef(false);
+  const crossOriginCallback = isCrossOriginCallback(extra.redirect_uri);
+  const completionRef = useRef(onComplete);
+  completionRef.current = onComplete;
+  useEffect(() => {
+    let handled = false;
+    const rerun = () => completionRef.current() !== false;
+    let pending = pendingRetries.get(retryKey);
+    const handleOAuthComplete = (tabId?: string) => {
+      // The original prompt may still be mounted while a speculative retry is
+      // running (or after success). Only a replacement error proves it needs a retry.
+      if (
+        pending?.tabId === extra.tab_id &&
+        tabId &&
+        pending.tabIds.has(tabId)
+      ) {
+        pending.completedTabId = tabId;
+        return;
+      }
+      if (
+        (tabId !== extra.tab_id &&
+          (!tabId ||
+            !pending?.tabIds.has(tabId) ||
+            pendingRetries.get(retryKey) !== pending)) ||
+        !tabId ||
+        tabId === lastHandledTabIdRef.current ||
+        handled
+      ) {
+        return;
+      }
+      if (rerun()) {
+        handled = true;
+        lastHandledTabIdRef.current = tabId;
+        awaitingReturnRef.current = false;
+        pending?.dispose();
+      }
+    };
+    const retryPending = () => handleOAuthComplete(pending?.completedTabId);
+    if (pending) {
+      pending.notify = retryPending;
+      if (pending.completedTabId) {
+        retryPending();
+      }
+    }
+
+    // `BroadcastChannel` may exist on `window` but throw at construction time
+    // in restricted contexts; fall back to the storage listener if so.
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(OAUTH_CHANNEL_NAME);
+        channel.onmessage = event => {
+          handleOAuthComplete(event.data?.tabId);
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== OAUTH_STORAGE_EVENT_KEY || !event.newValue) {
+        return;
+      }
+
+      try {
+        const message = JSON.parse(event.newValue) as { tabId?: string };
+        handleOAuthComplete(message.tabId);
+      } catch {
+        // ignore malformed storage payloads
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+
+    // Cross-origin callback: re-run once the user returns to this tab after
+    // following the authorization link. Leaving is detected by the tab being
+    // hidden (new tab) or losing focus (separate window).
+    let leftAfterClick = false;
+    const handleLeave = () => {
+      if (awaitingReturnRef.current) {
+        leftAfterClick = true;
+      }
+    };
+    const handleReturn = () => {
+      if (
+        !leftAfterClick ||
+        !awaitingReturnRef.current ||
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      // Returning is only a speculative retry: authorization may still be in
+      // progress. Do not consume a later confirmed completion notification.
+      if (!handled && lastHandledTabIdRef.current !== extra.tab_id) {
+        rememberRetry(retryKey, extra.tab_id);
+        pending = pendingRetries.get(retryKey);
+        if (pending) {
+          pending.notify = retryPending;
+        }
+        if (!rerun()) {
+          pendingRetries.get(retryKey)?.dispose();
+          return;
+        }
+      }
+      awaitingReturnRef.current = false;
+      leftAfterClick = false;
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleLeave();
+      } else {
+        handleReturn();
+      }
+    };
+    if (crossOriginCallback) {
+      window.addEventListener('blur', handleLeave);
+      window.addEventListener('focus', handleReturn);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      if (pending?.notify === retryPending) {
+        pending.notify = undefined;
+      }
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('blur', handleLeave);
+      window.removeEventListener('focus', handleReturn);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      channel?.close();
+    };
+  }, [extra.tab_id, crossOriginCallback, retryKey]);
 
   const body = (
     <p>
@@ -57,7 +306,14 @@ function OAuth2RedirectPrompt({
   const subtitle = (
     <>
       {t('You need to')}{' '}
-      <a href={extra.url} target="_blank" rel="noreferrer">
+      <a
+        href={extra.url}
+        target="_blank"
+        rel="noreferrer"
+        onClick={() => {
+          awaitingReturnRef.current = true;
+        }}
+      >
         {t('provide authorization')}
       </a>{' '}
       {t('in order to run this operation.')}
@@ -81,6 +337,7 @@ function OAuth2RedirectMessageWithRedux({
   source,
   closable,
   errorMitigationFunction,
+  oauth2RetryKey,
 }: ErrorMessageComponentProps<OAuth2RedirectExtra>) {
   // state needed for re-running the SQL Lab query
   const queries = useSelector<
@@ -114,7 +371,20 @@ function OAuth2RedirectMessageWithRedux({
     state => state.dashboardInfo?.id,
   );
 
-  const dispatch = useDispatch();
+  // Scoped callers supply a stable key across loading/error remounts. The
+  // built-in CRUD retry invalidates the same metadata tags for every caller.
+  const retryKey = JSON.stringify([
+    source,
+    oauth2RetryKey ??
+      (source === 'sqllab'
+        ? qe?.id
+        : source === 'explore'
+          ? chartId
+          : source === 'dashboard'
+            ? dashboardId
+            : 'metadata'),
+  ]);
+  const dispatch = useAppDispatch();
   const handleComplete = () => {
     if (errorMitigationFunction) {
       errorMitigationFunction();
@@ -143,32 +413,11 @@ function OAuth2RedirectMessageWithRedux({
       error={error}
       closable={closable}
       onComplete={handleComplete}
+      retryKey={retryKey}
     />
   );
 }
 
-/*
- * Component for starting OAuth2 dance.
- *
- * When a user without credentials tries to access a database that supports OAuth2, the
- * backend will raise an exception with the custom error `OAUTH2_REDIRECT`. This will
- * cause the frontend to display this component, which informs the user that they need
- * to authenticate in order to access the data.
- *
- * The component has a URL that is used to start the OAuth2 dance for the given
- * database. When the user clicks the link a new browser tab will open, where they can
- * authorize Superset to access the data. Once authorization is successful the user will
- * be redirected back to Superset, and their personal access token is stored, so it can
- * be used in subsequent connections. If a refresh token is also present in the response,
- * it will also be stored.
- *
- * After the token has been stored, the opened tab will broadcast a message to the
- * original tab and close itself. This component, running on the original tab, listens
- * for same-origin BroadcastChannel and storage notifications and re-runs the query
- * for the user once it receives the success message — be it in SQL Lab, Explore, or
- * a dashboard. Both tabs share a "tab ID" (a UUID generated by the backend) which is
- * echoed back so the original tab only reacts to its own OAuth2 flow.
- */
 export function OAuth2RedirectMessage(
   props: ErrorMessageComponentProps<OAuth2RedirectExtra>,
 ) {
@@ -177,6 +426,10 @@ export function OAuth2RedirectMessage(
       <OAuth2RedirectPrompt
         {...props}
         onComplete={props.errorMitigationFunction}
+        retryKey={JSON.stringify([
+          props.source,
+          props.oauth2RetryKey ?? 'metadata',
+        ])}
       />
     );
   }

@@ -17,10 +17,55 @@
 
 """Transaction-lifetime resource locks shared by credentials and lifecycle work."""
 
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import false, select, Table, update
 from sqlalchemy.engine import Connection
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from superset.semantic_layers.models import SemanticLayer
+
+
+def initialize_generation(layer: "SemanticLayer", session: "Session") -> UUID:
+    """Commit a legacy layer's generation before exposing an editor baseline."""
+    from uuid import uuid4
+
+    from sqlalchemy.orm import Session
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    from superset.extensions.storage.connection import credential_bind
+    from superset.semantic_layers.models import SemanticLayer
+
+    if layer.credential_generation is not None:
+        return layer.credential_generation
+    with Session(bind=credential_bind(session, SemanticLayer)) as independent:
+        lock_resource(independent.connection(), SemanticLayer.__table__, layer.uuid)
+        independent.execute(
+            update(SemanticLayer)
+            .where(
+                SemanticLayer.uuid == layer.uuid,
+                SemanticLayer.credential_generation.is_(None),
+            )
+            .values(credential_generation=uuid4())
+        )
+        snapshot = independent.execute(
+            select(
+                SemanticLayer.credential_generation,
+                SemanticLayer.configuration,
+                SemanticLayer.type,
+            ).where(SemanticLayer.uuid == layer.uuid)
+        ).first()
+        if snapshot is None:
+            raise ValueError("Connection is unavailable")
+        independent.commit()  # pylint: disable=consider-using-transaction
+    # Keep the configuration and its baseline from the same locked snapshot,
+    # including when a concurrent writer initialized the generation first.
+    for name in ("credential_generation", "configuration", "type"):
+        set_committed_value(layer, name, getattr(snapshot, name))
+    return snapshot.credential_generation
 
 
 def reserve_sqlite_writer(connection: Connection, table: Table) -> None:

@@ -108,9 +108,13 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
         return SecretScope(extension_id, user_id, "extension", "extension")
     if not resource:
         raise ValueError("Save or create a private draft before accessing credentials")
+    resource = str(UUID(resource))
     from superset.semantic_layers.drafts import load_draft
     from superset.semantic_layers.models import SemanticLayer
-    from superset.semantic_layers.resource_lock import lock_resource
+    from superset.semantic_layers.resource_lock import (
+        lock_resource,
+        reserve_sqlite_writer,
+    )
 
     statement = select(SemanticLayer).where(SemanticLayer.uuid == UUID(resource))
     layer = session.scalar(statement)
@@ -145,6 +149,10 @@ def _scope(session: Session, *, lock: bool = False) -> SecretScope:
                 .values(credential_generation=uuid4())
             )
             session.commit()  # pylint: disable=consider-using-transaction
+            if lock:
+                # Initialization ended BEGIN IMMEDIATE. Re-reserve the writer
+                # before the recursive lookup can establish a read snapshot.
+                reserve_sqlite_writer(session.connection(), SemanticLayer.__table__)
             return _scope(session, lock=lock)
         return SecretScope(
             extension_id, user_id, resource, str(layer.credential_generation)
@@ -227,7 +235,19 @@ def locked_secret(key: str) -> Iterator[tuple[Session, ExtensionSecret, SecretSc
                     .with_for_update()
                     .execution_options(populate_existing=True)
                 )
-                if entry is None:
+                if entry is None or (
+                    entry.extension_id,
+                    entry.user_fk,
+                    entry.resource,
+                    entry.generation,
+                    entry.key,
+                ) != (
+                    scope.extension_id,
+                    scope.user_fk,
+                    scope.resource,
+                    scope.generation,
+                    key,
+                ):
                     raise StaleDataError("Credential changed during lookup")
         except (IntegrityError, StaleDataError):
             # This retry owns a fresh session, independent of the request transaction.

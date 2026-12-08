@@ -53,6 +53,8 @@ def credential_bind(session: Session, mapper: type[Any]) -> Engine:
             engines.clear()
             state["pid"] = os.getpid()
         if source not in engines:
+            from superset.utils.core import pessimistic_connection_handling
+
             engines[source] = Engine(
                 pool=source.pool.recreate(),
                 dialect=source.dialect,
@@ -60,4 +62,5 @@ def credential_bind(session: Session, mapper: type[Any]) -> Engine:
                 execution_options=source.get_execution_options(),
                 hide_parameters=source.hide_parameters,
             )
+            pessimistic_connection_handling(engines[source])
         return engines[source]
