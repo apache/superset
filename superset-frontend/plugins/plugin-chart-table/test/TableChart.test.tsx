@@ -3952,7 +3952,7 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
     const [, tbody] = screen.getAllByRole('rowgroup');
     fireEvent.contextMenu(tbody.querySelectorAll('td')[0]);
 
-    const [, , { drillToDetail, drillBy }] = onContextMenu.mock.calls[0];
+    const [[, , { drillToDetail, drillBy }]] = onContextMenu.mock.calls;
     return {
       drillToDetail: drillToDetail.find((f: any) => f.col === '__timestamp'),
       drillBy: drillBy.filters.find((f: any) => f.col === '__timestamp'),

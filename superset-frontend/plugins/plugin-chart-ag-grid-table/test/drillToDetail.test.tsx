@@ -179,7 +179,7 @@ test('right-clicking a temporal cell includes the selected grain in drillBy', as
     },
   });
 
-  const [, , filters] = onContextMenu.mock.calls[0];
+  const [[, , filters]] = onContextMenu.mock.calls;
   expect(filters.drillBy).toEqual({
     filters: [
       {
@@ -234,7 +234,7 @@ test('right-clicking a second temporal dimension preserves grain in crossFilter 
     },
   });
 
-  const [, , filters] = onContextMenu.mock.calls[0];
+  const [[, , filters]] = onContextMenu.mock.calls;
   expect(filters.crossFilter.dataMask.extraFormData.filters).toEqual([
     {
       col: 'StartDate',
