@@ -5092,6 +5092,11 @@ msgstr ""
 msgid "Dark mode"
 msgstr ""
 
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
+msgstr ""
+
 msgid "Dashboard"
 msgstr ""
 
