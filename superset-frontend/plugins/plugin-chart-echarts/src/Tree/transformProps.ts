@@ -78,7 +78,7 @@ export default function transformProps(
   } = chartProps;
   const refs: Refs = {};
   const { setDataMask = () => {}, onContextMenu } = hooks ?? {};
-  const queryData = queriesData[0];
+  const [queryData] = queriesData;
   const data: TreeDataRecord[] = queryData?.data || [];
   const coltypeMapping = getColtypesMapping({
     coltypes: queryData?.coltypes ?? [],
