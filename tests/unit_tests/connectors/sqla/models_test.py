@@ -3132,3 +3132,121 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "main",
             JinjaTemplateProcessor(database=database, table=table),
         )
+
+
+def test_get_templatable_statements_covers_every_rendered_snippet(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    """
+    Every snippet ``get_sqla_query`` passes to the template processor must come
+    from ``get_templatable_statements``. Both cache-key guards (per-user macros
+    and IN value order) trust that list, so a site missing from it could let two
+    requests that render different SQL share a cache entry.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[SimpleNamespace(id=1, clause="rls_col = 1", group_key=None)],
+    )
+    table = SqlaTable(
+        table_name="t",
+        sql="SELECT * FROM base",
+        fetch_values_predicate="fv = 1",
+        main_dttm_col="ds",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="ds", type="TIMESTAMP", is_dttm=True, expression="ds_expr"
+            ),
+            TableColumn(column_name="country", type="VARCHAR"),
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="calc_expr",
+                verbose_name="Calc",
+            ),
+            TableColumn(column_name="num", type="INT"),
+        ],
+        metrics=[SqlMetric(metric_name="saved", expression="SUM(num)")],
+    )
+    rendered: list[str] = []
+    get_processor = SqlaTable.get_template_processor
+
+    def recording_processor(self: SqlaTable, **kwargs: Any) -> Any:
+        processor = get_processor(self, **kwargs)
+        process_template = processor.process_template
+
+        def record(sql: str, **process_kwargs: Any) -> str:
+            rendered.append(sql)
+            return process_template(sql, **process_kwargs)
+
+        processor.process_template = record  # type: ignore[method-assign]
+        return processor
+
+    mocker.patch.object(SqlaTable, "get_template_processor", recording_processor)
+    query_obj: dict[str, Any] = {
+        "granularity": "ds",
+        "columns": [
+            "calc",
+            {"label": "ac", "sqlExpression": "adhoc_col", "expressionType": "SQL"},
+        ],
+        "metrics": [
+            "saved",
+            {"expressionType": "SQL", "sqlExpression": "SUM(am)", "label": "am"},
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "SUM",
+                "column": {"column_name": "calc"},
+                "label": "sm",
+            },
+        ],
+        "orderby": [
+            (
+                {"expressionType": "SQL", "sqlExpression": "MAX(om)", "label": "om"},
+                False,
+            )
+        ],
+        "series_limit": 5,
+        "series_limit_metric": {
+            "expressionType": "SQL",
+            "sqlExpression": "MAX(slm)",
+            "label": "slm",
+        },
+        "filter": [
+            {"col": "Calc", "op": "IN", "val": ["a"]},
+            {"col": "country", "op": "IN", "val": ["x"]},
+        ],
+        "extras": {"where": "w = 1", "having": "SUM(h) > 0"},
+        "is_timeseries": True,
+        "row_limit": 10,
+        "apply_fetch_values_predicate": True,
+    }
+
+    table.get_query_str_extended(query_obj)  # type: ignore[arg-type]
+
+    statements = table.get_templatable_statements(query_obj)  # type: ignore[arg-type]
+    assert rendered
+    # Some snippets are validated wrapped in ``SELECT ...`` first, so match by
+    # containment rather than equality.
+    assert [
+        sql for sql in rendered if not any(stmt in sql for stmt in statements)
+    ] == []
+    # Every kind of snippet in the query was rendered, so the check is not vacuous.
+    for snippet in (
+        "SELECT * FROM base",
+        "fv = 1",
+        "ds_expr",
+        "calc_expr",
+        "adhoc_col",
+        "SUM(num)",
+        "SUM(am)",
+        "MAX(om)",
+        "MAX(slm)",
+        "w = 1",
+        "SUM(h) > 0",
+        "rls_col = 1",
+    ):
+        assert any(snippet in sql for sql in rendered), snippet

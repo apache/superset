@@ -767,8 +767,14 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # detected on the sort keys, not ``==``, since ``1 == 1.0 == True``.
         # Lists that mix value types keep their order: SQLAlchemy types an IN
         # bind from its first value, so ``[1, 1.5]`` renders ``IN (1, 1)`` while
-        # ``[1.5, 1]`` renders ``IN (1.5, 1)``. A configured SQL_QUERY_MUTATOR
-        # also sees the original order; one that reads it is not supported here.
+        # ``[1.5, 1]`` renders ``IN (1.5, 1)``. Strings count as two types,
+        # ASCII and not: the first value picks ``String`` or ``Unicode``, and on
+        # SQL Server only ``Unicode`` gets the ``N'...'`` prefix. A configured
+        # SQL_QUERY_MUTATOR also sees the original order; one that reads it is
+        # not supported here.
+        def literal_kind(value: Any) -> tuple[type, bool | None]:
+            return type(value), value.isascii() if isinstance(value, str) else None
+
         set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
         normalized_filter: list[Any] = []
         reordered = False
@@ -777,7 +783,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if (
                 str(flt.get("op")).upper() in set_ops
                 and isinstance(val, list)
-                and len({type(value) for value in val}) == 1
+                and len({literal_kind(value) for value in val}) == 1
             ):
                 keys = [sort_key(value) for value in val]
                 if keys != sorted(keys):
@@ -890,8 +896,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return True
         try:
             return bool(may_matter(self.to_dict()))
-        except Exception:  # noqa: BLE001  pylint: disable=broad-except
-            logger.warning(
+        except Exception:  # pylint: disable=broad-except
+            logger.debug(
                 "Could not check whether filter value order matters; "
                 "keeping it in the cache key",
                 exc_info=True,

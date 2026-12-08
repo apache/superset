@@ -562,7 +562,7 @@ def test_cache_key_leaves_scalar_in_filter_value_as_is(
             [datetime(2020, 1, 1), datetime(2019, 1, 1)],
             [datetime(2019, 1, 1), datetime(2020, 1, 1)],
         ),
-        ([["x", 1], ["y"]], [["y"], ["x", 1]]),
+        (["日本", "한국"], ["한국", "日本"]),
     ],
 )
 def test_cache_key_ignores_in_filter_value_order_for_any_value_type(
@@ -584,6 +584,8 @@ def test_cache_key_ignores_in_filter_value_order_for_any_value_type(
         # 1 == 1.0 == True, so the types must be compared, not the values.
         ([1, True], [True, 1]),
         ([1, 1.0, "1"], ["1", 1.0, 1]),
+        # The first string picks String or Unicode, which differ on SQL Server.
+        (["a", "日本"], ["日本", "a"]),
     ],
 )
 def test_cache_key_keeps_in_filter_value_order_for_mixed_value_types(
@@ -609,6 +611,22 @@ def test_mixed_int_float_in_list_renders_differently_by_order() -> None:
         return str(clause.compile(compile_kwargs={"literal_binds": True}))
 
     assert render([1, 1.5]) != render([1.5, 1])
+
+
+def test_ascii_and_non_ascii_in_list_renders_differently_by_order() -> None:
+    """On SQL Server only a first non-ASCII string gives every value ``N'...'``."""
+    from sqlalchemy.dialects import mssql
+
+    def render(values: list[str]) -> str:
+        clause = sa.literal_column("c").in_(values)
+        return str(
+            clause.compile(
+                dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+
+    assert render(["a", "日本"]) == "c IN ('a', '日本')"
+    assert render(["日本", "a"]) == "c IN (N'日本', N'a')"
 
 
 def test_cache_key_keeps_in_filter_value_order_with_time_offsets(

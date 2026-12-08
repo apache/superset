@@ -269,7 +269,7 @@ def test_query_cache_key_in_filter_order_keeps_isolation(
     datasource.changed_on = None
     datasource.filter_value_order_may_matter.return_value = False
 
-    def key(values: list[str], scope: str) -> str | None:
+    def key(values: Any, scope: str) -> str | None:
         datasource.get_extra_cache_keys.return_value = (
             [scope] if isolation == "extra_cache_keys" else []
         )
