@@ -18,6 +18,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   FeatureFlag,
   isFeatureEnabled,
@@ -51,7 +52,7 @@ export default function useChartTimeRangeHold({
   formData: QueryFormData;
   ownState: JsonObject;
 }) {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const chartStatus = chart?.chartStatus;
   const queriesResponse = chart?.queriesResponse;
   const holdMode = useSelector((state: RootState) =>

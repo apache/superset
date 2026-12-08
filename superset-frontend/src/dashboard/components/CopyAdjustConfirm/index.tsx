@@ -18,6 +18,7 @@
  */
 import { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { t } from '@apache-superset/core/translation';
 import { Modal } from '@superset-ui/core/components';
 import { TimeRangeAdjustmentList } from 'src/components/TimeRangeAdjustmentList';
@@ -29,7 +30,7 @@ import { DashboardState, RootState } from 'src/dashboard/types';
 import { SAVE_TYPE_NEWDASHBOARD_ADJUSTED } from 'src/dashboard/util/constants';
 
 const CopyAdjustConfirm = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const copyAdjustConfirmMetadata = useSelector<
     RootState,
     DashboardState['copyAdjustConfirmMetadata']

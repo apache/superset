@@ -18,6 +18,7 @@
  */
 import { useCallback, useEffect, useMemo } from 'react';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   FeatureFlag,
   isFeatureEnabled,
@@ -47,7 +48,7 @@ export type DashboardTimeRangeLimitsState = DashboardTimeRangeLimitsStatus & {
 export default function useDashboardTimeRangeLimits(
   dashboardId: number,
 ): DashboardTimeRangeLimitsState {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const flagOn = isFeatureEnabled(FeatureFlag.TimeRangeLimits);
   const {
     status,

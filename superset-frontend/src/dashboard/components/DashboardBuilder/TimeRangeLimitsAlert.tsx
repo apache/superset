@@ -18,6 +18,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { isEqual } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
@@ -282,7 +283,7 @@ export default function TimeRangeLimitsAlert({
 }: {
   filterBarOpen: boolean;
 }) {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const mode = useSelector<RootState, ChartHoldMode>(selectTimeRangeLimitsMode);
   const dashboardId = useSelector<RootState, number>(
     state => state.dashboardInfo.id,

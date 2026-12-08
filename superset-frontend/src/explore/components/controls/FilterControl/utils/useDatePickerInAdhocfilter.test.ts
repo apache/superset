@@ -120,7 +120,7 @@ test('outside Explore, from a store that visited Explore, the picker gets no lim
     reducerIndex,
   );
   const { result, unmount } = renderPicker(({ children }) =>
-    createElement(Provider, { store }, children),
+    createElement(Provider, { store, children }),
   );
   expect(pickerProps(result.current)).not.toHaveProperty('timeRangeLimits');
   unmount();
