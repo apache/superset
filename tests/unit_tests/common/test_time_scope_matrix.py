@@ -1065,3 +1065,76 @@ def test_drill_samples_of_an_mcp_chart_equal_the_chart(app_context: None) -> Non
         ("created_at", R2),
     ]
     assert drill.filter == chart.filter
+
+
+@pytest.mark.parametrize(
+    ("axis", "states", "always", "mcp_subject"),
+    [
+        # an unbounded saved filter on the x-axis
+        ("ds", (NF, R2, None), False, None),
+        # a bounded saved filter on the x-axis
+        ("ds", (R3, R2, None), False, None),
+        # a filter added on the x-axis
+        ("created_at", (NF, None, R2), False, None),
+        # a declined x-axis
+        ("created_at declined", (NF, None, R2), False, None),
+        # always filter the main datetime column
+        ("created_at", (None, None, R2), True, None),
+        # an MCP-generated chart's time filter column
+        ("categorical", (NF, R2, None), False, "ds"),
+        # a Custom SQL x-axis
+        ("DATE(created_at)", (None, NF, R2), False, None),
+    ],
+    ids=[
+        "unbounded",
+        "bounded",
+        "inserted",
+        "declined",
+        "always",
+        "mcp",
+        "custom-sql",
+    ],
+)
+def test_warmed_query_has_the_live_dashboard_cache_key(
+    app_context: None,
+    axis: str,
+    states: tuple[str | None, str | None, str | None],
+    always: bool,
+    mcp_subject: str | None,
+) -> None:
+    """Cache warm-up fills the key the live dashboard reads for the same chart.
+
+    The live request is what the dashboard sends: the chart's query and form
+    data with the dashboard range. The warmed one is the chart's saved query
+    context with the dashboard's Time Range default applied by
+    ``apply_dashboard_warm_up_context``.
+    """
+    from superset.charts.data.dashboard_filter_context import (
+        apply_dashboard_warm_up_context,
+    )
+    from superset.constants import MCP_DASHBOARD_TIME_FILTER_SUBJECT
+
+    live_case = Case(AXES[axis], "none", states, "native", always)
+    saved_case = Case(AXES[axis], "none", states, "none", always)
+    live_form_data = live_case.form_data()
+    saved_form_data = saved_case.form_data()
+    if mcp_subject:
+        live_form_data[MCP_DASHBOARD_TIME_FILTER_SUBJECT] = mcp_subject
+        saved_form_data[MCP_DASHBOARD_TIME_FILTER_SUBJECT] = mcp_subject
+    saved: dict[str, Any] = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [saved_case.query()],
+        "form_data": saved_form_data,
+    }
+    apply_dashboard_warm_up_context(saved, [], {"time_range": R})
+    with _patched(live_case.dataset()):
+        live = QueryContextFactory().create(
+            datasource={"id": 1, "type": "table"},
+            queries=[live_case.query()],
+            form_data=live_form_data,
+        )
+        warmed = QueryContextFactory().create(**saved)
+        live_key = live.query_cache_key(live.queries[0])
+        warmed_key = warmed.query_cache_key(warmed.queries[0])
+    assert warmed.queries[0].filter == live.queries[0].filter
+    assert warmed_key == live_key
