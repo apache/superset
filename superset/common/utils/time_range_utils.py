@@ -148,12 +148,10 @@ def get_since_until_from_temporal_filter(
             extras=extras,
             time_range_normalizer=time_range_normalizer,
         )
-    except (ValidationError, ValueError, TypeError) as ex:
+    except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
         # marshmallow ``ValidationError``s, which only the query-context
-        # handlers answer 400 for; the rest arrive as a bare ``ValueError``, or
-        # as a ``TypeError`` when an offset-aware bound is compared with an
-        # offset-naive one.
+        # handlers answer 400 for; the rest arrive as a bare ``ValueError``.
         raise QueryObjectValidationError(
             _(
                 "Invalid time range for %(column)s: %(message)s",

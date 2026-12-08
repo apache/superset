@@ -1494,9 +1494,9 @@ def test_get_sqla_query_rejects_a_bad_range_in_a_second_temporal_filter(
             id="reversed range in the last temporal filter",
         ),
         pytest.param(
-            [{"col": "ds", "val": "2024-01-01T00:00:00Z : 2024-12-31"}],
-            "can't compare offset-naive and offset-aware datetimes",
-            id="offset-aware start with an offset-naive end",
+            [{"col": "ds", "val": "2024-02-01T00:00:00Z : 2024-01-01"}],
+            "From date cannot be larger than to date",
+            id="reversed range mixing an offset-aware and an offset-naive bound",
         ),
     ],
 )
@@ -1511,8 +1511,9 @@ def test_processing_time_offsets_rejects_a_bad_temporal_range(
     The two ways a range fails arrive as different exceptions, so both have to
     be caught for the answer to be a 400. A range the parser cannot read raises
     ``TimeRangeParseFailError``, which is a marshmallow ``ValidationError``; a
-    range whose bounds are the wrong way round raises a bare ``ValueError``,
-    and one mixing offset-aware and offset-naive bounds raises a ``TypeError``.
+    range whose bounds are the wrong way round raises a bare ``ValueError``.
+    Bounds mixing an offset-aware and an offset-naive value are ordered by wall
+    clock, so the mixed case is reversed rather than incomparable.
     """
     import pandas as pd
 
@@ -1565,11 +1566,6 @@ def test_processing_time_offsets_rejects_a_bad_temporal_range(
             "2024-02-01 : 2024-01-01",
             "From date cannot be larger than to date",
             id="reversed bounds",
-        ),
-        pytest.param(
-            "2024-01-01 : 2024-12-31T00:00:00+02:00",
-            "can't compare offset-naive and offset-aware datetimes",
-            id="offset-naive start with an offset-aware end",
         ),
     ],
 )

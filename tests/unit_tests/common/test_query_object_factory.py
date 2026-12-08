@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections import UserDict
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import Mock
 
@@ -22,7 +23,6 @@ import pytest
 from pytest import fixture  # noqa: PT013
 
 from superset.common.query_object_factory import QueryObjectFactory
-from superset.exceptions import QueryObjectValidationError
 from tests.common.query_context_generator import QueryContextGenerator
 
 
@@ -329,20 +329,19 @@ class TestQueryObjectFactory:
         # 0 is falsy so it does not propagate — QueryObject default is also 0
         assert query_object.series_limit == 0
 
-    def test_mixed_timezone_time_range_is_a_validation_error(
+    def test_mixed_timezone_time_range_keeps_both_bounds(
         self,
         query_object_factory: QueryObjectFactory,
         raw_query_context: dict[str, Any],
     ) -> None:
         """
-        A range mixing an offset-aware bound with an offset-naive one fails to
-        compare with a ``TypeError``, which is reported as a bad request rather
-        than escaping as a 500.
+        A range mixing an offset-aware bound with an offset-naive one builds a
+        query object, with each bound keeping the offset it was written with.
         """
         raw_query_object = raw_query_context["queries"][0]
         raw_query_object["time_range"] = "2024-01-01T00:00:00Z : 2024-01-02"
-        with pytest.raises(QueryObjectValidationError) as excinfo:
-            query_object_factory.create(
-                raw_query_context["result_type"], **raw_query_object
-            )
-        assert isinstance(excinfo.value.__cause__, TypeError)
+        query_object = query_object_factory.create(
+            raw_query_context["result_type"], **raw_query_object
+        )
+        assert query_object.from_dttm == datetime(2024, 1, 1, tzinfo=timezone.utc)
+        assert query_object.to_dttm == datetime(2024, 1, 2)
