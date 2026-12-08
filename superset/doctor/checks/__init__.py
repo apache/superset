@@ -87,6 +87,10 @@ class Result:
     details: tuple[str, ...] = ()
     check: str = ""
     area: str = ""
+    # A change the UI can apply for this finding, such as {"object_type":
+    # "chart", "object_id": 12, "field": "cache_timeout", "value": 3600};
+    # object_type is "chart" or "dataset". None when there is nothing to apply.
+    action: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "message", redact(self.message))
@@ -135,6 +139,14 @@ def register_check(check: Check) -> Check:
         raise ValueError(f"A check with id {check.id!r} is already registered.")
     CHECKS[check.id] = check
     return check
+
+
+def threshold(name: str, default: Any) -> Any:
+    """
+    ``DOCTOR_THRESHOLDS[name]``, or ``default`` (the constant the config default
+    copies) when an override of ``DOCTOR_THRESHOLDS`` leaves the key out.
+    """
+    return (current_app.config.get("DOCTOR_THRESHOLDS") or {}).get(name, default)
 
 
 def _cache_backend(name: str) -> Any:

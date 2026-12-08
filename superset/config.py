@@ -1728,6 +1728,17 @@ STORE_CACHE_KEYS_IN_METADATA_DB = False
 # only run when asked for.
 DOCTOR_EXTRA_CHECKS: list[Any] = []
 
+# Limits that `superset doctor` checks compare against. Set only the keys you
+# change; a key left out keeps the default below.
+DOCTOR_THRESHOLDS: dict[str, Any] = {
+    # In force mode each auto refresh bypasses the cache for every open viewer,
+    # so dashboards that refresh more often than this (seconds) are reported.
+    "force_refresh_min_seconds": 60,
+    # Newest `logs` row ids read when chart data requests are analyzed. The
+    # table has no index on action, so the scan is bounded by id, not by time.
+    "scan_cap": 200_000,
+}
+
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.
 # Native filter queries use `DATA_CACHE_CONFIG` as their backend, but their TTL can be
 # configured independently here because they often require fresher data (e.g., for

@@ -33,6 +33,7 @@ from superset.doctor.checks import (
     OK,
     register_check,
     Result,
+    threshold,
     WARN,
 )
 from superset.extensions import db
@@ -41,7 +42,8 @@ from superset.extensions import db
 FLASK_CACHING_DEFAULT_TIMEOUT = 300
 # In force mode every auto refresh bypasses the cache, so the database load grows
 # with the number of open viewers. Superset offers 10 and 30 second intervals, so
-# shorter ones are reported as info, not as a warning.
+# shorter ones are reported as info, not as a warning. Default of
+# DOCTOR_THRESHOLDS["force_refresh_min_seconds"].
 FORCE_REFRESH_MIN_SECONDS = 60
 
 
@@ -137,7 +139,8 @@ def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
 def check_auto_refresh() -> list[Result]:
     dashboards = _refreshing_dashboards()
     if current_app.config.get("DASHBOARD_AUTO_REFRESH_MODE") != "fetch":
-        fast = [d for d in dashboards if d[2] < FORCE_REFRESH_MIN_SECONDS]
+        minimum = threshold("force_refresh_min_seconds", FORCE_REFRESH_MIN_SECONDS)
+        fast = [d for d in dashboards if d[2] < minimum]
         if not fast:
             return [
                 Result(
@@ -145,7 +148,7 @@ def check_auto_refresh() -> list[Result]:
                     _(
                         "No dashboard auto-refreshes more often than every "
                         "%(seconds)s seconds in force mode.",
-                        seconds=FORCE_REFRESH_MIN_SECONDS,
+                        seconds=minimum,
                     ),
                 )
             ]
@@ -157,12 +160,12 @@ def check_auto_refresh() -> list[Result]:
                     "force mode. Each refresh bypasses the cache for every open "
                     "viewer.",
                     count=_plural(len(fast), "dashboard"),
-                    seconds=FORCE_REFRESH_MIN_SECONDS,
+                    seconds=minimum,
                 ),
                 _(
                     "Raise refresh_frequency to %(seconds)s seconds or more, or "
                     'set DASHBOARD_AUTO_REFRESH_MODE = "fetch".',
-                    seconds=FORCE_REFRESH_MIN_SECONDS,
+                    seconds=minimum,
                 ),
                 tuple(f"dashboard {i}: {title} (every {s}s)" for i, title, s in fast),
             )

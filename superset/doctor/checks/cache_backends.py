@@ -70,6 +70,21 @@ def check_cache_backends() -> list[Result]:
                     ),
                 )
             )
+        elif isinstance(backend, SimpleCache):
+            # A result cached by one web server process is a miss in the others,
+            # which matters most for chart data.
+            results.append(
+                Result(
+                    WARN if name == "DATA_CACHE_CONFIG" else INFO,
+                    _(
+                        "%(name)s uses SimpleCache, a per-process cache: each "
+                        "worker has its own copy, so cache hits are split across "
+                        "workers.",
+                        name=name,
+                    ),
+                    _("Use a shared backend such as RedisCache."),
+                )
+            )
         elif not isinstance(backend, NullCache):
             results.append(
                 Result(OK, _("%(name)s uses %(kind)s.", name=name, kind=kind))

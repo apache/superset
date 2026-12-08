@@ -132,12 +132,34 @@ def test_cache_backends_of_test_app() -> None:
         assert results[name].message == f"{name} uses SupersetMetastoreCache."
 
 
-def test_cache_backends_reports_backend_class(mocker: MockerFixture) -> None:
-    _backends(mocker, DATA_CACHE_CONFIG=_redis(), CACHE_CONFIG=SimpleCache())
+def test_cache_backends_reports_backend_class(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    files = FileSystemCache(str(tmp_path))
+    _backends(mocker, DATA_CACHE_CONFIG=_redis(), CACHE_CONFIG=files)
 
     ok = [r.message for r in cache_backends.check_cache_backends() if r.status == OK]
     assert "DATA_CACHE_CONFIG uses RedisCache." in ok
-    assert "CACHE_CONFIG uses SimpleCache." in ok
+    assert "CACHE_CONFIG uses FileSystemCache." in ok
+
+
+@pytest.mark.parametrize(
+    "name, status", [("DATA_CACHE_CONFIG", WARN), ("CACHE_CONFIG", INFO)]
+)
+def test_cache_backends_simple_cache_is_per_process(
+    mocker: MockerFixture, name: str, status: str
+) -> None:
+    """Each web server process keeps its own SimpleCache, splitting the hits."""
+    _backends(mocker, **{name: SimpleCache()})
+
+    (result,) = [
+        r
+        for r in cache_backends.check_cache_backends()
+        if r.message.startswith(f"{name} ")
+    ]
+    assert result.status == status
+    assert "per-process cache: each worker has its own copy" in result.message
+    assert "RedisCache" in result.fix
 
 
 @pytest.mark.parametrize(
@@ -658,6 +680,33 @@ def test_auto_refresh_force_mode(
     ]
 
 
+def test_auto_refresh_force_mode_reads_threshold(
+    mocker: MockerFixture, objects: dict[str, Any]
+) -> None:
+    # A partial override: keys left out keep their default.
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DASHBOARD_AUTO_REFRESH_MODE": "force",
+            "DOCTOR_THRESHOLDS": {"force_refresh_min_seconds": 20},
+        },
+    )
+    (result,) = auto_refresh.check_auto_refresh()
+
+    assert result.message.startswith("1 dashboard with auto refresh under 20")
+    assert checks.threshold("scan_cap", 7) == 7
+
+
+def test_threshold_config_defaults_match_constants() -> None:
+    from superset import config
+    from superset.doctor import events
+
+    assert config.DOCTOR_THRESHOLDS == {
+        "force_refresh_min_seconds": auto_refresh.FORCE_REFRESH_MIN_SECONDS,
+        "scan_cap": events.SCAN_CAP,
+    }
+
+
 def _fetch_mode(mocker: MockerFixture) -> None:
     mocker.patch.dict(
         current_app.config,
@@ -881,6 +930,26 @@ def test_run_checks_keeps_details_when_verbose(
 
     (result,) = checks.run_checks(verbose=verbose)
     assert result.details == details
+
+
+def test_run_checks_keeps_action(mocker: MockerFixture) -> None:
+    from dataclasses import asdict
+
+    action = {
+        "object_type": "chart",
+        "object_id": 12,
+        "field": "cache_timeout",
+        "value": 3600,
+    }
+    _registry(
+        mocker,
+        checks.Check("act", "Area", lambda: [checks.Result(WARN, "m", action=action)]),
+        checks.Check("plain", "Area", lambda: [checks.Result(OK, "m")]),
+    )
+
+    with_action, plain = checks.run_checks()
+    assert asdict(with_action)["action"] == action
+    assert asdict(plain)["action"] is None
 
 
 def test_details_are_redacted() -> None:
