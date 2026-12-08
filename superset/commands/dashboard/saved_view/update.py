@@ -103,8 +103,9 @@ class UpdateDashboardSavedViewCommand(BaseCommand):
         raise_if_disabled()
         user_id = get_view_owner_id()
         dashboard = get_dashboard(self._dashboard_id_or_slug)
+        DashboardSavedViewDAO.lock_user(user_id)
         self._view = DashboardSavedViewDAO.find_one_for_user(
-            dashboard.id, user_id, self._view_uuid
+            dashboard.id, user_id, self._view_uuid, for_update=True
         )
         if not self._view:
             raise DashboardSavedViewNotFoundError(str(self._view_uuid))

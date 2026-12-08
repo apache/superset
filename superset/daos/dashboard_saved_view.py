@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from flask_appbuilder.security.sqla.models import User
 from sqlalchemy import func
 
 from superset.daos.base import BaseDAO
@@ -27,6 +28,16 @@ from superset.models.dashboard_saved_view import DashboardSavedView
 
 class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
     """Saved views are personal: every query here is scoped to one user."""
+
+    @staticmethod
+    def lock_user(user_id: int) -> None:
+        """Serialize writes before checking the limit, names, or default.
+
+        Lock a stable parent row: locking existing views cannot protect the
+        first view, or inserts into an empty collection. The transaction's
+        commit or rollback releases the lock.
+        """
+        db.session.query(User.id).filter(User.id == user_id).with_for_update().one()
 
     @staticmethod
     def find_for_user(dashboard_id: int, user_id: int) -> list[DashboardSavedView]:
@@ -42,17 +53,16 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
 
     @staticmethod
     def find_one_for_user(
-        dashboard_id: int, user_id: int, view_uuid: UUID
+        dashboard_id: int, user_id: int, view_uuid: UUID, *, for_update: bool = False
     ) -> DashboardSavedView | None:
-        return (
-            db.session.query(DashboardSavedView)
-            .filter(
-                DashboardSavedView.dashboard_id == dashboard_id,
-                DashboardSavedView.user_id == user_id,
-                DashboardSavedView.uuid == view_uuid,
-            )
-            .one_or_none()
+        query = db.session.query(DashboardSavedView).filter(
+            DashboardSavedView.dashboard_id == dashboard_id,
+            DashboardSavedView.user_id == user_id,
+            DashboardSavedView.uuid == view_uuid,
         )
+        if for_update:
+            query = query.populate_existing().with_for_update()
+        return query.one_or_none()
 
     @staticmethod
     def find_default_for_user(
@@ -71,13 +81,17 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
 
     @staticmethod
     def count_for_user(dashboard_id: int, user_id: int) -> int:
-        return (
-            db.session.query(func.count(DashboardSavedView.id))
+        # Locking reads see the latest committed rows even at REPEATABLE READ.
+        # The collection is bounded, and aggregates cannot use FOR UPDATE on
+        # PostgreSQL, so count the selected IDs instead.
+        return len(
+            db.session.query(DashboardSavedView.id)
             .filter(
                 DashboardSavedView.dashboard_id == dashboard_id,
                 DashboardSavedView.user_id == user_id,
             )
-            .scalar()
+            .with_for_update()
+            .all()
         )
 
     @staticmethod
@@ -95,7 +109,7 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         )
         if exclude_id is not None:
             query = query.filter(DashboardSavedView.id != exclude_id)
-        return db.session.query(query.exists()).scalar()
+        return query.with_for_update().first() is not None
 
     @staticmethod
     def clear_default(
@@ -109,5 +123,5 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         )
         if exclude_id is not None:
             query = query.filter(DashboardSavedView.id != exclude_id)
-        for view in query.all():
+        for view in query.populate_existing().with_for_update().all():
             view.is_default = False

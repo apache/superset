@@ -217,13 +217,22 @@ async def test_save_dashboard_view_reports_a_taken_name(mcp_server: object) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("clear_quarter", [False, True])
 async def test_apply_dashboard_view_returns_the_filtered_data(
     mcp_server: object,
+    clear_quarter: bool,
 ) -> None:
     view = _view()
+    selections = {REGION: REGION_MASK}
+    if clear_quarter:
+        selections[QUARTER] = {
+            "id": QUARTER,
+            "extraFormData": {},
+            "filterState": {"value": []},
+        }
     resolved = ResolvedDashboardSavedView(
         view=view,  # type: ignore[arg-type]
-        data_mask={REGION: REGION_MASK},
+        data_mask=selections,
         skipped=[
             {
                 "filter_id": "NATIVE_FILTER-gone",
@@ -265,7 +274,7 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
             {"dashboard_id": 3, "view_name": "apac WEEKLY", "max_charts": 5},
         )
 
-    create_permalink.assert_called_once_with(3, {"dataMask": {REGION: REGION_MASK}})
+    create_permalink.assert_called_once_with(3, {"dataMask": selections})
     assert result["permalink_key"] == "perma"
     assert result["dashboard_url"].endswith("/dashboard/p/perma/")
     assert result["skipped"][0]["filter_name"] == "Product line"
@@ -275,15 +284,22 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
     assert request.max_charts == 5
     # Region applies to its scope minus the excluded chart; Quarter keeps its
     # default on every chart, as on the dashboard.
+    quarter_filter = {"col": "quarter", "op": "IN", "val": ["Q4"]}
     assert request.applied_filters == {
         "10": {
             "filters": [
                 {"col": "region", "op": "IN", "val": ["APAC"]},
-                {"col": "quarter", "op": "IN", "val": ["Q4"]},
+                *([] if clear_quarter else [quarter_filter]),
             ]
         },
-        "11": {"filters": [{"col": "quarter", "op": "IN", "val": ["Q4"]}]},
-        "12": {"filters": [{"col": "quarter", "op": "IN", "val": ["Q4"]}]},
+        **(
+            {}
+            if clear_quarter
+            else {
+                "11": {"filters": [quarter_filter]},
+                "12": {"filters": [quarter_filter]},
+            }
+        ),
     }
     events = [(call.args[0], call.kwargs) for call in log_event.call_args_list]
     assert events == [

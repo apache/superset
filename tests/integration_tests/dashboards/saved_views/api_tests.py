@@ -169,7 +169,91 @@ def test_saved_views_disabled(dashboard: Dashboard, test_client, login_as) -> No
 
 
 @with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
-def test_saved_views_refuse_anonymous_users(dashboard: Dashboard, test_client):
-    # The test config gives the Public role Gamma's permissions, so the request
-    # passes the permission check and is refused because nobody is signed in.
-    assert test_client.get(_url(dashboard)).status_code == 403
+@pytest.mark.parametrize(
+    "method,suffix,payload",
+    [
+        ("get", "", None),
+        ("post", "", {"name": "Anonymous", "data_mask": {}}),
+        ("get", "00000000-0000-0000-0000-000000000001/resolved", None),
+        ("put", "00000000-0000-0000-0000-000000000001", {"is_default": True}),
+        ("delete", "00000000-0000-0000-0000-000000000001", None),
+    ],
+)
+def test_saved_views_refuse_anonymous_users(
+    dashboard: Dashboard, test_client, method: str, suffix: str, payload: dict | None
+) -> None:
+    # FAB may reject before the command, depending on the Public role's grants.
+    response = getattr(test_client, method)(_url(dashboard, suffix), json=payload)
+    assert response.status_code in (401, 403)
+    assert "result" not in response.json
+
+
+@with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
+@pytest.mark.parametrize("constraint", ["limit", "default"])
+def test_concurrent_saved_view_writes(
+    dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch, constraint: str
+) -> None:
+    """Concurrent requests cannot exceed the limit or create two defaults."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, BrokenBarrierError
+
+    from superset import security_manager
+    from superset.commands.dashboard.saved_view.create import (
+        CreateDashboardSavedViewCommand,
+    )
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewInvalidError,
+    )
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+    from superset.utils.core import override_user
+
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite does not support row-level FOR UPDATE locks")
+    dashboard_id = dashboard.id
+    owner_id = security_manager.find_user(username="alpha").id
+    barrier = Barrier(2)
+    method = "count_for_user" if constraint == "limit" else "clear_default"
+    original = getattr(DashboardSavedViewDAO, method)
+
+    def overlap(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        try:
+            barrier.wait(timeout=1)
+        except BrokenBarrierError:
+            # With the owner lock, the second request waits outside this check.
+            pass
+        return result
+
+    monkeypatch.setattr(DashboardSavedViewDAO, method, staticmethod(overlap))
+    monkeypatch.setitem(
+        app.config,
+        "DASHBOARD_SAVED_VIEWS_MAX_PER_USER",
+        1 if constraint == "limit" else 25,
+    )
+    db.session.commit()
+
+    def save(index: int) -> bool:
+        with app.app_context():
+            user = security_manager.find_user(username="alpha")
+            with override_user(user):
+                try:
+                    CreateDashboardSavedViewCommand(
+                        dashboard_id,
+                        {
+                            "name": f"Concurrent {index}",
+                            "data_mask": {},
+                            "is_default": True,
+                        },
+                    ).run()
+                    return True
+                except DashboardSavedViewInvalidError:
+                    return False
+                finally:
+                    db.session.remove()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(save, [1, 2]))
+    views = DashboardSavedViewDAO.find_for_user(dashboard_id, owner_id)
+    assert sum(results) == (1 if constraint == "limit" else 2)
+    assert len(views) == (1 if constraint == "limit" else 2)
+    assert sum(view.is_default for view in views) == 1

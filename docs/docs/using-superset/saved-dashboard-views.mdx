@@ -39,7 +39,9 @@ your own permissions and row level security each time a view is applied.
 Filters are matched by their internal ID, so renaming a filter keeps your view
 working. If a filter in a view was removed, or a saved value no longer exists,
 the rest of the view is applied and a warning names what was skipped, with
-**Update view** to save the view as it is now.
+**Update view** to save the view as it is now. If none of a filter’s saved
+values remain, that filter is cleared; the dashboard’s default is not
+substituted for the missing values.
 
 :::note
 

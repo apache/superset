@@ -77,7 +77,7 @@ class ResolvedDashboardSavedView:
 class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
     """Finds select filter values that are no longer in the filter's column.
 
-    Only string columns are checked, with the same cached, RLS-aware query
+    Uses the same cached, RLS-aware query
     that lists a select filter's options. Whenever the values cannot be read
     (no access to the dataset, an unknown column, a failed query) the
     selection is kept as saved: absence that cannot be proven is not
@@ -99,8 +99,8 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
             return []
 
     @staticmethod
-    def _string_column(conf: dict[str, Any]) -> tuple[SqlaTable, str] | None:
-        """The dataset and string column a select filter reads, if accessible."""
+    def _column(conf: dict[str, Any]) -> tuple[SqlaTable, str] | None:
+        """The dataset and column a select filter reads, if accessible."""
         # pylint: disable=import-outside-toplevel
         from superset.daos.dataset import DatasetDAO
         from superset.exceptions import SupersetSecurityException
@@ -123,7 +123,7 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         except SupersetSecurityException:
             return None
         column = dataset.get_column(column_name)
-        if column is None or not column.is_string:
+        if column is None:
             return None
         return dataset, column_name
 
@@ -131,15 +131,19 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         # pylint: disable=import-outside-toplevel
         from superset.datasource.api import get_cached_column_values
 
-        candidates = [value for value in values if isinstance(value, str)]
-        if not candidates or (target := self._string_column(conf)) is None:
+        candidates = [
+            value
+            for value in values
+            if value is None or isinstance(value, (str, int, float))
+        ]
+        if not candidates or (target := self._column(conf)) is None:
             return []
         dataset, column_name = target
         limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
         if limit <= 0:
             return []
 
-        def read(search: str | None) -> tuple[set[str], bool]:
+        def read(search: str | None) -> tuple[list[Any], bool]:
             found, _ = get_cached_column_values(
                 dataset,
                 column_name=column_name,
@@ -147,9 +151,7 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
                 denormalize_column=not dataset.normalize_columns,
                 search=search,
             )
-            return {value for value in found if isinstance(value, str)}, len(
-                found
-            ) < limit
+            return found, len(found) < limit
 
         existing, complete = read(None)
         missing: list[Any] = []
@@ -160,6 +162,8 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
                 missing.append(value)
                 continue
             # The first page is truncated: search for the value itself.
+            if not isinstance(value, str):
+                continue
             term = value.strip()
             if not term or self._searches >= MAX_VALUE_SEARCHES:
                 continue
@@ -174,7 +178,7 @@ def _has_value(mask: dict[str, Any]) -> bool:
     """Whether a saved selection holds a value, rather than an empty filter."""
     value = (mask.get("filterState") or {}).get("value")
     if isinstance(value, list):
-        return any(item is not None for item in value)
+        return bool(value)
     return value not in (None, "", NO_TIME_RANGE)
 
 
@@ -236,9 +240,14 @@ def resolve_view(
                 )
                 entry = _without_values(entry, missing)
                 if not entry["filterState"]["value"]:
-                    # Nothing of the selection is left: the filter keeps the
-                    # dashboard's default instead.
-                    continue
+                    # Keep an explicit empty mask so neither the UI nor MCP
+                    # substitutes the dashboard's default for the lost values.
+                    entry = {
+                        "id": filter_id,
+                        "extraFormData": {},
+                        "filterState": {"value": []},
+                        "ownState": {},
+                    }
         data_mask[filter_id] = entry
     return ResolvedDashboardSavedView(view=view, data_mask=data_mask, skipped=skipped)
 

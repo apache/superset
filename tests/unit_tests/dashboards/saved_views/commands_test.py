@@ -418,21 +418,47 @@ def test_resolve_ignores_removed_filters_the_view_left_empty(
     assert resolved.data_mask == {}
 
 
-def test_resolve_drops_filter_when_no_saved_value_is_left(
+def test_resolve_clears_filter_without_substituting_dashboard_default(
     dashboard: Any, as_user: Any, mocker: MockerFixture
 ):
     from superset.commands.dashboard.saved_view.resolve import (
         ResolveDashboardSavedViewCommand,
     )
 
+    metadata = json.loads(dashboard.json_metadata)
+    metadata["native_filter_configuration"][0]["defaultDataMask"] = _select_mask(
+        FILTER_REGION, "region", ["EMEA"]
+    )
+    dashboard.json_metadata = json.dumps(metadata)
     view = _create("Gone", {FILTER_REGION: _select_mask("", "region", ["Atlantis"])})
     _mock_column_values(mocker, {"region": ["APAC", "EMEA"]})
 
     resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
 
     assert resolved is not None
-    assert resolved.data_mask == {}
+    assert resolved.data_mask[FILTER_REGION] == {
+        "id": FILTER_REGION,
+        "extraFormData": {},
+        "filterState": {"value": []},
+        "ownState": {},
+    }
     assert [entry["reason"] for entry in resolved.skipped] == ["values_missing"]
+
+
+def test_resolve_checks_numeric_select_values(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create("Numbers", {FILTER_REGION: _select_mask("", "region", [1, 2])})
+    _mock_column_values(mocker, {"region": [2, 3]})
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == [2]
+    assert resolved.skipped[0]["values"] == [1]
 
 
 def test_resolve_searches_truncated_columns_before_reporting_a_value(
@@ -511,3 +537,57 @@ def test_views_are_deleted_with_their_dashboard_and_user(
     session.delete(dashboard)
     session.commit()
     assert session.query(DashboardSavedView).count() == 0
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+def test_mutations_lock_owner_before_reading_views(
+    dashboard: Any, as_user: Any, mocker: MockerFixture, operation: str
+) -> None:
+    from superset.commands.dashboard.saved_view.delete import (
+        DeleteDashboardSavedViewCommand,
+    )
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+
+    view = _create("Existing", {})
+    lock = mocker.spy(DashboardSavedViewDAO, "lock_user")
+    reader = "name_exists" if operation == "create" else "find_one_for_user"
+    original = getattr(DashboardSavedViewDAO, reader)
+
+    def read_after_lock(*args: Any, **kwargs: Any) -> Any:
+        lock.assert_called_once_with(as_user.id)
+        return original(*args, **kwargs)
+
+    mocker.patch.object(DashboardSavedViewDAO, reader, side_effect=read_after_lock)
+    if operation == "create":
+        _create("Second", {}, is_default=True)
+    elif operation == "update":
+        UpdateDashboardSavedViewCommand(100, view.uuid, {"is_default": True}).run()
+    else:
+        DeleteDashboardSavedViewCommand(100, view.uuid).run()
+
+
+def test_owner_lock_uses_for_update(as_user: Any, session: Session) -> None:
+    from sqlalchemy import event
+
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+
+    statements: list[Any] = []
+
+    def record(
+        _conn: Any, clauseelement: Any, _multiparams: Any, _params: Any, _options: Any
+    ) -> None:
+        statements.append(clauseelement)
+
+    engine = session.get_bind()
+    user_id = as_user.id
+    event.listen(engine, "before_execute", record)
+    try:
+        DashboardSavedViewDAO.lock_user(user_id)
+    finally:
+        event.remove(engine, "before_execute", record)
+    assert len(statements) == 1
+    assert statements[0]._for_update_arg is not None
+    assert "ab_user.id" in str(statements[0])

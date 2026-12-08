@@ -97,6 +97,7 @@ class CreateDashboardSavedViewCommand(BaseCommand):
         raise_if_disabled()
         self._user_id = get_view_owner_id()
         self._dashboard = get_dashboard(self._dashboard_id_or_slug)
+        DashboardSavedViewDAO.lock_user(self._user_id)
         dashboard_id = self._dashboard.id
         exceptions: list[ValidationError] = []
         name = str(self._properties.get("name") or "").strip()
