@@ -183,9 +183,25 @@ def test_registration_accepts_display_name_and_logo(
         """A provider declaring optional display metadata."""
 
     semantic_layer(
-        id="example", name="Example", short_name="Ex", logo="images/logo.svg"
+        id="example", name="Example", short_name=" Ex ", logo="images/logo.svg"
     )(Provider)
+    # Normalized as the host does; the logo is resolved only by a host.
     assert Provider.short_name == "Ex"  # type: ignore[attr-defined]
+    assert Provider.logo_url is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("short_name", ["", "   "])
+def test_registration_drops_blank_short_name(
+    semantic_layer_registration: None, short_name: str
+) -> None:
+    """A blank short name is dropped, matching the host."""
+    from superset_core.semantic_layers.decorators import semantic_layer
+
+    class Provider:
+        """A provider declaring a blank short name."""
+
+    semantic_layer(id="example", name="Example", short_name=short_name)(Provider)
+    assert Provider.short_name is None  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("method", ["get_configuration_schema", "get_runtime_schema"])

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from superset_core.common.models import Database
     from superset_core.rest_api.api import RestApi
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
 
 def inject_dao_implementations() -> None:

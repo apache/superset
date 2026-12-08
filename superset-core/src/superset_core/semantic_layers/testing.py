@@ -76,7 +76,9 @@ def _registration(
         # The decorator adds metadata; the input type need not declare it.
         setattr(provider, "name", name)  # noqa: B010
         setattr(provider, "description", description)  # noqa: B010
-        setattr(provider, "short_name", short_name)  # noqa: B010
+        # Match the host: blank or non-text short names are dropped.
+        cleaned: str = short_name.strip() if isinstance(short_name, str) else ""
+        setattr(provider, "short_name", cleaned or None)  # noqa: B010
         setattr(provider, "logo_url", None)  # noqa: B010
         return provider
 

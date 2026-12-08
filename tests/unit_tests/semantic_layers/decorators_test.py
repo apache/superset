@@ -279,6 +279,13 @@ def test_unusable_short_name_is_ignored(
     assert "Ignoring short_name" in caplog.text
 
 
+def test_short_name_is_stripped(isolated_registry: dict[str, Any]) -> None:
+    """Surrounding whitespace is removed from a declared short name."""
+    layer: Any = _register(_extension_context(), short_name="  Acme ")
+
+    assert layer.short_name == "Acme"
+
+
 def test_unknown_arguments_are_ignored_with_warning(
     isolated_registry: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:

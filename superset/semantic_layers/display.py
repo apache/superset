@@ -30,19 +30,19 @@ import re
 from dataclasses import dataclass
 from urllib.parse import quote
 
-logger = logging.getLogger(__name__)
+logger: logging.Logger = logging.getLogger(__name__)
 
-LOGO_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+LOGO_SUFFIXES: tuple[str, ...] = (".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 # One or more slash-separated segments of plain file-name characters. Anything
 # else (schemes, "%" escapes, backslashes, whitespace, control or non-ASCII
 # characters, query strings, fragments) can make a browser resolve the path
 # somewhere other than the file it names, so it is refused outright.
-_PLAIN_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+_PLAIN_PATH: re.Pattern[str] = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 
 # Paths below these segments of the extension route reach the extension
 # storage API instead of the bundle (see ``superset/extensions/storage/api.py``).
-_RESERVED_FIRST_SEGMENTS = frozenset({"storage"})
+_RESERVED_FIRST_SEGMENTS: frozenset[str] = frozenset({"storage"})
 
 
 @dataclass(frozen=True)
@@ -91,7 +91,7 @@ def resolve_host_logo(logo: str) -> str | None:
 
     Returns ``None`` for anything else, including other paths on this host.
     """
-    prefix = "/static/"
+    prefix: str = "/static/"
     if not logo.startswith(prefix) or not _is_image_path(logo[len(prefix) :]):
         return None
     return logo
@@ -110,13 +110,13 @@ def resolve_logo_url(
     if logo is None:
         return None
     if not isinstance(logo, str):
-        url = None
+        url: str | None = None
     elif extension is not None:
         url = resolve_extension_logo(logo, extension)
     else:
         url = resolve_host_logo(logo)
     if url is None:
-        expected = (
+        expected: str = (
             "an image path inside the extension's frontend bundle"
             if extension is not None
             else "an image path under /static/"

@@ -61,6 +61,10 @@ def semantic_layer(
     namespacing to prevent ID conflicts between host and extension
     semantic layers.
 
+    Registration arguments are display metadata that a host may ignore: hosts
+    log and drop arguments they do not recognize. Anything that changes how a
+    provider behaves is declared on the provider class instead.
+
     Host implementations will replace this function during initialization
     with a concrete implementation providing actual functionality.
 
