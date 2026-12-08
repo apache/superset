@@ -2653,6 +2653,60 @@ def test_query_context_modified_drill_by_series_limit_metric(
     assert query_context_modified(qc)
 
 
+def test_query_context_modified_drill_by_mixed_chart_series_limit_metric_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A mixed chart's second query ranks series by its own series-limit metric,
+    which is stored only in the chart's saved query context; Drill By keeps it.
+    """
+    count_b = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "num_b"},
+        "aggregate": "COUNT",
+        "label": "COUNT(num_b)",
+    }
+    qc = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(
+                columns=["name_b"],
+                metrics=["count"],
+                series_limit_metric=count_b,
+                orderby=[[count_b, False]],
+            ),
+        ],
+        source_params={"viz_type": "mixed_timeseries", "metrics": [_SUM_NUM]},
+        source_query_context={
+            "queries": [
+                {"columns": ["name"], "metrics": [_SUM_NUM]},
+                {
+                    "columns": ["name_b"],
+                    "metrics": ["count"],
+                    "series_limit_metric": count_b,
+                },
+            ]
+        },
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_rejection_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A rejected Drill By request logs the source chart id and a fixed reason."""
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=None)],
+        source_params=_TABLE_SOURCE,
+    )
+    with caplog.at_level(logging.WARNING):
+        assert query_context_modified(qc)
+    assert "source chart 5: query is not grouped" in caplog.text
+
+
 def test_query_context_modified_drill_by_timeseries_granularity(
     mocker: MockerFixture,
 ) -> None:

@@ -1273,9 +1273,10 @@ def _drill_by_query_modified(query_context: "QueryContext") -> bool:
     ``granularity`` of a timeseries query, series-limit metrics and order-by
     terms. ``raise_for_access`` checks that the requested ``groupby`` is
     drillable; this checks the ``queries`` that are actually executed. SQL
-    extras and adhoc filters are not validated here, as on every chartless
-    path (see ``query_context_modified``). A request whose source chart cannot
-    be loaded or whose stored query context cannot be read is rejected.
+    extras, adhoc filters and annotation layers are not validated here, as on
+    every chartless path (see ``query_context_modified``). A request whose
+    source chart cannot be loaded or whose stored query context cannot be read
+    is rejected.
     """
     # pylint: disable=import-outside-toplevel
     from superset import db
@@ -1333,10 +1334,11 @@ def _drill_by_source_values(
                 _payload_value_identity(value, is_metric=False)
                 for value in _ensure_list(stored_query.get(key))
             )
-        metrics.update(
-            _payload_value_identity(value, is_metric=True)
-            for value in _ensure_list(stored_query.get("metrics"))
-        )
+        for key in ("metrics", "series_limit_metric", "timeseries_limit_metric"):
+            metrics.update(
+                _payload_value_identity(value, is_metric=True)
+                for value in _metric_control_values(stored_query.get(key))
+            )
     return columns, metrics
 
 
@@ -1383,10 +1385,11 @@ def _drill_by_query_rejection(
     if orderby_terms is None:
         return "order-by is malformed"
     # Sorting by one of the query's own metrics or columns (by value or label)
-    # or by a saved metric of the source chart reads nothing new.
+    # or by a saved metric of the source chart reads nothing new. Only labels
+    # of ``metrics`` and ``columns`` resolve as such when the query is built.
     query_labels = {
         label
-        for is_metric, values in ((True, requested_metrics), (False, columns))
+        for is_metric, values in ((True, _ensure_list(metrics)), (False, columns))
         for value in values
         if (label := _get_form_data_item_label(value, is_metric=is_metric))
     }
