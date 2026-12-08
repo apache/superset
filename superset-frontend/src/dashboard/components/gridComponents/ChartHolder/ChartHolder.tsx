@@ -127,6 +127,13 @@ const ChartHolder = ({
     // Restore focus after the dialog has unmounted, outside its focus trap.
     return () => titleEditorButtonRef.current?.focus();
   }, [isTitleEditorOpen]);
+  // The editor renders only in edit mode; close it when edit mode ends so it
+  // does not reopen on its own the next time edit mode starts.
+  useEffect(() => {
+    if (!editMode) {
+      setTitleEditorOpen(false);
+    }
+  }, [editMode]);
   const baseTitle = getChartBaseTitle(
     component.meta.sliceNameOverride,
     component.meta.sliceName,
@@ -506,7 +513,8 @@ const ChartHolder = ({
         <ChartTitleEditor
           chartId={chartId ?? 0}
           baseTitle={baseTitle}
-          originalTitle={component.meta.sliceName || ''}
+          originalTitle={localizedName || component.meta.sliceName || ''}
+          displayBaseTitle={dynamicBaseTitle}
           config={component.meta.dynamicTitle}
           onApply={handleApplyTitle}
           onHide={handleHideTitleEditor}

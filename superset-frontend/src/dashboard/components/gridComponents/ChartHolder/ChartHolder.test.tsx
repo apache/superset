@@ -580,6 +580,69 @@ test.each([
   },
 );
 
+test('previews the localized chart name the dashboard displays', async () => {
+  const store = createMockStore({
+    dashboardState: { ...mockState.dashboardState, editMode: true },
+    sliceEntities: {
+      ...mockState.sliceEntities,
+      slices: {
+        ...mockState.sliceEntities.slices,
+        [chartId]: {
+          ...mockState.sliceEntities.slices[chartId],
+          slice_name: 'Revenue',
+          localized_name: 'Receita',
+        },
+      },
+    },
+  });
+  renderWrapper(store, {
+    editMode: true,
+    isInView: true,
+    component: {
+      ...defaultProps.component,
+      meta: {
+        ...defaultProps.component.meta,
+        sliceName: 'Revenue',
+        dynamicTitle: {
+          template: '{{chart_title}} overview',
+          tokenMappings: {},
+        },
+      },
+    },
+  });
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure chart title' }),
+  );
+  // The editable base title stays canonical; the preview matches the dashboard.
+  expect(screen.getByLabelText('Base title')).toHaveValue('Revenue');
+  expect(screen.getByTestId('dynamic-title-preview')).toHaveTextContent(
+    'Receita overview',
+  );
+});
+
+test('does not reopen the title editor after edit mode ends', async () => {
+  const store = createMockStore();
+  const { rerender } = renderWrapper(store, { editMode: true, isInView: true });
+  // Keep one element tree across renders so ChartHolder keeps its state.
+  const renderInEditMode = (editMode: boolean) =>
+    rerender(
+      <Provider store={store}>
+        <ChartHolder {...defaultProps} editMode={editMode} isInView />
+      </Provider>,
+    );
+  renderInEditMode(true);
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Configure chart title' }),
+  );
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  renderInEditMode(false);
+  renderInEditMode(true);
+  // The modal mounts asynchronously, so give a reopened editor time to appear.
+  await expect(
+    screen.findByRole('dialog', {}, { timeout: 1000 }),
+  ).rejects.toThrow();
+});
+
 test('should render empty state', async () => {
   renderWrapper();
 

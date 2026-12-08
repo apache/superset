@@ -76,10 +76,12 @@ export function extractDynamicTitleAliases(template: string): string[] {
   );
 }
 
+/** Detect braces left over after removing the well-formed {{alias}} tokens. */
 export function hasInvalidDynamicTitleTokens(template: string): boolean {
   return /\{\{|\}\}/.test(template.replace(PLACEHOLDER_REGEX, ''));
 }
 
+/** Derive a snake_case token alias from a filter name, unique among `existingAliases`. */
 export function createDynamicTitleAlias(
   name: string,
   existingAliases: Iterable<string>,

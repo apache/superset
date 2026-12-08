@@ -30,6 +30,7 @@ import { createSelectNativeFilter } from 'spec/fixtures/mockNativeFilters';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { act, createStore, render, screen } from 'spec/helpers/testing-library';
 import { updateDataMask } from 'src/dataMask/actions';
+import { UPDATE_COMPONENTS } from 'src/dashboard/actions/dashboardLayout';
 import { ChartConfiguration, DynamicTitleConfig } from 'src/dashboard/types';
 import { useDynamicChartTitle } from './useDynamicChartTitle';
 import { hasNoTemporalTitleSupport } from './dynamicTitle';
@@ -555,4 +556,31 @@ test.each([
     },
   );
   expect(screen.getByText(expected, { exact: true })).toBeVisible();
+});
+
+test('does not rerender disabled titles for layout changes', () => {
+  const store = createStore(makeState(), reducerIndex);
+  const onRender = jest.fn();
+  render(<Probe titleConfig={null} onRender={onRender} />, {
+    useRedux: true,
+    store,
+  });
+  const renders = onRender.mock.calls.length;
+  act(() => {
+    store.dispatch({
+      type: UPDATE_COMPONENTS,
+      payload: {
+        nextComponents: {
+          OTHER: {
+            id: 'OTHER',
+            type: 'CHART',
+            children: [],
+            parents: ['ROOT_ID'],
+            meta: { chartId: 99 },
+          },
+        },
+      },
+    });
+  });
+  expect(onRender).toHaveBeenCalledTimes(renders);
 });

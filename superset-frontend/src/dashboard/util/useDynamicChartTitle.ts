@@ -21,14 +21,14 @@ import { useSelector } from 'react-redux';
 import { Filter, NativeFilterType } from '@superset-ui/core';
 import { TIME_FILTER_MAP } from 'src/explore/constants';
 import type { DynamicTitleConfig, RootState } from 'src/dashboard/types';
-import { useFilterConfiguration } from '../components/nativeFilters/state';
+import { selectFilterConfiguration } from '../components/nativeFilters/state';
 import { getExtraFormData } from '../components/nativeFilters/utils';
 import {
   getAppliedColumns,
   getRejectedColumns,
 } from '../components/nativeFilters/selectors';
 import { createChartLayoutItemMap } from './getChartIdsInFilterScope';
-import { useChartLayoutItems } from './useChartLayoutItems';
+import { chartLayoutItemsSelector } from './useChartLayoutItems';
 import {
   getIgnoredDashboardFilterIds,
   selectChartDatasources,
@@ -43,13 +43,26 @@ import {
   resolveDynamicTitle,
 } from './dynamicTitle';
 
+const EMPTY_FILTER_CONFIGURATION: ReturnType<typeof selectFilterConfiguration> =
+  [];
+const EMPTY_LAYOUT_ITEMS: ReturnType<typeof chartLayoutItemsSelector> = [];
+
+/**
+ * Resolve a chart placement's dynamic title from the applied native filters,
+ * using the same filter scope and merge order as the chart's query. Without a
+ * config, it subscribes to nothing that changes and returns the base title.
+ */
 export function useDynamicChartTitle(
   chartId: number,
   baseTitle: string,
   config?: DynamicTitleConfig,
 ) {
   const enabled = Boolean(config);
-  const nativeFilters = useFilterConfiguration();
+  // Gate every subscription on `enabled`, so that layout and filter changes do
+  // not re-render the charts that have no dynamic title.
+  const nativeFilters = useSelector((state: RootState) =>
+    enabled ? selectFilterConfiguration(state) : EMPTY_FILTER_CONFIGURATION,
+  );
   const dataMask = useSelector((state: RootState) =>
     enabled ? state.dataMask : undefined,
   );
@@ -65,7 +78,9 @@ export function useDynamicChartTitle(
   const sourceDatasources = useSelector((state: RootState) =>
     enabled ? selectChartDatasources(state) : undefined,
   );
-  const layoutItems = useChartLayoutItems();
+  const layoutItems = useSelector((state: RootState) =>
+    enabled ? chartLayoutItemsSelector(state) : EMPTY_LAYOUT_ITEMS,
+  );
   const chart = useSelector((state: RootState) =>
     enabled ? state.charts[chartId] : undefined,
   );
@@ -87,8 +102,9 @@ export function useDynamicChartTitle(
       allSliceIds,
     });
     // Use the scope the query uses. A filter without a value has no active
-    // scope, so fall back to the chartsInScope that calculateScopes stored,
-    // where a filter without a scope reaches no charts.
+    // scope, so use the chartsInScope that calculateScopes stored, which is
+    // empty for a filter without a scope. Where no chartsInScope was stored,
+    // fall back to every chart, as getAllActiveFilters does for the query.
     const isInChartScope = (filterId: string) =>
       (
         activeFilters[filterId]?.scope ??

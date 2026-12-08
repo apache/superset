@@ -40,16 +40,24 @@ import { useDynamicChartTitle } from 'src/dashboard/util/useDynamicChartTitle';
 interface ChartTitleEditorProps {
   chartId: number;
   baseTitle: string;
+  /** The chart's own name, used when the base title is cleared. */
   originalTitle: string;
+  /** The base title the dashboard displays, e.g. a localized chart name. */
+  displayBaseTitle?: string;
   config?: DynamicTitleConfig;
   onApply: (baseTitle: string, config?: DynamicTitleConfig) => void;
   onHide: () => void;
 }
 
+/**
+ * Edit a chart placement's base title and dynamic title template, with a live
+ * preview from the applied filters. Nothing is saved until Apply.
+ */
 export default function ChartTitleEditor({
   chartId,
   baseTitle,
   originalTitle,
+  displayBaseTitle,
   config,
   onApply,
   onHide,
@@ -69,7 +77,12 @@ export default function ChartTitleEditor({
   const draft = { template, tokenMappings };
   const { filters, title: preview } = useDynamicChartTitle(
     chartId,
-    getChartBaseTitle(title, originalTitle),
+    // An unchanged base title previews what the dashboard displays, so a
+    // localized chart name matches; an edited one becomes the override.
+    getChartBaseTitle(
+      title === baseTitle ? (displayBaseTitle ?? title) : title,
+      originalTitle,
+    ),
     enabled ? draft : undefined,
   );
   const invalidAliases = getInvalidDynamicTitleAliases(draft, filters);
