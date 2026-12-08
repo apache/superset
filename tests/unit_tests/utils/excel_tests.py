@@ -220,6 +220,24 @@ def test_quote_formulas_leaves_other_braced_text_alone(value: str) -> None:
     assert cell.data_type == "s"
 
 
+def test_df_to_excel_keeps_url_like_strings_verbatim() -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    df = pd.DataFrame({"cell": values})
+
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == values
+    assert all(row[0].hyperlink is None for row in sheet.iter_rows(min_row=2))
+
+
 def test_document_properties_are_neutral() -> None:
     """
     Test that exported workbooks do not carry identifying document properties.
@@ -356,6 +374,41 @@ def test_quote_formulas_with_duplicate_column_labels() -> None:
     result = quote_formulas(df)
 
     assert result.iloc[0].tolist() == ["'=SUM(A1:A2)", "'@SUM(A1:A2)", "normal"]
+
+
+def test_quote_formulas_with_categorical_dtype() -> None:
+    """Categorical string columns must not reach the workbook as formulas.
+
+    A ``CategoricalDtype`` column is neither an object nor a string dtype,
+    so dtype-based quoting skipped it and XlsxWriter stored a leading-``=``
+    category as a live formula cell. The CSV writer already escapes
+    categorical columns for exactly this reason.
+    """
+    df = pd.DataFrame(
+        {
+            "label": pd.Categorical(["=2+2", "plain", "+1+1"]),
+            "value": [1, 2, 3],
+        }
+    )
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+    assert sheet["A2"].value == "'=2+2"
+    assert sheet["A2"].data_type == "s"
+    assert sheet["A3"].value == "plain"
+    assert sheet["A4"].value == "'+1+1"
+    assert sheet["A4"].data_type == "s"
+
+
+def test_quote_formulas_with_categorical_dtype_no_formulas() -> None:
+    """A categorical column without formula-like categories is left as is."""
+    df = pd.DataFrame(
+        {
+            "label": pd.Categorical(["alpha", "beta"]),
+            "value": [1, 2],
+        }
+    )
+    quoted = quote_formulas(df.copy())
+    assert isinstance(quoted["label"].dtype, pd.CategoricalDtype)
+    assert quoted["label"].tolist() == ["alpha", "beta"]
 
 
 def test_quote_formulas_with_dedicated_string_dtype() -> None:

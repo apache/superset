@@ -51,6 +51,7 @@ import {
   getFreshLabelsColorMapEntries,
 } from 'src/utils/colorScheme';
 import { useDispatch } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   setColorScheme,
   setDashboardMetadata,
@@ -62,6 +63,7 @@ import {
 import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
+import { announceIfDeferred } from 'src/core/deferredWrites';
 import { validateRefreshFrequency } from '../RefreshFrequency';
 import {
   BasicInfoSection,
@@ -122,7 +124,7 @@ const PropertiesModal = ({
   show = false,
   renderExtraFields,
 }: PropertiesModalProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [form] = Form.useForm();
 
   const [isLoading, setIsLoading] = useState(true);
@@ -484,7 +486,14 @@ const PropertiesModal = ({
         endpoint: `/api/v1/dashboard/${dashboardId}`,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(saveData),
-      }).then(() => {
+      }).then(response => {
+        // Nothing was applied, so the properties the dialog is holding are
+        // not the dashboard's: `onSubmit` would push them into state as if
+        // they were.
+        if (announceIfDeferred(response, addSuccessToast)) {
+          onHide();
+          return;
+        }
         dispatch(dashboardSaveSucceeded(dashboardId));
         onSubmit(onSubmitProps);
         onHide();
