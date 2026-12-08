@@ -1527,6 +1527,40 @@ def test_get_data_route_passes_loaded_chart_to_data_response(
     assert mock_response.call_args.kwargs["slice_"] is chart
 
 
+@pytest.mark.parametrize("submitted_as_form", [True, False])
+def test_data_marks_form_submitted_exports_as_downloads(
+    app: SupersetApp, submitted_as_form: bool
+) -> None:
+    """
+    File exports (e.g. "Export to .JSON") post form data and are not rendered,
+    so engine fetch memory caps must not apply; JSON bodies are rendered.
+    """
+    body = {"result_format": "json", "result_type": "results"}
+    request_kwargs: dict[str, Any] = (
+        {"data": {"form_data": json.dumps(body), "expected_rows": "120000"}}
+        if submitted_as_form
+        else {"json": body}
+    )
+    api = ChartDataRestApi()
+    data = inspect.unwrap(ChartDataRestApi.data)
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST", **request_kwargs),
+        patch.object(
+            ChartDataRestApi, "_create_query_context_from_form"
+        ) as create_query_context,
+        patch("superset.charts.data.api.ChartDataCommand"),
+        patch.object(ChartDataRestApi, "_should_run_async", return_value=False),
+        patch.object(ChartDataRestApi, "_get_data_response"),
+    ):
+        data(api)
+
+    create_query_context.assert_called_once_with(
+        body, expected_rows=120000 if submitted_as_form else None
+    )
+    assert create_query_context.return_value.is_download is submitted_as_form
+
+
 def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     """
     A ValueError raised while loading the query context (e.g. a reversed date
@@ -1996,3 +2030,46 @@ def test_get_data_response_reports_a_template_error_like_a_macro_error(
         "Jinja2 template error (TypeError)"
         in json.loads(response.get_data(as_text=True))["errors"][0]["message"]
     )
+
+
+def test_get_data_response_handles_dbapi_error_on_connect(app: SupersetApp) -> None:
+    """
+    A raw DBAPIError raised outside query execution (e.g. while computing the cache
+    key) returns a generic 422 instead of escaping as a 500.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = ProgrammingError(
+        "show standard_conforming_strings", {}, Exception("secret driver detail")
+    )
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    command = MagicMock()
+    command.execute.side_effect = error
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 422
+    body = response.get_data(as_text=True)
+    assert "There was an error connecting to the database" in body
+    assert "secret driver detail" not in body
+    assert "standard_conforming_strings" not in body
+
+
+def test_get_data_response_reraises_unmarked_dbapi_error(app: SupersetApp) -> None:
+    """
+    A DBAPIError that did not come from a customer Database engine (e.g. the
+    Superset metadata DB) is not reported as a connection error to the user.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    command = MagicMock()
+    command.execute.side_effect = ProgrammingError("select 1", {}, Exception("meta"))
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        with pytest.raises(ProgrammingError):
+            api._get_data_response(command)

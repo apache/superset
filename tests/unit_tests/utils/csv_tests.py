@@ -16,6 +16,7 @@
 # under the License.
 
 
+from csv import QUOTE_NONE
 from decimal import Decimal
 from typing import Any
 from unittest import mock
@@ -218,7 +219,7 @@ def test_df_to_escaped_csv():
         ["col_a"],
         ["'=func()"],
         ["-10"],
-        [r"'=cmd\\|' /C calc'!A0"],
+        [r"'=cmd\|' /C calc'!A0"],
         ['"\'""""=b"'],
         ["' =a"],
         ["\x00"],
@@ -226,6 +227,24 @@ def test_df_to_escaped_csv():
 
     df = pa.array([1, None]).to_pandas(integer_object_nulls=True).to_frame()
     assert df_to_escaped_csv(df, encoding="utf8", index=False) == '0\n1\n""\n'
+
+
+def test_df_to_escaped_csv_keeps_backslashes():
+    """
+    Backslashes are written as they are, and QUOTE_NONE still gets an escape
+    character for its delimiters.
+    """
+    df = pd.DataFrame(data={"path": ["C:\\Users\\ann", "a\\b, c"], "n": [1, 2]})
+
+    assert df_to_escaped_csv(df, index=False) == (
+        'path,n\nC:\\Users\\ann,1\n"a\\b, c",2\n'
+    )
+    assert df_to_escaped_csv(df, index=False, quoting=QUOTE_NONE) == (
+        "path,n\nC:\\\\Users\\\\ann,1\na\\\\b\\, c,2\n"
+    )
+    assert df_to_escaped_csv(
+        df, index=False, quoting=QUOTE_NONE, escapechar=None
+    ) == df_to_escaped_csv(df, index=False, quoting=QUOTE_NONE)
 
 
 def test_df_to_escaped_csv_preserves_numeric_columns():
@@ -267,6 +286,69 @@ def test_df_to_escaped_csv_object_big_integers(scalar: type) -> None:
 
     assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
         "value,label\n9007199254740993,a\n,b\n7,c\n,d\n-9223372036854775808,e\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [object, "str", "string[python]", "string[pyarrow]"],
+    ids=["object", "str", "string-python", "string-pyarrow"],
+)
+def test_df_to_escaped_csv_string_column_dtypes(dtype: Any) -> None:
+    """Every string dtype is escaped, and its missing values stay blank."""
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(["=cmd()", None, "safe"], dtype=dtype),
+            "row": [1, 2, 3],
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "value,row\n'=cmd(),1\n,2\nsafe,3\n"
+    )
+
+
+def test_df_to_escaped_csv_categorical_column() -> None:
+    """String categories are escaped like any other string cell."""
+    df = pd.DataFrame(
+        {
+            "category": pd.Categorical(["=cmd()", None, "safe", "=cmd()"]),
+            "collides": pd.Categorical(["=a", "'=a", "b", "=a"]),
+            "number": pd.Categorical([1, 2, 1, None]),
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "category,collides,number\n'=cmd(),'=a,1\n,'=a,2\nsafe,b,1\n'=cmd(),'=a,\n"
+    )
+
+
+def test_df_to_escaped_csv_categorical_without_strings_is_untouched() -> None:
+    """
+    Categorical columns with nothing to escape are written as before.
+
+    Mapping the categories re-infers their dtype, which would turn object
+    categories holding a big integer into a rounded float and drop the time
+    from timestamps.
+    """
+
+    def object_categorical(values: list[Any]) -> pd.Categorical:
+        categories = pd.Index(values, dtype=object)
+        return pd.Categorical.from_codes(
+            range(len(values)), dtype=pd.CategoricalDtype(categories)
+        )
+
+    df = pd.DataFrame(
+        {
+            "number": object_categorical([2**53 + 1, 0.5]),
+            "moment": object_categorical(
+                [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]
+            ),
+        }
+    )
+
+    assert df_to_escaped_csv(df, encoding="utf8", index=False) == (
+        "number,moment\n9007199254740993,2024-01-01 00:00:00\n0.5,2024-01-02 00:00:00\n"
     )
 
 

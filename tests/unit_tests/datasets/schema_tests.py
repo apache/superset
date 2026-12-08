@@ -76,14 +76,24 @@ def test_get_default_time_filter(extra: Any, expected: str | None) -> None:
 
 @pytest.mark.parametrize(
     "time_range",
-    ["No filter", "Last week", "Current day", "2024-01-01 : now", "yesterday : today"],
+    [
+        "No filter",
+        "Last week",
+        "Current day",
+        "2024-01-01 : now",
+        "yesterday : today",
+        "2024-01-01T00:00:00Z : 2024-01-02",
+    ],
 )
 def test_validate_default_time_filter(time_range: str) -> None:
     """Ranges the time range parser can evaluate are accepted."""
     validate_default_time_filter(time_range)
 
 
-@pytest.mark.parametrize("time_range", ["Last dya", " ", "now : 2024-01-01"])
+@pytest.mark.parametrize(
+    "time_range",
+    ["Last dya", " ", "now : 2024-01-01", "2024-01-02T00:00:00Z : 2024-01-01"],
+)
 def test_validate_default_time_filter_raises(time_range: str) -> None:
     """Ranges the parser rejects are reported on the extra field."""
     with pytest.raises(ValidationError) as excinfo:
@@ -437,7 +447,12 @@ def test_metric_put_schema_rejects_invalid_d3format(fmt: str) -> None:
         DatasetMetricsPutSchema().load(
             {"metric_name": "m", "expression": "COUNT(*)", "d3format": fmt}
         )
-    assert "d3format" in exc.value.messages
+    assert exc.value.messages == {
+        "d3format": [
+            "Invalid number format: must be a d3-format specifier or a "
+            "supported named format"
+        ]
+    }
 
 
 def test_metric_put_schema_rejects_over_max_length_d3format() -> None:

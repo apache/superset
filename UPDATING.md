@@ -24,6 +24,100 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The default Superset Docker image now uses Python 3.12.
+- The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
+  during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
+  for reconfiguration.
+
+- [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
+  changed its signature from `(database_id, schema, table_name, catalog=None)` to
+  `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.
+  Out-of-tree callers invoking this method positionally must update their calls
+  to avoid silently swapping `schema` and `table_name`. In addition, the method
+  now enforces base access filters by default (`skip_base_filter=False`) and
+  only filters on `schema` or `catalog` when explicitly provided (including
+  `None`). Pass `skip_base_filter=True` and explicit `None` values if the
+  previous unfiltered behavior is required.
+
+- With `SEMANTIC_LAYERS` and `SOFT_DELETE` enabled, deleting a semantic view
+  archives it, like a dataset: it is hidden everywhere, listed in Recently
+  Archived as a "Semantic view", and can be restored by an admin or its
+  creator, or deleted permanently there or by the retention task. Charts,
+  dashboards and filters that use an archived view show an error until it is
+  restored; a purge keeps those charts and detaches them. An active alert or
+  report on the view still blocks the archive and the purge. Exports keep the
+  reference to an archived view. A migration adds `semantic_views.deleted_at`.
+  Downgrading it, rolling back the release, or turning `SOFT_DELETE` off makes
+  archived views queryable again for everyone who holds their access
+  permission; independent of the flag, the Datasets list keeps hiding them. A
+  semantic layer whose only views are archived cannot be deleted until they are
+  deleted permanently from Recently Archived, which needs `SOFT_DELETE` on.
+
+- With `SEMANTIC_LAYERS` enabled, deleting a semantic layer that still
+  contains semantic views is refused with HTTP 422; previously the delete also
+  permanently deleted every view in the layer. Delete the views first, as for
+  a database with datasets. A migration makes the foreign key from
+  `semantic_views` to `semantic_layers` restrictive (it was
+  `ON DELETE CASCADE`), so the database refuses the delete too; downgrading
+  restores the cascade. The dependent-asset check (HTTP 409) now applies only
+  when deleting semantic views.
+- The `reap_orphaned_tasks` beat job now also fails GTF tasks that stay
+  `PENDING` with no worker ever picking them up (no heartbeat and no Celery
+  id, e.g. the Celery message was lost or never sent), so their dedup key is
+  freed. A task is failed once it has been queued longer than
+  `GTF_QUEUED_TASK_TIMEOUT` (default `3600` seconds); time a DAG dependent
+  spends waiting on prerequisites does not count. Set it above the longest
+  broker backlog you expect, or to `None` or `0` to keep the previous
+  behavior of never failing such tasks.
+
+- Disallowed SQL functions are combined across each engine spec's inheritance
+  hierarchy. ClickHouse Connect (`clickhousedb`) uses the ClickHouse list;
+  CockroachDB, Greenplum, Materialize, and RisingWave use the PostgreSQL list;
+  StarRocks, Doris, MariaDB, and OceanBase use the MySQL list; GSheets,
+  Shillelagh, Superset, and D1 use the SQLite list; and Sybase uses the MSSQL
+  list. Queries using these inherited functions may be refused after upgrading.
+  To customize this behavior, override `DISALLOWED_SQL_FUNCTIONS` in
+  `superset_config.py`: remove functions from the parent engine's entry to allow
+  them for engines inheriting that entry. The default configuration also includes
+  separate `mariadb` and `clickhousedb` entries, so allowing a function for either
+  engine requires removing it from that engine's own entry as well. Add functions
+  under the child engine's entry to disallow more. An empty child entry does not
+  clear the parent's list.
+- The Mixed Chart honors **Truncate Metric** (checked by default) on queries
+  with dimensions: series names show only the dimension values, as in the
+  Timeseries charts, unless both queries would render a series under the same
+  name with the query identifiers hidden. Saved Mixed Charts with a group by
+  render shorter series names; uncheck **Truncate Metric** to keep the metric in
+  them.
+
+- The BigQuery fetch memory cap (`BQ_FETCH_MAX_MB`) no longer applies to chart
+  CSV/XLSX/JSON exports or SQL Lab CSV exports of queries safe to re-execute:
+  these return every row up to the row limit, as before the cap was added.
+  On-screen chart and SQL Lab results keep the cap. SQL Lab reports a result cut by the cap with the new
+  `MEMORY` limiting factor instead of `NOT_LIMITED`; before downgrading to a
+  version without it, run
+  `UPDATE query SET limiting_factor = 'NOT_LIMITED' WHERE limiting_factor = 'MEMORY'`
+  so older code can load those queries. Set `BQ_FETCH_MAX_MB = None` (or `0`) to
+  turn the cap off. The fetch budget is part of BigQuery chart, SQL executor,
+  and column-values cache keys, so existing entries miss once after upgrading
+  and exports re-run queries rather than reuse pre-upgrade cached results.
+  SQL Lab CSV exports use only stored rows for scripts with detected data/schema
+  mutations or opaque control-flow bodies on **any engine**, even when the block
+  is read-only (for example, SQL Server `BEGIN SELECT 1 END; SELECT 2` or
+  `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`). An unparsed body can hide
+  writes. BigQuery additionally requires stored rows for **every** statement
+  that cannot be fully parsed, including `IF ... ELSE ... END IF` and
+  `BEGIN ... END` blocks. These stored rows may remain memory-capped. Streaming
+  downloads fall back to buffered export for these scripts; if no results
+  backend, result key, or unexpired stored result is available, export returns
+  HTTP 400 with an explanation and asks for a standalone read-only query.
+  Eligible read-only queries re-run when stored results are unavailable (or
+  memory-capped). On non-BigQuery engines this includes metadata commands such
+  as MySQL `SHOW TABLES`, PostgreSQL `SHOW server_version`, and Kusto KQL reads:
+  lacking a full AST alone does not prevent their export re-execution, but
+  detected mutations and opaque control-flow bodies do. SQL that raises a parse
+  error still fails in the normal query-execution path before connecting.
+
 - Table and Interactive Table charts with server pagination compute percentage
   metrics in the default "Row limit" mode over all the rows within the row
   limit, as unpaged charts do, instead of over the current page. Such charts
@@ -44,6 +138,17 @@ assists people when migrating to a new version.
   rollout, paged charts with percentage metrics can show per-page percentages
   or need a reload, and an older backend runs the window query as an ordinary
   query.
+
+- All `/api/v1/*/import/` endpoints (charts, dashboards, databases, datasets,
+  saved queries, themes and assets) accept an optional `ignore_unknown_fields`
+  form field, and the `import_dashboards`, `import_datasources` and
+  `import_directory` CLI commands a matching `--ignore-unknown-fields` flag. When
+  set, YAML fields this Superset version does not recognise are skipped and
+  listed as `<file>: <field path>` in a `warnings` array, which every successful
+  (200) import response includes. Without it the import still fails with a 422,
+  but unrecognised fields are listed under a top-level `unknown_fields` key of
+  `errors[].extra` instead of under each file's key, which holds only that
+  file's other errors (for example "already exists" or a missing password).
 
 - Sessions minted by `MachineAuthProvider.get_auth_cookies` (CSV/XLSX report
   fetches, PNG/PDF reports and thumbnails via `authenticate_browser_context`) now
@@ -240,6 +345,23 @@ assists people when migrating to a new version.
   for time series or Table with an explicit time dimension;
   use an explicit count metric in Bar/Table for frequencies. Ordinary datasets
   are unaffected.
+- An alert or report stuck in `Working` past its working timeout (its worker
+  died, for example from OOM or pod eviction) is no longer moved straight to
+  `Error`. The next scheduled run takes over the stuck execution, records a
+  `Not triggered` execution-log row with the message "Working timeout reached:
+  previous execution appears stuck ...", and runs the schedule immediately. If
+  that retried execution gets stuck too, the following run sets `Error` and
+  emails the schedule's editors (subject to the error grace period) rather than
+  retrying again. Monitoring that counted working-timeout `Error` rows should
+  also watch for the new log message.
+
+- Semantic views reject Partition charts that use any Time Series option other
+  than "Not Time Series", including saved charts, reports, Excel exports and
+  cached chart images. Semantic views return no timestamp column for them, so
+  most rendered wrong values (for example, a Difference of 0). Aggregate Sum is
+  refused as a precaution; for additive metrics "Not Time Series" gives the same
+  answer. Partition charts using "Not Time Series" and ordinary datasets are
+  unaffected.
 
 - Dashboard lookups by ID or slug return HTTP 403 when the dashboard exists but
   the caller cannot view it, rather than treating an access-filtered dashboard
@@ -574,6 +696,16 @@ assists people when migrating to a new version.
   truncation is observed. Output row counts do not prove complete input coverage.
   `fetch_row_limit` reports the executed query limit, including server caps.
 
+- MCP `query_dataset` reports `total_rows=null` unless the result is known to be
+  complete. It previously copied the number of returned rows, so a result cut at
+  `row_limit` looked complete. New `truncated` (`true`, `false`, or `null` when a
+  server row cap leaves completeness unknown), `row_limit` and `filter_status`
+  fields report truncation and whether the engine applied each filter, and
+  `strict_filters: true` returns `FilterNotApplied` instead of rows when any
+  filter is not confirmed. The tool asks for `row_limit + 1` rows to detect
+  truncation, so cached chart-data results for these queries miss once after
+  upgrading.
+
 - MCP `duplicate_dashboard` deep-copies charts by default. Callers that intentionally
   share charts with the source dashboard must pass `duplicate_slices=false`.
   MCP `list_dashboards`, `list_charts`, `list_datasets`, `list_reports` and
@@ -775,6 +907,15 @@ assists people when migrating to a new version.
   or rotate the workspace namespace to avoid reusing generations from the backup.
   See the [cache invalidation contract](docs/developer_docs/semantic-layer-cache-clear.md).
 
+- `GET /api/v1/datasource/` now applies the `editors` (`rel_m_m`), `changed_by`
+  (`rel_o_m`) and certification (`id` with `dataset_is_certified`) filters that the
+  Datasets page sends, and answers HTTP 400, as `GET /api/v1/dataset/` does, for a
+  filter column it cannot apply and for an operator or value it does not apply
+  (`table_name` with `ct`, `schema` with `eq`, `sql` with
+  `dataset_is_null_or_empty`, `database` with `rel_o_m`, `source_type` and
+  `semantic_layer_uuid` with `eq`), instead of ignoring the filter. API callers that
+  send other columns or operators to this endpoint must stop sending them.
+
 - Malformed explicit `time_range` values are rejected with a validation error
   (HTTP 400 on chart-data requests) instead of silently producing an upper-bound-only
   scan. Update saved charts, dashboard filters, imports, and API callers to use
@@ -897,14 +1038,23 @@ reattached to a reachable container by layout repair.
   `DBMS_XMLGEN` / `DBMS_XMLQUERY` calls that run a query handed to them as
   text, and the URI readers that name a table by path string -- `dburitype`,
   `xdburitype`, `httpuritype` and `geturi`, the last reached through
-  `URIFACTORY.GETURI(...)`. They are listed by bare name because that is what
-  the parser sees for a package-qualified call.
+  `URIFACTORY.GETURI(...)`. They are listed by bare name, which matches the
+  call whatever package or schema prefixes it.
 
   The denylist is shared with SQL Lab and Charts, so a
   deployment relying on any of these functions there will now see it refused --
   including a deployment that never enables `PARTITION_FILTER_MAPPING`, since
   the denylist is not gated on the feature flag. Override
   `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` if that is intended.
+
+- On Oracle, `DISALLOWED_SQL_FUNCTIONS` entries may name a package or a
+  dotted `package.function`, matched against package-qualified calls such as
+  `UTL_HTTP.REQUEST(...)`, including schema-qualified, quoted,
+  parenthesis-less and database-link (`@link`) spellings. The `oracle` entry
+  adds the file and network packages `utl_http`, `utl_tcp`, `utl_smtp`,
+  `utl_file`, `utl_inaddr` and `dbms_ldap`. Oracle queries calling these
+  packages are refused in SQL Lab and Charts; override
+  `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` to keep them.
 
 - A partition value transform is now refused if it changes data --
   `nextval(:value)`, a stored-procedure call, a PostgreSQL large-object writer.
@@ -1341,20 +1491,15 @@ A guest token RLS rule with no `dataset` key applies to every dataset. Such
 rules are now also injected into sub-queries of custom SQL expressions (with
 `ALLOW_ADHOC_SUBQUERY` enabled) and into SQL Lab queries, for every table that
 resolves to a dataset, instead of only into the chart's outer query. In a
-virtual dataset's SQL they are injected into the tables read inside an
-uncorrelated sub-query (scalar, `IN` or `EXISTS`, including CTEs such a sub-query
-reads). Tables whose rows reach the virtual dataset's output (`FROM`, joins,
-derived tables, `LATERAL`) or are keyed to them by a correlated sub-query (one
-that itself references an outer table or CTE by name or alias, such as
-`lookup.id = a.lid`; a sub-query nested in it doesn't count) are still left to
-the outer query, which already applies the rules. An
-unqualified outer reference (`WHERE id = lid`) can't be told apart from a local
-column, so that sub-query gets the rules; qualify it to keep a lookup without the
-column working. Like a join, a correlated sub-query over another multi-tenant
-table is not scoped by these rules; give such rules a `dataset` if needed. The
-virtual dataset's own RLS rules, which its outer query applies too, are
-injected into those uncorrelated sub-queries the same way, for every user, when
-a sub-query reads the table the virtual dataset is named after.
+virtual dataset's SQL they are injected into the tables read inside a sub-query
+(scalar, `IN` or `EXISTS`, correlated or not, including CTEs such a sub-query
+reads) and inside a `LATERAL`/`CROSS APPLY` body, whose rows the virtual
+dataset's outer query does not scope. Tables whose rows reach the virtual
+dataset's output through its `FROM`, joins, or derived tables are still left to
+the outer query, which already applies the rules. The virtual dataset's own RLS
+rules, which its outer query applies too, are injected into those sub-queries the
+same way, for every user, when a sub-query reads the table the virtual dataset is
+named after.
 
 If a sub-query reads a dataset that lacks a column the rule references, the
 query now fails with a column-not-found error instead of reading rows the rule
