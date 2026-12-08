@@ -880,20 +880,13 @@ def get_since_until_from_query_object(
 ) -> tuple[datetime | None, datetime | None]:
     """Resolve the explicit range or the temporal filter used by the main query.
 
-    The filter is selected with the query's x-axis and declined answer, as the
-    query object factory selected the main query's bounds.
+    Without a time range, the filter is selected as on master (the x-axis
+    label's, else the first): the time comparison rewrites that filter, so a
+    comparison without a recorded range follows master.
     """
     time_range = query_object.time_range
     selected = (
-        get_time_range_filter(
-            query_object.filter,
-            query_object.columns,
-            # getattr: tests pass spec mocks, which lack attributes set in
-            # __init__.
-            getattr(query_object, "x_axis", None),
-            get_column_types(getattr(query_object, "datasource", None)),
-            getattr(query_object, "x_axis_time_filter_declined", None),
-        )
+        get_time_range_filter(query_object.filter, query_object.columns)
         if time_range is None
         else None
     )

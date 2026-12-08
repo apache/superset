@@ -30,9 +30,11 @@ from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from superset.common.query_context import QueryContext
@@ -1140,48 +1142,122 @@ def test_warmed_query_has_the_live_dashboard_cache_key(
     assert warmed_key == live_key
 
 
-def test_comparison_outer_bounds_are_the_main_query_bounds(app_context: None) -> None:
-    """Without a time range, a comparison starts from the main query's bounds.
+_COMPARISON_CHARTS: dict[str, tuple[Any, list[tuple[str, str]]]] = {
+    # an x-axis with no filter of its own and a time filter on another column
+    "created_at": ("created_at", [("ds", "2000-01-01 : 2006-01-01")]),
+    "ds": ("ds", [("created_at", "2004-01-01 : 2005-01-01")]),
+    # a relabelled axis over created_at, filtering ds and created_at
+    "relabel": (
+        {"sqlExpression": "created_at", "label": "day"},
+        [("ds", "2000-01-01 : 2006-01-01"), ("created_at", "2004-01-01 : 2005-01-01")],
+    ),
+}
 
-    The main query takes them from the filter on the x-axis column, here a
-    relabelled axis over created_at; the comparison must select that same
-    filter, not the first temporal filter.
+# What master's time comparison queries for these charts without a time range:
+# chart, offset, from, to, granularity and the temporal filters.
+_MASTER_COMPARISONS = [
+    ("created_at", "1 year ago", "1999-01-01 00:00:00", "2005-01-01 00:00:00", "created_at", [("ds", "1999-01-01 00:00:00 : 2005-01-01 00:00:00")]),  # noqa: E501
+    ("created_at", "2003-01-01", "1996-12-31 00:00:00", "2003-01-01 00:00:00", "created_at", [("ds", "1996-12-31 00:00:00 : 2003-01-01 00:00:00")]),  # noqa: E501
+    ("created_at", "2003-01-01 : 2004-01-01", "2003-01-01 00:00:00", "2004-01-01 00:00:00", "created_at", [("ds", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")]),  # noqa: E501
+    ("created_at", "inherit", "1993-12-31 00:00:00", "2000-01-01 00:00:00", "created_at", [("ds", "1993-12-31 00:00:00 : 2000-01-01 00:00:00")]),  # noqa: E501
+    ("ds", "1 year ago", "2003-01-01 00:00:00", "2004-01-01 00:00:00", "ds", [("created_at", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")]),  # noqa: E501
+    ("ds", "2003-01-01", "2003-01-01 00:00:00", "2004-01-02 00:00:00", "ds", [("created_at", "2003-01-01 00:00:00 : 2004-01-02 00:00:00")]),  # noqa: E501
+    ("ds", "2003-01-01 : 2004-01-01", "2003-01-01 00:00:00", "2004-01-01 00:00:00", "ds", [("created_at", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")]),  # noqa: E501
+    ("ds", "inherit", "2002-12-31 00:00:00", "2004-01-01 00:00:00", "ds", [("created_at", "2002-12-31 00:00:00 : 2004-01-01 00:00:00")]),  # noqa: E501
+    ("relabel", "1 year ago", "1999-01-01 00:00:00", "2005-01-01 00:00:00", "day", [("ds", "1999-01-01 00:00:00 : 2005-01-01 00:00:00"), ("created_at", "2004-01-01 : 2005-01-01")]),  # noqa: E501
+    ("relabel", "2003-01-01", "1996-12-31 00:00:00", "2003-01-01 00:00:00", "day", [("ds", "1996-12-31 00:00:00 : 2003-01-01 00:00:00"), ("created_at", "2004-01-01 : 2005-01-01")]),  # noqa: E501
+    ("relabel", "2003-01-01 : 2004-01-01", "2003-01-01 00:00:00", "2004-01-01 00:00:00", "day", [("ds", "2003-01-01 00:00:00 : 2004-01-01 00:00:00")]),  # noqa: E501
+    ("relabel", "inherit", "1993-12-31 00:00:00", "2000-01-01 00:00:00", "day", [("ds", "1993-12-31 00:00:00 : 2000-01-01 00:00:00"), ("created_at", "2004-01-01 : 2005-01-01")]),  # noqa: E501
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("chart", "offset", "from_dttm", "to_dttm", "granularity", "filters"),
+    _MASTER_COMPARISONS,
+)
+def test_comparison_without_a_time_range_queries_what_master_does(  # noqa: PLR0913
+    app_context: None,
+    chart: str,
+    offset: str,
+    from_dttm: str,
+    to_dttm: str,
+    granularity: str,
+    filters: list[tuple[str, str]],
+) -> None:
+    """A time comparison without a recorded time range follows master.
+
+    It rewrites the filter master's rule selects (the x-axis label's, else the
+    first), so it starts from that filter's bounds, not the main query's
+    x-axis filter. Run through ``processing_time_offsets``; only the query
+    execution is faked.
     """
-    from superset.common.utils.time_range_utils import (
-        get_since_until_from_query_object,
+    x_axis, chart_filters = _COMPARISON_CHARTS[chart]
+    axis = (
+        {"columnType": "BASE_AXIS", "sqlExpression": x_axis, "label": x_axis}
+        if isinstance(x_axis, str)
+        else {"columnType": "BASE_AXIS", **x_axis}
     )
-
-    axis = {"sqlExpression": "created_at", "label": "day"}
     case = Case(AXES["none"], "none", (None, None, None), "none", False)
-    with _patched(case.dataset()):
+    dataset = case.dataset()
+    with _patched(dataset):
         query_object = (
             QueryContextFactory()
             .create(
                 datasource={"id": 1, "type": "table"},
                 queries=[
                     {
-                        "columns": [{"columnType": "BASE_AXIS", **axis}],
+                        "columns": [axis],
                         "metrics": [COUNT],
                         "filters": [
-                            {"col": "ds", "op": TR, "val": "2000-01-01 : 2006-01-01"},
-                            {
-                                "col": "created_at",
-                                "op": TR,
-                                "val": "2004-01-01 : 2005-01-01",
-                            },
+                            {"col": col, "op": TR, "val": val}
+                            for col, val in chart_filters
                         ],
+                        "time_offsets": [offset],
                     }
                 ],
-                form_data={"x_axis": {"expressionType": "SQL", **axis}},
+                form_data={
+                    "x_axis": x_axis
+                    if isinstance(x_axis, str)
+                    else {"expressionType": "SQL", **x_axis}
+                },
             )
             .queries[0]
         )
-        outer = get_since_until_from_query_object(query_object)
-    assert (query_object.from_dttm, query_object.to_dttm) == (
-        datetime(2004, 1, 1),
-        datetime(2005, 1, 1),
+    label = axis["label"]
+    df = pd.DataFrame(
+        {label: pd.to_datetime(["2004-01-01", "2004-06-01"]), "count": [1, 2]}
     )
-    assert outer == (query_object.from_dttm, query_object.to_dttm)
+    queried: list[dict[str, Any]] = []
+
+    def fake_query(query: dict[str, Any]) -> Any:
+        queried.append(query)
+        return SimpleNamespace(
+            df=pd.DataFrame({label: pd.to_datetime(["2003-01-01"]), "count": [1]}),
+            query="SELECT 1",
+            sql_shifted_temporal_labels=None,
+        )
+
+    with (
+        patch.object(dataset, "query", fake_query),
+        patch.object(dataset, "normalize_df", side_effect=lambda df, *_, **__: df),
+        patch.object(dataset, "get_time_grain", return_value=None),
+        patch("superset.models.helpers.feature_flag_manager") as flags,
+        patch("superset.common.utils.query_cache_manager.QueryCacheManager") as cache,
+    ):
+        flags.is_feature_enabled.return_value = True
+        cache.get.return_value = SimpleNamespace(is_loaded=False)
+        dataset.processing_time_offsets(df, query_object, None, None, False)
+    (comparison,) = queried
+    assert (str(comparison["from_dttm"]), str(comparison["to_dttm"])) == (
+        from_dttm,
+        to_dttm,
+    )
+    assert comparison["granularity"] == granularity
+    assert [
+        (str(flt["col"]), str(flt["val"]))
+        for flt in comparison["filter"]
+        if flt["op"] == TR
+    ] == filters
 
 
 def test_warmed_query_without_dashboard_defaults_has_the_live_cache_key(

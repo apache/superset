@@ -482,20 +482,20 @@ assists people when migrating to a new version.
   comparisons included, unless a Time Column (a dashboard Time Column override
   or a legacy `granularity_sqla`) makes their time column known. Without a time
   range, a chart with a temporal x-axis takes its time bounds only from a filter
-  on that x-axis, and so does its time comparison, so a chart with no such
-  filter has empty `from_dttm`/`to_dttm` and a new cache key. A time comparison
-  of a chart with known time columns bounds exactly the columns the main query
-  bounds: its granularity is the chart's Time Column or x-axis column, no longer
-  the x-axis label (which a non-datetime label turned into the main datetime
-  column), and a date-range offset replaces the range on every compared column;
-  without known time columns, without a time range, or when the range bounds no
-  filter and the chart has no Time Column (such as an MCP-generated chart whose
-  dashboard time filter column is its x-axis and that has no time filter), it
-  behaves as before. Each comparison offset starts from the main query, so a
-  second relative offset is no longer shifted twice. Dashboard cache warm-up
-  applies the dashboard range as the live dashboard does, so it fills the cache
-  key the dashboard reads; a chart whose saved query context has no form data is
-  built, and warmed, with the chart's own form data, with or without dashboard
+  on that x-axis, so a chart with no such filter has empty `from_dttm`/`to_dttm`
+  and a new cache key. A time comparison of a chart with known time columns
+  bounds exactly the columns the main query bounds: its granularity is the
+  chart's Time Column or x-axis column, no longer the x-axis label (which a
+  non-datetime label turned into the main datetime column), and a date-range
+  offset replaces the range on every compared column; without known time
+  columns, without a time range, or when the range bounds no filter and the
+  chart has no Time Column (such as an MCP-generated chart whose dashboard time
+  filter column is its x-axis and that has no time filter), it behaves as
+  before. Each comparison offset starts from the main query, so a second
+  relative offset is no longer shifted twice. Dashboard cache warm-up applies
+  the dashboard range as the live dashboard does, so it fills the cache key the
+  dashboard reads; a chart whose saved query context has no form data is built,
+  and warmed, with the chart's own form data, with or without dashboard
   defaults. Rolling upgrade: a new frontend sends Drill to Detail fields
   (`x_axis`, `x_axis_time_filter_declined`, `extra_form_data`,
   `_mcp_dashboard_time_filter_subject`) that an older API pod's samples schema
