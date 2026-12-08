@@ -1220,6 +1220,18 @@ def _any_row_expanding_result_type(query_context: "QueryContext") -> bool:
     )
 
 
+def _drill_by_source_chart_id(form_data: dict[str, Any]) -> Any:
+    """
+    Return the source ``chart_id`` of a Drill By request, or ``None``.
+
+    The Drill By modal sends ``slice_id`` as the sentinel ``0`` and identifies
+    the chart being drilled from with ``chart_id``.
+    """
+    if form_data.get("slice_id") == 0:
+        return form_data.get("chart_id") or None
+    return None
+
+
 def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     """
     Whether a chartless Drill By request (``slice_id`` sentinel ``0`` plus a
@@ -1235,8 +1247,7 @@ def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     (no ``slice_id``/``chart_id`` at all), which is already meant to expose a
     full dataset already attached to the dashboard.
     """
-    form_data = query_context.form_data or {}
-    if not (form_data.get("slice_id") == 0 and form_data.get("chart_id")):
+    if _drill_by_source_chart_id(query_context.form_data or {}) is None:
         return False
     return _any_row_expanding_result_type(query_context)
 
@@ -1257,31 +1268,48 @@ def _drill_by_query_modified(query_context: "QueryContext") -> bool:
 
     Column and metric values are compared with the source chart's params and
     stored query context the same way chart requests are compared with their
-    stored chart (see ``_columns_metrics_modified``). ``raise_for_access``
-    checks that the requested ``groupby`` is drillable; this checks the
-    ``queries`` that are actually executed. A request whose source chart cannot
-    be loaded or parsed has nothing to compare against and is rejected.
+    stored chart (see ``_columns_metrics_modified``). The same allowance applies
+    to the other query terms that select, group or rank rows: the temporal
+    ``granularity`` of a timeseries query, series-limit metrics and order-by
+    terms. ``raise_for_access`` checks that the requested ``groupby`` is
+    drillable; this checks the ``queries`` that are actually executed. SQL
+    extras and adhoc filters are not validated here, as on every chartless
+    path (see ``query_context_modified``). A request whose source chart cannot
+    be loaded or whose stored query context cannot be read is rejected.
     """
     # pylint: disable=import-outside-toplevel
     from superset import db
     from superset.models.slice import Slice
 
-    form_data = query_context.form_data or {}
-    if not (form_data.get("slice_id") == 0 and (chart_id := form_data.get("chart_id"))):
+    chart_id = _drill_by_source_chart_id(query_context.form_data or {})
+    if chart_id is None:
         return False
 
     source_chart = db.session.query(Slice).filter(Slice.id == chart_id).one_or_none()
-    source_values = _drill_by_source_values(source_chart) if source_chart else None
-    if source_values is None:
+    if source_chart is None:
+        logger.warning("Guest Drill By request rejected: source chart not found")
         return True
 
-    allowed_columns, allowed_metrics = source_values
-    return any(
-        _drill_by_query_reads_beyond(
-            query, query_context.datasource, allowed_columns, allowed_metrics
-        )
-        for query in query_context.queries
+    source_values = _drill_by_source_values(source_chart)
+    reason: Optional[str] = None
+    if source_values is None:
+        reason = "stored query_context of the source chart is not readable"
+    else:
+        for query in query_context.queries:
+            if reason := _drill_by_query_rejection(
+                query, query_context.datasource, *source_values
+            ):
+                break
+    if reason is None:
+        return False
+    # Only the source chart's server-side id and a fixed reason are logged, not
+    # request values.
+    logger.warning(
+        "Guest Drill By request rejected for source chart %s: %s",
+        source_chart.id,
+        reason,
     )
+    return True
 
 
 def _drill_by_source_values(
@@ -1290,26 +1318,16 @@ def _drill_by_source_values(
     """
     Return the ``(columns, metrics)`` identities the Drill By source chart
     carries in its params and stored query context, or ``None`` when the
-    stored query context cannot be read.
+    stored query context cannot be read (see ``_stored_guest_queries``).
     """
-    try:
-        stored_query_context = (
-            json.loads(source_chart.query_context)
-            if source_chart.query_context
-            else None
-        )
-    except (json.JSONDecodeError, TypeError):
+    stored_queries = _stored_guest_queries(source_chart)
+    if stored_queries is None:
         return None
 
     params = source_chart.params_dict
     columns = _stored_param_values(params, _STORED_COLUMN_PARAMS)
     metrics = _stored_param_values(params, _STORED_METRIC_PARAMS)
-    if not isinstance(stored_query_context, dict):
-        return columns, metrics
-
-    for stored_query in stored_query_context.get("queries") or []:
-        if not isinstance(stored_query, dict):
-            return None
+    for stored_query in stored_queries:
         for key in ("columns", "groupby"):
             columns.update(
                 _payload_value_identity(value, is_metric=False)
@@ -1322,39 +1340,104 @@ def _drill_by_source_values(
     return columns, metrics
 
 
-def _drill_by_query_reads_beyond(
+def _drill_by_query_rejection(
     query: Any,
     datasource: "BaseDatasource | Explorable",
     allowed_columns: set[str],
     allowed_metrics: set[str],
-) -> bool:
+) -> Optional[str]:
     """
-    Whether one Drill By query is ungrouped, uses a metric the source chart
-    does not have, or reads a column that is neither on the source chart nor a
-    drillable dimension of ``datasource``.
+    Why one Drill By query is not one the Drill By modal builds, or ``None``.
+
+    The query must be grouped, use only the source chart's metrics (including
+    as series-limit metric), and select, group or sort only by the source
+    chart's columns, drillable dimensions of ``datasource``, or the query's own
+    metrics and columns.
     """
     metrics = getattr(query, "metrics", None)
     if metrics is None:
         # An ungrouped query: the modal always sends a metric list, which is
         # empty only for a table grouping by dimensions alone.
-        return True
+        return "query is not grouped"
+    requested_metrics = list(_ensure_list(metrics))
+    for key in ("series_limit_metric", "timeseries_limit_metric"):
+        requested_metrics.extend(_metric_control_values(getattr(query, key, None)))
     if any(
         _payload_value_identity(metric, is_metric=True) not in allowed_metrics
-        for metric in _ensure_list(metrics)
+        for metric in requested_metrics
     ):
-        return True
+        return "metric is not on the source chart"
 
-    drilled_columns: list[str] = []
-    for column in _ensure_list(getattr(query, "columns", None)):
-        if _payload_value_identity(column, is_metric=False) in allowed_columns:
-            continue
-        name = _column_member_name(column, collapse_base_axis=True)
-        if name is None:
-            return True
-        drilled_columns.append(name)
-    return bool(drilled_columns) and not datasource.has_drill_by_columns(
-        drilled_columns
+    columns = list(_ensure_list(getattr(query, "columns", None)))
+    if getattr(query, "is_timeseries", False) and (
+        granularity := getattr(query, "granularity", None)
+    ):
+        # A timeseries query selects and groups by its granularity column.
+        columns.append(granularity)
+
+    column_names = _drill_by_member_names(columns, allowed_columns)
+    if column_names is None:
+        return "column is neither on the source chart nor drillable"
+
+    orderby_terms = _orderby_terms(getattr(query, "orderby", None))
+    if orderby_terms is None:
+        return "order-by is malformed"
+    # Sorting by one of the query's own metrics or columns (by value or label)
+    # or by a saved metric of the source chart reads nothing new.
+    query_labels = {
+        label
+        for is_metric, values in ((True, requested_metrics), (False, columns))
+        for value in values
+        if (label := _get_form_data_item_label(value, is_metric=is_metric))
+    }
+    orderby_names = _drill_by_member_names(
+        [
+            term
+            for term in orderby_terms
+            if not (isinstance(term, str) and term in query_labels)
+            and _payload_value_identity(term, is_metric=True) not in allowed_metrics
+        ],
+        allowed_columns,
     )
+    if orderby_names is None:
+        return "order-by term is neither on the source chart nor drillable"
+
+    drilled_columns = column_names + orderby_names
+    if drilled_columns and not datasource.has_drill_by_columns(drilled_columns):
+        return "column is neither on the source chart nor drillable"
+    return None
+
+
+def _drill_by_member_names(
+    terms: list[Any], allowed_columns: set[str]
+) -> Optional[list[str]]:
+    """
+    Return the column names among ``terms`` that are not on the Drill By
+    source chart, so the caller can check they are drillable, or ``None`` when
+    a term is neither on the source chart nor a plain column reference.
+    """
+    names: list[str] = []
+    for term in terms:
+        if _payload_value_identity(term, is_metric=False) in allowed_columns:
+            continue
+        if (name := _column_member_name(term, collapse_base_axis=True)) is None:
+            return None
+        names.append(name)
+    return names
+
+
+def _orderby_terms(orderby: Any) -> Optional[list[Any]]:
+    """
+    Return the sort terms of a query's ``orderby``, or ``None`` when it is not
+    a list of ``[term, ascending]`` pairs.
+    """
+    if not orderby:
+        return []
+    if not isinstance(orderby, (list, tuple)) or not all(
+        _is_valid_orderby_entry(entry) for entry in orderby
+    ):
+        return None
+    return [entry[0] for entry in orderby]
 
 
 def _native_filter_request_modified(query_context: "QueryContext") -> bool:
@@ -1365,8 +1448,8 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     type marker or a ``native_filter_id``) are constrained here; other chartless
     paths (drill-to-detail, drill-by, samples) carry neither and are validated by
     the datasource-access checks in raise_for_access, so they are not treated as
-    modified here beyond the Drill By result-type guard in
-    ``_drill_by_row_expanding_result_type``.
+    modified here; Drill By has its own checks in
+    ``_drill_by_row_expanding_result_type`` and ``_drill_by_query_modified``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -2291,9 +2374,11 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # Native-filter data requests have no associated chart (no slice_id). Rather
     # than accepting any payload, constrain them to the column(s) the dashboard's
     # native filter is allowed to target; other chartless paths keep prior
-    # behavior (see _native_filter_request_modified), except Drill By is still
-    # rejected when it asks for a row-expanding result type, since that would
-    # bypass the drillable-column allowlist raise_for_access checked for it
+    # behavior (see _native_filter_request_modified), except Drill By: its
+    # queries must be ones the Drill By modal builds from the source chart
+    # (see _drill_by_query_modified), and it may not ask for a row-expanding
+    # result type, which would return every column instead of the drillable
+    # dimensions raise_for_access checked for it
     # (see _drill_by_row_expanding_result_type).
     #
     # SQL extras (extras.where/having) are NOT validated on chartless paths:

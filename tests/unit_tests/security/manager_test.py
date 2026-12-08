@@ -2317,12 +2317,13 @@ def _drill_by_ctx(
     queries: list[Any],
     *,
     source_params: dict[str, Any] | None,
-    source_query_context: dict[str, Any] | None = None,
+    source_query_context: dict[str, Any] | str | None = None,
 ) -> Any:
     """
     Build a Drill By query context (``slice_id`` 0 plus the source ``chart_id``)
     whose source chart lookup returns a chart with ``source_params``, or no
-    chart when ``source_params`` is ``None``.
+    chart when ``source_params`` is ``None``. A string ``source_query_context``
+    is stored verbatim.
     """
     qc = mocker.MagicMock()
     qc.slice_ = None
@@ -2337,7 +2338,11 @@ def _drill_by_ctx(
             id=5,
             params=json.dumps(source_params),
             query_context=(
-                json.dumps(source_query_context) if source_query_context else None
+                source_query_context
+                if isinstance(source_query_context, str)
+                else json.dumps(source_query_context)
+                if source_query_context
+                else None
             ),
         )
     query_chain = mocker.patch("superset.db.session.query")
@@ -2551,6 +2556,145 @@ def test_query_context_modified_drill_by_missing_source_chart_blocked(
         mocker,
         [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
         source_params=None,
+    )
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "stored", ["not json", "[]", '{"queries": 42}', '{"queries": ["x"]}']
+)
+def test_query_context_modified_drill_by_unreadable_source_query_context_blocked(
+    mocker: MockerFixture,
+    stored: str,
+) -> None:
+    """A source chart whose stored query context cannot be read is rejected."""
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+        source_query_context=stored,
+    )
+    assert query_context_modified(qc)
+
+
+_TABLE_SOURCE: dict[str, Any] = {
+    "viz_type": "table",
+    "groupby": ["name"],
+    "metrics": [_SUM_NUM, "count"],
+}
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [[_SUM_NUM, False]],
+        [["count", True]],
+        [["SUM(num)", False]],
+        [["gender", True]],
+        [],
+    ],
+)
+def test_query_context_modified_drill_by_orderby_allowed(
+    mocker: MockerFixture,
+    orderby: list[Any],
+) -> None:
+    """
+    Sorting by the query's own metric (by value or label), a saved metric of
+    the source chart, or the drilled column is accepted.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM], orderby=orderby)],
+        source_params=_TABLE_SOURCE,
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [[{"expressionType": "SQL", "sqlExpression": "MAX(full_name)"}, True]],
+        [["full_name", True]],
+        [["gender"]],
+        "gender",
+    ],
+)
+def test_query_context_modified_drill_by_orderby_blocked(
+    mocker: MockerFixture,
+    orderby: Any,
+) -> None:
+    """
+    Sorting by an expression or column that is neither on the source chart nor
+    drillable, or a malformed order-by, is rejected.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM], orderby=orderby)],
+        source_params=_TABLE_SOURCE,
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_series_limit_metric(
+    mocker: MockerFixture,
+) -> None:
+    """A series-limit metric must be one of the source chart's metrics."""
+    query = SimpleNamespace(
+        columns=["gender"], metrics=[_SUM_NUM], series_limit_metric="count"
+    )
+    qc = _drill_by_ctx(mocker, [query], source_params=_TABLE_SOURCE)
+    assert not query_context_modified(qc)
+
+    query.series_limit_metric = {
+        "expressionType": "SQL",
+        "sqlExpression": "MAX(full_name)",
+        "label": "m",
+    }
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_timeseries_granularity(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A timeseries query selects its granularity column, so it must be the
+    source chart's own time column or a drillable column.
+    """
+    query = SimpleNamespace(
+        columns=["gender"],
+        metrics=[_SUM_NUM],
+        is_timeseries=True,
+        granularity="order_date",
+    )
+    qc = _drill_by_ctx(
+        mocker,
+        [query],
+        source_params={**_TABLE_SOURCE, "granularity_sqla": "order_date"},
+    )
+    assert not query_context_modified(qc)
+
+    query.granularity = "ds"
+    assert not query_context_modified(qc)
+
+    query.granularity = "private_ts"
+    assert query_context_modified(qc)
+
+    # Without is_timeseries the granularity column only filters the time range.
+    query.is_timeseries = False
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_later_query_checked(
+    mocker: MockerFixture,
+) -> None:
+    """Every query of the request is checked, not only the first."""
+    qc = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(columns=["gender", "full_name"], metrics=[_SUM_NUM]),
+        ],
+        source_params=_TABLE_SOURCE,
     )
     assert query_context_modified(qc)
 

@@ -445,7 +445,17 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
         metrics = self.chart.params_dict["metrics"]
         security_manager.raise_for_access(
             query_context=self._drill_by_query_context(
-                [Mock(columns=["gender"], metrics=metrics, result_type="full")]
+                [
+                    Mock(
+                        columns=["gender"],
+                        metrics=metrics,
+                        orderby=[[metrics[0], False]],
+                        is_timeseries=False,
+                        series_limit_metric=None,
+                        timeseries_limit_metric=None,
+                        result_type="full",
+                    )
+                ]
             )
         )
 
@@ -467,16 +477,30 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             "sqlExpression": "MAX(num)",
             "label": "m",
         }
-        for query in [
-            Mock(columns=["gender", adhoc_column], metrics=metrics),
-            Mock(columns=["gender"], metrics=None),
-            Mock(columns=["gender"], metrics=[other_metric]),
-        ]:
-            query.result_type = "full"
-            with self.assertRaises(SupersetSecurityException):  # noqa: PT027
-                security_manager.raise_for_access(
-                    query_context=self._drill_by_query_context([query])
-                )
+        cases = {
+            "adhoc column": {"columns": ["gender", adhoc_column], "metrics": metrics},
+            "ungrouped query": {"columns": ["gender"], "metrics": None},
+            "metric not on chart": {"columns": ["gender"], "metrics": [other_metric]},
+            "order-by not on chart": {
+                "columns": ["gender"],
+                "metrics": metrics,
+                "orderby": [[other_metric, True]],
+            },
+        }
+        for name, fields in cases.items():
+            query = Mock(
+                orderby=[],
+                is_timeseries=False,
+                series_limit_metric=None,
+                timeseries_limit_metric=None,
+                result_type="full",
+            )
+            query.configure_mock(**fields)
+            with self.subTest(name):
+                with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                    security_manager.raise_for_access(
+                        query_context=self._drill_by_query_context([query])
+                    )
 
     def test_raise_for_access__drill_by_chart_not_on_dashboard(self):
         """
