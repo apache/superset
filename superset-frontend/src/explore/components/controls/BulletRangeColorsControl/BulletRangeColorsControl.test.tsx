@@ -94,7 +94,7 @@ test('calls onChange with the full color array when a row color is picked', asyn
   await waitFor(() => {
     expect(onChange).toHaveBeenCalled();
   });
-  const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+  const [lastCall] = onChange.mock.calls[onChange.mock.calls.length - 1];
   expect(lastCall[0].toLowerCase()).toBe('#00ff00');
   expect(lastCall[1]).toBe('');
 });
@@ -151,7 +151,7 @@ test('keeps a trailing custom color while the last range value is being retyped'
   await waitFor(() => {
     expect(onChange).toHaveBeenCalled();
   });
-  const lastCall = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+  const [lastCall] = onChange.mock.calls[onChange.mock.calls.length - 1];
   expect(lastCall).toHaveLength(3);
   expect(lastCall[0].toLowerCase()).toBe('#336699');
   expect(lastCall[1]).toBe('#00ff00');
