@@ -23,6 +23,7 @@ import * as supersetCore from '@apache-superset/core';
 import {
   authentication,
   canvas,
+  charts,
   chat,
   core,
   commands,
@@ -60,6 +61,7 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       ...supersetCore,
       authentication,
       canvas,
+      charts,
       chat,
       core,
       commands,

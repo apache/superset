@@ -176,3 +176,11 @@ export interface FileEncryptedExtraFields {
   fileName: string;
   fields: EncryptedExtraField[];
 }
+
+/**
+ * An entry of the `errors` list of a failed `/api/v1/<resource>/import/`.
+ */
+export interface ImportError {
+  message?: string;
+  extra?: Record<string, unknown> | null;
+}

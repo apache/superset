@@ -276,6 +276,7 @@ def _prepare_samples_query(
     query_obj.is_timeseries = False
     query_obj.orderby = []
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     # Mark the query as system-authored sampling so query generation may apply
     # the engine's bounded-read override (physical datasets only). The shallow
@@ -314,6 +315,7 @@ def _prepare_drill_detail_query(
     query_obj = copy.copy(query_obj)
     query_obj.is_timeseries = False
     query_obj.metrics = None
+    query_obj.is_window_totals = False
     query_obj.post_processing = []
     qry_obj_cols = []
     for o in datasource.columns:

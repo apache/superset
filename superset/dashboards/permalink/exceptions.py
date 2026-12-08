@@ -34,3 +34,9 @@ class DashboardPermalinkGetFailedError(CommandException):
 class DashboardPermalinkInvalidKeyError(DashboardPermalinkGetFailedError):
     status = 404
     message = _("Invalid permalink key")
+
+
+class DashboardPermalinkNotFoundError(DashboardPermalinkGetFailedError):
+    """The permalink's dashboard is missing or archived."""
+
+    status = 404

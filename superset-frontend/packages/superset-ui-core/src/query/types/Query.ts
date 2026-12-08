@@ -123,6 +123,12 @@ export interface QueryObject
   /** Should the rowcount of the query be fetched */
   is_rowcount?: boolean;
 
+  /**
+   * Return each metric summed over the first `row_limit` rows: the
+   * denominators of "Row limit" percentages on a paged table.
+   */
+  is_window_totals?: boolean;
+
   /** Free-form HAVING SQL, multiple clauses are concatenated by AND */
   having?: string;
 

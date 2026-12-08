@@ -28,6 +28,7 @@ from uuid import UUID
 from zipfile import is_zipfile, ZipFile
 
 import pytest
+import sshtunnel
 import yaml
 from flask import current_app
 from flask.testing import FlaskClient
@@ -1049,6 +1050,7 @@ def test_import(
         return_value=contents,
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip")}
     client.post(
@@ -1061,6 +1063,7 @@ def test_import(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1130,6 +1133,7 @@ def test_import_with_encrypted_extra_secrets(
         contents,
         passwords=None,
         overwrite=False,
+        ignore_unknown_fields=False,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
@@ -1167,6 +1171,7 @@ def test_import_invalid_json_form_field(
         return_value={"metadata.yaml": "version: 1.0.0\n"},
     )
     command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     form_data = {"formData": (BytesIO(b"test"), "test.zip"), field: value}
     response = client.post(
@@ -2735,6 +2740,30 @@ def test_table_metadata_happy_path(
     )
 
 
+def test_table_metadata_shillelagh_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 422, not 500, when a
+    shillelagh-backed table (Google Sheets, CSV, etc.) raises its own
+    DB-API error, e.g. no adapter matches the requested table name.
+    """
+    from shillelagh.exceptions import Error as ShillelaghError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = ShillelaghError(
+        'Unsupported table: "Jordee Golf"'
+    )
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+
 def test_table_metadata_no_table(
     mocker: MockerFixture,
     client: Any,
@@ -3092,6 +3121,57 @@ def test_catalogs(
     )
 
 
+def test_catalogs_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_catalogs_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `catalogs` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    database = mocker.MagicMock()
+    database.get_all_catalog_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/catalogs/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
+    )
+
+
 def test_catalogs_with_oauth2(
     mocker: MockerFixture,
     client: Any,
@@ -3232,6 +3312,61 @@ def test_schemas_with_oauth2(
             }
         ]
     }
+
+
+def test_schemas_unexpected_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint returns a SIP-40 422 for unexpected errors.
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = ValueError("driver exploded")
+    database.db_engine_spec.extract_errors.return_value = [
+        SupersetError(
+            message="driver exploded",
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    ]
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "driver exploded"
+    database.db_engine_spec.extract_errors.assert_called_once()
+
+
+def test_schemas_ssh_tunnel_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `schemas` endpoint leaves SSH tunnel errors to the app handler (400).
+    """
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = sshtunnel.BaseSSHTunnelForwarderError(
+        "Could not establish session to SSH gateway"
+    )
+    datamodel = mocker.patch.object(DatabaseRestApi, "datamodel")
+    datamodel.get.return_value = database
+    mocker.patch("superset.databases.api.security_manager", new=mocker.MagicMock())
+
+    response = client.get("/api/v1/database/1/schemas/")
+    assert response.status_code == 400
+    assert (
+        response.json["errors"][0]["error_type"]
+        == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR.value
+    )
 
 
 def test_export_includes_configuration_method(
@@ -4458,3 +4593,102 @@ def test_event_log_never_records_import_form_secrets(
     logged = str(event_log.call_args_list)
     leaked = [canary for canary in canaries.values() if canary in logged]
     assert not leaked, leaked
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_dbapi_programming_error(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A `ProgrammingError` raised while connecting (e.g. dialect initialization
+    against a Postgres-compatible engine) is reported like other connection errors.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = ProgrammingError(
+        "show standard_conforming_strings", {}, Exception("unrecognized parameter")
+    )
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = error
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}
+
+
+@pytest.mark.parametrize(
+    "endpoint, method",
+    [("schemas", "get_all_schema_names"), ("catalogs", "get_all_catalog_names")],
+)
+def test_schemas_and_catalogs_unmarked_dbapi_error_not_masked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    endpoint: str,
+    method: str,
+) -> None:
+    """
+    A DBAPIError not marked as coming from a Database engine (e.g. a Superset
+    metadata-DB failure) is not reported as a customer connection error.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.api import DatabaseRestApi
+
+    database = mocker.MagicMock()
+    getattr(database, method).side_effect = ProgrammingError(
+        "select 1", {}, Exception("metadata failure")
+    )
+    DatabaseDAO = mocker.patch("superset.databases.api.DatabaseDAO")  # noqa: N806
+    DatabaseDAO.find_by_id.return_value = database
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get(f"/api/v1/database/1/{endpoint}/")
+
+    assert response.status_code == 500
+    assert "error connecting to the database" not in response.get_data(as_text=True)
+
+
+def test_schemas_dialect_initialize_error_is_marked(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A real failure in `dialect.initialize()` on first connect (no pre-set marker)
+    is marked by the engine's `handle_error` listener and returns the 422.
+    """
+    from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
+
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+
+    initialize = SQLiteDialect_pysqlite.initialize
+
+    def failing_initialize(self: Any, connection: Any) -> None:
+        initialize(self, connection)
+        connection.exec_driver_sql("SHOW standard_conforming_strings")
+
+    mocker.patch.object(SQLiteDialect_pysqlite, "initialize", failing_initialize)
+    database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
+
+    response = client.get("/api/v1/database/1/schemas/")
+
+    assert response.status_code == 422
+    assert response.json == {"message": "There was an error connecting to the database"}
