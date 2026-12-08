@@ -16,6 +16,7 @@
 # under the License.
 """Unit tests for Superset"""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -471,7 +472,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                     }
                 )
 
-    def test_raise_for_access__deck_multi_layer_request(self):
+    def test_raise_for_access__deck_multi_layer_request(self) -> None:
         """
         A deck.gl Multiple Layers container on the dashboard renders a layer
         chart that is not placed on the dashboard itself. The layer request
@@ -500,7 +501,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
         self.dash.slices.append(container)
         db.session.flush()
 
-        def layer_payload(result_type: str) -> dict:
+        def layer_payload(result_type: str) -> dict[str, Any]:
             return {
                 "datasource": {"id": datasource.id, "type": datasource.type},
                 "queries": [{"columns": ["gender"], "metrics": []}],
