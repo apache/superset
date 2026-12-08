@@ -15472,6 +15472,9 @@ msgstr ""
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
 msgstr ""
 
+msgid "The changes from \"Sync columns from source\" have not been applied and will not be saved. Click Cancel, then Apply or Discard."
+msgstr ""
+
 msgid "The chart could not be loaded."
 msgstr ""
 

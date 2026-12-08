@@ -126,6 +126,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [errors, setErrors] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
@@ -363,6 +364,16 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 here may affect other charts
                 in undesirable ways.`)}
         />
+        {hasPendingSync && (
+          <Alert
+            css={theme => ({ marginBottom: theme.marginSM })}
+            type="warning"
+            showIcon={false}
+            message={t(
+              'The changes from "Sync columns from source" have not been applied and will not be saved. Click Cancel, then Apply or Discard.',
+            )}
+          />
+        )}
         {sqlChanged && (
           <div
             css={theme => ({
@@ -397,7 +408,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
         {t('Are you sure you want to save and apply changes?')}
       </div>
     ),
-    [sqlChanged, syncColumns],
+    [hasPendingSync, sqlChanged, syncColumns],
   );
 
   useEffect(() => {
@@ -496,6 +507,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           datasource={currentDatasource}
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
+          onPendingSyncChange={setHasPendingSync}
           currencies={currencies}
         />
       )}

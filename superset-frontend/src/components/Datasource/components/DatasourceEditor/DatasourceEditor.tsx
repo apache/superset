@@ -287,6 +287,8 @@ interface DatasourceEditorOwnProps {
   addSuccessToast: (msg: string) => void;
   addDangerToast: (msg: string) => void;
   setIsEditing?: (isEditing: boolean) => void;
+  /** Called when a "Sync columns from source" preview opens or closes. */
+  onPendingSyncChange?: (pending: boolean) => void;
   currencies?: string[];
 }
 
@@ -1088,6 +1090,7 @@ function DatasourceEditor({
   addSuccessToast,
   addDangerToast,
   setIsEditing = () => {},
+  onPendingSyncChange,
   database,
   runQuery,
   resetQuery,
@@ -2304,6 +2307,10 @@ function DatasourceEditor({
     }
     previewWasOpen.current = !!pendingSync;
   }, [pendingSync]);
+
+  useEffect(() => {
+    onPendingSyncChange?.(!!pendingSync);
+  }, [pendingSync, onPendingSyncChange]);
 
   const renderSyncPreview = useCallback(() => {
     if (!pendingSync) {
