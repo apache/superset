@@ -109,6 +109,7 @@ export default function TabUrlNameSettings({
       onMouseDown={stopPropagation}
     >
       <FormItem
+        layout="vertical"
         label={t('URL name')}
         validateStatus={error ? 'error' : undefined}
         help={

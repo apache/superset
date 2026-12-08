@@ -166,8 +166,8 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
       URL_PARAMS.activeTabs.name,
       buildActiveTabsParam(layout, activeTabs),
     );
-    const tabTitle =
-      layout[activeLeafTabs[activeLeafTabs.length - 1]]?.meta?.text ?? '';
+    const tabMeta = layout[activeLeafTabs[activeLeafTabs.length - 1]]?.meta;
+    const tabTitle = tabMeta?.text || tabMeta?.defaultText || '';
     try {
       await copyTextToClipboard(async () =>
         getShareableUrl(
