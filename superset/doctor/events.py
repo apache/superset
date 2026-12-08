@@ -33,7 +33,6 @@ from sqlalchemy import func
 
 from superset.doctor.checks import threshold
 from superset.extensions import db
-from superset.models.core import Log
 from superset.utils import json
 
 ACTION = "ChartDataRestApi.data"
@@ -154,6 +153,9 @@ def scan_range() -> range:
     Log ids to read: the newest ``DOCTOR_THRESHOLDS["scan_cap"]`` ids, so
     ``id > max_id - scan_cap``. Empty when the logs table is.
     """
+    # Imported here: the CLI imports the checks before the app is set up.
+    from superset.models.core import Log
+
     max_id = db.session.query(func.max(Log.id)).scalar()
     if max_id is None:
         return range(0)
@@ -172,6 +174,8 @@ def iter_events(
     ``ids`` to report the range that was read; a pruned logs table or a custom
     EVENT_LOGGER leaves it empty.
     """
+    from superset.models.core import Log
+
     ids = scan_range() if ids is None else ids
     if not ids:
         return

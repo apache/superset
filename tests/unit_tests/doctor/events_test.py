@@ -197,3 +197,20 @@ def test_iter_events_with_empty_logs(session: Session) -> None:
 
     assert not events.scan_range()
     assert list(events.iter_events()) == []
+
+
+def test_events_module_does_not_import_models_at_import_time() -> None:
+    """The CLI imports the checks before the app is set up, so importing
+    superset.doctor.events must not import the models."""
+    import ast
+    from pathlib import Path
+
+    import superset.doctor.events as module
+
+    tree = ast.parse(Path(module.__file__).read_text())
+    top_level = [
+        node.module
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module
+    ]
+    assert not [m for m in top_level if m.startswith("superset.models")]
