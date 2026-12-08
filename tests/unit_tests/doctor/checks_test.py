@@ -141,6 +141,12 @@ def test_cache_backends_reports_backend_class(mocker: MockerFixture) -> None:
             "does nothing.",
         ),
         (
+            "EXTENSIONS_EPHEMERAL_STORAGE",
+            NullCache(),
+            WARN,
+            "EXTENSIONS_EPHEMERAL_STORAGE uses NullCache. Extension state is not kept.",
+        ),
+        (
             "THUMBNAIL_CACHE_CONFIG",
             NullCache(),
             INFO,
@@ -294,8 +300,8 @@ def test_shared_keyspace_malformed_url_is_info(mocker: MockerFixture) -> None:
     results = checks.run_checks(("shared-keyspace",))
 
     assert _statuses(results) == [INFO]
-    assert results[0].message.startswith(
-        "Could not parse Celery broker_url redis://***@r:notaport/0"
+    assert results[0].message == (
+        "Could not parse Celery broker_url redis://***@r:notaport/0."
     )
 
 

@@ -61,6 +61,7 @@ REQUIRED_CACHES = {
     "FILTER_STATE_CACHE_CONFIG": "Dashboard filter state is not kept",
     "EXPLORE_FORM_DATA_CACHE_CONFIG": "Explore form data is not kept",
     "CHART_QUERY_CANCEL_CACHE_CONFIG": "Explore's Stop button does nothing",
+    "EXTENSIONS_EPHEMERAL_STORAGE": "Extension state is not kept",
 }
 
 _SECRETS = [
@@ -184,8 +185,8 @@ def check_shared_keyspace() -> list[Result]:
             continue
         try:
             endpoint = _endpoint(redis.from_url(url))
-        except Exception as ex:  # pylint: disable=broad-except
-            results.append(Result(INFO, f"Could not parse Celery {label} {url}: {ex}"))
+        except Exception:  # pylint: disable=broad-except
+            results.append(Result(INFO, f"Could not parse Celery {label} {url}."))
             continue
         if endpoint:
             celery.setdefault(endpoint, []).append(label)
