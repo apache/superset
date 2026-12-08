@@ -840,7 +840,7 @@ export function useCanvasLayout(
             gone,
           ),
           // What the server will store for each node the op sends: the
-          // placement asked for, taking its row's height on a drop. The
+          // placement asked for, grown to its row's height on a drop. The
           // siblings it pushes keep their old stored layout until the
           // response lands.
           layouts: without(

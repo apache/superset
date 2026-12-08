@@ -1807,7 +1807,7 @@ export default function CanvasGridSurface({
     if (arriving) {
       // Settled with the incoming widget in place, so this grid's children
       // make room for it before the drop rather than after. Replayed as the
-      // server's `move` is: with no layout of its own here, it takes the
+      // server's `move` is: with no layout of its own here, it grows to the
       // height of the row it lands on, within its limits.
       return previewGrid(
         childIds,

@@ -689,7 +689,7 @@ test("a widget moved along its own row keeps the row's tallest height", () => {
   ).toBe(nudged);
 });
 
-test('a widget arriving from another grid takes the height of its row', () => {
+test('a widget arriving from another grid grows to the height of its row', () => {
   expect(
     dropIntoRow(
       [{ col: 1, row: 1, colSpan: 12, rowSpan: 6 }],

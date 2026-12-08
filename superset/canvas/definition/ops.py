@@ -425,8 +425,8 @@ class _Applier:
         parent_id = self.parent_of(op.id)
         layout = self.grid_layout(op.id, parent_id, op.layout)
         # Logged as asked: replaying it drops it into the same row again, and
-        # the change list reads it as a move. The row's height is layout help,
-        # like compaction, not a resize anyone asked for.
+        # the change list reads it as a move. Growing to the row's height is
+        # layout help, like compaction, not a resize anyone asked for.
         node["layout"] = self.into_row(op.id, parent_id, node.get("layout"), layout)
         self.bring_forward(op.id, node["layout"])
         self.compact.add(parent_id)

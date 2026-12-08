@@ -326,7 +326,7 @@ PREVIEW_CASES += [
         "target": {"col": 1, "row": 13, "colSpan": 24, "rowSpan": 4},
     },
     {
-        "name": "a drop onto a row takes that row's height",
+        "name": "a drop onto a taller row grows to that row's height",
         "columns": 24,
         "childIds": ["tall", "short"],
         "layouts": {
@@ -370,6 +370,29 @@ PREVIEW_CASES += [
         },
         "moving": "short",
         "target": {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2},
+    },
+    {
+        "name": "a tall drop onto a shorter row keeps its height",
+        "columns": 24,
+        "childIds": ["short", "tall"],
+        "layouts": {
+            "short": {"col": 1, "row": 1, "colSpan": 8, "rowSpan": 2},
+            "tall": {"col": 1, "row": 3, "colSpan": 12, "rowSpan": 6},
+        },
+        "moving": "tall",
+        "target": {"col": 9, "row": 1, "colSpan": 12, "rowSpan": 6},
+    },
+    {
+        "name": "a drop on top of a widget in the row keeps its height",
+        "columns": 12,
+        "childIds": ["a", "b", "short"],
+        "layouts": {
+            "a": {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 6},
+            "b": {"col": 9, "row": 1, "colSpan": 4, "rowSpan": 6},
+            "short": {"col": 1, "row": 7, "colSpan": 4, "rowSpan": 2},
+        },
+        "moving": "short",
+        "target": {"col": 3, "row": 1, "colSpan": 4, "rowSpan": 2},
     },
     {
         "name": "a resize onto a row keeps the height it asked for",

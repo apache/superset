@@ -42,7 +42,7 @@
  * within it: see `previewGrid`.
  *
  * A write compacts the grids it changes (`compactGrid`), and a widget dropped
- * onto a row takes that row's height (`dropIntoRow`), so a preview does both.
+ * onto a row grows to that row's height (`dropIntoRow`), so a preview does both.
  */
 
 import type { GridLayout, GridPlacement, SpanConstraints } from './types';
@@ -198,14 +198,14 @@ const clampRows = (rowSpan: number, limits?: SpanConstraints): number =>
   );
 
 /**
- * `layout` with the height of the row it is dropped onto. Mirrors the
+ * `layout` grown to the height of the row it is dropped onto. Mirrors the
  * server's `drop_into_row`.
  *
  * Only a drop: a new position at the size it had (`previous` is its layout
  * before, `undefined` when it comes from another grid); a resize keeps the
  * height it asked for. The row is the siblings that start where its top
- * lands, and it joins them if it fits in a gap between them, taking the
- * tallest.
+ * lands, and it joins them if it fits in a gap between them, growing to the
+ * tallest. It never shrinks.
  */
 export function dropIntoRow(
   siblingLayouts: GridLayout[],
@@ -232,10 +232,11 @@ export function dropIntoRow(
   const end = col + colSpan;
   if (row.some(rect => rect.col < end && col < rect.col + rect.colSpan))
     return layout;
-  const spans = row.map(rect => rect.rowSpan);
-  // Moving along its own row: it is one of the heights the row has.
-  if (previous && previous.row === layout.row) spans.push(rowSpan);
-  const height = clampRows(Math.max(...spans), limits);
+  // Only ever grown: a tall widget dropped among short ones keeps its height.
+  const height = clampRows(
+    Math.max(rowSpan, ...row.map(rect => rect.rowSpan)),
+    limits,
+  );
   return height === rowSpan ? layout : { ...layout, rowSpan: height };
 }
 
@@ -323,7 +324,7 @@ export function replayPlacements(
 ): {
   order: string[];
   placements: Record<string, GridPlacement>;
-  /** The layout each replayed node is stored with, its row's height taken. */
+  /** The layout each replayed node is stored with, grown to its row's height. */
   layouts: Record<string, GridLayout>;
 } {
   let order = [...childIds];

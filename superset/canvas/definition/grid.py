@@ -36,8 +36,8 @@ within that order: see ``insert_index``.
 
 A write that changes a grid also compacts it (``compact_grid``): each child
 moves up as far as it can, so no write leaves a gap behind. Only writes do
-this; a grid nobody edits renders as stored. A widget dropped onto a row takes
-that row's height (``drop_into_row``), and ``tidy`` evens out every row's
+this; a grid nobody edits renders as stored. A widget dropped onto a row grows
+to that row's height (``drop_into_row``), and ``tidy`` evens out every row's
 heights before compacting (``equalized``).
 
 Clients don't re-implement these rules, with one exception: a drag has to show
@@ -267,13 +267,13 @@ def drop_into_row(
     limits: SpanLimits,
 ) -> dict[str, Any]:
     """
-    ``layout`` with the height of the row it is dropped onto.
+    ``layout`` grown to the height of the row it is dropped onto.
 
     Only a drop: a new position at the size it had (``previous`` is its
     layout before, ``None`` when it comes from another grid). A resize keeps
     the height it asked for. The row is the siblings that start where its top
-    lands; it joins them if it fits in a gap between them, taking the tallest of them,
-    or its own height if it was on that row already and is taller.
+    lands; it joins them if it fits in a gap between them, growing to the
+    tallest of them. It never shrinks.
     """
     if layout.get("col") is None:
         return layout
@@ -291,11 +291,8 @@ def drop_into_row(
     end = layout["col"] + col_span
     if any(rect.col < end and layout["col"] < rect.col + rect.col_span for rect in row):
         return layout
-    spans = [rect.row_span for rect in row]
-    # Moving along its own row: it is one of the heights the row has.
-    if previous is not None and previous.get("row") == layout["row"]:
-        spans.append(row_span)
-    height = limits.clamp(max(spans))
+    # Only ever grown: a tall widget dropped among short ones keeps its height.
+    height = limits.clamp(max(row_span, *(rect.row_span for rect in row)))
     return layout if height == row_span else {**layout, "rowSpan": height}
 
 
