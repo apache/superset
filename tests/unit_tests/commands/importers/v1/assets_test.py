@@ -737,21 +737,21 @@ def count_assets() -> tuple[int, int, int]:
 
 
 def test_import_assets_rejects_a_looser_override(limits: None) -> None:
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import CommandInvalidError
     from superset.commands.importers.v1.assets import ImportAssetsCommand
 
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(CommandInvalidError):
         ImportAssetsCommand(assets_bundle(span(13))).run()
     assert count_assets() == (0, 0, 0)
 
 
 def test_import_assets_rejects_a_looser_dataset_extra(limits: None) -> None:
     from superset import db
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import CommandInvalidError
     from superset.commands.importers.v1.assets import ImportAssetsCommand
     from superset.connectors.sqla.models import SqlaTable
 
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(CommandInvalidError):
         ImportAssetsCommand(assets_bundle(span(9), dataset_limits=span(13))).run()
     assert count_assets() == (0, 0, 0)
 
