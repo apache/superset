@@ -563,6 +563,15 @@ The **Custom** time range picker accepts natural language expressions alongside 
 
 These expressions are evaluated at query time, so saved charts always display data relative to the current date.
 
+For timestamp columns, an explicit UTC offset identifies the instant used by the
+filter. Without an explicit offset, the filter uses the configured dataset
+timezone or Hour Offset. `DATE` columns and date-only strings keep the calendar
+date from the range.
+
+An inherited time comparison uses the preceding window of the same duration.
+For example, a 12-hour range compares with the 12 hours immediately before its
+start, even without an explicit UTC offset.
+
 Time ranges include the start timestamp and exclude the end timestamp. If both
 endpoints resolve to the same timestamp, the picker warns that the range is empty;
 you can still apply it. To include a full day, use midnight on that day as the
