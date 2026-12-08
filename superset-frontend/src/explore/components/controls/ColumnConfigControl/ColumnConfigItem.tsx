@@ -31,6 +31,7 @@ export default memo(function ColumnConfigItem({
   column,
   onChange,
   configFormLayout,
+  inheritedValues,
   width,
   height,
 }: ColumnConfigItemProps) {
@@ -96,6 +97,7 @@ export default memo(function ColumnConfigItem({
           column={column}
           onChange={onChange}
           configFormLayout={configFormLayout}
+          inheritedValues={inheritedValues}
         />
       )}
       trigger="click"

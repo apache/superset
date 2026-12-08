@@ -909,6 +909,12 @@ const config: ControlPanelConfig = {
                       explore.datasource,
                     ),
                   },
+                  // chart-level values a column follows until it overrides them
+                  inheritedValues: {
+                    showCellBars: explore?.controls?.show_cell_bars?.value,
+                    alignPositiveNegative: explore?.controls?.align_pn?.value,
+                    colorPositiveNegative: explore?.controls?.color_pn?.value,
+                  },
                 };
               },
             },

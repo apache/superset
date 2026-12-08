@@ -47,17 +47,29 @@ export interface ColumnConfigInfo {
   config: JsonObject;
 }
 
-export type ControlFormItemDefaultSpec = ControlFormItemSpec<
-  keyof typeof ControlFormItemComponents
-> & {
-  /**
-   * Marks a checkbox whose value mirrors a chart-level option: when the
-   * per-column value is an explicit override, the popover offers a reset
-   * action that deletes the key from column_config so the column follows
-   * the chart-level setting again.
-   */
-  resettable?: boolean;
-};
+type ControlFormItemType = keyof typeof ControlFormItemComponents;
+
+/**
+ * Only checkboxes render the reset action, so only they accept `resettable`.
+ */
+type ResettableSpec =
+  | {
+      controlType: 'Checkbox';
+      /**
+       * Marks a checkbox whose value mirrors a chart-level option: when the
+       * per-column value is an explicit override, the popover offers a reset
+       * action that deletes the key from column_config so the column follows
+       * the chart-level setting again.
+       */
+      resettable?: boolean;
+    }
+  | {
+      controlType: Exclude<ControlFormItemType, 'Checkbox'>;
+      resettable?: never;
+    };
+
+export type ControlFormItemDefaultSpec =
+  ControlFormItemSpec<ControlFormItemType> & ResettableSpec;
 
 export type ColumnConfigFormItem =
   | SharedColumnConfigProp

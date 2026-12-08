@@ -117,9 +117,14 @@ const horizontalAlign: ControlFormItemSpec<'RadioButtonControl'> & {
   ],
 };
 
-const showCellBars: ControlFormItemSpec<'Checkbox'> & {
+/**
+ * A checkbox that mirrors a chart-level option and can be reset to follow it.
+ */
+type ResettableCheckboxSpec = ControlFormItemSpec<'Checkbox'> & {
   resettable: true;
-} = {
+};
+
+const showCellBars: ResettableCheckboxSpec = {
   controlType: 'Checkbox',
   resettable: true,
   label: t('Show cell bars'),
@@ -128,9 +133,7 @@ const showCellBars: ControlFormItemSpec<'Checkbox'> & {
   debounceDelay: 200,
 };
 
-const alignPositiveNegative: ControlFormItemSpec<'Checkbox'> & {
-  resettable: true;
-} = {
+const alignPositiveNegative: ResettableCheckboxSpec = {
   controlType: 'Checkbox',
   resettable: true,
   label: t('Align +/-'),
@@ -141,9 +144,7 @@ const alignPositiveNegative: ControlFormItemSpec<'Checkbox'> & {
   debounceDelay: 200,
 };
 
-const colorPositiveNegative: ControlFormItemSpec<'Checkbox'> & {
-  resettable: true;
-} = {
+const colorPositiveNegative: ResettableCheckboxSpec = {
   controlType: 'Checkbox',
   resettable: true,
   label: t('Color +/-'),

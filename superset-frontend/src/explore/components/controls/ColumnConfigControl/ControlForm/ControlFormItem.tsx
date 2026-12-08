@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, FunctionComponentElement, ChangeEvent } from 'react';
+import { useRef, useState, FunctionComponentElement, ChangeEvent } from 'react';
 import { JsonValue } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
@@ -60,14 +60,18 @@ export function ControlFormItem({
 }: ControlFormItemProps) {
   const { sizeUnit, fontSizeXS } = useTheme();
   const [hovered, setHovered] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [value, setValue] = useState(
     initialValue === undefined ? defaultValue : initialValue,
   );
   const [prevInitialValue, setPrevInitialValue] = useState(initialValue);
-  if (initialValue !== prevInitialValue) {
-    // the parent value changed outside this item (e.g. the reset action
-    // removed the key) — follow it instead of keeping the stale local state
+  const [prevDefaultValue, setPrevDefaultValue] = useState(defaultValue);
+  if (initialValue !== prevInitialValue || defaultValue !== prevDefaultValue) {
+    // The parent value or the fallback changed outside this item (e.g. the
+    // reset action removed the key): follow it instead of keeping the stale
+    // local state.
     setPrevInitialValue(initialValue);
+    setPrevDefaultValue(defaultValue);
     setValue(initialValue === undefined ? defaultValue : initialValue);
   }
   const [validationErrors, setValidationErrors] =
@@ -96,13 +100,23 @@ export function ControlFormItem({
   const Control = ControlFormItemComponents[controlType];
   // A resettable field shows the reset action only when this column carries
   // an explicit value in its config; without one it already follows the
-  // chart-level option. The internal checkbox state falls back to the spec
-  // default after a reset, so the marker must come from the config value.
+  // chart-level option. The internal checkbox state falls back to
+  // `defaultValue` after a reset, so the marker must come from the config value.
   const hasOverride =
     resettable && controlType === 'Checkbox' && initialValue !== undefined;
 
+  const handleReset = () => {
+    // The reset button unmounts once the override is gone, so hand focus to
+    // the checkbox first instead of dropping it to the document.
+    containerRef.current
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+      ?.focus();
+    onReset?.();
+  };
+
   return (
     <div
+      ref={containerRef}
       css={{
         margin: 2 * sizeUnit,
         width,
@@ -134,9 +148,9 @@ export function ControlFormItem({
                 type="link"
                 size="small"
                 css={{ padding: 0, height: 'auto', fontSize: fontSizeXS }}
-                onClick={onReset}
+                onClick={handleReset}
               >
-                <Icons.RollbackOutlined iconSize="s" />{' '}
+                <Icons.RollbackOutlined iconSize="s" aria-hidden />{' '}
                 {t('Use the chart-level setting')}
               </Button>
             </div>
