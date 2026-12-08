@@ -17,11 +17,10 @@
  * under the License.
  */
 import { createElement, ReactElement, ReactNode } from 'react';
-import { Provider } from 'react-redux';
 import { renderHook, cleanup } from '@testing-library/react';
 import { TestDataset } from '@superset-ui/chart-controls';
 import type { TimeRangeLimits } from '@superset-ui/core';
-import { createStore } from 'spec/helpers/testing-library';
+import { createStore, createWrapper } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { ExploreTimeRangeLimitsContext } from 'src/explore/components/controls/DateFilterControl/ExploreTimeRangeLimitsContext';
 import { useDatePickerInAdhocFilter } from './useDatePickerInAdhocFilter';
@@ -119,8 +118,8 @@ test('outside Explore, from a store that visited Explore, the picker gets no lim
     },
     reducerIndex,
   );
-  const { result, unmount } = renderPicker(({ children }) =>
-    createElement(Provider, { store, children }),
+  const { result, unmount } = renderPicker(
+    createWrapper({ useRedux: true, store }),
   );
   expect(pickerProps(result.current)).not.toHaveProperty('timeRangeLimits');
   unmount();
