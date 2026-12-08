@@ -2302,6 +2302,259 @@ def test_query_context_modified_drill_by_row_expanding_result_type_blocked(
     assert query_context_modified(qc)
 
 
+_DRILLABLE_COLUMNS = {"gender", "state", "ds"}
+
+_SUM_NUM: dict[str, Any] = {
+    "expressionType": "SIMPLE",
+    "column": {"column_name": "num"},
+    "aggregate": "SUM",
+    "label": "SUM(num)",
+}
+
+
+def _drill_by_ctx(
+    mocker: MockerFixture,
+    queries: list[Any],
+    *,
+    source_params: dict[str, Any] | None,
+    source_query_context: dict[str, Any] | None = None,
+) -> Any:
+    """
+    Build a Drill By query context (``slice_id`` 0 plus the source ``chart_id``)
+    whose source chart lookup returns a chart with ``source_params``, or no
+    chart when ``source_params`` is ``None``.
+    """
+    qc = mocker.MagicMock()
+    qc.slice_ = None
+    qc.form_data = {"dashboardId": 10, "slice_id": 0, "chart_id": 5}
+    qc.queries = queries
+    qc.datasource.has_drill_by_columns.side_effect = lambda names: (
+        bool(names) and set(names).issubset(_DRILLABLE_COLUMNS)
+    )
+    source_chart = None
+    if source_params is not None:
+        source_chart = Slice(
+            id=5,
+            params=json.dumps(source_params),
+            query_context=(
+                json.dumps(source_query_context) if source_query_context else None
+            ),
+        )
+    query_chain = mocker.patch("superset.db.session.query")
+    query_chain.return_value.filter.return_value.one_or_none.return_value = source_chart
+    return qc
+
+
+def test_query_context_modified_drill_by_table_request_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The Drill By modal on a table chart replaces ``groupby`` with the drilled
+    column and keeps the chart's metrics, which is accepted.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["gender"])
+
+
+def test_query_context_modified_drill_by_table_without_metrics_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A table in aggregate mode may group by dimensions only; its Drill By
+    request sends an empty metric list (still a grouped query) and is accepted.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["state"], metrics=[])],
+        source_params={"viz_type": "table", "groupby": ["name"]},
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_table_temporal_column_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drilling a table by a temporal column with a time grain sends the column
+    as a ``BASE_AXIS`` column reference, which counts as the drilled column.
+    """
+    temporal = {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "ds",
+        "label": "ds",
+        "expressionType": "SQL",
+        "isColumnReference": True,
+        "timeGrain": "P1M",
+    }
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[temporal], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["ds"])
+
+
+@pytest.mark.parametrize(
+    "x_axis",
+    [
+        "order_date",
+        {
+            "label": "order_month",
+            "sqlExpression": "DATE_TRUNC('month', order_date)",
+            "expressionType": "SQL",
+        },
+    ],
+)
+def test_query_context_modified_drill_by_timeseries_request_allowed(
+    mocker: MockerFixture,
+    x_axis: Any,
+) -> None:
+    """
+    The Drill By modal on a timeseries chart keeps the chart's own x-axis, sent
+    as a ``BASE_AXIS`` column, next to the drilled column. The x-axis comes from
+    the source chart, so it is accepted even though it is not a drillable
+    dimension; only the drilled column is checked against the dataset.
+    """
+    if isinstance(x_axis, str):
+        base_axis: dict[str, Any] = {
+            "columnType": "BASE_AXIS",
+            "sqlExpression": x_axis,
+            "label": x_axis,
+            "expressionType": "SQL",
+            "isColumnReference": True,
+            "timeGrain": "P1D",
+        }
+    else:
+        base_axis = {**x_axis, "columnType": "BASE_AXIS", "timeGrain": "P1D"}
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[base_axis, "gender"], metrics=[_SUM_NUM])],
+        source_params={
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": x_axis,
+            "groupby": ["name"],
+            "metrics": [_SUM_NUM],
+        },
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["gender"])
+
+
+def test_query_context_modified_drill_by_stored_query_context_values_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Columns and metrics that only appear in the source chart's stored query
+    context (e.g. the second query of a mixed chart) are the chart's own and
+    are accepted, the same way the chart's own requests are.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(columns=["name_b"], metrics=["count"]),
+        ],
+        source_params={"viz_type": "mixed_timeseries", "metrics": [_SUM_NUM]},
+        source_query_context={
+            "queries": [
+                {"columns": ["name"], "metrics": [_SUM_NUM]},
+                {"columns": ["name_b"], "metrics": ["count"]},
+            ]
+        },
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_non_drillable_columns_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill By columns must be drillable dimensions or the source chart's own
+    columns; a request listing other dataset columns is not a Drill By query.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender", "full_name", "id"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_ungrouped_query_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill By always runs a grouped (aggregate) query; a query without a metric
+    list returns ungrouped rows and is not something the modal sends.
+    """
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=None)],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_adhoc_column_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A free-form SQL column that is not on the source chart is rejected."""
+    adhoc = {
+        "label": "x",
+        "sqlExpression": "UPPER(full_name)",
+        "expressionType": "SQL",
+    }
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[adhoc], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+    # Tagging it as the x-axis does not make it the source chart's x-axis.
+    qc.queries = [
+        SimpleNamespace(
+            columns=[{**adhoc, "columnType": "BASE_AXIS"}], metrics=[_SUM_NUM]
+        )
+    ]
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_metric_not_on_source_chart_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """Drill By keeps the source chart's metrics; other metrics are rejected."""
+    other_metric = {
+        "expressionType": "SQL",
+        "sqlExpression": "MAX(full_name)",
+        "label": "m",
+    }
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[other_metric])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_missing_source_chart_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """Without the source chart there is nothing to compare the query with."""
+    qc = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params=None,
+    )
+    assert query_context_modified(qc)
+
+
 def test_query_context_modified_drill_to_detail_row_expanding_result_type_allowed(
     mocker: MockerFixture,
 ) -> None:
