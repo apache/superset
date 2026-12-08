@@ -165,6 +165,10 @@ class AlertCommand(BaseCommand):
             if previous == 0:
                 return (False, "Percent change undefined: previous value is 0")
             pct_change = ((current - previous) / abs(previous)) * 100
+            if direction == "increase" and pct_change <= 0:
+                return (False, None)
+            if direction == "decrease" and pct_change >= 0:
+                return (False, None)
             if direction == "decrease":
                 pct_change = -pct_change
             if not self._condition_is_met(pct_change, operator, threshold):
