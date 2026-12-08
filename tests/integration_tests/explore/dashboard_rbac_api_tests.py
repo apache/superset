@@ -20,7 +20,7 @@
 With ``ENABLE_VIEWERS`` and ``VIEWER_PROMISCUOUS_MODE``, listed viewers of
 a published dashboard may read its member charts and their datasources on
 requests bound to that dashboard. Opening a member chart in Explore is
-such a request: the page carries ``dashboard_page_id``, and the bootstrap
+such a request: the page carries ``dashboard_id``, and the bootstrap
 must serve the chart to a dashboard viewer who holds no dataset
 permission. The binding is required — a bare ``slice_id`` load, a load
 bound to a dashboard the chart is not a member of, an editor's load, and
@@ -225,13 +225,32 @@ def test_explore_bound_bootstrap_allows_dashboard_viewer(
         test_client,
         VIEWER_USERNAME,
         f"slice_id={explore_bound_fixtures['chart_id']}"
-        f"&dashboard_page_id={explore_bound_fixtures['dashboard_id']}",
+        f"&dashboard_id={explore_bound_fixtures['dashboard_id']}",
     )
     assert result["slice"]["slice_id"] == explore_bound_fixtures["chart_id"]
     assert (
         result["form_data"]["datasource"]
         == f"{explore_bound_fixtures['dataset_id']}__table"
     )
+
+
+@pytest.mark.usefixtures("explore_bound_fixtures")
+@with_feature_flags(ENABLE_VIEWERS=True)
+@with_config({"VIEWER_PROMISCUOUS_MODE": True})
+def test_explore_non_numeric_dashboard_id_serves_no_chart(
+    explore_bound_fixtures, test_client
+):
+    """A non-numeric ``dashboard_id`` parses to no binding at all: the
+    dashboard page id the frontend used to send is a per-page nanoid,
+    not the dashboard's id, so it must fail closed rather than bind to
+    a wrong dashboard (issue 46003)."""
+    result = _bootstrap(
+        test_client,
+        VIEWER_USERNAME,
+        f"slice_id={explore_bound_fixtures['chart_id']}"
+        "&dashboard_id=V1StGXR8_Z5jdHi6B-myT",
+    )
+    assert result["slice"] is None
 
 
 @pytest.mark.usefixtures("explore_bound_fixtures")
@@ -260,7 +279,7 @@ def test_explore_wrong_dashboard_binding_serves_no_chart(
         test_client,
         VIEWER_USERNAME,
         f"slice_id={explore_bound_fixtures['chart_id']}"
-        f"&dashboard_page_id={explore_bound_fixtures['other_dashboard_id']}",
+        f"&dashboard_id={explore_bound_fixtures['other_dashboard_id']}",
     )
     assert result["slice"] is None
 
@@ -277,7 +296,7 @@ def test_explore_bound_bootstrap_serves_no_chart_to_dashboard_editor(
         test_client,
         EDITOR_USERNAME,
         f"slice_id={explore_bound_fixtures['chart_id']}"
-        f"&dashboard_page_id={explore_bound_fixtures['dashboard_id']}",
+        f"&dashboard_id={explore_bound_fixtures['dashboard_id']}",
     )
     assert result["slice"] is None
 
@@ -294,7 +313,7 @@ def test_explore_bound_bootstrap_requires_promiscuous_mode(
         test_client,
         VIEWER_USERNAME,
         f"slice_id={explore_bound_fixtures['chart_id']}"
-        f"&dashboard_page_id={explore_bound_fixtures['dashboard_id']}",
+        f"&dashboard_id={explore_bound_fixtures['dashboard_id']}",
     )
     assert result["slice"] is None
 

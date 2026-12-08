@@ -85,7 +85,7 @@ class ExploreRestApi(BaseSupersetApi):
           - in: query
             schema:
               type: integer
-            name: dashboard_page_id
+            name: dashboard_id
           - in: query
             schema:
               type: integer
@@ -119,7 +119,7 @@ class ExploreRestApi(BaseSupersetApi):
                 datasource_id=request.args.get("datasource_id", type=int),
                 datasource_type=request.args.get("datasource_type", type=str),
                 slice_id=request.args.get("slice_id", type=int),
-                dashboard_page_id=request.args.get("dashboard_page_id", type=int),
+                dashboard_id=request.args.get("dashboard_id", type=int),
             )
             result = GetExploreCommand(params).run()
             if not result:

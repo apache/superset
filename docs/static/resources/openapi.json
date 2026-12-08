@@ -30113,7 +30113,7 @@
           },
           {
             "in": "query",
-            "name": "dashboard_page_id",
+            "name": "dashboard_id",
             "schema": {
               "type": "integer"
             }

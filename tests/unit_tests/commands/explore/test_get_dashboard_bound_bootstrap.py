@@ -21,7 +21,7 @@ The promiscuous dashboard grant (``ENABLE_VIEWERS`` together with
 ``VIEWER_PROMISCUOUS_MODE``) lets listed viewers of a published dashboard
 read its member charts and their datasources on requests bound to that
 dashboard. Opening a member chart in Explore is such a request: the
-bootstrap carries ``dashboard_page_id`` (the frontend sends it when a
+bootstrap carries ``dashboard_id`` (the frontend sends it when a
 chart is opened from the dashboard page) and the grant covers the chart
 and its own datasource — nothing else. A bare ``slice_id`` load, a load
 bound to the wrong or an unpublished dashboard, an editor's load, and
@@ -180,6 +180,17 @@ def promiscuous(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(flags, "EMBEDDED_SUPERSET", False)
 
 
+@pytest.fixture
+def promiscuous_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Viewers enabled, promiscuous mode off: the grant's gate closed."""
+    from superset import feature_flag_manager
+
+    monkeypatch.setitem(current_app.config, "VIEWER_PROMISCUOUS_MODE", False)
+    flags = feature_flag_manager._feature_flags  # pylint: disable=protected-access
+    monkeypatch.setitem(flags, "ENABLE_VIEWERS", True)
+    monkeypatch.setitem(flags, "EMBEDDED_SUPERSET", False)
+
+
 @contextmanager
 def acting_as(user: object) -> Iterator[None]:
     """Run the block as ``user``, the way a request would."""
@@ -200,15 +211,13 @@ def test_bound_bootstrap_authorizes_member_chart_and_its_datasource(
 
     fx = bootstrap_fixtures
     with acting_as(fx.viewer_user):
-        _authorize_datasource(
-            fx.table, fx.member_chart, dashboard_page_id=fx.published.id
-        )
+        _authorize_datasource(fx.table, fx.member_chart, dashboard_id=fx.published.id)
 
 
 def test_unbound_or_wrongly_bound_bootstrap_stays_denied(
     bootstrap_fixtures: SimpleNamespace, promiscuous: None
 ) -> None:
-    """The grant needs the binding: no ``dashboard_page_id``, an unpublished
+    """The grant needs the binding: no ``dashboard_id``, an unpublished
     dashboard, a dashboard the chart is not a member of, and a missing
     dashboard all leave the viewer denied."""
     from superset.commands.explore.get import _authorize_datasource
@@ -216,10 +225,10 @@ def test_unbound_or_wrongly_bound_bootstrap_stays_denied(
 
     fx = bootstrap_fixtures
     with acting_as(fx.viewer_user):
-        for dashboard_page_id in (None, fx.draft.id, fx.empty.id, 999999):
+        for dashboard_id in (None, fx.draft.id, fx.empty.id, 999999):
             with pytest.raises(SupersetSecurityException):
                 _authorize_datasource(
-                    fx.table, fx.member_chart, dashboard_page_id=dashboard_page_id
+                    fx.table, fx.member_chart, dashboard_id=dashboard_id
                 )
 
 
@@ -236,7 +245,7 @@ def test_bound_bootstrap_does_not_authorize_another_datasource(
     with acting_as(fx.viewer_user):
         with pytest.raises(SupersetSecurityException):
             _authorize_datasource(
-                fx.other_table, fx.member_chart, dashboard_page_id=fx.published.id
+                fx.other_table, fx.member_chart, dashboard_id=fx.published.id
             )
 
 
@@ -257,7 +266,7 @@ def test_editor_receives_no_bootstrap_grant(
         )
         with pytest.raises(SupersetSecurityException):
             _authorize_datasource(
-                fx.table, fx.editor_chart, dashboard_page_id=fx.editor_dashboard.id
+                fx.table, fx.editor_chart, dashboard_id=fx.editor_dashboard.id
             )
 
 
@@ -337,21 +346,26 @@ def test_chart_data_bound_request_stays_denied_for_dashboard_editor(
             )
 
 
-def _run_bootstrap(fx: SimpleNamespace, **params: Any) -> dict[str, Any] | None:
+def _run_bootstrap(
+    fx: SimpleNamespace, query_string: str | None = None, **params: Any
+) -> dict[str, Any] | None:
     from superset.commands.explore.get import GetExploreCommand
     from superset.commands.explore.parameters import CommandParameters
 
+    params.setdefault("slice_id", fx.member_chart.id)
     command = GetExploreCommand(
         CommandParameters(
             permalink_key=None,
             form_data_key=None,
             datasource_id=None,
             datasource_type=None,
-            slice_id=fx.member_chart.id,
             **params,
         )
     )
-    with current_app.test_request_context():
+    path = "/api/v1/explore/"
+    if query_string:
+        path = f"{path}?{query_string}"
+    with current_app.test_request_context(path):
         return command.run()
 
 
@@ -362,19 +376,119 @@ def test_bootstrap_serves_member_chart_to_bound_viewer(
     chart and its dataset to the dashboard viewer."""
     fx = bootstrap_fixtures
     with acting_as(fx.viewer_user):
-        result = _run_bootstrap(fx, dashboard_page_id=fx.published.id)
+        result = _run_bootstrap(fx, dashboard_id=fx.published.id)
     assert result is not None
     assert result["slice"]["slice_id"] == fx.member_chart.id
     assert result["form_data"]["datasource"] == f"{fx.table.id}__table"
 
 
+def test_bootstrap_retry_ignores_unusable_slice_ids(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """The retry only ever loads an integer slice id. A boolean
+    ``slice_id`` in the request's form data must not be read as the
+    integer it equals, and a missing chart must not be retried into
+    existence — both fail closed with no chart served."""
+    from urllib.parse import quote
+
+    from superset.utils import json
+
+    fx = bootstrap_fixtures
+    query_string = "form_data=" + quote(json.dumps({"slice_id": True}))
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(
+            fx,
+            query_string,
+            slice_id=fx.editor_chart.id,
+            dashboard_id=fx.published.id,
+        )
+    assert result is not None
+    assert result["slice"] is None
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx, slice_id=999999, dashboard_id=fx.published.id)
+    assert result is not None
+    assert result["slice"] is None
+
+
 def test_bootstrap_serves_no_chart_without_the_binding(
     bootstrap_fixtures: SimpleNamespace, promiscuous: None
 ) -> None:
-    """Without ``dashboard_page_id`` the same viewer gets the empty
+    """Without ``dashboard_id`` the same viewer gets the empty
     bootstrap shell: the chart is not served."""
     fx = bootstrap_fixtures
     with acting_as(fx.viewer_user):
         result = _run_bootstrap(fx)
     assert result is not None
     assert result["slice"] is None
+
+
+def test_bootstrap_serves_no_chart_to_bound_viewer_with_promiscuous_off(
+    bootstrap_fixtures: SimpleNamespace, promiscuous_off: None
+) -> None:
+    """With ``VIEWER_PROMISCUOUS_MODE`` off the binding alone grants
+    nothing: the dashboard viewer is served no chart. This pins the
+    grant to the request-bound promiscuous-mode grant — the earlier
+    approach to issue 46003 granted dashboard viewers with promiscuous
+    mode off instead, which this variant would have caught."""
+    fx = bootstrap_fixtures
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(fx, dashboard_id=fx.published.id)
+    assert result is not None
+    assert result["slice"] is None
+
+
+def test_bootstrap_serves_no_chart_to_bound_editor(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """End to end: a dashboard editor is served no chart even with
+    promiscuous mode on — the grant deliberately excludes editors."""
+    fx = bootstrap_fixtures
+    with acting_as(fx.editor_user):
+        result = _run_bootstrap(
+            fx,
+            slice_id=fx.editor_chart.id,
+            dashboard_id=fx.editor_dashboard.id,
+        )
+    assert result is not None
+    assert result["slice"] is None
+
+
+def test_bootstrap_serves_no_chart_to_bound_editor_with_promiscuous_off(
+    bootstrap_fixtures: SimpleNamespace, promiscuous_off: None
+) -> None:
+    """The editor gets nothing with promiscuous mode off either."""
+    fx = bootstrap_fixtures
+    with acting_as(fx.editor_user):
+        result = _run_bootstrap(
+            fx,
+            slice_id=fx.editor_chart.id,
+            dashboard_id=fx.editor_dashboard.id,
+        )
+    assert result is not None
+    assert result["slice"] is None
+
+
+def test_bootstrap_retry_uses_form_data_slice_id(
+    bootstrap_fixtures: SimpleNamespace, promiscuous: None
+) -> None:
+    """The retry serves the chart ``get_form_data`` dropped. When the
+    request's form data names one chart and the ``slice_id`` param names
+    another, ``get_form_data`` tries the form-data chart first — the
+    retry must follow it, not the param, or it can serve a different
+    chart than the one that was dropped (issue 46003)."""
+    from urllib.parse import quote
+
+    from superset.utils import json
+
+    fx = bootstrap_fixtures
+    query_string = "form_data=" + quote(json.dumps({"slice_id": fx.member_chart.id}))
+    with acting_as(fx.viewer_user):
+        result = _run_bootstrap(
+            fx,
+            query_string,
+            slice_id=fx.editor_chart.id,
+            dashboard_id=fx.published.id,
+        )
+    assert result is not None
+    assert result["slice"]["slice_id"] == fx.member_chart.id
+    assert result["form_data"]["datasource"] == f"{fx.table.id}__table"

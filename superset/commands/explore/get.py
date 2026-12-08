@@ -54,14 +54,14 @@ logger = logging.getLogger(__name__)
 
 
 def _dashboard_bound_dashboard(
-    slc: "Slice", dashboard_page_id: Optional[int]
+    slc: "Slice", dashboard_id: Optional[int]
 ) -> Optional[Dashboard]:
     """
     Return the dashboard whose viewer grant covers loading ``slc`` in a
     bootstrap request bound to it, or None when the grant does not apply.
 
     A bootstrap request is bound to a dashboard when it carries the
-    dashboard's id (``dashboard_page_id``), which the frontend sends when
+    dashboard's id (``dashboard_id``), which the frontend sends when
     a chart is opened in Explore from the dashboard page. The grant is
     the request-bound one chart-data requests already use: listed
     viewers of a published dashboard may read its member charts and
@@ -70,12 +70,10 @@ def _dashboard_bound_dashboard(
     chart that is not a member of the named dashboard, or to dashboard
     editors, who the grant deliberately excludes.
     """
-    if dashboard_page_id is None:
+    if dashboard_id is None:
         return None
 
-    dashboard = (
-        db.session.query(Dashboard).filter_by(id=dashboard_page_id).one_or_none()
-    )
+    dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
     if (
         dashboard is None
         or slc not in dashboard.slices
@@ -90,7 +88,7 @@ def _dashboard_bound_dashboard(
 def _authorize_datasource(
     datasource: "BaseDatasource | Query",
     slc: Optional["Slice"],
-    dashboard_page_id: Optional[int] = None,
+    dashboard_id: Optional[int] = None,
 ) -> None:
     """
     Raise if the current user cannot access the resource being explored.
@@ -99,7 +97,7 @@ def _authorize_datasource(
     routing below is testable without a request context.
     """
     if slc:
-        if _dashboard_bound_dashboard(slc, dashboard_page_id) is None:
+        if _dashboard_bound_dashboard(slc, dashboard_id) is None:
             security_manager.raise_for_access(chart=slc)
         # Chart access — standalone, or through the dashboard's viewer
         # grant on a bound load — covers only the chart's own datasource.
@@ -153,7 +151,7 @@ class GetExploreCommand(BaseCommand, ABC):
         self._datasource_id = params.datasource_id
         self._datasource_type = params.datasource_type
         self._slice_id = params.slice_id
-        self._dashboard_page_id = params.dashboard_page_id
+        self._dashboard_id = params.dashboard_id
 
     # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     def run(self) -> Optional[dict[str, Any]]:  # noqa: C901
@@ -198,18 +196,22 @@ class GetExploreCommand(BaseCommand, ABC):
             use_slice_data=True,
             initial_form_data=initial_form_data,
         )
-        if slc is None and self._dashboard_page_id is not None:
+        if slc is None and self._dashboard_id is not None:
             # ``get_form_data`` drops a chart the caller cannot access on
             # its own. A load bound to a dashboard can still be covered
             # by the dashboard's viewer grant, so retry the slice load
             # with that binding before giving up on the chart.
-            bound_slice_id = self._slice_id or form_data.get("slice_id")
+            # Prefer the slice ``get_form_data`` tried: it reads
+            # ``form_data["slice_id"]`` before the ``slice_id`` param, so
+            # retrying the param could pick a different chart than the
+            # one ``get_form_data`` dropped.
+            bound_slice_id = form_data.get("slice_id") or self._slice_id
             if isinstance(bound_slice_id, int) and not isinstance(bound_slice_id, bool):
                 bound_slc = (
                     db.session.query(Slice).filter_by(id=bound_slice_id).one_or_none()
                 )
                 if bound_slc and _dashboard_bound_dashboard(
-                    bound_slc, self._dashboard_page_id
+                    bound_slc, self._dashboard_id
                 ):
                     slice_form_data = bound_slc.form_data.copy()
                     slice_form_data.update(form_data)
@@ -236,7 +238,7 @@ class GetExploreCommand(BaseCommand, ABC):
 
         if datasource:
             datasource_name = datasource.name
-            _authorize_datasource(datasource, slc, self._dashboard_page_id)
+            _authorize_datasource(datasource, slc, self._dashboard_id)
 
         viz_type = form_data.get("viz_type")
         if (
