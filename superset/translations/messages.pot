@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-08 04:21+0000\n"
+"POT-Creation-Date: 2026-12-08 18:17+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1480,6 +1480,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -3154,6 +3157,14 @@ msgstr ""
 
 #, python-format
 msgid "Cached %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
 msgstr ""
 
 msgid "Calculate contribution per series or row"
@@ -8969,6 +8980,9 @@ msgstr ""
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
 msgstr ""
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr ""
 
@@ -12303,6 +12317,9 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
@@ -13435,6 +13452,12 @@ msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
@@ -16444,6 +16467,9 @@ msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."

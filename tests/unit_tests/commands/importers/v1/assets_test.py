@@ -698,3 +698,136 @@ def test_assets_import_preserves_permission_failures(
     assert caught.value.status == 403
     assert "permission" in caught.value.message
     assert "unknown reason" not in caught.value.message
+
+
+def test_assets_import_preserves_malformed_yaml_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A bundle file that is not valid YAML surfaces as a 422 naming the file."""
+    from superset import db
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        "dashboards/broken.yaml": "dashboard_title: [unclosed\n",
+    }
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents).run()
+    assert caught.value.status == 422
+    assert "unknown reason" not in caught.value.message
+    messages = caught.value.normalized_messages()
+    assert "dashboards/broken.yaml" in messages
+    assert "Not a valid YAML file" in str(messages["dashboards/broken.yaml"])
+
+
+def test_assets_import_preserves_schema_validation_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A bundle file failing its import schema surfaces as a 422 naming the file."""
+    from superset import db
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        # missing the required dashboard_title
+        "dashboards/no_title.yaml": yaml.safe_dump(
+            {
+                "version": "1.0.0",
+                "uuid": "12345678-1234-1234-1234-123456789abc",
+            }
+        ),
+    }
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents).run()
+    assert caught.value.status == 422
+    assert "unknown reason" not in caught.value.message
+    messages = caught.value.normalized_messages()
+    assert "dashboards/no_title.yaml" in messages
+    assert "dashboard_title" in str(messages["dashboards/no_title.yaml"])
+
+
+def test_assets_import_preserves_overwrite_validation_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    With ``overwrite=False``, a bundle whose UUIDs already exist surfaces as a
+    422 naming the conflicting assets, not as a 500.
+    """
+    from superset import db, security_manager
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    engine = db.session.get_bind()
+    Slice.metadata.create_all(engine)  # pylint: disable=no-member
+
+    seed_configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(charts_config_1),
+        **copy.deepcopy(dashboards_config_1),
+    }
+    ImportAssetsCommand._import(seed_configs)
+    db.session.commit()
+
+    # ``_import`` mutates the configs it is given, so dump a fresh copy.
+    fresh_configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(charts_config_1),
+        **copy.deepcopy(dashboards_config_1),
+    }
+    contents = {name: yaml.safe_dump(config) for name, config in fresh_configs.items()}
+    contents["metadata.yaml"] = yaml.safe_dump({"version": "1.0.0", "type": "assets"})
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents, overwrite=False).run()
+    assert caught.value.status == 422
+    assert "unknown reason" not in caught.value.message
+    assert "already exists" in str(caught.value.normalized_messages())
+
+
+def test_assets_import_preserves_unsupported_version_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A bundle with an unsupported metadata version surfaces as a 422."""
+    from superset.commands.importers.exceptions import IncorrectVersionError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "2.0.0", "type": "assets"}),
+    }
+    with pytest.raises(IncorrectVersionError) as caught:
+        ImportAssetsCommand(contents).run()
+    assert caught.value.status == 422
+    assert "unknown reason" not in caught.value.message
+
+
+def test_assets_import_preserves_missing_metadata_failure(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """A bundle without a metadata file surfaces as a 422, not a 500."""
+    from superset.commands.importers.exceptions import IncorrectVersionError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+
+    contents = {
+        "dashboards/any.yaml": yaml.safe_dump(
+            {
+                "dashboard_title": "A dashboard",
+                "version": "1.0.0",
+                "uuid": "12345678-1234-1234-1234-123456789abc",
+            }
+        ),
+    }
+    with pytest.raises(IncorrectVersionError) as caught:
+        ImportAssetsCommand(contents).run()
+    assert caught.value.status == 422
+    assert "metadata.yaml" in caught.value.message

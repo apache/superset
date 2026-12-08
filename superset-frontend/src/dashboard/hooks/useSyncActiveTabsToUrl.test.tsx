@@ -312,3 +312,33 @@ test('restores active_tabs after a save that drops the query without changing th
   expect(window.location.pathname).toBe('/superset/dashboard/7/');
   expect(window.location.search).toBe('?active_tabs=second');
 });
+
+test.each(['TAB-first', 'first'])(
+  'preserves a changed hash over active_tabs=%s while syncing the selected tabs',
+  activeTab => {
+    window.history.replaceState(
+      {},
+      '',
+      `/superset/dashboard/7/?active_tabs=${activeTab}`,
+    );
+    const { getHistory, update } = setup({ activeTabs: ['TAB-first'] });
+
+    // Native hash navigation does not update React Router's location. The
+    // dashboard's hash listener opens this path and Tabs publishes its selection.
+    act(() => {
+      window.location.hash = 'TAB-apac';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(getHistory().location.hash).toBe('');
+    update({ activeTabs: ['TAB-second', 'TAB-apac'] });
+
+    expect(window.location.search).toBe('?active_tabs=second/asia-pacific');
+    expect(window.location.hash).toBe('#TAB-apac');
+
+    // A later tab click must retire that hash rather than reopening its tab
+    // on reload. Returning to the first tab also exercises the stale router.
+    update({ activeTabs: ['TAB-first'] });
+    expect(window.location.search).toBe('?active_tabs=first');
+    expect(window.location.hash).toBe('');
+  },
+);
