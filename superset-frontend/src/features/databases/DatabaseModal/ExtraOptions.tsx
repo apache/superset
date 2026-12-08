@@ -49,7 +49,7 @@ import { useCommonConf } from '../state';
 import SecureExtraHints, {
   resolveMaskedSecretFields,
 } from './SecureExtraHints';
-import { expiryLines } from './expiry';
+import { expiryLines, ReplacedTokens } from './expiry';
 
 // Timing of the scroll to Secure extra after a focus request. The tab switch
 // and the panel's opening animate the layout, so the scroll waits until the
@@ -92,6 +92,7 @@ const ExtraOptions = ({
   onExtraEditorChange,
   extraExtension,
   secretsGeneration = 0,
+  replacedSecrets,
   focusSecureExtra,
   onSecureExtraFocused,
 }: {
@@ -108,6 +109,8 @@ const ExtraOptions = ({
   extraExtension: DatabaseConnectionExtension | undefined;
   // Bumped after each save, so revealed endings never outlive the stored values.
   secretsGeneration?: number;
+  // Stored tokens replaced in the editor, with the new token's expiry.
+  replacedSecrets?: ReplacedTokens;
   // Each new value opens the Security panel and scrolls to Secure extra.
   focusSecureExtra?: number;
   // Called once a focus request has been scrolled to and checked.
@@ -204,10 +207,24 @@ const ExtraOptions = ({
         )
       : [];
 
-  // The stored tokens that expired or expire soon, listed under the editor.
+  // The stored tokens that expired or expire soon, listed under the editor,
+  // and the new tokens pasted over them. While the JSON does not parse, Finish
+  // cannot save a new token, so its line says so instead.
   const expiryNotes = expiryLines(
     db?.engine_information?.encrypted_extra_sensitive_fields ?? {},
     db?.engine_information?.encrypted_extra_expirations ?? {},
+    replacedSecrets,
+  ).map(line =>
+    line.replaced && !secureExtraIsValid
+      ? {
+          ...line,
+          text: t(
+            "Secure extra isn't valid JSON, so the new %s can't be saved yet.",
+            line.label,
+          ),
+          severity: 'error' as const,
+        }
+      : line,
   );
   const secureExtraRef = useRef<HTMLDivElement>(null);
   // Ace measures itself when it mounts. Mounted inside a panel or tab that is
@@ -461,7 +478,7 @@ const ExtraOptions = ({
                       </Checkbox>
                       <InfoTooltip
                         tooltip={t(
-                          'For Bigquery, Presto and Postgres, shows a button to compute cost before running a query.',
+                          'For Bigquery, Presto, Postgres and Oracle, shows a button to compute cost before running a query.',
                         )}
                       />
                     </div>
@@ -792,26 +809,43 @@ const ExtraOptions = ({
                         'username:password syntax normally used by SQLAlchemy.',
                     )}
                   </div>
-                  {expiryNotes.map(({ path, text, expired }) => (
-                    // The icon carries the severity; the text stays readable.
-                    <Flex
-                      key={path}
-                      data-test="secure-extra-expiry-note"
-                      align="center"
-                      gap={theme.sizeUnit}
-                    >
-                      <Icons.ExclamationCircleFilled
-                        iconSize="s"
-                        iconColor={
-                          expired ? theme.colorError : theme.colorWarning
-                        }
-                        aria-hidden
-                      />
-                      <Typography.Text type={expired ? 'danger' : undefined}>
-                        {text}
-                      </Typography.Text>
-                    </Flex>
-                  ))}
+                  {/* Announces the lines that change as a token is pasted. */}
+                  <div aria-live="polite">
+                    {expiryNotes.map(({ path, text, severity }) => (
+                      // The icon carries the severity; the text stays readable.
+                      <Flex
+                        key={path}
+                        data-test="secure-extra-expiry-note"
+                        align="center"
+                        gap={theme.sizeUnit}
+                      >
+                        {severity === 'success' ? (
+                          <Icons.CheckCircleFilled
+                            iconSize="s"
+                            iconColor={theme.colorSuccess}
+                            aria-hidden
+                          />
+                        ) : (
+                          <Icons.ExclamationCircleFilled
+                            iconSize="s"
+                            iconColor={
+                              severity === 'error'
+                                ? theme.colorError
+                                : theme.colorWarning
+                            }
+                            aria-hidden
+                          />
+                        )}
+                        <Typography.Text
+                          type={severity === 'error' ? 'danger' : undefined}
+                          // Typography sets body size; the helper is small.
+                          style={{ fontSize: theme.fontSizeSM }}
+                        >
+                          {text}
+                        </Typography.Text>
+                      </Flex>
+                    ))}
+                  </div>
                 </div>
               </StyledInputContainer>
               {typeof db?.id === 'number' && secretFields.length > 0 && (

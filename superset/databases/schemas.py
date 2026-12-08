@@ -214,7 +214,7 @@ openapi_spec_methods_override = {
 
 def sqlalchemy_uri_validator(value: str) -> str:
     """
-    Validate if it's a valid SQLAlchemy URI and refuse SQLLite by default
+    Validate if it's a valid SQLAlchemy URI and refuse SQLite by default
     """
     try:
         uri = make_url_safe(value.strip())
@@ -1648,6 +1648,23 @@ class EngineInformationSchema(Schema):
         IdentifierQuoteSchema,
         metadata={
             "description": "Characters used to quote identifiers for this dialect"
+        },
+    )
+    supports_partition_filter_mapping = fields.Boolean(
+        metadata={
+            "description": (
+                "The dataset editor offers partition filter mapping on this "
+                "database's datasets"
+            )
+        }
+    )
+    partition_value_transform_default = fields.String(
+        allow_none=True,
+        metadata={
+            "description": (
+                "Default partition value transform the dataset editor offers, "
+                "or null for none"
+            )
         },
     )
     encrypted_extra_sensitive_fields = fields.Dict(

@@ -30,6 +30,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import userEvent from '@testing-library/user-event';
+import {
+  registerTestView,
+  cleanupExtensions,
+} from 'spec/helpers/extensionTestHelpers';
+import { ViewLocations } from 'src/core/viewLocations';
 import RowLevelSecurityList from '.';
 
 const ruleListEndpoint = 'glob:*/api/v1/rowlevelsecurity/?*';
@@ -156,161 +161,264 @@ function getLatestRuleApiCall() {
     : null;
 }
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('RuleList RTL', () => {
-  async function renderAndWait() {
-    const mounted = act(async () => {
-      const mockedProps = {};
-      render(
-        <MemoryRouter>
-          <QueryParamProvider adapter={ReactRouter5Adapter}>
-            <RowLevelSecurityList {...mockedProps} user={mockUser} />
-          </QueryParamProvider>
-        </MemoryRouter>,
-        { useRedux: true },
-      );
-    });
-    return mounted;
-  }
-
-  test('renders', async () => {
-    await renderAndWait();
-    expect(screen.getByText('Row Level Security')).toBeVisible();
-  });
-
-  test('renders a ListView', async () => {
-    await renderAndWait();
-    expect(screen.getByTestId('rls-list-view')).toBeInTheDocument();
-  });
-
-  test('fetched data', async () => {
-    fetchMock.clearHistory();
-    await renderAndWait();
-    const apiCalls = fetchMock.callHistory.calls(/rowlevelsecurity\/\?q/);
-    expect(apiCalls).toHaveLength(1);
-    expect(apiCalls[0].url).toMatchInlineSnapshot(
-      `"http://localhost/api/v1/rowlevelsecurity/?q=(order_column:changed_on_delta_humanized,order_direction:desc,page:0,page_size:25)"`,
+async function renderAndWait() {
+  const mounted = act(async () => {
+    const mockedProps = {};
+    render(
+      <MemoryRouter>
+        <QueryParamProvider adapter={ReactRouter5Adapter}>
+          <RowLevelSecurityList {...mockedProps} user={mockUser} />
+        </QueryParamProvider>
+      </MemoryRouter>,
+      { useRedux: true },
     );
-    fetchMock.clearHistory();
+  });
+  return mounted;
+}
+
+test('renders', async () => {
+  await renderAndWait();
+  expect(screen.getByText('Row Level Security')).toBeVisible();
+});
+
+test('renders a ListView', async () => {
+  await renderAndWait();
+  expect(screen.getByTestId('rls-list-view')).toBeInTheDocument();
+});
+
+test('fetched data', async () => {
+  fetchMock.clearHistory();
+  await renderAndWait();
+  const apiCalls = fetchMock.callHistory.calls(/rowlevelsecurity\/\?q/);
+  expect(apiCalls).toHaveLength(1);
+  expect(apiCalls[0].url).toMatchInlineSnapshot(
+    `"http://localhost/api/v1/rowlevelsecurity/?q=(order_column:changed_on_delta_humanized,order_direction:desc,page:0,page_size:25)"`,
+  );
+  fetchMock.clearHistory();
+});
+
+test('renders add rule button on empty state', async () => {
+  fetchMock.modifyRoute(ruleListEndpoint, {
+    response: { result: [], count: 0 },
+  });
+  await renderAndWait();
+
+  const emptyAddRuleButton = await screen.findByTestId('add-rule-empty');
+  expect(emptyAddRuleButton).toBeInTheDocument();
+  fetchMock.modifyRoute(ruleListEndpoint, {
+    response: { result: mockRules, count: 2 },
+  });
+});
+
+test('renders a "Rule" button to add a rule in bulk action', async () => {
+  await renderAndWait();
+
+  const addRuleButton = await screen.findByTestId('add-rule');
+  const emptyAddRuleButton = screen.queryByTestId('add-rule-empty');
+  expect(addRuleButton).toBeInTheDocument();
+  expect(emptyAddRuleButton).not.toBeInTheDocument();
+});
+
+test('renders filter options', async () => {
+  await renderAndWait();
+
+  expect(screen.queryAllByTestId('filters-search')).toHaveLength(1);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveAttribute(
+    'placeholder',
+    'Search rules',
+  );
+
+  // Select filters render as compact pill buttons (Filter Type, Subject, Modified by)
+  const selectContainers = screen.queryAllByTestId('select-filter-container');
+  expect(selectContainers).toHaveLength(3);
+});
+
+test('global search asks the server to match any rule text column', async () => {
+  await renderAndWait();
+
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Search' }),
+    'region{Enter}',
+  );
+
+  await waitFor(() =>
+    expect(getLatestRuleApiCall()?.query.filters).toEqual([
+      { col: 'name', opr: 'rls_all_text', value: 'region' },
+    ]),
+  );
+});
+
+test('selecting Subject filter encodes rel_m_m subjects in API call', async () => {
+  await renderAndWait();
+  await screen.findByTestId('rls-list-view');
+
+  await selectPillOption('Alpha', 'Subject');
+
+  await waitFor(() => {
+    const latest = getLatestRuleApiCall();
+    expect(latest).not.toBeNull();
+    expect(latest!.query.filters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          col: 'subjects',
+          opr: 'rel_m_m',
+          value: 10,
+        }),
+      ]),
+    );
+  });
+});
+
+test('renders correct list columns', async () => {
+  await renderAndWait();
+
+  const table = screen.getByRole('table');
+  expect(table).toBeInTheDocument();
+
+  const nameColumn = await within(table).findByTitle('Name');
+  const filterTypeColumn = await within(table).findByTitle('Filter Type');
+  const subjectsColumn = await within(table).findByTitle('Subjects');
+  const groupKeyColumn = await within(table).findByTitle('Group Key');
+  const clauseColumn = await within(table).findByTitle('Clause');
+  const modifiedColumn = await within(table).findByTitle('Last modified');
+  const actionsColumn = await within(table).findByTitle('Actions');
+
+  expect(nameColumn).toBeInTheDocument();
+  expect(filterTypeColumn).toBeInTheDocument();
+  expect(subjectsColumn).toBeInTheDocument();
+  expect(groupKeyColumn).toBeInTheDocument();
+  expect(clauseColumn).toBeInTheDocument();
+  expect(modifiedColumn).toBeInTheDocument();
+  expect(actionsColumn).toBeInTheDocument();
+});
+
+test('renders correct action buttons with write permission', async () => {
+  await renderAndWait();
+
+  const deleteActionIcon = screen.queryAllByTestId('rls-list-trash-icon');
+  expect(deleteActionIcon).toHaveLength(2);
+
+  const editActionIcon = screen.queryAllByTestId('edit-alt');
+  expect(editActionIcon).toHaveLength(2);
+});
+
+test('should not renders correct action buttons without write permission', async () => {
+  fetchMock.modifyRoute(ruleInfoEndpoint, {
+    response: { permissions: ['can_read'] },
   });
 
-  test('renders add rule button on empty state', async () => {
-    fetchMock.modifyRoute(ruleListEndpoint, {
-      response: { result: [], count: 0 },
-    });
-    await renderAndWait();
+  await renderAndWait();
 
-    const emptyAddRuleButton = await screen.findByTestId('add-rule-empty');
-    expect(emptyAddRuleButton).toBeInTheDocument();
-    fetchMock.modifyRoute(ruleListEndpoint, {
-      response: { result: mockRules, count: 2 },
-    });
+  const deleteActionIcon = screen.queryByTestId('rls-list-trash-icon');
+  expect(deleteActionIcon).not.toBeInTheDocument();
+
+  const editActionIcon = screen.queryByTestId('edit-alt');
+  expect(editActionIcon).not.toBeInTheDocument();
+
+  fetchMock.modifyRoute(ruleInfoEndpoint, {
+    response: { permissions: ['can_read', 'can_write'] },
+  });
+});
+
+test('renders popover on new clicking rule button', async () => {
+  await renderAndWait();
+
+  const modal = screen.queryByTestId('rls-modal-title');
+  expect(modal).not.toBeInTheDocument();
+
+  const addRuleButton = await screen.findByTestId('add-rule');
+  await userEvent.click(addRuleButton);
+
+  const modalAfterClick = screen.queryByTestId('rls-modal-title');
+  expect(modalAfterClick).toBeInTheDocument();
+});
+
+describe('contributed views', () => {
+  afterEach(() => {
+    cleanupExtensions();
   });
 
-  test('renders a "Rule" button to add a rule in bulk action', async () => {
+  // Each location renders once per row, so the assertions check the id the
+  // row handed the view rather than just that something rendered -- a slot
+  // wired to the wrong row is the failure that matters here.
+  test('renders a contributed view in the name cell of every row', async () => {
+    registerTestView(
+      ViewLocations.listView.rls.nameCell,
+      'test.rls.nameCell',
+      'Name cell',
+      () => <span>name-cell</span>,
+    );
     await renderAndWait();
 
-    const addRuleButton = await screen.findByTestId('add-rule');
-    const emptyAddRuleButton = screen.queryByTestId('add-rule-empty');
-    expect(addRuleButton).toBeInTheDocument();
-    expect(emptyAddRuleButton).not.toBeInTheDocument();
+    expect(screen.getAllByText('name-cell')).toHaveLength(2);
   });
 
-  test('renders filter options', async () => {
+  test('hands the name cell the id of its own row', async () => {
+    registerTestView(
+      ViewLocations.listView.rls.nameCell,
+      'test.rls.nameCellProps',
+      'Name cell props',
+      ({ assetId }: any) => <span>{`rule-${assetId}`}</span>,
+    );
     await renderAndWait();
 
-    // Compact filter UI: only the first search filter renders (Name),
-    // subsequent search filters (Group Key) are hidden — one search box per page.
-    const searchFilters = screen.queryAllByTestId('filters-search');
-    expect(searchFilters).toHaveLength(1);
-
-    // Select filters render as compact pill buttons (Filter Type, Subject, Modified by)
-    const selectContainers = screen.queryAllByTestId('select-filter-container');
-    expect(selectContainers).toHaveLength(3);
+    expect(screen.getByText('rule-1')).toBeInTheDocument();
+    expect(screen.getByText('rule-2')).toBeInTheDocument();
   });
 
-  test('selecting Subject filter encodes rel_m_m subjects in API call', async () => {
+  test('renders a contributed view in the actions cell', async () => {
+    registerTestView(
+      ViewLocations.listView.rls.actions,
+      'test.rls.actions',
+      'Actions',
+      ({ assetId }: any) => <span>{`action-${assetId}`}</span>,
+    );
     await renderAndWait();
-    await screen.findByTestId('rls-list-view');
 
-    await selectPillOption('Alpha', 'Subject');
-
-    await waitFor(() => {
-      const latest = getLatestRuleApiCall();
-      expect(latest).not.toBeNull();
-      expect(latest!.query.filters).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            col: 'subjects',
-            opr: 'rel_m_m',
-            value: 10,
-          }),
-        ]),
-      );
-    });
+    expect(screen.getByText('action-1')).toBeInTheDocument();
+    expect(screen.getByText('action-2')).toBeInTheDocument();
   });
 
-  test('renders correct list columns', async () => {
+  test('renders a contributed view in the delete confirmation', async () => {
+    registerTestView(
+      ViewLocations.listView.rls.deleteConfirmation,
+      'test.rls.deleteConfirmation',
+      'Delete confirmation',
+      ({ assetId }: any) => <span>{`blocked-${assetId}`}</span>,
+    );
     await renderAndWait();
 
-    const table = screen.getByRole('table');
-    expect(table).toBeInTheDocument();
+    expect(screen.queryByText('blocked-1')).not.toBeInTheDocument();
 
-    const nameColumn = await within(table).findByTitle('Name');
-    const filterTypeColumn = await within(table).findByTitle('Filter Type');
-    const subjectsColumn = await within(table).findByTitle('Subjects');
-    const groupKeyColumn = await within(table).findByTitle('Group Key');
-    const clauseColumn = await within(table).findByTitle('Clause');
-    const modifiedColumn = await within(table).findByTitle('Last modified');
-    const actionsColumn = await within(table).findByTitle('Actions');
+    const [firstDelete] = await screen.findAllByTestId('rls-list-trash-icon');
+    await userEvent.click(firstDelete);
 
-    expect(nameColumn).toBeInTheDocument();
-    expect(filterTypeColumn).toBeInTheDocument();
-    expect(subjectsColumn).toBeInTheDocument();
-    expect(groupKeyColumn).toBeInTheDocument();
-    expect(clauseColumn).toBeInTheDocument();
-    expect(modifiedColumn).toBeInTheDocument();
-    expect(actionsColumn).toBeInTheDocument();
+    expect(await screen.findByText('blocked-1')).toBeInTheDocument();
+    expect(screen.queryByText('blocked-2')).not.toBeInTheDocument();
   });
 
-  test('renders correct action buttons with write permission', async () => {
+  test('keeps the contributed view out of the truncated name text', async () => {
+    registerTestView(
+      ViewLocations.listView.rls.nameCell,
+      'test.rls.nameCellBox',
+      'Name cell box',
+      () => <span>name-tag</span>,
+    );
     await renderAndWait();
 
-    const deleteActionIcon = screen.queryAllByTestId('rls-list-trash-icon');
-    expect(deleteActionIcon).toHaveLength(2);
-
-    const editActionIcon = screen.queryAllByTestId('edit-alt');
-    expect(editActionIcon).toHaveLength(2);
+    // The name column carries antd's `ellipsis`. The truncation has to apply
+    // to the name and not to what an extension put beside it, so the two sit
+    // in separate boxes -- a view nested inside the clipped text would
+    // disappear behind the ellipsis on a long rule name.
+    const nameText = screen.getByText('rule 1');
+    const [tag] = screen.getAllByText('name-tag');
+    expect(nameText).not.toContainElement(tag);
   });
 
-  test('should not renders correct action buttons without write permission', async () => {
-    fetchMock.modifyRoute(ruleInfoEndpoint, {
-      response: { permissions: ['can_read'] },
-    });
-
+  test('renders the rule name unchanged when nothing is registered', async () => {
     await renderAndWait();
 
-    const deleteActionIcon = screen.queryByTestId('rls-list-trash-icon');
-    expect(deleteActionIcon).not.toBeInTheDocument();
-
-    const editActionIcon = screen.queryByTestId('edit-alt');
-    expect(editActionIcon).not.toBeInTheDocument();
-
-    fetchMock.modifyRoute(ruleInfoEndpoint, {
-      response: { permissions: ['can_read', 'can_write'] },
-    });
-  });
-
-  test('renders popover on new clicking rule button', async () => {
-    await renderAndWait();
-
-    const modal = screen.queryByTestId('rls-modal-title');
-    expect(modal).not.toBeInTheDocument();
-
-    const addRuleButton = await screen.findByTestId('add-rule');
-    await userEvent.click(addRuleButton);
-
-    const modalAfterClick = screen.queryByTestId('rls-modal-title');
-    expect(modalAfterClick).toBeInTheDocument();
+    expect(screen.getByText('rule 1')).toBeInTheDocument();
+    expect(screen.getByText('rule 2')).toBeInTheDocument();
   });
 });

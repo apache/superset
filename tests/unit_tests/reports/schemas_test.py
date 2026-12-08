@@ -423,16 +423,20 @@ def test_log_retention_post_vs_put_parity(mocker: MockerFixture) -> None:
     post_schema = ReportSchedulePostSchema()
     put_schema = ReportSchedulePutSchema()
 
-    # POST: log_retention=0 is invalid (min=1)
-    with pytest.raises(ValidationError) as exc:
-        post_schema.load({**MINIMAL_POST_PAYLOAD, "log_retention": 0})
-    assert "log_retention" in exc.value.messages
+    # 0 is the "None" option.
+    created = post_schema.load({**MINIMAL_POST_PAYLOAD, "log_retention": 0})
+    assert created["log_retention"] == 0
+    assert put_schema.load({"log_retention": 0})["log_retention"] == 0
 
-    # POST: log_retention=1 is valid
     post_schema.load({**MINIMAL_POST_PAYLOAD, "log_retention": 1})
 
-    # PUT: log_retention=0 is valid (min=0)
-    put_schema.load({"log_retention": 0})
+    with pytest.raises(ValidationError) as exc:
+        post_schema.load({**MINIMAL_POST_PAYLOAD, "log_retention": -1})
+    assert exc.value.messages["log_retention"] == ["Value must be 0 or greater"]
+
+    with pytest.raises(ValidationError) as exc:
+        put_schema.load({"log_retention": -1})
+    assert exc.value.messages["log_retention"] == ["Value must be 0 or greater"]
 
 
 def test_report_type_disallows_database(mocker: MockerFixture) -> None:

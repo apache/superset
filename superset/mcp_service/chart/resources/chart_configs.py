@@ -436,7 +436,10 @@ def get_chart_configs_resource() -> str:
             "other than the dataset's main temporal column",
             "Use generate_explore_link for preview, generate_chart for saving",
             "Each column label must be unique across the entire configuration",
-            "Column names must match: ^[a-zA-Z0-9_][a-zA-Z0-9_ \\-\\.]*$",
+            "Use column names exactly as get_dataset_info returns them; spaces, "
+            "parentheses and most punctuation are allowed (up to 255 characters), "
+            "but names containing ; | & $ ` -- /* or SQL keywords such as DROP, "
+            "DELETE or UPDATE are rejected",
         ],
     }
 

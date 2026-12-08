@@ -35,6 +35,7 @@ import {
   getAppliedFilterLogPayload,
   getOnlyExtraFormData,
   getFiltersToApply,
+  isRequiredFirst,
 } from './utils';
 
 // Factory functions for test data
@@ -201,6 +202,27 @@ test('checkIsMissingRequiredValue returns true for required filter with null val
   const filterState: FilterState = { value: null };
 
   expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with [null, null] value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, null] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns true for required filter with empty array value', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(true);
+});
+
+test('checkIsMissingRequiredValue returns false for a partially filled range', () => {
+  const filter = createFilter('test-filter', { enableEmptyFilter: true });
+  const filterState: FilterState = { value: [null, 70] };
+
+  expect(checkIsMissingRequiredValue(filter, filterState)).toBe(false);
 });
 
 test('checkIsMissingRequiredValue returns false for required filter with valid value', () => {
@@ -746,6 +768,29 @@ test('CRITICAL: getFiltersToApply includes in-scope filters regardless of value'
   expect(result).toContain('in-scope-empty');
 });
 
+test('getFiltersToApply includes forced out-of-scope filters even without a value', () => {
+  const dataMaskSelected: DataMaskStateWithId = {
+    'cascade-cleared': {
+      id: 'cascade-cleared',
+      filterState: { value: null },
+      extraFormData: {},
+    },
+    'untouched-empty': {
+      id: 'untouched-empty',
+      filterState: { value: undefined },
+      extraFormData: {},
+    },
+  };
+
+  const result = getFiltersToApply(
+    dataMaskSelected,
+    new Set(),
+    new Set(['cascade-cleared']),
+  );
+
+  expect(result).toEqual(['cascade-cleared']);
+});
+
 test('CRITICAL: getFiltersToApply includes out-of-scope filters ONLY if they have a value', () => {
   const dataMaskSelected: DataMaskStateWithId = {
     'in-scope': {
@@ -939,4 +984,13 @@ test('cross-filter verbose maps use each chart own labels on a shared datasource
     '14': {},
   });
   expect(datasource.verbose_map).toEqual({ shared_column: 'Dataset label' });
+});
+
+test('isRequiredFirst is true only for requiredFirst === true', () => {
+  expect(isRequiredFirst({ requiredFirst: true })).toBe(true);
+  expect(isRequiredFirst({ requiredFirst: {} as unknown as boolean })).toBe(
+    false,
+  );
+  expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
+  expect(isRequiredFirst({})).toBe(false);
 });

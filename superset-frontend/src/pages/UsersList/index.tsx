@@ -101,7 +101,7 @@ function UsersList({ user }: UsersListProps) {
   const loginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const loginCounts = users.map(user => user.login_count);
+    const loginCounts = users.map(user => user.login_count ?? 0);
     return {
       min: Math.min(...loginCounts),
       max: Math.max(...loginCounts),
@@ -110,7 +110,7 @@ function UsersList({ user }: UsersListProps) {
   const failLoginCountStats = useMemo(() => {
     if (!users || users.length === 0) return { min: 0, max: 0 };
 
-    const failLoginCounts = users.map(user => user.fail_login_count);
+    const failLoginCounts = users.map(user => user.fail_login_count ?? 0);
     return {
       min: Math.min(...failLoginCounts),
       max: Math.max(...failLoginCounts),
@@ -398,32 +398,15 @@ function UsersList({ user }: UsersListProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('First name'),
-        key: 'first_name',
-        id: 'first_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Last name'),
-        key: 'last_name',
-        id: 'last_name',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Username'),
-        key: 'username',
+        Header: t('Search'),
+        key: 'search',
         id: 'username',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Email'),
-        key: 'email',
-        id: 'email',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.UserAllText,
+        placeholder: t('Search users'),
+        toolTipDescription: t(
+          'Searches first name, last name, username and email',
+        ),
       },
       {
         Header: t('Is active?'),
