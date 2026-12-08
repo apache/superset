@@ -354,10 +354,6 @@ export const hydrateDashboard =
       metadata.cross_filters_enabled as boolean | undefined,
     );
 
-    // precedence: permalink param > stored redux value > layout default.
-    // The layout default only applies to a genuinely fresh load: no permalink
-    // activeTabs, no stored activeTabs, and no deep-link (directPathToChild),
-    // which the live Tabs component resolves on its own.
     // Tab URL names are stored so that renaming a tab keeps its links working
     fillTabUrlNames(layout);
     // activeTabs may hold tab IDs or paths of tab URL names
@@ -373,6 +369,10 @@ export const hydrateDashboard =
         ),
       );
     }
+    // precedence: permalink param > stored redux value > layout default.
+    // The layout default only applies to a genuinely fresh load: no permalink
+    // activeTabs, no stored activeTabs, and no deep-link (directPathToChild),
+    // which the live Tabs component resolves on its own.
     const seededActiveTabs =
       resolvedActiveTabs?.tabIds ||
       (dashboardState?.activeTabs?.length
