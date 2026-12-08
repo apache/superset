@@ -8355,7 +8355,14 @@ msgstr ""
 msgid "Huge"
 msgstr ""
 
+msgid "ID"
+msgstr ""
+
 msgid "ID column"
+msgstr ""
+
+#, python-format
+msgid "ID: %s"
 msgstr ""
 
 msgid "ISO 3166-2"
