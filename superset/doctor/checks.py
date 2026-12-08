@@ -35,6 +35,7 @@ from typing import Any, Callable, get_args, Iterable, Literal
 
 from cachelib.redis import RedisCache
 from flask import current_app
+from flask_babel import gettext as _, lazy_gettext as _l
 from flask_caching.backends import FileSystemCache, NullCache, SimpleCache
 from flask_caching.backends.rediscache import RedisClusterCache, RedisSentinelCache
 from werkzeug.utils import import_string
@@ -60,7 +61,12 @@ CELERY_URLS = {
     "result_backend": ("result_backend", "CELERY_RESULT_BACKEND"),
 }
 # What clear() on a cache in the same Redis db would drop for each Celery URL.
-CELERY_DATA = {"broker_url": "queued Celery tasks", "result_backend": "task results"}
+CELERY_DATA = {
+    "broker_url": _l("queued Celery tasks"),
+    "result_backend": _l("task results"),
+}
+# What flask-caching uses when no CACHE_DEFAULT_TIMEOUT is given.
+FLASK_CACHING_DEFAULT_TIMEOUT = 300
 COORDINATION = "DISTRIBUTED_COORDINATION_CONFIG"
 # Connect and read timeout for the one-off client that reads Redis INFO.
 REDIS_INFO_TIMEOUT_SECONDS = 2
@@ -69,11 +75,11 @@ REDIS_INFO_TIMEOUT_SECONDS = 2
 # shorter ones are reported as info, not as a warning.
 FORCE_REFRESH_MIN_SECONDS = 60
 # Caches Superset needs to work, and what breaks without a usable backend.
-REQUIRED_CACHES = {
-    "FILTER_STATE_CACHE_CONFIG": "Dashboard filter state is not kept",
-    "EXPLORE_FORM_DATA_CACHE_CONFIG": "Explore form data is not kept",
-    "CHART_QUERY_CANCEL_CACHE_CONFIG": "Explore's Stop button does nothing",
-    "EXTENSIONS_EPHEMERAL_STORAGE": "Extension state is not kept",
+REQUIRED_CACHES: dict[str, Any] = {
+    "FILTER_STATE_CACHE_CONFIG": _l("Dashboard filter state is not kept"),
+    "EXPLORE_FORM_DATA_CACHE_CONFIG": _l("Explore form data is not kept"),
+    "CHART_QUERY_CANCEL_CACHE_CONFIG": _l("Explore's Stop button does nothing"),
+    "EXTENSIONS_EPHEMERAL_STORAGE": _l("Extension state is not kept"),
 }
 
 # Most details a result keeps; the rest is summarized as "and N more".
@@ -90,7 +96,8 @@ _SECRETS = [
 
 def redact(text: str) -> str:
     """Replace credentials in any URL in ``text`` with ``***``."""
-    text = _CONTROL.sub(" ", text)
+    # str() resolves lazy translations, so results always hold plain strings.
+    text = _CONTROL.sub(" ", str(text))
     for pattern, replacement in _SECRETS:
         text = pattern.sub(replacement, text)
     return text
@@ -110,11 +117,15 @@ class Result:
     def __post_init__(self) -> None:
         object.__setattr__(self, "message", redact(self.message))
         object.__setattr__(self, "fix", redact(self.fix))
-        details = tuple(self.details)
-        if len(details) > MAX_DETAILS:
-            more = f"and {len(details) - MAX_DETAILS} more"
-            details = (*details[:MAX_DETAILS], more)
-        object.__setattr__(self, "details", tuple(map(redact, details)))
+        object.__setattr__(self, "details", tuple(map(redact, self.details)))
+
+
+def _cap(details: tuple[str, ...]) -> tuple[str, ...]:
+    """Keep ``MAX_DETAILS`` details. Applied once, in ``run_checks()``."""
+    if len(details) <= MAX_DETAILS:
+        return details
+    more = _("and %(count)s more", count=len(details) - MAX_DETAILS)
+    return (*details[:MAX_DETAILS], more)
 
 
 # What a check touches: only config and the backends cache_manager built, the
@@ -127,7 +138,6 @@ Needs = Literal["config", "metadata_db", "network", "write"]
 class Check:
     id: str
     area: str
-    title: str
     run: Callable[[], list[Result]]
     needs: frozenset[Needs] = frozenset({"config"})
 
@@ -270,28 +280,41 @@ def check_cache_backends() -> list[Result]:
             results.append(
                 Result(
                     WARN if null else INFO,
-                    f"{name} uses {kind}. {broken}"
-                    + ("." if null else " across web server processes."),
-                    "Remove the setting to use the default SupersetMetastoreCache, "
-                    "or use a shared backend such as RedisCache.",
+                    _(
+                        "%(name)s uses %(kind)s. %(broken)s",
+                        name=name,
+                        kind=kind,
+                        broken=broken,
+                    )
+                    + ("." if null else _(" across web server processes.")),
+                    _(
+                        "Remove the setting to use the default "
+                        "SupersetMetastoreCache, or use a shared backend such as "
+                        "RedisCache."
+                    ),
                 )
             )
         elif not isinstance(backend, NullCache):
-            results.append(Result(OK, f"{name} uses {kind}."))
+            results.append(
+                Result(OK, _("%(name)s uses %(kind)s.", name=name, kind=kind))
+            )
         elif name == "DATA_CACHE_CONFIG":
             results.append(
                 Result(
                     WARN,
-                    "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached.",
-                    "Set DATA_CACHE_CONFIG to a shared backend such as RedisCache.",
+                    _(
+                        "DATA_CACHE_CONFIG uses NullCache. "
+                        "Chart results are never cached."
+                    ),
+                    _("Set DATA_CACHE_CONFIG to a shared backend such as RedisCache."),
                 )
             )
         else:
-            results.append(Result(INFO, f"{name} uses NullCache."))
+            results.append(Result(INFO, _("%(name)s uses NullCache.", name=name)))
     return results
 
 
-register_check(Check("cache-backends", "Cache", "Cache backends", check_cache_backends))
+register_check(Check("cache-backends", _l("Cache"), check_cache_backends))
 
 
 def check_cache_write() -> list[Result]:
@@ -306,17 +329,36 @@ def check_cache_write() -> list[Result]:
             read = backend.get(key)
             backend.delete(key)
         except Exception as ex:  # pylint: disable=broad-except
-            results.append(Result(FAIL, f"{name}: write, read or delete failed: {ex}"))
+            results.append(
+                Result(
+                    FAIL,
+                    _(
+                        "%(name)s: write, read or delete failed: %(error)s",
+                        name=name,
+                        error=ex,
+                    ),
+                )
+            )
             continue
         if read == value:
-            results.append(Result(OK, f"{name}: wrote, read and deleted a test key."))
+            results.append(
+                Result(
+                    OK, _("%(name)s: wrote, read and deleted a test key.", name=name)
+                )
+            )
         else:
             results.append(
                 Result(
                     FAIL,
-                    f"{name}: a test key written to the cache could not be read back.",
-                    "Check the backend's connection settings and that it is shared "
-                    "by all web servers and workers.",
+                    _(
+                        "%(name)s: a test key written to the cache could not be "
+                        "read back.",
+                        name=name,
+                    ),
+                    _(
+                        "Check the backend's connection settings and that it is "
+                        "shared by all web servers and workers."
+                    ),
                 )
             )
     return results
@@ -325,8 +367,7 @@ def check_cache_write() -> list[Result]:
 register_check(
     Check(
         "cache-write",
-        "Cache",
-        "Write, read and delete a test key",
+        _l("Cache"),
         check_cache_write,
         needs=frozenset({"write"}),
     )
@@ -346,7 +387,16 @@ def check_shared_keyspace() -> list[Result]:
     celery: dict[tuple[str, int], list[str]] = {}
     for label, url, endpoint in _celery_redis_urls():
         if endpoint is None:
-            results.append(Result(INFO, f"Could not parse Celery {label} {url}."))
+            results.append(
+                Result(
+                    INFO,
+                    _(
+                        "Could not parse Celery %(label)s %(url)s.",
+                        label=label,
+                        url=url,
+                    ),
+                )
+            )
         else:
             celery.setdefault(endpoint, []).append(label)
 
@@ -369,23 +419,28 @@ def check_shared_keyspace() -> list[Result]:
             results.append(
                 Result(
                     WARN,
-                    f"{name} has an empty key prefix on Redis {server} db "
-                    f"{db_index}, which also holds the Celery "
-                    f"{' and '.join(labels)}. If anything calls clear() on this "
-                    "cache (a shell, a script or an extension), it runs FLUSHDB "
-                    "and also drops "
-                    f"{' and '.join(CELERY_DATA[label] for label in labels)}.",
-                    "Set a key prefix, or move the cache to its own Redis database.",
+                    _(
+                        "%(name)s has an empty key prefix on Redis %(server)s db "
+                        "%(db)s, which also holds the Celery %(labels)s. If "
+                        "anything calls clear() on this cache (a shell, a script "
+                        "or an extension), it runs FLUSHDB and also drops "
+                        "%(data)s.",
+                        name=name,
+                        server=server,
+                        db=db_index,
+                        labels=" and ".join(labels),
+                        data=" and ".join(str(CELERY_DATA[label]) for label in labels),
+                    ),
+                    _("Set a key prefix, or move the cache to its own Redis database."),
                 )
             )
-    return results or [Result(OK, "No cache shares Celery's Redis keys.")]
+    return results or [Result(OK, _("No cache shares Celery's Redis keys."))]
 
 
 register_check(
     Check(
         "shared-keyspace",
-        "Cache",
-        "Redis keys shared with Celery",
+        _l("Cache"),
         check_shared_keyspace,
     )
 )
@@ -420,9 +475,9 @@ def _eviction_sensitive_servers() -> dict[str, list[str]]:
     eviction policy covers all of its databases.
     """
     servers: dict[str, list[str]] = defaultdict(list)
-    for label, _, endpoint in _celery_redis_urls():
+    for label, _url, endpoint in _celery_redis_urls():
         if label == "broker_url" and endpoint:
-            servers[endpoint[0]].append("the Celery broker")
+            servers[endpoint[0]].append(_("the Celery broker"))
     coordination = cache_manager.distributed_coordination
     # A Sentinel or Cluster coordination backend has no fixed server to compare.
     if isinstance(coordination, RedisCache) and not isinstance(
@@ -442,8 +497,12 @@ def check_redis_memory() -> list[Result]:
         results.append(
             Result(
                 INFO,
-                f"{COORDINATION} uses {kind}, so whether a cache server's eviction "
-                "can drop its locks is not checked.",
+                _(
+                    "%(coordination)s uses %(kind)s, so whether a cache server's "
+                    "eviction can drop its locks is not checked.",
+                    coordination=COORDINATION,
+                    kind=kind,
+                ),
             )
         )
     # Cache names per server, since one INFO call covers all of them.
@@ -452,14 +511,21 @@ def check_redis_memory() -> list[Result]:
         backend = _cache_backend(name)
         if isinstance(backend, (RedisClusterCache, RedisSentinelCache)):
             kind = type(backend).__name__
-            results.append(Result(INFO, f"{name}: {kind} is not inspected."))
+            results.append(
+                Result(
+                    INFO,
+                    _("%(name)s: %(kind)s is not inspected.", name=name, kind=kind),
+                )
+            )
             continue
         if not isinstance(backend, RedisCache):
             continue
         client = getattr(backend, "_write_client", None)
         endpoint = _endpoint(client)
         if endpoint is None:
-            results.append(Result(INFO, f"{name}: no Redis client to inspect."))
+            results.append(
+                Result(INFO, _("%(name)s: no Redis client to inspect.", name=name))
+            )
             continue
         servers.setdefault(endpoint[0], (client, []))[1].append(name)
     for server, (client, names) in servers.items():
@@ -467,13 +533,26 @@ def check_redis_memory() -> list[Result]:
         try:
             info = _redis_info(client)
         except Exception as ex:  # pylint: disable=broad-except
-            results.append(Result(INFO, f"{label}: could not read INFO memory: {ex}"))
+            results.append(
+                Result(
+                    INFO,
+                    _(
+                        "%(name)s: could not read INFO memory: %(error)s",
+                        name=label,
+                        error=ex,
+                    ),
+                )
+            )
             continue
         if not isinstance(info, dict) or "maxmemory_policy" not in info:
-            results.append(Result(INFO, f"{label}: INFO memory reply not recognized."))
+            results.append(
+                Result(
+                    INFO, _("%(name)s: INFO memory reply not recognized.", name=label)
+                )
+            )
             continue
         results.append(_memory_result(label, info, others.get(server, [])))
-    return results or [Result(OK, "No Redis cache backend to inspect.")]
+    return results or [Result(OK, _("No Redis cache backend to inspect."))]
 
 
 def _memory_result(name: str, info: dict[str, Any], others: list[str]) -> Result:
@@ -483,40 +562,76 @@ def _memory_result(name: str, info: dict[str, Any], others: list[str]) -> Result
     if not info.get("maxmemory"):
         return Result(
             INFO,
-            f"{name}: Redis has no maxmemory limit (using {used}). It grows until "
-            "the host runs out of memory.",
-            "Set maxmemory and an eviction policy.",
+            _(
+                "%(name)s: Redis has no maxmemory limit (using %(used)s). It grows "
+                "until the host runs out of memory.",
+                name=name,
+                used=used,
+            ),
+            _("Set maxmemory and an eviction policy."),
         )
     if others:
-        # Evicting any key could drop queued tasks or locks.
-        if policy.startswith("allkeys"):
+        # Evicting any key could drop queued tasks or locks. Locks have a TTL, so
+        # a volatile-* policy evicts them too; queues have none and survive it.
+        locks = COORDINATION in others
+        if policy.startswith("allkeys") or (locks and policy.startswith("volatile")):
             return Result(
                 WARN,
-                f"{name}: maxmemory_policy is {policy} ({usage}) on a server that "
-                f"also holds {_join(others)}, which eviction can remove.",
-                "Move the caches to their own Redis instance, or use a volatile-* "
-                "policy.",
+                _(
+                    "%(name)s: maxmemory_policy is %(policy)s (%(usage)s) on a "
+                    "server that also holds %(others)s, which eviction can remove.",
+                    name=name,
+                    policy=policy,
+                    usage=usage,
+                    others=_join(others),
+                ),
+                _(
+                    "Move the caches to their own Redis instance, and keep "
+                    "coordination on a separate one."
+                )
+                if locks
+                else _(
+                    "Move the caches to their own Redis instance, or use a "
+                    "volatile-* policy."
+                ),
             )
         return Result(
             OK,
-            f"{name}: maxmemory_policy is {policy} ({usage}), shared with "
-            f"{_join(others)}.",
+            _(
+                "%(name)s: maxmemory_policy is %(policy)s (%(usage)s), shared with "
+                "%(others)s.",
+                name=name,
+                policy=policy,
+                usage=usage,
+                others=_join(others),
+            ),
         )
     if policy == "noeviction":
         return Result(
             WARN,
-            f"{name}: maxmemory_policy is noeviction ({usage}). Cache writes fail "
-            "when Redis is full.",
-            "Use an evicting policy such as allkeys-lru.",
+            _(
+                "%(name)s: maxmemory_policy is noeviction (%(usage)s). Cache writes "
+                "fail when Redis is full.",
+                name=name,
+                usage=usage,
+            ),
+            _("Use an evicting policy such as allkeys-lru."),
         )
-    return Result(OK, f"{name}: maxmemory_policy is {policy} ({usage}).")
+    return Result(
+        OK,
+        _(
+            "%(name)s: maxmemory_policy is %(policy)s (%(usage)s).",
+            name=name,
+            policy=policy,
+            usage=usage,
+        ),
+    )
 
 
 register_check(
     Check(
         "redis-memory",
-        "Cache",
-        "Redis memory limit and eviction policy",
+        _l("Cache"),
         check_redis_memory,
         needs=frozenset({"network"}),
     )
@@ -527,6 +642,8 @@ register_check(
 
 
 def check_cache_timeouts() -> list[Result]:
+    from sqlalchemy import func
+
     from superset.connectors.sqla.models import SqlaTable
     from superset.constants import CACHE_DISABLED_TIMEOUT
     from superset.models.core import Database
@@ -538,38 +655,55 @@ def check_cache_timeouts() -> list[Result]:
         ("database", Database, Database.cache_timeout, Database.database_name),
     ]
     meanings = {
-        0: ("never expires", "Set a finite timeout unless the data never changes."),
+        0: (
+            _("never expires"),
+            _("Set a finite timeout unless the data never changes."),
+        ),
         CACHE_DISABLED_TIMEOUT: (
-            "bypasses the cache, so every load queries the database",
-            "Clear the timeout to inherit the default unless caching must be off.",
+            _("bypasses the cache, so every load queries the database"),
+            _("Clear the timeout to inherit the default unless caching must be off."),
         ),
     }
     results = []
     for timeout, (meaning, fix) in meanings.items():
         counts, details = [], []
         for noun, model, column, name in sources:
-            # Fetches only the matching ids and names; no COUNT over the table.
-            rows = db.session.query(model.id, name).filter(column == timeout).all()
-            if rows:
-                counts.append(_plural(len(rows), noun))
+            # The filtered count is cheap; only the first MAX_DETAILS rows are read.
+            count = (
+                db.session.query(func.count(model.id))
+                .filter(column == timeout)
+                .scalar()
+            )
+            if count:
+                counts.append(_plural(count, noun))
+                rows = (
+                    db.session.query(model.id, name)
+                    .filter(column == timeout)
+                    .limit(max(MAX_DETAILS - len(details), 0))
+                    .all()
+                )
                 details += [f"{noun} {row_id}: {row_name}" for row_id, row_name in rows]
         if counts:
             results.append(
                 Result(
                     INFO,
-                    f"{', '.join(counts)} with cache_timeout {timeout} ({meaning}).",
+                    _(
+                        "%(counts)s with cache_timeout %(timeout)s (%(meaning)s).",
+                        counts=", ".join(counts),
+                        timeout=timeout,
+                        meaning=meaning,
+                    ),
                     fix,
                     tuple(details),
                 )
             )
-    return results or [Result(OK, "No chart, dataset or database sets 0 or -1.")]
+    return results or [Result(OK, _("No chart, dataset or database sets 0 or -1."))]
 
 
 register_check(
     Check(
         "cache-timeouts",
-        "Cache timeouts",
-        "Cache timeouts of 0 or -1",
+        _l("Cache timeouts"),
         check_cache_timeouts,
         needs=frozenset({"metadata_db"}),
     )
@@ -635,6 +769,10 @@ def _effective_timeouts() -> dict[int, list[tuple[int, str, int]]]:
     default = current_app.config["DATA_CACHE_CONFIG"].get("CACHE_DEFAULT_TIMEOUT")
     if default is None:
         default = current_app.config["CACHE_DEFAULT_TIMEOUT"]
+    if default is None:
+        # None is not "never expires": flask-caching hands it to the backend,
+        # which applies its own default (300 seconds unless set otherwise).
+        default = FLASK_CACHING_DEFAULT_TIMEOUT
     rows = (
         db.session.query(
             dashboard_slices.c.dashboard_id,
@@ -672,24 +810,34 @@ def check_auto_refresh() -> list[Result]:
             return [
                 Result(
                     OK,
-                    "No dashboard auto-refreshes more often than every "
-                    f"{FORCE_REFRESH_MIN_SECONDS} seconds in force mode.",
+                    _(
+                        "No dashboard auto-refreshes more often than every "
+                        "%(seconds)s seconds in force mode.",
+                        seconds=FORCE_REFRESH_MIN_SECONDS,
+                    ),
                 )
             ]
         return [
             Result(
                 INFO,
-                f"{_plural(len(fast), 'dashboard')} with auto refresh under "
-                f"{FORCE_REFRESH_MIN_SECONDS} seconds in force mode. Each refresh "
-                "bypasses the cache for every open viewer.",
-                f"Raise refresh_frequency to {FORCE_REFRESH_MIN_SECONDS} seconds or "
-                'more, or set DASHBOARD_AUTO_REFRESH_MODE = "fetch".',
+                _(
+                    "%(count)s with auto refresh under %(seconds)s seconds in "
+                    "force mode. Each refresh bypasses the cache for every open "
+                    "viewer.",
+                    count=_plural(len(fast), "dashboard"),
+                    seconds=FORCE_REFRESH_MIN_SECONDS,
+                ),
+                _(
+                    "Raise refresh_frequency to %(seconds)s seconds or more, or "
+                    'set DASHBOARD_AUTO_REFRESH_MODE = "fetch".',
+                    seconds=FORCE_REFRESH_MIN_SECONDS,
+                ),
                 tuple(f"dashboard {i}: {title} (every {s}s)" for i, title, s in fast),
             )
         ]
 
     if isinstance(_cache_backend("DATA_CACHE_CONFIG"), NullCache):
-        return [Result(OK, "Fetch mode with NullCache: refreshes always query.")]
+        return [Result(OK, _("Fetch mode with NullCache: refreshes always query."))]
     timeouts = _effective_timeouts() if dashboards else {}
     flagged, details = 0, []
     for dashboard_id, title, frequency in dashboards:
@@ -703,15 +851,20 @@ def check_auto_refresh() -> list[Result]:
         flagged += bool(stale)
         details += stale
     if not flagged:
-        return [Result(OK, "No dashboard refreshes faster than its charts' cache.")]
+        return [Result(OK, _("No dashboard refreshes faster than its charts' cache."))]
     return [
         Result(
             WARN,
-            f"{_plural(flagged, 'dashboard')} with auto refresh shorter than the cache "
-            "timeout of their charts. Refreshes redraw the cached result until it "
-            "expires.",
-            "Lower those charts' cache timeout to the refresh interval, or "
-            "refresh less often.",
+            _(
+                "%(count)s with auto refresh shorter than the cache timeout of "
+                "their charts. Refreshes redraw the cached result until it "
+                "expires.",
+                count=_plural(flagged, "dashboard"),
+            ),
+            _(
+                "Lower those charts' cache timeout to the refresh interval, or "
+                "refresh less often."
+            ),
             tuple(details),
         )
     ]
@@ -720,8 +873,7 @@ def check_auto_refresh() -> list[Result]:
 register_check(
     Check(
         "auto-refresh",
-        "Auto refresh",
-        "Dashboard auto refresh against the cache",
+        _l("Auto refresh"),
         check_auto_refresh,
         needs=frozenset({"metadata_db"}),
     )
@@ -733,43 +885,58 @@ register_check(
 
 def check_async_queries() -> list[Result]:
     if not is_feature_enabled("GLOBAL_ASYNC_QUERIES"):
-        return [Result(OK, "GLOBAL_ASYNC_QUERIES is off.")]
+        return [Result(OK, _("GLOBAL_ASYNC_QUERIES is off."))]
     backend = _cache_backend("DATA_CACHE_CONFIG")
     if isinstance(backend, NullCache):
         # The NullCache itself is reported by cache-backends.
         return [
             Result(
                 INFO,
-                "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG uses "
-                "NullCache: async is refused and chart requests run synchronously.",
+                _(
+                    "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG "
+                    "uses NullCache: async is refused and chart requests run "
+                    "synchronously."
+                ),
             )
         ]
     if isinstance(backend, SimpleCache):
         return [
             Result(
                 WARN,
-                "GLOBAL_ASYNC_QUERIES is on but DATA_CACHE_CONFIG uses SimpleCache, "
-                "which lives in one process. Workers write results that web "
-                "servers cannot read.",
-                "Use a shared backend such as RedisCache.",
+                _(
+                    "GLOBAL_ASYNC_QUERIES is on but DATA_CACHE_CONFIG uses "
+                    "SimpleCache, which lives in one process. Workers write "
+                    "results that web servers cannot read."
+                ),
+                _("Use a shared backend such as RedisCache."),
             )
         ]
     if isinstance(backend, FileSystemCache):
         return [
             Result(
                 INFO,
-                "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and "
-                "workers must share its CACHE_DIR.",
-                "Mount the same volume on every web server and worker, or use "
-                "RedisCache.",
+                _(
+                    "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers "
+                    "and workers must share its CACHE_DIR."
+                ),
+                _(
+                    "Mount the same volume on every web server and worker, or use "
+                    "RedisCache."
+                ),
             )
         ]
-    return [Result(OK, f"GLOBAL_ASYNC_QUERIES is on with {type(backend).__name__}.")]
+    return [
+        Result(
+            OK,
+            _(
+                "GLOBAL_ASYNC_QUERIES is on with %(kind)s.",
+                kind=type(backend).__name__,
+            ),
+        )
+    ]
 
 
-register_check(
-    Check("async-queries", "Async", "Async queries data cache", check_async_queries)
-)
+register_check(Check("async-queries", _l("Async"), check_async_queries))
 
 
 # ---- Housekeeping ----------------------------------------------------------
@@ -784,17 +951,23 @@ def check_prune_key_value() -> list[Result]:
         if isinstance(_cache_backend(name), SupersetMetastoreCache)
     ]
     if not names:
-        return [Result(OK, "No cache uses SupersetMetastoreCache.")]
+        return [Result(OK, _("No cache uses SupersetMetastoreCache."))]
     if "prune_key_value" in _scheduled_tasks():
-        return [Result(OK, "prune_key_value is scheduled.")]
+        return [Result(OK, _("prune_key_value is scheduled."))]
     return [
         Result(
             INFO,
-            f"{_plural(len(names), 'cache')} use SupersetMetastoreCache, but "
-            "prune_key_value is not scheduled, so expired entries stay in the "
-            f"key_value table{_about_rows('key_value')}.",
-            'Add a "prune_key_value" task to CELERY_CONFIG.beat_schedule '
-            "(see the commented example in superset/config.py).",
+            _(
+                "%(count)s use SupersetMetastoreCache, but prune_key_value is not "
+                "scheduled, so expired entries stay in the key_value "
+                "table%(rows)s.",
+                count=_plural(len(names), "cache"),
+                rows=_about_rows("key_value"),
+            ),
+            _(
+                'Add a "prune_key_value" task to CELERY_CONFIG.beat_schedule '
+                "(see the commented example in superset/config.py)."
+            ),
             tuple(names),
         )
     ]
@@ -803,8 +976,7 @@ def check_prune_key_value() -> list[Result]:
 register_check(
     Check(
         "prune-key-value",
-        "Housekeeping",
-        "Pruning of expired metastore cache entries",
+        _l("Housekeeping"),
         check_prune_key_value,
         needs=frozenset({"metadata_db"}),
     )
@@ -813,14 +985,19 @@ register_check(
 
 def check_cache_keys_table() -> list[Result]:
     if not current_app.config.get("STORE_CACHE_KEYS_IN_METADATA_DB"):
-        return [Result(OK, "STORE_CACHE_KEYS_IN_METADATA_DB is off.")]
+        return [Result(OK, _("STORE_CACHE_KEYS_IN_METADATA_DB is off."))]
     return [
         Result(
             INFO,
-            "STORE_CACHE_KEYS_IN_METADATA_DB is on. cache_keys rows are only "
-            f"removed by the cache invalidation API{_about_rows('cache_keys')}.",
-            "Turn it off unless you invalidate caches by datasource, or prune "
-            "the cache_keys table yourself.",
+            _(
+                "STORE_CACHE_KEYS_IN_METADATA_DB is on. cache_keys rows are only "
+                "removed by the cache invalidation API%(rows)s.",
+                rows=_about_rows("cache_keys"),
+            ),
+            _(
+                "Turn it off unless you invalidate caches by datasource, or prune "
+                "the cache_keys table yourself."
+            ),
         )
     ]
 
@@ -828,8 +1005,7 @@ def check_cache_keys_table() -> list[Result]:
 register_check(
     Check(
         "cache-keys-table",
-        "Housekeeping",
-        "Growth of the cache_keys table",
+        _l("Housekeeping"),
         check_cache_keys_table,
         needs=frozenset({"metadata_db"}),
     )
@@ -849,20 +1025,24 @@ def get_checks() -> list[Check]:
     The registered checks and those in ``DOCTOR_EXTRA_CHECKS`` (``Check``
     objects or their import paths), grouped by area in first-seen order.
     """
-    checks = list(CHECKS.values())
+    extras = []
     for extra in current_app.config.get("DOCTOR_EXTRA_CHECKS") or []:
         check = import_string(extra) if isinstance(extra, str) else extra
         if not isinstance(check, Check):
             raise TypeError(f"DOCTOR_EXTRA_CHECKS entry {extra!r} is not a Check.")
+        extras.append(check)
+    # Importing a module may register its check, so the registry is read after.
+    checks = list(CHECKS.values())
+    for check in extras:
         # A module that registers its check and is also listed here is the same
         # check, not a repeat.
-        if CHECKS.get(check.id) is check:
+        if any(c is check for c in checks):
             continue
         if any(c.id == check.id for c in checks):
             raise ValueError(f"DOCTOR_EXTRA_CHECKS repeats the check id {check.id!r}.")
         checks.append(check)
-    areas = list(dict.fromkeys(c.area for c in checks))
-    return sorted(checks, key=lambda c: areas.index(c.area))
+    areas = list(dict.fromkeys(str(c.area) for c in checks))
+    return sorted(checks, key=lambda c: areas.index(str(c.area)))
 
 
 def run_checks(
@@ -877,8 +1057,9 @@ def run_checks(
 
     Checks that need ``write`` only run with ``write=True``; selected by id
     without it, they report that they were skipped. Result details are kept only
-    with ``verbose=True``. Pass ``checks`` from ``get_checks()`` to run those
-    instead of resolving them again. Raises ``ValueError`` for an unknown id.
+    with ``verbose=True``, at most ``MAX_DETAILS`` of them. Pass ``checks`` from
+    ``get_checks()`` to run those instead of resolving them again. Raises
+    ``ValueError`` for an unknown id.
     """
     checks = get_checks() if checks is None else checks
     selected = {ids} if isinstance(ids, str) else set(ids or ())
@@ -891,7 +1072,15 @@ def run_checks(
         if "write" in check.needs and not write:
             if not selected:
                 continue
-            check_results = [Result(INFO, "Skipped. The check needs write=True.")]
+            check_results = [
+                Result(
+                    INFO,
+                    _(
+                        "Skipped. Run with --write (CLI) or write=True to run "
+                        "this check."
+                    ),
+                )
+            ]
         else:
             try:
                 check_results = check.run()
@@ -899,13 +1088,19 @@ def run_checks(
                 # Leave the session usable for the checks that follow.
                 db.session.rollback()  # pylint: disable=consider-using-transaction
                 reason = (str(ex).splitlines() or [type(ex).__name__])[0]
-                check_results = [Result(FAIL, f"Check could not run: {reason}")]
+                check_results = [
+                    Result(
+                        FAIL,
+                        _("Check could not run: %(reason)s", reason=reason),
+                    )
+                ]
+        # replace() runs __post_init__ again, so details are capped here, once.
         results += [
             replace(
                 r,
-                details=r.details if verbose else (),
+                details=_cap(r.details) if verbose else (),
                 check=check.id,
-                area=check.area,
+                area=str(check.area),
             )
             for r in check_results
         ]
