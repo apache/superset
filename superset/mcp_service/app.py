@@ -80,6 +80,14 @@ _SNIPPET_CONNECT_GUIDANCE = (
     "\nWhen you first connect, call get_instance_info to learn the user's identity.\n"
     "Greet them by their first name (from current_user) and offer to help.\n"
 )
+_SNIPPET_VERSION_AUTHOR_EXCEPTION = (
+    "- Exception to the rule above: you may show the author name and time that\n"
+    "  {tools} return for each version, next to that version, when the\n"
+    "  user asks about that specific chart's or dashboard's history (only\n"
+    "  editors can read it). Do NOT use version authors to answer who owns,\n"
+    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  to list people, and do NOT call version tools just to identify people.\n"
+)
 
 
 def get_default_instructions(
@@ -120,6 +128,18 @@ def get_default_instructions(
         )
         + "\n"
         if not {"create_canvas_draft", "apply_canvas_draft_ops"} & _disabled
+        else ""
+    )
+    # Built from the enabled version tools only, so the disabled-tool line
+    # filter below never leaves a half-sentence of this privacy exception.
+    _version_tools = "/".join(
+        tool
+        for tool in ("list_chart_versions", "list_dashboard_versions")
+        if tool not in _disabled
+    )
+    _version_author_bullet = (
+        _SNIPPET_VERSION_AUTHOR_EXCEPTION.format(tools=_version_tools)
+        if _version_tools
         else ""
     )
 
@@ -648,7 +668,7 @@ Input format:
   requested on that specific dashboard. Do NOT use that confirmation output to
   answer a general "who owns/can access X" question, and do NOT proactively
   call these tools just to look up current owners/roles.
-- Do NOT infer access-list answers from dashboard metadata such as published status,
+{_version_author_bullet}- Do NOT infer access-list answers from dashboard metadata such as published status,
   role restrictions, empty editor lists, or schema fields.
 - find_users is sanctioned ONLY for resolving a name the user supplied into a
   user ID for filtering (e.g., "what is <name> working on" -> filter
