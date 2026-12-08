@@ -3696,6 +3696,29 @@ def test_get_viz_annotation_data_without_host_keeps_source(app_context: Any) -> 
     assert source.columns[0] == _axis_column("P1D")
 
 
+def test_get_viz_annotation_data_host_without_time_range_keeps_source(
+    app_context: Any,
+) -> None:
+    """Inheriting from a host that has no time range leaves the source's range."""
+    source: QueryObject = _source_query()
+    _run_layer({"overrides": {"time_range": None}}, [source], _host_query(filters=[]))
+    assert source.time_range is None
+    assert source.filter[0]["val"] == "No filter"
+
+
+def test_get_viz_annotation_data_inherits_legacy_host_time_grain(
+    app_context: Any,
+) -> None:
+    """A host without a BASE_AXIS column passes on the grain from its extras."""
+    source: QueryObject = _source_query()
+    host: QueryObject = QueryObject(
+        columns=["status"], metrics=[], extras={"time_grain_sqla": "P1W"}
+    )
+    _run_layer({"overrides": {"time_grain_sqla": None}}, [source], host)
+    assert source.columns[0] == _axis_column("P1W")
+    assert source.extras["time_grain_sqla"] == "P1W"
+
+
 def test_get_viz_annotation_data_inherits_dashboard_time_range(
     app_context: Any,
 ) -> None:
