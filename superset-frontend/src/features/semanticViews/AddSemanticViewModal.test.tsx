@@ -181,6 +181,46 @@ test('loads layers on open and adds selected semantic views', async () => {
   expect(props.onHide).toHaveBeenCalled();
 });
 
+test('labels a view whose archived twin holds its slot', async () => {
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'Snowflake SL' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
+    if (endpoint === '/api/v1/semantic_layer/layer-1/schema/runtime') {
+      return Promise.resolve({ json: { result: { properties: {} } } });
+    }
+    if (endpoint === '/api/v1/semantic_layer/layer-1/views') {
+      return Promise.resolve({
+        json: {
+          result: [
+            { name: 'orders', already_added: true, archived: true },
+            { name: 'customers', already_added: true },
+          ],
+        },
+      });
+    }
+    return Promise.reject(new Error(`Unexpected endpoint: ${endpoint}`));
+  });
+
+  render(<AddSemanticViewModal {...createProps()} />);
+
+  await selectOption('Semantic layer', 'Snowflake SL');
+  await waitFor(() => {
+    expect(
+      screen.getByRole('combobox', { name: 'Semantic views' }),
+    ).toBeEnabled();
+  });
+  await userEvent.click(
+    screen.getByRole('combobox', { name: 'Semantic views' }),
+  );
+  expect(
+    await screen.findByRole('option', { name: 'orders (archived)' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  expect(
+    screen.getByRole('option', { name: 'customers (already added)' }),
+  ).toBeInTheDocument();
+});
+
 test('shows partial success feedback when only some semantic views are created', async () => {
   mockedGet.mockResolvedValue({
     json: {
@@ -549,6 +589,115 @@ test('shows toast when add semantic views fails', async () => {
   );
   expect(screen.getByRole('alert')).not.toHaveTextContent('save failed');
   expect(props.onHide).not.toHaveBeenCalled();
+});
+
+test.each([
+  [
+    'the default cap',
+    {
+      message:
+        'Too many views in one request: 101 provided, at most 100 allowed.',
+    },
+    'Too many views in one request: 101 provided, at most 100 allowed.',
+  ],
+  [
+    'a non-default cap',
+    {
+      message:
+        'Too many views in one request: 26 provided, at most 25 allowed.',
+    },
+    'Too many views in one request: 26 provided, at most 25 allowed.',
+  ],
+  [
+    'a refusal without a message',
+    { message: { detail: 'private provider details' } },
+    'An error occurred while adding semantic views',
+  ],
+  [
+    'a refusal that is not an object',
+    'private provider details',
+    'An error occurred while adding semantic views',
+  ],
+])(
+  'a batch refused before any lookup explains %s and keeps the selection',
+  async (_label, body, expected) => {
+    mockedGet.mockResolvedValue({
+      json: { result: [{ uuid: 'layer-1', name: 'Test layer' }] },
+    });
+    mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
+      if (endpoint.endsWith('/schema/runtime'))
+        return Promise.resolve({ json: { result: { properties: {} } } });
+      if (endpoint.endsWith('/views'))
+        return Promise.resolve({
+          json: {
+            result: [
+              { name: 'orders', already_added: false },
+              { name: 'customers', already_added: false },
+            ],
+          },
+        });
+      return Promise.reject({ status: 400, json: async () => body });
+    });
+    const props = createProps();
+    render(<AddSemanticViewModal {...props} />);
+    await selectOption('Semantic layer', 'Test layer');
+    await selectOption('Semantic views', 'orders');
+    await selectOption('Semantic views', 'customers');
+    await userEvent.click(
+      screen.getByRole('button', { name: /add 2 view\(s\)/i }),
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(expected);
+    expect(alert).not.toHaveTextContent('private provider details');
+    expect(props.addDangerToast).toHaveBeenCalledTimes(1);
+    expect(props.addDangerToast).toHaveBeenCalledWith(expected);
+    expect(props.addSuccessToast).not.toHaveBeenCalled();
+    expect(props.onSuccess).not.toHaveBeenCalled();
+    expect(props.onHide).not.toHaveBeenCalled();
+    // The refused batch stays selected so the user can trim it and retry.
+    expect(
+      screen.getByRole('button', { name: /add 2 view\(s\)/i }),
+    ).toBeEnabled();
+  },
+);
+
+test('a batch refusal cannot update a closed and reopened modal', async () => {
+  let refuseSave: (reason: unknown) => void = () => {};
+  const pendingSave = new Promise((_resolve, reject) => {
+    refuseSave = reject;
+  });
+  mockedGet.mockResolvedValue({
+    json: { result: [{ uuid: 'layer-1', name: 'Test layer' }] },
+  });
+  mockedPost.mockImplementation(({ endpoint }: { endpoint: string }) => {
+    if (endpoint.endsWith('/schema/runtime'))
+      return Promise.resolve({ json: { result: { properties: {} } } });
+    if (endpoint.endsWith('/views'))
+      return Promise.resolve({
+        json: { result: [{ name: 'orders', already_added: false }] },
+      });
+    return pendingSave;
+  });
+  const props = createProps();
+  const { rerender } = render(<AddSemanticViewModal {...props} />);
+  await selectOption('Semantic layer', 'Test layer');
+  await selectOption('Semantic views', 'orders');
+  await userEvent.click(
+    screen.getByRole('button', { name: /add 1 view\(s\)/i }),
+  );
+  rerender(<AddSemanticViewModal {...props} show={false} />);
+  rerender(<AddSemanticViewModal {...props} />);
+  await act(async () => {
+    refuseSave({
+      status: 400,
+      json: async () => ({
+        message:
+          'Too many views in one request: 2 provided, at most 1 allowed.',
+      }),
+    });
+  });
+  expect(props.addDangerToast).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 // ---------------------------------------------------------------------------
@@ -1811,58 +1960,53 @@ test.each(['resolve', 'reject'])(
   },
 );
 
-describe('setup documentation', () => {
-  test.each([
-    undefined,
-    null,
-    '',
-    '   ',
-    '/relative',
-    'https://',
-    'https:example.org',
-    '//example.org/docs',
-    // Deliberately unsafe input: the link must reject executable URLs.
-    // eslint-disable-next-line no-script-url
-    'javascript:alert(1)',
-    'data:text/html,test',
-    'https://user:secret@example.org/docs',
-    123,
-  ])('hides an unset or unsafe URL: %p', async url => {
-    mockSemanticDocsUrl = url;
-    mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
-    render(<AddSemanticViewModal {...createProps()} />);
-    await screen.findByText(/No semantic layer/);
-    expect(
-      screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
-    ).not.toBeInTheDocument();
-  });
-
-  test.each([
-    'https://docs.example.org/setup',
-    'http://docs.example.org/setup',
-  ])(
-    'keeps the configured help link available while loading and after failure: %s',
-    async url => {
-      mockSemanticDocsUrl = url;
-      let reject!: (reason: Error) => void;
-      mockedGet.mockReset().mockReturnValue(
-        new Promise((_, rejectRequest) => {
-          reject = rejectRequest;
-        }),
-      );
-      render(<AddSemanticViewModal {...createProps()} />);
-      const link = screen.getByRole('link', {
-        name: 'Semantic layer setup guide',
-      });
-      expect(link).toHaveAttribute('href', url);
-      expect(link).toHaveAttribute('target', '_blank');
-      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-      await act(async () => reject(new Error('private detail')));
-      expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
-      expect(
-        screen.getByRole('link', { name: 'Semantic layer setup guide' }),
-      ).toHaveAttribute('href', url);
-      expect(screen.queryByText('private detail')).not.toBeInTheDocument();
-    },
-  );
+test.each([
+  undefined,
+  null,
+  '',
+  '   ',
+  '/relative',
+  'https://',
+  'https:example.org',
+  '//example.org/docs',
+  // Deliberately unsafe input: the link must reject executable URLs.
+  // eslint-disable-next-line no-script-url
+  'javascript:alert(1)',
+  'data:text/html,test',
+  'https://user:secret@example.org/docs',
+  123,
+])('hides an unset or unsafe URL: %p', async url => {
+  mockSemanticDocsUrl = url;
+  mockedGet.mockReset().mockResolvedValue({ json: { result: [] } });
+  render(<AddSemanticViewModal {...createProps()} />);
+  await screen.findByText(/No semantic layer/);
+  expect(
+    screen.queryByRole('link', { name: 'Semantic layer setup guide' }),
+  ).not.toBeInTheDocument();
 });
+
+test.each(['https://docs.example.org/setup', 'http://docs.example.org/setup'])(
+  'keeps the configured help link available while loading and after failure: %s',
+  async url => {
+    mockSemanticDocsUrl = url;
+    let reject!: (reason: Error) => void;
+    mockedGet.mockReset().mockReturnValue(
+      new Promise((_, rejectRequest) => {
+        reject = rejectRequest;
+      }),
+    );
+    render(<AddSemanticViewModal {...createProps()} />);
+    const link = screen.getByRole('link', {
+      name: 'Semantic layer setup guide',
+    });
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await act(async () => reject(new Error('private detail')));
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load');
+    expect(
+      screen.getByRole('link', { name: 'Semantic layer setup guide' }),
+    ).toHaveAttribute('href', url);
+    expect(screen.queryByText('private detail')).not.toBeInTheDocument();
+  },
+);

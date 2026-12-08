@@ -182,7 +182,7 @@ test('calls onChange when a dataset is selected', async () => {
 
   await waitFor(() => {
     expect(mockOnChange).toHaveBeenCalled();
-    const callArg = mockOnChange.mock.calls[0][0];
+    const [[callArg]] = mockOnChange.mock.calls;
     // antd v6 no longer includes the internal `key` field in the
     // labeledValue passed to onChange; assert on the public value/label.
     expect(callArg).toEqual({ label: expect.anything(), value: 1 });
@@ -206,7 +206,7 @@ test('includes table_name field in option data structure', async () => {
 
   await waitFor(() => {
     expect(mockOnChange).toHaveBeenCalled();
-    const callArg = mockOnChange.mock.calls[0][1];
+    const [[, callArg]] = mockOnChange.mock.calls;
     expect(callArg).toHaveProperty('table_name', 'birth_names');
   });
 });
@@ -314,6 +314,30 @@ test('does not exclude semantic views that share dataset IDs', async () => {
       kind: 'semantic_view',
       table_name: 'orders_semantic_view',
     });
+  } finally {
+    window.featureFlags = originalFeatureFlags;
+  }
+});
+
+test('Dynamic group by excludes semantic views but retains same-id datasets', async () => {
+  supersetGetCache.clear();
+  const originalFeatureFlags = window.featureFlags;
+  window.featureFlags = { ...originalFeatureFlags, SEMANTIC_LAYERS: true };
+  try {
+    fetchMock.get('glob:*/api/v1/datasource/*', {
+      result: [
+        { id: 7, table_name: 'orders_semantic_view', kind: 'semantic_view' },
+      ],
+      count: 1,
+    });
+    fetchMock.get('glob:*/api/v1/dataset/*', {
+      result: [{ id: 7, table_name: 'orders_dataset', kind: 'physical' }],
+      count: 1,
+    });
+    const result = await loadDatasetOptions('', 0, 100, [], true);
+    expect(result.data.map(item => item.value)).toEqual(['ds:7']);
+    expect(result.totalCount).toBe(1);
+    expect(fetchMock.callHistory.called('glob:*/api/v1/dataset/*')).toBe(true);
   } finally {
     window.featureFlags = originalFeatureFlags;
   }

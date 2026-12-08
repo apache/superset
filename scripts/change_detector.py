@@ -21,8 +21,9 @@ import os
 import re
 import subprocess
 import time
-from typing import List, Optional
+from typing import Any, List, Optional
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 # The change detector gates the entire CI matrix, so a single transient GitHub
@@ -31,12 +32,18 @@ from urllib.request import Request, urlopen
 MAX_RETRIES: int = 4
 RETRY_BACKOFF_SECONDS: int = 2
 REQUEST_TIMEOUT_SECONDS: int = 30
+ZERO_SHA = "0" * 40
 # GitHub returns 429 when throttling, which is transient and worth retrying
 # alongside 5xx server errors. It also returns 403 for two very different
 # reasons — a secondary rate limit, and a token missing the required scope —
 # so 403 is only retried when the response headers show throttling. Retrying a
 # scope failure just delays the error and buries its cause.
 RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429})
+# Changed files are read from git first. Every workflow that runs this script
+# has already checked out the repository, and fetching a commit or two from a
+# public remote costs nothing against the GITHUB_TOKEN rate limit, which all
+# of the repository's workflow runs share. The GitHub API is only the fallback.
+GIT_TIMEOUT_SECONDS: int = 120
 
 # Define patterns for each group of files you're interested in
 PATTERNS = {
@@ -213,6 +220,59 @@ def fetch_files_github_api(url: str):  # type: ignore
             time.sleep(wait)
 
 
+def _git(*args: str) -> str:
+    """Runs a git command in the working directory and returns its stdout."""
+    return subprocess.run(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_SECONDS,
+    ).stdout
+
+
+def _has_commit(rev: str) -> bool:
+    try:
+        _git("cat-file", "-e", f"{rev}^{{commit}}")
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def _is_shallow() -> bool:
+    return _git("rev-parse", "--is-shallow-repository").strip() == "true"
+
+
+def fetch_changed_files_git(
+    base: str, head: str, fetch: tuple[str, ...] = ()
+) -> Optional[List[str]]:
+    """Lists the files that differ between two commits, using git only.
+
+    `fetch` names commits to fetch first when they are not already present.
+    Checkouts are usually shallow, so a push's `before` commit or a merge
+    commit's parent is often missing locally. In a shallow clone the fetch
+    uses `--depth=2`, which brings a commit and its parents (all a tree diff
+    needs); a full clone fetches without a depth so it stays a full clone.
+
+    Returns None when git cannot answer (no repository, no remote, a commit
+    that cannot be fetched), so the caller can fall back to the GitHub API.
+    """
+    try:
+        for rev in fetch:
+            if not _has_commit(f"{rev}^1"):
+                depth = ("--depth=2",) if _is_shallow() else ()
+                _git("fetch", "--no-tags", *depth, "origin", rev)
+        # --no-renames lists a renamed file's old and new paths, so a move out
+        # of a watched directory still triggers that directory's group.
+        # -z prints each path verbatim and NUL-terminated: no quoting of
+        # non-ASCII, quote or control characters, and no splitting inside a name.
+        output = _git("diff", "--name-only", "--no-renames", "-z", base, head)
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as err:
+        print(f"git could not list the changed files ({err}); using the GitHub API")
+        return None
+    return [path for path in output.split("\0") if path]
+
+
 def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
     """Fetches files changed in a PR using the GitHub API."""
 
@@ -223,18 +283,53 @@ def fetch_changed_files_pr(repo: str, pr_number: str) -> List[str]:
     return [file_info["filename"] for file_info in files]
 
 
-def fetch_changed_files_push(repo: str, sha: str) -> List[str]:
-    """Fetches files changed in the last commit for push events using GitHub API."""
-    # Fetch commit details to get the parent SHA
+def fetch_changed_files_push(
+    repo: str, sha: str, before_sha: Optional[str] = None
+) -> List[str]:
+    """Fetches files changed in a push event using GitHub API."""
+    if before_sha:
+        compare_url = (
+            f"https://api.github.com/repos/{repo}/compare/{before_sha}...{sha}"
+        )
+        comparison_data = fetch_files_github_api(compare_url)
+        return [file["filename"] for file in comparison_data["files"]]
+
     commit_url = f"https://api.github.com/repos/{repo}/commits/{sha}"
     commit_data = fetch_files_github_api(commit_url)
+
     if "parents" not in commit_data or len(commit_data["parents"]) < 1:
         raise RuntimeError("No parent commit found for comparison.")
+
     parent_sha = commit_data["parents"][0]["sha"]
-    # Compare the current commit against its parent
     compare_url = f"https://api.github.com/repos/{repo}/compare/{parent_sha}...{sha}"
     comparison_data = fetch_files_github_api(compare_url)
+
     return [file["filename"] for file in comparison_data["files"]]
+
+
+def changed_files_pr(repo: str, pr_number: str, sha: str) -> List[str]:
+    """Files a PR changes, from git when possible, else from the GitHub API.
+
+    For pull_request events the checked-out SHA is GitHub's test merge
+    commit, whose first parent is the base branch, so the diff between them
+    is exactly what the PR changes.
+    """
+    files = fetch_changed_files_git(f"{sha}^1", sha, fetch=(sha,))
+    if files is None:
+        files = fetch_changed_files_pr(repo, pr_number)
+    return files
+
+
+def changed_files_push(
+    repo: str, sha: str, before_sha: Optional[str] = None
+) -> List[str]:
+    """Files a push changes, from git when possible, else from the GitHub API."""
+    files = None
+    if before_sha:
+        files = fetch_changed_files_git(before_sha, sha, fetch=(before_sha, sha))
+    if files is None:
+        files = fetch_changed_files_push(repo, sha, before_sha)
+    return files
 
 
 def detect_changes(files: List[str], check_patterns: List) -> bool:  # type: ignore
@@ -254,6 +349,60 @@ def is_int(s: str) -> bool:
     return bool(re.match(r"^-?\d+$", s))
 
 
+def get_push_event() -> dict[str, Any]:
+    """Reads the webhook payload GitHub writes for the triggering event.
+
+    Returns an empty dict when `GITHUB_EVENT_PATH` is unset (local runs).
+    """
+    event_path = os.getenv("GITHUB_EVENT_PATH")
+
+    if not event_path:
+        return {}
+
+    with open(event_path, encoding="utf-8") as event_file:
+        return json.load(event_file)
+
+
+def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+    """The newest commit an earlier push run of this workflow covered.
+
+    Workflows that collapse queued push runs (a concurrency group without
+    cancel-in-progress) cancel a pending run when a newer push arrives, so the
+    surviving run must also cover the replaced pushes, not only its own
+    `before...sha`. Otherwise a frontend-only push that replaced a pending
+    Python push would skip the Python suites for the Python change.
+
+    Walks this workflow's push runs on the branch, newest first, and returns
+    the head of the first earlier run that was not cancelled (it ran, or is
+    running, against everything up to its head). Falls back to `before_sha`
+    when there is no such run or the API cannot answer, which is the diff a
+    run gets without collapsing.
+    """
+    workflow_ref = os.getenv("GITHUB_WORKFLOW_REF", "")
+    branch = os.getenv("GITHUB_REF_NAME", "")
+    run_id = os.getenv("GITHUB_RUN_ID", "")
+    if not (workflow_ref and branch and is_int(run_id)):
+        return before_sha
+    workflow = workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1]
+    url = (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs"
+        f"?branch={quote(branch, safe='')}&event=push&per_page=30"
+    )
+    try:
+        runs = fetch_files_github_api(url)["workflow_runs"]
+    except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
+        print(f"Could not list earlier runs ({err}); diffing from {before_sha}")
+        return before_sha
+    for run in runs:
+        if run["id"] >= int(run_id) or run.get("conclusion") == "cancelled":
+            continue
+        if run["head_sha"] in (sha, before_sha):
+            return before_sha
+        print(f"Run {run['id']} last covered {run['head_sha']}; diffing from there")
+        return run["head_sha"]
+    return before_sha
+
+
 def main(event_type: str, sha: str, repo: str) -> None:
     """Main function to check for file changes based on event context."""
     print("SHA:", sha)
@@ -262,14 +411,30 @@ def main(event_type: str, sha: str, repo: str) -> None:
     if event_type == "pull_request":
         pr_number = os.getenv("GITHUB_REF", "").split("/")[-2]
         if is_int(pr_number):
-            files = fetch_changed_files_pr(repo, pr_number)
+            files = changed_files_pr(repo, pr_number, sha)
             print("PR files:")
             print_files(files)
 
     elif event_type == "push":
-        files = fetch_changed_files_push(repo, sha)
-        print("Files touched since previous commit:")
-        print_files(files)
+        event = get_push_event()
+        before_sha = event.get("before")
+        if (
+            before_sha
+            and before_sha != ZERO_SHA
+            and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
+        ):
+            before_sha = last_evaluated_sha(repo, sha, before_sha)
+        if event.get("forced") or before_sha == ZERO_SHA:
+            # A force push rewrites history, so `before...after` diffs against
+            # the merge base and can miss changes. A zero `before` (a new
+            # branch's first push) has no base to compare against. Treat both
+            # like workflow_dispatch/schedule: every group is changed.
+            print("forced or new-branch push, assuming all changed")
+            files = None
+        else:
+            files = changed_files_push(repo, sha, before_sha)
+            print("Files touched by push:")
+            print_files(files)
 
     elif event_type in ("workflow_dispatch", "schedule"):
         # Manual or cron-triggered runs aren't tied to a specific diff, so

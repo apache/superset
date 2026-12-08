@@ -42,6 +42,7 @@ import {
   getClientErrorObject,
   getSemanticSelectionSources,
   isChartCustomization,
+  isGrainOnlyExtraFormData,
 } from '@superset-ui/core';
 import { styled, SupersetTheme } from '@apache-superset/core/theme';
 import { useTheme } from '@emotion/react';
@@ -56,6 +57,7 @@ import {
   onFiltersRefreshSuccess,
   setDirectPathToChild,
 } from 'src/dashboard/actions/dashboardState';
+import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import {
   setHoveredChartCustomization,
   unsetHoveredChartCustomization,
@@ -64,7 +66,11 @@ import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
-import { getFormData } from '../../utils';
+import {
+  getFormData,
+  isSelectionFreeGrainControlMask,
+  withNativeFilterProvenance,
+} from '../../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
 
@@ -86,7 +92,29 @@ const StyledDiv = styled.div<{
   }
 `;
 
+const ReselectActionButton = styled(Button)`
+  max-width: 100%;
+  height: auto;
+  min-height: ${({ theme }) => theme.controlHeight}px;
+  padding-block: ${({ theme }) => theme.sizeUnit}px;
+  white-space: normal;
+`;
+
 const queriesDataPlaceholder = [{ data: [{}] }];
+
+/**
+ * Resolve the granularity_sqla a filter should send. A filter's own
+ * granularity_sqla always wins. Otherwise, when a Date Range parent filter is
+ * cascading a time_range down, fall back to the datasource's main_dttm_col so
+ * the temporal WHERE clause can be applied.
+ */
+export const resolveGranularitySqla = (
+  granularitySqla: string | undefined,
+  hasTimeRangeDependency: boolean,
+  datasourceMainDttmCol: string | undefined,
+): string | undefined =>
+  granularitySqla ||
+  (hasTimeRangeDependency ? datasourceMainDttmCol : undefined);
 
 const useShouldFilterRefresh = () => {
   const isDashboardRefreshing = useSelector<RootState, boolean>(
@@ -115,6 +143,8 @@ const FilterValue: FC<FilterValueProps> = ({
   validateStatus,
   clearAllTrigger,
   onClearAllComplete,
+  cascadeClearTrigger,
+  onCascadeClearComplete,
 }) => {
   const theme = useTheme() as SupersetTheme;
   const { id, targets, filterType } = filter;
@@ -126,6 +156,12 @@ const FilterValue: FC<FilterValueProps> = ({
   const dependencies = useFilterDependencies(id, dataMaskSelected);
   const transitiveParentIds = useTransitiveParentIds(id);
   const shouldRefresh = useShouldFilterRefresh();
+  // A dashboard refresh passes its own `force` on to the filters, so an
+  // auto-refresh in fetch mode reads filter options from the cache like the
+  // charts do.
+  const isFilterRefreshForced = useSelector<RootState, boolean>(
+    state => state.dashboardState.isFiltersRefreshForced ?? true,
+  );
 
   // Derive only the defaultToFirstItem flag per filter to avoid re-renders
   // when unrelated filter config fields change.
@@ -156,6 +192,10 @@ const FilterValue: FC<FilterValueProps> = ({
   // (force on/off) as the dashboard's charts.
   const asyncModeOverride = useAsyncModeOverride();
 
+  const requestTimeout = useSelector<RootState, number>(
+    state => (state.common?.conf.SUPERSET_WEBSERVER_TIMEOUT ?? 0) * 1000,
+  );
+  const [retryRequested, setRetryRequested] = useState(false);
   const [error, setError] = useState<ClientErrorObject>();
   const [isNetworkError, setIsNetworkError] = useState(false);
   const [formData, setFormData] = useState<Partial<QueryFormData>>({
@@ -186,7 +226,57 @@ const FilterValue: FC<FilterValueProps> = ({
   const hasDataSource = !!datasetId;
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const retryFilter = useCallback(() => {
+    setError(undefined);
+    setIsLoading(true);
+    setRetryRequested(true);
+  }, []);
   const dispatch = useDispatch();
+
+  // When a Date Range parent filter is active and the filter has no
+  // granularity_sqla of its own, the request needs one to apply the temporal
+  // WHERE clause. Fall back to the dataset's main_dttm_col from the Redux
+  // datasource cache.
+  //
+  // The dashboard datasets API (/api/v1/dashboard/:id/datasets) only returns
+  // datasets used by chart slices, so native-filter-only datasets are never
+  // in state.datasources. Fetch their metadata when the fallback is needed
+  // and it is not already cached.
+  const hasTimeRangeDependency = Boolean(dependencies.time_range);
+  const tableDatasourceKey =
+    datasetId != null &&
+    (datasourceType === undefined || datasourceType === DatasourceType.Table)
+      ? `${datasetId}__${DatasourceType.Table}`
+      : undefined;
+  const datasourceMainDttmCol = useSelector<RootState, string | undefined>(
+    state =>
+      tableDatasourceKey
+        ? state.datasources?.[tableDatasourceKey]?.main_dttm_col
+        : undefined,
+  );
+  const isDatasourceCached = useSelector<RootState, boolean>(state =>
+    tableDatasourceKey ? !!state.datasources?.[tableDatasourceKey] : false,
+  );
+  const needsDatasourceMetadata =
+    !!tableDatasourceKey &&
+    !granularitySqla &&
+    hasTimeRangeDependency &&
+    !isDatasourceCached;
+
+  useEffect(() => {
+    if (!needsDatasourceMetadata || !tableDatasourceKey) {
+      return;
+    }
+    // Best-effort prime of the datasource cache for the granularity_sqla
+    // fallback. A failure here is non-fatal (the filter still works, just
+    // without the time-range cascade fallback), so catch both synchronous
+    // throws and rejections instead of letting them escape the effect.
+    Promise.resolve()
+      .then(() => dispatch(fetchDatasourceMetadata(tableDatasourceKey)))
+      .catch(error =>
+        logging.warn('Failed to fetch filter datasource metadata', error),
+      );
+  }, [needsDatasourceMetadata, tableDatasourceKey, dispatch]);
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -221,7 +311,11 @@ const FilterValue: FC<FilterValueProps> = ({
       groupby,
       adhoc_filters: adhocFilters,
       time_range: timeRange,
-      granularity_sqla: granularitySqla,
+      granularity_sqla: resolveGranularitySqla(
+        granularitySqla,
+        hasTimeRangeDependency,
+        datasourceMainDttmCol,
+      ),
       dashboardId,
     });
     const filterOwnState = filter.dataMask?.ownState || {};
@@ -285,7 +379,8 @@ const FilterValue: FC<FilterValueProps> = ({
       !isRefreshing &&
       (!isEqualWith(formData, newFormData, customizer) ||
         !isEqual(ownState, filterOwnState) ||
-        shouldRefresh)
+        shouldRefresh ||
+        retryRequested)
     ) {
       setFormData(newFormData);
       setOwnState(filterOwnState);
@@ -293,13 +388,17 @@ const FilterValue: FC<FilterValueProps> = ({
         return;
       }
       setIsRefreshing(true);
+      setRetryRequested(false);
       const query = isSemanticRange(newFormData)
         ? Promise.resolve(queriesDataPlaceholder)
         : requestChartDataResolved({
             formData: newFormData,
-            force: shouldRefresh,
+            force: shouldRefresh && isFilterRefreshForced,
             ownState: filterOwnState,
-            requestParams: { async_mode_override: asyncModeOverride },
+            requestParams: {
+              async_mode_override: asyncModeOverride,
+              timeout: requestTimeout,
+            },
           });
       query
         .then(queriesResponse => {
@@ -333,11 +432,15 @@ const FilterValue: FC<FilterValueProps> = ({
     hasDataSource,
     isRefreshing,
     shouldRefresh,
+    isFilterRefreshForced,
     dataMaskSelected,
     setHasDepsFilterValue,
     transitiveParentIds,
+    datasourceMainDttmCol,
     parentDefaultToFirstItem,
     asyncModeOverride,
+    requestTimeout,
+    retryRequested,
   ]);
 
   useEffect(() => {
@@ -355,20 +458,11 @@ const FilterValue: FC<FilterValueProps> = ({
     (dataMask: DataMask) =>
       onFilterSelectionChange(
         filter,
-        datasourceType === DatasourceType.SemanticView
-          ? {
-              ...dataMask,
-              extraFormData: {
-                ...dataMask.extraFormData,
-                semantic_selection_sources: [
-                  {
-                    datasource: `${datasetId}__${datasourceType || DatasourceType.Table}`,
-                    version: semantic_selection_version ?? null,
-                  },
-                ],
-              },
-            }
-          : dataMask,
+        withNativeFilterProvenance(dataMask, filter.filterType, {
+          datasetId,
+          datasourceType,
+          semantic_selection_version,
+        }),
       ),
     [
       filter,
@@ -424,6 +518,8 @@ const FilterValue: FC<FilterValueProps> = ({
       setFilterActive,
       clearAllTrigger,
       onClearAllComplete,
+      cascadeClearTrigger,
+      onCascadeClearComplete,
     }),
     [
       setDataMask,
@@ -434,6 +530,8 @@ const FilterValue: FC<FilterValueProps> = ({
       unsetFocusedFilter,
       clearAllTrigger,
       onClearAllComplete,
+      cascadeClearTrigger,
+      onCascadeClearComplete,
     ],
   );
 
@@ -456,12 +554,31 @@ const FilterValue: FC<FilterValueProps> = ({
   const selectionSources = getSemanticSelectionSources(
     filter.dataMask?.extraFormData,
   );
+  const selectedValue = filter.dataMask?.filterState?.value;
+  const hasEmptyValue =
+    selectedValue === undefined ||
+    selectedValue === null ||
+    (Array.isArray(selectedValue) &&
+      (selectedValue.length === 0 ||
+        (filter.filterType === 'filter_range' &&
+          selectedValue.length === 2 &&
+          selectedValue.every(value => value === null))));
+  // An empty display value must not hide stale provenance or member predicates.
+  // In particular, [null] in a select is a selected NULL, not a cleared value.
   const hasSavedSelection =
-    filter.dataMask?.filterState?.value !== undefined ||
-    selectionSources.length > 0;
+    !hasEmptyValue ||
+    selectionSources.length > 0 ||
+    Object.values(filter.dataMask?.extraFormData ?? {}).some(
+      value => value !== undefined,
+    );
   const staleSelection =
     semantic_selection_version &&
     hasSavedSelection &&
+    !isGrainOnlyExtraFormData(filter.dataMask?.extraFormData) &&
+    !isSelectionFreeGrainControlMask(
+      filter.filterType,
+      filter.dataMask?.extraFormData,
+    ) &&
     (selectionSources.length === 0 ||
       selectionSources.some(
         source =>
@@ -472,18 +589,29 @@ const FilterValue: FC<FilterValueProps> = ({
     return (
       <Alert
         type="warning"
+        styles={{
+          root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
+          section: { flex: '1 1 0%', minWidth: 0 },
+          actions: {
+            marginInlineStart: 0,
+            minWidth: 0,
+            maxWidth: '100%',
+            flexBasis: '100%',
+            order: 1,
+          },
+        }}
         message={t('Reselect saved filter values')}
         description={t(
           'This saved filter state predates the member-ID format. Reset it and explicitly choose its values again.',
         )}
         action={
-          <Button
+          <ReselectActionButton
             onClick={() =>
               setDataMask({ filterState: {}, ownState: {}, extraFormData: {} })
             }
           >
             {t('Reset and reselect values')}
-          </Button>
+          </ReselectActionButton>
         }
       />
     );
@@ -493,24 +621,29 @@ const FilterValue: FC<FilterValueProps> = ({
     // Errors without a registered `error_type` are rendered by the fallback.
     // Server error text can expose database internals, so it is not shown.
     return (
-      <ErrorMessageWithStackTrace
-        error={error.errors?.[0]}
-        compact
-        fallback={
-          <ErrorAlert
-            errorType={
-              isNetworkError ? t('Network error') : t('Cannot load filter')
-            }
-            message={
-              isNetworkError
-                ? t('Network error while attempting to fetch resource')
-                : t('Sorry, something went wrong. Try again later.')
-            }
-            type="error"
-            compact
-          />
-        }
-      />
+      <Flex vertical align="flex-start" gap="small">
+        <ErrorMessageWithStackTrace
+          error={error.errors?.[0]}
+          compact
+          fallback={
+            <ErrorAlert
+              errorType={
+                isNetworkError ? t('Network error') : t('Cannot load filter')
+              }
+              message={
+                isNetworkError
+                  ? t('Network error while attempting to fetch resource')
+                  : t('Sorry, something went wrong. Try again later.')
+              }
+              type="error"
+              compact
+            />
+          }
+        />
+        <Button buttonStyle="link" onClick={retryFilter}>
+          {t('Retry filter')}
+        </Button>
+      </Flex>
     );
   }
 

@@ -37,14 +37,16 @@ the first few sections - ("Fork & Clone", "docker compose" and "Installing Dev T
 ## Fork and Clone
 
 First, [fork the repository on GitHub](https://help.github.com/articles/about-forks/),
-then clone it.
-
-Second, you can clone the main repository directly, but you won't be able to send pull requests.
+then clone your fork and add the official repository as an `upstream` remote so you can stay synced:
 
 ```bash
+# Clone via SSH (or use https://github.com/your-username/superset.git with a Personal Access Token)
 git clone git@github.com:your-username/superset.git
 cd superset
+git remote add upstream https://github.com/apache/superset.git
 ```
+
+Second, you can clone the main repository directly (`https://github.com/apache/superset.git`), but you won't be able to send pull requests without a fork.
 
 ## docker compose (recommended!)
 
@@ -71,7 +73,7 @@ Note that:
   [docker-compose.yml](https://github.com/apache/superset/blob/master/docker-compose.yml)
 - The local repository is mounted within the services, meaning updating
   the code on the host will be reflected in the docker images
-- Superset is served at localhost:9000/
+- Superset is served at `http://localhost:9000/` (the webpack dev server, with hot reloading), and also at `http://localhost:8088/` (Flask directly) or `http://localhost/` (the `nginx` reverse proxy on port `80`)
 - You can login with admin/admin
 
 :::note
@@ -133,12 +135,12 @@ In that case, the easy solution is to nuke the postgres db and start fresh. Note
 state of the database will be gone after doing this, so be cautious.
 
 ```bash
-# first stop docker-compose if it's running
-docker-compose down
+# first stop docker compose if it's running
+docker compose down
 # delete the volume containing the database
 docker volume rm superset_db_home
-# restart docker-compose, which will init a fresh database and load examples
-docker-compose up
+# restart docker compose, which will init a fresh database and load examples
+docker compose up
 ```
 
 ### Running multiple instances
@@ -256,7 +258,7 @@ Your work is preserved and you can restart anytime.
 While `docker compose` simplifies a lot of the setup, there are still
 many things you'll want to set up locally to power your IDE, and things like
 **commit hooks**, **linters**, and **test-runners**. Note that you can do these
-things inside docker images with commands like `docker compose exec superset_app bash` for
+things inside docker images with commands like `docker compose exec superset bash` for
 instance, but many people like to run that tooling from their host.
 :::
 
@@ -273,36 +275,36 @@ pip install -r requirements/development.txt
 
 ### Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/).
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/).
 To install run the following:
 
 ```bash
-pre-commit install
+prek install
 ```
 
 This will install the hooks in your local repository. From now on, a series of checks will
 automatically run whenever you make a Git commit.
 
-#### Running Pre-commit Manually
+#### Running Pre-commit Hooks Manually
 
 You can also run the pre-commit checks manually in various ways:
 
-- **Run pre-commit on all files (same as CI):**
+- **Run pre-commit hooks on all files (same as CI):**
 
   To run the pre-commit checks across all files in your repository, use the following command:
 
   ```bash
-  pre-commit run --all-files
+  prek run --all-files
   ```
 
   This is the same set of checks that will run during CI, ensuring your changes meet the project's standards.
 
-- **Run pre-commit on a specific file:**
+- **Run pre-commit hooks on a specific file:**
 
   If you want to check or fix a specific file, you can do so by specifying the file path:
 
   ```bash
-  pre-commit run --files path/to/your/file.py
+  prek run --files path/to/your/file.py
   ```
 
   This will only run the checks on the file(s) you specify.
@@ -312,13 +314,13 @@ You can also run the pre-commit checks manually in various ways:
   To run a specific check (hook) across all files or a particular file, use the following command:
 
   ```bash
-  pre-commit run <hook_id> --all-files
+  prek run <hook_id> --all-files
   ```
 
   Or for a specific file:
 
   ```bash
-  pre-commit run <hook_id> --files path/to/your/file.py
+  prek run <hook_id> --files path/to/your/file.py
   ```
 
   Replace `<hook_id>` with the ID of the specific hook you want to run. You can find the list
@@ -343,7 +345,7 @@ curl -f http://localhost:8088/health && echo "✅ Superset ready"
 ### LLM Session Best Practices
 
 - Always validate environment setup first using the health checks above
-- Use focused validation commands: `pre-commit run` (not `--all-files`)
+- Use focused validation commands: `prek run` (not `--all-files`)
 - **Read [LLMS.md](https://github.com/apache/superset/blob/master/LLMS.md) first** - Contains comprehensive development guidelines, coding standards, and critical refactor information
 - **Check platform-specific files** when available:
   - `CLAUDE.md` - For Claude/Anthropic tools
@@ -363,7 +365,7 @@ npm run test -- filename.test.tsx  # Run single test file
 npm run lint         # Linting and type checking
 
 # Backend validation
-pre-commit run mypy  # Type checking
+prek run mypy  # Type checking
 pytest              # Run all tests
 pytest tests/unit_tests/specific_test.py  # Run single test file
 pytest tests/unit_tests/  # Run all tests in directory
@@ -397,8 +399,8 @@ source venv/bin/activate
 # Install external dependencies
 pip install -r requirements/development.txt
 
-# Install Superset in editable (development) mode
-pip install -e .
+# Install Superset and its matching core in editable (development) mode
+pip install -e ./superset-core -e .
 
 # Initialize the database
 superset db upgrade
@@ -530,6 +532,9 @@ brew install zstd
 
 # Ubuntu/Debian
 sudo apt install zstd
+
+# openSUSE
+sudo zypper install zstd
 
 # Windows
 choco install zstd
@@ -690,11 +695,11 @@ The current status of the usability of each flag (stable vs testing, etc) can be
 
 ## Git Hooks
 
-Superset uses Git pre-commit hooks courtesy of [pre-commit](https://pre-commit.com/). To install run the following:
+Superset uses Git pre-commit hooks courtesy of [prek](https://prek.j178.dev/). To install run the following:
 
 ```bash
 pip3 install -r requirements/development.txt
-pre-commit install
+prek install
 ```
 
 A series of checks will now run when you make a git commit.

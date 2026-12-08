@@ -32,6 +32,7 @@ from superset_core.semantic_layers.errors import (
 )
 from superset_core.semantic_layers.types import (
     AdhocExpression,
+    AggregationType,
     Dimension,
     Filter,
     FilterExpression,
@@ -59,6 +60,7 @@ class Backend:
             raise ConnectionError("test backend unavailable")
         connection: sqlite3.Connection
         with closing(sqlite3.connect(":memory:")) as connection:
+            connection.execute("PRAGMA case_sensitive_like = ON")
             connection.execute(
                 "CREATE TABLE records(category TEXT, occurred TEXT, amount INT)"
             )
@@ -67,6 +69,7 @@ class Backend:
                 [
                     ("B", "2026-02-04", 8),
                     ("C", "2026-02-07", 6),
+                    ("C", "2026-01-04", 4),
                     (None, "2026-01-03", 3),
                     (None, "2026-02-06", 1),
                     ("A", "2026-02-05", 5),
@@ -108,7 +111,7 @@ class QueryView(ExampleView):
         }
 
     def get_metrics(self) -> set[Metric]:
-        """The metric's selection name differs from both ID and display label."""
+        """Metric selection names differ from IDs and display labels."""
         return {
             Metric(
                 "private-total",
@@ -116,7 +119,16 @@ class QueryView(ExampleView):
                 pa.int64(),
                 "SUM(amount)",
                 verbose_name="Amount",
-            )
+                aggregation=AggregationType.SUM,
+            ),
+            Metric(
+                "private-count",
+                "row_count",
+                pa.int64(),
+                "COUNT(*)",
+                verbose_name="Rows",
+                aggregation=AggregationType.COUNT,
+            ),
         }
 
     def get_table(self, query: SemanticQuery) -> SemanticResult:
@@ -203,26 +215,48 @@ def _predicate(expression: FilterExpression, parameters: list[object]) -> str:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
     if expression.column is None or expression.column.name != "category":
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+    return _category_predicate(expression, parameters)
+
+
+def _category_predicate(expression: Filter, parameters: list[object]) -> str:
+    """Render category predicates with SQL NULL semantics and bound operands."""
     if expression.operator == Operator.IS_NULL:
         return "category IS NULL"
     if expression.operator == Operator.IS_NOT_NULL:
         return "category IS NOT NULL"
-    if (
-        expression.operator == Operator.IN
-        and isinstance(expression.value, frozenset)
-        and expression.value
-    ):
-        values: list[str] = sorted(
-            value for value in expression.value if isinstance(value, str)
-        )
-        if len(values) != len(expression.value):
-            raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
-        parameters.extend(values)
-        return "category IN (" + ", ".join("?" for _ in expression.value) + ")"
+    if expression.operator in {Operator.IN, Operator.NOT_IN}:
+        return _membership(expression, parameters)
     if expression.operator == Operator.EQUALS and expression.value is not None:
         parameters.append(expression.value)
         return "category = ?"
+    if expression.operator in {
+        Operator.NOT_EQUALS,
+        Operator.NOT_LIKE,
+        Operator.NOT_ILIKE,
+    } and isinstance(expression.value, str):
+        parameters.append(expression.value)
+        if expression.operator == Operator.NOT_ILIKE:
+            return "LOWER(category) NOT LIKE LOWER(?)"
+        return f"category {expression.operator.value} ?"
     raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+
+
+def _membership(expression: Filter, parameters: list[object]) -> str:
+    """Render bound membership values, including empty-set constants."""
+    if not isinstance(expression.value, frozenset):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+    if not expression.value:
+        # Never an empty SQL list, which many dialects reject.
+        return "(1 = 0)" if expression.operator == Operator.IN else "(1 = 1)"
+    values: list[str] = sorted(
+        value for value in expression.value if isinstance(value, str)
+    )
+    if len(values) != len(expression.value):
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_FILTER)
+    parameters.extend(values)
+    return (
+        f"category {expression.operator.value} (" + ", ".join("?" for _ in values) + ")"
+    )
 
 
 def _result(

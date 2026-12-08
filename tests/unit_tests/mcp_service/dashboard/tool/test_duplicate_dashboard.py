@@ -39,10 +39,19 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from fastmcp import Client
+from sqlalchemy import select
+from sqlalchemy.orm.session import Session
 
-from superset.daos.dashboard import _reject_malformed_chart_nodes
+from superset import security_manager
+from superset.daos.dashboard import (
+    _reject_malformed_chart_nodes,
+    MISSING_CHART_PLACEHOLDER,
+)
 from superset.mcp_service.app import mcp
+from superset.models.dashboard import Dashboard, dashboard_slices
+from superset.models.slice import Slice
 from superset.utils import json
+from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
 
 
 def _wrapped(value: str) -> str:
@@ -844,3 +853,183 @@ async def test_compact_duplicate_description_keeps_default() -> None:
     compact = _truncate_description(tool.description or "", 300)
     assert "deep-copied by default" in " ".join(compact.split())
     assert "duplicate_slices=false" in compact
+
+
+@pytest.mark.parametrize("duplicate_slices", [False, True])
+def test_unreadable_stale_tile_copies_as_missing_chart(
+    session: Session, duplicate_slices: bool
+) -> None:
+    """A source tile for a chart the caller cannot read and the source does
+    not contain is copied as the missing-chart placeholder, instead of failing
+    the duplicate.
+
+    The tool's own copy payload runs through the real copy command. The MCP
+    client runs tools on a worker thread, which the in-memory test database
+    cannot be shared with, so the tool's error mapping is covered by the
+    mocked tests above.
+    """
+    from superset.commands.dashboard.copy import CopyDashboardCommand
+    from superset.mcp_service.dashboard.tool.duplicate_dashboard import (
+        _build_copy_payload,
+    )
+
+    Dashboard.metadata.create_all(session.get_bind())
+    member: Slice = Slice(slice_name="mcp_member", datasource_type="table")
+    stale: Slice = Slice(slice_name="mcp_stale", datasource_type="table")
+    source: Dashboard = Dashboard(dashboard_title="mcp_source", slices=[member])
+    session.add_all([member, stale, source])
+    session.flush()
+    positions: dict[str, Any] = {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"children": ["GRID_ID"], "id": "ROOT_ID", "type": "ROOT"},
+        "GRID_ID": {
+            "children": ["CHART-member", "CHART-stale"],
+            "id": "GRID_ID",
+            "parents": ["ROOT_ID"],
+            "type": "GRID",
+        },
+    }
+    slot: str
+    chart: Slice
+    for slot, chart in (("CHART-member", member), ("CHART-stale", stale)):
+        positions[slot] = {
+            "children": [],
+            "id": slot,
+            "meta": {"chartId": chart.id, "height": 50, "width": 4},
+            "parents": ["ROOT_ID", "GRID_ID"],
+            "type": "CHART",
+        }
+    source.position_json = json.dumps(positions)
+    source.json_metadata = json.dumps({})
+    session.flush()
+    payload: dict[str, Any]
+    layout_chart_ids: frozenset[int]
+    payload, layout_chart_ids = _build_copy_payload(
+        source, "mcp_copy", duplicate_slices
+    )
+    assert layout_chart_ids == {member.id, stale.id}
+
+    def can_access_chart(candidate: Slice) -> bool:
+        return candidate.id != stale.id
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch.object(security_manager, "can_access_chart", can_access_chart),
+    ):
+        copied: Dashboard = CopyDashboardCommand(source, payload).run()
+
+    stored: set[int] = set(
+        session.scalars(
+            select(dashboard_slices.c.slice_id).where(
+                dashboard_slices.c.dashboard_id == copied.id
+            )
+        )
+    )
+    assert stale.id not in stored
+    assert len(stored) == 1
+    assert json.loads(copied.position_json)["CHART-stale"]["meta"] == {
+        "width": 4,
+        "height": 50,
+        "code": MISSING_CHART_PLACEHOLDER,
+    }
+
+
+_LEAK_MARKER = "password=hunter2 host=db.internal"
+
+
+async def _duplicate_with_notifications(
+    mcp_server: object,
+) -> tuple[dict[str, Any], list[str]]:
+    """Call duplicate_dashboard, returning its content and ctx notifications."""
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch("superset.db.session"):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            result = await client.call_tool(
+                "duplicate_dashboard",
+                {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+            )
+    return result.structured_content, notifications
+
+
+@pytest.mark.parametrize(
+    ("raised", "guest", "expected"),
+    [
+        ("copy", False, f"Failed to duplicate dashboard: {_LEAK_MARKER}"),
+        ("copy", True, f"Failed to duplicate dashboard: {GENERIC_ERROR_MESSAGE}"),
+        ("value", False, "metadata is invalid"),
+    ],
+)
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_copy_failure_error_text(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    raised: str,
+    guest: bool,
+    expected: str,
+    mcp_server: object,
+) -> None:
+    """Superset's own copy failure message reaches a signed-in user; other
+    exception text, and any text for an embedded guest, stays out of the
+    response and the ctx notifications."""
+    from superset.commands.dashboard.exceptions import DashboardCopyError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(
+        id=1, slices=[_mock_chart(id=10)]
+    )
+    mock_copy_cmd_cls.return_value.run.side_effect = (
+        DashboardCopyError(_LEAK_MARKER)
+        if raised == "copy"
+        else ValueError(_LEAK_MARKER)
+    )
+
+    with patch(
+        "superset.utils.error_sanitization.is_sanitization_required",
+        return_value=guest,
+    ):
+        content, notifications = await _duplicate_with_notifications(mcp_server)
+
+    assert content["dashboard"] is None
+    assert expected in (content["error"] or "")
+    assert notifications
+    if _LEAK_MARKER not in expected:
+        assert _LEAK_MARKER not in str(content)
+        assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@patch("superset.commands.dashboard.copy.CopyDashboardCommand")
+@patch("superset.daos.dashboard.DashboardDAO.get_by_id_or_slug")
+@pytest.mark.asyncio
+async def test_unexpected_copy_failure_text_is_not_notified(
+    mock_get_by_id_or_slug: Mock,
+    mock_copy_cmd_cls: Mock,
+    mcp_server: object,
+) -> None:
+    """An unexpected failure is re-raised without notifying its text."""
+    from fastmcp.exceptions import ToolError
+
+    mock_get_by_id_or_slug.return_value = _mock_dashboard(
+        id=1, slices=[_mock_chart(id=10)]
+    )
+    mock_copy_cmd_cls.return_value.run.side_effect = RuntimeError(_LEAK_MARKER)
+    notifications: list[str] = []
+
+    async def log_handler(message: Any) -> None:
+        notifications.append(str(message.data))
+
+    with patch("superset.db.session"):
+        async with Client(mcp_server, log_handler=log_handler) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool(
+                    "duplicate_dashboard",
+                    {"request": {"dashboard_id": 1, "dashboard_title": "Copy"}},
+                )
+
+    assert any("Unexpected error duplicating dashboard" in n for n in notifications)
+    assert all(_LEAK_MARKER not in note for note in notifications)

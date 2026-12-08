@@ -26,7 +26,7 @@ import {
   within,
 } from 'spec/helpers/testing-library';
 import thunk from 'redux-thunk';
-import configureStore from 'redux-mock-store';
+import createMockStore from 'redux-mock-store';
 
 import AdhocFilter from 'src/explore/components/controls/FilterControl/AdhocFilter';
 import {
@@ -36,6 +36,7 @@ import {
 } from 'src/explore/constants';
 import AdhocMetric from 'src/explore/components/controls/MetricControl/AdhocMetric';
 import {
+  convertFilter,
   FeatureFlag,
   isFeatureEnabled,
   SupersetClient,
@@ -174,7 +175,7 @@ fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_INVALID, {
   },
 });
 
-const mockStore = configureStore([thunk]);
+const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 // Either a JSON body ({ result, limit }), a fetch-mock response config
@@ -207,6 +208,28 @@ afterAll(() => {
 
 test('can render the simple tab form', () => {
   expect(() => setup()).not.toThrow();
+});
+
+test('the simple tab shows an adhoc column by its label', () => {
+  const column = {
+    sqlExpression: 'CAST(order_date AS TIMESTAMP)',
+    label: 'bucket_date',
+    expressionType: 'SQL' as const,
+  };
+  setup({
+    adhocFilter: new AdhocFilter({
+      expressionType: ExpressionTypes.Simple,
+      subject: column,
+      operatorId: Operators.Equals,
+      operator: OPERATOR_ENUM_TO_OPERATOR_TYPE[Operators.Equals].operation,
+      comparator: '2021-01-01T00:00:00',
+      clause: Clauses.Where,
+    }),
+  });
+
+  const picker = screen.getByRole('combobox', { name: 'Select subject' });
+  expect(picker.closest('.ant-select')).toHaveTextContent('bucket_date');
+  expect(screen.getByDisplayValue('2021-01-01T00:00:00')).toBeInTheDocument();
 });
 
 test('shows boolean only operators when subject is boolean', () => {
@@ -416,8 +439,8 @@ test('resets the comparator when switching between array value families', () => 
     props as unknown as Props,
   );
   onOperatorChange(Operators.ContainsAll);
-  const lastCall =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [lastCall] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(lastCall.operatorId).toEqual(Operators.ContainsAll);
   expect(lastCall.comparator).toBeUndefined();
 });
@@ -438,8 +461,8 @@ test('keeps the value when switching within the element family', () => {
     props as unknown as Props,
   );
   onOperatorChange(Operators.ContainsAll);
-  const lastCall =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [lastCall] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(lastCall.comparator).toEqual(['5', '6']);
 });
 
@@ -469,10 +492,42 @@ test('editing a dashboard-inherited time range filter clears isExtra so the new 
     props as unknown as Props,
   );
   onDatePickerChange('ds', '2025-01-01 : 2025-02-01');
-  const editedFilter =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [editedFilter] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(editedFilter.comparator).toEqual('2025-01-01 : 2025-02-01');
   expect(editedFilter.isExtra).toBe(false);
+});
+
+test('the date picker of a temporal filter without a time range starts with the dataset default time filter', async () => {
+  const timeRangeEndpoint = 'glob:*/api/v1/time_range/*';
+  fetchMock.get(
+    timeRangeEndpoint,
+    { result: [{ since: '', until: '', timeRange: 'Last day' }] },
+    { name: timeRangeEndpoint },
+  );
+  try {
+    setup({
+      adhocFilter: new AdhocFilter({
+        expressionType: ExpressionTypes.Simple,
+        subject: 'ds',
+        operatorId: Operators.GreaterThanOrEqual,
+        operator:
+          OPERATOR_ENUM_TO_OPERATOR_TYPE[Operators.GreaterThanOrEqual]
+            .operation,
+        comparator: '2024-01-01',
+        clause: Clauses.Where,
+      }),
+      datasource: {
+        ...TestDataset,
+        columns: [{ column_name: 'ds', is_dttm: true }],
+        extra: JSON.stringify({ default_time_filter: 'Last day' }),
+        filter_select: false,
+      },
+    });
+    expect(await screen.findByText('Last day')).toBeInTheDocument();
+  } finally {
+    fetchMock.removeRoute(timeRangeEndpoint);
+  }
 });
 
 test('editing a dashboard-inherited filter comparator clears isExtra so the new value is kept on save', () => {
@@ -490,8 +545,8 @@ test('editing a dashboard-inherited filter comparator clears isExtra so the new 
     props as unknown as Props,
   );
   onComparatorChange('20');
-  const editedFilter =
-    props.onChange.mock.calls[props.onChange.mock.calls.length - 1][0];
+  const [editedFilter] =
+    props.onChange.mock.calls[props.onChange.mock.calls.length - 1];
   expect(editedFilter.comparator).toEqual('20');
   expect(editedFilter.isExtra).toBe(false);
 });
@@ -1579,4 +1634,44 @@ test('late suggestions cannot repopulate a different selection version', async (
   } finally {
     get.mockRestore();
   }
+});
+
+test('picking a date range on a drilled bucket filters raw dates without a grain', () => {
+  const drilled = new AdhocFilter({
+    expressionType: ExpressionTypes.Simple,
+    subject: 'order_date',
+    operator: '==',
+    operatorId: Operators.Equals,
+    comparator: Date.UTC(2004, 0, 1),
+    timeGrain: 'P1M',
+    clause: Clauses.Where,
+  });
+  const props = setup({ adhocFilter: drilled });
+  const { onDatePickerChange } = useSimpleTabFilterProps(
+    props as unknown as Props,
+  );
+  onDatePickerChange('order_date', '2004-01-15 : 2004-02-15');
+  const edited = props.onChange.mock.calls.at(-1)?.[0];
+  expect(edited.timeGrain).toBeUndefined();
+  expect(convertFilter(edited)).toEqual({
+    col: 'order_date',
+    op: 'TEMPORAL_RANGE',
+    val: '2004-01-15 : 2004-02-15',
+  });
+});
+
+test('changing a drilled bucket comparison operator drops its grain', () => {
+  const props = setup({
+    adhocFilter: new AdhocFilter({
+      ...simpleAdhocFilter,
+      operator: '==',
+      operatorId: Operators.Equals,
+      timeGrain: 'P1M',
+    }),
+  });
+  const { onOperatorChange } = useSimpleTabFilterProps(
+    props as unknown as Props,
+  );
+  onOperatorChange(Operators.NotEquals);
+  expect(props.onChange.mock.calls.at(-1)?.[0].timeGrain).toBeUndefined();
 });

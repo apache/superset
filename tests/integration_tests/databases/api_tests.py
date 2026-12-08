@@ -33,6 +33,7 @@ import pytest
 from unittest.mock import Mock
 
 from sqlalchemy.engine.url import make_url  # noqa: F401
+from shillelagh.exceptions import Error as ShillelaghError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql import func, text
 
@@ -2069,6 +2070,47 @@ class TestDatabaseApi(SupersetTestCase):
         rv = self.client.get(uri)
         assert rv.status_code == 404
 
+    def test_get_table_metadata_reflection_error(self):
+        """
+        Database API: Test get table metadata returns 422, not 500, when the
+        target database's reflection (pk/fk/index/comment introspection) raises
+        a SQLAlchemyError, e.g. a postgres-wire-protocol engine missing catalog
+        columns SQLAlchemy's postgres dialect queries.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=SQLAlchemyError("Binder Error: Referenced table not found"),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 422
+
+    def test_get_table_metadata_shillelagh_error(self):
+        """
+        Database API: Test get table metadata returns 422, not 500, when a
+        shillelagh-backed table (Google Sheets, CSV, etc.) raises its own
+        DB-API error, e.g. no adapter matches the requested table name.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=ShillelaghError('Unsupported table: "birth_names"'),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 422
+
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_table_extra_metadata_deprecated(self):
         """
@@ -2641,7 +2683,7 @@ class TestDatabaseApi(SupersetTestCase):
         rv = self.client.get(uri)
         assert rv.status_code == 404
         logger_mock.warning.assert_called_once_with(
-            "Database not found.", exc_info=True
+            "Database not found.", exc_info=False
         )
 
     def test_database_tables_unknown_schema(self):
@@ -2726,7 +2768,7 @@ class TestDatabaseApi(SupersetTestCase):
             f"api/v1/database/{database.id}/tables/?q={rison.dumps({'schema_name': schema_name})}"  # noqa: E501
         )
         assert rv.status_code == 422
-        logger_mock.warning.assert_called_once_with("Test Error", exc_info=True)
+        logger_mock.warning.assert_called_once_with("Test Error", exc_info=False)
 
     @with_config({"PREVENT_UNSAFE_DB_CONNECTIONS": False})
     def test_test_connection(self):
@@ -3070,7 +3112,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3103,7 +3145,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("database", datasets=[dataset_config])
@@ -3135,7 +3177,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # clean up
         database = (
@@ -3146,6 +3188,69 @@ class TestDatabaseApi(SupersetTestCase):
         db.session.commit()
         db.session.delete(database)
         db.session.commit()
+
+    @mock.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_database_existing_with_unknown_field(self, mock_add_permissions):
+        """
+        Database API: re-importing an existing database whose own file has an
+        unknown field reports both "already exists" and the unknown field in a
+        single 422, then imports with overwrite + ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/database/import/"
+        # the zip helper names custom configs "<asset_type>_<n>.yaml"
+        database_file = "databases/database_1.yaml"
+
+        buf = self.create_import_v1_zip_file("database")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "database_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        databases = [{**database_config, "cluster": "test"}]
+        try:
+            buf = self.create_import_v1_zip_file("database", databases=databases)
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "database_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra[database_file] == (
+                "Database already exists and `overwrite=true` was not passed"
+            )
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert extra["issue_codes"][0]["code"] == 1010
+
+            buf = self.create_import_v1_zip_file("database", databases=databases)
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "database_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+        finally:
+            db.session.rollback()
+            database = (
+                db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+            )
+            db.session.delete(database)
+            db.session.commit()
 
     @mock.patch("superset.commands.database.importers.v1.utils.add_permissions")
     def test_import_database_invalid(self, mock_add_permissions):
@@ -3234,7 +3339,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3314,7 +3419,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3397,7 +3502,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
@@ -3640,7 +3745,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = db.session.query(Database).filter_by(uuid=db_config["uuid"]).one()
         assert database.extra == json.dumps({"schema_options": {"expand_rows": True}})
@@ -3724,7 +3829,7 @@ class TestDatabaseApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         database = (
             db.session.query(Database).filter_by(uuid=masked_config["uuid"]).one()
@@ -3962,11 +4067,21 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": True,
                     "sqlalchemy_uri_placeholder": "postgresql://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.aws_iam.external_id": "AWS IAM External ID",
+                            "$.aws_iam.role_arn": "AWS IAM Role ARN",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": True,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -3997,11 +4112,20 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": True,
                     "sqlalchemy_uri_placeholder": "bigquery://{project_id}",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.credentials_info.private_key": "Service Account Private Key",  # noqa: E501
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": True,
                         "disable_ssh_tunneling": True,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4062,11 +4186,21 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": False,
                     "sqlalchemy_uri_placeholder": "redshift+psycopg2://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.aws_iam.external_id": "AWS IAM External ID",
+                            "$.aws_iam.role_arn": "AWS IAM Role ARN",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4114,11 +4248,20 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": False,
                     "sqlalchemy_uri_placeholder": "gsheets://",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 Client Secret",
+                            "$.service_account_info.private_key": "Service Account Private Key",  # noqa: E501
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": True,
                         "supports_oauth2": True,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4179,11 +4322,21 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": False,
                     "sqlalchemy_uri_placeholder": "mysql://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.aws_iam.external_id": "AWS IAM External ID",
+                            "$.aws_iam.role_arn": "AWS IAM Role ARN",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4200,11 +4353,20 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": False,
                     "sqlalchemy_uri_placeholder": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.*": "Encrypted Extra",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4241,11 +4403,21 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": True,
                     "sqlalchemy_uri_placeholder": "mysql://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.aws_iam.external_id": "AWS IAM External ID",
+                            "$.aws_iam.role_arn": "AWS IAM Role ARN",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": "`",
@@ -4262,11 +4434,20 @@ class TestDatabaseApi(SupersetTestCase):
                     "preferred": False,
                     "sqlalchemy_uri_placeholder": "engine+driver://user:password@host:port/dbname[?key=value&key=value...]",
                     "engine_information": {
+                        "encrypted_extra_sensitive_fields": {
+                            "$.*": "Encrypted Extra",
+                            "$.embedded_credentials.password": "Embedded guest password",  # noqa: E501
+                            "$.embedded_credentials.privatekey_body": "Embedded guest private key (PEM)",  # noqa: E501
+                            "$.embedded_credentials.privatekey_pass": "Embedded guest private key passphrase",  # noqa: E501
+                            "$.oauth2_client_info.secret": "OAuth2 client secret",
+                        },
                         "supports_file_upload": True,
                         "supports_dynamic_catalog": False,
                         "disable_ssh_tunneling": False,
                         "supports_oauth2": False,
                         "supports_offset": True,
+                        "supports_partition_filter_mapping": False,
+                        "partition_value_transform_default": None,
                         "supports_schemas": True,
                         "identifier_quote": {
                             "start": '"',
@@ -4509,7 +4690,9 @@ class TestDatabaseApi(SupersetTestCase):
                 {
                     "message": (
                         "The schema_cache_timeout in metadata_cache_timeout "
-                        "must be a non-negative integer."
+                        "must be a non-negative integer, but received -1. "
+                        "Enter a whole number of seconds (0 or greater) "
+                        "under Advanced > Performance."
                     ),
                     "error_type": "INVALID_PAYLOAD_SCHEMA_ERROR",
                     "level": "error",

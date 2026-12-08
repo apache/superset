@@ -16,12 +16,14 @@
 # under the License.
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Any
 from unittest.mock import call, patch, PropertyMock
 
 import pandas as pd
 import pytest
 from flask_appbuilder.security.sqla.models import User
 from pandas import DataFrame
+from pandas.errors import DataError
 
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable
@@ -31,6 +33,69 @@ from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import Metric
 from superset.utils import pandas_postprocessing
 from superset.utils.core import override_user
+from superset.utils.pandas_postprocessing.density import estimate_density
+
+
+@pytest.mark.parametrize("points", [None, 100, 500])
+def test_boxplot_density_survives_query_object_dispatch(points: int | None) -> None:
+    """Request options survive filtering and reach the real boxplot operation."""
+    options: dict[str, object] = {
+        "groupby": ["region"],
+        "metrics": ["AVG(income)"],
+        "whisker_type": "tukey",
+    }
+    if points is not None:
+        options.update(density_points=points, density_bandwidth=1.3)
+    query = QueryObject(
+        row_limit=100,
+        post_processing=[{"operation": "boxplot", "options": options.copy()}],
+    )
+    assert query.post_processing[0]["options"] == options
+    result = query.exec_post_processing(
+        pd.DataFrame(
+            {
+                "region": ["west", "east", "west", "east", "west"],
+                "AVG(income)": [1.0, 10.0, 3.0, 10.0, 100.0],
+            }
+        )
+    ).set_index("region")
+    if points is None:
+        assert "AVG(income)__density" not in result.columns
+    else:
+        assert (
+            result.loc["west", "AVG(income)__density"]
+            == estimate_density(
+                [1.0, 3.0, 100.0],
+                points,
+                1.3,
+            )["points"]
+        )
+        assert result.loc["east", "AVG(income)__density"] == [[10.0, 1.0]]
+        assert not any(
+            column.endswith(("__density_count", "__density_status"))
+            for column in result.columns
+        )
+
+
+def test_query_object_validates_density_at_runtime() -> None:
+    """The actual dispatch path rejects bad options without relying on a schema."""
+    query = QueryObject(
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "boxplot",
+                "options": {
+                    "groupby": [],
+                    "metrics": ["v"],
+                    "whisker_type": "tukey",
+                    "density_points": 100,
+                    "density_bandwidth": 10,
+                },
+            }
+        ],
+    )
+    with pytest.raises(InvalidPostProcessingError, match="density_bandwidth"):
+        query.exec_post_processing(pd.DataFrame({"v": [1.0, 2.0, 3.0]}))
 
 
 @contextmanager
@@ -91,6 +156,48 @@ def test_default_query_object_to_dict():
         "time_compare_full_range": False,
         "to_dttm": None,
     }
+
+
+def test_validate_rejects_non_string_metric_label() -> None:
+    """A metric with a non-string `label` must fail validation as a 4xx,
+    not crash with a TypeError when labels are later deduplicated via `set()`.
+    """
+    query_object = QueryObject(
+        metrics=[
+            {
+                "expressionType": "SQL",
+                "label": {"not": "a string"},  # type: ignore[typeddict-item]
+            }
+        ],
+        row_limit=1,
+    )
+    with pytest.raises(QueryObjectValidationError):
+        query_object.validate()
+
+
+def test_validate_falls_back_when_label_is_non_string() -> None:
+    """A non-string `label` is ignored in favour of the string fallback
+    (`sqlExpression`), so the request succeeds with a usable label.
+    """
+    query_object = QueryObject(
+        metrics=[
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "COUNT(*)",
+                "label": {"not": "a string"},  # type: ignore[typeddict-item]
+            }
+        ],
+        columns=[
+            {
+                "label": {"not": "a string"},  # type: ignore[typeddict-item]
+                "sqlExpression": "source",
+            }
+        ],
+        row_limit=1,
+    )
+    query_object.validate()
+    assert query_object.metric_names == ["COUNT(*)"]
+    assert query_object.column_names == ["source"]
 
 
 @pytest.mark.parametrize("clause", ["where", "having"])
@@ -672,6 +779,149 @@ def test_exec_post_processing_unknown_op_raises(app_context: None) -> None:
     assert "nonexistent_op" in str(excinfo.value)
 
 
+def _raise_value_error(df: DataFrame) -> DataFrame:
+    """A custom operation that fails from its own internals."""
+    raise ValueError("a fault inside the operator's own code")
+
+
+@pytest.mark.parametrize(
+    "operation,options,expected",
+    [
+        pytest.param(
+            "diff",
+            {"columns": {"y": "y"}, "periods": "not-an-int"},
+            "periods must be an integer",
+            id="diff-periods",
+        ),
+        pytest.param(
+            "rolling",
+            {"rolling_type": "sum", "columns": {"y": "y"}, "window": "not-an-int"},
+            "window must be an integer",
+            id="rolling-window",
+        ),
+    ],
+)
+def test_exec_post_processing_reports_a_malformed_option_as_a_bad_request(
+    operation: str, options: dict[str, Any], expected: str
+) -> None:
+    """
+    A malformed option is a bad request, whatever pandas raises for it.
+
+    ``ChartDataPostProcessingOperationSchema.options`` is an untyped
+    ``fields.Dict``, so no option is validated before it reaches pandas. Left
+    unwrapped these reach ``app.errorhandler(Exception)``, which answers 500.
+    """
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": operation, "options": options}],
+    )
+
+    with pytest.raises(InvalidPostProcessingError) as excinfo:
+        query_object.exec_post_processing(DataFrame({"y": [1.0, 2.0, 3.0]}))
+
+    assert expected in str(excinfo.value)
+    assert f"`{operation}`" in str(excinfo.value)
+
+
+def test_exec_post_processing_names_a_column_the_result_does_not_have() -> None:
+    """
+    A KeyError from a built-in operation names a column the options asked for.
+
+    ``str(KeyError)`` is only the repr'd key, which on its own reads as a bare
+    quoted string, so the message says what the key was.
+    """
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[
+            {"operation": "rank", "options": {"metric": "does_not_exist"}}
+        ],
+    )
+
+    with pytest.raises(InvalidPostProcessingError) as excinfo:
+        query_object.exec_post_processing(DataFrame({"y": [1.0, 2.0, 3.0]}))
+
+    assert "does_not_exist" in str(excinfo.value)
+    assert "not in the query result" in str(excinfo.value)
+    assert "`rank`" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        pytest.param(
+            AttributeError("'str' object has no attribute 'items'"), id="attr"
+        ),
+        pytest.param(DataError("No numeric types to aggregate"), id="data"),
+        pytest.param(TypeError("unsupported operand type(s)"), id="type"),
+    ],
+)
+def test_exec_post_processing_wraps_the_remaining_pandas_errors(
+    raised: Exception,
+) -> None:
+    """The other types pandas raises for a bad option are bad requests too."""
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "rank", "options": {"metric": "y"}}],
+    )
+
+    with (
+        patch.object(pandas_postprocessing, "rank", side_effect=raised),
+        pytest.raises(InvalidPostProcessingError) as excinfo,
+    ):
+        query_object.exec_post_processing(DataFrame({"y": [1.0]}))
+
+    assert str(raised) in str(excinfo.value)
+
+
+def test_exec_post_processing_leaves_a_custom_operation_fault_unwrapped(
+    app_context: None,
+) -> None:
+    """
+    A failure inside a custom operation is a server fault, not a bad request.
+
+    An operation registered through ``EXTRA_PANDAS_POSTPROCESSING_OPS`` is the
+    operator's own code, which this module cannot reason about, so its
+    exceptions are left for the error handler rather than reported as the
+    caller's mistake.
+    """
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "_raise_value_error"}],
+    )
+
+    with (
+        patch.dict(
+            "superset.common.query_object.current_app.config",
+            {"EXTRA_PANDAS_POSTPROCESSING_OPS": [_raise_value_error]},
+        ),
+        pytest.raises(ValueError, match="operator's own code") as excinfo,
+    ):
+        query_object.exec_post_processing(DataFrame({"y": [1.0]}))
+
+    assert not isinstance(excinfo.value, InvalidPostProcessingError)
+
+
+def test_exec_post_processing_leaves_a_missing_dependency_unwrapped() -> None:
+    """
+    A missing optional dependency is a deployment matter, not a bad request.
+
+    ``rolling`` with a ``win_type`` needs scipy, which is optional, so the
+    ImportError pandas raises for it is deliberately not reported as 400.
+    """
+    query_object = QueryObject(
+        row_limit=10,
+        post_processing=[{"operation": "rank", "options": {"metric": "y"}}],
+    )
+
+    with (
+        patch.object(
+            pandas_postprocessing, "rank", side_effect=ImportError("no scipy")
+        ),
+        pytest.raises(ImportError, match="no scipy"),
+    ):
+        query_object.exec_post_processing(DataFrame({"y": [1.0]}))
+
+
 @pytest.mark.parametrize(
     "shadow_name",
     ["build_extra_ops_map", "utils", "geography", "Any", "Callable", "annotations"],
@@ -929,3 +1179,51 @@ def test_cache_key_ignores_bounds_when_time_range_is_set():
     query_object2 = QueryObject(time_range="Last week", from_dttm=datetime(1970, 1, 1))
 
     assert query_object1.cache_key() == query_object2.cache_key()
+
+
+def test_get_datasource_database_retrying_succeeds_after_transient_deque_race():
+    """
+    ``datasource.database`` lazy-loads through SQLAlchemy's ORM, which
+    dispatches through event listener collections backed by a plain
+    ``deque``. A concurrent listener registration on another thread can
+    mutate that deque mid-iteration, raising ``RuntimeError: deque mutated
+    during iteration`` -- a transient race that clears on retry, not a real
+    failure that should surface as a 500 to the chart-data caller.
+    """
+    query_object = QueryObject()
+    mock_database = object()
+    mock_datasource = type("MockDatasource", (), {})()
+    query_object.datasource = mock_datasource
+    with patch.object(
+        type(mock_datasource),
+        "database",
+        PropertyMock(
+            side_effect=[
+                RuntimeError("deque mutated during iteration"),
+                mock_database,
+            ]
+        ),
+        create=True,
+    ):
+        assert (
+            query_object._get_datasource_database_retrying(mock_datasource)
+            is mock_database
+        )
+
+
+def test_get_datasource_database_retrying_reraises_unrelated_runtime_errors():
+    """
+    Only the known transient SQLAlchemy deque race is retried; any other
+    ``RuntimeError`` from the lazy-load must propagate unchanged.
+    """
+    query_object = QueryObject()
+    mock_datasource = type("MockDatasource", (), {})()
+    query_object.datasource = mock_datasource
+    with patch.object(
+        type(mock_datasource),
+        "database",
+        PropertyMock(side_effect=RuntimeError("something else entirely")),
+        create=True,
+    ):
+        with pytest.raises(RuntimeError, match="something else entirely"):
+            query_object._get_datasource_database_retrying(mock_datasource)

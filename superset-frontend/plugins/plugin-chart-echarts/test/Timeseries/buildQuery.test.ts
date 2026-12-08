@@ -16,7 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { SqlaFormData, VizType } from '@superset-ui/core';
+import {
+  isPostProcessingPivot,
+  SqlaFormData,
+  VizType,
+} from '@superset-ui/core';
 import buildQuery from '../../src/Timeseries/buildQuery';
 
 describe('Timeseries buildQuery', () => {
@@ -62,6 +66,88 @@ describe('Timeseries buildQuery', () => {
     });
     const [query] = queryContext.queries;
     expect(query.metrics).toEqual(['bar', 'baz']);
+  });
+
+  test('should query the sort-only limit metric with dimensions so its pivoted columns can order the axis', () => {
+    const queryContext = buildQuery({
+      ...formData,
+      metrics: ['count'],
+      x_axis: 'genre',
+      groupby: ['platform'],
+      timeseries_limit_metric: 'na_sales',
+      x_axis_sort: 'na_sales',
+      x_axis_sort_asc: false,
+    });
+    const [query] = queryContext.queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    const pivot = (query.post_processing || []).find(isPostProcessingPivot);
+    expect(pivot).toBeDefined();
+    expect(pivot?.options).toMatchObject({
+      index: ['genre'],
+      columns: ['platform'],
+      aggregates: {
+        count: { operator: 'mean' },
+        na_sales: { operator: 'mean' },
+      },
+    });
+    // With dimensions the chart sorts the pivoted rows itself.
+    expect(
+      (query.post_processing || []).map(op => op?.operation),
+    ).not.toContain('sort');
+  });
+
+  test('should not repeat the dot size metric when it is also the sort-only metric', () => {
+    const queryContext = buildQuery({
+      ...formData,
+      metrics: ['A'],
+      size: 'B',
+      x_axis: 'genre',
+      groupby: ['platform'],
+      timeseries_limit_metric: 'B',
+      x_axis_sort: 'B',
+      x_axis_sort_asc: false,
+    });
+    const [query] = queryContext.queries;
+    expect(query.metrics).toEqual(['A', 'B']);
+  });
+
+  test('should not query the limit metric with dimensions when the axis is sorted by a series aggregate', () => {
+    const queryContext = buildQuery({
+      ...formData,
+      metrics: ['count'],
+      x_axis: 'genre',
+      groupby: ['platform'],
+      timeseries_limit_metric: 'na_sales',
+      x_axis_sort: 'sum',
+      x_axis_sort_asc: false,
+    });
+    const [query] = queryContext.queries;
+    expect(query.metrics).toEqual(['count']);
+  });
+
+  test('should keep the sort-only metric through the pivot with time comparison', () => {
+    const queryContext = buildQuery({
+      ...formData,
+      metrics: ['count'],
+      x_axis: 'genre',
+      groupby: ['platform'],
+      timeseries_limit_metric: 'na_sales',
+      x_axis_sort: 'na_sales',
+      x_axis_sort_asc: false,
+      comparison_type: 'values',
+      time_compare: ['1 week ago'],
+    });
+    const [query] = queryContext.queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    const pivot = (query.post_processing || []).find(isPostProcessingPivot);
+    expect(pivot).toBeDefined();
+    // The sort metric survives the pivot under its base label only; its
+    // time-shifted column is dropped along with the rest.
+    expect(Object.keys(pivot?.options.aggregates ?? {}).sort()).toEqual([
+      'count',
+      'count__1 week ago',
+      'na_sales',
+    ]);
   });
 
   test('should apply contribution before rename with time comparison', () => {
@@ -170,6 +256,55 @@ describe('queryObject conversion', () => {
         },
         { operation: 'flatten' },
       ],
+    });
+  });
+});
+
+describe('Timeseries buildQuery x-axis sort by an unselected metric', () => {
+  const sortedFormData = {
+    datasource: '5__table',
+    granularity_sqla: 'ds',
+    viz_type: 'echarts_timeseries_bar',
+    metrics: ['count'],
+    x_axis: 'genre',
+    timeseries_limit_metric: 'na_sales',
+    x_axis_sort: 'na_sales',
+    x_axis_sort_asc: false,
+    order_desc: true,
+  };
+
+  test('queries the sort-only metric on a dataset', () => {
+    const [query] = buildQuery(sortedFormData).queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+  });
+
+  test('does not add the sort-only metric on a semantic view, but keeps the ordering', () => {
+    const [query] = buildQuery({
+      ...sortedFormData,
+      datasource: '5__semantic_view',
+    }).queries;
+    expect(query.metrics).toEqual(['count']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+    // no post-processing step references the metric that was not queried
+    expect(JSON.stringify(query.post_processing)).not.toContain('na_sales');
+  });
+
+  test('keeps sorting by the scatter dot-size metric on a semantic view', () => {
+    // the dot-size metric is already queried, so sorting by it adds nothing
+    const [query] = buildQuery({
+      ...sortedFormData,
+      datasource: '5__semantic_view',
+      viz_type: 'echarts_timeseries_scatter',
+      size: 'na_sales',
+    }).queries;
+    expect(query.metrics).toEqual(['count', 'na_sales']);
+    expect(query.orderby).toEqual([['na_sales', false]]);
+    expect(
+      (query.post_processing || []).find(op => op?.operation === 'sort'),
+    ).toEqual({
+      operation: 'sort',
+      options: { by: 'na_sales', ascending: false },
     });
   });
 });
