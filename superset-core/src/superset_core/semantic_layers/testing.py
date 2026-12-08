@@ -59,14 +59,22 @@ _T = TypeVar("_T")
 
 
 def _registration(
-    id: str, name: str, description: str | None = None
+    id: str,
+    name: str,
+    description: str | None = None,
+    short_name: str | None = None,
+    logo: str | None = None,
 ) -> Callable[[_T], _T]:
-    """Set display metadata without registering the class with any host."""
+    """Set display metadata without registering the class with any host.
+
+    ``logo`` is accepted but not resolved: resolving it needs a host.
+    """
 
     def decorate(provider: _T) -> _T:
         # The decorator adds metadata; the input type need not declare it.
         setattr(provider, "name", name)  # noqa: B010
         setattr(provider, "description", description)  # noqa: B010
+        setattr(provider, "short_name", short_name)  # noqa: B010
         return provider
 
     return decorate

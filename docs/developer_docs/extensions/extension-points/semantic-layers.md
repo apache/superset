@@ -100,6 +100,31 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
 The decorator registers the class in the semantic layers registry, making it available in the UI for users to create connections. The `configuration_class` should be a Pydantic model that defines the fields needed to connect (credentials, project, database, etc.). Superset uses the model's JSON schema to render the configuration form dynamically.
 
+### Display name and logo
+
+A provider can declare a short display name and a logo for compact UI such as a provider picker:
+
+```python
+@semantic_layer(
+    id="my_platform",
+    name="My Data Platform Semantic Layer",
+    short_name="My Data Platform",
+    logo="images/my-platform.svg",
+)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+- **`short_name`** is plain text. The UI uses `name` when it is not set.
+- **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset serves it from `/api/v1/extensions/<publisher>/<name>/<logo>`, so the browser never loads a provider logo from another host. Allowed types are `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp`.
+- Bundle files are served with a one-year immutable cache. Put a version or content hash in the logo's file name and change it when the image changes.
+- Superset ignores a logo that is a URL (`https://…`, `//…`, `data:…`), an absolute path, a path containing `..`, `.`, `\`, `?` or `#`, or a file that is not an image. It logs a warning, registers the provider anyway, and the UI shows a generic icon.
+- A provider built into Superset (registered outside any extension) gives a static path on the host instead, such as `/static/assets/images/my-platform.svg`.
+
+`GET /api/v1/semantic_layer/types` returns both fields for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none.
+
+**Compatibility:** `short_name` and `logo` are new in the `apache-superset-core` release after 0.2.0. A Superset host older than that raises `TypeError` when a provider passes them, so declare them only when your extension's minimum supported `apache-superset-core` includes them. Hosts that support them log a warning and ignore any registration argument they do not recognize, so later additions will not break loading on these hosts.
+
 ## API permissions and runtime availability
 
 The semantic APIs check endpoint permissions before evaluating `SEMANTIC_LAYERS` through the feature flag manager. See [runtime semantic-layer availability](/admin-docs/configuration/feature-flags#runtime-semantic-layer-availability) for permission, Public-role, `OPTIONS`, and `IS_FEATURE_ENABLED_FUNC` behavior.

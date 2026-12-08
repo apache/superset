@@ -23,6 +23,7 @@ into the abstract superset-core API modules. This allows the core API
 to be used with direct imports while maintaining loose coupling.
 """
 
+import logging
 from typing import Any, Callable, TYPE_CHECKING, TypeVar
 
 from sqlalchemy.orm import scoped_session
@@ -33,6 +34,8 @@ from superset.extensions.permissions import register_extension_resource
 if TYPE_CHECKING:
     from superset_core.common.models import Database
     from superset_core.rest_api.api import RestApi
+
+logger = logging.getLogger(__name__)
 
 
 def inject_dao_implementations() -> None:
@@ -306,24 +309,43 @@ def inject_semantic_layer_implementations() -> None:
     import superset_core.semantic_layers.decorators as core_sl_module
 
     import superset.extensions.context as context_module
+    from superset.semantic_layers.display import resolve_logo_url
     from superset.semantic_layers.registry import registry
 
     def semantic_layer_impl(
         id: str,
         name: str,
         description: str | None = None,
+        short_name: str | None = None,
+        logo: str | None = None,
+        **unsupported: Any,
     ) -> Callable[[Any], Any]:
         def decorator(cls: Any) -> Any:
             if context := context_module.get_current_extension_context():
-                prefixed_id = (
-                    f"extensions.{context.extension.publisher}."
-                    f"{context.extension.name}.{id}"
-                )
+                publisher = context.extension.publisher
+                extension_name = context.extension.name
+                prefixed_id = f"extensions.{publisher}.{extension_name}.{id}"
             else:
+                publisher = extension_name = None
                 prefixed_id = id
+
+            if unsupported:
+                # A provider built against a newer superset-core may pass
+                # arguments this host does not know. Registering it without
+                # them is better than failing to load the extension.
+                logger.warning(
+                    "Semantic layer %s passed arguments this Superset version "
+                    "does not support; ignoring: %s",
+                    prefixed_id,
+                    ", ".join(sorted(unsupported)),
+                )
 
             cls.name = name
             cls.description = description
+            cls.short_name = short_name
+            cls.logo_url = resolve_logo_url(
+                logo, prefixed_id, publisher, extension_name
+            )
             cls._semantic_layer_id = prefixed_id
             registry[prefixed_id] = cls
             return cls

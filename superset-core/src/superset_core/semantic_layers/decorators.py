@@ -51,6 +51,8 @@ def semantic_layer(
     id: str,
     name: str,
     description: str | None = None,
+    short_name: str | None = None,
+    logo: str | None = None,
 ) -> Callable[[T], T]:
     """
     Decorator to register a semantic layer implementation.
@@ -70,6 +72,18 @@ def semantic_layer(
             Shown in the UI when listing available semantic layer types.
         description: Optional description for documentation and UI
             tooltips.
+        short_name: Optional short display name (e.g., "Snowflake") for
+            compact UI such as a provider picker. The UI falls back to
+            ``name`` when it is not set.
+        logo: Optional logo for the provider. An extension gives a path
+            to an image inside its own frontend bundle, relative to
+            ``frontend/dist`` (e.g., ``"images/logo.svg"``); a provider
+            built into Superset gives a static path on the host. The host
+            ignores, with a logged warning, a logo that is a URL, escapes
+            the bundle, or is not an image, and the UI then shows a
+            generic icon. Declare ``short_name`` and ``logo`` only when
+            the extension's minimum ``apache-superset-core`` version
+            includes them; older hosts reject unknown arguments.
 
     Returns:
         Decorated semantic layer class registered with the host
