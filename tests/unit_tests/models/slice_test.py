@@ -609,8 +609,8 @@ def test_get_query_context_applies_dashboard_overrides() -> None:
         {"col": "ds", "op": "IS NOT NULL", "isExtra": True},
         {"col": "ds", "op": "TEMPORAL_RANGE", "val": "No filter"},
     ]
-    assert mock_factory.create.call_args.kwargs["form_data"] == {
-        "extra_form_data": {"time_range": "2005-01-01 : 2010-01-01"}
+    assert mock_factory.create.call_args.kwargs["form_data"]["extra_form_data"] == {
+        "time_range": "2005-01-01 : 2010-01-01"
     }
     assert dashboard_clause == {"col": "ds", "op": "IS NOT NULL"}
     assert query["extras"] == {"time_grain_sqla": "P1Y"}
@@ -675,3 +675,47 @@ def test_get_query_context_skips_override_when_metadata_incomplete(
     mock_apply_overrides.assert_not_called()
     slc.query_context_factory.create.assert_not_called()
     assert "missing required" in caplog.text
+
+
+def test_get_query_context_warms_with_the_chart_form_data() -> None:
+    """A saved query context without form data warms with the chart's own.
+
+    The live dashboard request carries the chart's form data, whose x-axis
+    scopes the dashboard time range to the chart's time columns (#39681); the
+    warmed query must read the same, or it warms a key the dashboard never
+    reads.
+    """
+    stored = json.dumps(
+        {
+            "datasource": {"id": 1, "type": "table"},
+            "queries": [
+                {
+                    "filters": [
+                        {
+                            "col": "created_at",
+                            "op": "TEMPORAL_RANGE",
+                            "val": "2000-01-01 : 2001-01-01",
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    slc = Slice(
+        id=7,
+        slice_name="no form data",
+        viz_type="echarts_timeseries_bar",
+        datasource_id=1,
+        datasource_type="table",
+        params=json.dumps({"x_axis": "ds", "viz_type": "echarts_timeseries_bar"}),
+        query_context=stored,
+    )
+    mock_factory = MagicMock()
+    slc.query_context_factory = mock_factory
+
+    slc.get_query_context(dashboard_overrides={"time_range": "Last week"})
+
+    form_data = mock_factory.create.call_args.kwargs["form_data"]
+    assert form_data["x_axis"] == "ds"
+    assert form_data["slice_id"] == 7
+    assert form_data["extra_form_data"] == {"time_range": "Last week"}
