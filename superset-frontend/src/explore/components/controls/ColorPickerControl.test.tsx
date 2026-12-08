@@ -73,7 +73,6 @@ test('calls onChange with RGB values when color changes', async () => {
   const onChange = jest.fn();
   render(<ColorPickerControl {...defaultProps} onChange={onChange} />);
 
-  // Open the color picker
   const colorPickerTrigger = document.querySelector(
     '.ant-color-picker-trigger',
   );

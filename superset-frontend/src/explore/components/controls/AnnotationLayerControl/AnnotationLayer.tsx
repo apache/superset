@@ -1064,7 +1064,6 @@ function AnnotationLayer({
               if (useAutomatic) {
                 setColor(AUTOMATIC_COLOR);
               } else {
-                // Set to first theme color or dark color as fallback
                 setColor(schemeColors[0] || theme.colorTextBase);
               }
             }}

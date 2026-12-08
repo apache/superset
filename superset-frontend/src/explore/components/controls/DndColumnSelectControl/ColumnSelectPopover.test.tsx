@@ -175,12 +175,10 @@ test('passes keywords as objects to SQLEditorWithValidation for autocomplete', (
     onChange: jest.fn(),
   });
 
-  // Verify SQLEditorWithValidation was called
   expect(mockSQLEditorProps).toHaveBeenCalled();
 
   const [[{ keywords }]] = mockSQLEditorProps.mock.calls;
 
-  // Verify keywords exist and are not empty
   expect(keywords).toBeDefined();
   expect(keywords.length).toBeGreaterThan(0);
 

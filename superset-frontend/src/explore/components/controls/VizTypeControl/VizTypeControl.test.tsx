@@ -387,12 +387,10 @@ test('Navigate categories and select visualization type', async () => {
   const bigNumberChart = within(visualizations).getByText('Big Number');
   await userEvent.click(bigNumberChart);
 
-  // Click the Select button to confirm selection
   const selectButton = screen.getByText('Select');
   expect(selectButton).toBeInTheDocument();
   await userEvent.click(selectButton);
 
-  // Verify onChange was called with Big Number viz type
   expect(defaultProps.onChange).toHaveBeenCalledWith(VizType.BigNumberTotal);
 });
 

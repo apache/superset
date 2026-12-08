@@ -413,7 +413,6 @@ test('keeps apply disabled when missing required fields', async () => {
   // Apply button should be disabled initially since required fields are not filled
   expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
 
-  // Select Chart A from the annotation layer value dropdown
   await selectOption('Chart A', 'Annotation layer value');
 
   // Wait for the chart data to load

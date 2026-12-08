@@ -218,12 +218,10 @@ test('should show tooltip on hover when text overflows', async () => {
 
     setup();
 
-    // Open the dropdown
     await userEvent.click(
       screen.getByLabelText('Select color scheme', { selector: 'input' }),
     );
 
-    // Find D3 Category 10 and hover over it
     const d3Category10 = await screen.findByText('D3 Category 10');
     expect(d3Category10).toBeInTheDocument();
 
@@ -281,7 +279,6 @@ test('should handle tooltip content verification for color schemes', async () =>
   getCategoricalSchemeRegistry().registerValue(testScheme.id, testScheme);
   setup();
 
-  // Open dropdown and verify our test scheme appears
   await userEvent.click(
     screen.getByLabelText('Select color scheme', { selector: 'input' }),
   );
@@ -324,7 +321,6 @@ test('should support search functionality for color schemes', async () => {
 
   await userEvent.type(selectInput, 'lyftColors');
 
-  // Verify the search result appears
   await waitFor(() => {
     expect(screen.getByTestId('lyftColors')).toBeInTheDocument();
   });

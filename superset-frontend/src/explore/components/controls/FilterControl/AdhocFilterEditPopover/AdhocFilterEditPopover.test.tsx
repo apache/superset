@@ -179,7 +179,6 @@ test('updates the filter when changes are made', async () => {
 test('enables save button when valid changes are made', async () => {
   renderPopover({ adhocFilter: simpleAdhocFilter });
 
-  // Find the subject select by its test id
   const subjectSelect = screen.getByTestId('select-element');
   await userEvent.click(subjectSelect);
 
@@ -188,7 +187,6 @@ test('enables save button when valid changes are made', async () => {
   const valueOption = screen.getByRole('option', { name: 'value' });
   await userEvent.click(valueOption);
 
-  // Find and update the value input
   const valueInput = screen.getByTestId('adhoc-filter-simple-value');
   await userEvent.clear(valueInput);
   await userEvent.type(valueInput, '100');

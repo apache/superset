@@ -36,10 +36,6 @@ const mockFormData = {
   viz_type: 'table',
 };
 
-// Minimal, type-correct response that satisfies ChartDataRequestResponse.
-// A real Response instance avoids the 16 required Response fields that an
-// empty object ({}) fails to overlap. The assertions only inspect the call
-// arguments, never the resolved value's contents.
 const mockChartDataResponse: ChartDataRequestResponse = {
   response: new Response(),
   json: { result: [] },
@@ -63,7 +59,6 @@ test('renders Alert component when query result contains validation error', asyn
    * Verifies that validation errors from the backend are displayed in an Alert
    * component instead of showing a blank panel
    */
-  // Mock API response with validation error
   fetchMock.post(
     chartDataEndpoint,
     {
@@ -81,12 +76,10 @@ test('renders Alert component when query result contains validation error', asyn
     useRedux: true,
   });
 
-  // Wait for API call to complete
   await waitFor(() =>
     expect(fetchMock.callHistory.calls(chartDataEndpoint)).toHaveLength(1),
   );
 
-  // Assert Alert component is rendered with error message
   expect(screen.getByRole('alert')).toBeInTheDocument();
   expect(screen.getByText('Missing temporal column')).toBeInTheDocument();
 });
@@ -119,17 +112,14 @@ test('renders both Alert and SQL query when parsing error occurs', async () => {
     useRedux: true,
   });
 
-  // Wait for the error message to appear
   await waitFor(() =>
     expect(
       screen.getByText("Error parsing near 'Open' at line 1:17"),
     ).toBeInTheDocument(),
   );
 
-  // Assert Alert component is rendered with error message
   expect(screen.getByRole('alert')).toBeInTheDocument();
 
-  // Assert SQL query is also displayed
   // Note: The SQL is rendered inside a syntax-highlighted code block where
   // each keyword is in a separate span element
   await waitFor(

@@ -32,7 +32,6 @@ import MatrixifyDimensionControl, {
 
 import { fetchTopNValues } from './MatrixifyControl/utils/fetchTopNValues';
 
-// Mock SupersetClient
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   SupersetClient: {
@@ -47,13 +46,11 @@ jest.mock('@superset-ui/core', () => ({
   getColumnLabel: (col: string) => col,
 }));
 
-// Mock fetchTopNValues utility
 jest.mock('./MatrixifyControl/utils/fetchTopNValues', () => ({
   fetchTopNValues: jest.fn(),
   extractDimensionValues: jest.fn(values => values.map((v: any) => v.value)),
 }));
 
-// Mock ControlHeader
 jest.mock('src/explore/components/ControlHeader', () => ({
   __esModule: true,
   default: ({ label, description }: any) => (
@@ -142,7 +139,6 @@ test('should display selected dimension value', () => {
 
   render(<MatrixifyDimensionControl {...defaultProps} value={value} />);
 
-  // Check that the component renders with the selected dimension
   expect(
     screen.getByRole('combobox', { name: 'Select dimension' }),
   ).toBeInTheDocument();
@@ -476,14 +472,12 @@ test('should preserve dimension values when rerendering with same mode', async (
     topNValues: [],
   });
 
-  // The values should still be present in the UI
   expect(
     screen.getByRole('combobox', { name: 'Select dimension values' }),
   ).toBeInTheDocument();
 });
 
 test('should not clear values on initial render with members mode', async () => {
-  // Regression test: ensure values are not cleared on initial mount
   const onChange = jest.fn();
   const value: MatrixifyDimensionControlValue = {
     dimension: 'country',
@@ -503,14 +497,12 @@ test('should not clear values on initial render with members mode', async () => 
     />,
   );
 
-  // onChange should not be called to clear values on initial render
   expect(onChange).not.toHaveBeenCalledWith({
     dimension: 'country',
     values: [],
     topNValues: [],
   });
 
-  // The values selector should be visible
   expect(
     screen.getByRole('combobox', { name: 'Select dimension values' }),
   ).toBeInTheDocument();

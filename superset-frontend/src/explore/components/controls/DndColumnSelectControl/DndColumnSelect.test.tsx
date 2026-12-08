@@ -210,7 +210,6 @@ test('should allow selecting columns via click interface', async () => {
     store,
   });
 
-  // Find and click the "Drop columns here or click" area
   const dropArea = screen.getByText('Drop columns here or click');
   expect(dropArea).toBeInTheDocument();
 
@@ -243,7 +242,6 @@ test('should display selected column values correctly', async () => {
     store,
   });
 
-  // Should display the selected column
   expect(screen.getByText('state')).toBeInTheDocument();
 });
 
@@ -276,7 +274,6 @@ test('should handle multiple column selections for groupby', async () => {
     store,
   });
 
-  // Should display both selected columns
   expect(screen.getByText('state')).toBeInTheDocument();
   expect(screen.getByText('city')).toBeInTheDocument();
 });
@@ -312,10 +309,8 @@ test('should support adhoc column creation workflow', async () => {
     store,
   });
 
-  // Should display the adhoc column
   expect(screen.getByText('State Column')).toBeInTheDocument();
 
-  // Should show the function icon for adhoc columns
   expect(screen.getByLabelText('function type icon')).toBeInTheDocument();
 });
 
@@ -339,7 +334,6 @@ test('should verify onChange callback integration (core regression protection)',
     useRedux: true,
   });
 
-  // Verify the component renders with empty state
   const dropArea = screen.getByText('Drop columns here or click');
   expect(dropArea).toBeInTheDocument();
 
@@ -370,14 +364,10 @@ test('should render column selection interface elements', async () => {
 
   expect(screen.getByText('state')).toBeInTheDocument();
 
-  // Verify the drop area exists for new selections
   expect(screen.getByText('Drop columns here or click')).toBeInTheDocument();
 });
 
 test('should complete full column selection workflow like original Cypress test', async () => {
-  // This test replicates the exact Cypress workflow with real component interaction:
-  // 1. Click drop area → 2. Wait for modal → 3. Select column → 4. Click Save → 5. Verify onChange
-
   const mockOnChange = jest.fn();
   const mockSetControlValue = jest.fn();
   const props = {
@@ -407,11 +397,9 @@ test('should complete full column selection workflow like original Cypress test'
     store,
   });
 
-  // Open ColumnSelectPopover
   const dropArea = screen.getByText(/Drop columns here or click/i);
   await userEvent.click(dropArea);
 
-  // Wait for popover tabs
   await waitFor(() => {
     expect(screen.getByRole('tab', { name: 'Simple' })).toBeInTheDocument();
   });
@@ -419,7 +407,6 @@ test('should complete full column selection workflow like original Cypress test'
   expect(screen.getByText('Simple')).toBeInTheDocument();
   expect(screen.getByText('Custom SQL')).toBeInTheDocument();
 
-  // Select 'state' column from dropdown
   const columnCombobox = await screen.findByRole('combobox', {
     name: /Columns and metrics/i,
   });
@@ -428,12 +415,10 @@ test('should complete full column selection workflow like original Cypress test'
   const stateOption = await screen.findByRole('option', { name: 'state' });
   await userEvent.click(stateOption);
 
-  // Save column selection
   const saveButton = await screen.findByTestId('ColumnEdit#save');
   await waitFor(() => expect(saveButton).toBeEnabled());
   await userEvent.click(saveButton);
 
-  // Verify onChange callback fires
   await waitFor(() => {
     expect(mockOnChange).toHaveBeenCalledWith(['state']);
   });
@@ -441,20 +426,17 @@ test('should complete full column selection workflow like original Cypress test'
   // Note: setControlValue is injected by Explore framework, not called in RTL isolation
   // Higher-level wiring is tested in integration suites
 
-  // Verify popover closes after save
   await waitFor(() => {
     expect(
       screen.queryByRole('tab', { name: 'Simple' }),
     ).not.toBeInTheDocument();
   });
 
-  // Verify component state updates with new selection
   rerender(<DndColumnSelect {...props} value={['state']} />);
   expect(screen.getByText('state')).toBeInTheDocument();
 });
 
 test('should create adhoc column via Custom SQL tab workflow', async () => {
-  // Tests Custom SQL adhoc column creation workflow
   const mockOnChange = jest.fn();
   const mockSetControlValue = jest.fn();
   const props = {
@@ -483,30 +465,24 @@ test('should create adhoc column via Custom SQL tab workflow', async () => {
     store,
   });
 
-  // Open popover modal
   const dropArea = screen.getByText(/Drop columns here or click/i);
   await userEvent.click(dropArea);
 
-  // Wait for popover tabs
   await waitFor(() => {
     expect(screen.getByRole('tab', { name: 'Simple' })).toBeInTheDocument();
   });
 
-  // Switch to Custom SQL tab
   const customSqlTab = screen.getByRole('tab', { name: 'Custom SQL' });
   await userEvent.click(customSqlTab);
 
-  // Enter SQL expression in mocked textarea
   const sqlEditor = await screen.findByRole('textbox', { name: 'Custom SQL' });
   await userEvent.clear(sqlEditor);
   await userEvent.type(sqlEditor, "state || '_total'");
 
-  // Save adhoc column
   const saveButton = await screen.findByTestId('ColumnEdit#save');
   await waitFor(() => expect(saveButton).toBeEnabled());
   await userEvent.click(saveButton);
 
-  // Verify onChange fires with adhoc column object
   await waitFor(() => {
     expect(mockOnChange).toHaveBeenCalledWith([
       expect.objectContaining({
@@ -518,8 +494,6 @@ test('should create adhoc column via Custom SQL tab workflow', async () => {
   });
 
   // Note: setControlValue handled by framework wrapper, not present in RTL isolation
-
-  // Preserves Custom SQL workflow from original Cypress test
 });
 
 // --- folder drops ------------------------------------------------------

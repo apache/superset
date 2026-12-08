@@ -146,7 +146,6 @@ test('renders the correct input fields based on the selected operator', async ()
     />,
   );
 
-  // Select the 'Between' operator
   fireEvent.change(screen.getAllByLabelText('Operator')[0], {
     target: { value: Comparator.Between },
   });
