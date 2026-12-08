@@ -154,8 +154,8 @@ superset/
 
 ## AI Context Files: Ownership and Stale-Content Checks
 
-- **Context files**: `AGENTS.md` (`CLAUDE.md`, `GEMINI.md`, and `GPT.md` symlink to it), `docs/DOCS_CLAUDE.md`, and the Copilot and Cursor guide files named under Platform-Specific Instructions. A path named in one context file must resolve from the repo root.
-- **Ownership notes**: every change to a context file should name the owning area in the pull request description (for example, the docs area for `docs/DOCS_CLAUDE.md`), so reviewers from that area are requested. Ownership is recorded per change; no owner is implied by this file alone, and CODEOWNERS does not currently cover these files.
+- **Context files**: `AGENTS.md` (`CLAUDE.md`, `GEMINI.md`, `GPT.md`, and `.github/copilot-instructions.md` symlink to it), `docs/DOCS_CLAUDE.md`, and the Cursor guide file named under Platform-Specific Instructions. A path named in one context file must resolve from the repo root.
+- **Ownership notes**: every change to a context file should name the owning area in the pull request description (for example, the docs area for `docs/DOCS_CLAUDE.md`), so reviewers from that area are requested. Ownership is recorded per change; no owner is implied by this file alone.
 - **Stale-content check**: when a documented path moves or a docs section is reorganized, update every context file that names it in the same change. Before merging a change that moves docs, verify each path named in the context files resolves. A dead pointer found at any time should be fixed promptly in its own small change.
 
 ## Developer Portal: Storybook-to-MDX Documentation
