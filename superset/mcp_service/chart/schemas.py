@@ -7425,6 +7425,9 @@ class ChartRequestStats(BaseModel):
     async_submitted_requests: int = Field(
         ..., description="Rows that scheduled async queries"
     )
+    read_back_requests: int = Field(
+        0, description="Async read-back rows, left out of hits and misses"
+    )
     cached_queries: int = Field(..., description="Queries served from the cache")
     executed_queries: int = Field(..., description="Queries that ran")
     query_ms_p50: float | None = Field(None, description="Median query_ms")

@@ -73,7 +73,9 @@ def _stats_notes(stats: dict[str, Any], window_days: int) -> list[str]:
     if stats["async_submitted_requests"]:
         notes.append(
             "Some requests ran async (GLOBAL_ASYNC_QUERIES): their queries have "
-            "no query_ms, so cache_miss_query_ms_total undercounts."
+            "no query_ms, so cache_miss_query_ms_total undercounts. Without "
+            "apache/superset PR #47176 their read-back rows count as hits, so "
+            "the hit rate is approximate."
         )
     return notes
 

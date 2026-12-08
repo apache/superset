@@ -73,13 +73,13 @@ def test_summarize_chart_requests() -> None:
 
     assert list(stats)[:2] == ["cache_miss_query_ms_total", "cache_hit_rate"]
     assert stats["cache_miss_query_ms_total"] == 200.5
-    assert stats["cache_hit_rate"] == round(1 / 3, 4)
+    assert stats["cache_hit_rate"] == round(1 / 4, 4)
     assert stats["requests"] == 7
     assert stats["capped"] is False
     assert stats["id_capped"] is False
     assert stats["requests_with_query_details"] == 3
     assert stats["async_submitted_requests"] == 1
-    assert (stats["cached_queries"], stats["executed_queries"]) == (1, 2)
+    assert (stats["cached_queries"], stats["executed_queries"]) == (1, 3)
     assert stats["query_ms_p50"] == 120.5
     assert stats["query_ms_max"] == 120.5
     assert stats["max_row_count"] == 10
@@ -123,3 +123,25 @@ def test_chart_request_stats_empty_logs(mocker: MockerFixture) -> None:
 
     assert stats["requests"] == 0
     session.query.return_value.filter.assert_not_called()
+
+
+def test_summarize_chart_requests_async_read_back_and_legacy() -> None:
+    now = datetime(2026, 1, 1)
+    submitted = (now, json.dumps({"async_submitted": True}))
+    read_back = (
+        now,
+        json.dumps({"async_read_back": True, "cache_age_s": [5], "query_ms": [None]}),
+    )
+    legacy = (now, json.dumps({"cache_age_s": [5], "query_ms": [None]}))
+
+    marked = stats_utils.summarize_chart_requests([submitted, read_back], 7, 10)
+    assert marked["requests"] == 1
+    assert marked["read_back_requests"] == 1
+    assert (marked["cached_queries"], marked["executed_queries"]) == (0, 1)
+    assert marked["cache_hit_rate"] == 0.0
+    assert marked["cache_miss_query_ms_total"] is None
+
+    old = stats_utils.summarize_chart_requests([legacy], 7, 10)
+    assert old["requests"] == 1
+    assert old["read_back_requests"] == 0
+    assert (old["cached_queries"], old["executed_queries"]) == (1, 0)

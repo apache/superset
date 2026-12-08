@@ -73,7 +73,7 @@ def summarize_chart_requests(
 ) -> dict[str, Any]:
     """Aggregate ``ChartDataRestApi.data`` event log rows, read defensively:
     rows without the chart data event fields only count as requests."""
-    with_details = async_submitted = cached = executed = 0
+    with_details = async_submitted = read_backs = cached = executed = 0
     query_ms: list[float] = []
     row_counts: list[float] = []
     for _, raw in rows:
@@ -83,8 +83,16 @@ def summarize_chart_requests(
             continue
         if not isinstance(record, dict):
             continue
+        if record.get("async_read_back") is True:
+            # The sync read of an async result (apache/superset PR #47176):
+            # not a request, so it is neither a hit nor a miss. Rows from
+            # before that PR are unmarked, so async hit rates are approximate.
+            read_backs += 1
+            continue
         if record.get("async_submitted") is True:
+            # A 202 is a miss whose time is unknown.
             async_submitted += 1
+            executed += 1
         if "query_ms" in record or "cache_age_s" in record:
             with_details += 1
         cached += len(_numbers(record.get("cache_age_s")))
@@ -100,13 +108,14 @@ def summarize_chart_requests(
         "cache_hit_rate": round(cached / served, 4) if served else None,
         "window_days": window_days,
         "row_cap": max_rows,
-        "requests": len(rows),
+        "requests": len(rows) - read_backs,
         "capped": len(rows) >= max_rows,
         "id_capped": id_capped,
         "covered_from": min(dttms).isoformat() if dttms else None,
         "covered_to": max(dttms).isoformat() if dttms else None,
         "requests_with_query_details": with_details,
         "async_submitted_requests": async_submitted,
+        "read_back_requests": read_backs,
         "cached_queries": cached,
         "executed_queries": executed,
         "query_ms_p50": _nearest_rank(query_ms, 0.5),

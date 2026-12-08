@@ -474,7 +474,11 @@ The `query_ms` and `cache_age_s` fields are optional: they are added to the
 chart data event by apache/superset PR #47121. Rows without them only count
 as requests. `query_ms` is Superset's wall-clock time fetching from the
 datasource, not warehouse execution time, and async queries
-(`GLOBAL_ASYNC_QUERIES`) carry none, so the miss time is a lower bound there.
+(`GLOBAL_ASYNC_QUERIES`) carry none, so the miss time is a lower bound there. An async request counts
+as a miss of unknown time; its read-back row (marked `async_read_back` by
+apache/superset PR #47176) is not a request and is left out of hits and misses
+(`read_back_requests`). Rows from before that PR are unmarked, so async hit
+rates are approximate without it.
 
 ## Canvas authoring and recovery
 
