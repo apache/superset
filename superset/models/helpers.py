@@ -3556,8 +3556,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         outer_from_dttm: datetime,
         outer_to_dttm: datetime,
         index_is_datetime: bool,
-        time_grain: Any = None,
-        sql_buckets: Any = None,
+        time_grain: str | None = None,
+        sql_buckets: _SqlTimeColumn | None = None,
     ) -> tuple[QueryObject, str, str | None]:
         """Build the query of one time comparison offset.
 
@@ -3571,7 +3571,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         query_object_clone = copy.copy(query_object)
         original_offset: str = offset
         alignment: str | None = None
-        inherit_col: Any = None
+        inherit_col: str | None = None
         try:
             is_date_range_offset = self.is_valid_date_range(offset)
 
