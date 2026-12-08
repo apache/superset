@@ -1,0 +1,53 @@
+title: "[SIP] Your Title Here (do not add SIP number)"
+labels: ["sip"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A Superset Improvement Proposal (SIP) introduces a major change into Apache Superset's code or process. Please make sure you are familiar with the SIP process documented in [SIP-0](https://github.com/apache/superset/issues/5602) before posting.
+
+        Committers will decide whether the proposal needs the SIP process. If it does, it gets a SIP number and moves to **Stage 02: Accepted / Numbered / Pre-Discussion**. The next step after that is a `[DISCUSS]` thread on the `dev@superset.apache.org` mailing list, and approval still happens through a `[VOTE]` thread there.
+
+        Upvote SIPs you'd like to see happen; it helps everyone see where the interest is.
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Description of the problem to be solved.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-change
+    attributes:
+      label: Proposed Change
+      description: Describe how the feature will be implemented, or the problem will be solved. If possible, include mocks, screenshots, or screencasts (even if from different tools).
+    validations:
+      required: true
+  - type: textarea
+    id: public-interfaces
+    attributes:
+      label: New or Changed Public Interfaces
+      description: Describe any new additions to the model, views or `REST` endpoints. Describe any changes to existing visualizations, dashboards and React components. Describe changes that affect the Superset CLI and how Superset is deployed.
+    validations:
+      required: true
+  - type: textarea
+    id: new-dependencies
+    attributes:
+      label: New dependencies
+      description: Describe any `npm`/`PyPI` packages that are required. Are they actively maintained? What are their licenses?
+    validations:
+      required: true
+  - type: textarea
+    id: migration-plan
+    attributes:
+      label: Migration Plan and Compatibility
+      description: Describe any database migrations that are necessary, or updates to stored URLs.
+    validations:
+      required: true
+  - type: textarea
+    id: rejected-alternatives
+    attributes:
+      label: Rejected Alternatives
+      description: Describe alternative approaches that were considered and rejected.
+    validations:
+      required: true

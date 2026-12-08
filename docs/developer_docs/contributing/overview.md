@@ -77,7 +77,7 @@ The best way is to start an ["Ideas" Discussion thread](https://github.com/apach
 - Keep the scope as narrow as possible, to make it easier to implement.
 - Remember that this is a volunteer-driven project, and that your contributions are as welcome as anyone's :)
 
-To propose large features or major changes to codebase, and help usher in those changes, please create a **Superset Improvement Proposal (SIP)**. See template from [SIP-0](https://github.com/apache/superset/issues/5602)
+To propose large features or major changes to codebase, and help usher in those changes, please create a **Superset Improvement Proposal (SIP)** by starting a [GitHub Discussion in the "Stage 01: Draft SIPs" category](https://github.com/apache/superset/discussions/new?category=stage-01-draft-sips), which provides the template. The process is described in [SIP-0](https://github.com/apache/superset/issues/5602).
 
 ### Fix Bugs
 
