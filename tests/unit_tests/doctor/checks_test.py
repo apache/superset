@@ -18,13 +18,14 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import PropertyMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from flask import current_app, Flask
 from flask_caching import Cache
 from flask_caching.backends import FileSystemCache, NullCache, SimpleCache
 from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
 
 from superset.doctor import checks
 from superset.doctor.checks import FAIL, INFO, OK, WARN
@@ -161,6 +162,52 @@ def test_cache_backends_required_caches(
 
     (result,) = [r for r in checks.check_cache_backends() if r.message.startswith(name)]
     assert (result.status, result.message) == (status, message)
+
+
+# ---- cache write ----------------------------------------------------------
+
+
+def test_cache_write_round_trip(mocker: MockerFixture) -> None:
+    backend = SimpleCache()
+    _backends(mocker, DATA_CACHE_CONFIG=backend)
+
+    results = checks.check_cache_write()
+
+    assert _statuses(results) == [OK]
+    assert results[0].message.startswith("DATA_CACHE_CONFIG: ")
+    assert not backend._cache  # noqa: SLF001
+
+
+def test_cache_write_metastore_round_trip(session: Session) -> None:
+    """The real SupersetMetastoreCache backends, writing to the key_value table."""
+    from superset.key_value.models import KeyValueEntry
+
+    KeyValueEntry.metadata.create_all(session.get_bind())
+
+    results = checks.check_cache_write()
+
+    assert [r.message.split(":")[0] for r in results] == METASTORE_CACHES
+    assert set(_statuses(results)) == {OK}
+    assert session.query(KeyValueEntry).count() == 0
+
+
+def test_cache_write_fails_when_value_is_lost(mocker: MockerFixture) -> None:
+    _backends(mocker, DATA_CACHE_CONFIG=MagicMock(get=MagicMock(return_value=None)))
+
+    assert _statuses(checks.check_cache_write()) == [FAIL]
+
+
+def test_cache_write_fails_on_error(mocker: MockerFixture) -> None:
+    backend = MagicMock()
+    backend.set.side_effect = ConnectionError("redis://:pw@r/0 refused")
+    _backends(mocker, DATA_CACHE_CONFIG=backend)
+
+    (result,) = checks.check_cache_write()
+
+    assert result.status == FAIL
+    assert result.message == (
+        "DATA_CACHE_CONFIG: write, read or delete failed: redis://***@r/0 refused"
+    )
 
 
 # ---- shared keyspace ------------------------------------------------------
@@ -484,4 +531,9 @@ def test_bad_extra_checks(mocker: MockerFixture, extra: Any, error: str) -> None
 
 
 def test_builtin_checks_are_registered() -> None:
-    assert list(checks.CHECKS) == ["cache-backends", "shared-keyspace", "async-queries"]
+    assert list(checks.CHECKS) == [
+        "cache-backends",
+        "cache-write",
+        "shared-keyspace",
+        "async-queries",
+    ]

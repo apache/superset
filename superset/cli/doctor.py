@@ -39,11 +39,17 @@ COLORS = {"ok": "green", INFO: "blue", WARN: "yellow", FAIL: "red"}
     help=f"Run only this check: one of {', '.join(CHECKS)}, or a check from "
     "DOCTOR_EXTRA_CHECKS. Can be repeated.",
 )
+@click.option(
+    "--write",
+    is_flag=True,
+    help="Also run checks that write, such as a test key on each cache.",
+)
 @click.option("--strict", is_flag=True, help="Exit with 1 when a check warns.")
-def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
+def doctor(check_ids: tuple[str, ...], write: bool, strict: bool) -> None:
     """Check the deployment's cache configuration.
 
-    Only reads config. Exits with 1 when a check fails, or warns with --strict.
+    Without --write nothing is written. Exits with 1 when a check fails, or
+    warns with --strict.
     """
     # Validated here, not with click.Choice, so DOCTOR_EXTRA_CHECKS ids work.
     try:
@@ -59,7 +65,7 @@ def doctor(check_ids: tuple[str, ...], strict: bool) -> None:
             f"Unknown check {', '.join(unknown)}. Choose from {', '.join(known)}.",
             param_hint="'--check'",
         )
-    results = run_checks(check_ids, checks=checks)
+    results = run_checks(check_ids, write=write, checks=checks)
 
     width = max((len(r.check) for r in results), default=0)
     area = None

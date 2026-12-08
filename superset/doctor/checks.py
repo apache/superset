@@ -28,6 +28,7 @@ checks, so importing this module stays cheap.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Callable, get_args, Iterable, Literal
 
@@ -205,6 +206,45 @@ def check_cache_backends() -> list[Result]:
 
 
 register_check(Check("cache-backends", "Cache", "Cache backends", check_cache_backends))
+
+
+def check_cache_write() -> list[Result]:
+    results = []
+    for name in CACHE_CONFIGS:
+        backend = _cache_backend(name)
+        if isinstance(backend, NullCache):
+            continue
+        key, value = f"superset_doctor_{uuid.uuid4().hex}", uuid.uuid4().hex
+        try:
+            backend.set(key, value, timeout=60)
+            read = backend.get(key)
+            backend.delete(key)
+        except Exception as ex:  # pylint: disable=broad-except
+            results.append(Result(FAIL, f"{name}: write, read or delete failed: {ex}"))
+            continue
+        if read == value:
+            results.append(Result(OK, f"{name}: wrote, read and deleted a test key."))
+        else:
+            results.append(
+                Result(
+                    FAIL,
+                    f"{name}: a test key written to the cache could not be read back.",
+                    "Check the backend's connection settings and that it is shared "
+                    "by all web servers and workers.",
+                )
+            )
+    return results
+
+
+register_check(
+    Check(
+        "cache-write",
+        "Cache",
+        "Write, read and delete a test key",
+        check_cache_write,
+        needs=frozenset({"write"}),
+    )
+)
 
 
 def check_shared_keyspace() -> list[Result]:
