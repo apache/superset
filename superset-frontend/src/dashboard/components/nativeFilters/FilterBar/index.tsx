@@ -28,9 +28,7 @@ import {
   useMemo,
 } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
-import type { AnyAction } from 'redux';
-import type { ThunkDispatch } from 'redux-thunk';
+import { useSelector } from 'react-redux';
 import {
   DataMaskStateWithId,
   DataMaskWithId,
@@ -61,7 +59,7 @@ import { setReadableSearchParam } from 'src/dashboard/util/tabUrlNames';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
-import { useAppSelector } from 'src/views/store';
+import { useAppDispatch, useAppSelector } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
@@ -268,7 +266,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       ) as DataMaskStateWithId,
     [dataMaskApplied, hiddenCustomizationIds],
   );
-  const dispatch = useDispatch<ThunkDispatch<RootState, null, AnyAction>>();
+  const dispatch = useAppDispatch();
   const [updateKey, setUpdateKey] = useState(0);
   const tabId = useTabId();
   const filters = useFilters();

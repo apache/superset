@@ -27,7 +27,8 @@ import {
 } from 'react';
 
 import { AutoSizer } from 'react-virtualized-auto-sizer';
-import { shallowEqual, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { useHistory } from 'react-router-dom';
 import { pick } from 'lodash-es';
