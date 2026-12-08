@@ -424,8 +424,7 @@ def test_flag_off_assets_import_endpoint_rejects_a_malformed_policy(
         content_type="multipart/form-data",
     )
 
-    # A follow-up fix changes the generic assets error mapping to 422.
-    assert response.status_code == 500
+    assert response.status_code == 422
     assert validate.call_count == 1
     assert db.session.query(Dashboard).count() == 0
 
