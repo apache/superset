@@ -1,0 +1,234 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""REST endpoints to apply, undo and measure doctor suggestions (admin only)."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any, Callable
+
+from flask import request, Response
+from flask_appbuilder.api import expose, protect, safe
+from marshmallow import fields, Schema, validate, ValidationError
+
+from superset.commands.chart.exceptions import ChartNotFoundError
+from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.exceptions import (
+    CommandException,
+    CommandInvalidError,
+    ForbiddenError,
+)
+from superset.doctor.actions import (
+    ActionError,
+    ActionNotFoundError,
+    AppliedChange,
+    apply_suggestion,
+    FIELDS,
+    measure,
+    OBJECTS,
+    StaleError,
+    Suggestion,
+    undo,
+)
+from superset.extensions import event_logger
+from superset.views.base_api import (
+    BaseSupersetApi,
+    statsd_metrics,
+    validate_feature_flags,
+)
+
+
+class SuggestionSchema(Schema):
+    object_type = fields.String(required=True, validate=validate.OneOf(list(OBJECTS)))
+    object_id = fields.Integer(required=True, strict=True)
+    field = fields.String(required=True, validate=validate.OneOf(sorted(FIELDS)))
+    current = fields.Integer(required=True, allow_none=True, strict=True)
+    proposed = fields.Integer(required=True, allow_none=True, strict=True)
+    reason = fields.String(load_default="")
+    finding_id = fields.String(load_default="")
+
+
+class AppliedChangeSchema(Schema):
+    suggestion = fields.Nested(SuggestionSchema, required=True)
+    object_uuid = fields.UUID(required=True)
+    applied_version_uuid = fields.UUID(required=True)
+    restore_version_uuid = fields.UUID(required=True)
+    applied_at = fields.String(required=True)
+
+
+class MeasureSchema(Schema):
+    object_type = fields.String(required=True, validate=validate.OneOf(list(OBJECTS)))
+    object_id = fields.Integer(required=True)
+    since = fields.DateTime(required=True)
+
+
+def _applied_change(data: dict[str, Any]) -> AppliedChange:
+    return AppliedChange(
+        suggestion=Suggestion(**data["suggestion"]),
+        object_uuid=str(data["object_uuid"]),
+        applied_version_uuid=str(data["applied_version_uuid"]),
+        restore_version_uuid=str(data["restore_version_uuid"]),
+        applied_at=data["applied_at"],
+    )
+
+
+class DoctorActionsRestApi(BaseSupersetApi):
+    route_base = "/api/v1/doctor/actions"
+    resource_name = "doctor_actions"
+    class_permission_name = "Doctor"
+    method_permission_name = {"apply": "write", "undo": "write", "measure": "read"}
+    allow_browser_login = True
+    openapi_spec_tag = "Doctor"
+
+    def _run(self, action: Callable[[], Any]) -> Response:
+        try:
+            return self.response(200, result=action())
+        except ValidationError as ex:
+            return self.response_400(message=ex.messages)
+        except (ActionNotFoundError, ChartNotFoundError, DatasetNotFoundError):
+            return self.response_404()
+        except ForbiddenError:
+            return self.response_403()
+        except StaleError as ex:
+            return self.response(409, message=str(ex))
+        except CommandInvalidError as ex:
+            return self.response_422(message=ex.normalized_messages())
+        except (ActionError, CommandException) as ex:
+            return self.response_422(message=str(ex))
+
+    @expose("/apply", methods=("POST",))
+    @protect()
+    @safe
+    @validate_feature_flags(["DOCTOR_UI"])
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.apply",
+        log_to_statsd=False,
+    )
+    def apply(self) -> Response:
+        """Apply a suggested setting through the object's update command.
+        ---
+        post:
+          summary: Apply a doctor suggestion
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+          responses:
+            200:
+              description: The applied change, to pass to undo
+            400:
+              $ref: '#/components/responses/400'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              description: The value changed since the suggestion was made
+            422:
+              $ref: '#/components/responses/422'
+        """
+        return self._run(
+            lambda: asdict(
+                apply_suggestion(Suggestion(**SuggestionSchema().load(request.json)))
+            )
+        )
+
+    @expose("/undo", methods=("POST",))
+    @protect()
+    @safe
+    @validate_feature_flags(["DOCTOR_UI"])
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.undo",
+        log_to_statsd=False,
+    )
+    def undo(self) -> Response:
+        """Restore the version from before an applied change.
+        ---
+        post:
+          summary: Undo an applied doctor suggestion
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  type: object
+          responses:
+            200:
+              description: The restored value
+            400:
+              $ref: '#/components/responses/400'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            409:
+              description: The object changed after the change was applied
+            422:
+              $ref: '#/components/responses/422'
+        """
+        return self._run(
+            lambda: {
+                "value": undo(_applied_change(AppliedChangeSchema().load(request.json)))
+            }
+        )
+
+    @expose("/measure", methods=("GET",))
+    @protect()
+    @safe
+    @validate_feature_flags(["DOCTOR_UI"])
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.measure",
+        log_to_statsd=False,
+    )
+    def measure(self) -> Response:
+        """Compare cache hit rate and miss latency before and after a time.
+        ---
+        get:
+          summary: Measure the effect of a change from the event log
+          parameters:
+          - in: query
+            name: object_type
+            required: true
+            schema:
+              type: string
+          - in: query
+            name: object_id
+            required: true
+            schema:
+              type: integer
+          - in: query
+            name: since
+            required: true
+            schema:
+              type: string
+              format: date-time
+          responses:
+            200:
+              description: Before and after windows, or not enough data
+            400:
+              $ref: '#/components/responses/400'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        return self._run(lambda: measure(**MeasureSchema().load(request.args)))

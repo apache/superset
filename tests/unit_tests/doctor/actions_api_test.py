@@ -1,0 +1,157 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from pytest_mock import MockerFixture
+
+from superset import security_manager
+from superset.doctor.actions import AppliedChange, StaleError, Suggestion
+from superset.security.manager import SupersetSecurityManager
+
+URL = "/api/v1/doctor/actions"
+SUGGESTION = {
+    "object_type": "chart",
+    "object_id": 1,
+    "field": "cache_timeout",
+    "current": None,
+    "proposed": 3600,
+}
+
+
+@pytest.fixture
+def flag_on(mocker: MockerFixture) -> None:
+    mocker.patch("superset.views.base_api.is_feature_enabled", return_value=True)
+
+
+def test_doctor_is_admin_only() -> None:
+    sm = SupersetSecurityManager.__new__(SupersetSecurityManager)
+    for permission in ("can_read", "can_write"):
+        pvm = SimpleNamespace(
+            permission=SimpleNamespace(name=permission),
+            view_menu=SimpleNamespace(name="Doctor"),
+        )
+        assert sm._is_admin_only(pvm)
+
+
+def test_permission_denied_without_doctor_write(
+    client: Any, mocker: MockerFixture, flag_on: None
+) -> None:
+    mocker.patch(
+        "flask_appbuilder.security.decorators.verify_jwt_in_request",
+        return_value=True,
+    )
+    mocker.patch.object(security_manager, "is_item_public", return_value=False)
+    has_access = mocker.patch.object(security_manager, "has_access", return_value=False)
+    apply = mocker.patch("superset.doctor.actions_api.apply_suggestion")
+
+    response = client.post(f"{URL}/apply", json=SUGGESTION)
+
+    assert response.status_code == 403
+    has_access.assert_called_with("can_write", "Doctor")
+    apply.assert_not_called()
+
+
+def test_not_found_when_flag_off(
+    client: Any, full_api_access: None, mocker: MockerFixture
+) -> None:
+    mocker.patch("superset.views.base_api.is_feature_enabled", return_value=False)
+    apply = mocker.patch("superset.doctor.actions_api.apply_suggestion")
+    assert client.post(f"{URL}/apply", json=SUGGESTION).status_code == 404
+    apply.assert_not_called()
+
+
+def test_apply(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    record = AppliedChange(
+        Suggestion(**SUGGESTION), str(uuid4()), str(uuid4()), str(uuid4()), "t"
+    )
+    apply = mocker.patch(
+        "superset.doctor.actions_api.apply_suggestion", return_value=record
+    )
+
+    response = client.post(f"{URL}/apply", json=SUGGESTION)
+
+    assert response.status_code == 200
+    assert apply.call_args.args[0] == Suggestion(**SUGGESTION)
+    assert response.json["result"]["restore_version_uuid"] == (
+        record.restore_version_uuid
+    )
+
+
+def test_apply_rejects_bad_payload(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    apply = mocker.patch("superset.doctor.actions_api.apply_suggestion")
+    response = client.post(f"{URL}/apply", json={**SUGGESTION, "field": "params"})
+    assert response.status_code == 400
+    apply.assert_not_called()
+
+
+def test_apply_stale_is_conflict(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "superset.doctor.actions_api.apply_suggestion",
+        side_effect=StaleError("changed"),
+    )
+    response = client.post(f"{URL}/apply", json=SUGGESTION)
+    assert response.status_code == 409
+    assert response.json["message"] == "changed"
+
+
+def test_undo(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    undo = mocker.patch("superset.doctor.actions_api.undo", return_value=None)
+    payload = {
+        "suggestion": SUGGESTION,
+        "object_uuid": str(uuid4()),
+        "applied_version_uuid": str(uuid4()),
+        "restore_version_uuid": str(uuid4()),
+        "applied_at": "2026-12-09T00:00:00",
+    }
+
+    response = client.post(f"{URL}/undo", json=payload)
+
+    assert response.status_code == 200
+    assert response.json["result"] == {"value": None}
+    record = undo.call_args.args[0]
+    assert record.restore_version_uuid == payload["restore_version_uuid"]
+    assert record.suggestion == Suggestion(**SUGGESTION)
+
+
+def test_measure(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    measure = mocker.patch(
+        "superset.doctor.actions_api.measure",
+        return_value={"status": "not_enough_data"},
+    )
+    response = client.get(
+        f"{URL}/measure?object_type=dataset&object_id=3&since=2026-12-01T00:00:00Z"
+    )
+    assert response.status_code == 200
+    assert response.json["result"] == {"status": "not_enough_data"}
+    kwargs = measure.call_args.kwargs
+    assert (kwargs["object_type"], kwargs["object_id"]) == ("dataset", 3)
+    assert kwargs["since"].tzinfo is not None

@@ -788,7 +788,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @lifecycle: development
     "CANVAS": False,
     # Enables the admin-only Doctor page and /api/v1/doctor/, which run the
-    # `superset doctor` checks (never those that write) and export them for review
+    # `superset doctor` checks (never those that write), export them for review,
+    # and suggest, apply, undo and measure per-object cache settings
     # @lifecycle: development
     "DOCTOR_UI": False,
     # Enables experimental chart plugins

@@ -738,6 +738,35 @@ run the checks that write, and some checks read the metadata database:
 
 Both answer 404 while `DOCTOR_UI` is off. The `superset doctor` command works without the flag.
 
+### Applying, undoing and measuring a cache change
+
+With the `DOCTOR_UI` feature flag on, `/api/v1/doctor/actions/` lets an admin change the
+`cache_timeout` of one chart or dataset, undo the change, and compare cache behavior before and
+after it. The endpoints need `can_write` on `Doctor` to apply or undo and `can_read` on `Doctor`
+to measure. Only the Admin role has these permissions by default.
+
+- `POST /apply` takes `object_type` (`chart` or `dataset`), `object_id`, `field`
+  (`cache_timeout`), `current` and `proposed`. It is refused with 409 when the stored value is no
+  longer `current`. The change goes through the same update command as an edit in the UI, so
+  ownership checks, version history and the activity feed apply. It is refused when version history
+  capture (`ENABLE_VERSIONING_CAPTURE`) is off, because the change could not be undone. The response
+  is a record of the change. Superset does not store it, so keep it to undo the change.
+- `POST /undo` takes that record and restores the version from before the change. It is refused
+  with 409 when the object was edited after the change: a restore reverts the whole object, including
+  a dataset's columns and metrics, so a later edit would be lost. In that case, restore a version
+  from the object's version history instead.
+- `GET /measure?object_type=…&object_id=…&since=…` reads `ChartDataRestApi.data` events from the
+  `logs` table. It compares the time from `since` to now with a window of the same length, moved
+  back by whole weeks so both cover the same hours of the week. For each window it reports the
+  requests, cache hits, misses and unknowns, the hit rate, and the median `query_ms` of misses with
+  its sample size. `query_ms` is the time Superset spent fetching data, not warehouse time.
+  A dataset is measured over the requests of its saved charts, so unsaved Explore requests are
+  not counted. The result is `not_enough_data`, with no change reported, when either window has
+  fewer than 30 queries with a known hit or miss. It is also `not_enough_data` when either window
+  reaches the 50,000-row limit, or when the `logs` table has no events, for example because it was
+  pruned or a custom `EVENT_LOGGER` is in use. Rows without the per-query fields (`query_ms`,
+  `cache_age_s`) fall back to `is_cached`.
+
 :::resources
 
 - [Blog: The Data Engineer's Guide to Lightning-Fast Superset Dashboards](https://preset.io/blog/the-data-engineers-guide-to-lightning-fast-apache-superset-dashboards/)

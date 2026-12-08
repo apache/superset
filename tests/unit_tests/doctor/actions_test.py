@@ -1,0 +1,333 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+from uuid import UUID, uuid4
+
+import pytest
+from flask_appbuilder import Model
+from pytest_mock import MockerFixture
+from sqlalchemy.orm import Session
+
+from superset import security_manager
+from superset.app import SupersetApp
+from superset.connectors.sqla.models import SqlaTable
+from superset.doctor import actions
+from superset.doctor.actions import (
+    ActionError,
+    AppliedChange,
+    apply_suggestion,
+    measure,
+    StaleError,
+    Suggestion,
+    undo,
+)
+from superset.extensions import db
+from superset.models.core import Database, Log
+from superset.utils import json
+from superset.utils.core import override_user
+
+OBJ_UUID = uuid4()
+BASELINE, APPLIED = uuid4(), uuid4()
+
+
+@pytest.fixture
+def target(mocker: MockerFixture) -> SimpleNamespace:
+    """A fake chart type whose DAO returns one chart with cache_timeout=None."""
+    obj = SimpleNamespace(id=1, uuid=OBJ_UUID, cache_timeout=None)
+    fake = SimpleNamespace(
+        obj=obj,
+        model=MagicMock(),
+        dao=MagicMock(**{"find_by_id.return_value": obj}),
+        update=MagicMock(),
+        restore=MagicMock(),
+    )
+    mocker.patch.dict(
+        actions.OBJECTS,
+        {"chart": (fake.model, fake.dao, fake.update, fake.restore)},
+    )
+    mocker.patch.object(actions, "capture_enabled", return_value=True)
+    # Live version before and after the update.
+    mocker.patch.object(
+        actions, "current_live_version_uuid", side_effect=[BASELINE, APPLIED]
+    )
+    mocker.patch.object(
+        actions,
+        "list_versions",
+        return_value=[{"version_uuid": BASELINE}, {"version_uuid": APPLIED}],
+    )
+    return fake
+
+
+def suggestion(current: Any = None, proposed: Any = 3600) -> Suggestion:
+    return Suggestion("chart", 1, "cache_timeout", current, proposed, "hot", "f1")
+
+
+def test_apply_goes_through_update_command_and_records_versions(
+    target: SimpleNamespace,
+) -> None:
+    record = apply_suggestion(suggestion())
+
+    target.update.assert_called_once_with(1, {"cache_timeout": 3600})
+    target.update.return_value.run.assert_called_once()
+    assert record.object_uuid == str(OBJ_UUID)
+    assert record.restore_version_uuid == str(BASELINE)
+    assert record.applied_version_uuid == str(APPLIED)
+
+
+def test_apply_refuses_stale_value(target: SimpleNamespace) -> None:
+    target.obj.cache_timeout = 60
+    with pytest.raises(StaleError, match="now 60"):
+        apply_suggestion(suggestion(current=None))
+    target.update.assert_not_called()
+
+
+def test_apply_refuses_no_op_change(target: SimpleNamespace) -> None:
+    with pytest.raises(ActionError, match="nothing to do"):
+        apply_suggestion(suggestion(current=None, proposed=None))
+    target.update.assert_not_called()
+
+
+def test_apply_reads_live_version_before_and_after_update(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    calls: list[str] = []
+    target.update.return_value.run.side_effect = lambda: calls.append("update")
+    mocker.patch.object(
+        actions,
+        "current_live_version_uuid",
+        side_effect=lambda *a: calls.append("version") or APPLIED,
+    )
+    with pytest.raises(ActionError, match="no new version was recorded"):
+        apply_suggestion(suggestion())
+    assert calls == ["version", "update", "version"]
+
+
+def test_apply_refuses_without_version_capture(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "capture_enabled", return_value=False)
+    with pytest.raises(ActionError, match="capture is off"):
+        apply_suggestion(suggestion())
+    target.update.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"proposed": -2},
+        {"proposed": True},
+        {"proposed": "60"},
+    ],
+)
+def test_apply_rejects_invalid_values(
+    target: SimpleNamespace, kwargs: dict[str, Any]
+) -> None:
+    with pytest.raises(ActionError):
+        apply_suggestion(suggestion(**kwargs))
+    target.update.assert_not_called()
+
+
+def test_apply_rejects_other_fields_and_types(target: SimpleNamespace) -> None:
+    with pytest.raises(ActionError, match="field"):
+        apply_suggestion(Suggestion("chart", 1, "params", None, 1))
+    with pytest.raises(ActionError, match="object type"):
+        apply_suggestion(Suggestion("dashboard", 1, "cache_timeout", None, 1))
+
+
+def record() -> AppliedChange:
+    return AppliedChange(
+        suggestion(), str(OBJ_UUID), str(APPLIED), str(BASELINE), "2026-12-09"
+    )
+
+
+def test_undo_restores_previous_version(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "current_live_version_uuid", return_value=APPLIED)
+    assert undo(record()) is None
+    target.restore.assert_called_once_with(OBJ_UUID, BASELINE)
+    target.restore.return_value.run.assert_called_once()
+
+
+def test_undo_refuses_after_a_later_edit(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "current_live_version_uuid", return_value=uuid4())
+    with pytest.raises(StaleError, match="changed after"):
+        undo(record())
+    target.restore.assert_not_called()
+
+
+def test_undo_refuses_a_different_object_with_the_same_id(
+    target: SimpleNamespace,
+) -> None:
+    target.obj.uuid = uuid4()
+    with pytest.raises(actions.ActionNotFoundError):
+        undo(record())
+    target.restore.assert_not_called()
+
+
+# ---- measure ---------------------------------------------------------------
+
+NOW = datetime(2026, 12, 9, 12, 0)
+SINCE = NOW - timedelta(days=2)
+
+
+@pytest.fixture
+def logs(session: Session, target: SimpleNamespace) -> Session:
+    Log.__table__.create(session.get_bind())
+    return session
+
+
+def add_events(session: Session, at: datetime, count: int, **fields: Any) -> None:
+    for _ in range(count):
+        session.add(
+            Log(
+                action="ChartDataRestApi.data",
+                slice_id=1,
+                dttm=at,
+                json=json.dumps(fields),
+            )
+        )
+    session.flush()
+
+
+def test_measure_compares_same_hours_of_the_previous_week(logs: Session) -> None:
+    week_ago = SINCE - timedelta(weeks=1)
+    # Before: half the queries miss at ~200 ms.
+    add_events(logs, week_ago + timedelta(hours=1), 20, query_ms=[200.0])
+    add_events(logs, week_ago + timedelta(hours=2), 20, is_cached=[True])
+    # Outside both windows: ignored.
+    add_events(logs, SINCE - timedelta(days=1), 50, query_ms=[900.0])
+    # After: per-query fields, mostly hits.
+    add_events(logs, SINCE + timedelta(hours=1), 5, query_ms=[100.0], is_cached=[None])
+    add_events(
+        logs,
+        SINCE + timedelta(hours=2),
+        35,
+        query_ms=[None],
+        cache_age_s=[30],
+        is_cached=[True],
+    )
+
+    result = measure("chart", 1, SINCE, now=NOW)
+
+    assert result["status"] == "ok"
+    assert result["before"]["start"] == week_ago.isoformat()
+    assert result["before"]["end"] == (NOW - timedelta(weeks=1)).isoformat()
+    assert (result["before"]["hits"], result["before"]["misses"]) == (20, 20)
+    assert (result["after"]["hits"], result["after"]["misses"]) == (35, 5)
+    assert result["before"]["miss_query_ms_samples"] == 20
+    assert result["change"]["hit_rate"] == pytest.approx(0.375)
+    assert result["change"]["miss_query_ms_p50"] == pytest.approx(-100.0)
+    assert result["change"]["samples"] == {"before": 40, "after": 40}
+
+
+def test_measure_reports_not_enough_data(logs: Session) -> None:
+    add_events(logs, SINCE + timedelta(hours=1), 40, is_cached=[True])
+    add_events(logs, SINCE - timedelta(weeks=1), 5, is_cached=[None])
+
+    result = measure("chart", 1, SINCE, now=NOW)
+
+    assert result["status"] == "not_enough_data"
+    assert "Fewer than" in result["reason"]
+    assert "change" not in result
+    assert result["before"]["requests"] == 5
+
+
+def test_measure_with_empty_logs(logs: Session) -> None:
+    result = measure("chart", 1, SINCE, now=NOW)
+    assert result["status"] == "not_enough_data"
+    assert "logs table may be empty" in result["reason"]
+
+
+def test_measure_reports_truncated_window(logs: Session, mocker: MockerFixture) -> None:
+    mocker.patch.object(actions, "ROW_LIMIT", 10)
+    add_events(logs, SINCE + timedelta(hours=1), 10, is_cached=[True])
+    result = measure("chart", 1, SINCE, now=NOW)
+    assert result["after"]["truncated"]
+    assert result["status"] == "not_enough_data"
+
+
+@pytest.mark.parametrize(
+    "record, outcome",
+    [
+        ({"async_submitted": True}, (0, 1, 0, [])),
+        ({"is_cached": True}, (1, 0, 0, [])),
+        ({"is_cached": [True, None]}, (1, 1, 0, [])),
+        # A re-query keeps is_cached true; query_ms decides.
+        ({"is_cached": [True], "query_ms": [12.5]}, (0, 1, 0, [12.5])),
+        ({"query_ms": [None], "cache_age_s": [None]}, (0, 0, 1, [])),
+        ({}, (0, 0, 1, [])),
+    ],
+)
+def test_query_outcomes(record: dict[str, Any], outcome: tuple[Any, ...]) -> None:
+    assert actions._query_outcomes(record) == outcome
+
+
+# ---- round trip on real version history -------------------------------------
+
+
+@pytest.fixture
+def capture_session(app: SupersetApp) -> Iterator[Session]:
+    Model.metadata.create_all(db.engine)
+    yield db.session()
+    db.session.remove()
+    Model.metadata.drop_all(db.engine)
+
+
+@pytest.mark.parametrize(
+    "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
+)
+def test_apply_and_undo_round_trip(capture_session: Session) -> None:
+    dataset = SqlaTable(
+        table_name="events",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+    user = security_manager.user_model(
+        username="admin", first_name="a", last_name="b", email="a@b.c"
+    )
+    capture_session.add_all([dataset, user])
+    capture_session.commit()
+    dataset_id = dataset.id
+
+    with (
+        override_user(user),
+        patch.object(security_manager, "raise_for_editorship"),
+        patch.object(security_manager, "can_access_all_datasources", return_value=True),
+        patch.object(security_manager, "can_access_all_databases", return_value=True),
+    ):
+        applied = apply_suggestion(
+            Suggestion("dataset", dataset_id, "cache_timeout", None, 3600)
+        )
+        capture_session.expire_all()
+        assert capture_session.get(SqlaTable, dataset_id).cache_timeout == 3600
+        assert UUID(applied.restore_version_uuid) != UUID(applied.applied_version_uuid)
+
+        assert undo(applied) is None
+        capture_session.expire_all()
+        assert capture_session.get(SqlaTable, dataset_id).cache_timeout is None
+
+        # The restore is a new version, so undoing twice is refused.
+        with pytest.raises(StaleError):
+            undo(applied)
