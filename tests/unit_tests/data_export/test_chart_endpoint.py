@@ -254,15 +254,55 @@ def test_a_time_comparison_chart_says_so_too(
 def test_a_plain_chart_gets_no_note(
     session: Session, client: Any, full_api_access: None, queued: MagicMock
 ) -> None:
-    """Nothing is omitted, so saying something would be noise."""
+    """Nothing is omitted and nothing bounds it, so saying something would be
+    noise."""
     context = (
         ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
     )
     context.queries = [_only_query()]
 
-    _post(client)
+    _post(client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"]}]})
 
     assert "partial_note" not in queued.call_args.kwargs["payload"]
+
+
+def test_a_chart_with_its_own_row_limit_says_so(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """The chart's own limit is kept, so "export all rows" can hand back far
+    fewer rows than the query has. The Row limit control carries a default
+    most charts never change, so leaving it unsaid makes the export look
+    broken rather than the chart look configured."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query()]
+
+    _post(
+        client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"], "row_limit": 10_000}]}
+    )
+
+    note = queued.call_args.kwargs["payload"]["partial_note"]
+    assert "10,000 rows" in note
+    assert "Raise or clear" in note
+
+
+def test_the_row_limit_is_named_alongside_what_is_omitted(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """Both facts matter, and one must not displace the other."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.queries = [_only_query(post_processing=[{"operation": "prophet"}])]
+
+    _post(
+        client, {**QUERY_CONTEXT, "queries": [{"columns": ["a"], "row_limit": 10_000}]}
+    )
+
+    note = queued.call_args.kwargs["payload"]["partial_note"]
+    assert "forecast values" in note
+    assert "10,000 rows" in note
 
 
 def test_a_post_processed_result_is_refused_with_an_explanation(
