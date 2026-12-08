@@ -234,13 +234,15 @@ msgstr "% o te tapeke rārangi"
 msgid "% of total"
 msgstr "% o te katoa"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s of %(parent)s %(id)s"
-msgstr ""
+msgstr "Ngā %(children)s o %(parent)s %(id)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s shown per %(parent)s"
-msgstr ""
+msgstr "%(children)s ka kitea i ia %(parent)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -277,15 +279,19 @@ msgstr ""
 "Kāore e taea te whakamahi i te %(dialect)s hei puna raraunga mō ngā take "
 "haumaru."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
 msgstr ""
+"Kāore te %(engine)s e tautoko i te whakarite tātari partition, nō reira "
+"kāore ngā tūmomo kōwhiri e whakaatu ana i ngā tātari ki te pou partition."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (pae raraunga \"%%(name)s\")"
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
@@ -301,9 +307,10 @@ msgstr ""
 msgid "%(label)s file"
 msgstr "kōnae %(label)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
-msgstr ""
+msgstr "%(loaded)s o %(total)s %(children)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -373,9 +380,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d hēkona"
 msgstr[1] "%(num)d hēkona"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(number)s %(name)s"
-msgstr ""
+msgstr "%(number)s %(name)s"
 
 #, python-format
 msgid "%(object)s does not exist in this database."
@@ -395,11 +403,14 @@ msgstr ""
 "%(prefix)sKua tapahia ngā hua ki %(row_count)s raina nā te here o te "
 "mahara."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "%(reason)s Ask the asset owner or an administrator for the required "
 "access, then retry."
 msgstr ""
+"%(reason)s Pātai i te kaiwhakarite taonga rānei i te kaiwhakahaere mō te "
+"urunga e hiahiatia ana, ka whakamātau anō."
 
 #, python-format
 msgid ""
@@ -415,18 +426,20 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d rārangi i whakahokia mai"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(start)s to %(end)s of %(total)s"
-msgstr ""
+msgstr "%(start)s ki %(end)s o %(total)s"
 
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s hei utu mō \"%(undefinedParameter)s\"?"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s"
 
 # Machine-corrected via repair_i18n.py (claude-sonnet-4-6) [restored
 # placeholder]
@@ -444,26 +457,30 @@ msgstr ""
 msgid "%s %s"
 msgstr "%s%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Bot installation required)"
-msgstr ""
+msgstr "%s (Me whakauru i te Bot)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Draft)"
-msgstr ""
+msgstr "%s (Draft)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Unavailable)"
-msgstr ""
+msgstr "%s (Kāore e wātea)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (kape mai i %s)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (semantic view, not selectable)"
-msgstr ""
+msgstr "%s (view semantika, kāore e taea te kōwhiri)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -568,9 +585,10 @@ msgstr[1] "%s tūtohi kua pāngia"
 msgid "%s aggregates(s)"
 msgstr "%s whakaarotau"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s change(s)"
-msgstr ""
+msgstr "%s huringa"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -634,17 +652,20 @@ msgstr[1] ""
 "Ko ngā rawa whakawhirinaki e %s kāore e kitea e koe. Pātai atu ki tētahi "
 "kaiwhakahaere mō te āwhina."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s details"
-msgstr ""
+msgstr "%s ngā whakamārama"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expired"
-msgstr ""
+msgstr "%s kua mutu te wā"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expires soon"
-msgstr ""
+msgstr "%s ka mutu te wā i tētahi wā iho nei"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -665,9 +686,10 @@ msgstr[1] "%s rārangi"
 msgid "%s imported"
 msgstr "I kawemai a %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s is required"
-msgstr ""
+msgstr "%s e hiahiatia ana"
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -815,13 +837,15 @@ msgstr "%s Kua Tīpakohia"
 msgid "%s updated"
 msgstr "%s kua whakahouhia"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · ascending"
-msgstr ""
+msgstr "%s · te huringa ki runga"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · descending"
-msgstr ""
+msgstr "%s · te huringa ki raro"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -960,8 +984,10 @@ msgstr ""
 " tonu mēnā ka whakakore koe i ō pihikete, ka huri rawa rānei i ngā "
 "pūtirotiro.\n"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "-----BEGIN PRIVATE KEY-----"
-msgstr ""
+msgstr "-----BEGIN PRIVATE KEY-----"
 
 #, fuzzy, python-format
 msgid "... and %d more"
@@ -1351,8 +1377,10 @@ msgstr "Kōwhiri tīwae hei poroporo hei rā"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "He rārangi māmā-wehea o ngā hanga e whakāetia ana ngā kōnae ki te tukuake."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "He kī destination Teams kua whakarite e hiahiatia"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1370,11 +1398,17 @@ msgstr ""
 " i ngā āpure, i ngā uara rongoā rānei. Mēnā e aro ana ki tētahi atu "
 "tirohanga pūtaketake, tangohia tēnei hoahoa i tōna whānuitanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
 msgstr ""
+"Kua raru tētahi mahi pūmanawa rorohiko. Whakamātau i te hononga pūmanawa "
+"rorohiko destination, ā, tirohia āna kōrero whakawhitiwhiti me āna mana. "
+"Ki te raru tonu, whakapā atu ki te kaiwhakahaere me te whakamātau i raro "
+"nei."
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "E hiahiatia ana he tauranga pātengi raraunga ina hono mā te SSH Tunnel."
@@ -1610,11 +1644,16 @@ msgstr "He URL ka taea te pānui mō tō papatohu"
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "He tohutoro ki te whirihora [Wā], me te aro ki te māeneene"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
 msgstr ""
+"Kāore te pūmanawa rorohiko, te hanganga, te tēpu rānei e kitea. Tirohia "
+"me kei te hononga destination tēnei, me te taea e te akauneti pūmanawa "
+"rorohiko te uru atu ki a ia, ka whakahoki i te mahi."
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1630,8 +1669,10 @@ msgstr ""
 msgid "A rule with this name already exists."
 msgstr "Kua whai wāhi kē tētahi ture me tēnei ingoa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "A saved query with this name already exists"
-msgstr ""
+msgstr "Kei te whai atu tētahi pātai kua tiakina me tēnei ingoa"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1759,11 +1800,15 @@ msgstr ""
 msgid "A-Z"
 msgstr "kī a-z"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI"
-msgstr ""
+msgstr "AI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI assistant"
-msgstr ""
+msgstr "Kaiāwhina AI"
 
 #, fuzzy
 msgid "AND"
@@ -1806,20 +1851,30 @@ msgstr "AQE"
 msgid "AUG"
 msgstr "HER"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "AWS Access Key ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "AWS Secret Access Key"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS access key ID"
-msgstr ""
+msgstr "AWS access key ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AWS region, e.g. us-east-1"
-msgstr ""
+msgstr "Rohe AWS, pēnei i te us-east-1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS secret access key"
-msgstr ""
+msgstr "AWS secret access key"
 
 #, fuzzy
 msgid "Aborted"
@@ -1863,11 +1918,17 @@ msgstr "Mahinga"
 msgid "Active"
 msgstr "Hohe"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Active alerts and reports may stop delivering if their execution account "
 "is not an Admin or dashboard editor. Check the accounts running those "
 "schedules before unpublishing."
 msgstr ""
+"Ka taea te mutu te tuku i ngā pānui me ngā pūrongo me te mea kāore te "
+"akauneti whakahaere he Kaiwhakahaere rānei he kaiwhakahaere dashboard "
+"rānei. Tirohia ngā akauneti e whakahaere ana i ngā whakarite i mua i te "
+"whakakore i te whakaputa."
 
 msgid "Actual Values"
 msgstr "Uara Tūturu"
@@ -1948,8 +2009,10 @@ msgstr "Tāpiri Mono"
 msgid "Add a dataset"
 msgstr "Tāpiri rārangi raraunga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add a datasource"
-msgstr ""
+msgstr "Tāpiri puna raraunga"
 
 msgid "Add a new tab"
 msgstr "Tāpiri ripa hou"
@@ -1989,8 +2052,10 @@ msgstr "Tāpiri papa tohu"
 msgid "Add another notification method"
 msgstr "Tāpiri tikanga whakamōhio anō"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add at least one level."
-msgstr ""
+msgstr "Tāpiri kia hiahiatia tētahi taumata rānei."
 
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr ""
@@ -2083,14 +2148,18 @@ msgstr "Tāpiri tātari"
 msgid "Add group"
 msgstr "Tāpiri rōpū"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add interval bounds above to configure colors here."
-msgstr ""
+msgstr "Tāpiri ngā taeāwhiti i runga kia whakarite ai ngā tae i konei."
 
 msgid "Add item"
 msgstr "Tāpiri mea"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add level"
-msgstr ""
+msgstr "Tāpiri taumata"
 
 msgid "Add metric"
 msgstr "Tāpiri ine"
@@ -2123,8 +2192,10 @@ msgstr "Tāpiri, whakatika rānei i ngā tātari"
 msgid "Add or edit filters and controls"
 msgstr "Tāpiri, whakatika rānei i ngā tātari"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add ranges above to configure their colors here."
-msgstr ""
+msgstr "Tāpiri ngā whānuitanga i runga kia whakarite ai ngā tae i konei."
 
 #, fuzzy
 msgid "Add report"
@@ -2181,11 +2252,12 @@ msgstr "Kua Tāpiritia"
 msgid "Added %s '%s'"
 msgstr "Kua tāpiria te %s '%s'"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Added %s widget"
 msgid_plural "Added %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Kua tāpiri %s widget"
+msgstr[1] "Kua tāpiri %s widget"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2390,9 +2462,11 @@ msgstr ""
 msgid "Alert"
 msgstr "Matohi"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Alert \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "Kua whakaoho i te pānui \"%(alertName)s\" i te pai"
 
 msgid "Alert Triggered, In Grace Period"
 msgstr "Matohi Kua Whakaohongia, I roto i te Wā Aroha"
@@ -2406,8 +2480,12 @@ msgstr "Ihirangi matohi"
 msgid "Alert ended grace period."
 msgstr "Matohi kua mutu te wā aroha."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Alert execution failed. Contact the alert owner for details."
 msgstr ""
+"Kua hinga te whakatinana o te pānui. Whakapā atu ki te kaiwhakarite pānui"
+" mō te whakamārama."
 
 msgid "Alert failed"
 msgstr "I rahua te matohi"
@@ -2558,12 +2636,19 @@ msgstr "Tātari katoa"
 msgid "All groupable columns"
 msgstr "Ngā tīwai katoa e taea ai te whakarōpū"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "All levels come from this dataset. Each child row is linked to its "
 "parent. Parent columns must be the same on every row. Child level columns"
 " must be the same on every dataset row for one child ID; otherwise the "
 "count and Load more can disagree."
 msgstr ""
+"Mai i tenei rārangi raraunga ngā taumata katoa. He hono tētahi rārangi "
+"tamariki ki tōna matua. Me tūturu ngā rārangi matua ki ngā rārangi katoa."
+" Me tūturu ngā rārangi taumata tamariki ki ngā rārangi katoa o te rārangi"
+" raraunga mō tētahi tamariki ID rānei; ki te kore, ka hapa te tauira me "
+"te 'Pānui ake'."
 
 msgid "All panels"
 msgstr "Papa katoa"
@@ -2891,9 +2976,10 @@ msgstr "I puta he hapa i te tiki uara kaiwhakatika: %s"
 msgid "An error occurred while fetching function names."
 msgstr "I puta he hapa i te tikitanga o ngā ingoa taumahi."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "An error occurred while fetching modifiers: %s"
-msgstr ""
+msgstr "Kua puta he hapa i te tiki mai i ngā whakarerekētanga: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -3090,10 +3176,14 @@ msgstr "Kei te haere kē he kaweake mō tēnei papatohu."
 msgid "An unexpected error occurred"
 msgstr "I puta he hapa ohorere"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "An unexpected error occurred. Contact an administrator with this "
 "reference and the time of the import."
 msgstr ""
+"Kua puta he hapa e kore e tūpato. Whakapā atu ki te kaiwhakahaere me "
+"tenei whakamātau me te wā o te whakauru."
 
 msgid "Anchor to"
 msgstr "Punga ki"
@@ -3353,8 +3443,10 @@ msgstr ""
 "Whakaūruhia he CSS ritenga ki te papa tiaki. Whakamahia ngā ingoa "
 "akomanga, ngā kōwhiringa huānga rānei hei āpiti ki ngā waahanga motuhake."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply date filter to children"
-msgstr ""
+msgstr "Whakaū i te tātaritanga rā ki ngā tamariki"
 
 msgid "Apply filters"
 msgstr "Whakahaeretia ngā tātari"
@@ -3362,8 +3454,10 @@ msgstr "Whakahaeretia ngā tātari"
 msgid "Apply metrics on"
 msgstr "Whakahaeretia ngā ine ki"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply the level 1 date range to this level's time column."
-msgstr ""
+msgstr "Whakaū i te rārangi rā o te taumata 1 ki te rārangi wā o tēnei taumata."
 
 msgid "April"
 msgstr "Paenga-whāwhā"
@@ -3416,11 +3510,17 @@ msgstr "I tuhia te %s tūemi; i muku tūturu te %s tirohanga kupu-tikanga"
 msgid "Archived by"
 msgstr "Tuhia e"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Archived charts and dashboards may still depend on this dataset, "
 "including assets you cannot view. Archiving or permanently deleting this "
 "dataset can prevent those assets from working after they are recovered."
 msgstr ""
+"Ka taea te whai tonu i tenei rārangi raraunga ngā tūtohi me ngā dashboard"
+" kua kōpaki, tae atu ki ngā taonga e kore e taea e koe te kite. Ka taea "
+"te whakakore i te mahi o aua taonga ina whakarite pehea rānei ki te "
+"whakakore tonu i tenei rārangi raraunga ina whakarerea rātou."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3462,8 +3562,10 @@ msgstr "Kei te tino hiahia koe ki te muku i %s kua tīpakohia?"
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "Kei te tino hiahia koe ki te muku i ngā tohu kua tīpakohia?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Are you sure you want to delete the selected canvases?"
-msgstr ""
+msgstr "Kei te whakarite koe me whakakore i ngā kānava kua kōwhiria?"
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "Kei te tino hiahia koe ki te muku i ngā kauwhata kua tīpakohia?"
@@ -3581,12 +3683,17 @@ msgstr ""
 msgid "Arrow"
 msgstr "Pere"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
 msgstr ""
+"Pātai i te kaiwhakahaere kia tuku i te %(permission)s ki a koe mō te "
+"%(resource)s."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Ask the chat to add widgets to it."
-msgstr ""
+msgstr "Pātai i te kōrerorero kia tāpiri i ngā widget ki a ia."
 
 msgid "Assign a set of parameters as"
 msgstr "Tūtohua tētahi huinga tawhā hei"
@@ -3602,20 +3709,26 @@ msgstr "Ngā whakatūpato me ngā pūrongo e pā ana"
 msgid "Asynchronous query execution"
 msgstr "Whakatutukitanga pātai kore-hangarite"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Athena work group to run queries against"
-msgstr ""
+msgstr "Rōpū mahi a Athena hei whakatinana i ngā pātai"
 
 msgid "Attribution"
 msgstr "Whakatuakī"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Audit info"
-msgstr ""
+msgstr "Whakamātau kōrero"
 
 msgid "August"
 msgstr "Hereturikōkā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Authentication method"
-msgstr ""
+msgstr "Arataki whakaū"
 
 #, fuzzy
 msgid "Authorization Request URI"
@@ -3747,8 +3860,10 @@ msgstr "Hoki"
 msgid "Back to all"
 msgstr "Hoki ki te katoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Back to current"
-msgstr ""
+msgstr "Hoki ki te rārangi o te wā nei"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3784,8 +3899,10 @@ msgstr "Ahunga pae"
 msgid "Base"
 msgstr "Pūtake"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Base background"
-msgstr ""
+msgstr "Papa tūāpapa"
 
 msgid "Base exponent"
 msgstr "Pūmahi pūtake"
@@ -3857,10 +3974,14 @@ msgstr "Tau Nui me te Whakatairite Wā"
 msgid "Big Number with Trendline"
 msgstr "Tau Nui me te Rārangi Ia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
 msgstr ""
+"Kua riro i te BigQuery te rārangi o ngā kaupapa. Whakatauria ake i muri "
+"atu, me te pātuitanga rānei ki te Google Cloud mō te whakataunga rārangi."
 
 msgid "Bins"
 msgstr "Pouaka"
@@ -3875,8 +3996,10 @@ msgstr "PŪRUHI"
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "Poraka %(block_num)s o %(block_count)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Border"
-msgstr ""
+msgstr "Tapa"
 
 msgid "Border color"
 msgstr "Tae tapa"
@@ -3982,8 +4105,10 @@ msgstr "Rohe mō te tukutuku-Y tuarua. Ka mahi anake ina whakahohe i ngā rohe"
 msgid "Box Plot"
 msgstr "Kauwhata Pouaka"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Break"
-msgstr ""
+msgstr "Whakatere rārangi"
 
 msgid "Breakdowns"
 msgstr "Wāwāhi"
@@ -4215,10 +4340,14 @@ msgstr "Momo tatauranga"
 msgid "Calendar Heatmap"
 msgstr "Mahere Wera Maramataka"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
 msgstr ""
+"Kāore te 'Calendar Heatmap' e tautokohia i ngā tirohanga semantika i te "
+"wā nei. Whakamahia he tūtohi Line rānei ko tētahi Bar."
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "Kāore e taea te neke i te ripa taumata runga ki ngā ripa whakawhāiti"
@@ -4264,15 +4393,21 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr "Kāore e taea te uru ki te pātai"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
 msgstr ""
+"Kāore e taea te whakakohe i ngā pūtakake i te rārangi rānei: ehara tētahi"
+" %(column)s i te tau."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Cannot compute percentages over the row limit: the result has no "
 "%(columns)s column."
 msgstr ""
+"Kāore e taea te whakarite i ngā pūrua i runga i te taumata rāwemi: kāore "
+"he kōrua %(columns)s i te tukunga."
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr ""
@@ -4297,8 +4432,10 @@ msgstr ""
 "/api/v1/dataset/<uuid>/restore) ka mau tonu ngā huinga raraunga, engari e"
 " kore tonu e taea te muku i te pātengi raraunga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cannot delete semantic views"
-msgstr ""
+msgstr "Kāore e taea te whakakore i ngā tirohanga semantika"
 
 #, fuzzy
 msgid "Cannot delete system themes"
@@ -4346,23 +4483,35 @@ msgstr "Kāore e taea te whakakomo māhoe ki roto i ngā māhoe taunoa"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "Kāore e taea te poroporo i te aho wā [%(human_readable)s]"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas"
-msgstr ""
+msgstr "Kānuvasi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be created."
-msgstr ""
+msgstr "Kāore i taea te hanga i te kānuvasi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be deleted."
-msgstr ""
+msgstr "Kāore i taea te whakakore i te kānuvasi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be updated."
-msgstr ""
+msgstr "Kāore i taea te whakahou i te kānuvasi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas parameters are invalid."
-msgstr ""
+msgstr "He hē ngā parameter o te kānuvasi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvases"
-msgstr ""
+msgstr "Ngā kānuvasi"
 
 #, fuzzy
 msgid "Captcha"
@@ -4536,22 +4685,28 @@ msgstr "I whakarerekeahia e"
 msgid "Changed color palette"
 msgstr "I whakarerekētia te pīataata tae"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed details"
-msgstr ""
+msgstr "Ngā whakamāramatanga kua huri"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "I whakarerekētia te tātari i '%s'"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed filter scopes"
-msgstr ""
+msgstr "Ngā whakahau tātari kua huri"
 
 msgid "Changed on"
 msgstr "I whakarerekeahia i"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed settings"
-msgstr ""
+msgstr "Ngā tautuhinga kua huri"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4594,8 +4749,10 @@ msgstr ""
 msgid "Changing this Dashboard is forbidden"
 msgstr "He tapu te whakarereke i tēnei Papatohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this canvas is forbidden"
-msgstr ""
+msgstr "Kua rāhui te huri i tēnei kānuvasi"
 
 msgid "Changing this chart is forbidden"
 msgstr "He tapu te whakarereke i tēnei kauwhata"
@@ -4644,8 +4801,10 @@ msgstr "He tapu te whakarereke i tēnei rārangi raraunga"
 msgid "Changing this theme is forbidden"
 msgstr "Kāore e whakaaetia te whakarerekē i tēnei kaupapa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this widget is forbidden."
-msgstr ""
+msgstr "Kua rāhui te huri i tēnei widget."
 
 msgid "Character to interpret as decimal point"
 msgstr "Pūāhua hei whakamāori hei tohu ira"
@@ -4711,9 +4870,10 @@ msgstr "Kua tiakina te kauwhata [%s]"
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr "I tāpiritia te kauwhata [%s] ki te papatohu [%s]"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Chart archived: %s"
-msgstr ""
+msgstr "Kua whakarāpeti te tātari: %s"
 
 msgid "Chart cache timeout"
 msgstr "Wā kore-mahi keteroki kauwhata"
@@ -4812,8 +4972,10 @@ msgstr "Taitara kauwhata"
 msgid "Chart type"
 msgstr "Taitara kauwhata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Chart type must be a string."
-msgstr ""
+msgstr "Me he string te momo tātari."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -4867,11 +5029,16 @@ msgstr "Tirohia tēnei kauwhata: "
 msgid "Check out this dashboard: "
 msgstr "Tirohia tēnei papatohu: "
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
 msgstr ""
+"Tirohia te pūrere whakauru me ngā tautuhinga hononga o te uunga. Ki te "
+"haere tonu te raru, whakapā atu ki te kaiwhakahaere me te hapa me te wā o"
+" te whakauru."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4898,8 +5065,10 @@ msgstr ""
 msgid "Checking for affected charts and dashboards…"
 msgstr "E tirotiro ana i ngā tūtohi me ngā papatohu kua pāngia…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Checking which charts will be removed…"
-msgstr ""
+msgstr "E tirohia ana he aha ngā tātari ka whakakoretia…"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4987,8 +5156,12 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "Kōwhiria e hia ngā tāpanga aho-X hei whakaatu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose how many children to load at a time for each parent."
 msgstr ""
+"Kōwhiria he aha te maha o ngā tamariki ka whakakāinga i te wā kotahi mō "
+"ia matua."
 
 msgid "Choose index column"
 msgstr "Kōwhiri tīwae kuputohu"
@@ -5022,31 +5195,49 @@ msgstr "Kōwhiri ingoa hīti"
 msgid "Choose the annotation layer type"
 msgstr "Kōwhiri te momo papa tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column at this level that matches the parent level's ID."
-msgstr ""
+msgstr "Kōwhiria te kōrua i tēnei taumata e tau ana ki te ID o te taumata matua."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column that identifies an item at this level."
-msgstr ""
+msgstr "Kōwhiria te kōrua e whakaatu ana i te mea i tēnei taumata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the columns shown in this level's table."
-msgstr ""
+msgstr "Whiriwhiria ngā rārangi ka whakaaturia i te tāepa o tēnei taumata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Choose the date or time column that \"Apply date filter to children\" "
 "uses for this level."
 msgstr ""
+"Whiriwhiria te rārangi rā anō te wā ka whakamahia e te \"Whakaū rā ki ngā"
+" tamariki\" mō tēnei taumata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the date or time column used to filter this level."
 msgstr ""
+"Whiriwhiria te rārangi rā anō te wā ka whakamahia hei tātari i tēnei "
+"taumata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the fields shown when an item is expanded."
-msgstr ""
+msgstr "Whiriwhiria ngā kōwhiringa ka whakaaturia ina whakawhānuitia tētahi mea."
 
 msgid "Choose the format for legend values"
 msgstr "Kōwhiri te hōputu mō ngā uara kōrero"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the initial row order for this level."
-msgstr ""
+msgstr "Whiriwhiria te whakarite rārangi tuatahi mō tēnei taumata."
 
 msgid "Choose the position of the legend"
 msgstr "Kōwhiri te tūnga o te kōrero"
@@ -5288,8 +5479,10 @@ msgstr "Katia te hītori putanga"
 msgid "Closing value for each period."
 msgstr "Te uara kati mō ia wā."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cluster"
-msgstr ""
+msgstr "Pūhui"
 
 msgid "Cluster label aggregator"
 msgstr "Kaiwhakaārotau tapanga rāpaki"
@@ -5434,19 +5627,25 @@ msgstr "Tae mō ngā pae kei te taha matau o te hoahoa"
 msgid "Color for breakpoint"
 msgstr "Tohu wehe peeke"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for decrease"
-msgstr ""
+msgstr "Te tae mō te heke"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for increase"
-msgstr ""
+msgstr "Te tae mō te piki"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for interval up to %s"
-msgstr ""
+msgstr "Te tae mō te wāpūtanga ki %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for range up to %s"
-msgstr ""
+msgstr "Te tae mō te pae ki %s"
 
 msgid "Color metric"
 msgstr "Ine tae"
@@ -5466,15 +5665,23 @@ msgstr "Kaupapa tae"
 msgid "Color scheme: %s"
 msgstr "Kaupapa tae: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric decreased from the "
 "comparison value. Defaults to red."
 msgstr ""
+"Te tae ka whakamahia mō te kamupū me ngā tohu i te heke o te metric i te "
+"uara whakatairite. He tae whero te tirohanga matua."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric increased from the "
 "comparison value. Defaults to green."
 msgstr ""
+"Te tae ka whakamahia mō te kamupū me ngā tohu i te piki o te metric i te "
+"uara whakatairite. He tae kākāriki te tirohanga matua."
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -5622,9 +5829,10 @@ msgstr " hei tāpiri i ngā ine"
 msgid "Columns folder can only contain column items"
 msgstr "Ko te kōpaki tīwae ka taea anake te pupuri i ngā mea tīwae"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Columns mapped to the same target: %(columns)s"
-msgstr ""
+msgstr "Ngā rārangi kua whakamauria ki te taumana kotahi: %(columns)s"
 
 #, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
@@ -5855,8 +6063,10 @@ msgstr "Whirihora i tēnei papatohu hei tāmau ki tētahi taupānga tukutuku o w
 msgid "Configure your how you overlay is displayed here."
 msgstr "Whirihora i te whakaaturanga o tō kōpaki ki konei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Configured"
-msgstr ""
+msgstr "Whakaritea"
 
 #, fuzzy
 msgid "Confirm"
@@ -5933,8 +6143,10 @@ msgstr "He pai te tūhononga!"
 msgid "Contact the report owner for error details."
 msgstr "Whakapā atu ki te rangatira o te pūrongo mō ngā taipitopito hapa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Container background"
-msgstr ""
+msgstr "Te papamārama o te pātaka"
 
 #, fuzzy
 msgid "Contains"
@@ -6146,23 +6358,35 @@ msgstr ""
 "whakawhirinaki ana ki ngā %s kua tīpakohia. Tērā pea ka pakaru ngā tūtohi"
 " me ngā papatohu mēnā ka mukua."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
+"Kāore i taea te tirotiro i ngā tātai ka tangoa. Mā te whakaora pea ka "
+"tango ngā tātai i muri i tēnei putanga."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
 msgstr ""
+"Kāore i taea te whakakari i ngā pūtakake i runga i te taumata rārangi: "
+"%(error)s"
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "Kāore i taea te hono ki te pātengi raraunga: \"%(database)s\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not enrich the controls for this widget; showing the default form. "
 "See the server logs for details."
 msgstr ""
+"Kāore i taea te whakawhānui i ngā whakahaere mō tēnei widget; ka "
+"whakaaturia te huarahi matua. Tirohia ngā pūrangi tūāpapa mō ngā kōrero "
+"whakamārama."
 
 msgid "Could not fetch all saved charts"
 msgstr "Kāore i taea te tiki i ngā kauwhata katoa kua tiakina"
@@ -6172,9 +6396,12 @@ msgstr "Kāore i taea te tiki i ngā kauwhata katoa kua tiakina"
 msgid "Could not find %s"
 msgstr "Kāore i kitea a %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
 msgstr ""
+"Kāore i taea te whakauru i %(asset)s. %(recovery)s Whakapānga: "
+"%(reference)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -6199,9 +6426,10 @@ msgstr ""
 "Kāore i taea te uta i te raraunga meta mō tēnei whirihora; e whakaaturia "
 "ana te puka taunoa. Tirohia ngā rangitaki tūmau mō ngā taipitopito."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "Kāore i taea te whakawhiti i ngā huna i te wāpūtanga: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6236,8 +6464,10 @@ msgstr ""
 "hononga pātengi raraunga. Kāore i whakahaerea te pātai, nā te mea tērā ka"
 " hono hei kaiwhakamahi he."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Could not save this schedule"
-msgstr ""
+msgstr "Kāore i taea te tiaki i tēnei whakaritenga"
 
 msgid "Could not validate the user in the current session."
 msgstr "Kāore i taea te manatoko i te kaiwhakamahi i te wātaka o nāianei."
@@ -6251,9 +6481,10 @@ msgstr ""
 "Kāore i taea te manatoko ko ēhea ngā ine e hototahi ana. E whakaaturia "
 "ana ngā ine katoa."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Couldn't load %s —"
-msgstr ""
+msgstr "Kāore i taea te whakauru i %s —"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6311,8 +6542,10 @@ msgstr "Momo Āpure Whenua"
 msgid "Country Map"
 msgstr "Mahere Whenua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Coverage"
-msgstr ""
+msgstr "Whakaeto"
 
 msgid "Create"
 msgstr "Hanga"
@@ -6415,10 +6648,14 @@ msgstr "Ngā"
 msgid "Cross-filter column"
 msgstr "Korahi tātari-whiti"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Cross-filter will be applied to the charts in this chart's cross-"
 "filtering scope."
 msgstr ""
+"Ka whaitake te cross-filter ki ngā tātari i roto i te whāinga cross-"
+"filtering o tēnei tātari."
 
 msgid "Cross-filtering is not enabled for this dashboard."
 msgstr "Kāore i whakahohengia te tātari-whiti mō tēnei papatohu."
@@ -6722,9 +6959,10 @@ msgstr "Papatohu"
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "Kāore i kitea te papatohu %(dashboard_id)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Dashboard %(id)s not found"
-msgstr ""
+msgstr "Kāore i kitea te Dashboard %(id)s"
 
 #, fuzzy
 msgid "Dashboard Filter"
@@ -6765,8 +7003,10 @@ msgstr "Kāore i taea te whakahou i te whirihora tae papatohu."
 msgid "Dashboard color configuration could not be updated."
 msgstr "Kāore i taea te whakahou i te whirihora tae papatohu."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Dashboard content"
-msgstr ""
+msgstr "Ngā tohu Dashboard"
 
 msgid "Dashboard could not be deleted."
 msgstr "Kāore i taea te muku i te papatohu."
@@ -7277,8 +7517,10 @@ msgstr "Uara Taunoa"
 msgid "Default color"
 msgstr "Kātaloka Taunoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default column expansion depth"
-msgstr ""
+msgstr "Hōhonutanga whakawhānui pou mātāpuna"
 
 #, fuzzy
 msgid "Default datetime column"
@@ -7305,17 +7547,25 @@ msgstr ""
 "Whānui tīwae iti taunoa i ngā pika, ka taea e te whānui tūturu te rahi "
 "ake i tēnei mēnā karekau e hiahiatia e ētahi atu tīwae te wāhi nui"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default row expansion depth"
-msgstr ""
+msgstr "Hōhonutanga whakawhānui rārangi mātāpuna"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default schema (database) to connect to"
-msgstr ""
+msgstr "Schema (pūnaha rorohiko) mātāpuna hei hono ki ai"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default sort"
-msgstr ""
+msgstr "Whakarite mātāpuna"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default time filter"
-msgstr ""
+msgstr "Tātari wā mātāpuna"
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "Me tautuhi te uara taunoa ina pātia \"He uara taunoa tō te Tātari\""
@@ -7519,11 +7769,15 @@ msgstr "Muku i ngā tohu katoa"
 msgid "Delete annotation"
 msgstr "Muku tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas"
-msgstr ""
+msgstr "Muku i te kanapasi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas?"
-msgstr ""
+msgstr "Muku i te kanapasi?"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7581,14 +7835,19 @@ msgstr "Mukua te mea kua tīpakohia"
 msgid "Delete template"
 msgstr "Muku tauira"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Delete the other semantic view, %s? This cannot be undone."
 msgid_plural "Delete the other semantic views, %s? This cannot be undone."
-msgstr[0] ""
+msgstr[0] "Muku i te tātari semantika kē, %s? Kāore e taea te hoki whakamuri i tēnei."
 msgstr[1] ""
+"Muku i ngā tātari semantika kē, %s? Kāore e taea te hoki whakamuri i "
+"tēnei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete the other semantic views?"
-msgstr ""
+msgstr "Muku i ngā tātari semantika kē?"
 
 #, fuzzy
 msgid "Delete theme"
@@ -7625,11 +7884,12 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "Kua mukua %(num)d papa tohu"
 msgstr[1] "Kua mukua %(num)d papa tohu"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %(num)d canvas"
 msgid_plural "Deleted %(num)d canvases"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Kua mukia te kanapasi %(num)d"
+msgstr[1] "Kua mukia ngā kanapasi %(num)d"
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7695,11 +7955,12 @@ msgstr "Kua Mukua %s"
 msgid "Deleted %s item(s)"
 msgstr "Kua mukua te %s tūemi"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %s semantic view"
 msgid_plural "Deleted %s semantic views"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Kua muku i te tātari semantika %s"
+msgstr[1] "Kua muku i ngā tātari semantika %s"
 
 #, fuzzy, python-format
 msgid "Deleted group: %s"
@@ -7841,8 +8102,12 @@ msgstr "Kupu whakamārama ka puta i raro i tō Tau Nui"
 msgid "Deselect all"
 msgstr "Kore-tīpakohia te katoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
+"Whakakore i te kōwhiringa o ngā mea kāore e taea te whakatika, ka "
+"whakamātau anō."
 
 #, fuzzy
 msgid "Design with"
@@ -7853,8 +8118,10 @@ msgstr "Whānui Iti"
 msgid "Detach or delete them first."
 msgstr "Wehea, mukua rānei ēnei i te tuatahi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Detail fields"
-msgstr ""
+msgstr "Ngā pou kōrero whakamārama"
 
 msgid "Details"
 msgstr "Taipitopito"
@@ -8236,17 +8503,25 @@ msgstr ""
 msgid "Draft"
 msgstr "Tuhinga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft dashboard access"
-msgstr ""
+msgstr "Te uru ki te dashboard taketake"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft discarded"
-msgstr ""
+msgstr "Kua whakakore te mahere"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft published"
-msgstr ""
+msgstr "Kua whakaputa te mahere"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft. Only you can see these changes."
-msgstr ""
+msgstr "Mahere. Ko koe anake e kite ana ēnei nekehanga."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -8358,8 +8633,10 @@ msgstr[1] "Taka ngā tīwae/ine ki konei, pāwhiri rānei"
 msgid "Drop a temporal column here or click"
 msgstr "Tukua tētahi tīwae wā ki konei, pāwhiria rānei"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Drop a widget here"
-msgstr ""
+msgstr "Tūria te widget ki konei"
 
 msgid "Drop columns/metrics here or click"
 msgstr "Tukua ngā tīwae/ine ki konei, pāwhiria rānei"
@@ -8475,10 +8752,14 @@ msgstr "Ahunga"
 msgid "Dynamic group by"
 msgstr "KĀORE I RŌPŪNGIA MĀ"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Dynamic group by is not supported on semantic views. Remove this display "
 "control to stop storing it."
 msgstr ""
+"Kāore e tautokona te tautai ā-mātau i runga i ngā tirohanga semantike. "
+"Whakakorehia tenei whakahaere whakaaturanga kia mutu ai te tiaki."
 
 #, fuzzy
 msgid "Dynamic section description"
@@ -8516,8 +8797,10 @@ msgstr "HAPA"
 msgid "ERROR: %s"
 msgstr "HĒ: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Each level needs an id_column"
-msgstr ""
+msgstr "Me he id_column ia tapata"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8595,8 +8878,10 @@ msgstr "Whakatika papa tohu"
 msgid "Edit annotation layer properties"
 msgstr "Whakatika āhuatanga papa tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edit canvas"
-msgstr ""
+msgstr "Whakatika i te kanapasi"
 
 msgid "Edit chart"
 msgstr "Whakatika kauwhata"
@@ -8665,14 +8950,17 @@ msgstr "Ka taea te whakatika"
 msgid "Edited"
 msgstr "Kua Whakatikahia"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Edited %s widget"
 msgid_plural "Edited %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Whakatika i ngā widget %s"
+msgstr[1] "Whakatika i ngā widget %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edited widget content"
-msgstr ""
+msgstr "Ngā kōrero o te widget i whakatikaa"
 
 msgid "Editing 1 filter:"
 msgstr "E whakatika ana i te 1 tātari:"
@@ -8710,8 +8998,10 @@ msgstr "Uta-anō"
 msgid "Elevation"
 msgstr "Teiteitanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Elevation Scale"
-msgstr ""
+msgstr "Tātai Tūnga"
 
 msgid "Email"
 msgstr "Īmēra"
@@ -8758,25 +9048,43 @@ msgstr ""
 msgid "Embedded dashboard could not be deleted."
 msgstr "Kāore i taea te muku i te papatohu tāmau."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "Ngā whakaaturanga manuhiri whakauru"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
 msgstr ""
+"Kāore e tika ana ngā whakaaturanga manuhiri whakauru, e kore rānei he "
+"tino. Whakakāinga katoa ngā waahanga e hiahiatia ana, tētā rā whakakore "
+"kia kore ai e whakarite ngā tirohanga whakauru."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
 msgstr ""
+"Kāore e taea te whakauru atu, te whakarerekē rā anei i ngā whakaaturanga "
+"manuhiri whakauru i te wā e kore ai i whakā te whakawātea whakauru. Wātea"
+" i te mea kua tiakina, tētā rā whakakore."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
 msgstr ""
+"Ko ngā whakaaturanga manuhiri whakauru anake e pā ana ki ngā hononga e "
+"whakamahia ana te OAuth2 me te whakā whakauru i te \"Whakakāwai i te "
+"kaiwhakauru i whakauru\". Whakarite i ngā kōrero manuhiri OAuth2, whakakā"
+" i te whakakāwai, tētā rā whakakore i ngā whakaaturanga whakauru."
 
 msgid "Embedding deactivated."
 msgstr "Tāmau kua whakakore."
@@ -8931,9 +9239,10 @@ msgstr "Me muri te rā mutunga i te rā tīmata"
 msgid "Ends With"
 msgstr "Whānui tapa"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ends with %s."
-msgstr ""
+msgstr "Ka mutu ki a %s."
 
 #, fuzzy, python-format
 msgid "Ends with (ILIKE %x)"
@@ -9032,11 +9341,16 @@ msgstr "Tāuru i te ingoa kaiwhakamahi o te kaiwhakamahi"
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "Tāuru i ngā taipitopito %(dbModelName)s e hiahiatia ana"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
 msgstr ""
+"Whakauru i ngā whakahau e whakaaehia ana e tō whakauru Snowflake, hei "
+"tauira session:role:ANALYST refresh_token. Ki te kore he whakahau "
+"tūranga, ka whakamahia e te Snowflake te tūranga o te kaiwhakauru."
 
 msgid "Enter the unique project id for your database."
 msgstr "Tāuru i te id kaupapa ahurei mō tō pātengi raraunga."
@@ -9368,9 +9682,10 @@ msgstr "Whakawhānui"
 msgid "Expand %s"
 msgstr "Whakawhānuitia %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand %s level(s)"
-msgstr ""
+msgstr "Whakawhānui i te tapata %s"
 
 #, fuzzy
 msgid "Expand All"
@@ -9384,8 +9699,10 @@ msgstr "Whakawhānuitia te JSON"
 msgid "Expand all"
 msgstr "Whakawhānui katoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expand all to level"
-msgstr ""
+msgstr "Whakawhānui katoa ki te tapata"
 
 msgid "Expand data panel"
 msgstr "Whakawhānui papa raraunga"
@@ -9400,9 +9717,10 @@ msgstr "Whakawhānui rārangi"
 msgid "Expand settings"
 msgstr "Whakawhānui tautuhinga"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand to %s"
-msgstr ""
+msgstr "Whakawhānui ki a %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9423,13 +9741,15 @@ msgstr "Whakamātautau"
 msgid "Expired"
 msgstr "Tūhura"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expired %s"
-msgstr ""
+msgstr "Kua mutu te wā o %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expires %s"
-msgstr ""
+msgstr "Ka pāuna %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9451,8 +9771,10 @@ msgstr ""
 msgid "Explore"
 msgstr "Tūhura"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Explore chart"
-msgstr ""
+msgstr "Tirohia te tūtohi"
 
 msgid "Explore the result set in the data exploration view"
 msgstr "Tūhuratia te huinga hua i te tirohanga tūhuratanga raraunga"
@@ -9622,8 +9944,10 @@ msgstr "kāore e taea te noho kau"
 msgid "Expression evaluated — data not checked"
 msgstr "Kua arotakehia te kīanga — kāore ngā raraunga i tirohia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expression is nested too deeply"
-msgstr ""
+msgstr "He tino hōhonu te whakawhitinga o te tauira"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -9693,8 +10017,10 @@ msgstr "Tawhā url taapiri mō te whakamahi i ngā pātai tauira Jinja"
 msgid "Extruded"
 msgstr "Kua whakaputaina"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Extruded (3D)"
-msgstr ""
+msgstr "Whakawhānui (3D)"
 
 msgid "FEB"
 msgstr "HUI"
@@ -9740,9 +10066,10 @@ msgstr "Tārua ki te papatopenga"
 msgid "Failed to create API key"
 msgstr "I rahua te hanga i te pūrongo"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "Kua kore e taea te hanga i te rawea API: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9948,13 +10275,17 @@ msgstr "I rahua te penapena i ngā hua pātai. Tēnā koa ngana anō."
 msgid "Failed to tag items"
 msgstr "I rahua te tohu i ngā mea"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "Kua kore e taea te whakaoho i te whakatūpato \"%(alertName)s\": %(error)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "Kua kore e taea te whakaoho i te pūrongo \"%(alertName)s\": %(error)s"
 
 msgid "Failed to update report"
 msgstr "I rahua te whakahou i te pūrongo"
@@ -10030,11 +10361,15 @@ msgstr "kāore e taea te noho kau"
 msgid "Field is required"
 msgstr "E hiahiatia ana te āpure"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
 msgstr ""
+"Kua ngaro ngā kōnga i te tirohanga semantiki: %(invalid_columns)s. "
+"Whakawhiringa anō i a rātou i te tirohanga semantiki; kua huri rātou i te"
+" ingoa, kei te ngaro rānei."
 
 msgid "File extension is not allowed."
 msgstr "Karekau e whakāetia te toronga kōnae."
@@ -10338,10 +10673,15 @@ msgstr "Hāngai raraunga"
 msgid "Fix the Extra JSON to edit certification"
 msgstr "Whakatikahia te JSON Atu hei whakatika i te whakamana"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
 msgstr ""
+"Whakatika i ngā hapa JSON i raro nei kia taea ai te whakatika i ngā tae i"
+" konei; ka whakakotahi i roto i te tūmatatenga i te wā e noho tika ana te"
+" JSON anō."
 
 msgid ""
 "Fix the trend line to the full time range specified in case filtered "
@@ -10623,8 +10963,10 @@ msgstr "Ingoa katoa"
 msgid "Fullscreen is not supported in this browser."
 msgstr "Kāore anō kia tautokona te keri mā mō tēnei momo kauwhata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Fully expanded"
-msgstr ""
+msgstr "Whakawhānuitia katoa"
 
 msgid "Funnel Chart"
 msgstr "Kauwhata Kōrere"
@@ -10719,8 +11061,10 @@ msgstr ""
 "kua pūranga, hei mukua pūmau rānei, hei pātai rānei ki tētahi "
 "kaiwhakahaere mō te āwhina."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "Haere ki te Secure extra"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10815,11 +11159,16 @@ msgstr "Ingoa rōpū"
 msgid "Group remaining as \"Others\""
 msgstr "Whakaropu i ngā toenga hei \"Ētahi Atu\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
 msgstr ""
+"Kāore e taea te whakakotahi i ngā toetoe hei \"Others\" mō tēnei metirika"
+" i runga i te tirohanga semantika. Whakakore i tēnā, te kōwhiri rānei i "
+"te metirika tāpiritanga, tau, iti rawa, te nui rawa rānei."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10858,11 +11207,15 @@ msgstr "Kāore e taea e te kaiwhakamahi manuhiri te uru ki tēnei pātai"
 msgid "Guest user cannot modify chart payload"
 msgstr "Kāore e taea e te kaiwhakamahi manuhiri te whakarereke i te uta kauwhata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3"
-msgstr ""
+msgstr "H3"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3 Column"
-msgstr ""
+msgstr "Pou H3"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -10870,8 +11223,10 @@ msgstr ""
 msgid "HTTP Path"
 msgstr "Ara HTTP"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "Ka whakamahia te HTTPS hei hono ki te pae wāhi Druid SQL."
 
 #. do-not-translate
 msgid "Handlebars"
@@ -10909,11 +11264,15 @@ msgstr "Te whānui o te Isoline i ngā pika"
 msgid "Height of the sparkline"
 msgstr "Teitei o te rārangi kōhā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon"
-msgstr ""
+msgstr "Hexagon"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon size multiplier (0-1)"
-msgstr ""
+msgstr "Whakawhānui rahi Hexagon (0-1)"
 
 #, fuzzy
 msgid "Hidden"
@@ -10928,13 +11287,20 @@ msgstr "Huna Rārangi"
 msgid "Hide chart description"
 msgstr "Huna whakamārama kauwhata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Hide columns with only null metric values. Keep columns with zeros or "
 "non-empty summaries. This does not change totals or percentages."
 msgstr ""
+"Whakakore i ngā pou e whai uara metirika null anake. Kia mahue ngā pou e "
+"whai ana i ngā zero, te whakarāpopoto e whai kōrero. Kāore tēnei e "
+"whakarerekē i ngā tōpū me ngā pēhenetanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Hide empty columns"
-msgstr ""
+msgstr "Whakakore i ngā pou kore"
 
 msgid "Hide layer"
 msgstr "Huna papa"
@@ -10964,16 +11330,25 @@ msgstr "Te uara teitei mō ia wā."
 msgid "Histogram"
 msgstr "Kauwhata Auau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Histogram is not yet supported on semantic views. Use a Bar or Table "
 "chart with an explicit count metric."
 msgstr ""
+"Kāore anō te Histogram i tautokona i runga i ngā tirohanga semantika. "
+"Whakamahia te tūtohu Bar rānei Tēpu me te metirika tau mārama."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ko]
+#, fuzzy
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
 "partition column, or a time range on a column with a working partition "
 "mapping, and try again."
 msgstr ""
+"Me huri te Hive i tētahi tātari whakarāpoi mō tēnei tāepa. Tāpiri tātari "
+"ki te pouako whakarāpoi, tērā rānei he wātea wā ki tētahi pouako e whai "
+"ana i te whakarāpoi e mahi ana, ā, whakamātau anō."
 
 msgid "Home"
 msgstr "Kāinga"
@@ -10981,8 +11356,12 @@ msgstr "Kāinga"
 msgid "Horizon Chart"
 msgstr "Kauwhata Pae Rangi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
 msgstr ""
+"Kāore te Horizon i tautokona i ngā tirohanga semantika i tēnei wā. "
+"Whakamahia he tātari Line rānei ko te Bar."
 
 msgid "Horizontal"
 msgstr "Whakapae"
@@ -11019,29 +11398,46 @@ msgstr "Tahapa hāora"
 msgid "How do you want to enter service account credentials?"
 msgstr "Me pēhea koe ki te tomo i ngā taipitopito kaute ratonga?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How labels wider than the max width are shortened. \"Truncate\" cuts the "
 "label and adds an ellipsis. \"Break\" wraps the label onto additional "
 "lines."
 msgstr ""
+"Mō te pōtore o ngā tāpae he kaha ake i te kaha nui rawa. Ka whakatau te "
+"\"Truncate\" i te tāpae ka tāpiri i te ellipsis. Ka whakatau te \"Break\""
+" i te tāpae ki ngā rārangi hou."
 
 msgid "How many buckets should the data be grouped in."
 msgstr "Kia hia ngā peeke me rōpū ai ngā raraunga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many column group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level columns (children collapsed)."
 msgstr ""
+"E hia ngā taumata rōpū pouako hei whakaatu i te whakataurea i te "
+"tīmatanga. Kōwhiria te \"Fully expanded\" (0) hei whakaatu i ngā taumata "
+"katoa. Kōwhiria te \"1\" hei whakaatu i ngā pouako matua anake (kua "
+"whakatau ngā tamariki)."
 
 msgid "How many periods into the future do we want to predict"
 msgstr "Kia hia ngā wā ki mua e hiahia ana tātou ki te matapae"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many row group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level rows (children collapsed)."
 msgstr ""
+"E hia ngā taumata rōpū rārangi hei whakaatu i te whakataurea i te "
+"tīmatanga. Kōwhiria te \"Fully expanded\" (0) hei whakaatu i ngā taumata "
+"katoa. Kōwhiria te \"1\" hei whakaatu i ngā rārangi matua anake (kua "
+"whakatau ngā tamariki)."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -11061,8 +11457,10 @@ msgstr ""
 msgid "Huge"
 msgstr "Nui rawa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ID column"
-msgstr ""
+msgstr "Pouako ID"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11095,6 +11493,8 @@ msgstr "Id"
 msgid "Id of root node of the tree."
 msgstr "Id o te pona pākiaka o te rākau."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -11107,6 +11507,17 @@ msgid ""
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
 msgstr ""
+"Ki te Presto rānei ko te Trino, ka whakatinana ngā pātai katoa i te SQL "
+"Lab hei te kaiwhakamahi kei te piri atu i tēnei wā, me whai mana rātou ki"
+" te whakatinana i a rātou. Ki te Hive, ā, me whakatūhia te "
+"hive.server2.enable.doAs, ka whakatinana ngā pātai hei akaunti mahi, "
+"engari ka whakaatu i te kaiwhakamahi kei te piri atu mā te taunakitanga "
+"hive.server2.proxy.user. Ki te Databricks, ka whakamahia te OAuth2 hei "
+"whakaū i te kaiwhakamahi kei te piri atu i tēnei wā. Ki te Snowflake "
+"rānei ko te Google Sheets, ā, me whakarite te whakaū OAuth mō te pūnaha "
+"tuakiri, ka whakatinana ngā pātai hei te kaiwhakamahi kei te piri atu mā "
+"ō rātou taunakitanga OAuth2 ake. Me whakamahia hoki tēnei mō ngā "
+"taunakitanga manuhiri (guest credentials) whakauru i te Snowflake OAuth2."
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "Mēnā kua tohua tētahi ine, ka mahia te kōmaka i runga i te uara ine"
@@ -11279,8 +11690,12 @@ msgstr "I tēnei tirohanga ka taea e koe te mātakitaki i ngā rārangi 25 tuata
 msgid "Inactive"
 msgstr "Hohe"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Include :value in the transform to represent the filter value."
 msgstr ""
+"Whakatauhia te :value i roto i te whakamāoritanga hei whakaatu i te uara "
+"tātari."
 
 msgid "Include Series"
 msgstr "Whakauru Raupapa"
@@ -11429,10 +11844,14 @@ msgstr "Runga mauī"
 msgid "Inside top right"
 msgstr "Runga matau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Install the notification bot in the approved team before delivery. You "
 "can save this alert, but delivery requires an active installation."
 msgstr ""
+"Whakaina te bot whakataki ki te tīma kua whakaae i mua i te tuku. Ka taea"
+" te tiaki i tēnei pānui, engari me whai whakaina kia taea te tuku."
 
 msgid "Intensity"
 msgstr "Kaha"
@@ -11462,8 +11881,10 @@ msgstr "Tīwae Mutunga Wā"
 msgid "Interval bounds"
 msgstr "Rohe wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Interval bounds as percentages"
-msgstr ""
+msgstr "Ngā taeenga o te wātea hei pūtau"
 
 msgid "Interval colors"
 msgstr "Tae wā"
@@ -11507,14 +11928,20 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr "SQL muhu: %(error)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams deployment configuration"
-msgstr ""
+msgstr "Whakapaetanga whakawhanake Teams kua hē"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams recipient configuration"
-msgstr ""
+msgstr "Whakapaetanga kaiwhakawhiti Teams kua hē"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Tree export parent ID column"
-msgstr ""
+msgstr "Pouako ID matua whakauru rākau kua hē"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11532,9 +11959,10 @@ msgstr "Tiwhikete muhu"
 msgid "Invalid color"
 msgstr "Tae wā"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid column or metric name: %(column)s"
-msgstr ""
+msgstr "Ingoa pouako rānei inenga kua hē: %(column)s"
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11570,16 +11998,18 @@ msgstr "Kaiwhakahaere whakakōputu muhu: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "Waehere moni muhu i ngā ine kua tiakina"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid dashboard id: %(id)s"
-msgstr ""
+msgstr "ID dashboard kua hē: %(id)s"
 
 msgid "Invalid date/timestamp format"
 msgstr "Hōputu rā/waitohu muhu"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid default time filter: %(range)s"
-msgstr ""
+msgstr "Tātari wā matua kua hē: %(range)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11686,9 +12116,10 @@ msgstr "Kore e tika ana te tau tātari wā mō te pou %(column)s"
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "He rohe wā muhu mō te resample: %(value)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
-msgstr ""
+msgstr "Wātea wā kua hē mō %(column)s: %(message)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11763,8 +12194,10 @@ msgstr "Take 1000 - He rahi rawa te rārangi raraunga hei pātai."
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Take 1001 - Kei raro i tētahi uta rerekē te pātengi raraunga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
+msgstr "Kua whakaputa, kua whakahokia, kua muta te wā, rānei he mea nō tētahi atu."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -11872,8 +12305,10 @@ msgstr "Kī"
 msgid "Key Prefix"
 msgstr "Kūmua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Key pair"
-msgstr ""
+msgstr "Pūtake rōpū"
 
 msgid "Keyboard shortcuts"
 msgstr "Pokatata papatuhi"
@@ -11901,11 +12336,15 @@ msgstr "Ihirangi Tapanga"
 msgid "Label Line"
 msgstr "Rārangi Tapanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Max Width"
-msgstr ""
+msgstr "Te Kaha Nui Rawa o te Tāpae"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Overflow"
-msgstr ""
+msgstr "Kōpaka Tākupu"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es]
 #, fuzzy
@@ -12254,26 +12693,35 @@ msgstr "Iti ake, ōrite rānei (<=)"
 msgid "Less than (<)"
 msgstr "Iti ake i (<)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s"
-msgstr ""
+msgstr "Tae %(number)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s is missing: %(fields)s."
-msgstr ""
+msgstr "Kua ngaro te Tae %(number)s: %(fields)s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s: %(field)s can't be the level's own ID column."
-msgstr ""
+msgstr "Tae %(number)s: e kore e taea te %(field)s kia te pou ID o te tae tonu."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Level %(number)s: with \"Apply date filter to children\" on, its time "
 "column must be one of its Columns or Detail fields."
 msgstr ""
+"Tae %(number)s: me te \"Whakatau whakaringa rā ki ngā tamariki\" i te "
+"tūnga 'on', me te kounga rā o te wā e tētahi o ōna Pou rānei ko ngā "
+"waahanga Whakamārama."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Levels"
-msgstr ""
+msgstr "Ngā Tae"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -12418,8 +12866,10 @@ msgstr "Tīwae rārangi"
 msgid "Lines encoding"
 msgstr "Whakakohu rārangi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Link"
-msgstr ""
+msgstr "Hononga"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -12427,12 +12877,15 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Kua kape te hono!"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Linked to %(parent)s by"
-msgstr ""
+msgstr "E hono ana ki %(parent)s mā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Linked to parent by"
-msgstr ""
+msgstr "E hono ana ki te matua mā"
 
 #, fuzzy
 msgid "List"
@@ -12476,14 +12929,24 @@ msgstr "Rārangi kua whakahouhia"
 msgid "List view"
 msgstr "Rārangi Kaiwhakamahi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal filters require scalar values"
-msgstr ""
+msgstr "Me ngā uara scalar mō ngā whakaringa literal"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal membership filters require a non-empty list of scalar values"
 msgstr ""
+"Me he rārangi uara scalar kore e maroke mō ngā whakaringa membership "
+"literal"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal substring filters require a string column and value"
 msgstr ""
+"Me he kounga rā o te kupu rā me tētahi uara mō ngā whakaringa substring "
+"literal"
 
 msgid "Live render"
 msgstr "Whakaatu ora"
@@ -12512,9 +12975,10 @@ msgstr "I utaina mai i te keteroki kiko"
 msgid "Loading"
 msgstr "E uta ana..."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Loading %s"
-msgstr ""
+msgstr "E whakaoho ana i %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12540,8 +13004,10 @@ msgstr "E utaina ana ngā momo paparanga kiko…"
 msgid "Loading semantic layers…"
 msgstr "E utaina ana ngā paparanga kiko…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Loading the view shared with you…"
-msgstr ""
+msgstr "E whakaoho ana i te tirohanga i tukuna atu ki a koe…"
 
 #, fuzzy
 msgid "Loading timezones..."
@@ -12684,8 +13150,10 @@ msgstr "Matua"
 msgid "Main navigation"
 msgstr "Whakahihiko"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make draft"
-msgstr ""
+msgstr "Whakatau hei mahere"
 
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
@@ -12697,8 +13165,10 @@ msgstr ""
 msgid "Make the x-axis categorical"
 msgstr "Kia kāwai te tukutuku-x"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make this dashboard a draft?"
-msgstr ""
+msgstr "Whakatau i tēnei dashboard hei mahere?"
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -12849,6 +13319,8 @@ msgstr ""
 "Ka tohu i ngā kauwhata i hangaia mā te kirimana matawhenua MCP kia mau "
 "tonu ai ngā tūmau manatoko a Explore."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12859,6 +13331,15 @@ msgid ""
 "results; a calculated column that casts the value to a timestamp avoids "
 "this."
 msgstr ""
+"E tāmarka ana i te pou hei pou wā mō ngā whakaringa wārange wā me ngā rā "
+"o te wā. Ki te kore te kounga o te pou i te tukunga raraunga he rā rānei "
+"he timestamp, whakatauhia tētahi tauira Datetime i raro i tenei: mō ngā "
+"kupu, ka whakatau ia i te tikanga e tuhia ai ngā uara whakaringa wārange "
+"wā, ā mō ngā tau epoch (epoch_s, epoch_ms, epoch_us), ka huri ia i a "
+"rātou hei timestamp. Kāore te tauira Datetime e huri i tētahi pou kupu, "
+"nō reira i ētahi tukunga raraunga, ka taea te hapa o te rā o te wā ki "
+"runga i a ia, te hoki rānei i ngā huarahi hapa; ko tētahi pou whakaringa "
+"e huri ana i te uara hei timestamp ka whai whaihua i tēnei."
 
 msgid "Markup type"
 msgstr "Momo tohu"
@@ -12883,8 +13364,10 @@ msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "I ōrite ngā rārangi tauira %(rows)s puta noa i te wāhanga %(partitions)s"
 msgstr[1] "I ōrite ngā rārangi tauira %(rows)s puta noa i ngā wāhanga %(partitions)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "Whakatau i te rūmaki hei whakahaere whakawhiti rā."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -12913,8 +13396,10 @@ msgstr "Me nui ake te rohe teitei i te rohe iti"
 msgid "Max bound should be greater than target value"
 msgstr "Me nui ake te rohe teitei i te uara whāwhāinga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Max from metric"
-msgstr ""
+msgstr "Te nui rawa i te mātika"
 
 #, fuzzy
 msgid "Max value"
@@ -12970,15 +13455,23 @@ msgstr ""
 msgid "Maximum value"
 msgstr "Uara rahi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum value on the gauge axis. Ignored when Max from metric returns a "
 "value."
 msgstr ""
+"Te uara nui rawa i runga i te axis o te gauge. Ka kore i te whaihua ina "
+"hoki mai ana tētahi uara i te 'Te nui rawa i te mātika'."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
 "limit."
 msgstr ""
+"Te kaha nui o te whānui (i roto i ngā pīkera) o ia rārangi o te label o "
+"te taitaha. Tukua ki te 0 mō te kore here."
 
 #, fuzzy
 msgid "Maximum width size of the path, in pixels or meters."
@@ -13114,8 +13607,10 @@ msgstr "Te inenga e whakaatuhia ana ki te taha matau o te kauwhata pūrerehua"
 msgid "Metric factor change from `since` to `until`"
 msgstr "Panoni pūwehe ine mai i `since` ki `until`"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Metric for hexagon elevation/color"
-msgstr ""
+msgstr "Metiriki mō te ukitanga/tae o te hexagon"
 
 msgid "Metric for node values"
 msgstr "Ine mō ngā uara pona"
@@ -13240,8 +13735,10 @@ msgstr "Me iti ake te rohe iti i te rohe teitei"
 msgid "Min bound should be smaller than target value"
 msgstr "Me iti ake te rohe iti i te uara whāinga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Min from metric"
-msgstr ""
+msgstr "Te iti rawa mai i te metiriki"
 
 msgid "Min periods"
 msgstr "Wā iti"
@@ -13325,10 +13822,14 @@ msgstr "Uara iti"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "Uara iti mō te tapanga kia whakaaturia i te kauwhata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Minimum value on the gauge axis. Ignored when Min from metric returns a "
 "value."
 msgstr ""
+"Te uara iti rawa i runga i te ao o te gauge. Ka kore e whaitake ina hoki "
+"mai he uara te 'Te iti rawa mai i te metiriki'."
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13465,11 +13966,15 @@ msgstr "Nekehia te mahere ki tēnei tīwhiri →"
 msgid "Move only"
 msgstr "Neke anake"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Move widget"
-msgstr ""
+msgstr "Whakarerekē te widget"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Moved"
-msgstr ""
+msgstr "Kua whakarerekē"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13524,8 +14029,10 @@ msgstr ""
 msgid "Multiplier"
 msgstr "Kaiwhakarea"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Multiplier for hexagon elevation"
-msgstr ""
+msgstr "Te whakanui mō te ukitanga o te hexagon"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -13584,8 +14091,10 @@ msgstr "TAU"
 msgid "Name"
 msgstr "Ingoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name a group of items at this level."
-msgstr ""
+msgstr "Whakatika ingoa mō tētahi rōpū mea i tenei taumata."
 
 msgid "Name is required"
 msgstr "E hiahiatia ana he ingoa"
@@ -13615,8 +14124,10 @@ msgstr "Ingoa o ngā pona whāinga"
 msgid "Name of your tag"
 msgstr "Ingoa o tō tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name one item at this level."
-msgstr ""
+msgstr "Whakatika ingoa mō tētahi mea i tenei taumata."
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13634,10 +14145,15 @@ msgstr "Tohua he ingoa mō tō pātengi raraunga"
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "Ingoa tō kōpaki; hei tāpua i muri ake, pāwhiria te ingoa kōpaki"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
+"Kāore e taea te whakatū ingoa mō ngā tauira hei host. Tukuna anake te "
+"host me te pūtake (port) e whakarongo ana te tauira, me te hono ki te "
+"SQLAlchemy URI i te mea kē."
 
 #, fuzzy
 msgid "Native filter column is required"
@@ -13718,21 +14234,27 @@ msgstr "Nightingale"
 msgid "Nightingale Rose Chart"
 msgstr "Kauwhata Rōhi Nightingale"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Nightingale Rose is not yet supported on semantic views. Use a Line or "
 "Bar chart."
 msgstr ""
+"Kāore i tautokona inatai te Nightingale Rose i ngā semantic view. "
+"Whakamahia he Line chart rānei he Bar chart rānei."
 
 msgid "No"
 msgstr "Kāo"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s"
-msgstr ""
+msgstr "Kāore he %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s in the selected range"
-msgstr ""
+msgstr "Kāore he %s i roto i te rārangi kua kōwhiria"
 
 #, python-format
 msgid "No %s yet"
@@ -13785,8 +14307,12 @@ msgstr "Kāore anō he tohu"
 msgid "No applied filters"
 msgstr "Kāore he tātari kua whakahaeretia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
+"Kāore e whakatūtia ngā wāhi tukunga Teams kua whakaaea. Whakapā atu ki tō"
+" kaiwhakahaere."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -13870,14 +14396,20 @@ msgstr "Kāore he pātengi raraunga e hāngai ana ki tō rapu"
 msgid "No description available."
 msgstr "Kāore he whakamārama wātea."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "Kāore he mutunga i wātea mō tēnei huna."
 
 msgid "No entities have this tag currently assigned"
 msgstr "Kāore he pūtahi kei te whai i tēnei tohu i tēnei wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No extension provides a page with this name."
 msgstr ""
+"Kāore he maha-whakakāinga (extension) e whakarite ana i tētahi whāpage me"
+" tēnei ingoa."
 
 msgid "No filter"
 msgstr "Kāore he tātari"
@@ -14051,9 +14583,12 @@ msgstr ""
 "kaiwhakahaere kia whakatūria he paparanga whakamārama, kia whakaaetia "
 "rānei koe ki tētahi."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
 msgstr ""
+"Kāore i muku ngā semantic view nō te mea e whai ana ngā taonga atu ki a "
+"%s."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14209,14 +14744,20 @@ msgstr "Kāore i tāpiritia ki tētahi papatohu"
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr "Kāore i oti ngā āpure katoa e hiahiatia ana. Tēnā whakarato i ēnei:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not authorized"
-msgstr ""
+msgstr "Kāore i whakaaeatia"
 
 msgid "Not available"
 msgstr "Karekau e wātea ana"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
+"Kāore e wātea i te wā o te whakarerekē. Tiaki me te whakakore i ngā "
+"whakarerekē kia taea te tuari."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14243,9 +14784,10 @@ msgstr ""
 "Kāore i roto i tēnei huinga raraunga, nā reira e kore e kite ngā "
 "kaiwhakaaro i te: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Not in this dataset: %s."
-msgstr ""
+msgstr "Kāore i roto i tenei dataset: %s."
 
 msgid "Not null"
 msgstr "Ehara i te kore"
@@ -14270,8 +14812,10 @@ msgstr "Kāore i te hou"
 msgid "Nothing here yet"
 msgstr "Karekau he mea ki konei"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Nothing to save yet"
-msgstr ""
+msgstr "Kāore anō he mea hei tiaki"
 
 msgid "Nothing triggered"
 msgstr "Karekau i whakaohongia"
@@ -14594,9 +15138,12 @@ msgstr "Ko ngā pātai kotahi anake e tautokona ana"
 msgid "Only the default catalog is supported for this connection"
 msgstr "Te kātaloka taunoa me whakamahi mō te hononga."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
 msgstr ""
+"Ko te mutunga noa iho o ngā mea huna e whai ana i ngā tohu %s iho te "
+"kitea."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14688,11 +15235,15 @@ msgstr "Huaki i SQL Lab"
 msgid "Open in SQL lab"
 msgstr "Huaki i SQL Lab"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open in Superset"
-msgstr ""
+msgstr "Whakatuwhera ki roto i a Superset"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open page"
-msgstr ""
+msgstr "Whakatuwhera rāpage"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, ja]
 #, fuzzy
@@ -14705,8 +15256,10 @@ msgstr "Huaki pātai i SQL Lab"
 msgid "Opening value for each period."
 msgstr "Te uara whakatuwhera mō ia wā."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Opens a page contributed by an extension."
-msgstr ""
+msgstr "Ka whakatuwhera i tētahi rāpage i hua mai i tētahi whakawhānuitanga."
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -14726,11 +15279,14 @@ msgstr "Kaiwhakahaere"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "Kāore i tautuhia te kaiwhakahaere mō te kaiwhakaārotau: %(name)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
 msgstr ""
+"Kua whakatawarea e te Opteryx ngā tohu kōpaki: %(detail)s. Tātaratia te "
+"ID kōpaki me te mea huna."
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
@@ -14739,10 +15295,15 @@ msgstr ""
 "Ihirangi CA_BUNDLE kōwhiringa hei manatoko i ngā tono HTTPS. Kei te wātea"
 " anake i ētahi pūkaha pātengi raraunga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional custom color for each range band, e.g. to match a brand palette."
 " Bands left unset use the default shading."
 msgstr ""
+"He tae i whakatauia e koe noa mō ia rārangi whānui, hei tauira, hei "
+"hāngai ki te tae o tētahi kamupene. Ko ngā rārangi kāore i whakaritea ka "
+"whakamahia te tae tapatahi."
 
 msgid "Optional d3 date format string"
 msgstr "Aho hōputu rā d3 kōwhiringa"
@@ -14755,13 +15316,21 @@ msgid ""
 "series."
 msgstr "He matotoru kōwhiri hei wehe i te kauwhata ki ētahi raupapa kānara."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Optional if your workgroup sets a result location."
 msgstr ""
+"He mea kōwhiri noa iho mehemea kua whakarite te wāhi whakarawhiti e tō "
+"rōpū mahi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
 msgstr ""
+"He mētriki kōwhiri noa e tohuia ana hei tohu tūmatanui i ia rārangi, e "
+"whakamahia ana te uara o ia rārangi, hei tauira, he rāhui mō ia rohe."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -14773,17 +15342,28 @@ msgstr ""
 "whakarahia ngā horahanga tongi i runga i te raina i waenga i te rahi "
 "tongi iti rawa me te rahi tongi nui rawa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
 msgstr ""
+"He mētriki kōwhiri noa e whakarite ana i te mutunga o te rārangi gauge, "
+"hei tauira, he whāinga tūturu, e whakarerekē ana i te 'Max' ina hoki mai "
+"he uara. Me te 'Group by', ka whakamahia tētahi rārangi noa mō ngā gauge "
+"katoa, nō reira ka whakamahia te uara nui rawa i roto i ngā rōpū katoa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
 "Min when it returns a number. With Group by, the smallest value across "
 "groups is used."
 msgstr ""
+"He mētriki kōwhiri noa e whakarite ana i te tīmatanga o te rārangi gauge."
+" E whakarerekē ana i te 'Min' ina hoki mai he uara. Me te 'Group by', ka "
+"whakamahia te uara iti rawa i roto i ngā rōpū katoa."
 
 msgid "Optional name of the data column."
 msgstr "Ingoa kōwhiringa o te tīwae raraunga."
@@ -15007,16 +15587,22 @@ msgstr "Ture tauira-anō Pandas"
 msgid "Page navigation"
 msgstr "Whakaarotautanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Page not found"
-msgstr ""
+msgstr "Kāore te rāpage i kitea"
 
 msgid "Paired t-test Table"
 msgstr "Tūtohi Tukutahi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Paired t-test is not yet supported on semantic views. Use a Table chart "
 "to inspect the metric by time."
 msgstr ""
+"Kāore inā te 'paired t-test' i tautokona i ngā rārangi semantika. "
+"Whakamahia he tēpu (Table chart) hei tirotiro i te mētriki mā te wā."
 
 msgid "Pandas resample method"
 msgstr "Hapa tawhā"
@@ -15129,8 +15715,10 @@ msgstr "Whakahou"
 msgid "Paste Private Key here"
 msgstr "Whakapiri tō tohu urunga ki konei"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "Whakapiri i tētahi tohu hou ki te 'Secure extra' ka pāwhiri i te 'Finish'."
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "Tauira"
@@ -15211,32 +15799,53 @@ msgstr "Toharite wā"
 msgid "Percentages"
 msgstr "Wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Percentages over the row limit do not support rollups."
 msgstr ""
+"Kāore te tauwhiti i runga i te taumata rārangi e tautokona ana i ngā "
+"'rollups'."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit need the totals of the first %(row_limit)s"
 " rows, and none were computed."
 msgstr ""
+"Me te whakarāpopoto o ngā rārangi %(row_limit)s tuatahi ngā tauwhiti i "
+"runga i te taumata rārangi, engari kāore he mea i ngana ki te whakarite."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table are not supported on this"
 " database."
 msgstr ""
+"Kāore te tauwhiti i runga i te taumata rārangi o tētahi tēpu paged e "
+"tautokona ana i tenei pātupi raraunga."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
 msgstr ""
+"Ka taea te whakarite i te tauwhiti i runga i te taumata rārangi o tētahi "
+"tēpu paged mō te mea nui rawa ko %(max_rows)s rārangi i tenei pātupi "
+"raraunga. Whakaiti i te taumata rārangi, me te whakarite i te tauwhiti mō"
+" ngā rēkoti katoa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
 "time comparison. Compute percentages over all records, or turn off server"
 " pagination."
 msgstr ""
+"Kāore te tauwhiti i runga i te taumata rārangi o tētahi tēpu paged e taea"
+" te whakakotahi me te whakataetae wā. Whakarite i te tauwhiti mō ngā "
+"rēkoti katoa, me te whakakore i te 'server pagination'."
 
 msgid "Performance"
 msgstr "Me noho ngā wā hei tau katoa"
@@ -15290,11 +15899,17 @@ msgstr "Tīpakohia tētahi ine mō te x, y me te rahi"
 msgid "Physical (table or view)"
 msgstr "Tīpakohia tētahi ine hei whakaatu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pick a color for each interval band defined above by its upper bound. "
 "Charts saved with the legacy 1-indexed \"Interval colors\" text field "
 "keep following the chosen color scheme until an interval color is edited."
 msgstr ""
+"Kōwhiria he tae mō ia rārangi whānui i whakaritea i runga i te rārangi ki"
+" runga. Ko ngā tēpu i tiaki i te kōpaki kupu \"Interval colors\" tūturu "
+"ka whai tonu i te whakamahinga tae i kōwhiria mehemea kaua e whakarerekē "
+"te tae o te rārangi."
 
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr ""
@@ -15360,21 +15975,34 @@ msgstr "aratau whakatika"
 msgid "Pivot Table"
 msgstr "Kua Hurihuritia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table has too many rollup levels for a semantic view. Remove row or"
 " column dimensions and try again."
 msgstr ""
+"He nui rawa ngā taumata rollup o te Pivot Table mō tētahi semantic view. "
+"Tango i ngā dimension o te rārangi rānei te kōtuhi, ka whakamātau anō."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table level reached the row limit on a semantic view; it may be "
 "complete or truncated. Add filters or remove row or column dimensions and"
 " try again."
 msgstr ""
+"Kua tae te taumata o te Pivot Table ki te taumata rārangi mō tētahi "
+"semantic view; he whakaoti tērā, he kōpaka rānei. Tāpiri taputahi rānei "
+"tango i ngā dimension o te rārangi rānei te kōtuhi, ka whakamātau anō."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table pagination is not supported on semantic views. Clear the row "
 "offset and try again."
 msgstr ""
+"Kāore e tautoko te pagination o te Pivot Table i runga i ngā semantic "
+"view. Whakakāri i te row offset ka whakamātau anō."
 
 msgid "Pivot operation must include at least one aggregate"
 msgstr "Teitei pika o ia raupapa"
@@ -15403,8 +16031,10 @@ msgstr ""
 " e ngā tupua rua, hei tauira, \"{{ ds }}\". Kātahi, whakamātauhia anō tō "
 "pātai."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Placements you edited were changed since your revision."
-msgstr ""
+msgstr "Kua huri ngā whakahāngā i whakatika i koe mai i tō whakamātau hou."
 
 msgid "Plain"
 msgstr ""
@@ -15578,8 +16208,10 @@ msgstr ""
 msgid "Plugins"
 msgstr "Mono"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Plural name"
-msgstr ""
+msgstr "Ingoa maha"
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -15718,8 +16350,10 @@ msgstr "Ka pupuri i te kaupapa ā-wā papatohu kua hangaia mā ngā penapena Exp
 msgid "Preview"
 msgstr "Arokite"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Preview temporarily unavailable"
-msgstr ""
+msgstr "Kāore te tirohanga mua e wātea ana i te wā katoa"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15785,11 +16419,15 @@ msgstr "Kī Matawhā me te Kupuhipa"
 msgid "Private Key Password"
 msgstr "Kupuhipa Kī Matawhā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "Kī tūmataiti (PEM)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "Kupu huna kī tūmataiti (kāore i te mea tūturu)"
 
 msgid "Proceed"
 msgstr "Haere tonu"
@@ -15967,8 +16605,10 @@ msgstr "Korahi"
 msgid "Range Type"
 msgstr "MOMO AWHE"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Range colors"
-msgstr ""
+msgstr "Ngā tae o te tautata"
 
 msgid "Range filter"
 msgstr "Tātari korahi"
@@ -15986,9 +16626,10 @@ msgstr "MOMO AWHE"
 msgid "Ranges"
 msgstr "Korahi"
 
-#, no-python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, no-python-format
 msgid "Ranges as % of target"
-msgstr ""
+msgstr "Ngā tautata hei % o te whāinga"
 
 msgid "Ranking"
 msgstr "Kōmaka"
@@ -16010,13 +16651,19 @@ msgstr ""
 msgid "Raw records"
 msgstr "Rekoata mata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "Whakakī anō i te tūtohu whakaaetanga i te whakahuri i te wāhi whakawhiti."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
 "the new file."
 msgstr ""
+"Whakakāti anō i ngā taonga i roto i tētahi putanga Superset e tika ana, "
+"ka whakamātau anō me te kōpaki hou."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -16028,26 +16675,40 @@ msgstr "Tīpako anō i ngā āpure"
 msgid "Re-pick fields for this chart"
 msgstr "Tīpako anō i ngā āpure mō tēnei tūtohi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "Pānui mai i te whakatau exp o te tūtohu."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
 " the colored intervals follow a min or max that comes from a metric."
 msgstr ""
+"Pānui i ngā tūāhua o te wā i te waahanga hei pūtake pūta % o te tautata o"
+" te axis, pēnei i te 50,80,100, kia whai ana ngā wā tae i tētahi iti "
+"rānei te nui rānei mai i tētahi metrika."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
 msgstr ""
+"Pānui i ngā tautata hei pūtake pūta % o te whāinga o ia rārangi, pēnei i "
+"te 50,90,120, kia huri te nui o ngā taitara me ia rārangi. Me te Whāinga "
+"mai i te metrika."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "Kua whakaraupapa anō te tahora"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rearranged the layout"
-msgstr ""
+msgstr "Whakarerekē i te whakarārangi"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16099,8 +16760,10 @@ msgstr "Tapawhā Rite"
 msgid "Recurring (every)"
 msgstr "Auau tonu (ia)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Redo"
-msgstr ""
+msgstr "Whakatika anō"
 
 msgid "Redo the action"
 msgstr "Mahia anō te mahi"
@@ -16165,8 +16828,10 @@ msgstr "E whakahou ana i ngā kauwhata"
 msgid "Refreshing columns"
 msgstr "E whakahou ana i ngā tīwae"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Region"
-msgstr ""
+msgstr "Rohe"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16280,8 +16945,10 @@ msgstr "Momo Whakakitenga"
 msgid "Remove dependency"
 msgstr "Tango i te whakawhirinakitanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "Tango i ngā whakaaetanga manuhiri i whakauru"
 
 #, fuzzy
 msgid "Remove filter"
@@ -16298,12 +16965,15 @@ msgstr "Tango rōpū"
 msgid "Remove item"
 msgstr "Tango mea"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove level"
-msgstr ""
+msgstr "Tango taumata"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Remove level %s"
-msgstr ""
+msgstr "Tango i te urunga %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16332,22 +17002,27 @@ msgstr "Tango pātai mai i te rārangi"
 msgid "Remove sheet"
 msgstr "Tango i te pepa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove widget"
-msgstr ""
+msgstr "Tango i te widget"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Removed"
-msgstr ""
+msgstr "Kua tango"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "Kua tangohia te %s '%s'"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Removed %s widget"
 msgid_plural "Removed %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Kua tango i te widget %s"
+msgstr[1] "Kua tango i ngā widget %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16398,9 +17073,10 @@ msgstr "Tapa ingoa-anō ripa"
 msgid "Renamed chart"
 msgstr "Kua whakaingoatia anōtia te tūtohi"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Renamed to “%s”"
-msgstr ""
+msgstr "Kua huri ingoa ki “%s”"
 
 msgid "Render HTML"
 msgstr "Whakaatu HTML"
@@ -16430,9 +17106,11 @@ msgstr ""
 msgid "Report"
 msgstr "Pūrongo"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Report \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "Kua whakaoho i te pūrongo \"%(alertName)s\" i runga i te angitu"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16680,10 +17358,14 @@ msgstr "E hiahiatia ana mehemea kei te whai kupuwhakauru kē tō pūkete"
 msgid "Required to mirror range filters, including the time range."
 msgstr "E hiahiatia ana hei whakaata i ngā tātari awhe, tae atu ki te awhe wā."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
 msgstr ""
+"Me he ID client me te huna OAuth2 hoki, me te “Impersonate logged in "
+"user” (Advanced → Security)."
 
 msgid "Resample"
 msgstr "Tauira-anō"
@@ -16744,8 +17426,10 @@ msgstr "Tautuhi anō i te kupuwhakauru"
 msgid "Reset state"
 msgstr "Tautuhi anō i te tūnga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Reset to default datetime column"
-msgstr ""
+msgstr "Whakahokia ki te pou rā/wā tūmatanui"
 
 #, fuzzy
 msgid "Reset to default folders?"
@@ -16760,12 +17444,15 @@ msgstr "Tautuhi anō i tō kupuwhakauru %(app_name)s"
 msgid "Resize"
 msgstr "Tautuhi anō"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Resize widget from the %s corner"
-msgstr ""
+msgstr "Whakaahua i te widget mai i te %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Resized"
-msgstr ""
+msgstr "Kua whakaahua"
 
 msgid "Resource already has an attached report."
 msgstr "Kua tāpiritia kētia he pūrongo ki te rauemi."
@@ -16789,11 +17476,13 @@ msgstr "Whakahokia tēnei putanga"
 msgid "Restore this version?"
 msgstr "Whakahokia tēnei putanga?"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored %s"
-msgstr ""
+msgstr "Kua whakaora i a %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restored %s; %s widget no longer exists or is no longer yours to place, "
 "so it was left out."
@@ -16801,10 +17490,16 @@ msgid_plural ""
 "Restored %s; %s widgets no longer exist or are no longer yours to place, "
 "so they were left out."
 msgstr[0] ""
+"Kua whakaora i a %s; kāore te widget %s e noho ana ana, nō koe rānei te "
+"tuku, nō reira i waiho i waho."
 msgstr[1] ""
+"Kua whakaora i a %s; kāore ngā widget %s e noho ana ana, nō koe rānei te "
+"tuku, nō reira i waiho i waho."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Restored an earlier version"
-msgstr ""
+msgstr "Kua whakaora i tētahi hanga mua"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16821,9 +17516,10 @@ msgstr "I whakahokia ki te putanga %s"
 msgid "Restored version"
 msgstr "Putanga kua whakahokia"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored version %s"
-msgstr ""
+msgstr "Kua whakaora i te hanga %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16839,12 +17535,18 @@ msgstr ""
 "Ka waihangahia he putanga hou ina whakahokia. Ka mau tonu tō hītori "
 "putanga o mua."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Restoring saves a new version, so no history is lost. Drafts started "
 "before the restore can no longer be published."
 msgstr ""
+"Ko te whakaora ka tiaki i tētahi hanga hou, nō reira e kore e ngaro te "
+"hītori. Kāore e taea te whakaputa i ngā tereka i tīmata i mua i te "
+"whakaora."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restoring will remove %s chart added after this version from this "
 "dashboard. The chart itself will not be deleted."
@@ -16852,12 +17554,21 @@ msgid_plural ""
 "Restoring will remove %s charts added after this version from this "
 "dashboard. The charts themselves will not be deleted."
 msgstr[0] ""
+"Ka tango te whakaora i te tātari %s i tīmata i muri i tēnei hanga i tēnei"
+" dashboard. Kāore te tātari tonu e tango."
 msgstr[1] ""
+"Ka tango te whakaora i ngā tātari %s i tīmata i muri i tēnei hanga i "
+"tēnei dashboard. Kāore ngā tātari tonu e tango."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
 "Set Aggregation function to \"Use metric definition\"."
 msgstr ""
+"Kāore e tautokona te whakakotahi huanga mō ngā Pivot Table ki ngā "
+"semantic view. Whakasetokia te mahi whakakotahi ki te \"Whakamahia te "
+"whakamārama metrika\"."
 
 msgid "Results"
 msgstr "Hua"
@@ -16885,8 +17596,10 @@ msgstr "Kaihanga"
 msgid "Retry fetching results"
 msgstr "Whakamātau anō te tiki i ngā hua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Retry filter"
-msgstr ""
+msgstr "Whakaaro anō i te taputihia"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17111,11 +17824,17 @@ msgstr "Poutū (Mauī)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "Rārangi ia whārangi, 0 karekau he whārangitanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows per page. Viewers can change it under the table."
 msgstr ""
+"Ngā rārangi mō ia whārangi. Ka taea e te kaipanata te huri i raro i te "
+"tēpu."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows shown per parent"
-msgstr ""
+msgstr "Ngā rārangi e kitea ana mō ia matua"
 
 msgid "Rows subtotal position"
 msgstr "Tūnga tapeke-iti rārangi"
@@ -17191,14 +17910,22 @@ msgstr "E Rere Ana"
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "E whakahaere ana i te kīanga %(block_num)s i waho o %(block_count)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
 msgstr ""
+"Te wāhi S3 kei reira e pupuri ai ngā huanga huringa o Athena, pēnei i te "
+"s3://my-bucket/athena-results/. Ka taea te waiho kia kore i te wā e "
+"whakarite ana te rōpū mahi i tētahi wāhi huanga huringa, mō te whakamahi "
+"i ngā huanga huringa whakahaerea."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "S3 query results location"
-msgstr ""
+msgstr "Te wāhi huanga huringa S3"
 
 msgid "SAT"
 msgstr "HĀT"
@@ -17517,12 +18244,19 @@ msgstr "Kāore i kitea te pātai kua tiakina."
 msgid "Saved query parameters are invalid."
 msgstr "He muhu ngā tawhā pātai kua tiakina."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Saved semantic selections use a different identity format. Reset the "
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
 msgstr ""
+"He aho tohu rerekē kei te whakamahi i ngā kōwhiringa semantika kua "
+"tiakina. Whakahokia ki te tūāpapa ngā kōwhiringa chart, kōwhiria anō i "
+"ōna metirika me ōna āhuatanga i te mea mōhio, ka tiakina te chart. Kaore "
+"e taea te tūhono i ngā ingoa whakaaturanga ki ngā ID noho noa i te mea "
+"tūturu."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17540,8 +18274,10 @@ msgstr ""
 "semantic_selection_version mai i ngā raraunga meta pūtake raraunga, i te "
 "MCP list_metrics rānei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Saving your changes…"
-msgstr ""
+msgstr "E tiakina ana ō ngā huringa..."
 
 msgid "Saving..."
 msgstr "E tiaki ana..."
@@ -17760,8 +18496,10 @@ msgstr "Ine Tuarua"
 msgid "Secondary currency format"
 msgstr "Hōputu moni tuarua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Secondary text"
-msgstr ""
+msgstr "Kōrero tuarua"
 
 msgid "Secondary y-axis Bounds"
 msgstr "Rohe tukutuku-y Tuarua"
@@ -17779,9 +18517,12 @@ msgstr "Hēkona %s"
 msgid "Secure extra"
 msgstr "Taapiri haumaru"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
 msgstr ""
+"Ehara i te JSON tika te 'Secure extra', nō reira e kore e taea te tiakina"
+" i te %s hou i tēnei wā."
 
 msgid "Security"
 msgstr "Haumaru"
@@ -17961,8 +18702,10 @@ msgstr "Tīpakohia ngā raraunga katoa"
 msgid "Select all items"
 msgstr "Tīpakohia ngā mea katoa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Select an approved Teams channel"
-msgstr ""
+msgstr "Kōwhiria he awa Teams kua whakaaetia"
 
 msgid "Select catalog or type to search catalogs"
 msgstr "Tīpakohia kātaloka, pato rānei hei rapu kātaloka"
@@ -18375,8 +19118,10 @@ msgstr "Ngā Tirohanga Tikanga"
 msgid "Semantic cache"
 msgstr "Keteroki tikanga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Semantic colors"
-msgstr ""
+msgstr "Ngā tae semantika"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19042,8 +19787,10 @@ msgstr "Whakaatu i ngā tohu matua i runga i ngā tuaka."
 msgid "Show the numbers along the value axis."
 msgstr "Whakaatu i ngā tau i te taha o te tuaka uara."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Show the published canvas"
-msgstr ""
+msgstr "Whakaaturia te kanapasi kua whakaputaia"
 
 msgid "Show total"
 msgstr "Whakaatu tapeke"
@@ -19341,8 +20088,10 @@ msgstr ""
 " whakatika, katia tēnei kōrero, ka whakatuwhera anō i te huinga raraunga "
 "ki te whakamahi anō i a rātou."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Something went wrong"
-msgstr ""
+msgstr "Kua puta tētahi take"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19542,8 +20291,10 @@ msgstr "Rārangi Kōhā"
 msgid "Spatial"
 msgstr "Tauwāhi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Spatial Index"
-msgstr ""
+msgstr "Rārangi Wāhi"
 
 msgid "Specific Date/Time"
 msgstr "Rā/Wā Motuhake"
@@ -19760,9 +20511,12 @@ msgstr ""
 "Kua neke ake te kī rongoā i te roa nui rawa e whakaaetia ana, e "
 "%(max_length)d ngā tohu."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
 msgstr ""
+"Kei te pupuriotia ki %s. Kāore ngā whakahuketanga ki te 'Secure extra' i "
+"runga e kitea i te mea kāore i pupuriia."
 
 msgid "Stream"
 msgstr "Rere"
@@ -19938,10 +20692,15 @@ msgstr "Tuhinga SDK Tāmau Superset."
 msgid "Superset chart"
 msgstr "Kauwhata Superset"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
 msgstr ""
+"Kāore a Superset i taea te konehito ki te pātaka raraunga. Tirohia te "
+"host, te pūtake, te urunga pūkaha, me te tūturu o te pātaka raraunga, ka "
+"whakahokia te whakauru."
 
 #, fuzzy
 msgid "Superset docs link"
@@ -20197,8 +20956,10 @@ msgstr "Tae Whāinga"
 msgid "Target category"
 msgstr "Kāwai whāinga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Target from metric"
-msgstr ""
+msgstr "Whāinga mai i te metrika"
 
 msgid "Target value"
 msgstr "Uara whāinga"
@@ -20256,31 +21017,51 @@ msgstr ""
 "Ka puta ngā mahi ki konei i te wā e whakahaerehia ana ngā mahi "
 "papakupenga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Teams delivery is unavailable. Contact your administrator to check the "
 "integration configuration and optional Teams dependency."
 msgstr ""
+"Kāore e taea te tuku i Teams. Whakapā atu ki tō kaiwhakahaere kia tirohia"
+" te whakamahere whakakotahi me te taketake Teams i te wāanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
+msgstr "Me he pānui e whakakoretia ana ngā mea whakauru mō te tuku i Teams."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams deployment is not configured"
-msgstr ""
+msgstr "Kāore te whakawhanake i Teams i whakaritea"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination"
-msgstr ""
+msgstr "Te wāhi tuku i Teams"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination is not approved"
-msgstr ""
+msgstr "Kāore te wāhi tuku i Teams i whakaaehia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination keys must be unique within a schedule"
 msgstr ""
+"Me he mea taketake ngā raka o te wāhi tuku i Teams i roto i tētahi "
+"whakarite."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require an alert schedule"
-msgstr ""
+msgstr "Me whai whakarite pānui mō ngā kaiwhakawhiti Teams"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require disabled attachments (NONE format)"
-msgstr ""
+msgstr "Me whakakore mea whakauru mō ngā kaiwhakawhiti Teams (tauira NONE)"
 
 msgid "Template"
 msgstr "Tauira"
@@ -20365,26 +21146,36 @@ msgstr "Whakarite kupu"
 msgid "Text embedded in email"
 msgstr "Kupu tāmautia i te īmēra"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be saved."
-msgstr ""
+msgstr "Kāore i taea te tiaki i taua whakarerekētanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be undone."
-msgstr ""
+msgstr "Kāore i taea te whakakorea i taua whakarerekētanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That draft could not be started."
-msgstr ""
+msgstr "Kāore i taea te tīmata i taua tuhi tuatahi."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "Kāore te whakatōpū %(aggregate)s e tautokona i tēnei pātengi raraunga"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
 " received %(value)s. Enter a whole number of seconds (0 or greater) under"
 " Advanced > Performance."
 msgstr ""
+"Me he integer kore-negatihe te %(key)s i metadata_cache_timeout, engari "
+"tae atu te %(value)s. Tuhia he integer katoa i ngā sekona (0 neke atu) i "
+"raro i te Advanced > Performance."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20510,21 +21301,33 @@ msgstr ""
 "Ka whai te kauwhata Sankey i te nekeneke me te whakaahua o ngā uara puta "
 "noa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
 msgstr ""
+"Kāore i taea te whakawhiwhitinga Snowflake. Tirohia te tohu akauneti, te "
+"wāhi whakawhiti, te urunga pūkaha, me ngā tautuhinga whakaū, ka whakahoki"
+" mai te whakauru."
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "Kei te ngaro i te URL ngā tawhā dataset_id, slice_id rānei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
 msgstr ""
+"He whakatauira SQL te X-axis, nō reira ehara i te mea ka whakaterehia te "
+"taunihitia wā i runga i te rerekē. Me te kore tautuhi wā, ka taea e ngā "
+"pātai te tātari i te tēpu katoa. Tāpiria he taunihitia ki te pouarangi wā"
+" o tō rārangi raraunga i te waahanga Filters kia whakaiti i ngā rārangi "
+"pānui."
 
 msgid "The X-axis is not on the filters list"
 msgstr "Kāore te tukutuku-X i runga i te rārangi tātari"
@@ -20543,15 +21346,20 @@ msgstr ""
 msgid "The `%(field)s` field must be a string."
 msgstr "Me aho te āpure `%(field)s`."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The `%(operation)s` post-processing operation failed: %(message)s"
-msgstr ""
+msgstr "Kua hē te mahi `%(operation)s` i muri i te mahi: %(message)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The `%(operation)s` post-processing operation references a column or "
 "level that is not in the query result: %(name)s"
 msgstr ""
+"Kei te whakahāngai te mahi `%(operation)s` i muri i te mahi ki tētahi "
+"pouarangi rānei taumata rānei kāore kei roto i te huar whakaputa pātai: "
+"%(name)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20573,31 +21381,47 @@ msgstr "Kua tiakina te tohu"
 msgid "The annotation has been updated"
 msgstr "Kua whakahouhia te tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The asset configuration is invalid. Review this file's fields and "
 "references. Re-export the assets from a compatible Superset version, then"
 " retry with the new file."
 msgstr ""
+"He hē te whakarite rawa. Tirohia ngā pouari me ngā whakahāngai o tēnei "
+"pēhe. Whakaaoutia te whakauru i ngā rawa i tētahi putanga Superset e "
+"hāngai ana, ka whakahoki mai me te pēhe hou."
 
 msgid "The background color of the charts."
 msgstr "Te tae papamuri o ngā kauwhata."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
 "export the dashboard with its dependencies from a compatible Superset "
 "version, then retry."
 msgstr ""
+"Kāore he %(asset_type)s i roto i te pūngao e hāngai ana ki tētahi rawa i "
+"whakauru. Whakaaoutia te whakauru i te dashboard me ōna whakawhenua i "
+"tētahi putanga Superset e hāngai ana, ka whakahokia mai."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed since this draft started; start a new draft."
 msgstr ""
+"Kua huri te kanapā mai i te tīmata o tēnei tuhi tuatahi; tīmata i tētahi "
+"tuhi tuatahi hou."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed too much since your revision; reload it."
-msgstr ""
+msgstr "Kua huri rawa te kanapā mai i tō whakahāngai; whakaoho anō i te kanapā."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The canvas will be restored to %s."
-msgstr ""
+msgstr "Ka whakahokia te kanapā ki %s."
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
@@ -20607,8 +21431,10 @@ msgstr ""
 "hāngai ana tētahi pona ki te nui atu i te kotahi kāwai, ko te tuatahi "
 "anake ka whakamahia."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The chart could not be loaded."
-msgstr ""
+msgstr "Kāore i taea te whakaoho i te tūtohi."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -20696,12 +21522,15 @@ msgstr ""
 "Ka taea pea e ngā tae tapanga ritenga o te papatohu hāngai te whakakapi i"
 " ngā tae o tēnei kauwhata."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The column \"%(column)s\" does not exist."
-msgstr ""
+msgstr "Kāore e whai ana te pouarangi \"%(column)s\"."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The column containing H3 hexagon indices"
-msgstr ""
+msgstr "Te pouarangi e hāpai ana i ngā tauira H3 hexagon"
 
 msgid "The column header label"
 msgstr "Te tapanga pane tīwae"
@@ -20755,12 +21584,17 @@ msgstr ""
 "Kāore i taea te tautuhi i te putanga o nāianei. Kāore e wātea mō te wā "
 "poto te whakahoki."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
 msgstr ""
+"Kāore i taea te whakahaere i te whakatauira SQL kustom %(expression)s ki "
+"te pātengi raraunga o tēnei rārangi raraunga: %(error)s. Tirohia kia "
+"whakamahia ana i ngā pouarangi me ngā mahi e tautokona ana e tēnei "
+"pātengi raraunga anake."
 
 msgid "The dashboard has been saved"
 msgstr "Kua tiakina te papatohu"
@@ -20793,32 +21627,52 @@ msgstr ""
 "Kua kore e wātea ngā raraunga i hangaia ai tēnei putanga, nō reira kāore "
 "e taea te arokite"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
 msgstr ""
+"Kua hē te whakawhitiwhiti TLS o te pātengi raraunga. Pānui ki te "
+"kaiwhakahaere kia tirohia te tohu me ngā tautuhinga haumaru "
+"whakawhitiwhiti, ka whakahokia mai."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
 msgstr ""
+"Kāore te akauneti pūmanawa rorohiko e whai i ngā mana e hiahiatia ana. "
+"Pātai i te kaiwhakahaere pūmanawa rorohiko kia tuku i te urunga ki te "
+"pūmanawa rorohiko, te tauira, me ngā tāepa e hiahiatia ana, ka whakamātau"
+" anō."
 
 msgid "The database columns that contains lines information"
 msgstr "Ngā tīwae pātengi raraunga kei roto ngā mōhiohio rārangi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
 msgstr ""
+"Kua mutu te wā o te hononga pūmanawa rorohiko. Tirohia te noho tonu o te "
+"pūmanawa rorohiko me te urunga pūrere, ka whakamātau anō i te whakauru."
 
 msgid "The database could not be found"
 msgstr "Kāore i kitea te pātengi raraunga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
 msgstr ""
+"Kāore a te tari pūmanawa rorohiko e taea te whakakā. Pātai i te "
+"kaiwhakahaere kia whakauru i te tari pūmanawa rorohiko e hiahiatia ana, "
+"ka whakamātau anō i te whakauru."
 
 msgid "The database is currently running too many queries."
 msgstr "Kei te rere te tini rawa o ngā pātai i te pātengi raraunga i tēnei wā."
@@ -20834,16 +21688,27 @@ msgstr ""
 "whakapā atu ki tētahi kaiwhakahaere mō te āwhina, whakamātauhia anō "
 "rānei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
 msgstr ""
+"Kua whakahē te pūmanawa rorohiko i ngā kōrero whakapamamae hononga, kei "
+"te ngaro hoki ngā kōrero hononga e hiahiatia ana. Tirohia ngā tautuhinga "
+"whakaū pūmanawa rorohiko, whakamātau i te hononga, ka whakamātau anō i te"
+" whakauru."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
 msgstr ""
+"Me whakatau te pūmanawa rorohiko. Whakatuwhera i te hononga pūmanawa "
+"rorohiko, huingia ki te kaiwhakarite whakaū, ka whakamātau anō i te "
+"whakauru."
 
 msgid "The database returned an unexpected error."
 msgstr "I whakahoki mai te pātengi raraunga i tētahi hapa ohorere."
@@ -20857,11 +21722,15 @@ msgstr "I mukua te pātengi raraunga."
 msgid "The database was not found."
 msgstr "Kāore i kitea te pātengi raraunga."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
 msgstr ""
+"Kāore te rawa raraunga \"%(table)s\" e tū ana, he mea kāore e kitea rānei"
+" e tēnei kaipono. Ko ngā rawa raraunga e ingoa ana i te "
+"workspace.collection.dataset."
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "Kāore e tīari ana te rārangi raraunga e hāngai ana ki tēnei kauwhata"
@@ -20903,11 +21772,17 @@ msgstr "Ka pā te whirihora rārangi raraunga kua whakaaturia ki konei"
 msgid "The dataset has been saved"
 msgstr "Kua tiakina te rārangi raraunga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
 "connection's default catalog, or ask an administrator to enable access to"
 " the required catalog."
 msgstr ""
+"Kei te whakamahi te rawa raraunga i tētahi kātālōhi kāore e whakaaetia e "
+"tēnei hononga. Whakamahia te kātālōhi matua o te hononga, mehemea he mea,"
+" pātai i te kaiwhakahaere kia whakakā i te urunga ki te kātālōhi e "
+"hiahiatia ana."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20954,8 +21829,10 @@ msgstr "Tāpiri te ingoa o te papatohu"
 msgid "The distance between cells, in pixels"
 msgstr "Te tawhiti i waenga i ngā pūtau, i ngā pika"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The draft changed since your revision; reload it."
-msgstr ""
+msgstr "Kua huri te draft i muri i tō whakamātau; whakaoho anō."
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -20964,17 +21841,24 @@ msgstr ""
 "Te roa o te wā i ngā hēkona i mua i te whakamuhutanga o te keteroki. "
 "Tautuhia ki -1 hei poke i te keteroki."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
 msgstr ""
+"Kāore a te tāpui tūmataiti manuhiri e taea te pānui. Whakawhiti mai i "
+"tētahi tāpui tūmataiti PEM me tōna kōrero kōpaki tika (hei mea kore i te "
+"kōpaki mō te tāpui kore whakakahu)."
 
 msgid "The encoding format of the lines"
 msgstr "Te hōputu whakakohu o ngā rārangi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "Kua huna te mutunga nā te mea he iti rawa te mea huna."
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -20990,10 +21874,15 @@ msgstr "Te pūmahi hei tatau i ngā rahi katoa mai. \"EXP\" anake"
 msgid "The extension %(id)s could not be loaded."
 msgstr "Kāore i taea te uta te toronga %(id)s."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The extension may not be installed, may be switched off, or may have "
 "failed to load. Check the browser console and the Extensions screen."
 msgstr ""
+"Tērā pea kāore te whakawhānuitanga i whakaina, tērā pea kei te "
+"whakakāhia, tērā pea hoki kāore i taea te whakakā. Tirohia te console o "
+"te pūrere pānui me te mata Whakawhānuitanga."
 
 msgid ""
 "The extent of the map on application start. FIT DATA automatically sets "
@@ -21011,15 +21900,24 @@ msgstr ""
 msgid "The feature property to use for point labels"
 msgstr "Ko te āhuatanga o te tūemi hei whakamahi mō ngā tapanga tohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from the link you opened could not be loaded, so this link "
 "shares the default view."
 msgstr ""
+"Kāore i taea te whakakā i ngā taputapu tātari nō te hononga i "
+"whakatuwhera iho e, nō reira ko te tirohanga matua tēnei hononga e tukuna"
+" ana."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from this link have expired, so you’re seeing the default "
 "view."
 msgstr ""
+"Kua mutu te wā o ngā taputapu tātari nō tēnei hononga, nō reira kei te "
+"kite koe i te tirohanga matua."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -21033,11 +21931,17 @@ msgid ""
 "exporting them:"
 msgstr "I whakarērea ēnei mahere nā te hapa i te kaweake:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
 msgstr ""
+"Kua whakarerea ngā tātai e whai ake nei nā te mea kāore anō te momo tātai"
+" e tautokona ana i ngā tirohanga semantiki. Kia whakauru i a rātou, huri "
+"ia tātai ki tētahi momo e tautokona ana pēnei i te Tēpu, te Bar, te Line "
+"rānei."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21187,9 +22091,10 @@ msgstr "I hangaia te hononga engari kāore i taea te kape: %s"
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "Te tepe raro o te awhe paepae o te Isoband"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The mapping returns to the default datetime column (%(column)s)."
-msgstr ""
+msgstr "Ka hoki te tūtohu ki te kōpuna rātea (%(column)s) matua."
 
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
@@ -21253,23 +22158,27 @@ msgstr "Te ingoa o te papa e whakamāramahia ana i GetCapabilities"
 msgid "The name of the rule must be unique"
 msgstr "Me ahurei te ingoa o te ture"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "Ka mutu te wā o te %s hou ki te %s. Patohia te Whakakati kia tiakina."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "Kua mutu te wā o te %s hou, kāore i tiakina, i te %s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Ka mutu te wā o te %s hou, kāore i tiakina, ki roto i %s rā (%s)."
+msgstr[1] "Ka mutu te wā o te %s hou, kāore i tiakina, ki roto i %s rā (%s)."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "Ka mutu te wā o te %s hou, kāore i tiakina, i tēnei rā i te %s."
 
 msgid "The number color \"steps\""
 msgstr "Te maha o ngā \"takahanga\" tae"
@@ -21329,12 +22238,17 @@ msgstr[0] "Kāore i tautuhia te tawhā %(parameters)s i tō pātai."
 msgstr[1] "Kāore i tautuhia ēnei tawhā i tō pātai: %(parameters)s."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ko]
 #, fuzzy, python-format
 msgid ""
 "The partition column cannot be a calculated column whose expression uses "
 "Jinja templating. %(name)s is templated, so the predicate mirrored onto "
 "it could not be rendered."
 msgstr ""
+"Kāore e taea te kōpuna partition kia he kōpuna tākiri i te mea kei te "
+"whakamahi i te whakamanawa Jinja. Kei te whakamahia te whakamanawa ki "
+"%(name)s, nō reira kāore i taea te whakaaturia te kōrero e whai ake ana "
+"ki a ia."
 
 #, python-format
 msgid ""
@@ -21367,33 +22281,61 @@ msgstr ""
 msgid "The password reset was successful"
 msgstr "I tiakina pai tēnei papatohu."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the charts. Please note that the \"Certificate\" section of"
 " the database configuration is not present in export files, and should be"
 " added manually after the import if it is needed."
 msgstr ""
+"Me hia ngā pāwāki mō ngā pūnaha tukatuka raraunga i raro nei kia whakauru"
+" ai rātou me ngā tūtohi. Kia mahara, kāore te waahanga \"Certificate\" o "
+"te whakarite pūnaha tukatuka raraunga e kitea ana i ngā rawesta "
+"whakawhiti, ā me tāpiri mā te ringaringa i muri i te whakauru ki te hia "
+"kia tēnei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the dashboards. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"Me hia ngā pāwāki mō ngā pūnaha tukatuka raraunga i raro nei kia whakauru"
+" ai rātou me ngā papa tirohanga. Kia mahara, kāore te waahanga "
+"\"Certificate\" o te whakarite pūnaha tukatuka raraunga e kitea ana i ngā"
+" rawesta whakawhiti, ā me tāpiri mā te ringaringa i muri i te whakauru ki"
+" te hia kia tēnei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the datasets. Please note that the \"Certificate\" section "
 "of the database configuration is not present in export files, and should "
 "be added manually after the import if it is needed."
 msgstr ""
+"Me hia ngā pāwāki mō ngā pūnaha tukatuka raraunga i raro nei kia whakauru"
+" ai rātou me ngā pūtea raraunga. Kia mahara, kāore te waahanga "
+"\"Certificate\" o te whakarite pūnaha tukatuka raraunga e kitea ana i ngā"
+" rawesta whakawhiti, ā me tāpiri mā te ringaringa i muri i te whakauru ki"
+" te hia kia tēnei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the saved queries. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"Me hia ngā pāwāki mō ngā pūnaha tukatuka raraunga i raro nei kia whakauru"
+" ai rātou me ngā pātai kua tiakina. Kia mahara, kāore te waahanga "
+"\"Certificate\" o te whakarite pūnaha tukatuka raraunga e kitea ana i ngā"
+" rawesta whakawhiti, ā me tāpiri mā te ringaringa i muri i te whakauru ki"
+" te hia kia tēnei."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -21403,10 +22345,12 @@ msgstr ""
 "Ko ngā kupuhipa mō ngā pātengi raraunga o raro nei e hiahiatia ana ki te "
 "kawemai i a rātou."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, es, it, ja,
+# ko, zh]
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
-#, python-format
+#, fuzzy, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
 "pattern](%(python_url)s) expression which needs to adhere to the [ISO "
@@ -21419,6 +22363,16 @@ msgid ""
 "specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
+"Te tauira o te hanganga wā. Mō ngā kōrero, whakamahia te [Python datetime"
+" string pattern](%(python_url)s) e tūpiriti ana ki te paerewa [ISO "
+"8601](%(iso_url)s) kia whakaritea ai te whakarite kōrero me te whakarite "
+"wā. Ki te kore te hanganga wā e tūpiriti ana ki te paerewa ISO 8601, me "
+"whakamahi koe i tētahi kōrero me tētahi momo hei huri i te kōrero hei rā "
+"rānei ko tētahi hanganga wā. Mahara, kāore te wāhanga wā i tautokona i "
+"tēnei wā. Ki te tiakina te wā i te hanganga epoch, tuhia `epoch_s`, "
+"`epoch_ms` rānei ko `epoch_us`. Ki te kore he tauira i whakaritea, ka "
+"whakamahia ngā kōwhiringa taketake mō ia pūnaha tukatuka raraunga/ingoa "
+"poura mā te parameta extra."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21471,8 +22425,11 @@ msgstr "Kua katia te tauranga."
 msgid "The port number is invalid."
 msgstr "He muhu te tau tauranga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid "The preview could not be loaded. Try again."
-msgstr ""
+msgstr "Kāore a taea te whakauru i te tirohanga mua. Whakatau anō."
 
 msgid "The primary metric is used to define the arc segment sizes"
 msgstr "Ka whakamahia te ine matua hei tautuhi i ngā rahi wāhanga kopeka"
@@ -21688,12 +22645,17 @@ msgstr "Kua tikiake te hopuataata."
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr "Kei te hangaia te hopuataata. Tēnā kaua e waiho i te whārangi."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
 msgstr ""
+"Ko ngā %(type)s i kōwhiria e pā ana ki ngā %(charts)s me ngā "
+"%(dashboards)s. Ki te archive i a rātou, ka kore e taea te whakamahi i "
+"ngā tūtohi e tūhonatia ana ki a rātou i raro i te wā ka whakaora i a "
+"rātou."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21705,17 +22667,27 @@ msgstr ""
 "pūrangatia, ka kore e wātea ngā tūtohi whakawhirinaki kia whakahokia mai "
 "rānei."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
 msgstr ""
+"Ko ngā %s i kōwhiria e pā ana ki %s me %s. Ka whakangaro i aua taonga te "
+"whakakore i a rātou."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The selected metrics, dimensions and filters can't be combined in one "
 "query because the semantic view doesn't relate them. Remove a field or "
 "filter, or chart the metrics separately, then try again."
 msgstr ""
+"Ko ngā tūtohu (metrics), ngā tauira (dimensions) me ngā taupānga "
+"(filters) i kōwhiria e kore e taea te whakakotahi i roto i tētahi pātai i"
+" te mea kāore e tūhonohia e te tirohanga semantika. Whakakore i tētahi "
+"poura rānei he taupānga, rānei whakatau i ngā tūtohu i te wā motuhake, ka"
+" whakatau anō."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21770,19 +22742,22 @@ msgstr "Te rahi o te pūtau tapawhā rite, i ngā pika"
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "Te taha hei tatau i ngā rahi katoa. \"LINEAR\" anake"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "Kua mutu te wā o te %s i te %s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "Ka mutu te wā o te %s kua tiakina i roto i te %s rā (%s)."
+msgstr[1] "Ka mutu te wā o te %s kua tiakina i roto i te %s rā (%s)."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "Ka mutu te wā o te %s kua tiakina i tenei rā i te %s."
 
 msgid "The submitted payload failed validation."
 msgstr "I rahua te manatokotanga o te uta kua tukuna."
@@ -21882,13 +22857,15 @@ msgstr ""
 msgid "The time unit used for the grouping of blocks"
 msgstr "Te waeine wā ka whakamahia mō te rōpūtanga o ngā poraka"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "Kua mutu te wā o te tohu i te %s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "Ka mutu te wā o te tohu i te %s."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21957,13 +22934,19 @@ msgstr ""
 "I ōrite te panoni ki ngā rārangi tauira, ehara ki te huinga raraunga "
 "katoa."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The transform returned %(returned)s for %(column)s, which is %(kind)s. "
 "Mirrored filters on this mapping would fail at the database. Return a "
 "value compatible with %(type)s; use an explicit CAST in the transform if "
 "appropriate."
 msgstr ""
+"I hoki mai te %(returned)s mō te %(column)s, he %(kind)s tēnei. Ka raru "
+"ngā tapuhanga whakaata i tēnei mahere i te pātaka raraunga. Hoki mai he "
+"uara e hāngai ana ki %(type)s; whakamahia te CAST mārama i roto i te "
+"whakawhiti ki te tika."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21976,10 +22959,14 @@ msgstr ""
 "tēnei pātengi raraunga te tuhi ki tētahi pātai hei uara %(type)s me te "
 "kore e whakarereke. E kore e whakaatatia ngā tātari o tēnei mahere."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "The transform returned NULL for one or more preview values, so no "
 "partition filter was generated."
 msgstr ""
+"I hoki mai te NULL mō tētahi o ngā uara tirohanga, no reira kāore i "
+"hangaia he tapuhanga tūtohu."
 
 #, fuzzy
 msgid "The two passwords that you entered do not match!"
@@ -22089,16 +23076,27 @@ msgstr ""
 "wāhanga motuhake, ka rongoātia te hua, nā reira ka tārewa te kupu "
 "whakaaturanga i puta i tētahi whakaahua o taua wā."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid ""
 "The value transform could not be parsed. Fix the expression to preview "
 "it. Filters will not be mirrored while it is invalid."
 msgstr ""
+"Kāore e taea te pānui i te whakawhiti uara. Whakatika i te "
+"whakataukiranga kia taea ai te tirohanga. Kāore ngā tapuhanga e whakaata "
+"i te wā e kore e tika ana."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The value transform could not be parsed: %(detail)s Fix the expression to"
 " preview it. Filters will not be mirrored while it is invalid."
 msgstr ""
+"Kāore e taea te pānui i te whakawhiti uara: %(detail)s Whakatika i te "
+"whakataukiranga kia taea ai te tirohanga. Kāore ngā tapuhanga e whakaata "
+"i te wā e kore e tika ana."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22137,12 +23135,18 @@ msgstr "Te putanga o te ratonga"
 msgid "The view configuration must be a JSON object."
 msgstr "Me tauira JSON te whirihora tirohanga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The virtual dataset query could not be safely parsed, so the tables it "
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
 msgstr ""
+"Kāore e taea te pānui pai i te pānui o te rārangi raraunga mātāpono, no "
+"reira kāore e taea te whakatau i ngā tāpa e pā atu ana. Whakamārama i ngā"
+" tāpa mā te whakamahi i ngā ingoa tika, ā, whakataweratia ngā SQL rerekē "
+"me ngā whakatau e huri ana i te ahua matua (e.g. USE, search_path)."
 
 msgid "The visible title of the layer"
 msgstr "Te taitara kite o te papa"
@@ -22150,14 +23154,19 @@ msgstr "Te taitara kite o te papa"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "Te huarahi ka whakatakotohia ai ngā tika i te tukutuku-X"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The widget was changed by someone else. Reload it and apply your change "
 "to revision %(revision)s."
 msgstr ""
+"Kua whakarerekē te widget e tētahi atu tangata. Whakaoho ake kia "
+"whakatinana ai tō whakarerekenga ki te revision %(revision)s."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The widget's query failed"
-msgstr ""
+msgstr "Kua hapa te pātai a te widget"
 
 msgid "The width of the Isoline in pixels"
 msgstr "Te whānui o te Isoline i ngā pika"
@@ -22200,8 +23209,10 @@ msgstr "Kāore i taea te waihanga i te kaupapa."
 msgid "Theme could not be updated."
 msgstr "Kāore i taea te whakahou i te kaupapa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Theme does not exist"
-msgstr ""
+msgstr "Kāore te kaupapa tae e tū ana"
 
 #, fuzzy
 msgid "Theme imported"
@@ -22256,8 +23267,12 @@ msgid ""
 "have been deleted?"
 msgstr "Karekau he tautuhinga kauwhata e hāngai ana ki tēnei waeine, i mukua pea?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "There is no chart to draw: the form data does not name a chart type."
 msgstr ""
+"Kāore he ataata hei whakaatu: kāore he momo ataata i roto i ngā raraunga "
+"huringa."
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -22402,9 +23417,10 @@ msgstr "I puta he raruraru i te pūrangatanga: %s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "I puta he raruraru i te whakakorenga o te mahi: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue creating the canvas: %s"
-msgstr ""
+msgstr "I puta he take i te hanga i te kanapiti: %s"
 
 #, python-format
 msgid "There was an issue deleting %s"
@@ -22436,9 +23452,10 @@ msgstr "I puta he take i te mukutanga o %s kua tīpakohia: %s"
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "I puta he take i te mukutanga o ngā tohu kua tīpakohia: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue deleting the selected canvases: %s"
-msgstr ""
+msgstr "I puta he take i te whakakore i ngā kanapiti i kōwhiria: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -22595,11 +23612,15 @@ msgstr ""
 "kaiwhakahaere anake te mōhio ki te whakarerekē i ōna ihirangi; whakaritea"
 " te āpure Whakahaere Hei ki tō ake kaute hei whakarerekē i tēnei."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
+"E hono ana tēnei %(type)s ki ngā %(charts)s me ngā %(dashboards)s. Me "
+"whakopetia tēnei, ka kore e taea te whakamahi i ngā ataata e whai ana i "
+"tēnei kia whakahoki mai ana."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22717,26 +23738,40 @@ msgstr ""
 "Ka taea e tēnei te noho hei wāhitau IP (hei tauira 127.0.0.1), hei ingoa "
 "rohe rānei (hei tauira mydatabase.com)."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
 msgstr ""
+"He IP address tēnei (hei tauira 127.0.0.1) rānei he ingoa domain (hei "
+"tauira mydatabase.com). Mō tētahi whāngai ingoa (host\\INSTANCE), tukuna "
+"anake te host ki konei me te port e whakarongo ana te whāngai ki raro, o "
+"rānei hono ki tētahi SQLAlchemy URI."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "This cannot be undone."
 msgstr "Kāore e taea te whakakore i tēnei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas changed while you were editing, so your change was undone."
 msgstr ""
+"Kua huri tēnei kanapiti i te wā e whakahoki ana koe, nō reira kua "
+"whakakore tō whakahuringa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas does not exist, or you do not have access to it"
-msgstr ""
+msgstr "Kāore tēnei kanapiti e tū ana, o rānei kāore he mana pūnaha ki a ia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas is empty"
-msgstr ""
+msgstr "He kore tēnei kanapiti"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -22759,25 +23794,38 @@ msgstr ""
 "Ka whakahaeretia e tēnei kauwhata ngā tātari-whiti ki ngā kauwhata kei ō "
 "rātou rārangi raraunga he tīwae me te ingoa ōrite."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
+"Kāore e taea te whakaatu i tēnei ataata i konei i te mea kāore te hononga"
+" pūnaha rorohiko i whakaritea mō ngā dashboard whakauru. Whakapā atu ki "
+"te kaiwhakahaere o te dashboard."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "This chart could not be drawn: %s"
-msgstr ""
+msgstr "Kāore e taea te whakaatu i tēnei ataata: %s"
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "Kua nekehia tēnei kauwhata ki tētahi korahi tātari rerekē."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart is archived or unavailable."
-msgstr ""
+msgstr "Kua whakopetia tēnei ataata, o rānei kāore e taea te whakamahi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart is archived or unavailable. An editor can restore archived "
 "charts from Recently Archived."
 msgstr ""
+"Kua whakopetia tēnei ataata, o rānei kāore e taea te whakamahi. Ka taea e"
+" te kaiwhakahaere te whakahoki mai i ngā ataata whakopetia mai i ngā "
+"'Whakopetia i te Akona'."
 
 #, fuzzy
 msgid "This chart is managed externally and can't be overwritten in Superset."
@@ -22812,15 +23860,24 @@ msgstr "Kāore tēnei tūtohi i te noho tonu."
 msgid "This chart only"
 msgstr "Ko tēnei tūtohi anake"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
+"He whakamahi tēnei ataata i ngā wāhi tae tawhito e neke atu ana i te "
+"mutunga o te pūnaha tae i kōwhiria, nō reira e kore e taea te tirotiro mō"
+" te tirohanga rānei te whakatika i ngā tae o tana band i konei."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
 msgstr ""
+"He whakamahi tēnei ataata i te mode pātai Tree, engari kāore tēnei mode i"
+" whakaoho i tēnei instance o Superset."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22871,8 +23928,10 @@ msgstr ""
 msgid "This chart will be restored to the following version:"
 msgstr "Ka whakahokia tēnei tūtohi ki te putanga e whai ake nei:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart's cross-filtering scope doesn't include any other charts."
-msgstr ""
+msgstr "Kāore he ataata anō i roto i te waahanga cross-filtering o tēnei ataata."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22891,14 +23950,22 @@ msgstr "Kāhore pea e hāngai tēnei tīwae ki te rārangi raraunga o nāianei"
 msgid "This column must contain date/time information."
 msgstr "Me whai tēnei tīwae i ngā mōhiohio rā/wā."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This comparison time range is empty."
-msgstr ""
+msgstr "He kore tēnei wāhanga wā whakaritenga."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
 msgstr ""
+"Ka tiaki tēnei hononga i ngā credentials manuhiri whakauru, e tika ana "
+"anake i te wā e whakaoho ana te \"Whakahihi i te kaiwhakauru kua "
+"pūnaha\". Whakakāore i ngā credentials whakauru i mua i te whakakore i te"
+" whakahihi."
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -22950,26 +24017,44 @@ msgstr ""
 "tētahi kaiwhakahaere kia whakahohe i ngā kaweake kei muri, kia whakahekea"
 " rānei ngā tepe rārangi o ōna tūtohi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to add the execution account as a dashboard editor. If "
 "Run as is available, select an authorized account."
 msgstr ""
+"He mahere tēnei dashboard. Me he Kaiwhakahaere rānei he kaiwhakahaere "
+"dashboard te kaupapa pūnaha whakahaere. Whakatuwharehia te dashboard ina "
+"kua rite te tukutuku, o rānei pātai atu ki tētahi kaiwhakahaere kia "
+"whakauru i te kaupapa pūnaha whakahaere hei kaiwhakahaere dashboard. Me "
+"te mea he \"Run as\" kei te wāhia, kōwhiria he kaupapa pūnaha whakangatū."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to identify the execution account and add it as a "
 "dashboard editor."
 msgstr ""
+"He mahere raupapa tēnei dashboard. Me he Kaiwhakahaere te akauniti "
+"whakatinati, he Kaiwhakatika rānei dashboard. Whakapublicia te dashboard "
+"ina rite ki te tūhono, o rānei pānui ki tētahi kaiwhakahaere kia kitea te"
+" akauniti whakatinati kia tāpirihia hei kaiwhakatika dashboard."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
 msgstr ""
+"He mahere raupapa tēnei dashboard. Ka whakatinatia te mahere i te taha o "
+"\"%s\". Whakapublicia te dashboard ina rite ki te tūhono, o rānei "
+"tāpirihia \"%s\" hei kaiwhakatika dashboard. Me he Kaiwhakahaere te "
+"mahere raupapa dashboard, he Kaiwhakatika rānei."
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr ""
@@ -23093,8 +24178,12 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "Ka tautuhi tēnei i te huānga ka whakatakotohia ki te kauwhata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
 msgstr ""
+"Ka muku tēnei i te tūāpapa mō katoa. Kāore e muku ngā wījeti kei runga i "
+"a ia."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23105,11 +24194,17 @@ msgstr ""
 "Kāore tēnei ahu e hāngai ki ngā kōwhiringa o nāianei. Kōwhiria he ahu e "
 "hāngai ana."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft is no longer available"
-msgstr ""
+msgstr "Kāore tonu e taea te whakamahi tēnei mahere raupapa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft was published, discarded or expired elsewhere."
 msgstr ""
+"Kua whakapublicia, kua whakarere, o rānei kua pātea tēnei mahere raupapa "
+"i tētahi wāhi atu."
 
 #, fuzzy
 msgid ""
@@ -23156,17 +24251,26 @@ msgstr ""
 "Ka whakamahia tēnei āpure hei waitohu ahurei hei tāpiri i te ine ki ngā "
 "kauwhata. Ka whakamahia hoki hei ingoa-kē i te pātai SQL."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
+"Ehara tēnei waahee i te whakaputa dashboard e tautokohia ana. Whakaputa "
+"anō i te dashboard mai i tētahi putanga Superset e tika ana, ka whakahoki"
+" anō ki te waahee ZIP hou."
 
 #, fuzzy
 msgid "This filter already exist on the report"
 msgstr "Kāore e taea te noho kau te rārangi uara tātari"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This filter cannot be saved until you start field selection."
 msgstr ""
+"Kāore e taea te tiaki tēnei taputai kia tīmata ai koe ki te kōwhiri ngā "
+"rauemi."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23355,15 +24459,24 @@ msgstr ""
 msgid "This metric might be incompatible with current %s"
 msgstr "Tērā pea kāore tēnei inenga e hāngai ki te %s o nāianei"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric needs its date in the chart. Add the date to the chart, for "
 "example by month, then try again."
 msgstr ""
+"Me whai ana tēnei metric i tōna rā i roto i te tātari. Tāpirihia te rā ki"
+" te tātari, hei tauira mā te marama, ka whakahoki anō."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric requires a time range. Choose a time range with a start and "
 "end date, then try again."
 msgstr ""
+"Me whai ana tēnei metric i te wā pūrangiaho. Kōwhiria tētahi wā "
+"pūrangiaho e whai ana i te rā tīmata me te rā whakamutunga, ka whakahoki "
+"anō."
 
 #, fuzzy
 msgid "This name is already taken. Please choose another one."
@@ -23410,20 +24523,31 @@ msgstr ""
 " rerekē ngā tapeke me ngā tapeke āpiti i mua. Tirohia ēnei, ā, whakaaetia"
 " tēnei pānui, tiakina rānei te tūtohi."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This placement has no data binding."
-msgstr ""
+msgstr "Kāore he hononga raraunga kei tēnei tuarā."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
 msgstr ""
+"Ka whakatinatia tēnei pūrongo hei %(username)s, engari kāore ia e taea te"
+" kōwhiri i tēnei %(kind)s. Kōwhiria tētahi %(kind)s e taea e taua tangata"
+" te kōwhiri, o rānei pānui ki tētahi kaiwhakahaere kia whakahōu i te "
+"kōwhiringa o te akauniti whakatinati."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
 "restore it or choose another destination."
 msgstr ""
+"Kāore e taea te tūāpapa Teams i tiakihia nei. Pānui ki tō kaiwhakahaere "
+"kia whakahoki mai, o rānei kōwhiria tētahi tūāpapa atu."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23434,11 +24558,17 @@ msgstr ""
 "Nō mua i te hōputu ID-mema tēnei āhua tātari kua tiakina. Tautuhia "
 "anōtia, ā, kōwhiria anō ōna uara."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This schedule runs with your permissions. You must be an Admin or an "
 "editor of this draft dashboard. Publish the dashboard when it is ready to"
 " share, or ask an administrator to give you dashboard editor access."
 msgstr ""
+"Ka whakatinatia tēnei mahere me ō nga mana. Me he Kaiwhakahaere koe, he "
+"Kaiwhakatika rānei o tēnei mahere raupapa dashboard. Whakapublicia te "
+"dashboard ina rite ki te tūhono, o rānei pānui ki tētahi kaiwhakahaere "
+"kia toro atu tēnei mana kaiwhakatika dashboard ki a koe."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23557,8 +24687,12 @@ msgstr ""
 "Whakamahia e tēnei ahua te hātepe marama. Ka whakaaturia ki te hātepe "
 "pōuri hei utu, nō reira kāore pea ōna tae e rite ki te hoahoa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This time range is empty. Choose an end time later than the start time."
 msgstr ""
+"He kore tēnei wā pūrangiaho. Kōwhiria tētahi wā whakamutunga i muri i te "
+"wā tīmata."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23609,8 +24743,10 @@ msgid_plural "This may be triggered by:"
 msgstr[0] "I whakaohongia tēnei e:"
 msgstr[1] "Ka taea pea te whakaohongia e:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This widget is unavailable"
-msgstr ""
+msgstr "Kāore e taea te whakamahi tēnei wījeti"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -23745,10 +24881,14 @@ msgstr "Tīwae wā hei whakahaeretia i te awhe wā"
 msgid "Time comparison"
 msgstr "Whakatairite wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
 msgstr ""
+"Kāore anō e tautokohia te time comparison i ngā semantic views. Tuku atu "
+"te time shift ka whakahoki anō."
 
 msgid ""
 "Time delta in natural language\n"
@@ -23803,10 +24943,14 @@ msgstr "Takaroa wā"
 msgid "Time range"
 msgstr "Awhe wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
 "new charts."
 msgstr ""
+"Te wā pūrangiaho o ngā taputai wā ka tāpirihia e te Explore mō tēnei "
+"rārangi raraunga, hei tauira i runga i ngā tātari hou."
 
 msgid "Time ratio"
 msgstr "Ōwehenga wā"
@@ -23834,18 +24978,26 @@ msgstr ""
 msgid "Time-series Period Pivot"
 msgstr "Hurihuri Wā Raupapa-wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Period Pivot is not yet supported on semantic views. Use a "
 "Line or Bar chart."
 msgstr ""
+"Kāore anō e tautokohia te Time-series Period Pivot i ngā semantic views. "
+"Whakamahia he Line o te Bar chart."
 
 msgid "Time-series Table"
 msgstr "Ripanga Raupapa-wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Table is not yet supported on semantic views. Use a Table "
 "chart with an explicit time dimension."
 msgstr ""
+"Kāore anō e tautokohia te Time-series Table i ngā semantic views. "
+"Whakamahia he Table chart e whai ana i tētahi tūnga wā mārama."
 
 #, fuzzy
 msgid "Timed Out"
@@ -23950,8 +25102,10 @@ msgstr ""
 msgid "Token Request URI"
 msgstr "URI Tono Mōkihi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "Kua pātea ngā tikitike, o rānei kei te pātea i te wā tōpū"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23960,8 +25114,12 @@ msgstr ""
 "He nui rawa ngā tono arokite mō tēnei huinga raraunga. Tatari mō tētahi "
 "wā poto, ka whakamātau anō."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Too many preview requests. Wait a moment and try again."
 msgstr ""
+"He nui rawa ngā tono tirohanga mua. Tatari i tētahi wāti ka whakamātau "
+"anō."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23986,11 +25144,15 @@ msgstr ""
 "He nui rawa ngā tirohanga i te tono kotahi: %(count)s kua whakaratoa, e "
 "%(limit)s te mōrahi e whakaaetia ana."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short"
-msgstr ""
+msgstr "He poto rawa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short to show safely"
-msgstr ""
+msgstr "He poto rawa kia whakaaturia i te haumaru"
 
 #, fuzzy
 msgid "Tool Panel"
@@ -24097,20 +25259,26 @@ msgstr "Whakawhiti hurihuri"
 msgid "Treat values as categorical."
 msgstr "Whakahaere i ngā uara hei kāwai."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree"
-msgstr ""
+msgstr "Rākau"
 
 msgid "Tree Chart"
 msgstr "Kauwhata Rākau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree export parent query failed"
-msgstr ""
+msgstr "Kua hapa te pātai matua o te whakaputa rākau"
 
 msgid "Tree layout"
 msgstr "Hoahoa rākau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree mode is turned off"
-msgstr ""
+msgstr "Kua whakakore te āhua rākau"
 
 msgid "Tree orientation"
 msgstr "Ahunga rākau"
@@ -24147,8 +25315,10 @@ msgstr "Whakaoho ināianei"
 msgid "True"
 msgstr "TŪR"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Truncate"
-msgstr ""
+msgstr "Whakapototo"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -24438,9 +25608,10 @@ msgstr ""
 "Kāore e taea te tiki i ngā tirohanga tikanga. Tirohia te whirihora "
 "paparanga."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Unable to find such a country: [%(country)s]"
-msgstr ""
+msgstr "Kāore e taea te kite i tērā whenua: [%(country)s]"
 
 #, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
@@ -24476,8 +25647,12 @@ msgstr ""
 "Kāore e taea te whakamārama i te nekeneke wā: %(offset)s. Whakamahia he "
 "wā whanaunga pēnei i te \"1 month ago\"."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Unable to load Teams destinations. Try reopening this dialog."
 msgstr ""
+"Kāore e taea te whakaoho i ngā wāhi e haere ai i te Teams. Whakatuwhera "
+"anō i tēnei kōreropū."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24766,8 +25941,10 @@ msgstr "Rārangi Raraunga Kāore i Taitarahia"
 msgid "Untitled Query"
 msgstr "Pātai Kāore i Taitarahia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled canvas"
-msgstr ""
+msgstr "Kanapiti kāore e whai ingoa"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24787,16 +25964,19 @@ msgstr "Huinga raraunga kāore he taitara"
 msgid "Untitled query"
 msgstr "Pātai kāore i taitarahia"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled tab"
-msgstr ""
+msgstr "Tāpiti kāore e whai ingoa"
 
 #, fuzzy
 msgid "Unverified"
 msgstr "Kāore i Tautuhia"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Up to %s"
-msgstr ""
+msgstr "Ki te %s"
 
 msgid "Update"
 msgstr "Whakahou"
@@ -24932,8 +26112,10 @@ msgstr "Whakamahia te whānuitanga o nāianei"
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "Whakamahia hōputu rā ahakoa karekau te uara ine he waitohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use default"
-msgstr ""
+msgstr "Whakamahia te mea taketake"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24965,8 +26147,10 @@ msgstr ""
 msgid "Use gradient"
 msgstr "Māeneene wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use instance default"
-msgstr ""
+msgstr "Whakamahia te mea taketake o te tauira"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24981,8 +26165,10 @@ msgstr ""
 msgid "Use only a single value."
 msgstr "Whakamahia kotahi uara anake."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use scheme colors"
-msgstr ""
+msgstr "Whakamahia ngā tae o te papa tae"
 
 msgid "Use the Advanced Analytics options below"
 msgstr "Whakamahia ngā kōwhiringa Tātaritanga Aromatawai i raro nei"
@@ -25007,6 +26193,8 @@ msgstr ""
 "Ka whakamahia i roto hei tautuhi i te mono. Me tautuhi ki te ingoa kete "
 "mai i te package.json o te mono"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Used only when a dashboard is viewed through an embedded guest token. "
 "Every embedded viewer of this connection queries as this one user, so it "
@@ -25014,6 +26202,11 @@ msgid ""
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
 msgstr ""
+"Ka whakamahia anake ina kitea he dashboard mā tētahi tāpaetanga tūmanako "
+"(embedded guest token). Ko ia kai kite i tēnei hononga ka pātai ana hei "
+"tauira kotahi, nō reira me he akauneti motuhake tēnei me te urunga iti "
+"rawa e hiahiatia ana e ngā dashboard. Kāore he pānga ki ngā kaiwhanui kua"
+" whakauru, ka whakamanahau tonu rātou i te tahi i te tahi mā te OAuth2."
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -25286,9 +26479,10 @@ msgstr ""
 msgid "Version"
 msgstr "Putanga"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Version %s"
-msgstr ""
+msgstr "Putanga %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25362,8 +26556,12 @@ msgstr "Kaitiro"
 msgid "Viewers"
 msgstr "Ngā kaitiro"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
 msgstr ""
+"Kāore e taea te tāpiri i ngā kaikite ina kua whakakore te tohu āhua "
+"ENABLE_VIEWERS"
 
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
@@ -25374,9 +26572,10 @@ msgstr ""
 "kore he kaitiro kua tautuhia, ka wātea te papatohu ki ngā kaiwhakamahi "
 "katoa whai whakaaetanga puna raraunga tika."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Viewing %s"
-msgstr ""
+msgstr "E kite ana i %s"
 
 msgid "Viewport"
 msgstr "Tirohanga"
@@ -25406,8 +26605,10 @@ msgstr "Me pānui-anake te pātai rārangi raraunga mariko"
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "Hapa tauira huinga raraunga mahoro: %(msg)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Visual"
-msgstr ""
+msgstr "Whakaaturanga"
 
 msgid "Visual Tweaks"
 msgstr "Tāmata Tirohanga"
@@ -25444,10 +26645,14 @@ msgstr ""
 "Whakakite i ngā raraunga tauwāhi pērā i ngā whare 3D, ngā oneone whenua, "
 "ngā ahanoa rānei i te tirohanga tukutata."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Visualize geospatial data using H3 hexagonal indexing system with "
 "optional elevation"
 msgstr ""
+"Whakaaturia ngā raraunga geospatial mā te pūnaha whakakāinga hexagonal "
+"H3, me te ūnga (elevation) hei whiringa."
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -25618,10 +26823,14 @@ msgstr ""
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "Kāore e taea e mātou te whakatau i te tīwhiri \"%(column_name)s\"."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
 msgstr ""
+"Kāore i taea te whakakāinga i ngā tāpaetanga (filters) i tenei hononga, "
+"nō reira kei te kite koe i te tirohanga taketake."
 
 #, python-format
 msgid "We have the following keys: %s"
@@ -25974,8 +27183,10 @@ msgstr "Mēnā ka whakahohe i te huri i te tūnga kauwhata me te tauine."
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "Mēnā ka whakahohe i te tō pona i te aratau takotoranga kaha."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Whether to extrude hexagons in 3D"
-msgstr ""
+msgstr "Ki te whakawhānui rānei i ngā hexagonal ki te 3D"
 
 msgid "Whether to fill the objects"
 msgstr "Mēnā ka whakakī i ngā ahanoa"
@@ -26057,20 +27268,32 @@ msgstr "Kōwhiringa whīhau/wāhitauwehe"
 msgid "Why do I need to create a database?"
 msgstr "Kei te hiahia koe ki te tāpiri i tētahi pātengi raraunga hou?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be created."
-msgstr ""
+msgstr "Kāore i taea te hanga te widget."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be deleted."
-msgstr ""
+msgstr "Kāore i taea te whakakore i te widget."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be updated."
-msgstr ""
+msgstr "Kāore i taea te whakakāinga i te widget."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget parameters are invalid."
-msgstr ""
+msgstr "He hē ngā tūtohu (parameters) o te widget."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
+"Kua huri ngā widget e whakatikatika ana tēnei draft; tīmata i tētahi "
+"draft hou."
 
 msgid "Width"
 msgstr "Whānui"
@@ -26096,18 +27319,31 @@ msgstr "Kaua e neke ake te matapihi i te %(max)s"
 msgid "With a subheader"
 msgstr "Me te pane-iti"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, \"Row limit\" percentages can't be combined with "
 "time comparison, so this chart will show an error. Turn off time "
 "comparison or server pagination, or calculate percentages over all "
 "records."
 msgstr ""
+"Mā te server pagination, kāore e taea te whakakotahi i ngā pūtau "
+"(percentages) o te \"Row limit\" me te whakataetae wā, nō reira ka "
+"whakaaturia e tenei kōtere he hē. Whakakore i te whakataetae wā, te "
+"server pagination rānei, me te whakakauinga i ngā pūtau mō ngā rārangi "
+"katoa."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, percentages are calculated over all rows within "
 "the row limit, not just the current page. Some data sources and databases"
 " can't compute this, and the chart will then show an error."
 msgstr ""
+"Mā te server pagination, ka whakakauinga ngā pūtau mō ngā rārangi katoa i"
+" roto i te tapu rārangi, kaua ko te rāpage o te wā nei anake. Kaore e "
+"taea e tētahi atu pūnaha raraunga me ngā pātengi raraunga te whakakauinga"
+" i tēnei, ā, ka whakaaturia e te kōtere he hē."
 
 msgid "Word Cloud"
 msgstr "Kapua Kupu"
@@ -26115,8 +27351,10 @@ msgstr "Kapua Kupu"
 msgid "Word Rotation"
 msgstr "Hurihuri Kupu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Work Group"
-msgstr ""
+msgstr "Rōpū Mahi"
 
 msgid "Working"
 msgstr "E Mahi Ana"
@@ -26277,22 +27515,32 @@ msgstr "Āe, whakakore"
 msgid "Yes, overwrite changes"
 msgstr "Āe, tuhirua huringa"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You"
-msgstr ""
+msgstr "Ko koe"
 
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "E tāpiri ana koe i ngā tohu ki %s %ss"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
 "opened for editing."
 msgstr ""
+"Kua whaiwhai koe ki tenei kōtere. Kua whakatuwhera te pūrongo o mua mō te"
+" whakatika."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this dashboard. Your existing report has "
 "been opened for editing."
 msgstr ""
+"Kua whaiwhai koe ki tenei dashboard. Kua whakatuwhera te pūrongo o mua mō"
+" te whakatika."
 
 #, fuzzy
 msgid "You are editing a query from the virtual dataset "
@@ -26389,8 +27637,10 @@ msgstr ""
 "Ka taea hoki e koe te pāwhiri noa i te kauwhata hei whakahaeretia i te "
 "tātari-whiti."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You can also select an authorized account in Run as."
-msgstr ""
+msgstr "Ka taea hoki te whiriwhiringa i tētahi akauneti whai mana i te \"Run as\"."
 
 msgid ""
 "You can choose to display all charts that you have access to or only the "
@@ -26473,8 +27723,12 @@ msgstr "Kāore koe i whai wāhi ki ēnei ripanga: %s."
 msgid "You do not have permission to access this datasource"
 msgstr "Kāore koe i whai whakaaetanga ki te uru ki tēnei puna raraunga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to change this layout."
 msgstr ""
+"Kāore i te whai e koe i te mana ki te whakarerekē i tenei tatauranga "
+"(layout)."
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -26486,16 +27740,25 @@ msgstr "Karekau ō mōtika ki te whakatika i tēnei kauwhata"
 msgid "You do not have permission to edit this dashboard"
 msgstr "Karekau ō mōtika ki te whakatika i tēnei papatohu"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You do not have permission to import this asset. Ask its owner or an "
 "administrator for the required access, then retry."
 msgstr ""
+"Kāore i te whai e koe i te mana ki te whakauru i tenei whāngai (asset). "
+"Pātai i te rangatira o tēnei rārangi, te kaiwhakahaere rānei mō te urunga"
+" e hiahiatia ana, ka whakaoho anō."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to modify this semantic view."
-msgstr ""
+msgstr "Kāore i te whai e koe i te mana ki te whakarerekē i tenei semantic view."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to open this page."
-msgstr ""
+msgstr "Kāore i te whai e koe i te mana ki te whakatuwhera i tenei rāpage."
 
 #, fuzzy
 msgid "You do not have permission to perform this operation"
@@ -26795,11 +28058,18 @@ msgstr ""
 "Kua hurihia e koe ngā rārangi raraunga. Kua puritia ngā whakahaere katoa "
 "me ngā raraunga (tīwae, ine) e hāngai ana ki tēnei rārangi raraunga hou."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: cs, de, fr, it,
+# ja, lv, pt, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
+#, fuzzy
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
+"Kua whakaoho tō akauneti. Ka taea te whakauru ki te whakamahi i ō rānei "
+"kōrero whakawhitiwhiti."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
+msgstr "Kua whakaaehia ō whakaarotanga engari kāore anō kia puta ki te ao."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -26840,9 +28110,10 @@ msgstr ""
 "tauira, wehea ki ētahi papatohu maha) me whakanui rānei i te tautuhinga "
 "whirihora SUPERSET_DASHBOARD_POSITION_DATA_LIMIT."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your display control changes were not saved: %s"
-msgstr ""
+msgstr "Kāore i tiakina ō whakaarotanga whakahaere whakaaturanga: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26880,9 +28151,10 @@ msgstr "Kāore i taea te whakaoti te kaweake o \"%(title)s\"."
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "Kua rite te kaweake o \"%(title)s\"."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your filter changes were not saved: %s"
-msgstr ""
+msgstr "Kāore i tiakina ō whakaarotanga taputahi: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26954,8 +28226,10 @@ msgstr "kī z-a"
 msgid "ZIP file contains multiple file types"
 msgstr "Kei te kōnae ZIP he momo kōnae maha"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ZIP file contains no data files"
-msgstr ""
+msgstr "Kāore he file raraunga kei roto i te horopapa ZIP"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27167,11 +28441,15 @@ msgstr "tohu momo pūruhi"
 msgid "bottom"
 msgstr "raro"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom left"
-msgstr ""
+msgstr "muri i raro"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom right"
-msgstr ""
+msgstr "mua i raro"
 
 msgid "button (cmd + z) until you save your changes."
 msgstr "pātene (cmd + z) tae noa koe ka tiaki i ō huringa."
@@ -27193,8 +28471,10 @@ msgstr[1] ""
 msgid "cannot be empty"
 msgstr "kāore e taea te noho kau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "canvases"
-msgstr ""
+msgstr "kanapasi"
 
 #, fuzzy
 msgid "cell bar"
@@ -27254,8 +28534,10 @@ msgstr "hanga"
 msgid "create a new chart"
 msgstr "hanga kauwhata hou"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "create a semantic view"
-msgstr ""
+msgstr "hangaia he tirohanga semantika"
 
 msgid "create dataset from SQL query"
 msgstr "hanga rārangi raraunga mai i te pātai SQL"
@@ -27291,9 +28573,10 @@ msgstr "Hononga Pātengi Raraunga"
 msgid "database"
 msgstr "pātengi raraunga"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "pātengi raraunga \"%(name)s\" (%(file)s)"
 
 #, fuzzy
 msgid "databases"
@@ -27345,8 +28628,10 @@ msgstr "deck.gl Geojson"
 msgid "deck.gl Grid"
 msgstr "deck.gl Tukutata"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "deck.gl H3 Hexagon"
-msgstr ""
+msgstr "deck.gl H3 Hexagon"
 
 msgid "deck.gl Heatmap"
 msgstr "deck.gl Mahere Wera"
@@ -27409,17 +28694,23 @@ msgstr "hei tauira ********"
 msgid "e.g. 127.0.0.1"
 msgstr "hei tauira 127.0.0.1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 1433"
-msgstr ""
+msgstr "hei tauira, 1433"
 
 msgid "e.g. 5432"
 msgstr "hei tauira 5432"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "hei tauira, 8082 (8888 mō te rūtā)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
-msgstr ""
+msgstr "hei tauira, AKIAIOSFODNN7EXAMPLE"
 
 msgid "e.g. AccountAdmin"
 msgstr "hei tauira AccountAdmin"
@@ -27433,8 +28724,10 @@ msgstr "hei tauira compute_wh"
 msgid "e.g. default"
 msgstr "hei tauira default"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "hei tauira, embedded_viewer"
 
 msgid "e.g. hive_metastore"
 msgstr "hei tauira hive_metastore"
@@ -27442,20 +28735,28 @@ msgstr "hei tauira hive_metastore"
 msgid "e.g. param1=value1&param2=value2"
 msgstr "hei tauira param1=value1&param2=value2"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. primary"
-msgstr ""
+msgstr "hei tauira, matua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "hei tauira, tīmatanga tere"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "hei tauira, s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "hei tauira sql/protocolv1/o/12345"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "hei tauira, us-east-1"
 
 msgid "e.g. world_population"
 msgstr "hei tauira world_population"
@@ -27583,8 +28884,10 @@ msgstr "kākāriki — piki / whero — heke"
 msgid "greeting"
 msgstr "Pupuri rārangi"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "groupby must contain at least one column"
-msgstr ""
+msgstr "me whai kia kei tētahi pou i roto i te groupby"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27644,11 +28947,14 @@ msgstr "e tūmanakohia ana he tau tōpū"
 msgid "is false"
 msgstr "He teka"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
 msgstr ""
+"e hono ana ki %s ngā tūtohi me %s ngā dashboard. He tika anō kia haere "
+"tonu koe? Ka whakakore i aua mea te whakakore i te pātengi raraunga."
 
 #, python-format
 msgid ""
@@ -27762,8 +29068,10 @@ msgstr "tohu momo uara-maha"
 msgid "must have a value"
 msgstr "me whai uara"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "n must be a positive integer"
-msgstr ""
+msgstr "me he tau katoa pai a n"
 
 msgid "name"
 msgstr "ingoa"
@@ -27921,9 +29229,10 @@ msgstr "pātai"
 msgid "query"
 msgstr "pātai"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "query_context is invalid: %(details)s"
-msgstr ""
+msgstr "kāore te query_context e tika ana: %(details)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -28130,8 +29439,10 @@ msgstr "ngā tuhinga tūtohi Handlebars"
 msgid "theme"
 msgstr "Wā"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "this dashboard is unavailable or you no longer have access."
-msgstr ""
+msgstr "kāore tēnei dashboard e whaihua ana, ā, kua ngaro tō urunga."
 
 #, fuzzy
 msgid "timestamp"
@@ -28144,11 +29455,15 @@ msgstr "runga"
 msgid "top"
 msgstr "runga"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top left"
-msgstr ""
+msgstr "ki runga i te taha matua"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top right"
-msgstr ""
+msgstr "ki runga i te taha matau"
 
 msgid "undo"
 msgstr "wete"
@@ -28156,9 +29471,10 @@ msgstr "wete"
 msgid "unknown type icon"
 msgstr "tohu momo kāore e mōhiotia"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy, python-format
 msgid "unmatched parenthesis at position %(position)d."
-msgstr ""
+msgstr "he parêntēsis kāore e hāngai i te wāhi %(position)d."
 
 msgid "unset"
 msgstr "kāore i tautuhia"
@@ -28173,8 +29489,12 @@ msgstr ""
 "me rahi ake te ōrau ōwehenga runga i te 0, ā, me iti ake i te 100. Me "
 "teitei ake i te ōrau ōwehenga raro."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "use a single SQL expression; this transform contains multiple expressions."
 msgstr ""
+"whakamahia he whakaaturanga SQL kotahi; kei roto i tēnei whakawhiti ngā "
+"whakaaturanga maha."
 
 msgid "use latest_partition template"
 msgstr "whakamahi tauira latest_partition"
@@ -28231,8 +29551,10 @@ msgstr "y: ka whakawhānuitia ngā uara i roto i ia rārangi"
 msgid "year"
 msgstr "tau"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
+msgstr "kāore koe e whai mana ki te whakatika i tēnei dashboard."
 
 #. do-not-translate
 msgid "your-project-1234-a1"

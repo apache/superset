@@ -227,13 +227,15 @@ msgstr "% از مجموع سطر"
 msgid "% of total"
 msgstr "% از کل"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s of %(parent)s %(id)s"
-msgstr ""
+msgstr "%(children)s از %(parent)s %(id)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s shown per %(parent)s"
-msgstr ""
+msgstr "%(children)s نمایش داده شده به ازای هر %(parent)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -268,15 +270,19 @@ msgstr[1] "%(count)s دارایی وابسته بایگانی شده‌اند."
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr "%(dialect)s به دلایل امنیتی نمی‌تواند به عنوان منبع داده استفاده شود."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
 msgstr ""
+"%(engine)s از نگاشت فیلتر پارتیشن پشتیبانی نمی‌کند، بنابراین نمودارها "
+"فیلترها را روی ستون پارتیشن منعکس نخواهند کرد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (پایگاه داده \"%(name)s\")"
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
@@ -294,9 +300,10 @@ msgstr ""
 msgid "%(label)s file"
 msgstr "فایل %(label)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
-msgstr ""
+msgstr "%(loaded)s از %(total)s %(children)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -365,9 +372,10 @@ msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d ثانیه"
 msgstr[1] "%(num)d ثانیه"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(number)s %(name)s"
-msgstr ""
+msgstr "%(number)s %(name)s"
 
 #, python-format
 msgid "%(object)s does not exist in this database."
@@ -385,11 +393,14 @@ msgid ""
 "constraints."
 msgstr "%(prefix)sنتایج به دلیل محدودیت حافظه به %(row_count)s ردیف کاهش یافت."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "%(reason)s Ask the asset owner or an administrator for the required "
 "access, then retry."
 msgstr ""
+"%(reason)s برای دسترسی مورد نیاز از مالک دارایی یا مدیر درخواست کنید، سپس"
+" دوباره تلاش کنید."
 
 #, python-format
 msgid ""
@@ -405,18 +416,20 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d سطر برگشت داده شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(start)s to %(end)s of %(total)s"
-msgstr ""
+msgstr "%(start)s تا %(end)s از %(total)s"
 
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "%(suggestion)s به جای \"%(undefinedParameter)s\"?"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s"
 
 #, python-format
 msgid ""
@@ -432,26 +445,30 @@ msgstr ""
 msgid "%s %s"
 msgstr "%s%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Bot installation required)"
-msgstr ""
+msgstr "%s (نصب بات مورد نیاز است)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Draft)"
-msgstr ""
+msgstr "%s (پیش‌نویس)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Unavailable)"
-msgstr ""
+msgstr "%s (غیرقابل دسترس)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (کپی از %s)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (semantic view, not selectable)"
-msgstr ""
+msgstr "%s (نمای معنایی، قابل انتخاب نیست)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -556,9 +573,10 @@ msgstr[1] "%s نمودار تحت‌تأثیر"
 msgid "%s aggregates(s)"
 msgstr "%s مجموع(ها)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s change(s)"
-msgstr ""
+msgstr "%s تغییر"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -624,17 +642,20 @@ msgstr[1] ""
 "%s دارایی وابسته وجود دارد که نمی‌توانید آن‌ها را ببینید. از مدیر کمک "
 "بخواهید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s details"
-msgstr ""
+msgstr "جزئیات %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expired"
-msgstr ""
+msgstr "%s منقضی شده است"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expires soon"
-msgstr ""
+msgstr "%s به‌زودی منقضی می‌شود"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -657,9 +678,10 @@ msgstr[1] "%s ساعت پیش"
 msgid "%s imported"
 msgstr "%s وارد شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s is required"
-msgstr ""
+msgstr "%s الزامی است"
 
 #, fuzzy, python-format
 msgid "%s item"
@@ -819,13 +841,15 @@ msgstr "%s انتخاب شد"
 msgid "%s updated"
 msgstr "%s به روز شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · ascending"
-msgstr ""
+msgstr "%s · صعودی"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · descending"
-msgstr ""
+msgstr "%s · نزولی"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -962,8 +986,10 @@ msgstr ""
 "خود را پاک کنید یا مرورگر را تغییر دهید، پایدار نخواهند ماند.\n"
 "\n"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "-----BEGIN PRIVATE KEY-----"
-msgstr ""
+msgstr "-----BEGIN PRIVATE KEY-----"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
@@ -1362,8 +1388,10 @@ msgstr ""
 "یک لیست جدا شده با کاما از طرح‌هایی که فایل‌ها مجاز به بارگذاری در آن "
 "هستند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "یک کلید مقصد Teams پیکربندی‌شده مورد نیاز است"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1380,11 +1408,16 @@ msgstr ""
 "مقادیر ذخیره‌شده را بازنشانی و دوباره انتخاب کنید. اگر هدف آن نمای معنایی"
 " دیگری است، این نمودار را از دامنه‌اش حذف کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
 msgstr ""
+"یک عملیات پایگاه داده با شکست مواجه شد. اتصال پایگاه داده مقصد را آزمایش "
+"کنید و اعتبارنامه‌ها و مجوزهای آن را بررسی کنید. اگر همچنان با شکست مواجه"
+" شد، با مدیر سیستم با استفاده از مرجع زیر تماس بگیرید."
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "برای اتصال از طریق تونل SSH، پورت پایگاه داده الزامی است."
@@ -1620,11 +1653,16 @@ msgstr "یک آدرس اینترنتی قابل خواندن برای داشبو
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "ارجاع به پیکربندی [زمان] با در نظر گرفتن جزئیات"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
 msgstr ""
+"پایگاه داده، طرحواره یا جدول مرجع در دسترس نیست. بررسی کنید که آیا در "
+"اتصال مقصد وجود دارد و حساب کاربری پایگاه داده به آن دسترسی دارد یا خیر، "
+"سپس دوباره تلاش کنید."
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1638,8 +1676,10 @@ msgstr "یک مجموعه داده قابل استفاده مجدد با چار�
 msgid "A rule with this name already exists."
 msgstr "قانونی با این نام از قبل وجود دارد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "A saved query with this name already exists"
-msgstr ""
+msgstr "یک پرس‌وجوی ذخیره‌شده با این نام از قبل وجود دارد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1767,11 +1807,15 @@ msgstr ""
 msgid "A-Z"
 msgstr "کلید a-z"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI"
-msgstr ""
+msgstr "هوش مصنوعی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI assistant"
-msgstr ""
+msgstr "دستیار هوش مصنوعی"
 
 #, fuzzy
 msgid "AND"
@@ -1818,20 +1862,30 @@ msgstr "اجرای ناهمزمان پرس‌وجو"
 msgid "AUG"
 msgstr "آگوست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "شناسه کلید دسترسی AWS"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "کلید دسترسی مخفی AWS"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS access key ID"
-msgstr ""
+msgstr "شناسه کلید دسترسی AWS"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AWS region, e.g. us-east-1"
-msgstr ""
+msgstr "منطقه AWS، مثلاً us-east-1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS secret access key"
-msgstr ""
+msgstr "کلید دسترسی مخفی AWS"
 
 #, fuzzy
 msgid "Aborted"
@@ -1876,11 +1930,16 @@ msgstr "عملیات"
 msgid "Active"
 msgstr "فعال"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Active alerts and reports may stop delivering if their execution account "
 "is not an Admin or dashboard editor. Check the accounts running those "
 "schedules before unpublishing."
 msgstr ""
+"اگر حساب کاربری اجراکننده هشدارها و گزارش‌های فعال، Admin یا ویرایشگر "
+"داشبورد نباشد، ممکن است ارسال آن‌ها متوقف شود. قبل از لغو انتشار، "
+"حساب‌های اجراکننده این برنامه‌ریزی‌ها را بررسی کنید."
 
 msgid "Actual Values"
 msgstr "مقادیر واقعی"
@@ -1966,8 +2025,10 @@ msgstr "یک افزونه اضافه کنید"
 msgid "Add a dataset"
 msgstr "یک مجموعه داده اضافه کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add a datasource"
-msgstr ""
+msgstr "افزودن یک منبع داده"
 
 msgid "Add a new tab"
 msgstr "یک زبانه جدید اضافه کنید"
@@ -2006,8 +2067,10 @@ msgstr "لایه‌ی حاشیه‌نویسی را اضافه کنید"
 msgid "Add another notification method"
 msgstr "یک روش اعلان دیگر اضافه کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add at least one level."
-msgstr ""
+msgstr "حداقل یک سطح اضافه کنید."
 
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "ستون‌های محاسباتی را به داده‌نما در پنجره \"ویرایش منبع داده\" اضافه کنید"
@@ -2095,14 +2158,20 @@ msgstr "فیلتر اضافه کنید"
 msgid "Add group"
 msgstr "افزودن گروه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add interval bounds above to configure colors here."
 msgstr ""
+"مرزهای بازه را در بالا اضافه کنید تا بتوانید رنگ‌ها را در اینجا پیکربندی "
+"کنید."
 
 msgid "Add item"
 msgstr "آیتم اضافه کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add level"
-msgstr ""
+msgstr "افزودن سطح"
 
 msgid "Add metric"
 msgstr "افزودن معیار"
@@ -2133,8 +2202,12 @@ msgstr "فیلترها را اضافه و ویرایش کنید"
 msgid "Add or edit filters and controls"
 msgstr "فیلترها را اضافه و ویرایش کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add ranges above to configure their colors here."
 msgstr ""
+"محدوده‌ها را در بالا اضافه کنید تا بتوانید رنگ‌های آن‌ها را در اینجا "
+"پیکربندی کنید."
 
 #, fuzzy
 msgid "Add report"
@@ -2191,11 +2264,12 @@ msgstr "اضافه شد"
 msgid "Added %s '%s'"
 msgstr "%s ‹%s› اضافه شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Added %s widget"
 msgid_plural "Added %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s ویجت اضافه شد"
+msgstr[1] "%s ویجت اضافه شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2402,9 +2476,11 @@ msgstr ""
 msgid "Alert"
 msgstr "هشدار"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Alert \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "هشدار \"%(alertName)s\" با موفقیت فعال شد"
 
 msgid "Alert Triggered, In Grace Period"
 msgstr "هشدار فعال شده، در دوره‌ی مهلت"
@@ -2418,8 +2494,10 @@ msgstr "محتوای هشدار"
 msgid "Alert ended grace period."
 msgstr "منبعد مهلت هشدار پایان یافت."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Alert execution failed. Contact the alert owner for details."
-msgstr ""
+msgstr "اجرای هشدار با شکست مواجه شد. برای جزئیات با مالک هشدار تماس بگیرید."
 
 msgid "Alert failed"
 msgstr "هشدار ناموفق بود"
@@ -2569,12 +2647,18 @@ msgstr "تمام فیلترها"
 msgid "All groupable columns"
 msgstr "همه ستون‌های قابل گروه‌بندی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "All levels come from this dataset. Each child row is linked to its "
 "parent. Parent columns must be the same on every row. Child level columns"
 " must be the same on every dataset row for one child ID; otherwise the "
 "count and Load more can disagree."
 msgstr ""
+"همه سطوح از این مجموعه داده می‌آیند. هر ردیف فرزند به والد خود متصل است. "
+"ستون‌های والد باید در هر ردیف یکسان باشند. ستون‌های سطح فرزند باید در "
+"تمام ردیف‌های مجموعه داده برای یک شناسه فرزند یکسان باشند؛ در غیر این "
+"صورت، تعداد و «بارگذاری بیشتر» ممکن است با هم مطابقت نداشته باشند."
 
 msgid "All panels"
 msgstr "همه پنل‌ها"
@@ -2899,9 +2983,10 @@ msgstr "خطایی هنگام دریافت مقادیر ویرایشگران ر�
 msgid "An error occurred while fetching function names."
 msgstr "در حین بازیابی نام‌های تابع، خطایی رخ داد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "An error occurred while fetching modifiers: %s"
-msgstr ""
+msgstr "هنگام دریافت اصلاح‌کننده‌ها (modifiers) خطایی رخ داد: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -3091,10 +3176,14 @@ msgstr "خروجی‌گیری برای این داشبورد هم‌اکنون �
 msgid "An unexpected error occurred"
 msgstr "یک خطای غیرمنتظره رخ داد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "An unexpected error occurred. Contact an administrator with this "
 "reference and the time of the import."
 msgstr ""
+"یک خطای غیرمنتظره رخ داد. این مرجع و زمان وارد کردن (import) را به مدیر "
+"اطلاع دهید."
 
 msgid "Anchor to"
 msgstr "لنگر به"
@@ -3350,8 +3439,10 @@ msgstr ""
 "CSS سفارشی را به داشبورد اعمال کنید. از نام کلاس‌ها یا انتخابگرهای عنصر "
 "برای هدف قرار دادن اجزای خاص استفاده کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply date filter to children"
-msgstr ""
+msgstr "اعمال فیلتر تاریخ بر روی فرزندان"
 
 msgid "Apply filters"
 msgstr "فیلترها را اعمال کنید"
@@ -3359,8 +3450,10 @@ msgstr "فیلترها را اعمال کنید"
 msgid "Apply metrics on"
 msgstr "اعمال متریک‌ها بر روی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply the level 1 date range to this level's time column."
-msgstr ""
+msgstr "محدوده تاریخی سطح ۱ را بر روی ستون زمانی این سطح اعمال کنید."
 
 msgid "April"
 msgstr "آپریل"
@@ -3413,11 +3506,17 @@ msgstr "%s مورد بایگانی شد؛ %s نمای معنایی برای هم
 msgid "Archived by"
 msgstr "بایگانی‌شده توسط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Archived charts and dashboards may still depend on this dataset, "
 "including assets you cannot view. Archiving or permanently deleting this "
 "dataset can prevent those assets from working after they are recovered."
 msgstr ""
+"نمودارها و داشبوردهای آرشیو شده ممکن است همچنان به این مجموعه داده وابسته"
+" باشند، از جمله دارایی‌هایی (assets) که قادر به مشاهده آن‌ها نیستید. "
+"آرشیو کردن یا حذف دائمی این مجموعه داده می‌تواند مانع از عملکرد آن‌ها پس "
+"از بازیابی شود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3458,8 +3557,10 @@ msgstr "آیا مطمئن هستید که می‌خواهید %s انتخاب‌
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "آیا از حذف یادداشت‌های انتخاب شده مطمئن هستید؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Are you sure you want to delete the selected canvases?"
-msgstr ""
+msgstr "آیا مطمئن هستید که می‌خواهید بوم‌های (canvases) انتخاب شده را حذف کنید؟"
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "آیا مطمئن هستید که می‌خواهید نمودارهای انتخاب‌شده را حذف کنید؟"
@@ -3577,12 +3678,15 @@ msgstr ""
 msgid "Arrow"
 msgstr "فلش"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
-msgstr ""
+msgstr "از یک مدیر بخواهید %(permission)s را روی %(resource)s به شما اعطا کند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Ask the chat to add widgets to it."
-msgstr ""
+msgstr "از چت بخواهید ویجت‌ها را به آن اضافه کند."
 
 msgid "Assign a set of parameters as"
 msgstr "یک مجموعه از پارامترها را به عنوان"
@@ -3598,21 +3702,27 @@ msgstr "هشدارها و گزارش‌های مرتبط"
 msgid "Asynchronous query execution"
 msgstr "اجرای کوئری به صورت ناهمزمان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Athena work group to run queries against"
-msgstr ""
+msgstr "گروه کاری Athena برای اجرای پرس‌وجوها"
 
 #, fuzzy
 msgid "Attribution"
 msgstr "توزیع"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Audit info"
-msgstr ""
+msgstr "اطلاعات حسابرسی"
 
 msgid "August"
 msgstr "اوت"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Authentication method"
-msgstr ""
+msgstr "روش احراز هویت"
 
 #, fuzzy
 msgid "Authorization Request URI"
@@ -3745,8 +3855,10 @@ msgstr "بازگشت"
 msgid "Back to all"
 msgstr "بازگشت به همه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Back to current"
-msgstr ""
+msgstr "بازگشت به فعلی"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3785,8 +3897,10 @@ msgstr "جهت‌گیری نوار"
 msgid "Base"
 msgstr "پایه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Base background"
-msgstr ""
+msgstr "پس‌زمینه پایه"
 
 #, fuzzy
 msgid "Base exponent"
@@ -3860,10 +3974,14 @@ msgstr "عدد بزرگ با مقایسه دوره زمانی"
 msgid "Big Number with Trendline"
 msgstr "عدد بزرگ با خط روند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
 msgstr ""
+"سهمیه BigQuery هنگام لیست کردن پروژه‌ها پر شده است. لطفاً بعداً دوباره "
+"تلاش کنید یا از Google Cloud درخواست افزایش سهمیه کنید."
 
 msgid "Bins"
 msgstr "باین‌ها"
@@ -3878,8 +3996,10 @@ msgstr "بولیّن"
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "بلوک %(block_num)s از %(block_count)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Border"
-msgstr ""
+msgstr "حاشیه"
 
 #, fuzzy
 msgid "Border color"
@@ -3990,8 +4110,10 @@ msgstr ""
 msgid "Box Plot"
 msgstr "نمودار جعبه‌ای"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Break"
-msgstr ""
+msgstr "خط جدید"
 
 msgid "Breakdowns"
 msgstr "تحلیل‌ها"
@@ -4227,10 +4349,14 @@ msgstr "نوع محاسبه"
 msgid "Calendar Heatmap"
 msgstr "نقشه دما تقویم"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
 msgstr ""
+"نقشه حرارتی تقویم (Calendar Heatmap) هنوز در نماهای معنایی (semantic "
+"views) پشتیبانی نمی‌شود. از نمودار خطی یا میله‌ای استفاده کنید."
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "نمی‌توان برگه سطح بالای را به برگه‌های تو در تو منتقل کرد"
@@ -4275,15 +4401,21 @@ msgstr ""
 msgid "Cannot access the query"
 msgstr "نمی‌توان به کوئری دسترسی پیدا کرد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
 msgstr ""
+"امکان محاسبه درصدها فراتر از محدودیت ردیف وجود ندارد: %(column)s عددی "
+"نیست."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Cannot compute percentages over the row limit: the result has no "
 "%(columns)s column."
 msgstr ""
+"محاسبه درصدها فراتر از محدودیت ردیف امکان‌پذیر نیست: نتیجه فاقد ستون "
+"%(columns)s است."
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr "نمی‌توان یک پایگاه داده را که دارای دیتاست‌های متصل است حذف کرد."
@@ -4306,8 +4438,10 @@ msgstr ""
 "/api/v1/dataset/<uuid>/restore) مجموعه‌داده‌ها را نگه می‌دارد، اما پایگاه"
 " داده همچنان قابل حذف نخواهد بود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cannot delete semantic views"
-msgstr ""
+msgstr "امکان حذف نماهای معنایی وجود ندارد"
 
 #, fuzzy
 msgid "Cannot delete system themes"
@@ -4357,23 +4491,35 @@ msgstr "نمی‌توان پوشه‌ها را در پوشه‌های پیش‌�
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "نمی‌توان رشته زمان [%(human_readable)s] را تجزیه کرد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas"
-msgstr ""
+msgstr "بوم"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be created."
-msgstr ""
+msgstr "بوم ساخته نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be deleted."
-msgstr ""
+msgstr "بوم حذف نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be updated."
-msgstr ""
+msgstr "بوم به‌روزرسانی نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas parameters are invalid."
-msgstr ""
+msgstr "پارامترهای بوم نامعتبر هستند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvases"
-msgstr ""
+msgstr "بوم‌ها"
 
 #, fuzzy
 msgid "Captcha"
@@ -4548,23 +4694,29 @@ msgstr "ویرایش شده توسط"
 msgid "Changed color palette"
 msgstr "پالت رنگ تغییر کرد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed details"
-msgstr ""
+msgstr "جزئیات تغییر یافته"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "فیلتر روی '%s' تغییر کرد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed filter scopes"
-msgstr ""
+msgstr "محدوده‌های فیلتر تغییر یافته"
 
 #, fuzzy
 msgid "Changed on"
 msgstr "تغییر"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed settings"
-msgstr ""
+msgstr "تنظیمات تغییر یافته"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4605,8 +4757,10 @@ msgstr ""
 msgid "Changing this Dashboard is forbidden"
 msgstr "تغییر این داشبورد ممنوع است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this canvas is forbidden"
-msgstr ""
+msgstr "تغییر این بوم ممنوع است"
 
 msgid "Changing this chart is forbidden"
 msgstr "تغییر این نمودار ممنوع است"
@@ -4654,8 +4808,10 @@ msgstr "تغییر این مجموعه داده ممنوع است"
 msgid "Changing this theme is forbidden"
 msgstr "تغییر این پوسته مجاز نیست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this widget is forbidden."
-msgstr ""
+msgstr "تغییر این ویجت ممنوع است."
 
 msgid "Character to interpret as decimal point"
 msgstr "کاراکتر برای تفسیر به عنوان نقطه اعشاری"
@@ -4721,9 +4877,10 @@ msgstr "چارت [%s] ذخیره شد"
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr "چارت [%s] به داشبورد [%s] اضافه شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Chart archived: %s"
-msgstr ""
+msgstr "نمودار آرشیو شد: %s"
 
 msgid "Chart cache timeout"
 msgstr "زمان انقضای کش نمودار"
@@ -4823,8 +4980,10 @@ msgstr "عنوان نمودار"
 msgid "Chart type"
 msgstr "عنوان نمودار"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Chart type must be a string."
-msgstr ""
+msgstr "نوع نمودار باید رشته باشد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -4878,11 +5037,15 @@ msgstr "این نمودار را بررسی کنید:"
 msgid "Check out this dashboard: "
 msgstr "این داشبورد را بررسی کنید:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
 msgstr ""
+"فایل وارد کردن و تنظیمات اتصال مقصد را بررسی کنید. اگر مشکل ادامه داشت، "
+"خطا و زمان وارد کردن را به مدیر سیستم گزارش دهید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4907,8 +5070,10 @@ msgstr "در حال بررسی نمودارها و داشبوردهایی که �
 msgid "Checking for affected charts and dashboards…"
 msgstr "در حال بررسی نمودارها و داشبوردهای تحت تأثیر…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Checking which charts will be removed…"
-msgstr ""
+msgstr "در حال بررسی نمودارهایی که حذف خواهند شد..."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4996,8 +5161,10 @@ msgstr ""
 msgid "Choose how many X-Axis labels to show"
 msgstr "انتخاب تعداد برچسب‌های محور X برای نمایش"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose how many children to load at a time for each parent."
-msgstr ""
+msgstr "تعداد فرزندانی که در هر بار برای هر والد بارگذاری می‌شوند را انتخاب کنید."
 
 msgid "Choose index column"
 msgstr "ستون اندیس را انتخاب کنید"
@@ -5032,31 +5199,49 @@ msgstr "نام شیت را انتخاب کنید"
 msgid "Choose the annotation layer type"
 msgstr "نوع لایه حاشیه‌نویسی را انتخاب کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column at this level that matches the parent level's ID."
-msgstr ""
+msgstr "ستونی در این سطح که با شناسه سطح والد مطابقت دارد را انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column that identifies an item at this level."
-msgstr ""
+msgstr "ستونی که یک آیتم را در این سطح شناسایی می‌کند، انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the columns shown in this level's table."
-msgstr ""
+msgstr "ستون‌هایی که در جدول این سطح نمایش داده می‌شوند را انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Choose the date or time column that \"Apply date filter to children\" "
 "uses for this level."
 msgstr ""
+"ستون تاریخ یا زمانی را که \"اعمال فیلتر تاریخ به فرزندان\" برای این سطح "
+"استفاده می‌کند، انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the date or time column used to filter this level."
 msgstr ""
+"ستون تاریخ یا زمانی را که برای فیلتر کردن این سطح استفاده می‌شود، انتخاب "
+"کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the fields shown when an item is expanded."
-msgstr ""
+msgstr "فیلدهای نمایش داده شده هنگام باز شدن یک مورد را انتخاب کنید."
 
 msgid "Choose the format for legend values"
 msgstr "فرمت مقادیر راهنما را انتخاب کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the initial row order for this level."
-msgstr ""
+msgstr "ترتیب اولیه ردیف‌ها برای این سطح را انتخاب کنید."
 
 msgid "Choose the position of the legend"
 msgstr "موقعیت افسانه را انتخاب کنید"
@@ -5298,8 +5483,10 @@ msgstr "بستن تاریخچه نسخه"
 msgid "Closing value for each period."
 msgstr "مقدار بسته شدن برای هر دوره."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cluster"
-msgstr ""
+msgstr "خوشه"
 
 msgid "Cluster label aggregator"
 msgstr "جمع‌آوری برچسب خوشه"
@@ -5444,19 +5631,25 @@ msgstr "رنگ میله‌های سمت راست نمودار"
 msgid "Color for breakpoint"
 msgstr "نقاط شکسته سطل"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for decrease"
-msgstr ""
+msgstr "رنگ برای کاهش"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for increase"
-msgstr ""
+msgstr "رنگ برای افزایش"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for interval up to %s"
-msgstr ""
+msgstr "رنگ برای بازه تا %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for range up to %s"
-msgstr ""
+msgstr "رنگ برای محدوده تا %s"
 
 msgid "Color metric"
 msgstr "معیار رنگ"
@@ -5476,15 +5669,23 @@ msgstr "طرح رنگ"
 msgid "Color scheme: %s"
 msgstr "طرح رنگ: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric decreased from the "
 "comparison value. Defaults to red."
 msgstr ""
+"رنگ مورد استفاده برای فلش و نمادها زمانی که متریک نسبت به مقدار مقایسه‌ای"
+" کاهش یافته است. پیش‌فرض قرمز است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric increased from the "
 "comparison value. Defaults to green."
 msgstr ""
+"رنگ مورد استفاده برای فلش و نمادها زمانی که متریک نسبت به مقدار مقایسه‌ای"
+" افزایش یافته است. پیش‌فرض سبز است."
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -5633,9 +5834,10 @@ msgstr "برای افزودن معیارها"
 msgid "Columns folder can only contain column items"
 msgstr "پوشه ستون‌ها فقط می‌تواند شامل آیتم‌های ستون باشد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Columns mapped to the same target: %(columns)s"
-msgstr ""
+msgstr "ستون‌های نگاشت شده به یک هدف یکسان: %(columns)s"
 
 #, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
@@ -5867,8 +6069,10 @@ msgstr "این داشبورد را برای گنجاندن در یک برنام�
 msgid "Configure your how you overlay is displayed here."
 msgstr "تنظیمات نمایش لایه شما را در اینجا پیکربندی کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Configured"
-msgstr ""
+msgstr "پیکره‌بندی شده"
 
 #, fuzzy
 msgid "Confirm"
@@ -5949,8 +6153,10 @@ msgstr "اتصال مشکلی ندارد!"
 msgid "Contact the report owner for error details."
 msgstr "برای جزئیات خطا با مالک گزارش تماس بگیرید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Container background"
-msgstr ""
+msgstr "پس‌زمینه کانتینر"
 
 #, fuzzy
 msgid "Contains"
@@ -6170,23 +6376,32 @@ msgstr ""
 "بررسی اینکه کدام نمودارها و داشبوردها به %s انتخاب‌شده وابسته هستند ممکن "
 "نبود. حذف آن‌ها ممکن است نمودارها و داشبوردها را از کار بیندازد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
 msgstr ""
+"امکان بررسی اینکه کدام نمودارها حذف خواهند شد وجود نداشت. بازیابی ممکن "
+"است نمودارهای اضافه شده پس از این نسخه را حذف کند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
-msgstr ""
+msgstr "امکان محاسبه درصدها فراتر از محدودیت ردیف وجود نداشت: %(error)s"
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "نمی‌توان به پایگاه داده متصل شد: \"%(database)s\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not enrich the controls for this widget; showing the default form. "
 "See the server logs for details."
 msgstr ""
+"امکان غنی‌سازی کنترل‌های این ویجت وجود نداشت؛ فرم پیش‌فرض نمایش داده "
+"می‌شود. برای جزئیات، لاگ‌های سرور را ببینید."
 
 msgid "Could not fetch all saved charts"
 msgstr "نتوانستیم همه نمودارهای ذخیره شده را بارگذاری کنیم"
@@ -6196,9 +6411,10 @@ msgstr "نتوانستیم همه نمودارهای ذخیره شده را با
 msgid "Could not find %s"
 msgstr "%s پیدا نشد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
-msgstr ""
+msgstr "امکان وارد کردن %(asset)s وجود نداشت. %(recovery)s مرجع: %(reference)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -6223,9 +6439,10 @@ msgstr ""
 "بارگذاری فراداده‌های این پیکربندی ممکن نبود؛ فرم پیش‌فرض نمایش داده "
 "می‌شود. برای جزئیات، گزارش‌های سرور را ببینید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "امکان بارگذاری اسرار ذخیره شده وجود نداشت: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6259,8 +6476,10 @@ msgstr ""
 "تعیین کاربری که باید در اتصال پایگاه داده جعل هویت شود ممکن نبود. پرس‌وجو"
 " اجرا نشد، زیرا اجرای آن باعث اتصال با کاربر نادرست می‌شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Could not save this schedule"
-msgstr ""
+msgstr "ذخیره این برنامه زمانی انجام نشد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -6277,9 +6496,10 @@ msgstr ""
 "بررسی اینکه کدام ابعاد سازگار هستند ممکن نبود. همه ابعاد نمایش داده "
 "می‌شوند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Couldn't load %s —"
-msgstr ""
+msgstr "%s بارگذاری نشد —"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6337,8 +6557,10 @@ msgstr "نوع فیلد کشور"
 msgid "Country Map"
 msgstr "نقشه کشور"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Coverage"
-msgstr ""
+msgstr "پوشش"
 
 msgid "Create"
 msgstr "ایجاد کنید"
@@ -6441,10 +6663,14 @@ msgstr "قرمز پررنگ"
 msgid "Cross-filter column"
 msgstr "محدوده فیلترگذاری متقابل"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Cross-filter will be applied to the charts in this chart's cross-"
 "filtering scope."
 msgstr ""
+"فیلتر متقاطع بر روی نمودارهای موجود در محدوده فیلتر متقاطع این نمودار "
+"اعمال خواهد شد."
 
 msgid "Cross-filtering is not enabled for this dashboard."
 msgstr "فیلترگذاری متقاطع برای این داشبورد فعال نیست."
@@ -6745,9 +6971,10 @@ msgstr "داشبورد"
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "داشبورد %(dashboard_id)s پیدا نشد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Dashboard %(id)s not found"
-msgstr ""
+msgstr "داشبورد %(id)s یافت نشد"
 
 #, fuzzy
 msgid "Dashboard Filter"
@@ -6793,8 +7020,10 @@ msgstr "داشبورد قابل به‌روزرسانی نیست."
 msgid "Dashboard color configuration could not be updated."
 msgstr "داشبورد قابل به‌روزرسانی نیست."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Dashboard content"
-msgstr ""
+msgstr "محتوای داشبورد"
 
 msgid "Dashboard could not be deleted."
 msgstr "داشبورد نمی‌تواند حذف شود."
@@ -7308,8 +7537,10 @@ msgstr "مقدار پیش‌فرض"
 msgid "Default color"
 msgstr "کاتالوگ پیش‌فرض"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default column expansion depth"
-msgstr ""
+msgstr "عمق پیش‌فرض باز شدن ستون"
 
 #, fuzzy
 msgid "Default datetime column"
@@ -7336,17 +7567,25 @@ msgstr ""
 "عرض حداقل پیش‌فرض ستون به پیکسل، عرض واقعی ممکن است هنوز بزرگتر از این "
 "باشد اگر ستون‌های دیگر به فضای زیادی نیاز نداشته باشند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default row expansion depth"
-msgstr ""
+msgstr "عمق پیش‌فرض باز شدن ردیف"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default schema (database) to connect to"
-msgstr ""
+msgstr "اسکیمای (دیتابیس) پیش‌فرض برای اتصال"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default sort"
-msgstr ""
+msgstr "مرتب‌سازی پیش‌فرض"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default time filter"
-msgstr ""
+msgstr "فیلتر زمانی پیش‌فرض"
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr ""
@@ -7552,11 +7791,15 @@ msgstr "حذف همه توکن‌ها"
 msgid "Delete annotation"
 msgstr "حذفی Annotate"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas"
-msgstr ""
+msgstr "حذف بوم"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas?"
-msgstr ""
+msgstr "آیا بوم حذف شود؟"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7615,14 +7858,17 @@ msgstr "حذف موارد انتخاب‌شده"
 msgid "Delete template"
 msgstr "قالب را حذف کنید"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Delete the other semantic view, %s? This cannot be undone."
 msgid_plural "Delete the other semantic views, %s? This cannot be undone."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "نمای معنایی دیگر، %s را حذف کنید؟ این کار غیرقابل بازگشت است."
+msgstr[1] "نمای معنایی دیگر، %s را حذف کنید؟ این کار غیرقابل بازگشت است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete the other semantic views?"
-msgstr ""
+msgstr "حذف سایر نماهای معنایی؟"
 
 #, fuzzy
 msgid "Delete theme"
@@ -7660,11 +7906,12 @@ msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "لایه حاشیه‌نویسی %(num)d حذف شد"
 msgstr[1] "لایه‌های حاشیه‌نویسی %(num)d حذف شدند"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %(num)d canvas"
 msgid_plural "Deleted %(num)d canvases"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%(num)d بوم حذف شد"
+msgstr[1] "%(num)d بوم حذف شد"
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7730,11 +7977,12 @@ msgstr "%s حذف شد"
 msgid "Deleted %s item(s)"
 msgstr "%s مورد حذف شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %s semantic view"
 msgid_plural "Deleted %s semantic views"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s نمای معنایی حذف شد"
+msgstr[1] "%s نمای معنایی حذف شد"
 
 #, fuzzy, python-format
 msgid "Deleted group: %s"
@@ -7874,8 +8122,12 @@ msgstr "متن توضیحی که در زیر عدد بزرگ شما نمایش �
 msgid "Deselect all"
 msgstr "غیرفعال کردن همه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Deselect the items you cannot modify and try again."
 msgstr ""
+"مواردی را که نمی‌توانید تغییر دهید از حالت انتخاب خارج کنید و دوباره تلاش"
+" کنید."
 
 #, fuzzy
 msgid "Design with"
@@ -7886,8 +8138,10 @@ msgstr "عرض حداقل"
 msgid "Detach or delete them first."
 msgstr "ابتدا آن‌ها را جدا یا حذف کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Detail fields"
-msgstr ""
+msgstr "فیلدهای جزئیات"
 
 msgid "Details"
 msgstr "جزئیات"
@@ -8269,17 +8523,25 @@ msgstr ""
 msgid "Draft"
 msgstr "پیش‌نویس"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft dashboard access"
-msgstr ""
+msgstr "دسترسی به داشبورد پیش‌نویس"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft discarded"
-msgstr ""
+msgstr "پیش‌نویس دور ریخته شد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft published"
-msgstr ""
+msgstr "پیش‌نویس منتشر شد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft. Only you can see these changes."
-msgstr ""
+msgstr "پیش‌نویس است. فقط شما می‌توانید این تغییرات را ببینید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -8388,8 +8650,10 @@ msgstr[1] "ستون‌ها/معیارها را اینجا رها کنید یا �
 msgid "Drop a temporal column here or click"
 msgstr "یک ستون موقتی را اینجا رها کنید یا کلیک کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Drop a widget here"
-msgstr ""
+msgstr "یک ویجت را اینجا رها کنید"
 
 msgid "Drop columns/metrics here or click"
 msgstr "ستون‌ها/معیارها را اینجا رها کنید یا کلیک کنید"
@@ -8514,10 +8778,14 @@ msgstr "جهتی"
 msgid "Dynamic group by"
 msgstr "غیر گروه‌بندی شده توسط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Dynamic group by is not supported on semantic views. Remove this display "
 "control to stop storing it."
 msgstr ""
+"گروه‌بندی پویا در نماهای معنایی پشتیبانی نمی‌شود. برای جلوگیری از ذخیره "
+"شدن آن، این کنترل نمایش را حذف کنید."
 
 #, fuzzy
 msgid "Dynamic section description"
@@ -8555,8 +8823,10 @@ msgstr "خطا"
 msgid "ERROR: %s"
 msgstr "خطا: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Each level needs an id_column"
-msgstr ""
+msgstr "هر سطح به یک id_column نیاز دارد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8636,8 +8906,10 @@ msgstr "ویرایش لایه یادداشت"
 msgid "Edit annotation layer properties"
 msgstr "ویژگی‌های لایه یادداشت را ویرایش کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edit canvas"
-msgstr ""
+msgstr "ویرایش بوم"
 
 msgid "Edit chart"
 msgstr "ویرایش نمودار"
@@ -8709,14 +8981,17 @@ msgstr "ویرایش هشدار"
 msgid "Edited"
 msgstr "ویرایش شده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Edited %s widget"
 msgid_plural "Edited %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s ویجت ویرایش شد"
+msgstr[1] "%s ویجت ویرایش شد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edited widget content"
-msgstr ""
+msgstr "محتوای ویجت ویرایش‌شده"
 
 msgid "Editing 1 filter:"
 msgstr "ویرایش ۱ فیلتر:"
@@ -8756,8 +9031,10 @@ msgstr "بارگذاری مجدد"
 msgid "Elevation"
 msgstr "ارتفاع"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Elevation Scale"
-msgstr ""
+msgstr "مقیاس ارتفاع"
 
 #, fuzzy
 msgid "Email"
@@ -8807,25 +9084,43 @@ msgstr ""
 msgid "Embedded dashboard could not be deleted."
 msgstr "داشبورد نمی‌تواند حذف شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "اعتبارنامه‌های مهمان جاسازی‌شده"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
 msgstr ""
+"اعتبارنامه‌های مهمان جاسازی‌شده نامعتبر یا ناقص هستند. تمام فیلدهای مورد "
+"نیاز را وارد کنید یا آن‌ها را پاک کنید تا نمایشگرهای جاسازی‌شده بدون "
+"پیکربندی باقی بمانند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
 msgstr ""
+"زمانی که جایگزین اعتبارنامه جاسازی‌شده خاموش است، نمی‌توان اعتبارنامه‌های"
+" مهمان جاسازی‌شده را اضافه یا تغییر داد. اعتبارنامه‌های ذخیره‌شده را بدون"
+" تغییر باقی بگذارید یا آن‌ها را پاک کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
 msgstr ""
+"اعتبارنامه‌های مهمان جاسازی‌شده فقط برای اتصالاتی اعمال می‌شوند که از "
+"OAuth2 با گزینه «شبیه‌سازی کاربر وارد شده» فعال استفاده می‌کنند. اطلاعات "
+"کلاینت OAuth2 را پیکربندی کنید و شبیه‌سازی را روشن کنید، یا "
+"اعتبارنامه‌های جاسازی‌شده را پاک کنید."
 
 msgid "Embedding deactivated."
 msgstr "گنجاندن غیرفعال شده است."
@@ -8980,9 +9275,10 @@ msgstr "تاریخ پایان باید بعد از تاریخ شروع باشد.
 msgid "Ends With"
 msgstr "عرض لبه"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ends with %s."
-msgstr ""
+msgstr "با %s پایان می‌یابد."
 
 #, fuzzy, python-format
 msgid "Ends with (ILIKE %x)"
@@ -9081,11 +9377,16 @@ msgstr "نام هشدار را وارد کنید"
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "اطلاعات اعتبارسنجی مورد نیاز %(dbModelName)s را وارد کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
 msgstr ""
+"محدوده‌های (scopes) مجاز توسط ادغام Snowflake خود را وارد کنید، به عنوان "
+"مثال session:role:ANALYST refresh_token. بدون محدوده نقش، Snowflake از "
+"نقش پیش‌فرض کاربر استفاده می‌کند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -9429,9 +9730,10 @@ msgstr "گسترش دهید"
 msgid "Expand %s"
 msgstr "گسترش %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand %s level(s)"
-msgstr ""
+msgstr "بسط دادن %s سطح"
 
 #, fuzzy
 msgid "Expand All"
@@ -9445,8 +9747,10 @@ msgstr "گسترش JSON"
 msgid "Expand all"
 msgstr "همه را گسترش دهید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expand all to level"
-msgstr ""
+msgstr "بسط دادن همه تا سطح"
 
 msgid "Expand data panel"
 msgstr "پانل داده را گسترش دهید"
@@ -9461,9 +9765,10 @@ msgstr "گسترش ردیف"
 msgid "Expand settings"
 msgstr "گسترش تنظیمات"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand to %s"
-msgstr ""
+msgstr "بسط دادن تا %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9488,13 +9793,15 @@ msgstr "آزمایشی"
 msgid "Expired"
 msgstr "کاوش کنید"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expired %s"
-msgstr ""
+msgstr "%s منقضی شده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expires %s"
-msgstr ""
+msgstr "انقضا %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9516,8 +9823,10 @@ msgstr ""
 msgid "Explore"
 msgstr "کاوش کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Explore chart"
-msgstr ""
+msgstr "کاوش نمودار"
 
 msgid "Explore the result set in the data exploration view"
 msgstr "مجموعه نتایج را در نمای اکتشاف داده بررسی کنید"
@@ -9685,8 +9994,10 @@ msgstr "نمی‌تواند خالی باشد"
 msgid "Expression evaluated — data not checked"
 msgstr "عبارت ارزیابی شد — داده‌ها بررسی نشدند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expression is nested too deeply"
-msgstr ""
+msgstr "عبارت بیش از حد تودرتو است"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -9757,8 +10068,10 @@ msgstr "پارامترهای اضافی URL برای استفاده در کوئ�
 msgid "Extruded"
 msgstr "برآمده"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Extruded (3D)"
-msgstr ""
+msgstr "اکسترود شده (سه بعدی)"
 
 msgid "FEB"
 msgstr "فوریه"
@@ -9807,9 +10120,10 @@ msgstr "کپی به کلیپ بورد"
 msgid "Failed to create API key"
 msgstr "ایجاد گزارش موفق نبود"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "ایجاد کلید API با خطا مواجه شد: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10020,13 +10334,17 @@ msgstr "ذخیره نتایج پرس‌وجو ناموفق بود. لطفاً د
 msgid "Failed to tag items"
 msgstr "برچسب زدن به موارد با شکست مواجه شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "خطا در فعال‌سازی هشدار \"%(alertName)s\": %(error)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "خطا در فعال‌سازی گزارش \"%(alertName)s\": %(error)s"
 
 msgid "Failed to update report"
 msgstr "به‌روزرسانی گزارش ناموفق بود"
@@ -10102,11 +10420,15 @@ msgstr "نمی‌تواند خالی باشد"
 msgid "Field is required"
 msgstr "فیلد الزامی است"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
 msgstr ""
+"فیلدهای مفقود شده در نمای معنایی: %(invalid_columns)s. آن‌ها را از نمای "
+"معنایی مجدداً انتخاب کنید؛ ممکن است نام آن‌ها تغییر کرده یا حذف شده "
+"باشند."
 
 msgid "File extension is not allowed."
 msgstr "پسوند فایل مجاز نیست."
@@ -10417,10 +10739,14 @@ msgstr "تنظیم داده"
 msgid "Fix the Extra JSON to edit certification"
 msgstr "برای ویرایش گواهی، JSON اضافی را اصلاح کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
 msgstr ""
+"برای ویرایش رنگ‌ها در اینجا، خطاهای JSON زیر را اصلاح کنید؛ پس از معتبر "
+"شدن مجدد JSON، تغییرات شما به‌طور خودکار همگام‌سازی می‌شوند."
 
 msgid ""
 "Fix the trend line to the full time range specified in case filtered "
@@ -10694,8 +11020,10 @@ msgstr "نام کامل"
 msgid "Fullscreen is not supported in this browser."
 msgstr "عملیات Drill by برای این نوع نمودار هنوز پشتیبانی نمی‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Fully expanded"
-msgstr ""
+msgstr "کاملاً باز شده"
 
 msgid "Funnel Chart"
 msgstr "نمودار قیف"
@@ -10787,8 +11115,10 @@ msgstr ""
 "برای بازیابی و تخصیص مجدد دارایی‌های بایگانی‌شده یا حذف دائمی آن‌ها به "
 "«اخیراً بایگانی‌شده» بروید، یا از یک مدیر کمک بخواهید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "رفتن به بخش امنیتی اضافی"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10881,11 +11211,16 @@ msgstr "نام گروه"
 msgid "Group remaining as \"Others\""
 msgstr "گروه‌بندی باقی‌مانده به عنوان \"سایرین\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
 msgstr ""
+"گروه‌بندی باقی‌مانده‌ها به عنوان \"Others\" برای این معیار در یک نمای "
+"معنایی قابل محاسبه نیست. آن را خاموش کنید، یا یک معیار مجموع، شمارش، "
+"حداقل یا حداکثر انتخاب کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10924,11 +11259,15 @@ msgstr "کاربر مهمان نمی‌تواند به این پرس‌وجو د
 msgid "Guest user cannot modify chart payload"
 msgstr "کاربر مهمان نمی‌تواند بارگذاری نمودار را تغییر دهد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3"
-msgstr ""
+msgstr "H3"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3 Column"
-msgstr ""
+msgstr "ستون H3"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -10936,8 +11275,10 @@ msgstr ""
 msgid "HTTP Path"
 msgstr "مسیر HTTP"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "برای اتصال به نقطه پایانی Druid SQL از HTTPS استفاده خواهد شد."
 
 #. do-not-translate
 msgid "Handlebars"
@@ -10975,11 +11316,15 @@ msgstr "عرض ایزولین به پیکسل"
 msgid "Height of the sparkline"
 msgstr "ارتفاع اسپارک‌لاین"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon"
-msgstr ""
+msgstr "شش‌ضلعی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon size multiplier (0-1)"
-msgstr ""
+msgstr "ضریب اندازه شش‌ضلعی (0-1)"
 
 #, fuzzy
 msgid "Hidden"
@@ -10995,13 +11340,20 @@ msgstr "خط را پنهان کن"
 msgid "Hide chart description"
 msgstr "توضیحات نمودار را پنهان کن"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Hide columns with only null metric values. Keep columns with zeros or "
 "non-empty summaries. This does not change totals or percentages."
 msgstr ""
+"ستون‌هایی که فقط مقادیر معیار null دارند را پنهان کنید. ستون‌هایی با صفر "
+"یا خلاصه‌های غیرخالی را نگه دارید. این کار مجموع‌ها یا درصدها را تغییر "
+"نمی‌دهد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Hide empty columns"
-msgstr ""
+msgstr "پنهان کردن ستون‌های خالی"
 
 msgid "Hide layer"
 msgstr "لایه را مخفی کنید"
@@ -11031,16 +11383,25 @@ msgstr "بالاترین مقدار برای هر دوره."
 msgid "Histogram"
 msgstr "هیستوگرام"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Histogram is not yet supported on semantic views. Use a Bar or Table "
 "chart with an explicit count metric."
 msgstr ""
+"هیستوگرام هنوز در نماهای معنایی پشتیبانی نمی‌شود. از نمودار میله‌ای یا "
+"جدولی با یک معیار شمارش صریح استفاده کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ko]
+#, fuzzy
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
 "partition column, or a time range on a column with a working partition "
 "mapping, and try again."
 msgstr ""
+"Hive برای این جدول به یک فیلتر پارتیشن نیاز دارد. یک فیلتر روی ستون "
+"پارتیشن، یا یک محدوده زمانی روی ستونی که دارای نگاشت پارتیشن فعال است "
+"اضافه کنید و دوباره تلاش کنید."
 
 msgid "Home"
 msgstr "خانه"
@@ -11048,8 +11409,12 @@ msgstr "خانه"
 msgid "Horizon Chart"
 msgstr "نمودار افق"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
 msgstr ""
+"Horizon هنوز در نماهای معنایی پشتیبانی نمی‌شود. از نمودار خطی یا ستونی "
+"استفاده کنید."
 
 msgid "Horizontal"
 msgstr "افقی"
@@ -11086,29 +11451,44 @@ msgstr "اختلاف ساعت"
 msgid "How do you want to enter service account credentials?"
 msgstr "چگونه می‌خواهید اعتبارنامه‌های حساب سرویس را وارد کنید؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How labels wider than the max width are shortened. \"Truncate\" cuts the "
 "label and adds an ellipsis. \"Break\" wraps the label onto additional "
 "lines."
 msgstr ""
+"نحوه کوتاه کردن برچسب‌هایی که عرضشان از حداکثر عرض بیشتر است. «Truncate» "
+"برچسب را می‌برد و یک علامت حذف (...) اضافه می‌کند. «Break» برچسب را به "
+"خطوط بعدی می‌برد."
 
 msgid "How many buckets should the data be grouped in."
 msgstr "داده‌ها باید در چند سطل گروه‌بندی شوند؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many column group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level columns (children collapsed)."
 msgstr ""
+"تعداد سطوح گروه‌بندی ستون‌هایی که در بارگذاری اولیه باز نشان داده "
+"می‌شوند. برای نمایش تمام سطوح، «Fully expanded» (0) را انتخاب کنید. برای "
+"نمایش فقط ستون‌های سطح بالا (با بستن زیرمجموعه‌ها)، «1» را انتخاب کنید."
 
 msgid "How many periods into the future do we want to predict"
 msgstr "چند دوره به آینده می‌خواهیم پیش‌بینی کنیم؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many row group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level rows (children collapsed)."
 msgstr ""
+"تعداد سطوح گروه‌بندی ردیف‌هایی که در بارگذاری اولیه باز نشان داده "
+"می‌شوند. برای نمایش تمام سطوح، «Fully expanded» (0) را انتخاب کنید. برای "
+"نمایش فقط ردیف‌های سطح بالا (با بستن زیرمجموعه‌ها)، «1» را انتخاب کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -11128,8 +11508,10 @@ msgstr ""
 msgid "Huge"
 msgstr "بسیار بزرگ"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ID column"
-msgstr ""
+msgstr "ستون شناسه"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11162,6 +11544,8 @@ msgstr "شناسه"
 msgid "Id of root node of the tree."
 msgstr "شناسه گره ریشه درخت."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -11174,6 +11558,16 @@ msgid ""
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
 msgstr ""
+"اگر Presto یا Trino باشد، تمام پرس‌وجوها در SQL Lab با کاربر فعلی که وارد"
+" شده است اجرا خواهند شد و این کاربر باید اجازه اجرای آن‌ها را داشته باشد."
+" اگر Hive باشد و hive.server2.enable.doAs فعال باشد، پرس‌وجوها با حساب "
+"کاربری سرویس اجرا می‌شوند، اما از طریق ویژگی hive.server2.proxy.user هویت"
+" کاربر فعلی تقلید می‌شود. اگر Databricks باشد، از OAuth2 برای احراز هویت "
+"به عنوان کاربر فعلی استفاده می‌شود. اگر Snowflake یا Google Sheets باشد و"
+" احراز هویت OAuth برای پایگاه داده پیکربندی شده باشد، پرس‌وجوها با "
+"استفاده از اعتبارنامه‌های OAuth2 خود کاربر فعلی اجرا خواهند شد. اتصالات "
+"OAuth2 در Snowflake همچنین برای اعتبارنامه‌های مهمان تعبیه‌شده مورد نیاز "
+"است."
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "اگر یک معیار مشخص شده باشد، مرتب‌سازی بر اساس ارزش معیار انجام خواهد شد."
@@ -11349,8 +11743,10 @@ msgstr "در این نما می‌توانید ۲۵ ردیف اول را پیش�
 msgid "Inactive"
 msgstr "فعال"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Include :value in the transform to represent the filter value."
-msgstr ""
+msgstr "برای نمایش مقدار فیلتر، :value را در تبدیل بگنجانید."
 
 msgid "Include Series"
 msgstr "شامل سری‌ها"
@@ -11504,10 +11900,14 @@ msgstr "بالای چپ"
 msgid "Inside top right"
 msgstr "بالا سمت راست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Install the notification bot in the approved team before delivery. You "
 "can save this alert, but delivery requires an active installation."
 msgstr ""
+"قبل از ارسال، ربات اعلان را در تیم تایید شده نصب کنید. شما می‌توانید این "
+"هشدار را ذخیره کنید، اما ارسال به نصب فعال نیاز دارد."
 
 msgid "Intensity"
 msgstr "شدت"
@@ -11535,8 +11935,10 @@ msgstr "ستون پایان بازه"
 msgid "Interval bounds"
 msgstr "محدوده‌های بازه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Interval bounds as percentages"
-msgstr ""
+msgstr "مرزهای بازه به صورت درصد"
 
 msgid "Interval colors"
 msgstr "رنگ‌های بازه‌ای"
@@ -11580,14 +11982,20 @@ msgstr ""
 msgid "Invalid SQL: %(error)s"
 msgstr "SQL نامعتبر: %(error)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams deployment configuration"
-msgstr ""
+msgstr "پیکربندی استقرار Teams نامعتبر است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams recipient configuration"
-msgstr ""
+msgstr "پیکربندی گیرنده Teams نامعتبر است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Tree export parent ID column"
-msgstr ""
+msgstr "ستون شناسه والد در خروجی درخت نامعتبر است"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11605,9 +12013,10 @@ msgstr "گواهی‌نامه نامعتبر"
 msgid "Invalid color"
 msgstr "رنگ‌های بازه‌ای"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid column or metric name: %(column)s"
-msgstr ""
+msgstr "نام ستون یا متریک نامعتبر است: %(column)s"
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -11643,16 +12052,18 @@ msgstr "عملگر تجمعی نامعتبر: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "کد ارز نامعتبر در معیارهای ذخیره شده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid dashboard id: %(id)s"
-msgstr ""
+msgstr "شناسه داشبورد نامعتبر است: %(id)s"
 
 msgid "Invalid date/timestamp format"
 msgstr "فرمت تاریخ/زمان نامعتبر است"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid default time filter: %(range)s"
-msgstr ""
+msgstr "فیلتر زمانی پیش‌فرض نامعتبر است: %(range)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11762,9 +12173,10 @@ msgstr "مقدار فیلتر زمانی نامعتبر برای ستون %(colu
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "مرز بازه زمانی نامعتبر برای نمونه‌گیری مجدد: %(value)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
-msgstr ""
+msgstr "محدوده زمانی نامعتبر برای %(column)s: %(message)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11840,8 +12252,10 @@ msgstr "مسئله ۱۰۰۰ - مجموعه داده برای کوئری خیلی
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "مسئله ۱۰۰۱ - پایگاه داده تحت بار غیرمعمولی قرار دارد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
+msgstr "منتشر شده، دور ریخته شده یا منقضی شده است، یا متعلق به شخص دیگری است."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -11948,8 +12362,10 @@ msgstr "کلید"
 msgid "Key Prefix"
 msgstr "پیشوند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Key pair"
-msgstr ""
+msgstr "جفت کلید"
 
 msgid "Keyboard shortcuts"
 msgstr "میانبرهای صفحه کلید"
@@ -11979,11 +12395,15 @@ msgstr "محتویات برچسب"
 msgid "Label Line"
 msgstr "برچسب خط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Max Width"
-msgstr ""
+msgstr "حداکثر عرض برچسب"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Overflow"
-msgstr ""
+msgstr "سرریز برچسب"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es]
 #, fuzzy
@@ -12344,26 +12764,34 @@ msgstr "کمتر یا مساوی (<=)"
 msgid "Less than (<)"
 msgstr "کمتراز (<)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s"
-msgstr ""
+msgstr "سطح %(number)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s is missing: %(fields)s."
-msgstr ""
+msgstr "سطح %(number)s مفقود است: %(fields)s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s: %(field)s can't be the level's own ID column."
-msgstr ""
+msgstr "سطح %(number)s: %(field)s نمی‌تواند ستون ID خودِ سطح باشد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Level %(number)s: with \"Apply date filter to children\" on, its time "
 "column must be one of its Columns or Detail fields."
 msgstr ""
+"سطح %(number)s: با روشن بودن «اعمال فیلتر تاریخ روی فرزندان»، ستون زمانی "
+"آن باید یکی از ستون‌ها یا فیلدهای جزئیات آن باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Levels"
-msgstr ""
+msgstr "سطوح"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -12509,8 +12937,10 @@ msgstr "ستون خطوط"
 msgid "Lines encoding"
 msgstr "رمزگذاری خطوط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Link"
-msgstr ""
+msgstr "لینک"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -12518,12 +12948,15 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "پیوند کپی شد!"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Linked to %(parent)s by"
-msgstr ""
+msgstr "متصل به %(parent)s توسط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Linked to parent by"
-msgstr ""
+msgstr "متصل به والد توسط"
 
 #, fuzzy
 msgid "List"
@@ -12570,14 +13003,20 @@ msgstr "لیست بروزرسانی شده"
 msgid "List view"
 msgstr "عدد را تقسیم کن"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal filters require scalar values"
-msgstr ""
+msgstr "فیلترهای تحت‌اللفظی به مقادیر اسکالر نیاز دارند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal membership filters require a non-empty list of scalar values"
-msgstr ""
+msgstr "فیلترهای عضویت تحت‌اللفظی به فهرستی غیرخالی از مقادیر اسکالر نیاز دارند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal substring filters require a string column and value"
-msgstr ""
+msgstr "فیلترهای زیررشته تحت‌اللفظی به یک ستون رشته‌ای و یک مقدار نیاز دارند"
 
 msgid "Live render"
 msgstr "رندر زنده"
@@ -12606,9 +13045,10 @@ msgstr "بارگذاری‌شده از حافظه پنهان معنایی"
 msgid "Loading"
 msgstr "در حال بارگذاری..."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Loading %s"
-msgstr ""
+msgstr "در حال بارگذاری %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12634,8 +13074,10 @@ msgstr "در حال بارگذاری انواع لایه معنایی…"
 msgid "Loading semantic layers…"
 msgstr "در حال بارگذاری لایه‌های معنایی…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Loading the view shared with you…"
-msgstr ""
+msgstr "در حال بارگذاری نمای به اشتراک گذاشته شده با شما..."
 
 #, fuzzy
 msgid "Loading timezones..."
@@ -12779,8 +13221,10 @@ msgstr "اصلی"
 msgid "Main navigation"
 msgstr "انیمیشن"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make draft"
-msgstr ""
+msgstr "تبدیل به پیش‌نویس"
 
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
@@ -12792,8 +13236,10 @@ msgstr ""
 msgid "Make the x-axis categorical"
 msgstr "محور x را دسته‌بندی کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make this dashboard a draft?"
-msgstr ""
+msgstr "آیا این داشبورد را به پیش‌نویس تبدیل می‌کنید؟"
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -12946,6 +13392,8 @@ msgstr ""
 "نمودارهای ایجادشده از طریق قرارداد جغرافیایی MCP را علامت‌گذاری می‌کند تا"
 " Explore بررسی‌های اعتبارسنجی آن‌ها را حفظ کند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12956,6 +13404,15 @@ msgid ""
 "results; a calculated column that casts the value to a timestamp avoids "
 "this."
 msgstr ""
+"این ستون را به عنوان یک ستون زمانی برای فیلترهای محدوده زمانی و دانه‌های "
+"زمانی علامت‌گذاری می‌کند. اگر نوع ستون در پایگاه داده تاریخ یا برچسب "
+"زمانی نباشد، یک فرمت Datetime در زیر تنظیم کنید: برای رشته‌ها، نحوه نوشته"
+" شدن مقادیر فیلتر محدوده زمانی را تعیین می‌کند و برای اعداد اپک (epoch_s،"
+" epoch_ms، epoch_us)، آن‌ها را به برچسب‌های زمانی تبدیل می‌کند. فرمت "
+"Datetime یک ستون رشته‌ای را تبدیل نمی‌کند، بنابراین در برخی پایگاه‌های "
+"داده، اعمال دانه زمانی روی آن ممکن است با خطا مواجه شود یا نتایج اشتباهی "
+"برگرداند؛ استفاده از یک ستون محاسباتی که مقدار را به برچسب زمانی تبدیل "
+"(cast) می‌کند، از این مشکل جلوگیری می‌کند."
 
 msgid "Markup type"
 msgstr "نوع نشانه‌گذاری"
@@ -12983,8 +13440,10 @@ msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "%(rows)s ردیف نمونه‌گیری‌شده در %(partitions)s پارتیشن مطابقت یافت"
 msgstr[1] "%(rows)s ردیف نمونه‌گیری‌شده در %(partitions)s پارتیشن مطابقت یافت"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "مادی‌سازی خوشه برای اجرای پرس‌وجوها."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -13013,8 +13472,10 @@ msgstr "حد بالا باید بزرگ‌تر از حد پایین باشد"
 msgid "Max bound should be greater than target value"
 msgstr "حد بالا باید بزرگ‌تر از مقدار هدف باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Max from metric"
-msgstr ""
+msgstr "حداکثر از متریک"
 
 #, fuzzy
 msgid "Max value"
@@ -13076,15 +13537,23 @@ msgstr ""
 msgid "Maximum value"
 msgstr "بیشینه مقدار"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum value on the gauge axis. Ignored when Max from metric returns a "
 "value."
 msgstr ""
+"حداکثر مقدار در محور گیج. اگر «حداکثر از متریک» مقداری برگرداند، نادیده "
+"گرفته می‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
 "limit."
 msgstr ""
+"حداکثر عرض (به پیکسل) هر خط از برچسب یک برش. برای عدم محدودیت، 0 را تنظیم"
+" کنید."
 
 #, fuzzy
 msgid "Maximum width size of the path, in pixels or meters."
@@ -13222,8 +13691,10 @@ msgstr "معیاری که در سمت راست نمودار پروانه‌ای 
 msgid "Metric factor change from `since` to `until`"
 msgstr "تغییر عامل معیار از `از` به `تا`"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Metric for hexagon elevation/color"
-msgstr ""
+msgstr "متریک برای ارتفاع/رنگ شش‌ضلعی"
 
 msgid "Metric for node values"
 msgstr "معیار برای ارزش‌های گره"
@@ -13348,8 +13819,10 @@ msgstr "کران پایین باید کوچک‌تر از کران بالا با
 msgid "Min bound should be smaller than target value"
 msgstr "کران پایین باید کوچک‌تر از مقدار هدف باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Min from metric"
-msgstr ""
+msgstr "حداقل از متریک"
 
 msgid "Min periods"
 msgstr "حداقل دوره‌ها"
@@ -13435,10 +13908,14 @@ msgstr "حداقل مقدار"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "حداقل مقدار برای نمایش برچسب در نمودار."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Minimum value on the gauge axis. Ignored when Min from metric returns a "
 "value."
 msgstr ""
+"حداقل مقدار در محور گیج. اگر 'حداقل از متریک' مقداری برگرداند، نادیده "
+"گرفته می‌شود."
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13579,11 +14056,15 @@ msgstr "انتقال نگاشت به این ستون ←"
 msgid "Move only"
 msgstr "تنها جابجا کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Move widget"
-msgstr ""
+msgstr "جابه‌جایی ویجت"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Moved"
-msgstr ""
+msgstr "جابه‌جا شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13638,8 +14119,10 @@ msgstr ""
 msgid "Multiplier"
 msgstr "ضریب"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Multiplier for hexagon elevation"
-msgstr ""
+msgstr "ضریب برای ارتفاع شش‌ضلعی"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -13698,8 +14181,10 @@ msgstr "عدد"
 msgid "Name"
 msgstr "نام"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name a group of items at this level."
-msgstr ""
+msgstr "نامی برای گروهی از آیتم‌ها در این سطح انتخاب کنید."
 
 msgid "Name is required"
 msgstr "نام الزامی است"
@@ -13729,8 +14214,10 @@ msgstr "نام گره‌های هدف"
 msgid "Name of your tag"
 msgstr "نام برچسب شما"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name one item at this level."
-msgstr ""
+msgstr "نامی برای یک آیتم در این سطح انتخاب کنید."
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13746,10 +14233,15 @@ msgstr "نام پایگاه داده خود را وارد کنید"
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "پوشه خود را نام‌گذاری کنید و برای ویرایش بعدی آن، روی نام پوشه کلیک کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
+"نمونه‌های نام‌گذاری‌شده نمی‌توانند به عنوان میزبان وارد شوند. فقط میزبان "
+"و پورتی را که نمونه روی آن گوش می‌دهد وارد کنید، یا در عوض با یک "
+"SQLAlchemy URI متصل شوید."
 
 #, fuzzy
 msgid "Native filter column is required"
@@ -13832,21 +14324,27 @@ msgstr "پرنده شب‌زنده‌دار"
 msgid "Nightingale Rose Chart"
 msgstr "نمودار گل نی كوچی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Nightingale Rose is not yet supported on semantic views. Use a Line or "
 "Bar chart."
 msgstr ""
+"Nightingale Rose هنوز در نماهای معنایی پشتیبانی نمی‌شود. از نمودار خطی یا"
+" میله‌ای استفاده کنید."
 
 msgid "No"
 msgstr "نه"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s"
-msgstr ""
+msgstr "%s وجود ندارد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s in the selected range"
-msgstr ""
+msgstr "%s در محدوده انتخاب‌شده وجود ندارد"
 
 #, python-format
 msgid "No %s yet"
@@ -13900,8 +14398,12 @@ msgstr "هنوز هیچ نشانه‌گذاری وجود ندارد"
 msgid "No applied filters"
 msgstr "هیچ فیلتری اعمال نشده است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No approved Teams destinations are configured. Contact your administrator."
 msgstr ""
+"هیچ مقصد تأییدشده‌ای برای Teams پیکربندی نشده است. با مدیر خود تماس "
+"بگیرید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -13980,14 +14482,18 @@ msgstr "هیچ پایگاه داده‌ای با جستجوی شما مطابق�
 msgid "No description available."
 msgstr "توضیحی موجود نیست."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "هیچ پایانی برای این رمز در دسترس نیست."
 
 msgid "No entities have this tag currently assigned"
 msgstr "هیچ موجودیتی در حال حاضر به این برچسب اختصاص داده نشده است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No extension provides a page with this name."
-msgstr ""
+msgstr "هیچ افزونه‌ای صفحه‌ای با این نام ارائه نمی‌دهد."
 
 msgid "No filter"
 msgstr "بدون فیلتر"
@@ -14158,9 +14664,10 @@ msgstr ""
 "هیچ لایه معنایی برای شما در دسترس نیست. از مدیر سیستم خود بخواهید یک لایه"
 " معنایی راه‌اندازی کند یا دسترسی به یکی از آن‌ها را به شما بدهد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
-msgstr ""
+msgstr "هیچ نمای معنایی حذف نشد زیرا دارایی‌های دیگری به %s وابسته هستند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14316,14 +14823,20 @@ msgstr "به هیچ داشبوردی اضافه نشده است"
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr "تمام فیلدهای مورد نیاز پر نشده‌اند. لطفاً موارد زیر را ارائه دهید:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not authorized"
-msgstr ""
+msgstr "عدم دسترسی"
 
 msgid "Not available"
 msgstr "در دسترس نیست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
+"در حین ویرایش در دسترس نیست. برای خروجی گرفتن، تغییرات خود را ذخیره یا "
+"دور بریزید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14350,9 +14863,10 @@ msgstr ""
 "در این مجموعه داده وجود ندارد، بنابراین بینندگان این موارد را نخواهند "
 "دید: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Not in this dataset: %s."
-msgstr ""
+msgstr "%s در این مجموعه داده وجود ندارد."
 
 msgid "Not null"
 msgstr "غیر خالی"
@@ -14378,8 +14892,10 @@ msgstr "به‌روز نیست"
 msgid "Nothing here yet"
 msgstr "هیچ چیزی تحریک نشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Nothing to save yet"
-msgstr ""
+msgstr "هنوز چیزی برای ذخیره کردن وجود ندارد"
 
 msgid "Nothing triggered"
 msgstr "هیچ چیزی تحریک نشد"
@@ -14691,9 +15207,10 @@ msgstr "فقط تماس‌های تکی پشتیبانی می‌شوند"
 msgid "Only the default catalog is supported for this connection"
 msgstr "کاتالوگ پیش‌فرضی که باید برای اتصال استفاده شود."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
-msgstr ""
+msgstr "فقط انتهای رمزهایی با حداقل %s کاراکتر نمایش داده می‌شود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14783,11 +15300,15 @@ msgstr "در SQL Lab باز کنید"
 msgid "Open in SQL lab"
 msgstr "در SQL Lab باز کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open in Superset"
-msgstr ""
+msgstr "باز کردن در Superset"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open page"
-msgstr ""
+msgstr "باز کردن صفحه"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, ja]
 #, fuzzy
@@ -14800,8 +15321,10 @@ msgstr "باز کردن کوئری در آزمایشگاه SQL"
 msgid "Opening value for each period."
 msgstr "مقدار باز شدن برای هر دوره."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Opens a page contributed by an extension."
-msgstr ""
+msgstr "صفحه‌ای را باز می‌کند که توسط یک افزونه ارائه شده است."
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -14821,11 +15344,14 @@ msgstr "عملگر"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "عملگر برای تجمیع‌کننده تعریف نشده است: %(name)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
 msgstr ""
+"Opteryx اعتبارات کلاینت را رد کرد: %(detail)s. شناسه کلاینت و رمز "
+"(secret) را بررسی کنید."
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
@@ -14834,10 +15360,14 @@ msgstr ""
 "محتویات CA_BUNDLE اختیاری برای اعتبارسنجی درخواست‌های HTTPS. فقط در برخی "
 "موتورهای پایگاه داده موجود است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional custom color for each range band, e.g. to match a brand palette."
 " Bands left unset use the default shading."
 msgstr ""
+"رنگ سفارشی اختیاری برای هر باند محدوده، مثلاً برای مطابقت با پالت برند. "
+"باندهایی که تنظیم نشده‌اند از سایه‌زنی پیش‌فرض استفاده می‌کنند."
 
 msgid "Optional d3 date format string"
 msgstr "رشته فرمت تاریخ d3 اختیاری"
@@ -14850,13 +15380,19 @@ msgid ""
 "series."
 msgstr "بُعد اختیاری برای تقسیم نمودار به چند سری شمعی."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Optional if your workgroup sets a result location."
-msgstr ""
+msgstr "اگر گروه کاری شما محل ذخیره نتیجه را تعیین کرده باشد، اختیاری است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
 msgstr ""
+"متریک اختیاری که با استفاده از مقدار خودِ آن ردیف، به عنوان یک تیک هدف "
+"(target tick) در هر ردیف ترسیم می‌شود، مثلاً سهمیه هر منطقه."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -14867,17 +15403,28 @@ msgstr ""
 "شاخص اختیاری که برای مقیاس‌دهی اندازه هر نقطه استفاده می‌شود. مساحت نقاط "
 "به‌صورت خطی بین حداقل و حداکثر اندازه نقطه مقیاس می‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
 msgstr ""
+"متریک اختیاری که مقدار آن انتهای محور گیج را تعیین می‌کند، مثلاً یک هدف "
+"یا ظرفیت. اگر یک عدد برگرداند، مقدار Max را جایگزین می‌کند. در حالت Group"
+" by، تمام گیج‌ها از یک محور مشترک استفاده می‌کنند، بنابراین بزرگترین "
+"مقدار در میان گروه‌ها استفاده می‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
 "Min when it returns a number. With Group by, the smallest value across "
 "groups is used."
 msgstr ""
+"متریک اختیاری که مقدار آن شروع محور گیج را تعیین می‌کند. اگر یک عدد "
+"برگرداند، مقدار Min را جایگزین می‌کند. در حالت Group by، کوچکترین مقدار "
+"در میان گروه‌ها استفاده می‌شود."
 
 msgid "Optional name of the data column."
 msgstr "نام اختیاری ستون داده."
@@ -15111,16 +15658,23 @@ msgstr "طول صفحه"
 msgid "Page navigation"
 msgstr "تجمیع"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Page not found"
-msgstr ""
+msgstr "صفحه یافت نشد"
 
 msgid "Paired t-test Table"
 msgstr "جدول تست t جفتی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Paired t-test is not yet supported on semantic views. Use a Table chart "
 "to inspect the metric by time."
 msgstr ""
+"آزمون t جفت‌شده (Paired t-test) هنوز در نماهای معنایی (semantic views) "
+"پشتیبانی نمی‌شود. برای بررسی متریک بر اساس زمان از نمودار جدول (Table "
+"chart) استفاده کنید."
 
 msgid "Pandas resample method"
 msgstr "متد ریسامپل در پانداس"
@@ -15237,8 +15791,10 @@ msgstr "به‌روزرسانی"
 msgid "Paste Private Key here"
 msgstr "کلید خصوصی را اینجا بچسبانید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "یک توکن جدید را در Secure extra پیست کرده و روی Finish کلیک کنید."
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "محتوای فایل JSON اعتبارنامه‌های سرویس را اینجا بچسبانید"
@@ -15319,32 +15875,52 @@ msgstr "آستانه درصدی"
 msgid "Percentages"
 msgstr "درصدها"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Percentages over the row limit do not support rollups."
 msgstr ""
+"درصدها برای مقادیری که از محدودیت ردیف فراتر می‌روند، از rollups پشتیبانی"
+" نمی‌کنند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit need the totals of the first %(row_limit)s"
 " rows, and none were computed."
 msgstr ""
+"محاسبه درصدها برای مقادیری که از محدودیت ردیف فراتر می‌روند، نیاز به "
+"مجموع %(row_limit)s ردیف اول دارد، اما هیچ موردی محاسبه نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table are not supported on this"
 " database."
 msgstr ""
+"محاسبه درصدها برای مقادیری که از محدودیت ردیف یک جدول صفحه‌بندی شده فراتر"
+" می‌روند، در این پایگاه داده پشتیبانی نمی‌شود."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
 msgstr ""
+"محاسبه درصدها برای مقادیری که از محدودیت ردیف یک جدول صفحه‌بندی شده فراتر"
+" می‌روند، در این منبع داده حداکثر برای %(max_rows)s ردیف قابل محاسبه است."
+" محدودیت ردیف را کاهش دهید یا درصدها را برای تمام رکوردها محاسبه کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
 "time comparison. Compute percentages over all records, or turn off server"
 " pagination."
 msgstr ""
+"محاسبه درصدها برای مقادیری که از محدودیت ردیف یک جدول صفحه‌بندی شده فراتر"
+" می‌روند، نمی‌تواند با مقایسه زمانی ترکیب شود. درصدها را برای تمام "
+"رکوردها محاسبه کنید یا صفحه‌بندی سرور را خاموش کنید."
 
 msgid "Performance"
 msgstr "عملکرد"
@@ -15399,11 +15975,17 @@ msgstr "فیزیکی"
 msgid "Physical (table or view)"
 msgstr "فیزیکی (جدول یا نمایه)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pick a color for each interval band defined above by its upper bound. "
 "Charts saved with the legacy 1-indexed \"Interval colors\" text field "
 "keep following the chosen color scheme until an interval color is edited."
 msgstr ""
+"برای هر باند بازه که در بالا با حد بالا تعریف شده است، یک رنگ انتخاب "
+"کنید. نمودارهای ذخیره شده با فیلد متنی قدیمی \"Interval colors\" (که با "
+"ایندکس ۱ شروع می‌شود)، تا زمانی که رنگ بازه ویرایش نشود، از طرح رنگ "
+"انتخاب شده پیروی می‌کنند."
 
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr "یک بعد را انتخاب کنید که رنگ‌های دسته‌ای از آن تعریف شده‌اند."
@@ -15474,21 +16056,34 @@ msgstr "حالت ویرایش"
 msgid "Pivot Table"
 msgstr "جدول محوری"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table has too many rollup levels for a semantic view. Remove row or"
 " column dimensions and try again."
 msgstr ""
+"جدول محوری سطوح جمع‌بندی (rollup) بیش از حد برای یک نمای معنایی دارد. "
+"ابعاد ردیف یا ستون را حذف کنید و دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table level reached the row limit on a semantic view; it may be "
 "complete or truncated. Add filters or remove row or column dimensions and"
 " try again."
 msgstr ""
+"سطح جدول محوری در یک نمای معنایی به محدودیت ردیف رسید؛ ممکن است کامل باشد"
+" یا ناقص (truncated). فیلترها را اضافه کنید یا ابعاد ردیف یا ستون را حذف "
+"کرده و دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table pagination is not supported on semantic views. Clear the row "
 "offset and try again."
 msgstr ""
+"صفحه‌بندی جدول محوری در نماهای معنایی پشتیبانی نمی‌شود. آفست ردیف را پاک "
+"کنید و دوباره تلاش کنید."
 
 msgid "Pivot operation must include at least one aggregate"
 msgstr "عملیات پیوت باید حداقل شامل یک تجمیع باشد."
@@ -15516,8 +16111,10 @@ msgstr "ارتفاع پیکسل هر سری"
 msgid "Pixels"
 msgstr "پیکسل‌ها"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Placements you edited were changed since your revision."
-msgstr ""
+msgstr "جای‌گذاری‌هایی که ویرایش کردید، از زمان بازبینی شما تغییر کرده‌اند."
 
 msgid "Plain"
 msgstr "ساده"
@@ -15692,8 +16289,10 @@ msgstr ""
 msgid "Plugins"
 msgstr "پلاگین‌ها"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Plural name"
-msgstr ""
+msgstr "نام جمع"
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -15828,8 +16427,10 @@ msgstr "موضوع گزاره زمانی تولیدشده داشبورد را ه
 msgid "Preview"
 msgstr "پیش‌نمایش"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Preview temporarily unavailable"
-msgstr ""
+msgstr "پیش‌نمایش موقتاً در دسترس نیست"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15895,11 +16496,15 @@ msgstr "کلید خصوصی و رمز عبور"
 msgid "Private Key Password"
 msgstr "رمزعبور کلید خصوصی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "کلید خصوصی (PEM)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "عبارت عبور کلید خصوصی (اختیاری)"
 
 msgid "Proceed"
 msgstr "ادامه دهید"
@@ -16078,8 +16683,10 @@ msgstr "محدوده‌ها"
 msgid "Range Type"
 msgstr "نوع دامنه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Range colors"
-msgstr ""
+msgstr "رنگ‌های محدوده"
 
 msgid "Range filter"
 msgstr "فیلتر محدوده"
@@ -16097,9 +16704,10 @@ msgstr "نوع دامنه"
 msgid "Ranges"
 msgstr "محدوده‌ها"
 
-#, no-python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, no-python-format
 msgid "Ranges as % of target"
-msgstr ""
+msgstr "محدوده‌ها به صورت درصد از هدف"
 
 msgid "Ranking"
 msgstr "رتبه‌بندی"
@@ -16121,13 +16729,19 @@ msgstr ""
 msgid "Raw records"
 msgstr "رکوردهای خام"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "هنگام تغییر مقصد اتصال، توکن دسترسی را دوباره وارد کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
 "the new file."
 msgstr ""
+"دارایی‌ها (assets) را از یک نسخه سازگار Superset دوباره خروجی بگیرید، سپس"
+" با فایل جدید دوباره تلاش کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -16139,26 +16753,38 @@ msgstr "انتخاب مجدد فیلدها"
 msgid "Re-pick fields for this chart"
 msgstr "انتخاب مجدد فیلدها برای این نمودار"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "از ادعای exp توکن بخوانید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
 " the colored intervals follow a min or max that comes from a metric."
 msgstr ""
+"مرزهای بازه را به صورت درصدی از محدوده محور بخوانید، مثلاً 50,80,100، تا "
+"بازه‌های رنگی از حداقل یا حداکثری که از یک متریک می‌آید پیروی کنند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
 msgstr ""
+"محدوده‌ها را به صورت درصدی از هدف هر ردیف بخوانید، مثلاً 50,90,120، تا "
+"نوارهای رنگی با هر ردیف مقیاس‌بندی شوند. نیاز به Target از متریک دارد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "چیدمان بازآرایی شد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rearranged the layout"
-msgstr ""
+msgstr "چیدمان بازآرایی شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16210,8 +16836,10 @@ msgstr "مستطیل"
 msgid "Recurring (every)"
 msgstr "تکراری (هر)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Redo"
-msgstr ""
+msgstr "دوباره انجام دادن"
 
 msgid "Redo the action"
 msgstr "عملیات را دوباره انجام دهید"
@@ -16277,8 +16905,10 @@ msgstr "به‌روزرسانی نمودارها"
 msgid "Refreshing columns"
 msgstr "بارگذاری مجدد ستون‌ها"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Region"
-msgstr ""
+msgstr "منطقه"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16392,8 +17022,10 @@ msgstr "نوع تجسم"
 msgid "Remove dependency"
 msgstr "حذف وابستگی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "حذف اعتبارنامه‌های مهمان جاسازی‌شده"
 
 #, fuzzy
 msgid "Remove filter"
@@ -16410,12 +17042,15 @@ msgstr "حذف گروه"
 msgid "Remove item"
 msgstr "حذف آیتم"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove level"
-msgstr ""
+msgstr "حذف سطح"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Remove level %s"
-msgstr ""
+msgstr "حذف سطح %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16444,22 +17079,27 @@ msgstr "کوئری را از لاگ حذف کنید"
 msgid "Remove sheet"
 msgstr "حذف برگه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove widget"
-msgstr ""
+msgstr "حذف ویجت"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Removed"
-msgstr ""
+msgstr "حذف شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "%s «%s» حذف شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Removed %s widget"
 msgid_plural "Removed %s widgets"
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s ویجت حذف شد"
+msgstr[1] "%s ویجت حذف شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16512,9 +17152,10 @@ msgstr "تغییر نام تب"
 msgid "Renamed chart"
 msgstr "نمودار تغییر نام یافت"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Renamed to “%s”"
-msgstr ""
+msgstr "تغییر نام به «%s»"
 
 msgid "Render HTML"
 msgstr "رندر HTML"
@@ -16547,9 +17188,11 @@ msgstr ""
 msgid "Report"
 msgstr "گزارش"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Report \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "گزارش «%(alertName)s» با موفقیت اجرا شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16787,10 +17430,14 @@ msgstr "اگر حساب شما از قبل گذرواژه دارد، الزام�
 msgid "Required to mirror range filters, including the time range."
 msgstr "برای بازتاب فیلترهای بازه‌ای، از جمله بازه زمانی، الزامی است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
 msgstr ""
+"به یک شناسه کلاینت و رمز OAuth2 و «وانمودسازی کاربر وارد شده» (Advanced ←"
+" Security) نیاز دارد."
 
 msgid "Resample"
 msgstr "نمونه‌برداری مجدد"
@@ -16852,8 +17499,10 @@ msgstr "بازنشانی گذرواژه"
 msgid "Reset state"
 msgstr "تنظیم مجدد وضعیت"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Reset to default datetime column"
-msgstr ""
+msgstr "بازنشانی به ستون تاریخ و زمان پیش‌فرض"
 
 #, fuzzy
 msgid "Reset to default folders?"
@@ -16868,12 +17517,15 @@ msgstr "بازنشانی گذرواژه %(app_name)s شما"
 msgid "Resize"
 msgstr "بازنشانی"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Resize widget from the %s corner"
-msgstr ""
+msgstr "تغییر اندازه ویجت از گوشه %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Resized"
-msgstr ""
+msgstr "تغییر اندازه داده شد"
 
 msgid "Resource already has an attached report."
 msgstr "منبع قبلاً یک گزارش ضمایم شده دارد."
@@ -16900,11 +17552,13 @@ msgstr "بازیابی این نسخه"
 msgid "Restore this version?"
 msgstr "این نسخه بازیابی شود؟"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored %s"
-msgstr ""
+msgstr "%s بازیابی شد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restored %s; %s widget no longer exists or is no longer yours to place, "
 "so it was left out."
@@ -16912,10 +17566,16 @@ msgid_plural ""
 "Restored %s; %s widgets no longer exist or are no longer yours to place, "
 "so they were left out."
 msgstr[0] ""
+"%s بازیابی شد؛ %s ویجت دیگر وجود ندارد یا دیگر در اختیار شما برای قرار "
+"دادن نیست، بنابراین نادیده گرفته شد."
 msgstr[1] ""
+"%s بازیابی شد؛ %s ویجت دیگر وجود ندارد یا دیگر در اختیار شما برای قرار "
+"دادن نیست، بنابراین نادیده گرفته شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Restored an earlier version"
-msgstr ""
+msgstr "یک نسخه قبلی بازیابی شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16932,9 +17592,10 @@ msgstr "به نسخه %s بازیابی شد"
 msgid "Restored version"
 msgstr "نسخه بازیابی‌شده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored version %s"
-msgstr ""
+msgstr "نسخه %s بازیابی شد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16950,12 +17611,18 @@ msgstr ""
 "بازیابی یک نسخه جدید ایجاد می‌کند. تاریخچه نسخه‌های فعلی شما از بین "
 "نخواهد رفت."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Restoring saves a new version, so no history is lost. Drafts started "
 "before the restore can no longer be published."
 msgstr ""
+"بازیابی یک نسخه جدید ذخیره می‌کند، بنابراین هیچ تاریخچه‌ای از دست "
+"نمی‌رود. پیش‌نویس‌هایی که قبل از بازیابی شروع شده‌اند دیگر قابل انتشار "
+"نیستند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restoring will remove %s chart added after this version from this "
 "dashboard. The chart itself will not be deleted."
@@ -16963,12 +17630,20 @@ msgid_plural ""
 "Restoring will remove %s charts added after this version from this "
 "dashboard. The charts themselves will not be deleted."
 msgstr[0] ""
+"بازیابی، %s نمودار اضافه شده پس از این نسخه را از این داشبورد حذف خواهد "
+"کرد. خود نمودار حذف نخواهد شد."
 msgstr[1] ""
+"بازیابی، %s نمودار اضافه شده پس از این نسخه را از این داشبورد حذف خواهد "
+"کرد. خود نمودار حذف نخواهد شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
 "Set Aggregation function to \"Use metric definition\"."
 msgstr ""
+"تجمیع نتایج برای جداول Pivot در نماهای معنایی پشتیبانی نمی‌شود. تابع "
+"تجمیع را روی «استفاده از تعریف متریک» تنظیم کنید."
 
 msgid "Results"
 msgstr "نتایج"
@@ -16995,8 +17670,10 @@ msgstr "سازنده"
 msgid "Retry fetching results"
 msgstr "دوباره دریافت نتایج"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Retry filter"
-msgstr ""
+msgstr "تلاش مجدد فیلتر"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17218,11 +17895,15 @@ msgstr "عمودی (چپ)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "تعداد ردیف‌ها در هر صفحه، ۰ به معنای عدم صفحه‌بندی است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows per page. Viewers can change it under the table."
-msgstr ""
+msgstr "ردیف در هر صفحه. بینندگان می‌توانند آن را در زیر جدول تغییر دهند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows shown per parent"
-msgstr ""
+msgstr "ردیف‌های نمایش داده شده در هر والد"
 
 msgid "Rows subtotal position"
 msgstr "موقعیت زیرفضای سطرها"
@@ -17298,14 +17979,22 @@ msgstr "در حال اجرا"
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "در حال اجرای بیانیه %(block_num)s از %(block_count)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
 msgstr ""
+"محل S3 که نتایج پرس‌وجوی Athena در آن ذخیره می‌شود، مثلاً s3://my-bucket"
+"/athena-results/. در صورتی که گروه کاری یک محل برای نتایج پرس‌وجو تعریف "
+"کرده باشد یا از نتایج پرس‌وجوی مدیریت‌شده استفاده کند، می‌توان آن را خالی"
+" گذاشت."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "S3 query results location"
-msgstr ""
+msgstr "محل نتایج پرس‌وجوی S3"
 
 msgid "SAT"
 msgstr "سَت"
@@ -17618,12 +18307,18 @@ msgstr "کوئری ذخیره شده یافت نشد."
 msgid "Saved query parameters are invalid."
 msgstr "پارامترهای کوئری ذخیره شده نامعتبر هستند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Saved semantic selections use a different identity format. Reset the "
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
 msgstr ""
+"انتخاب‌های معنایی ذخیره‌شده از قالب هویت متفاوتی استفاده می‌کنند. "
+"انتخاب‌های نمودار را بازنشانی کنید، معیارها و ابعاد آن را به‌طور صریح "
+"مجدداً انتخاب کرده و نمودار را ذخیره کنید. عناوین نمایش داده شده را "
+"نمی‌توان به‌طور خودکار به شناسه‌های اعضا نگاشت کرد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17641,8 +18336,10 @@ msgstr ""
 "semantic_selection_version را از فراداده منبع داده یا MCP list_metrics "
 "ارائه دهید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Saving your changes…"
-msgstr ""
+msgstr "در حال ذخیره تغییرات..."
 
 #, fuzzy
 msgid "Saving..."
@@ -17855,8 +18552,10 @@ msgstr "معیار ثانویه"
 msgid "Secondary currency format"
 msgstr "قالب ارز ثانویه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Secondary text"
-msgstr ""
+msgstr "متن ثانویه"
 
 msgid "Secondary y-axis Bounds"
 msgstr "محدودیت‌های محور ثانویه y"
@@ -17874,9 +18573,10 @@ msgstr "ثانیه‌ها %s"
 msgid "Secure extra"
 msgstr "ایمن اضافه"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
-msgstr ""
+msgstr "Secure extra یک JSON معتبر نیست، بنابراین %s جدید هنوز قابل ذخیره نیست."
 
 msgid "Security"
 msgstr "امنیت"
@@ -18056,8 +18756,10 @@ msgstr "تمام داده‌ها را انتخاب کنید"
 msgid "Select all items"
 msgstr "همه اقلام را انتخاب کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Select an approved Teams channel"
-msgstr ""
+msgstr "یک کانال تایید شده Teams را انتخاب کنید"
 
 msgid "Select catalog or type to search catalogs"
 msgstr "فهرست یا نوع را برای جستجوی فهرست‌ها انتخاب کنید"
@@ -18472,8 +19174,10 @@ msgstr "نماهای معنایی"
 msgid "Semantic cache"
 msgstr "حافظه پنهان معنایی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Semantic colors"
-msgstr ""
+msgstr "رنگ‌های معنایی"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19136,8 +19840,10 @@ msgstr "نمایش تیک‌های اصلی روی محورها."
 msgid "Show the numbers along the value axis."
 msgstr "نمایش اعداد در امتداد محور مقدار."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Show the published canvas"
-msgstr ""
+msgstr "نمایش بوم منتشر شده"
 
 #, fuzzy
 msgid "Show total"
@@ -19433,8 +20139,10 @@ msgstr ""
 "می‌کرد، بنابراین لغو شد. ویرایش‌های خود را کپی کنید، این پنجره را ببندید "
 "و دیتاست را دوباره باز کنید تا آن‌ها را مجدداً اعمال کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Something went wrong"
-msgstr ""
+msgstr "مشکلی پیش آمد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19636,8 +20344,10 @@ msgstr "اسپرک‌لاین"
 msgid "Spatial"
 msgstr "مکانی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Spatial Index"
-msgstr ""
+msgstr "شاخص فضایی"
 
 msgid "Specific Date/Time"
 msgstr "تاریخ/زمان مشخص"
@@ -19849,9 +20559,12 @@ msgid ""
 "characters."
 msgstr "کلید ذخیره‌سازی از حداکثر طول مجاز %(max_length)d کاراکتر بیشتر است."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
 msgstr ""
+"در %s ذخیره شده است. تغییرات در Secure extra در بالا تا زمانی که ذخیره "
+"نشوند، اعمال نمی‌شوند."
 
 msgid "Stream"
 msgstr "جریان"
@@ -20030,10 +20743,15 @@ msgstr "مستندات SDK جاسازی شده Superset."
 msgid "Superset chart"
 msgstr "چارت سوپرست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
 msgstr ""
+"Superset نتوانست به پایگاه داده متصل شود. میزبان، پورت، دسترسی شبکه و در "
+"دسترس بودن پایگاه داده را بررسی کنید و سپس دوباره برای وارد کردن تلاش "
+"کنید."
 
 #, fuzzy
 msgid "Superset docs link"
@@ -20303,8 +21021,10 @@ msgstr "رنگ هدف"
 msgid "Target category"
 msgstr "دسته هدف"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Target from metric"
-msgstr ""
+msgstr "هدف از معیار"
 
 msgid "Target value"
 msgstr "مقدار هدف"
@@ -20360,31 +21080,49 @@ msgstr "برچسب‌ها"
 msgid "Tasks will appear here as background operations are executed."
 msgstr "وظایف با اجرای عملیات پس‌زمینه در اینجا نمایش داده می‌شوند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Teams delivery is unavailable. Contact your administrator to check the "
 "integration configuration and optional Teams dependency."
 msgstr ""
+"ارسال به Teams در دسترس نیست. برای بررسی تنظیمات یکپارچه‌سازی و وابستگی "
+"اختیاری Teams با مدیر خود تماس بگیرید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
+msgstr "ارسال به Teams نیازمند هشداری است که پیوست‌ها در آن غیرفعال باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams deployment is not configured"
-msgstr ""
+msgstr "استقرار Teams پیکربندی نشده است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination"
-msgstr ""
+msgstr "مقصد Teams"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination is not approved"
-msgstr ""
+msgstr "مقصد Teams تایید نشده است"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination keys must be unique within a schedule"
-msgstr ""
+msgstr "کلیدهای مقصد Teams باید در یک برنامه منحصربه‌فرد باشند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require an alert schedule"
-msgstr ""
+msgstr "گیرندگان Teams به یک برنامه هشدار نیاز دارند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require disabled attachments (NONE format)"
-msgstr ""
+msgstr "گیرندگان Teams نیازمند غیرفعال بودن پیوست‌ها (فرمت NONE) هستند"
 
 msgid "Template"
 msgstr "قالب"
@@ -20466,26 +21204,36 @@ msgstr "چیدمان متن"
 msgid "Text embedded in email"
 msgstr "متن گنجانده شده در ایمیل"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be saved."
-msgstr ""
+msgstr "آن تغییر ذخیره نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be undone."
-msgstr ""
+msgstr "آن تغییر قابل بازگشت نبود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That draft could not be started."
-msgstr ""
+msgstr "آن پیش‌نویس قابل شروع نبود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "تابع تجمیعی %(aggregate)s در این پایگاه داده پشتیبانی نمی‌شود"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
 " received %(value)s. Enter a whole number of seconds (0 or greater) under"
 " Advanced > Performance."
 msgstr ""
+"%(key)s در metadata_cache_timeout باید یک عدد صحیح غیرمنفی باشد، اما "
+"%(value)s دریافت شد. یک عدد صحیح به ثانیه (۰ یا بیشتر) را در مسیر "
+"Advanced > Performance وارد کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20605,21 +21353,31 @@ msgstr ""
 " جریان ارزش را نشان می‌دهند. ارتفاع گره با متریک بصری شده مطابقت دارد و "
 "نمای واضحی از توزیع و تغییر ارزش ارائه می‌دهد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
 msgstr ""
+"اتصال به Snowflake برقرار نشد. شناسه حساب، آدرس اتصال، دسترسی شبکه و "
+"تنظیمات احراز هویت را بررسی کرده و سپس دوباره تلاش کنید."
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "آدرس وب فاقد پارامترهای dataset_id یا slice_id است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
 msgstr ""
+"محور X یک عبارت SQL است، بنابراین فیلتر محدوده زمانی به‌طور خودکار اعمال "
+"نمی‌شود. بدون فیلتر زمانی، ممکن است کوئری‌ها کل جدول را اسکن کنند. برای "
+"محدود کردن ردیف‌های خوانده شده، یک فیلتر روی ستون زمانی مجموعه داده خود "
+"در بخش Filters اضافه کنید."
 
 msgid "The X-axis is not on the filters list"
 msgstr "محور X در لیست فیلترها نیست"
@@ -20639,15 +21397,19 @@ msgstr ""
 msgid "The `%(field)s` field must be a string."
 msgstr "فیلد `%(field)s` باید یک رشته باشد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The `%(operation)s` post-processing operation failed: %(message)s"
-msgstr ""
+msgstr "عملیات پس‌پردازش `%(operation)s` با خطا مواجه شد: %(message)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The `%(operation)s` post-processing operation references a column or "
 "level that is not in the query result: %(name)s"
 msgstr ""
+"عملیات پس‌پردازش `%(operation)s` به ستون یا سطحی اشاره می‌کند که در نتیجه"
+" کوئری نیست: %(name)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20669,32 +21431,48 @@ msgstr "تفسیر ثبت شد"
 msgid "The annotation has been updated"
 msgstr "توضیحات به‌روزرسانی شده‌اند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The asset configuration is invalid. Review this file's fields and "
 "references. Re-export the assets from a compatible Superset version, then"
 " retry with the new file."
 msgstr ""
+"پیکربندی دارایی نامعتبر است. فیلدها و ارجاعات این فایل را بررسی کنید. "
+"دارایی‌ها را از یک نسخه سازگار Superset دوباره اکسپورت کنید و سپس با فایل"
+" جدید دوباره تلاش کنید."
 
 #, fuzzy
 msgid "The background color of the charts."
 msgstr "نام نمودار را اضافه کنید"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
 "export the dashboard with its dependencies from a compatible Superset "
 "version, then retry."
 msgstr ""
+"بسته فاقد %(asset_type)s مورد نیاز دارایی وارد شده است. داشبورد را همراه "
+"با وابستگی‌هایش از یک نسخه سازگار Superset دوباره اکسپورت کنید و سپس "
+"دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed since this draft started; start a new draft."
 msgstr ""
+"بوم از زمانی که این پیش‌نویس شروع شده تغییر کرده است؛ یک پیش‌نویس جدید "
+"شروع کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed too much since your revision; reload it."
-msgstr ""
+msgstr "بوم از زمان بازبینی شما بسیار تغییر کرده است؛ آن را دوباره بارگذاری کنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The canvas will be restored to %s."
-msgstr ""
+msgstr "بوم به %s بازگردانده خواهد شد."
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
@@ -20703,8 +21481,10 @@ msgstr ""
 "دسته‌بندی گره‌های منبع که برای اختصاص رنگ‌ها استفاده می‌شود. اگر یک گره "
 "با بیش از یک دسته مرتبط باشد، تنها اولین دسته استفاده خواهد شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The chart could not be loaded."
-msgstr ""
+msgstr "نمودار بارگذاری نشد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -20801,12 +21581,15 @@ msgstr ""
 "این طرح رنگ توسط رنگ‌های برچسب سفارشی جایگزین شده است.  \n"
 "    متاداده JSON را در تنظیمات پیشرفته بررسی کنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The column \"%(column)s\" does not exist."
-msgstr ""
+msgstr "ستون \"%(column)s\" وجود ندارد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The column containing H3 hexagon indices"
-msgstr ""
+msgstr "ستونی که شامل شاخص‌های شش‌ضلعی H3 است"
 
 msgid "The column header label"
 msgstr "برچسب سرستون"
@@ -20862,12 +21645,16 @@ msgid ""
 "unavailable."
 msgstr "نسخه فعلی شناسایی نشد. بازیابی موقتاً در دسترس نیست."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
 msgstr ""
+"عبارت SQL سفارشی %(expression)s در پایگاه داده این مجموعه داده قابل اجرا "
+"نبود: %(error)s. بررسی کنید که فقط از ستون‌ها و توابعی استفاده می‌کند که "
+"این پایگاه داده پشتیبانی می‌کند."
 
 msgid "The dashboard has been saved"
 msgstr "داشبورد ذخیره شد"
@@ -20899,32 +21686,49 @@ msgstr ""
 "داده‌هایی که این نسخه بر اساس آن‌ها ساخته شده دیگر در دسترس نیستند، "
 "بنابراین پیش‌نمایش آن ممکن نیست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
 msgstr ""
+"اتصال TLS پایگاه داده با خطا مواجه شد. از یک مدیر بخواهید گواهی و تنظیمات"
+" امنیت اتصال را بررسی کند، سپس دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
 msgstr ""
+"حساب پایگاه داده مجوزهای لازم را ندارد. از یک مدیر پایگاه داده بخواهید که"
+" دسترسی به پایگاه داده، طرحواره و جداول مورد نیاز را اعطا کند، سپس دوباره"
+" تلاش کنید."
 
 msgid "The database columns that contains lines information"
 msgstr "ستون‌های پایگاه داده که اطلاعات خطوط را شامل می‌شوند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
 msgstr ""
+"زمان اتصال به پایگاه داده به پایان رسید. در دسترس بودن پایگاه داده و "
+"دسترسی شبکه را بررسی کنید، سپس دوباره برای وارد کردن تلاش کنید."
 
 msgid "The database could not be found"
 msgstr "پایگاه داده پیدا نشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
 msgstr ""
+"درایور پایگاه داده بارگذاری نشد. از یک مدیر بخواهید درایور مورد نیاز را "
+"نصب کند، سپس دوباره برای وارد کردن تلاش کنید."
 
 msgid "The database is currently running too many queries."
 msgstr "پایگاه داده در حال حاضر درخواست‌های فراوانی را پردازش می‌کند."
@@ -20939,16 +21743,25 @@ msgstr ""
 "پایگاه داده‌ای که در این کوئری به آن اشاره شده است پیدا نشد. لطفاً برای "
 "کمک بیشتر با یک مدیر تماس بگیرید یا دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
 msgstr ""
+"پایگاه داده اعتبارنامه‌های اتصال را رد کرد یا جزئیات اتصال مورد نیاز وجود"
+" ندارد. تنظیمات احراز هویت پایگاه داده را بررسی کرده و اتصال را تست کنید،"
+" سپس دوباره برای وارد کردن تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
 msgstr ""
+"پایگاه داده نیاز به مجوز دارد. اتصال پایگاه داده را باز کنید، با "
+"ارائه‌دهنده احراز هویت آن وارد شوید، سپس دوباره برای وارد کردن تلاش کنید."
 
 msgid "The database returned an unexpected error."
 msgstr "پایگاه داده یک خطای غیرمنتظره برگرداند."
@@ -20963,11 +21776,14 @@ msgstr "پایگاه داده حذف شد."
 msgid "The database was not found."
 msgstr "پایگاه داده پیدا نشد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
 msgstr ""
+"مجموعه داده \"%(table)s\" وجود ندارد یا برای این کلاینت قابل مشاهده نیست."
+" مجموعه‌های داده با نام workspace.collection.dataset نام‌گذاری می‌شوند."
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "dataset مرتبط با این نمودار دیگر وجود ندارد"
@@ -21007,11 +21823,16 @@ msgstr ""
 msgid "The dataset has been saved"
 msgstr "داده‌ها با موفقیت ذخیره شده‌اند"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
 "connection's default catalog, or ask an administrator to enable access to"
 " the required catalog."
 msgstr ""
+"مجموعه داده از کاتالوگی استفاده می‌کند که این اتصال اجازه استفاده از آن "
+"را نمی‌دهد. از کاتالوگ پیش‌فرض اتصال استفاده کنید، یا از یک مدیر بخواهید "
+"دسترسی به کاتالوگ مورد نیاز را فعال کند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21058,8 +21879,10 @@ msgstr "نام داشبورد را اضافه کنید"
 msgid "The distance between cells, in pixels"
 msgstr "فاصله بین سلول‌ها، به پیکسل"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The draft changed since your revision; reload it."
-msgstr ""
+msgstr "پیش‌نویس از زمان بازبینی شما تغییر کرده است؛ آن را مجدداً بارگذاری کنید."
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
@@ -21068,17 +21891,24 @@ msgstr ""
 "مدت زمان به ثانیه قبل از نامعتبر شدن کش. برای دور زدن کش، مقدار -۱ را "
 "تنظیم کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
 msgstr ""
+"کلید خصوصی مهمان تعبیه‌شده قابل خواندن نبود. یک کلید خصوصی PEM و عبارت "
+"عبور صحیح آن را ارائه دهید (برای کلید رمزگذاری‌نشده، عبارت عبور را خالی "
+"بگذارید)."
 
 msgid "The encoding format of the lines"
 msgstr "فرمت کدگذاری خطوط"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "انتهای آن مخفی شده است زیرا رمز بسیار کوتاه است."
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -21097,10 +21927,14 @@ msgstr "توان برای محاسبه تمام اندازه‌ها. فقط \"EX
 msgid "The extension %(id)s could not be loaded."
 msgstr "افزونه %(id)s بارگذاری نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The extension may not be installed, may be switched off, or may have "
 "failed to load. Check the browser console and the Extensions screen."
 msgstr ""
+"ممکن است افزونه نصب نشده باشد، غیرفعال باشد، یا در بارگذاری با خطا مواجه "
+"شده باشد. کنسول مرورگر و صفحه افزونه‌ها را بررسی کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -21120,15 +21954,23 @@ msgstr ""
 msgid "The feature property to use for point labels"
 msgstr "خاصیت ویژگی برای استفاده در برچسب‌های نقطه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from the link you opened could not be loaded, so this link "
 "shares the default view."
 msgstr ""
+"فیلترهای لینک باز شده بارگذاری نشدند، بنابراین این لینک نمای پیش‌فرض را "
+"نشان می‌دهد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from this link have expired, so you’re seeing the default "
 "view."
 msgstr ""
+"اعتبار فیلترهای این لینک منقضی شده است، بنابراین شما در حال مشاهده نمای "
+"پیش‌فرض هستید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -21142,11 +21984,16 @@ msgid ""
 "exporting them:"
 msgstr "نمودارهای زیر به دلیل بروز خطا هنگام صادر کردن حذف شدند:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
 msgstr ""
+"نمودارهای زیر حذف شدند زیرا نوع نمودار آن‌ها هنوز در نماهای معنایی "
+"پشتیبانی نمی‌شود. برای گنجاندن آن‌ها، هر نمودار را به یک نوع پشتیبانی‌شده"
+" مانند جدول، میله‌ای یا خطی تغییر دهید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21292,9 +22139,10 @@ msgstr "پیوند ایجاد شد اما کپی نشد: %s"
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "حد پایین دامنه آستانه ایزوبند"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The mapping returns to the default datetime column (%(column)s)."
-msgstr ""
+msgstr "نگاشت به ستون تاریخ/زمان پیش‌فرض (%(column)s) بازمی‌گردد."
 
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
@@ -21360,23 +22208,27 @@ msgstr "نام لایه همان‌طور که در GetCapabilities توصیف �
 msgid "The name of the rule must be unique"
 msgstr "نام قاعده باید منحصر به فرد باشد"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "%s جدید در %s منقضی می‌شود. برای ذخیره آن روی پایان کلیک کنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "%s جدید و ذخیره نشده در %s منقضی شد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s جدید و ذخیره نشده در %s روز (%s) منقضی می‌شود."
+msgstr[1] "%s جدید و ذخیره نشده در %s روز (%s) منقضی می‌شود."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "%s جدید و ذخیره نشده امروز در %s منقضی می‌شود."
 
 msgid "The number color \"steps\""
 msgstr "رنگ شماره \"مراحل\""
@@ -21430,12 +22282,16 @@ msgstr[0] "پارامتر %(parameters)s در پرسش شما تعریف نشد�
 msgstr[1] "پارامترهای زیر در پرسش شما تعریف نشده‌اند: %(parameters)s."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ko]
 #, fuzzy, python-format
 msgid ""
 "The partition column cannot be a calculated column whose expression uses "
 "Jinja templating. %(name)s is templated, so the predicate mirrored onto "
 "it could not be rendered."
 msgstr ""
+"ستون پارتیشن نمی‌تواند یک ستون محاسباتی باشد که عبارت آن از قالب‌بندی "
+"Jinja استفاده می‌کند. %(name)s قالب‌بندی شده است، بنابراین شرط منعکس‌شده "
+"روی آن قابل رندر شدن نیست."
 
 #, python-format
 msgid ""
@@ -21466,33 +22322,57 @@ msgstr "رمز عبوری که هنگام اتصال به پایگاه داده 
 msgid "The password reset was successful"
 msgstr "این داشبورد با موفقیت ذخیره شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the charts. Please note that the \"Certificate\" section of"
 " the database configuration is not present in export files, and should be"
 " added manually after the import if it is needed."
 msgstr ""
+"رمز عبور پایگاه‌های داده زیر برای وارد کردن آن‌ها همراه با نمودارها مورد "
+"نیاز است. لطفاً توجه داشته باشید که بخش \"Certificate\" در پیکربندی "
+"پایگاه داده در فایل‌های خروجی وجود ندارد و در صورت نیاز باید پس از وارد "
+"کردن، به‌صورت دستی اضافه شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the dashboards. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"رمز عبور پایگاه‌های داده زیر برای وارد کردن آن‌ها همراه با داشبوردها مورد"
+" نیاز است. لطفاً توجه داشته باشید که بخش \"Certificate\" در پیکربندی "
+"پایگاه داده در فایل‌های خروجی وجود ندارد و در صورت نیاز باید پس از وارد "
+"کردن، به‌صورت دستی اضافه شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the datasets. Please note that the \"Certificate\" section "
 "of the database configuration is not present in export files, and should "
 "be added manually after the import if it is needed."
 msgstr ""
+"رمز عبور پایگاه‌های داده زیر برای وارد کردن آن‌ها همراه با مجموعه‌داده‌ها"
+" مورد نیاز است. لطفاً توجه داشته باشید که بخش \"Certificate\" در پیکربندی"
+" پایگاه داده در فایل‌های خروجی وجود ندارد و در صورت نیاز باید پس از وارد "
+"کردن، به‌صورت دستی اضافه شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the saved queries. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"رمز عبور پایگاه‌های داده زیر برای وارد کردن آن‌ها همراه با پرس‌وجوهای "
+"ذخیره‌شده مورد نیاز است. لطفاً توجه داشته باشید که بخش \"Certificate\" در"
+" پیکربندی پایگاه داده در فایل‌های خروجی وجود ندارد و در صورت نیاز باید پس"
+" از وارد کردن، به‌صورت دستی اضافه شود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -21500,10 +22380,12 @@ msgstr ""
 msgid "The passwords for the databases below are needed in order to import them."
 msgstr "رمزهای عبور پایگاه‌های داده زیر برای وارد کردن آن‌ها مورد نیاز است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, es, it, ja,
+# ko, zh]
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
-#, python-format
+#, fuzzy, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
 "pattern](%(python_url)s) expression which needs to adhere to the [ISO "
@@ -21516,6 +22398,16 @@ msgid ""
 "specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
+"الگوی قالب برچسب زمانی. برای رشته‌ها از عبارت [Python datetime string "
+"pattern](%(python_url)s) استفاده کنید که باید با استاندارد [ISO "
+"8601](%(iso_url)s) مطابقت داشته باشد تا از همخوانی ترتیب لغت‌نامه‌ای با "
+"ترتیب زمانی اطمینان حاصل شود. اگر قالب برچسب زمانی با استاندارد ISO 8601 "
+"مطابقت نداشته باشد، باید یک عبارت و نوع برای تبدیل رشته به تاریخ یا برچسب"
+" زمانی تعریف کنید. توجه داشته باشید که در حال حاضر مناطق زمانی پشتیبانی "
+"نمی‌شوند. اگر زمان در قالب epoch ذخیره شده است، `epoch_s` ،`epoch_ms` یا "
+"`epoch_us` را قرار دهید. اگر الگویی مشخص نشده باشد، ما به استفاده از "
+"پیش‌فرض‌های اختیاری در سطح نام پایگاه داده/ستون از طریق پارامتر extra "
+"بازمی‌گردیم."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21568,8 +22460,11 @@ msgstr "بندر بسته است."
 msgid "The port number is invalid."
 msgstr "شماره پورت نامعتبر است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid "The preview could not be loaded. Try again."
-msgstr ""
+msgstr "پیش‌نمایش بارگذاری نشد. دوباره تلاش کنید."
 
 msgid "The primary metric is used to define the arc segment sizes"
 msgstr "معیار اصلی برای تعریف اندازه‌های بخش‌های قوس استفاده می‌شود."
@@ -21786,12 +22681,15 @@ msgstr "گزارش ایجاد شده است"
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr "تصویر صفحه در حال تولید است. لطفاً صفحه را ترک نکنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
 msgstr ""
+"%(type)s های انتخاب شده به %(charts)s و %(dashboards)s متصل هستند. آرشیو "
+"کردن آن‌ها باعث می‌شود نمودارهای وابسته تا زمان بازیابی در دسترس نباشند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21802,17 +22700,25 @@ msgstr ""
 "%(type)s انتخاب‌شده توسط %(charts)s استفاده می‌شوند. بایگانی کردن آن‌ها "
 "باعث می‌شود نمودارهای وابسته تا زمان بازیابی در دسترس نباشند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
 msgstr ""
+"%s های انتخاب شده به %s و %s متصل هستند. حذف آن‌ها باعث از کار افتادن آن "
+"اشیاء می‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The selected metrics, dimensions and filters can't be combined in one "
 "query because the semantic view doesn't relate them. Remove a field or "
 "filter, or chart the metrics separately, then try again."
 msgstr ""
+"متریک‌ها، ابعاد و فیلترهای انتخاب شده را نمی‌توان در یک پرس‌وجو ترکیب کرد"
+" زیرا نمای معنایی آن‌ها را به هم مرتبط نمی‌کند. یک فیلد یا فیلتر را حذف "
+"کنید، یا متریک‌ها را جداگانه نمودار کنید، سپس دوباره تلاش کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21871,19 +22777,22 @@ msgstr "اندازه سلول مربعی، به پیکسل"
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "شیب برای محاسبه تمام اندازه‌ها. فقط \"LINEAR\""
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "%s ذخیره‌شده در %s منقضی شد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
-msgstr[0] ""
-msgstr[1] ""
+msgstr[0] "%s ذخیره‌شده در %s روز (%s) منقضی می‌شود."
+msgstr[1] "%s ذخیره‌شده در %s روز (%s) منقضی می‌شود."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "%s ذخیره‌شده امروز در %s منقضی می‌شود."
 
 msgid "The submitted payload failed validation."
 msgstr "بار ارسال شده در اعتبارسنجی شکست خورد."
@@ -21978,13 +22887,15 @@ msgstr ""
 msgid "The time unit used for the grouping of blocks"
 msgstr "واحد زمانی مورد استفاده برای گروه‌بندی بلوک‌ها"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "توکن در %s منقضی شد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "توکن در %s منقضی می‌شود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22049,13 +22960,19 @@ msgstr ""
 msgid "The transform matched the sampled rows, not the entire dataset."
 msgstr "تبدیل با ردیف‌های نمونه‌برداری‌شده مطابقت داشت، نه با کل مجموعه‌داده."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The transform returned %(returned)s for %(column)s, which is %(kind)s. "
 "Mirrored filters on this mapping would fail at the database. Return a "
 "value compatible with %(type)s; use an explicit CAST in the transform if "
 "appropriate."
 msgstr ""
+"تبدیل برای %(column)s مقدار %(returned)s را برگرداند که %(kind)s است. "
+"فیلترهای منعکس‌شده روی این نگاشت در پایگاه داده با خطا مواجه می‌شوند. "
+"مقداری سازگار با %(type)s برگردانید؛ در صورت لزوم از یک CAST صریح در "
+"تبدیل استفاده کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22068,10 +22985,14 @@ msgstr ""
 "نمی‌تواند آن را بدون تغییر به‌عنوان مقدار %(type)s در پرس‌وجو بنویسد. "
 "فیلترهای این نگاشت بازتاب داده نمی‌شوند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "The transform returned NULL for one or more preview values, so no "
 "partition filter was generated."
 msgstr ""
+"تبدیل برای یک یا چند مقدار پیش‌نمایش مقدار NULL را برگرداند، بنابراین "
+"فیلتر بخش‌بندی ایجاد نشد."
 
 #, fuzzy
 msgid "The two passwords that you entered do not match!"
@@ -22174,16 +23095,25 @@ msgstr ""
 "مکان اجرا بستگی دارد. تبدیل در یک نشست جداگانه ارزیابی و نتیجه کش می‌شود،"
 " بنابراین گزاره‌ی تولیدشده یک عکس لحظه‌ای از آن زمان را ثابت نگه می‌دارد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid ""
 "The value transform could not be parsed. Fix the expression to preview "
 "it. Filters will not be mirrored while it is invalid."
 msgstr ""
+"تبدیل مقدار قابل تجزیه نبود. عبارت را برای پیش‌نمایش آن اصلاح کنید. تا "
+"زمانی که نامعتبر باشد، فیلترها منعکس نخواهند شد."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The value transform could not be parsed: %(detail)s Fix the expression to"
 " preview it. Filters will not be mirrored while it is invalid."
 msgstr ""
+"تبدیل مقدار قابل تجزیه نبود: %(detail)s عبارت را برای پیش‌نمایش آن اصلاح "
+"کنید. تا زمانی که نامعتبر باشد، فیلترها منعکس نخواهند شد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22223,12 +23153,18 @@ msgstr "موقعیت افسانه را انتخاب کنید"
 msgid "The view configuration must be a JSON object."
 msgstr "پیکربندی نما باید یک شیء JSON باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The virtual dataset query could not be safely parsed, so the tables it "
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
 msgstr ""
+"پرس‌وجوی مجموعه‌داده مجازی به‌طور ایمن قابل تجزیه نبود، بنابراین جداولی "
+"که به آن‌ها ارجاع می‌دهد قابل شناسایی نیستند. جداول را به‌طور صریح مشخص "
+"کنید و از SQL پویا یا دستوراتی که طرحواره پیش‌فرض را تغییر می‌دهند (مانند"
+" USE یا search_path) خودداری کنید."
 
 #, fuzzy
 msgid "The visible title of the layer"
@@ -22237,14 +23173,19 @@ msgstr "نمایش مقدار بر روی نوار"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "شیوه چیدمان تیک‌ها بر روی محور X"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The widget was changed by someone else. Reload it and apply your change "
 "to revision %(revision)s."
 msgstr ""
+"ویجت توسط شخص دیگری تغییر یافته است. آن را بازنشانی کنید و تغییر خود را "
+"روی بازبینی %(revision)s اعمال کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The widget's query failed"
-msgstr ""
+msgstr "کوئری ویجت با شکست مواجه شد"
 
 msgid "The width of the Isoline in pixels"
 msgstr "عرض ایزولین به پیکسل"
@@ -22289,8 +23230,10 @@ msgstr "پوسته ایجاد نشد."
 msgid "Theme could not be updated."
 msgstr "پوسته به‌روزرسانی نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Theme does not exist"
-msgstr ""
+msgstr "تم وجود ندارد"
 
 #, fuzzy
 msgid "Theme imported"
@@ -22350,8 +23293,12 @@ msgstr ""
 "هیچ تعریفی برای نمودار مرتبط با این مؤلفه وجود ندارد، آیا ممکن است که حذف"
 " شده باشد؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "There is no chart to draw: the form data does not name a chart type."
 msgstr ""
+"نموداری برای ترسیم وجود ندارد: داده‌های فرم نامی از نوع نمودار را مشخص "
+"نمی‌کنند."
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -22500,9 +23447,10 @@ msgstr "هنگام بایگانی مشکلی رخ داد: %s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "هنگام لغو وظیفه مشکلی رخ داد: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue creating the canvas: %s"
-msgstr ""
+msgstr "مشکلی در ایجاد بوم ایجاد شد: %s"
 
 #, fuzzy, python-format
 msgid "There was an issue deleting %s"
@@ -22534,9 +23482,10 @@ msgstr "مشکلی در حذف %s انتخاب‌شده وجود داشت: %s"
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "یک مشکل در حذف یادداشت‌های انتخاب‌شده وجود داشت: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue deleting the selected canvases: %s"
-msgstr ""
+msgstr "مشکلی در حذف بوم‌های انتخاب‌شده ایجاد شد: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -22693,11 +23642,14 @@ msgstr ""
 "محتوای آن را تغییر دهند؛ برای اعمال این تغییر، فیلد «اجرا به‌عنوان» را "
 "روی حساب خودتان تنظیم کنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
+"این %(type)s به %(charts)s و %(dashboards)s متصل است. آرشیو کردن آن باعث "
+"می‌شود نمودارهای وابسته تا زمان بازیابی، در دسترس نباشند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22815,26 +23767,38 @@ msgstr ""
 "این می‌تواند یک آدرس آی‌پی (مانند ۱۲۷.۰.۰.۱) یا یک نام دامنه (مانند "
 "mydatabase.com) باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
 msgstr ""
+"این می‌تواند یک آدرس IP (مثلاً 127.0.0.1) یا یک نام دامنه (مثلاً "
+"mydatabase.com) باشد. برای یک نمونه نام‌گذاری‌شده (host\\INSTANCE)، فقط "
+"میزبان (host) را اینجا وارد کنید و پورت گوش دادن به نمونه را در پایین "
+"وارد کنید، یا در عوض با یک SQLAlchemy URI متصل شوید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "This cannot be undone."
 msgstr "این کار قابل بازگشت نیست."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas changed while you were editing, so your change was undone."
-msgstr ""
+msgstr "این بوم در حین ویرایش شما تغییر کرد، بنابراین تغییرات شما لغو شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas does not exist, or you do not have access to it"
-msgstr ""
+msgstr "این بوم وجود ندارد یا شما به آن دسترسی ندارید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas is empty"
-msgstr ""
+msgstr "این بوم خالی است"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -22856,25 +23820,36 @@ msgstr ""
 "این نمودار فیلترهای متقابل را به نمودارهایی اعمال می‌کند که "
 "مجموعه‌داده‌های آن‌ها شامل ستون‌هایی با همان نام است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
+"این نمودار در اینجا قابل نمایش نیست زیرا اتصال پایگاه داده آن برای "
+"داشبوردهای تعبیه‌شده تنظیم نشده است. لطفاً با مالک داشبورد تماس بگیرید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "This chart could not be drawn: %s"
-msgstr ""
+msgstr "این نمودار قابل ترسیم نبود: %s"
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "این نمودار به دامنه فیلتر دیگری منتقل شده است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart is archived or unavailable."
-msgstr ""
+msgstr "این نمودار آرشیو شده یا در دسترس نیست."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart is archived or unavailable. An editor can restore archived "
 "charts from Recently Archived."
 msgstr ""
+"این نمودار آرشیو شده یا در دسترس نیست. یک ویرایشگر می‌تواند نمودارهای "
+"آرشیو شده را از بخش «اخیراً آرشیو شده‌ها» بازیابی کند."
 
 #, fuzzy
 msgid "This chart is managed externally and can't be overwritten in Superset."
@@ -22905,15 +23880,24 @@ msgstr "این نمودار دیگر وجود ندارد."
 msgid "This chart only"
 msgstr "فقط این نمودار"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
 msgstr ""
+"این نمودار از موقعیت‌های رنگی قدیمی فراتر از انتهای طرح رنگی انتخاب‌شده "
+"استفاده می‌کند، بنابراین رنگ‌های نوارهای آن در اینجا قابل پیش‌نمایش یا "
+"ویرایش نیستند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
 msgstr ""
+"این نمودار از حالت پرس‌وجوی درختی (Tree query mode) استفاده می‌کند که در "
+"این نمونه از Superset فعال نشده است."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22960,8 +23944,10 @@ msgstr "این نمودار برای استفاده از تجمیع بازیاب
 msgid "This chart will be restored to the following version:"
 msgstr "این نمودار به نسخه زیر بازیابی خواهد شد:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart's cross-filtering scope doesn't include any other charts."
-msgstr ""
+msgstr "دامنه فیلترینگ متقاطع این نمودار شامل هیچ نمودار دیگری نیست."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22980,14 +23966,21 @@ msgstr "این ستون ممکن است با داده‌های فعلی سازگ
 msgid "This column must contain date/time information."
 msgstr "این ستون باید شامل اطلاعات تاریخ/زمان باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This comparison time range is empty."
-msgstr ""
+msgstr "این محدوده زمانی مقایسه‌ای خالی است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
 msgstr ""
+"این اتصال، اعتبارنامه‌های مهمانِ تعبیه‌شده را ذخیره می‌کند که تنها در "
+"صورت روشن بودن «شبیه‌سازی کاربر وارد شده» اعمال می‌شوند. قبل از خاموش "
+"کردن شبیه‌سازی، اعتبارنامه‌های تعبیه‌شده را پاک کنید."
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -23040,26 +24033,44 @@ msgstr ""
 "بخواهید برون‌بری‌های پس‌زمینه را فعال کند، یا محدودیت ردیف نمودارهای آن "
 "را کاهش دهید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to add the execution account as a dashboard editor. If "
 "Run as is available, select an authorized account."
 msgstr ""
+"این داشبورد یک پیش‌نویس است. حساب کاربری اجراکننده باید مدیر یا ویرایشگر "
+"داشبورد باشد. زمانی که داشبورد آماده اشتراک‌گذاری شد، آن را منتشر کنید، "
+"یا از یک مدیر بخواهید حساب کاربری اجراکننده را به عنوان ویرایشگر داشبورد "
+"اضافه کند. اگر گزینه «اجرا به عنوان» در دسترس است، یک حساب مجاز را انتخاب"
+" کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to identify the execution account and add it as a "
 "dashboard editor."
 msgstr ""
+"این داشبورد یک پیش‌نویس است. حساب اجرا باید مدیر یا ویرایشگر داشبورد "
+"باشد. زمانی که داشبورد آماده اشتراک‌گذاری بود آن را منتشر کنید، یا از یک "
+"مدیر بخواهید حساب اجرا را شناسایی کرده و آن را به عنوان ویرایشگر داشبورد "
+"اضافه کند."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
 msgstr ""
+"این داشبورد یک پیش‌نویس است. برنامه زمان‌بندی با نام \"%s\" اجرا می‌شود. "
+"زمانی که داشبورد آماده اشتراک‌گذاری بود آن را منتشر کنید، یا \"%s\" را به"
+" عنوان ویرایشگر داشبورد اضافه کنید. داشبوردهای پیش‌نویس نیازمند مدیر یا "
+"ویرایشگر داشبورد هستند."
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr ""
@@ -23182,8 +24193,10 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "این عنصر را برای ترسیم روی نمودار تعریف می‌کند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
-msgstr ""
+msgstr "این کار بوم را برای همه حذف می‌کند. ویجت‌های روی آن حذف نمی‌شوند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23192,11 +24205,15 @@ msgid ""
 "compatible dimension."
 msgstr "این بُعد با انتخاب‌های فعلی سازگار نیست. یک بُعد سازگار انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft is no longer available"
-msgstr ""
+msgstr "این پیش‌نویس دیگر در دسترس نیست"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
+msgstr "این پیش‌نویس در جای دیگری منتشر، کنار گذاشته یا منقضی شده است."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -23247,17 +24264,23 @@ msgstr ""
 "این فیلد به عنوان یک شناسایی منحصر به فرد برای اتصال معیار به نمودارها "
 "استفاده می‌شود. همچنین به عنوان نام مستعار در کوئریی SQL استفاده می‌شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
+"این فایل یک خروجی داشبورد پشتیبانی‌شده نیست. داشبورد را از یک نسخه سازگار"
+" Superset مجدداً خروجی بگیرید، سپس با فایل ZIP جدید دوباره تلاش کنید."
 
 #, fuzzy
 msgid "This filter already exist on the report"
 msgstr "لیست مقادیر فیلتر نمی‌تواند خالی باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This filter cannot be saved until you start field selection."
-msgstr ""
+msgstr "این فیلتر تا زمانی که انتخاب فیلد را شروع نکنید، قابل ذخیره نیست."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23437,15 +24460,23 @@ msgstr "این سنجه با انتخاب‌های فعلی سازگار نیس�
 msgid "This metric might be incompatible with current %s"
 msgstr "این سنجه ممکن است با %s فعلی ناسازگار باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric needs its date in the chart. Add the date to the chart, for "
 "example by month, then try again."
 msgstr ""
+"این متریک به تاریخ خود در نمودار نیاز دارد. تاریخ را به نمودار اضافه "
+"کنید، برای مثال بر اساس ماه، و سپس دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric requires a time range. Choose a time range with a start and "
 "end date, then try again."
 msgstr ""
+"این متریک به یک محدوده زمانی نیاز دارد. یک محدوده زمانی با تاریخ شروع و "
+"پایان انتخاب کنید، و سپس دوباره تلاش کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -23492,20 +24523,30 @@ msgstr ""
 "است با قبل متفاوت به نظر برسند. لطفاً آن‌ها را بررسی کنید، سپس این اعلان "
 "را تأیید کنید یا نمودار را ذخیره کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This placement has no data binding."
-msgstr ""
+msgstr "این جایگذاری فاقد اتصال داده است."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
 msgstr ""
+"این گزارش با حساب %(username)s اجرا می‌شود که به این %(kind)s دسترسی "
+"ندارد. یک %(kind)s انتخاب کنید که آن کاربر به آن دسترسی داشته باشد، یا از"
+" یک مدیر بخواهید دسترسی حساب اجرا را به‌روزرسانی کند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
 "restore it or choose another destination."
 msgstr ""
+"این مقصد ذخیره‌شده‌ی Teams در دسترس نیست. از مدیر خود بخواهید آن را "
+"بازیابی کند یا مقصد دیگری را انتخاب کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23516,11 +24557,17 @@ msgstr ""
 "این وضعیت ذخیره‌شده فیلتر مربوط به پیش از قالب شناسه عضو است. آن را "
 "بازنشانی کنید و مقادیر آن را دوباره به‌صراحت انتخاب کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This schedule runs with your permissions. You must be an Admin or an "
 "editor of this draft dashboard. Publish the dashboard when it is ready to"
 " share, or ask an administrator to give you dashboard editor access."
 msgstr ""
+"این برنامه زمان‌بندی با مجوزهای شما اجرا می‌شود. شما باید مدیر یا "
+"ویرایشگر این پیش‌نویس داشبورد باشید. زمانی که داشبورد آماده اشتراک‌گذاری "
+"بود آن را منتشر کنید، یا از یک مدیر بخواهید به شما دسترسی ویرایشگر "
+"داشبورد بدهد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23637,8 +24684,10 @@ msgstr ""
 "این پوسته از الگوریتم روشن استفاده می‌کند. به جای آن با الگوریتم تیره "
 "نمایش داده خواهد شد، بنابراین ممکن است رنگ‌های آن مطابق طراحی دیده نشوند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This time range is empty. Choose an end time later than the start time."
-msgstr ""
+msgstr "این محدوده زمانی خالی است. زمان پایان را بعد از زمان شروع انتخاب کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23692,8 +24741,10 @@ msgid_plural "This may be triggered by:"
 msgstr[0] "این  مورد تریاژ شده توسط:"
 msgstr[1] ""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This widget is unavailable"
-msgstr ""
+msgstr "این ویجت در دسترس نیست"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -23828,10 +24879,14 @@ msgstr "ستون زمان برای اعمال بازه زمانی"
 msgid "Time comparison"
 msgstr "مقایسه زمان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
 msgstr ""
+"مقایسه زمانی هنوز در نماهای معنایی پشتیبانی نمی‌شود. جابجایی زمانی را حذف"
+" کنید و دوباره تلاش کنید."
 
 msgid ""
 "Time delta in natural language\n"
@@ -23888,10 +24943,14 @@ msgstr "تأخیر زمانی"
 msgid "Time range"
 msgstr "دامنه زمانی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
 "new charts."
 msgstr ""
+"محدوده زمانی فیلترهای زمانی که Explore برای این مجموعه داده اضافه می‌کند،"
+" مانند نمودارهای جدید."
 
 msgid "Time ratio"
 msgstr "نسبت زمان"
@@ -23919,18 +24978,26 @@ msgstr ""
 msgid "Time-series Period Pivot"
 msgstr "چرخش دوره‌ی سری زمانی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Period Pivot is not yet supported on semantic views. Use a "
 "Line or Bar chart."
 msgstr ""
+"Pivot دوره‌ای سری زمانی هنوز در نماهای معنایی پشتیبانی نمی‌شود. از نمودار"
+" خطی یا ستونی استفاده کنید."
 
 msgid "Time-series Table"
 msgstr "جدول سری زمانی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Table is not yet supported on semantic views. Use a Table "
 "chart with an explicit time dimension."
 msgstr ""
+"جدول سری زمانی هنوز در نماهای معنایی پشتیبانی نمی‌شود. از یک نمودار جدول "
+"با یک بعد زمانی صریح استفاده کنید."
 
 #, fuzzy
 msgid "Timed Out"
@@ -24037,8 +25104,10 @@ msgstr ""
 msgid "Token Request URI"
 msgstr "URI درخواست توکن"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "توکن‌ها منقضی شده‌اند یا به‌زودی منقضی می‌شوند"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24047,8 +25116,10 @@ msgstr ""
 "درخواست‌های پیش‌نمایش برای این مجموعه داده بیش از حد زیاد است. کمی صبر "
 "کنید و دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Too many preview requests. Wait a moment and try again."
-msgstr ""
+msgstr "درخواست‌های پیش‌نمایش بسیار زیاد است. لحظه‌ای صبر کنید و دوباره تلاش کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24073,11 +25144,15 @@ msgstr ""
 "نماهای بیش از حد در یک درخواست: %(count)s ارائه شده، حداکثر %(limit)s "
 "مجاز است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short"
-msgstr ""
+msgstr "خیلی کوتاه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short to show safely"
-msgstr ""
+msgstr "برای نمایش ایمن، خیلی کوتاه است"
 
 #, fuzzy
 msgid "Tool Panel"
@@ -24183,20 +25258,26 @@ msgstr "جابه‌جایی چرخشی"
 msgid "Treat values as categorical."
 msgstr "مقادیر را به عنوان دسته‌ای در نظر بگیرید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree"
-msgstr ""
+msgstr "درخت"
 
 msgid "Tree Chart"
 msgstr "نمودار درختی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree export parent query failed"
-msgstr ""
+msgstr "کوئری والد در خروجی درخت با خطا مواجه شد"
 
 msgid "Tree layout"
 msgstr "چیدمان درختی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree mode is turned off"
-msgstr ""
+msgstr "حالت درختی خاموش است"
 
 msgid "Tree orientation"
 msgstr "جهت‌گیری درخت"
@@ -24233,8 +25314,10 @@ msgstr "همین حالا اجرا کن"
 msgid "True"
 msgstr "سه‌شنبه"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Truncate"
-msgstr ""
+msgstr "کوتاه کردن"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -24519,9 +25602,10 @@ msgstr "بازیابی ساختار نمای معنایی ممکن نیست."
 msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr "امکان دریافت نماهای معنایی وجود ندارد. پیکربندی لایه را بررسی کنید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Unable to find such a country: [%(country)s]"
-msgstr ""
+msgstr "چنین کشوری یافت نشد: [%(country)s]"
 
 #, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
@@ -24557,8 +25641,10 @@ msgstr ""
 "تفسیر جابه‌جایی زمانی ممکن نیست: %(offset)s. از یک زمان نسبی مانند \"1 "
 "month ago\" استفاده کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Unable to load Teams destinations. Try reopening this dialog."
-msgstr ""
+msgstr "عدم بارگذاری مقاصد Teams. سعی کنید این دیالوگ را دوباره باز کنید."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24851,8 +25937,10 @@ msgstr "مجموعه داده بدون عنوان"
 msgid "Untitled Query"
 msgstr "کوئری بدون عنوان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled canvas"
-msgstr ""
+msgstr "بوم بدون عنوان"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24872,16 +25960,19 @@ msgstr "مجموعه‌داده بدون عنوان"
 msgid "Untitled query"
 msgstr "کوئری بی‌عنوان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled tab"
-msgstr ""
+msgstr "زبانه بدون عنوان"
 
 #, fuzzy
 msgid "Unverified"
 msgstr "تعریف نشده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Up to %s"
-msgstr ""
+msgstr "تا %s"
 
 msgid "Update"
 msgstr "به‌روزرسانی"
@@ -25016,8 +26107,10 @@ msgstr "اجرای کوئری جاری"
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "از فرمت تاریخ استفاده کنید حتی زمانی که مقدار متریک زمان‌سنج نیست."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use default"
-msgstr ""
+msgstr "استفاده از پیش‌فرض"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25047,8 +26140,10 @@ msgstr ""
 msgid "Use gradient"
 msgstr "دانه زمانی"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use instance default"
-msgstr ""
+msgstr "استفاده از پیش‌فرض نمونه"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25063,8 +26158,10 @@ msgstr ""
 msgid "Use only a single value."
 msgstr "فقط از یک مقدار استفاده کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use scheme colors"
-msgstr ""
+msgstr "استفاده از رنگ‌های طرح"
 
 msgid "Use the Advanced Analytics options below"
 msgstr "از گزینه‌های تجزیه و تحلیل پیشرفته زیر استفاده کنید"
@@ -25085,6 +26182,8 @@ msgstr ""
 "به‌طور داخلی برای شناسایی پلاگین استفاده می‌شود. باید به نام بسته از فایل"
 " package.json پلاگین تنظیم شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Used only when a dashboard is viewed through an embedded guest token. "
 "Every embedded viewer of this connection queries as this one user, so it "
@@ -25092,6 +26191,11 @@ msgid ""
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
 msgstr ""
+"فقط زمانی استفاده می‌شود که یک داشبورد از طریق یک توکن مهمان تعبیه شده "
+"مشاهده شود. هر بیننده تعبیه شده این اتصال، به عنوان این کاربر یک واحد "
+"کوئری می‌زند، بنابراین باید یک حساب کاربری اختصاصی با کمترین سطح دسترسی "
+"مورد نیاز آن داشبوردها باشد. کاربران وارد شده تحت تأثیر قرار نمی‌گیرند و "
+"به احراز هویت انفرادی از طریق OAuth2 ادامه می‌دهند."
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -25360,9 +26464,10 @@ msgstr ""
 msgid "Version"
 msgstr "نسخه"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Version %s"
-msgstr ""
+msgstr "نسخه %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25436,8 +26541,12 @@ msgstr "بیننده"
 msgid "Viewers"
 msgstr "بینندگان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
 msgstr ""
+"تا زمانی که پرچم ویژگی ENABLE_VIEWERS غیرفعال است، نمی‌توان بینندگان را "
+"اضافه کرد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # fr, it, ja, lv, mi, nl, ru, sk, sl, tr, uk]
@@ -25451,9 +26560,10 @@ msgstr ""
 "اگر هیچ بیننده‌ای تعریف نشده باشد، داشبورد برای تمام کاربران دارای "
 "مجوزهای مناسب منبع داده قابل دسترسی است."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Viewing %s"
-msgstr ""
+msgstr "در حال مشاهده %s"
 
 msgid "Viewport"
 msgstr "نمایشگر"
@@ -25483,8 +26593,10 @@ msgstr "کوئری مجموعه داده مجازی باید فقط خواندن
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "خطای قالب مجموعه‌داده مجازی: %(msg)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Visual"
-msgstr ""
+msgstr "بصری"
 
 msgid "Visual Tweaks"
 msgstr "تنظیمات بصری"
@@ -25520,10 +26632,14 @@ msgstr ""
 "داده‌های جغرافیایی مانند ساختمان‌های ۳ بعدی، مناظر یا اشیاء را در نمای "
 "شبکه‌ای تجسم کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Visualize geospatial data using H3 hexagonal indexing system with "
 "optional elevation"
 msgstr ""
+"داده‌های جغرافیایی را با استفاده از سیستم ایندکس‌گذاری شش‌ضلعی H3 با "
+"قابلیت اختیاری ارتفاع بصری‌سازی کنید"
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -25686,10 +26802,14 @@ msgstr "ما نمی‌توانیم ستون \"%(column_name)s\" را در خط %
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "نمی‌توانیم ستون \"%(column_name)s\" را شناسایی کنیم."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
 msgstr ""
+"ما نتوانستیم فیلترها را از این لینک بارگذاری کنیم، بنابراین نمای پیش‌فرض "
+"را مشاهده می‌کنید."
 
 #, python-format
 msgid "We have the following keys: %s"
@@ -26040,8 +27160,10 @@ msgstr "آیا تغییر موقعیت و مقیاس نمودار را فعال 
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "آیا باید کشیدن گره‌ها در حالت چینش اجباری فعال شود؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Whether to extrude hexagons in 3D"
-msgstr ""
+msgstr "آیا شش‌ضلعی‌ها در حالت سه بعدی برجسته شوند یا خیر"
 
 msgid "Whether to fill the objects"
 msgstr "آیا اشیا را پر کنیم؟"
@@ -26123,20 +27245,32 @@ msgstr "گزینه‌های ویکسار/داده‌های پرت"
 msgid "Why do I need to create a database?"
 msgstr "آیا می‌خواهید یک پایگاه داده جدید اضافه کنید؟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be created."
-msgstr ""
+msgstr "ویجت ساخته نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be deleted."
-msgstr ""
+msgstr "ویجت حذف نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be updated."
-msgstr ""
+msgstr "ویجت به‌روزرسانی نشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget parameters are invalid."
-msgstr ""
+msgstr "پارامترهای ویجت نامعتبر هستند."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widgets this draft changes were changed since; start a new draft."
 msgstr ""
+"ویجت‌هایی که این پیش‌نویس تغییر می‌دهد تغییر کرده‌اند؛ یک پیش‌نویس جدید "
+"شروع کنید."
 
 msgid "Width"
 msgstr "عرض"
@@ -26162,18 +27296,29 @@ msgstr "پنجره نباید از %(max)s بیشتر باشد"
 msgid "With a subheader"
 msgstr "با یک زیرعنوان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, \"Row limit\" percentages can't be combined with "
 "time comparison, so this chart will show an error. Turn off time "
 "comparison or server pagination, or calculate percentages over all "
 "records."
 msgstr ""
+"در صفحه‌بندی سرور، درصد‌های «محدودیت ردیف» را نمی‌توان با مقایسه زمانی "
+"ترکیب کرد، بنابراین این نمودار خطا نشان می‌دهد. مقایسه زمانی یا صفحه‌بندی"
+" سرور را خاموش کنید، یا درصدها را روی تمام رکوردها محاسبه کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, percentages are calculated over all rows within "
 "the row limit, not just the current page. Some data sources and databases"
 " can't compute this, and the chart will then show an error."
 msgstr ""
+"در صفحه‌بندی سرور، درصدها روی تمام ردیف‌های موجود در محدودیت ردیف محاسبه "
+"می‌شوند، نه فقط صفحه فعلی. برخی از منابع داده و پایگاه‌های داده "
+"نمی‌توانند این مورد را محاسبه کنند و در این صورت نمودار خطا نشان خواهد "
+"داد."
 
 msgid "Word Cloud"
 msgstr "ابر واژه"
@@ -26181,8 +27326,10 @@ msgstr "ابر واژه"
 msgid "Word Rotation"
 msgstr "چرخش کلمات"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Work Group"
-msgstr ""
+msgstr "گروه کاری"
 
 msgid "Working"
 msgstr "در حال کار کردن"
@@ -26344,22 +27491,32 @@ msgstr "بله، cancel کنید"
 msgid "Yes, overwrite changes"
 msgstr "بله، تغییرات را بازنویسی کنید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You"
-msgstr ""
+msgstr "شما"
 
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "شما در حال اضافه کردن برچسب به %s %ss هستید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
 "opened for editing."
 msgstr ""
+"شما در حال حاضر مشترک این نمودار هستید. گزارش موجود شما برای ویرایش باز "
+"شد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this dashboard. Your existing report has "
 "been opened for editing."
 msgstr ""
+"شما در حال حاضر مشترک این داشبورد هستید. گزارش موجود شما برای ویرایش باز "
+"شد."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ru, sr, sr_Latn, uk]
@@ -26464,8 +27621,10 @@ msgstr "شما می‌توانید اجزاء را در حالت ویرایش ا
 msgid "You can also just click on the chart to apply cross-filter."
 msgstr "شما می‌توانید به سادگی بر روی نمودار کلیک کنید تا فیلتر متقاطع اعمال شود."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You can also select an authorized account in Run as."
-msgstr ""
+msgstr "همچنین می‌توانید یک حساب مجاز را در Run as انتخاب کنید."
 
 msgid ""
 "You can choose to display all charts that you have access to or only the "
@@ -26543,8 +27702,10 @@ msgstr "شما به جدول‌های زیر دسترسی ندارید: %s."
 msgid "You do not have permission to access this datasource"
 msgstr "شما اجازه دسترسی به این منبع داده را ندارید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to change this layout."
-msgstr ""
+msgstr "شما اجازه تغییر این چیدمان را ندارید."
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -26556,16 +27717,24 @@ msgstr "شما اجازه ویرایش این چارت را ندارید"
 msgid "You do not have permission to edit this dashboard"
 msgstr "شما اجازه ویرایش این داشبورد را ندارید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You do not have permission to import this asset. Ask its owner or an "
 "administrator for the required access, then retry."
 msgstr ""
+"شما اجازه وارد کردن این دارایی را ندارید. از مالک آن یا یک مدیر درخواست "
+"دسترسی لازم را بکنید، سپس دوباره تلاش کنید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to modify this semantic view."
-msgstr ""
+msgstr "شما اجازه تغییر این نمای معنایی را ندارید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to open this page."
-msgstr ""
+msgstr "شما اجازه باز کردن این صفحه را ندارید."
 
 #, fuzzy
 msgid "You do not have permission to perform this operation"
@@ -26857,11 +28026,16 @@ msgstr ""
 "شما مجموعه داده‌ها را تغییر داده‌اید. هر کنترل با داده‌ها (ستون‌ها، "
 "معیارها) که با این مجموعه داده جدید مطابقت دارد، حفظ شده است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: cs, de, fr, it,
+# ja, lv, pt, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
+#, fuzzy
 msgid "Your account is activated. You can sign in with your credentials."
-msgstr ""
+msgstr "حساب شما فعال شده است. می‌توانید با اطلاعات ورود خود وارد شوید."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
+msgstr "تغییرات شما پذیرفته شدند اما هنوز اعمال نشده‌اند."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -26905,9 +28079,10 @@ msgstr ""
 " تقسیم کنید) یا تنظیم پیکربندی SUPERSET_DASHBOARD_POSITION_DATA_LIMIT را "
 "افزایش دهید."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your display control changes were not saved: %s"
-msgstr ""
+msgstr "تغییرات کنترل نمایش شما ذخیره نشد: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26943,9 +28118,10 @@ msgstr "خروجی گرفتن از «%(title)s» کامل نشد."
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "خروجی «%(title)s» شما آماده است."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your filter changes were not saved: %s"
-msgstr ""
+msgstr "تغییرات فیلتر شما ذخیره نشد: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27015,8 +28191,10 @@ msgstr "کلید z-a"
 msgid "ZIP file contains multiple file types"
 msgstr "فایل ZIP شامل انواع مختلف فایل است."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ZIP file contains no data files"
-msgstr ""
+msgstr "فایل ZIP حاوی هیچ فایل داده‌ای نیست"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27229,11 +28407,15 @@ msgstr "آیکون نوع بولیانی"
 msgid "bottom"
 msgstr "پایین"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom left"
-msgstr ""
+msgstr "پایین سمت چپ"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom right"
-msgstr ""
+msgstr "پایین سمت راست"
 
 msgid "button (cmd + z) until you save your changes."
 msgstr "دکمه (cmd + ز) را بزنید تا زمانی که تغییرات خود را ذخیره کنید."
@@ -27251,8 +28433,10 @@ msgstr[1] "حذف نمی‌شود زیرا هنوز %s مجموعه‌داده �
 msgid "cannot be empty"
 msgstr "نمی‌تواند خالی باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "canvases"
-msgstr ""
+msgstr "بوم‌ها"
 
 #, fuzzy
 msgid "cell bar"
@@ -27313,8 +28497,10 @@ msgstr "ایجاد کنید"
 msgid "create a new chart"
 msgstr "یک نمودار جدید بسازید"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "create a semantic view"
-msgstr ""
+msgstr "ایجاد یک نمای معنایی"
 
 msgid "create dataset from SQL query"
 msgstr "ایجاد مجموعه داده از کوئریی SQL"
@@ -27350,9 +28536,10 @@ msgstr "اتصالات پایگاه داده"
 msgid "database"
 msgstr "پایگاه داده"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "پایگاه داده \"%(name)s\" (%(file)s)"
 
 #, fuzzy
 msgid "databases"
@@ -27407,8 +28594,10 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "شبکه deck.gl"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "deck.gl H3 Hexagon"
-msgstr ""
+msgstr "deck.gl H3 Hexagon"
 
 msgid "deck.gl Heatmap"
 msgstr "نقشه حرارتی deck.gl"
@@ -27469,17 +28658,23 @@ msgstr "به عنوان مثال ********"
 msgid "e.g. 127.0.0.1"
 msgstr "به عنوان مثال 127.0.0.1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 1433"
-msgstr ""
+msgstr "مثلاً 1433"
 
 msgid "e.g. 5432"
 msgstr "به عنوان مثال ۵۴۳۲"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "مثلاً 8082 (8888 برای روتر)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
-msgstr ""
+msgstr "مثلاً AKIAIOSFODNN7EXAMPLE"
 
 msgid "e.g. AccountAdmin"
 msgstr "به عنوان مثال: حساب مدیر"
@@ -27493,8 +28688,10 @@ msgstr "به عنوان مثال compute_wh"
 msgid "e.g. default"
 msgstr "به عنوان مثال: پیش‌فرض"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "مثلاً embedded_viewer"
 
 msgid "e.g. hive_metastore"
 msgstr "به عنوان مثال: hive_metastore"
@@ -27502,20 +28699,28 @@ msgstr "به عنوان مثال: hive_metastore"
 msgid "e.g. param1=value1&param2=value2"
 msgstr "به عنوان مثال: پارامتر۱=مقدار۱&پارامتر۲=مقدار۲"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. primary"
-msgstr ""
+msgstr "مثلاً primary"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "مثلاً quickstart"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "مثلاً s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "e.g. sql/protocolv1/o/۱۲۳۴۵"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "مثلاً us-east-1"
 
 msgid "e.g. world_population"
 msgstr "به عنوان مثال: world_population"
@@ -27646,8 +28851,10 @@ msgstr "سبز — افزایش / قرمز — کاهش"
 msgid "greeting"
 msgstr "نگهداری لاگ‌ها"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "groupby must contain at least one column"
-msgstr ""
+msgstr "groupby باید حداقل شامل یک ستون باشد"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27708,11 +28915,14 @@ msgstr "انتظار می‌رود که یک عدد صحیح باشد"
 msgid "is false"
 msgstr "غلط است"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
 msgstr ""
+"به %s نمودار و %s داشبورد متصل است. آیا مطمئن هستید که می‌خواهید ادامه "
+"دهید؟ حذف دیتاست باعث از کار افتادن آن اشیاء می‌شود."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ca, cs, de,
 # es, fr, it, ja, lv, mi, pt, pt_BR, ro, ru, sl, sr, sr_Latn, tr, uk, zh]
@@ -27831,8 +29041,10 @@ msgstr "نماد نوع چندمقداری"
 msgid "must have a value"
 msgstr "باید یک مقدار داشته باشد"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "n must be a positive integer"
-msgstr ""
+msgstr "n باید یک عدد صحیح مثبت باشد"
 
 msgid "name"
 msgstr "نام"
@@ -27991,9 +29203,10 @@ msgstr "کوئری‌ها"
 msgid "query"
 msgstr "کوئری"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "query_context is invalid: %(details)s"
-msgstr ""
+msgstr "query_context نامعتبر است: %(details)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -28201,8 +29414,10 @@ msgstr "مستندات نمودار Handlebars"
 msgid "theme"
 msgstr "زمان"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "this dashboard is unavailable or you no longer have access."
-msgstr ""
+msgstr "این داشبورد در دسترس نیست یا دیگر به آن دسترسی ندارید."
 
 #, fuzzy
 msgid "timestamp"
@@ -28215,11 +29430,15 @@ msgstr "بالا"
 msgid "top"
 msgstr "بالا"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top left"
-msgstr ""
+msgstr "بالا سمت چپ"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top right"
-msgstr ""
+msgstr "بالا سمت راست"
 
 msgid "undo"
 msgstr "بازگردانی"
@@ -28227,9 +29446,10 @@ msgstr "بازگردانی"
 msgid "unknown type icon"
 msgstr "نوع آیکون ناشناخته"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy, python-format
 msgid "unmatched parenthesis at position %(position)d."
-msgstr ""
+msgstr "پرانتز نامنطبق در موقعیت %(position)d."
 
 #, fuzzy
 msgid "unset"
@@ -28248,8 +29468,10 @@ msgstr ""
 "درصد بالایی باید بزرگتر از ۰ و کمتر از ۱۰۰ باشد. همچنین باید بیشتر از "
 "درصد پایینی باشد."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "use a single SQL expression; this transform contains multiple expressions."
-msgstr ""
+msgstr "از یک عبارت SQL واحد استفاده کنید؛ این تبدیل شامل چندین عبارت است."
 
 msgid "use latest_partition template"
 msgstr "از الگوی latest_partition استفاده کنید"
@@ -28306,8 +29528,10 @@ msgstr "y: مقادیر در هر ردیف نرمال‌سازی شده‌اند
 msgid "year"
 msgstr "سال"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
+msgstr "شما اجازه ویرایش این داشبورد را ندارید."
 
 #. do-not-translate
 msgid "your-project-1234-a1"

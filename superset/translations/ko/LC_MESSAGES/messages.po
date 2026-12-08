@@ -196,13 +196,15 @@ msgstr "행 합계 대비 %"
 msgid "% of total"
 msgstr "전체 대비 %"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s of %(parent)s %(id)s"
-msgstr ""
+msgstr "%(parent)s %(id)s의 %(children)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s shown per %(parent)s"
-msgstr ""
+msgstr "%(parent)s당 표시되는 %(children)s"
 
 #, python-format
 msgid ""
@@ -230,15 +232,17 @@ msgstr[0] "보관된 종속 자산이 %(count)s개 있습니다."
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr "%(dialect)s은(는) 보안상의 이유로 데이터 소스로 사용할 수 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
-msgstr ""
+msgstr "%(engine)s에서 파티션 필터 매핑을 지원하지 않으므로, 차트에 필터가 파티션 컬럼에 반영되지 않습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (데이터베이스 \"%(name)s\")"
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
@@ -252,9 +256,10 @@ msgstr "\"%(undefinedParameter)s\" 대신 %(firstSuggestions)s 또는 %(lastSugg
 msgid "%(label)s file"
 msgstr "%(label)s 파일"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s 중 %(loaded)s"
 
 #, python-format
 msgid "%(name)s deleted successfully"
@@ -307,9 +312,10 @@ msgid "%(num)d second"
 msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d초"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(number)s %(name)s"
-msgstr ""
+msgstr "%(number)s %(name)s"
 
 #, python-format
 msgid "%(object)s does not exist in this database."
@@ -325,11 +331,12 @@ msgid ""
 "constraints."
 msgstr "%(prefix)s메모리 제한 때문에 결과가 행 %(row_count)s개로 잘렸습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "%(reason)s Ask the asset owner or an administrator for the required "
 "access, then retry."
-msgstr ""
+msgstr "%(reason)s 필요한 액세스 권한을 자산 소유자 또는 관리자에게 요청한 후 다시 시도하십시오."
 
 #, python-format
 msgid ""
@@ -344,18 +351,20 @@ msgstr ""
 msgid "%(rows)d rows returned"
 msgstr "%(rows)d개 행이 반환되었습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(start)s to %(end)s of %(total)s"
-msgstr ""
+msgstr "%(total)s 중 %(start)s ~ %(end)s"
 
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "\"%(undefinedParameter)s\" 대신 %(suggestion)s?"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s"
 
 #, python-format
 msgid ""
@@ -371,25 +380,29 @@ msgstr ""
 msgid "%s %s"
 msgstr "%s %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Bot installation required)"
-msgstr ""
+msgstr "%s (봇 설치 필요)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Draft)"
-msgstr ""
+msgstr "%s (초안)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Unavailable)"
-msgstr ""
+msgstr "%s (사용 불가)"
 
 #, python-format
 msgid "%s (copy from %s)"
 msgstr "%s (%s에서 복사)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (semantic view, not selectable)"
-msgstr ""
+msgstr "%s (시맨틱 뷰, 선택 불가)"
 
 #, python-format
 msgid "%s ENCRYPTED EXTRA"
@@ -474,9 +487,10 @@ msgstr[0] "영향을 받는 차트 %s개"
 msgid "%s aggregates(s)"
 msgstr "%s개 집계"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s change(s)"
-msgstr ""
+msgstr "%s개의 변경 사항"
 
 #, python-format
 msgid "%s chart"
@@ -522,17 +536,20 @@ msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "볼 수 없는 종속 자산이 %s개 있습니다. 관리자에게 도움을 요청하세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s details"
-msgstr ""
+msgstr "%s 상세"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expired"
-msgstr ""
+msgstr "%s 만료됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expires soon"
-msgstr ""
+msgstr "%s 곧 만료 예정"
 
 #, python-format
 msgid "%s field"
@@ -548,9 +565,10 @@ msgstr[0] "%s시간 전"
 msgid "%s imported"
 msgstr "%s을(를) 가져왔습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s is required"
-msgstr ""
+msgstr "%s 필수"
 
 #, python-format
 msgid "%s item"
@@ -666,13 +684,15 @@ msgstr "%s 탭 선택됨"
 msgid "%s updated"
 msgstr "%s 업데이트됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · ascending"
-msgstr ""
+msgstr "%s · 오름차순"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · descending"
-msgstr ""
+msgstr "%s · 내림차순"
 
 #, python-format
 msgid "%s — click the chart to return"
@@ -797,8 +817,10 @@ msgstr ""
 "-- 참고: 쿼리를 저장하지 않으면, 쿠키를 지우거나 브라우저를 변경할 경우 이 탭들이 유지되지 않습니다.\n"
 "\n"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "-----BEGIN PRIVATE KEY-----"
-msgstr ""
+msgstr "-----BEGIN PRIVATE KEY-----"
 
 #, python-format
 msgid "... and %d more"
@@ -1140,8 +1162,10 @@ msgstr "날짜로 파싱할 열 목록 (쉼표로 구분)"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "파일을 업로드할 수 있는 스키마 목록입니다. 쉼표로 구분합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "구성된 Teams 대상 키가 필요합니다"
 
 msgid ""
 "A dashboard filter or display control has incompatible semantic "
@@ -1154,11 +1178,15 @@ msgstr ""
 " 않으므로 해당 컨트롤의 범위에서 이 차트를 제거하세요. 다른 필터나 컨트롤의 경우 필드 또는 저장된 값을 초기화한 후 다시 "
 "선택하세요. 다른 시맨틱 뷰를 대상으로 하는 경우 해당 범위에서 이 차트를 제거하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
 msgstr ""
+"데이터베이스 작업에 실패했습니다. 대상 데이터베이스 연결을 테스트하고 자격 증명 및 권한을 확인하세요. 여전히 실패하면 아래 참조 "
+"정보를 사용하여 관리자에게 문의하십시오."
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "SSH 터널을 통해 연결할 때 데이터베이스 포트가 필요합니다."
@@ -1329,11 +1357,15 @@ msgstr "대시보드의 읽기 쉬운 URL"
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "세분성을 고려한 [시간] 구성에 대한 참조"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
 msgstr ""
+"참조된 데이터베이스, 스키마 또는 테이블을 사용할 수 없습니다. 대상 연결에 존재하는지, 데이터베이스 계정이 이에 액세스할 수 "
+"있는지 확인한 다음 다시 시도하십시오."
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1345,8 +1377,10 @@ msgstr "재사용 가능한 데이터셋이 차트와 함께 저장됩니다."
 msgid "A rule with this name already exists."
 msgstr "이 이름의 규칙이 이미 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "A saved query with this name already exists"
-msgstr ""
+msgstr "이 이름의 저장된 쿼리가 이미 존재합니다"
 
 msgid ""
 "A semantic query filter is invalid. Check its operator and values, then "
@@ -1444,11 +1478,15 @@ msgstr ""
 msgid "A-Z"
 msgstr "A-Z"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI"
-msgstr ""
+msgstr "AI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI assistant"
-msgstr ""
+msgstr "AI 어시스턴트"
 
 msgid "AND"
 msgstr "그리고"
@@ -1480,20 +1518,30 @@ msgstr "비동기 쿼리 실행"
 msgid "AUG"
 msgstr "8월"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "AWS 액세스 키 ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "AWS 비밀 액세스 키"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS access key ID"
-msgstr ""
+msgstr "AWS 액세스 키 ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AWS region, e.g. us-east-1"
-msgstr ""
+msgstr "AWS 리전(예: us-east-1)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS secret access key"
-msgstr ""
+msgstr "AWS 비밀 액세스 키"
 
 msgid "Aborted"
 msgstr "중단됨"
@@ -1531,11 +1579,15 @@ msgstr "액션"
 msgid "Active"
 msgstr "활성"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Active alerts and reports may stop delivering if their execution account "
 "is not an Admin or dashboard editor. Check the accounts running those "
 "schedules before unpublishing."
 msgstr ""
+"실행 계정이 관리자 또는 대시보드 편집자가 아닌 경우 활성 알림 및 보고서의 전송이 중단될 수 있습니다. 게시를 취소하기 전에 해당"
+" 일정을 실행하는 계정을 확인하십시오."
 
 msgid "Actual Values"
 msgstr "실제 값"
@@ -1609,8 +1661,10 @@ msgstr "플러그인 추가"
 msgid "Add a dataset"
 msgstr "데이터셋 추가"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add a datasource"
-msgstr ""
+msgstr "데이터 소스 추가"
 
 msgid "Add a new tab"
 msgstr "새 탭 추가"
@@ -1646,8 +1700,10 @@ msgstr "주석 레이어 추가"
 msgid "Add another notification method"
 msgstr "다른 알림 방법 추가"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add at least one level."
-msgstr ""
+msgstr "최소 하나 이상의 레벨을 추가하십시오."
 
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "\"데이터 소스 편집\" 모달에서 데이터셋에 계산된 열을 추가하세요"
@@ -1722,14 +1778,18 @@ msgstr "폴더 추가"
 msgid "Add group"
 msgstr "그룹 추가"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add interval bounds above to configure colors here."
-msgstr ""
+msgstr "여기에서 색상을 설정하려면 위에서 구간 경계를 추가하십시오."
 
 msgid "Add item"
 msgstr "항목 추가"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add level"
-msgstr ""
+msgstr "레벨 추가"
 
 msgid "Add metric"
 msgstr "메트릭 추가"
@@ -1755,8 +1815,10 @@ msgstr "표시 컨트롤 추가 또는 편집"
 msgid "Add or edit filters and controls"
 msgstr "필터 및 컨트롤 추가 또는 편집"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add ranges above to configure their colors here."
-msgstr ""
+msgstr "여기에서 색상을 설정하려면 위에서 범위를 추가하십시오."
 
 msgid "Add report"
 msgstr "리포트 추가"
@@ -1804,10 +1866,11 @@ msgstr "추가됨"
 msgid "Added %s '%s'"
 msgstr "%s '%s' 추가됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Added %s widget"
 msgid_plural "Added %s widgets"
-msgstr[0] ""
+msgstr[0] "%s 위젯을 추가했습니다"
 
 #, python-format
 msgid "Added '%s' dimension"
@@ -1971,9 +2034,11 @@ msgstr ""
 msgid "Alert"
 msgstr "알림"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Alert \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "알림 \"%(alertName)s\"이(가) 성공적으로 트리거되었습니다"
 
 msgid "Alert Triggered, In Grace Period"
 msgstr "알림 트리거됨, 유예 기간 중"
@@ -1987,8 +2052,10 @@ msgstr "알림 콘텐츠"
 msgid "Alert ended grace period."
 msgstr "알림 유예 기간이 종료되었습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Alert execution failed. Contact the alert owner for details."
-msgstr ""
+msgstr "알림 실행에 실패했습니다. 자세한 내용은 알림 소유자에게 문의하십시오."
 
 msgid "Alert failed"
 msgstr "알림 실패"
@@ -2108,12 +2175,17 @@ msgstr "모든 필터"
 msgid "All groupable columns"
 msgstr "그룹화 가능한 모든 열"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "All levels come from this dataset. Each child row is linked to its "
 "parent. Parent columns must be the same on every row. Child level columns"
 " must be the same on every dataset row for one child ID; otherwise the "
 "count and Load more can disagree."
 msgstr ""
+"모든 레벨은 이 데이터셋에서 가져옵니다. 각 자식 행은 부모 행과 연결되어 있습니다. 부모 열은 모든 행에서 동일해야 합니다. 자식"
+" 레벨 열은 하나의 자식 ID에 대해 데이터셋의 모든 행에서 동일해야 합니다. 그렇지 않으면 개수와 '더 보기' 결과가 일치하지 "
+"않을 수 있습니다."
 
 msgid "All panels"
 msgstr "모든 패널"
@@ -2399,9 +2471,10 @@ msgstr "편집자 목록을 가져오는 중 오류가 발생했습니다: %s"
 msgid "An error occurred while fetching function names."
 msgstr "함수 이름을 가져오는 중 오류가 발생했습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "An error occurred while fetching modifiers: %s"
-msgstr ""
+msgstr "모디파이어를 가져오는 중 오류가 발생했습니다: %s"
 
 #, python-format
 msgid "An error occurred while fetching row level security subject values: %s"
@@ -2548,10 +2621,12 @@ msgstr "이 대시보드의 내보내기가 이미 진행 중입니다."
 msgid "An unexpected error occurred"
 msgstr "예기치 않은 오류가 발생했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "An unexpected error occurred. Contact an administrator with this "
 "reference and the time of the import."
-msgstr ""
+msgstr "예기치 않은 오류가 발생했습니다. 이 참조 값과 가져오기 시간을 관리자에게 문의하십시오."
 
 msgid "Anchor to"
 msgstr "기준 시점"
@@ -2766,8 +2841,10 @@ msgid ""
 "to target specific components."
 msgstr "대시보드에 사용자 지정 CSS를 적용합니다. 클래스 이름이나 요소 선택자를 사용하여 특정 구성 요소를 대상으로 지정합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply date filter to children"
-msgstr ""
+msgstr "자식에게 날짜 필터 적용"
 
 msgid "Apply filters"
 msgstr "필터 적용"
@@ -2775,8 +2852,10 @@ msgstr "필터 적용"
 msgid "Apply metrics on"
 msgstr "메트릭 배치 위치"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply the level 1 date range to this level's time column."
-msgstr ""
+msgstr "레벨 1의 날짜 범위를 이 레벨의 시간 열에 적용합니다."
 
 msgid "April"
 msgstr "4월"
@@ -2815,11 +2894,15 @@ msgstr "%s개 항목 보관됨, 시맨틱 뷰 %s개 영구 삭제됨"
 msgid "Archived by"
 msgstr "보관한 사람"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Archived charts and dashboards may still depend on this dataset, "
 "including assets you cannot view. Archiving or permanently deleting this "
 "dataset can prevent those assets from working after they are recovered."
 msgstr ""
+"보이지 않는 에셋을 포함하여, 아카이브된 차트 및 대시보드가 여전히 이 데이터셋에 의존할 수 있습니다. 이 데이터셋을 아카이브하거나"
+" 영구적으로 삭제하면 해당 에셋이 복구된 후에도 작동하지 않을 수 있습니다."
 
 msgid "Archived items must be recovered before they can be opened."
 msgstr "보관된 항목은 복구한 후에 열 수 있습니다."
@@ -2855,8 +2938,10 @@ msgstr "선택한 %s을(를) 삭제할까요?"
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "선택한 주석을 삭제할까요?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Are you sure you want to delete the selected canvases?"
-msgstr ""
+msgstr "선택한 캔버스를 삭제하시겠습니까?"
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "선택한 차트를 삭제할까요?"
@@ -2945,12 +3030,15 @@ msgstr "영역 차트는 같은 척도로 변수를 나타낸다는 점에서 �
 msgid "Arrow"
 msgstr "화살표"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
-msgstr ""
+msgstr "관리자에게 %(resource)s에 대한 %(permission)s 권한 부여를 요청하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Ask the chat to add widgets to it."
-msgstr ""
+msgstr "채팅에 위젯 추가를 요청하십시오."
 
 msgid "Assign a set of parameters as"
 msgstr "매개변수 집합을"
@@ -2964,20 +3052,26 @@ msgstr "연결된 알림 및 리포트"
 msgid "Asynchronous query execution"
 msgstr "비동기 쿼리 실행"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Athena work group to run queries against"
-msgstr ""
+msgstr "쿼리를 실행할 Athena 워크그룹"
 
 msgid "Attribution"
 msgstr "출처"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Audit info"
-msgstr ""
+msgstr "감사 정보"
 
 msgid "August"
 msgstr "8월"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Authentication method"
-msgstr ""
+msgstr "인증 방식"
 
 msgid "Authorization Request URI"
 msgstr "인가 요청 URI"
@@ -3087,8 +3181,10 @@ msgstr "이전"
 msgid "Back to all"
 msgstr "전체 목록으로 돌아가기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Back to current"
-msgstr ""
+msgstr "현재로 돌아가기"
 
 msgid "Back to sign in"
 msgstr "로그인으로 돌아가기"
@@ -3122,8 +3218,10 @@ msgstr "막대 방향"
 msgid "Base"
 msgstr "기본"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Base background"
-msgstr ""
+msgstr "기본 배경"
 
 msgid "Base exponent"
 msgstr "기준 지수"
@@ -3184,10 +3282,14 @@ msgstr "기간 비교가 있는 큰 숫자"
 msgid "Big Number with Trendline"
 msgstr "추세선이 있는 큰 숫자"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
 msgstr ""
+"프로젝트 목록을 가져오는 동안 BigQuery 할당량이 초과되었습니다. 나중에 다시 시도하거나 Google Cloud에 할당량 "
+"증설을 요청하십시오."
 
 msgid "Bins"
 msgstr "구간 수"
@@ -3199,8 +3301,10 @@ msgstr "빈 값"
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "블록 %(block_count)s개 중 %(block_num)s번째"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Border"
-msgstr ""
+msgstr "테두리"
 
 msgid "Border color"
 msgstr "테두리 색상"
@@ -3293,8 +3397,10 @@ msgstr ""
 msgid "Box Plot"
 msgstr "상자 그림"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Break"
-msgstr ""
+msgstr "줄 바꿈"
 
 msgid "Breakdowns"
 msgstr "세부 분류"
@@ -3503,10 +3609,12 @@ msgstr "계산 유형"
 msgid "Calendar Heatmap"
 msgstr "달력 히트맵"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "캘린더 히트맵은 시맨틱 뷰에서 아직 지원되지 않습니다. 선 차트 또는 막대 차트를 사용하십시오."
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "최상위 탭을 중첩 탭으로 이동할 수 없습니다"
@@ -3543,15 +3651,17 @@ msgstr "캔들스틱은 시가와 종가 사이에 채워진 몸통을 그립니
 msgid "Cannot access the query"
 msgstr "쿼리에 접근할 수 없습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
-msgstr ""
+msgstr "행 제한을 초과하여 백분율을 계산할 수 없습니다: %(column)s가 숫자가 아닙니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Cannot compute percentages over the row limit: the result has no "
 "%(columns)s column."
-msgstr ""
+msgstr "행 제한을 초과하여 백분율을 계산할 수 없습니다: 결과에 %(columns)s 컬럼이 없습니다."
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr "데이터셋이 연결된 데이터베이스는 삭제할 수 없습니다"
@@ -3571,8 +3681,10 @@ msgstr ""
 " 됩니다. 데이터셋을 복원(POST /api/v1/dataset/<uuid>/restore)하면 데이터셋은 유지되지만 데이터베이스는"
 " 여전히 삭제할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cannot delete semantic views"
-msgstr ""
+msgstr "시맨틱 뷰를 삭제할 수 없습니다"
 
 msgid "Cannot delete system themes"
 msgstr "시스템 테마를 삭제할 수 없습니다"
@@ -3603,23 +3715,35 @@ msgstr "기본 폴더 안에 폴더를 중첩할 수 없습니다"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "시간 문자열 [%(human_readable)s]을(를) 파싱할 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas"
-msgstr ""
+msgstr "캔버스"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be created."
-msgstr ""
+msgstr "캔버스를 생성할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be deleted."
-msgstr ""
+msgstr "캔버스를 삭제할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be updated."
-msgstr ""
+msgstr "캔버스를 업데이트할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas parameters are invalid."
-msgstr ""
+msgstr "캔버스 매개변수가 유효하지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvases"
-msgstr ""
+msgstr "캔버스"
 
 msgid "Captcha"
 msgstr "자동 입력 방지"
@@ -3765,21 +3889,27 @@ msgstr "수정한 사람"
 msgid "Changed color palette"
 msgstr "색상 팔레트 변경됨"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed details"
-msgstr ""
+msgstr "변경된 상세 정보"
 
 #, python-format
 msgid "Changed filter on '%s'"
 msgstr "'%s' 필터 변경됨"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed filter scopes"
-msgstr ""
+msgstr "변경된 필터 범위"
 
 msgid "Changed on"
 msgstr "수정일"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed settings"
-msgstr ""
+msgstr "변경된 설정"
 
 msgid "Changed the time range"
 msgstr "시간 범위 변경됨"
@@ -3810,8 +3940,10 @@ msgstr "이 설정을 변경하면 다른 사람이 소유한 차트를 포함�
 msgid "Changing this Dashboard is forbidden"
 msgstr "이 대시보드를 변경할 권한이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this canvas is forbidden"
-msgstr ""
+msgstr "이 캔버스를 변경하는 것은 금지되어 있습니다"
 
 msgid "Changing this chart is forbidden"
 msgstr "이 차트를 변경할 권한이 없습니다"
@@ -3851,8 +3983,10 @@ msgstr "이 작업을 변경할 권한이 없습니다"
 msgid "Changing this theme is forbidden"
 msgstr "이 테마를 변경할 권한이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this widget is forbidden."
-msgstr ""
+msgstr "이 위젯을 변경하는 것은 금지되어 있습니다."
 
 msgid "Character to interpret as decimal point"
 msgstr "소수점으로 해석할 문자"
@@ -3911,9 +4045,10 @@ msgstr "차트 [%s]이(가) 저장되었습니다"
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr "차트 [%s]이(가) 대시보드 [%s]에 추가되었습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Chart archived: %s"
-msgstr ""
+msgstr "차트가 아카이브되었습니다: %s"
 
 msgid "Chart cache timeout"
 msgstr "차트 캐시 만료 시간"
@@ -3994,8 +4129,10 @@ msgstr "차트 제목"
 msgid "Chart type"
 msgstr "차트 유형"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Chart type must be a string."
-msgstr ""
+msgstr "차트 유형은 문자열이어야 합니다."
 
 #, python-format
 msgid "Chart updated: %s"
@@ -4042,11 +4179,13 @@ msgstr "이 차트를 확인해 보세요: "
 msgid "Check out this dashboard: "
 msgstr "이 대시보드를 확인해 보세요: "
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
-msgstr ""
+msgstr "가져오기 파일과 대상 연결 설정을 확인하십시오. 문제가 계속되면 오류 및 가져오기 시간을 포함하여 관리자에게 문의하십시오."
 
 msgid "Check the value transform →"
 msgstr "값 변환 확인 →"
@@ -4063,8 +4202,10 @@ msgstr "이 데이터셋을 사용하는 차트와 대시보드를 확인하는 
 msgid "Checking for affected charts and dashboards…"
 msgstr "영향을 받는 차트와 대시보드를 확인하는 중…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Checking which charts will be removed…"
-msgstr ""
+msgstr "삭제될 차트를 확인하는 중..."
 
 msgid ""
 "Checks up to 50 rows per selected partition. Sampling cannot verify every"
@@ -4131,8 +4272,10 @@ msgstr "기존 대시보드 필터를 고르고 값을 선택해 리포트 결�
 msgid "Choose how many X-Axis labels to show"
 msgstr "표시할 X축 레이블 개수를 선택하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose how many children to load at a time for each parent."
-msgstr ""
+msgstr "각 부모 항목에 대해 한 번에 로드할 자식 항목 수를 선택합니다."
 
 msgid "Choose index column"
 msgstr "인덱스 열 선택"
@@ -4161,31 +4304,45 @@ msgstr "시트 이름 선택"
 msgid "Choose the annotation layer type"
 msgstr "주석 레이어 유형을 선택하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column at this level that matches the parent level's ID."
-msgstr ""
+msgstr "부모 레벨의 ID와 일치하는 이 레벨의 열을 선택합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column that identifies an item at this level."
-msgstr ""
+msgstr "이 레벨에서 항목을 식별하는 열을 선택합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the columns shown in this level's table."
-msgstr ""
+msgstr "이 레벨의 표에 표시되는 열을 선택합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Choose the date or time column that \"Apply date filter to children\" "
 "uses for this level."
-msgstr ""
+msgstr "\"자식에게 날짜 필터 적용\"이 이 레벨에서 사용하는 날짜 또는 시간 열을 선택합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the date or time column used to filter this level."
-msgstr ""
+msgstr "이 레벨을 필터링하는 데 사용하는 날짜 또는 시간 열을 선택합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the fields shown when an item is expanded."
-msgstr ""
+msgstr "항목을 확장할 때 표시되는 필드를 선택합니다."
 
 msgid "Choose the format for legend values"
 msgstr "범례 값의 형식을 선택하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the initial row order for this level."
-msgstr ""
+msgstr "이 레벨의 초기 행 순서를 선택하세요."
 
 msgid "Choose the position of the legend"
 msgstr "범례 위치를 선택하세요"
@@ -4380,8 +4537,10 @@ msgstr "버전 기록 닫기"
 msgid "Closing value for each period."
 msgstr "각 기간의 종가."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cluster"
-msgstr ""
+msgstr "클러스터"
 
 msgid "Cluster label aggregator"
 msgstr "클러스터 레이블 집계 함수"
@@ -4493,19 +4652,25 @@ msgstr "차트 오른쪽 막대의 색상"
 msgid "Color for breakpoint"
 msgstr "구간 경계 색상"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for decrease"
-msgstr ""
+msgstr "감소 시 색상"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for increase"
-msgstr ""
+msgstr "증가 시 색상"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for interval up to %s"
-msgstr ""
+msgstr "%s까지의 구간 색상"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for range up to %s"
-msgstr ""
+msgstr "%s까지의 범위 색상"
 
 msgid "Color metric"
 msgstr "색상 메트릭"
@@ -4523,15 +4688,19 @@ msgstr "색상 구성표"
 msgid "Color scheme: %s"
 msgstr "색상 구성표: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric decreased from the "
 "comparison value. Defaults to red."
-msgstr ""
+msgstr "메트릭이 비교값에서 감소했을 때 화살표와 기호에 사용되는 색상입니다. 기본값은 빨간색입니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric increased from the "
 "comparison value. Defaults to green."
-msgstr ""
+msgstr "메트릭이 비교값에서 증가했을 때 화살표와 기호에 사용되는 색상입니다. 기본값은 초록색입니다."
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -4653,9 +4822,10 @@ msgstr "열과 메트릭은 폴더 안에 있어야 합니다"
 msgid "Columns folder can only contain column items"
 msgstr "열 폴더에는 열 항목만 포함할 수 있습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Columns mapped to the same target: %(columns)s"
-msgstr ""
+msgstr "동일한 대상에 매핑된 열: %(columns)s"
 
 #, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
@@ -4839,8 +5009,10 @@ msgstr "이 대시보드를 외부 웹 애플리케이션에 임베드할 수 �
 msgid "Configure your how you overlay is displayed here."
 msgstr "오버레이 표시 방법을 여기에서 구성합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Configured"
-msgstr ""
+msgstr "설정됨"
 
 msgid "Confirm"
 msgstr "확인"
@@ -4905,8 +5077,10 @@ msgstr "연결이 정상입니다!"
 msgid "Contact the report owner for error details."
 msgstr "오류 세부 정보는 리포트 소유자에게 문의하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Container background"
-msgstr ""
+msgstr "컨테이너 배경"
 
 msgid "Contains"
 msgstr "포함"
@@ -5072,23 +5246,28 @@ msgid ""
 "Deleting them may break charts and dashboards."
 msgstr "선택한 %s에 의존하는 차트와 대시보드를 확인할 수 없습니다. 삭제하면 차트와 대시보드가 손상될 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
-msgstr ""
+msgstr "삭제될 차트를 확인할 수 없습니다. 복원 시 이 버전 이후에 추가된 차트가 삭제될 수 있습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
-msgstr ""
+msgstr "행 제한을 초과하는 백분율을 계산할 수 없습니다: %(error)s"
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "데이터베이스에 연결할 수 없습니다: \"%(database)s\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not enrich the controls for this widget; showing the default form. "
 "See the server logs for details."
-msgstr ""
+msgstr "이 위젯의 컨트롤을 확장할 수 없습니다. 기본 양식을 표시합니다. 자세한 내용은 서버 로그를 참조하십시오."
 
 msgid "Could not fetch all saved charts"
 msgstr "저장된 모든 차트를 가져올 수 없습니다"
@@ -5097,9 +5276,10 @@ msgstr "저장된 모든 차트를 가져올 수 없습니다"
 msgid "Could not find %s"
 msgstr "%s을(를) 찾을 수 없습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
-msgstr ""
+msgstr "%(asset)s을(를) 가져올 수 없습니다. %(recovery)s 참조: %(reference)s"
 
 msgid "Could not load SQL Lab"
 msgstr "SQL Lab을 불러올 수 없습니다"
@@ -5116,9 +5296,10 @@ msgid ""
 " See the server logs for details."
 msgstr "이 구성의 메타데이터를 불러올 수 없어 기본 양식을 표시합니다. 자세한 내용은 서버 로그를 참조하세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "저장된 비밀 정보를 로드할 수 없습니다: %s"
 
 msgid ""
 "Could not parse the CSS to convert @import rules. Check for syntax errors"
@@ -5140,8 +5321,10 @@ msgid ""
 "user."
 msgstr "데이터베이스 연결에서 대신 실행할 사용자를 확인할 수 없습니다. 실행하면 다른 사용자로 연결되므로 쿼리를 실행하지 않았습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Could not save this schedule"
-msgstr ""
+msgstr "이 일정을 저장하지 못했습니다"
 
 msgid "Could not validate the user in the current session."
 msgstr "현재 세션의 사용자를 검증할 수 없습니다."
@@ -5151,9 +5334,10 @@ msgid ""
 "shown."
 msgstr "어떤 차원이 호환되는지 확인할 수 없습니다. 모든 차원이 표시됩니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Couldn't load %s —"
-msgstr ""
+msgstr "%s을(를) 불러오지 못했습니다 —"
 
 msgid ""
 "Couldn't validate this semantic view: it may not exist, or the semantic "
@@ -5196,8 +5380,10 @@ msgstr "국가 필드 유형"
 msgid "Country Map"
 msgstr "국가 지도"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Coverage"
-msgstr ""
+msgstr "커버리지"
 
 msgid "Create"
 msgstr "만들기"
@@ -5285,10 +5471,12 @@ msgstr "진홍색"
 msgid "Cross-filter column"
 msgstr "교차 필터 열"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Cross-filter will be applied to the charts in this chart's cross-"
 "filtering scope."
-msgstr ""
+msgstr "크로스 필터가 이 차트의 크로스 필터링 범위 내에 있는 차트에 적용됩니다."
 
 msgid "Cross-filtering is not enabled for this dashboard."
 msgstr "이 대시보드에서는 교차 필터링이 활성화되지 않았습니다."
@@ -5531,9 +5719,10 @@ msgstr "대시보드"
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "대시보드 %(dashboard_id)s을(를) 찾을 수 없습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Dashboard %(id)s not found"
-msgstr ""
+msgstr "대시보드 %(id)s를(을) 찾을 수 없습니다"
 
 msgid "Dashboard Filter"
 msgstr "대시보드 필터"
@@ -5567,8 +5756,10 @@ msgstr "대시보드의 차트 사용자 지정을 업데이트할 수 없습니
 msgid "Dashboard color configuration could not be updated."
 msgstr "대시보드 색상 구성을 업데이트할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Dashboard content"
-msgstr ""
+msgstr "대시보드 콘텐츠"
 
 msgid "Dashboard could not be deleted."
 msgstr "대시보드를 삭제할 수 없습니다."
@@ -6013,8 +6204,10 @@ msgstr "기본값"
 msgid "Default color"
 msgstr "기본 색상"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default column expansion depth"
-msgstr ""
+msgstr "기본 열 확장 깊이"
 
 msgid "Default datetime column"
 msgstr "기본 날짜/시간 열"
@@ -6036,17 +6229,25 @@ msgid ""
 "than this if other columns don't need much space"
 msgstr "기본 최소 열 너비(픽셀). 다른 열이 많은 공간을 필요로 하지 않으면 실제 너비가 이보다 클 수 있습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default row expansion depth"
-msgstr ""
+msgstr "기본 행 확장 깊이"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default schema (database) to connect to"
-msgstr ""
+msgstr "연결할 기본 스키마(데이터베이스)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default sort"
-msgstr ""
+msgstr "기본 정렬"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default time filter"
-msgstr ""
+msgstr "기본 시간 필터"
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "\"필터에 기본값이 있음\"이 선택된 경우 기본값을 설정해야 합니다"
@@ -6205,11 +6406,15 @@ msgstr "모든 토큰 삭제"
 msgid "Delete annotation"
 msgstr "주석 삭제"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas"
-msgstr ""
+msgstr "캔버스 삭제"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas?"
-msgstr ""
+msgstr "캔버스를 삭제하시겠습니까?"
 
 msgid "Delete component"
 msgstr "구성 요소 삭제"
@@ -6250,13 +6455,16 @@ msgstr "선택 항목 삭제"
 msgid "Delete template"
 msgstr "템플릿 삭제"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Delete the other semantic view, %s? This cannot be undone."
 msgid_plural "Delete the other semantic views, %s? This cannot be undone."
-msgstr[0] ""
+msgstr[0] "다른 시맨틱 뷰 %s를(을) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete the other semantic views?"
-msgstr ""
+msgstr "다른 시맨틱 뷰를 삭제하시겠습니까?"
 
 msgid "Delete theme"
 msgstr "테마 삭제"
@@ -6286,10 +6494,11 @@ msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "주석 레이어 %(num)d개를 삭제했습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %(num)d canvas"
 msgid_plural "Deleted %(num)d canvases"
-msgstr[0] ""
+msgstr[0] "%(num)d개의 캔버스를 삭제했습니다"
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -6344,10 +6553,11 @@ msgstr "%s을(를) 삭제했습니다"
 msgid "Deleted %s item(s)"
 msgstr "%s개 항목을 삭제했습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %s semantic view"
 msgid_plural "Deleted %s semantic views"
-msgstr[0] ""
+msgstr[0] "시맨틱 뷰 %s개를 삭제했습니다"
 
 #, python-format
 msgid "Deleted group: %s"
@@ -6466,8 +6676,10 @@ msgstr "큰 숫자 아래에 표시되는 설명 텍스트"
 msgid "Deselect all"
 msgstr "모두 선택 해제"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Deselect the items you cannot modify and try again."
-msgstr ""
+msgstr "수정할 수 없는 항목의 선택을 해제하고 다시 시도하십시오."
 
 msgid "Design with"
 msgstr "테마를"
@@ -6475,8 +6687,10 @@ msgstr "테마를"
 msgid "Detach or delete them first."
 msgstr "먼저 연결을 해제하거나 해당 항목을 삭제하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Detail fields"
-msgstr ""
+msgstr "상세 필드"
 
 msgid "Details"
 msgstr "세부 정보"
@@ -6772,17 +6986,25 @@ msgstr "LIMIT 설정에 따라 %(rows)s 행을 다운로드합니다. 전체 결
 msgid "Draft"
 msgstr "초안"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft dashboard access"
-msgstr ""
+msgstr "초안 대시보드 액세스"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft discarded"
-msgstr ""
+msgstr "초안을 폐기했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft published"
-msgstr ""
+msgstr "초안을 게시했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft. Only you can see these changes."
-msgstr ""
+msgstr "초안입니다. 이 변경 사항은 귀하만 볼 수 있습니다."
 
 #, python-format
 msgid "Drag %s folder"
@@ -6873,8 +7095,10 @@ msgstr[0] "여기에 열/메트릭을 놓거나 클릭하세요"
 msgid "Drop a temporal column here or click"
 msgstr "여기에 시간 열을 놓거나 클릭하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Drop a widget here"
-msgstr ""
+msgstr "여기에 위젯을 드롭하세요"
 
 msgid "Drop columns/metrics here or click"
 msgstr "여기에 열/메트릭을 놓거나 클릭하세요"
@@ -7003,8 +7227,10 @@ msgstr "오류"
 msgid "ERROR: %s"
 msgstr "오류: %s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Each level needs an id_column"
-msgstr ""
+msgstr "각 레벨에는 id_column이 필요합니다"
 
 msgid "Each metric's own"
 msgstr "메트릭별 집계"
@@ -7074,8 +7300,10 @@ msgstr "주석 레이어 편집"
 msgid "Edit annotation layer properties"
 msgstr "주석 레이어 속성 편집"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edit canvas"
-msgstr ""
+msgstr "캔버스 편집"
 
 msgid "Edit chart"
 msgstr "차트 편집"
@@ -7137,13 +7365,16 @@ msgstr "편집 가능"
 msgid "Edited"
 msgstr "수정됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Edited %s widget"
 msgid_plural "Edited %s widgets"
-msgstr[0] ""
+msgstr[0] "%s개의 위젯을 편집했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edited widget content"
-msgstr ""
+msgstr "편집된 위젯 내용"
 
 msgid "Editing 1 filter:"
 msgstr "1개의 필터 편집 중:"
@@ -7178,8 +7409,10 @@ msgstr "경과 시간"
 msgid "Elevation"
 msgstr "높이"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Elevation Scale"
-msgstr ""
+msgstr "고도 스케일"
 
 msgid "Email"
 msgstr "이메일"
@@ -7219,25 +7452,39 @@ msgstr ""
 msgid "Embedded dashboard could not be deleted."
 msgstr "임베드된 대시보드를 삭제할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "임베디드 게스트 자격 증명"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
 msgstr ""
+"임베디드 게스트 자격 증명이 유효하지 않거나 불완전합니다. 모든 필수 필드를 입력하거나, 임베디드 뷰어를 구성되지 않은 상태로 "
+"두려면 필드를 비우십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
 msgstr ""
+"임베디드 자격 증명 대체(fallback) 기능이 꺼져 있는 동안에는 임베디드 게스트 자격 증명을 추가하거나 변경할 수 없습니다. "
+"저장된 자격 증명을 그대로 두거나 비우십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
 msgstr ""
+"임베디드 게스트 자격 증명은 \"로그인한 사용자 사칭(Impersonate logged in user)\"이 활성화된 OAuth2를"
+" 사용하는 연결에만 적용됩니다. OAuth2 클라이언트 정보를 구성하고 사칭 기능을 활성화하거나, 임베디드 자격 증명을 비우십시오."
 
 msgid "Embedding deactivated."
 msgstr "임베드를 비활성화했습니다."
@@ -7362,9 +7609,10 @@ msgstr "종료 날짜는 시작 날짜 이후여야 합니다"
 msgid "Ends With"
 msgstr "다음으로 끝남"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ends with %s."
-msgstr ""
+msgstr "%s(으)로 끝납니다."
 
 #, python-format
 msgid "Ends with (ILIKE %x)"
@@ -7442,11 +7690,15 @@ msgstr "그룹 이름 입력"
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "필수 %(dbModelName)s 자격 증명을 입력하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
 msgstr ""
+"Snowflake 통합에서 허용되는 scope를 입력하십시오. 예: session:role:ANALYST refresh_token."
+" 역할 scope가 없으면 Snowflake는 사용자의 기본 역할을 사용합니다."
 
 msgid "Enter the unique project id for your database."
 msgstr "데이터베이스의 고유한 프로젝트 ID를 입력하세요."
@@ -7725,9 +7977,10 @@ msgstr "확장"
 msgid "Expand %s"
 msgstr "%s 펼치기"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand %s level(s)"
-msgstr ""
+msgstr "%s개 레벨 확장"
 
 msgid "Expand All"
 msgstr "모두 펼치기"
@@ -7738,8 +7991,10 @@ msgstr "JSON 펼치기"
 msgid "Expand all"
 msgstr "모두 펼치기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expand all to level"
-msgstr ""
+msgstr "해당 레벨까지 모두 확장"
 
 msgid "Expand data panel"
 msgstr "데이터 패널 펼치기"
@@ -7753,9 +8008,10 @@ msgstr "행을 펼쳐서 편집하세요"
 msgid "Expand settings"
 msgstr "설정 펼치기"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand to %s"
-msgstr ""
+msgstr "%s까지 확장"
 
 msgid "Expected geographic query data to be a list of records"
 msgstr "지리 쿼리 데이터는 레코드 목록이어야 합니다"
@@ -7776,13 +8032,15 @@ msgstr "실험적"
 msgid "Expired"
 msgstr "만료됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expired %s"
-msgstr ""
+msgstr "만료된 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expires %s"
-msgstr ""
+msgstr "만료 예정 %s"
 
 msgid "Expires on"
 msgstr "만료일"
@@ -7798,8 +8056,10 @@ msgstr ""
 msgid "Explore"
 msgstr "탐색"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Explore chart"
-msgstr ""
+msgstr "차트 탐색"
 
 msgid "Explore the result set in the data exploration view"
 msgstr "데이터 탐색 화면에서 결과 집합 살펴보기"
@@ -7921,8 +8181,10 @@ msgstr "표현식은 비워둘 수 없습니다"
 msgid "Expression evaluated — data not checked"
 msgstr "표현식 평가됨 — 데이터는 확인되지 않음"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expression is nested too deeply"
-msgstr ""
+msgstr "표현식이 너무 깊게 중첩되었습니다"
 
 #, python-format
 msgid ""
@@ -7977,8 +8239,10 @@ msgstr "Jinja 템플릿 쿼리에서 사용할 추가 URL 매개변수"
 msgid "Extruded"
 msgstr "돌출"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Extruded (3D)"
-msgstr ""
+msgstr "돌출 (3D)"
 
 msgid "FEB"
 msgstr "2월"
@@ -8017,9 +8281,10 @@ msgstr "스택 트레이스를 클립보드에 복사하지 못했습니다"
 msgid "Failed to create API key"
 msgstr "API 키를 만들지 못했습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "API 키 생성 실패: %s"
 
 msgid "Failed to create a new chart from this version"
 msgstr "이 버전에서 새 차트를 만들지 못했습니다"
@@ -8167,13 +8432,17 @@ msgstr "쿼리 결과를 저장하지 못했습니다. 다시 시도해 주세�
 msgid "Failed to tag items"
 msgstr "항목에 태그를 지정하지 못했습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "알림 \"%(alertName)s\"를 트리거하는 데 실패했습니다: %(error)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "보고서 \"%(alertName)s\"를 트리거하는 데 실패했습니다: %(error)s"
 
 msgid "Failed to update report"
 msgstr "리포트 업데이트에 실패했습니다"
@@ -8236,11 +8505,14 @@ msgstr "필드는 비워 둘 수 없습니다."
 msgid "Field is required"
 msgstr "필수 항목입니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
 msgstr ""
+"시맨틱 뷰에 누락된 필드: %(invalid_columns)s. 시맨틱 뷰에서 다시 선택하십시오. 이름이 변경되었거나 삭제되었을 수"
+" 있습니다."
 
 msgid "File extension is not allowed."
 msgstr "파일 확장자가 허용되지 않습니다."
@@ -8474,10 +8746,12 @@ msgstr "데이터에 맞춤"
 msgid "Fix the Extra JSON to edit certification"
 msgstr "인증 정보를 편집하려면 추가 정보 JSON을 수정하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
-msgstr ""
+msgstr "여기서 색상을 편집하려면 아래의 JSON 오류를 수정하십시오. JSON이 다시 유효해지면 변경 사항이 자동으로 동기화됩니다."
 
 msgid ""
 "Fix the trend line to the full time range specified in case filtered "
@@ -8697,8 +8971,10 @@ msgstr "전체 이름"
 msgid "Fullscreen is not supported in this browser."
 msgstr "이 브라우저에서는 전체 화면이 지원되지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Fully expanded"
-msgstr ""
+msgstr "전체 확장"
 
 msgid "Funnel Chart"
 msgstr "퍼널 차트"
@@ -8775,8 +9051,10 @@ msgid ""
 " them permanently, or ask an admin for help."
 msgstr "보관된 자산을 복원하고 다시 연결하거나 영구 삭제하려면 최근 보관한 항목으로 이동하세요. 관리자에게 도움을 요청할 수도 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "Secure extra로 이동"
 
 msgid "Go to Welcome Page"
 msgstr "시작 페이지로 이동"
@@ -8857,11 +9135,15 @@ msgstr "그룹 이름"
 msgid "Group remaining as \"Others\""
 msgstr "나머지를 \"Others\"로 그룹화"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
 msgstr ""
+"시맨틱 뷰에서는 이 메트릭에 대해 나머지를 \"Others\"로 그룹화하는 작업을 계산할 수 없습니다. 이 기능을 끄거나 합계, "
+"개수, 최소 또는 최대 메트릭을 선택하십시오."
 
 msgid "Groupable columns"
 msgstr "그룹화 가능한 열"
@@ -8886,17 +9168,23 @@ msgstr "게스트 사용자는 이 쿼리에 접근할 수 없습니다"
 msgid "Guest user cannot modify chart payload"
 msgstr "게스트 사용자는 차트 페이로드를 수정할 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3"
-msgstr ""
+msgstr "H3"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3 Column"
-msgstr ""
+msgstr "H3 열"
 
 msgid "HTTP Path"
 msgstr "HTTP 경로"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "Druid SQL 엔드포인트에 연결할 때 HTTPS가 사용됩니다."
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk, zh,
@@ -8936,11 +9224,15 @@ msgstr "각 행의 높이(픽셀 단위)"
 msgid "Height of the sparkline"
 msgstr "스파크라인의 높이"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon"
-msgstr ""
+msgstr "육각형"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon size multiplier (0-1)"
-msgstr ""
+msgstr "육각형 크기 배수 (0-1)"
 
 msgid "Hidden"
 msgstr "숨김"
@@ -8988,10 +9280,12 @@ msgstr "각 기간의 고가."
 msgid "Histogram"
 msgstr "히스토그램"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Histogram is not yet supported on semantic views. Use a Bar or Table "
 "chart with an explicit count metric."
-msgstr ""
+msgstr "시맨틱 뷰에서는 히스토그램이 아직 지원되지 않습니다. 명시적인 개수 메트릭이 있는 막대 또는 테이블 차트를 사용하십시오."
 
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
@@ -9007,8 +9301,10 @@ msgstr "홈"
 msgid "Horizon Chart"
 msgstr "호라이즌 차트"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
-msgstr ""
+msgstr "시맨틱 뷰에서는 Horizon이 아직 지원되지 않습니다. 선 또는 막대 차트를 사용하십시오."
 
 msgid "Horizontal"
 msgstr "가로"
@@ -9043,29 +9339,41 @@ msgstr "시간 오프셋"
 msgid "How do you want to enter service account credentials?"
 msgstr "서비스 계정 자격 증명을 어떻게 입력할까요?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How labels wider than the max width are shortened. \"Truncate\" cuts the "
 "label and adds an ellipsis. \"Break\" wraps the label onto additional "
 "lines."
 msgstr ""
+"최대 너비보다 넓은 레이블을 줄이는 방법입니다. \"Truncate\"는 레이블을 자르고 말줄임표를 추가합니다. \"Break\"는"
+" 레이블을 다음 줄로 줄바꿈합니다."
 
 msgid "How many buckets should the data be grouped in."
 msgstr "데이터를 몇 개의 버킷으로 나눌지 정합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many column group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level columns (children collapsed)."
 msgstr ""
+"초기 로드 시 확장하여 표시할 열 그룹 수준의 수입니다. 모든 수준을 표시하려면 \"전체 확장\" (0)을 선택하십시오. 최상위 "
+"열만 표시하려면 \"1\"을 선택하십시오 (하위 항목은 축소됩니다)."
 
 msgid "How many periods into the future do we want to predict"
 msgstr "앞으로 몇 개 기간을 예측할지 정합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many row group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level rows (children collapsed)."
 msgstr ""
+"초기 로드 시 확장하여 표시할 행 그룹 수준의 수입니다. 모든 수준을 표시하려면 \"전체 확장\" (0)을 선택하십시오. 최상위 "
+"행만 표시하려면 \"1\"을 선택하십시오 (자식 행은 접힙니다)."
 
 msgid "How many top values to select"
 msgstr "선택할 상위 값 개수"
@@ -9081,8 +9389,10 @@ msgstr ""
 msgid "Huge"
 msgstr "매우 큼"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ID column"
-msgstr ""
+msgstr "ID 열"
 
 msgid "ISO 3166-2"
 msgstr "ISO 3166-2"
@@ -9108,6 +9418,8 @@ msgstr "ID"
 msgid "Id of root node of the tree."
 msgstr "트리 루트 노드의 ID입니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -9120,6 +9432,12 @@ msgid ""
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
 msgstr ""
+"Presto 또는 Trino인 경우, SQL Lab의 모든 쿼리는 실행 권한이 있는 현재 로그인한 사용자로 실행됩니다. Hive이고"
+" hive.server2.enable.doAs가 활성화된 경우, 서비스 계정으로 쿼리를 실행하지만 "
+"hive.server2.proxy.user 속성을 통해 현재 로그인한 사용자를 사칭합니다. Databricks인 경우 OAuth2를"
+" 사용하여 현재 로그인한 사용자로 인증합니다. Snowflake 또는 Google Sheets이고 데이터베이스에 OAuth 인증이 "
+"구성된 경우, 자체 OAuth2 자격 증명을 통해 현재 로그인한 사용자로 쿼리를 실행합니다. Snowflake OAuth2 연결은 "
+"임베디드 게스트 자격 증명에도 이 방식이 필요합니다."
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "메트릭을 지정하면 메트릭 값을 기준으로 정렬합니다"
@@ -9372,10 +9690,12 @@ msgstr "내부 왼쪽 상단"
 msgid "Inside top right"
 msgstr "내부 오른쪽 상단"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Install the notification bot in the approved team before delivery. You "
 "can save this alert, but delivery requires an active installation."
-msgstr ""
+msgstr "전송 전에 승인된 팀에 알림 봇을 설치하십시오. 이 알림을 저장할 수는 있지만, 전송하려면 활성 설치가 필요합니다."
 
 msgid "Intensity"
 msgstr "강도"
@@ -9401,8 +9721,10 @@ msgstr "구간 종료 열"
 msgid "Interval bounds"
 msgstr "구간 경계"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Interval bounds as percentages"
-msgstr ""
+msgstr "간격 경계를 백분율로 지정"
 
 msgid "Interval colors"
 msgstr "구간 색상"
@@ -9436,14 +9758,20 @@ msgstr "잘못된 JSON 메타데이터입니다. GUI를 사용하려면 고급 �
 msgid "Invalid SQL: %(error)s"
 msgstr "잘못된 SQL입니다: %(error)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams deployment configuration"
-msgstr ""
+msgstr "유효하지 않은 Teams 배포 구성"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams recipient configuration"
-msgstr ""
+msgstr "유효하지 않은 Teams 수신자 구성"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Tree export parent ID column"
-msgstr ""
+msgstr "유효하지 않은 트리 내보내기 부모 ID 열"
 
 #, python-format
 msgid "Invalid ad-hoc metric %(label)s: `expressionType` is missing"
@@ -9459,9 +9787,10 @@ msgstr "인증서가 올바르지 않습니다"
 msgid "Invalid color"
 msgstr "잘못된 색상"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid column or metric name: %(column)s"
-msgstr ""
+msgstr "유효하지 않은 열 또는 메트릭 이름: %(column)s"
 
 msgid ""
 "Invalid connection string, a valid string usually follows: "
@@ -9494,16 +9823,18 @@ msgstr "잘못된 누적 연산자: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "저장된 메트릭에 잘못된 통화 코드가 있습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid dashboard id: %(id)s"
-msgstr ""
+msgstr "유효하지 않은 대시보드 ID: %(id)s"
 
 msgid "Invalid date/timestamp format"
 msgstr "날짜/타임스탬프 형식이 올바르지 않습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid default time filter: %(range)s"
-msgstr ""
+msgstr "유효하지 않은 기본 시간 필터: %(range)s"
 
 #, python-format
 msgid "Invalid domain(s): %s"
@@ -9595,9 +9926,10 @@ msgstr "%(column)s 열의 시간 필터 값이 올바르지 않습니다"
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "잘못된 리샘플 시간 범위 경계: %(value)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
-msgstr ""
+msgstr "%(column)s의 유효하지 않은 시간 범위: %(message)s"
 
 msgid "Inverse"
 msgstr "반전"
@@ -9665,8 +9997,10 @@ msgstr "문제 1000 - 데이터셋이 너무 커서 쿼리할 수 없습니다."
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "문제 1001 - 데이터베이스에 비정상적인 부하가 걸려 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
+msgstr "게시되었거나, 폐기 또는 만료되었거나, 다른 사람의 소유입니다."
 
 msgid ""
 "It won't be removed even if empty. It won't be shown in chart editing "
@@ -9754,8 +10088,10 @@ msgstr "키"
 msgid "Key Prefix"
 msgstr "키 접두사"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Key pair"
-msgstr ""
+msgstr "키 쌍"
 
 msgid "Keyboard shortcuts"
 msgstr "키보드 단축키"
@@ -9778,11 +10114,15 @@ msgstr "레이블 내용"
 msgid "Label Line"
 msgstr "레이블 선"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Max Width"
-msgstr ""
+msgstr "레이블 최대 너비"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Overflow"
-msgstr ""
+msgstr "레이블 오버플로"
 
 msgid "Label Position"
 msgstr "레이블 위치"
@@ -10067,26 +10407,34 @@ msgstr "이하 (<=)"
 msgid "Less than (<)"
 msgstr "미만 (<)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s"
-msgstr ""
+msgstr "레벨 %(number)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s is missing: %(fields)s."
-msgstr ""
+msgstr "레벨 %(number)s가 누락되었습니다: %(fields)s."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s: %(field)s can't be the level's own ID column."
-msgstr ""
+msgstr "레벨 %(number)s: %(field)s는 해당 레벨의 자체 ID 열이 될 수 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Level %(number)s: with \"Apply date filter to children\" on, its time "
 "column must be one of its Columns or Detail fields."
 msgstr ""
+"레벨 %(number)s: \"자식에게 날짜 필터 적용\"이 켜져 있는 경우, 해당 시간 열은 해당 레벨의 열 또는 세부 정보 필드"
+" 중 하나여야 합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Levels"
-msgstr ""
+msgstr "레벨"
 
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
@@ -10204,18 +10552,23 @@ msgstr "선 열"
 msgid "Lines encoding"
 msgstr "선 인코딩"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Link"
-msgstr ""
+msgstr "링크"
 
 msgid "Link Copied!"
 msgstr "링크가 복사되었습니다!"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Linked to %(parent)s by"
-msgstr ""
+msgstr "%(parent)s에 의해 연결됨"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Linked to parent by"
-msgstr ""
+msgstr "부모에 의해 연결됨"
 
 msgid "List"
 msgstr "목록"
@@ -10249,14 +10602,20 @@ msgstr "목록이 업데이트되었습니다"
 msgid "List view"
 msgstr "목록 보기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal filters require scalar values"
-msgstr ""
+msgstr "리터럴 필터에는 스칼라 값이 필요합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal membership filters require a non-empty list of scalar values"
-msgstr ""
+msgstr "리터럴 멤버십 필터에는 비어 있지 않은 스칼라 값 목록이 필요합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal substring filters require a string column and value"
-msgstr ""
+msgstr "리터럴 부분 문자열 필터에는 문자열 열과 값이 필요합니다"
 
 msgid "Live render"
 msgstr "실시간 렌더링"
@@ -10279,9 +10638,10 @@ msgstr "시맨틱 캐시에서 불러옴"
 msgid "Loading"
 msgstr "불러오는 중"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Loading %s"
-msgstr ""
+msgstr "%s 로딩 중"
 
 msgid "Loading dependent semantic views"
 msgstr "종속 시맨틱 뷰를 불러오는 중"
@@ -10299,8 +10659,10 @@ msgstr "시맨틱 레이어 유형을 불러오는 중…"
 msgid "Loading semantic layers…"
 msgstr "시맨틱 레이어를 불러오는 중…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Loading the view shared with you…"
-msgstr ""
+msgstr "공유된 뷰를 불러오는 중입니다..."
 
 msgid "Loading timezones..."
 msgstr "시간대 불러오는 중..."
@@ -10422,8 +10784,10 @@ msgstr "기본"
 msgid "Main navigation"
 msgstr "주 메뉴"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make draft"
-msgstr ""
+msgstr "초안으로 만들기"
 
 msgid ""
 "Make sure that the controls are configured properly and the datasource "
@@ -10433,8 +10797,10 @@ msgstr "컨트롤이 올바르게 설정되어 있고 데이터 소스에 선택
 msgid "Make the x-axis categorical"
 msgstr "X축을 범주형으로 설정"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make this dashboard a draft?"
-msgstr ""
+msgstr "이 대시보드를 초안으로 만들까요?"
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -10548,6 +10914,8 @@ msgid ""
 " their validation guards."
 msgstr "MCP 지리 계약으로 만든 차트임을 표시해 차트 편집 화면이 해당 차트의 유효성 검사를 유지하도록 합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -10558,6 +10926,11 @@ msgid ""
 "results; a calculated column that casts the value to a timestamp avoids "
 "this."
 msgstr ""
+"이 열을 시간 범위 필터 및 시간 입도(time grain)를 위한 시간 열로 표시합니다. 데이터베이스의 열 유형이 날짜 또는 "
+"타임스탬프가 아닌 경우 아래에서 Datetime 형식을 설정하십시오. 문자열의 경우 시간 범위 필터 값이 작성되는 방식을 설정하고,"
+" 에포크 숫자(epoch_s, epoch_ms, epoch_us)의 경우 이를 타임스탬프로 변환합니다. Datetime 형식은 "
+"문자열 열을 변환하지 않으므로 일부 데이터베이스에서는 시간 입도 적용이 실패하거나 잘못된 결과를 반환할 수 있습니다. 값을 "
+"타임스탬프로 캐스팅하는 계산된 열을 사용하면 이 문제를 피할 수 있습니다."
 
 msgid "Markup type"
 msgstr "마크업 유형"
@@ -10576,8 +10949,10 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "파티션 %(partitions)s개에서 샘플링한 행 %(rows)s개가 일치합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "쿼리를 실행할 클러스터를 구체화합니다."
 
 msgid "Matrixify"
 msgstr "Matrixify"
@@ -10597,8 +10972,10 @@ msgstr "최대 경계값은 최소 경계값보다 커야 합니다"
 msgid "Max bound should be greater than target value"
 msgstr "최대 경계값은 기준값보다 커야 합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Max from metric"
-msgstr ""
+msgstr "메트릭에서 최댓값 가져오기"
 
 msgid "Max value"
 msgstr "최댓값"
@@ -10641,15 +11018,19 @@ msgstr "원의 최대 반지름 크기(픽셀 단위)입니다. 확대/축소 �
 msgid "Maximum value"
 msgstr "최댓값"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum value on the gauge axis. Ignored when Max from metric returns a "
 "value."
-msgstr ""
+msgstr "게이지 축의 최댓값입니다. '메트릭에서 최댓값 가져오기'가 값을 반환하는 경우 무시됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
 "limit."
-msgstr ""
+msgstr "슬라이스 레이블 각 행의 최대 너비(픽셀). 제한을 없애려면 0으로 설정하십시오."
 
 msgid "Maximum width size of the path, in pixels or meters."
 msgstr "경로의 최대 너비(픽셀 또는 미터)."
@@ -10768,8 +11149,10 @@ msgstr "버터플라이 차트의 오른쪽에 표시되는 메트릭"
 msgid "Metric factor change from `since` to `until`"
 msgstr "`since` 대비 `until`의 메트릭 배율"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Metric for hexagon elevation/color"
-msgstr ""
+msgstr "육각형 높이/색상용 메트릭"
 
 msgid "Metric for node values"
 msgstr "노드 값에 사용할 메트릭"
@@ -10870,8 +11253,10 @@ msgstr "최소 경계값은 최대 경계값보다 작아야 합니다"
 msgid "Min bound should be smaller than target value"
 msgstr "최소 경계값은 기준값보다 작아야 합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Min from metric"
-msgstr ""
+msgstr "메트릭에서 최솟값 가져오기"
 
 msgid "Min periods"
 msgstr "최소 기간"
@@ -10940,10 +11325,12 @@ msgstr "최솟값"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "그래프에 레이블을 표시하는 최솟값."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Minimum value on the gauge axis. Ignored when Min from metric returns a "
 "value."
-msgstr ""
+msgstr "게이지 축의 최솟값입니다. '메트릭에서 최솟값 가져오기'가 값을 반환하는 경우 무시됩니다."
 
 msgid "Minimum width size of the path, in pixels or meters."
 msgstr "경로의 최소 너비(픽셀 또는 미터)."
@@ -11058,11 +11445,15 @@ msgstr "매핑을 이 열로 이동 →"
 msgid "Move only"
 msgstr "이동만"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Move widget"
-msgstr ""
+msgstr "위젯 이동"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Moved"
-msgstr ""
+msgstr "이동되었습니다"
 
 #, python-format
 msgid "Moved %s '%s'"
@@ -11110,8 +11501,10 @@ msgstr "%s에 해당하는 결과 행이 여러 개입니다. 집계하기 전�
 msgid "Multiplier"
 msgstr "승수"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Multiplier for hexagon elevation"
-msgstr ""
+msgstr "육각형 높이 배율"
 
 msgid ""
 "Must be a chart editor to overwrite this chart. Save as a new chart "
@@ -11162,8 +11555,10 @@ msgstr "숫자"
 msgid "Name"
 msgstr "이름"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name a group of items at this level."
-msgstr ""
+msgstr "이 레벨의 항목 그룹에 이름을 지정하십시오."
 
 msgid "Name is required"
 msgstr "이름은 필수입니다"
@@ -11192,8 +11587,10 @@ msgstr "대상 노드의 이름"
 msgid "Name of your tag"
 msgstr "태그 이름을 입력하세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name one item at this level."
-msgstr ""
+msgstr "이 레벨의 항목 하나에 이름을 지정하십시오."
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -11206,10 +11603,14 @@ msgstr "데이터베이스 이름 입력"
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "폴더 이름을 입력하세요. 나중에 폴더 이름을 클릭하면 편집할 수 있습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
+"이름이 지정된 인스턴스는 호스트로 입력할 수 없습니다. 호스트와 인스턴스가 리스닝 중인 포트만 입력하거나, 대신 SQLAlchemy"
+" URI로 연결하십시오."
 
 msgid "Native filter column is required"
 msgstr "네이티브 필터 열은 필수입니다"
@@ -11280,21 +11681,25 @@ msgstr "나이팅게일"
 msgid "Nightingale Rose Chart"
 msgstr "나이팅게일 로즈 차트"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Nightingale Rose is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "Nightingale Rose는 아직 시맨틱 뷰에서 지원되지 않습니다. 선(Line) 또는 막대(Bar) 차트를 사용하십시오."
 
 msgid "No"
 msgstr "아니요"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s"
-msgstr ""
+msgstr "%s 없음"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s in the selected range"
-msgstr ""
+msgstr "선택한 범위 내에 %s 없음"
 
 #, python-format
 msgid "No %s yet"
@@ -11340,8 +11745,10 @@ msgstr "아직 주석이 없습니다"
 msgid "No applied filters"
 msgstr "적용된 필터 없음"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No approved Teams destinations are configured. Contact your administrator."
-msgstr ""
+msgstr "승인된 Teams 대상이 구성되지 않았습니다. 관리자에게 문의하십시오."
 
 msgid "No archived items"
 msgstr "보관된 항목 없음"
@@ -11402,14 +11809,18 @@ msgstr "검색어와 일치하는 데이터베이스가 없습니다"
 msgid "No description available."
 msgstr "설명이 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "이 비밀값에 대해 사용할 수 있는 끝부분이 없습니다."
 
 msgid "No entities have this tag currently assigned"
 msgstr "현재 이 태그가 할당된 항목이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No extension provides a page with this name."
-msgstr ""
+msgstr "이 이름의 페이지를 제공하는 확장 기능이 없습니다."
 
 msgid "No filter"
 msgstr "필터 없음"
@@ -11538,9 +11949,10 @@ msgid ""
 " a semantic layer or grant you access to one."
 msgstr "사용 가능한 시맨틱 레이어가 없습니다. 관리자에게 시맨틱 레이어를 설정하거나 접근 권한을 부여하도록 요청하세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
-msgstr ""
+msgstr "%s에 의존하는 다른 자산이 있어 시맨틱 뷰가 삭제되지 않았습니다."
 
 msgid "No sort (original order)"
 msgstr "정렬 안 함(원래 순서)"
@@ -11664,14 +12076,18 @@ msgstr "대시보드에 추가되지 않음"
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr "필수 항목을 모두 입력하지 않았습니다. 다음 항목을 입력하세요:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not authorized"
-msgstr ""
+msgstr "권한이 없습니다"
 
 msgid "Not available"
 msgstr "정보 없음"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not available while editing. Save or discard your changes to export."
-msgstr ""
+msgstr "편집 중에는 사용할 수 없습니다. 내보내려면 변경 사항을 저장하거나 취소하십시오."
 
 msgid "Not currently mapped to the partition column."
 msgstr "현재 파티션 열에 매핑되어 있지 않습니다."
@@ -11692,9 +12108,10 @@ msgstr "목록에 없음"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "이 데이터셋에 없어서 보는 사람에게 표시되지 않습니다: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Not in this dataset: %s."
-msgstr ""
+msgstr "이 데이터 세트에 없습니다: %s."
 
 msgid "Not null"
 msgstr "Null이 아님"
@@ -11714,8 +12131,10 @@ msgstr "최신 상태가 아님"
 msgid "Nothing here yet"
 msgstr "아직 항목이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Nothing to save yet"
-msgstr ""
+msgstr "아직 저장할 내용이 없습니다."
 
 msgid "Nothing triggered"
 msgstr "트리거된 항목 없음"
@@ -11968,9 +12387,10 @@ msgstr "단일 쿼리만 지원합니다"
 msgid "Only the default catalog is supported for this connection"
 msgstr "이 연결에서는 기본 카탈로그만 지원됩니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
-msgstr ""
+msgstr "최소 %s자 이상인 비밀값의 끝부분만 표시됩니다."
 
 #, python-format
 msgid "Only the first %s values are listed."
@@ -12039,11 +12459,15 @@ msgstr "SQL Lab에서 열기"
 msgid "Open in SQL lab"
 msgstr "SQL Lab에서 열기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open in Superset"
-msgstr ""
+msgstr "Superset에서 열기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open page"
-msgstr ""
+msgstr "페이지 열기"
 
 msgid "Open price"
 msgstr "시가"
@@ -12054,8 +12478,10 @@ msgstr "SQL Lab에서 쿼리 열기"
 msgid "Opening value for each period."
 msgstr "각 기간의 시가."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Opens a page contributed by an extension."
-msgstr ""
+msgstr "확장 기능에서 제공하는 페이지를 엽니다."
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -12073,21 +12499,26 @@ msgstr "연산자"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "집계에 연산자가 정의되지 않았습니다: %(name)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
-msgstr ""
+msgstr "Opteryx가 클라이언트 자격 증명을 거부했습니다: %(detail)s. 클라이언트 ID와 시크릿을 확인하십시오."
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
 msgstr "HTTPS 요청 검증을 위한 선택적 CA_BUNDLE 내용. 특정 데이터베이스 엔진에서만 사용 가능합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional custom color for each range band, e.g. to match a brand palette."
 " Bands left unset use the default shading."
 msgstr ""
+"각 범위 밴드에 대한 선택 사항인 사용자 정의 색상입니다(예: 브랜드 팔레트에 맞춤). 설정하지 않은 밴드에는 기본 음영이 "
+"사용됩니다."
 
 msgid "Optional d3 date format string"
 msgstr "d3 날짜 형식 문자열 (선택 사항)"
@@ -12100,30 +12531,42 @@ msgid ""
 "series."
 msgstr "차트를 여러 캔들스틱 계열로 나눌 때 쓰는 차원입니다(선택 사항)."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Optional if your workgroup sets a result location."
-msgstr ""
+msgstr "워크그룹에서 결과 위치를 설정하는 경우 선택 사항입니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
-msgstr ""
+msgstr "각 행의 값을 사용하여 대상 눈금으로 그려지는 선택 사항인 메트릭입니다(예: 지역별 할당량)."
 
 msgid ""
 "Optional metric used to scale the size of each dot. Dot areas are scaled "
 "linearly between the minimum and maximum dot size."
 msgstr "각 점의 크기를 조정하는 데 사용되는 선택적 메트릭입니다. 점 면적은 최소 점 크기와 최대 점 크기 사이에서 선형으로 조정됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
 msgstr ""
+"값이 게이지 축의 끝을 설정하는 선택 사항인 메트릭입니다(예: 목표 또는 용량). 숫자를 반환하는 경우 Max 값을 덮어씁니다. "
+"'Group by'를 사용하는 경우 모든 게이지가 하나의 축을 공유하므로 그룹 전체에서 가장 큰 값이 사용됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
 "Min when it returns a number. With Group by, the smallest value across "
 "groups is used."
 msgstr ""
+"값이 게이지 축의 시작을 설정하는 선택 사항인 메트릭입니다. 숫자를 반환하는 경우 Min 값을 덮어씁니다. 'Group by'를 "
+"사용하는 경우 그룹 전체에서 가장 작은 값이 사용됩니다."
 
 msgid "Optional name of the data column."
 msgstr "데이터 열의 이름입니다. 선택 사항입니다."
@@ -12314,16 +12757,20 @@ msgstr "페이지 길이"
 msgid "Page navigation"
 msgstr "페이지 탐색"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Page not found"
-msgstr ""
+msgstr "페이지를 찾을 수 없습니다"
 
 msgid "Paired t-test Table"
 msgstr "대응표본 t-검정 테이블"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Paired t-test is not yet supported on semantic views. Use a Table chart "
 "to inspect the metric by time."
-msgstr ""
+msgstr "대응 표본 t-검정은 시맨틱 뷰에서 아직 지원되지 않습니다. 시간별로 메트릭을 검토하려면 테이블 차트를 사용하십시오."
 
 msgid "Pandas resample method"
 msgstr "Pandas 리샘플 방법"
@@ -12417,8 +12864,10 @@ msgstr "붙여넣기"
 msgid "Paste Private Key here"
 msgstr "여기에 개인 키를 붙여넣으세요"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "Secure extra에 새 토큰을 붙여넣고 완료를 클릭하십시오."
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "여기에 서비스 자격 증명 JSON 파일의 내용을 붙여넣으세요"
@@ -12486,32 +12935,44 @@ msgstr "백분율 임계값"
 msgid "Percentages"
 msgstr "백분율"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Percentages over the row limit do not support rollups."
-msgstr ""
+msgstr "행 제한을 초과하는 백분율은 롤업을 지원하지 않습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit need the totals of the first %(row_limit)s"
 " rows, and none were computed."
-msgstr ""
+msgstr "행 제한을 초과하는 백분율 계산에는 처음 %(row_limit)s개 행의 합계가 필요하지만, 계산되지 않았습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table are not supported on this"
 " database."
-msgstr ""
+msgstr "페이지가 나뉜 테이블의 행 제한을 초과하는 백분율 계산은 이 데이터베이스에서 지원되지 않습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
 msgstr ""
+"페이지가 나뉜 테이블의 행 제한을 초과하는 백분율 계산은 이 데이터 소스에서 최대 %(max_rows)s개 행까지 계산할 수 "
+"있습니다. 행 제한을 낮추거나 모든 레코드에 대해 백분율을 계산하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
 "time comparison. Compute percentages over all records, or turn off server"
 " pagination."
 msgstr ""
+"페이지가 나뉜 테이블의 행 제한을 초과하는 백분율 계산은 시간 비교와 함께 사용할 수 없습니다. 모든 레코드에 대해 백분율을 "
+"계산하거나 서버 페이지네이션을 끄십시오."
 
 msgid "Performance"
 msgstr "성능"
@@ -12557,11 +13018,15 @@ msgstr "물리"
 msgid "Physical (table or view)"
 msgstr "물리 (테이블 또는 뷰)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pick a color for each interval band defined above by its upper bound. "
 "Charts saved with the legacy 1-indexed \"Interval colors\" text field "
 "keep following the chosen color scheme until an interval color is edited."
 msgstr ""
+"위에서 상한값으로 정의된 각 구간 밴드에 대해 색상을 선택하십시오. 레거시 방식인 1부터 시작하는 \"Interval "
+"colors\" 텍스트 필드로 저장된 차트는 구간 색상이 편집될 때까지 선택한 색상 체계를 계속 따릅니다."
 
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr "범주형 색상을 정할 차원을 선택하세요"
@@ -12619,21 +13084,29 @@ msgstr "피벗 모드"
 msgid "Pivot Table"
 msgstr "피벗 테이블"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table has too many rollup levels for a semantic view. Remove row or"
 " column dimensions and try again."
-msgstr ""
+msgstr "피벗 테이블의 롤업 레벨이 시맨틱 뷰에서 지원하기에 너무 많습니다. 행 또는 열 차원을 제거하고 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table level reached the row limit on a semantic view; it may be "
 "complete or truncated. Add filters or remove row or column dimensions and"
 " try again."
 msgstr ""
+"피벗 테이블 레벨이 시맨틱 뷰의 행 제한에 도달했습니다. 데이터가 완전하거나 일부가 잘렸을 수 있습니다. 필터를 추가하거나 행 또는"
+" 열 차원을 제거하고 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table pagination is not supported on semantic views. Clear the row "
 "offset and try again."
-msgstr ""
+msgstr "시맨틱 뷰에서는 피벗 테이블 페이지네이션을 지원하지 않습니다. 행 오프셋을 지우고 다시 시도하십시오."
 
 msgid "Pivot operation must include at least one aggregate"
 msgstr "피벗 작업에는 최소 하나의 집계가 포함되어야 합니다"
@@ -12656,8 +13129,10 @@ msgstr "각 계열의 픽셀 높이"
 msgid "Pixels"
 msgstr "픽셀"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Placements you edited were changed since your revision."
-msgstr ""
+msgstr "수정한 배치가 귀하의 수정 이후에 변경되었습니다."
 
 msgid "Plain"
 msgstr "일반"
@@ -12790,8 +13265,10 @@ msgstr ""
 msgid "Plugins"
 msgstr "플러그인"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Plural name"
-msgstr ""
+msgstr "복수형 이름"
 
 msgid "Point Cluster Map"
 msgstr "포인트 클러스터 지도"
@@ -12972,11 +13449,15 @@ msgstr "개인 키 및 비밀번호"
 msgid "Private Key Password"
 msgstr "개인 키 비밀번호"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "개인 키 (PEM)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "개인 키 패스프레이즈 (선택 사항)"
 
 msgid "Proceed"
 msgstr "계속"
@@ -13134,8 +13615,10 @@ msgstr "범위 입력"
 msgid "Range Type"
 msgstr "범위 유형"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Range colors"
-msgstr ""
+msgstr "범위 색상"
 
 msgid "Range filter"
 msgstr "범위 필터"
@@ -13152,9 +13635,10 @@ msgstr "범위 유형"
 msgid "Ranges"
 msgstr "범위"
 
-#, no-python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, no-python-format
 msgid "Ranges as % of target"
-msgstr ""
+msgstr "대상에 대한 백분율(%)로서의 범위"
 
 msgid "Ranking"
 msgstr "순위"
@@ -13173,13 +13657,17 @@ msgstr ""
 msgid "Raw records"
 msgstr "원시 레코드"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "연결 대상을 변경할 때 액세스 토큰을 다시 입력하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
 "the new file."
-msgstr ""
+msgstr "호환 가능한 Superset 버전에서 에셋을 다시 내보낸 다음, 새 파일로 다시 시도하십시오."
 
 msgid "Re-pick fields"
 msgstr "필드 다시 선택"
@@ -13187,24 +13675,36 @@ msgstr "필드 다시 선택"
 msgid "Re-pick fields for this chart"
 msgstr "이 차트의 필드 다시 선택"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "토큰의 exp 클레임에서 읽습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
 " the colored intervals follow a min or max that comes from a metric."
 msgstr ""
+"구간 경계를 축 범위에 대한 백분율로 읽습니다 (예: 50,80,100). 따라서 색상이 지정된 구간이 메트릭에서 가져온 최소값 "
+"또는 최대값을 따릅니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
 msgstr ""
+"범위를 각 행의 대상에 대한 백분율로 읽습니다 (예: 50,90,120). 따라서 밴드가 각 행에 따라 크기가 조정됩니다. 메트릭의"
+" 대상(Target)이 필요합니다."
 
 msgid "Rearranged layout"
 msgstr "레이아웃 재배치됨"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rearranged the layout"
-msgstr ""
+msgstr "레이아웃을 재배치했습니다"
 
 msgid ""
 "Rebase each series to its percent change from a baseline point, like the "
@@ -13244,8 +13744,10 @@ msgstr "직사각형"
 msgid "Recurring (every)"
 msgstr "반복"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Redo"
-msgstr ""
+msgstr "다시 실행"
 
 msgid "Redo the action"
 msgstr "작업 다시 실행"
@@ -13303,8 +13805,10 @@ msgstr "차트를 새로 고치는 중"
 msgid "Refreshing columns"
 msgstr "열을 새로 고치는 중"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Region"
-msgstr ""
+msgstr "리전"
 
 msgid "Region name"
 msgstr "지역 이름"
@@ -13385,8 +13889,10 @@ msgstr "사용자 지정 제거"
 msgid "Remove dependency"
 msgstr "종속성 제거"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "임베디드 게스트 자격 증명 제거"
 
 msgid "Remove filter"
 msgstr "필터 제거"
@@ -13400,12 +13906,15 @@ msgstr "그룹 제거"
 msgid "Remove item"
 msgstr "항목 제거"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove level"
-msgstr ""
+msgstr "레벨 제거"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Remove level %s"
-msgstr ""
+msgstr "레벨 %s 제거"
 
 msgid "Remove mapping"
 msgstr "매핑 제거"
@@ -13422,20 +13931,25 @@ msgstr "기록에서 쿼리 제거"
 msgid "Remove sheet"
 msgstr "시트 제거"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove widget"
-msgstr ""
+msgstr "위젯 제거"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Removed"
-msgstr ""
+msgstr "삭제됨"
 
 #, python-format
 msgid "Removed %s '%s'"
 msgstr "%s '%s' 제거됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Removed %s widget"
 msgid_plural "Removed %s widgets"
-msgstr[0] ""
+msgstr[0] "위젯 %s개 삭제됨"
 
 #, python-format
 msgid "Removed '%s' dimension"
@@ -13473,9 +13987,10 @@ msgstr "탭 이름 바꾸기"
 msgid "Renamed chart"
 msgstr "차트 이름 변경됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Renamed to “%s”"
-msgstr ""
+msgstr "“%s”로 이름이 변경되었습니다"
 
 msgid "Render HTML"
 msgstr "HTML 렌더링"
@@ -13500,9 +14015,11 @@ msgstr "알림 및 리포트 이메일 제목의 %Y-%m-%d와 같은 strftime 날
 msgid "Report"
 msgstr "리포트"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Report \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "리포트 \"%(alertName)s\"가 성공적으로 트리거되었습니다"
 
 #, python-format
 msgid "Report Failed - All Retries Exhausted: %(name)s"
@@ -13693,10 +14210,12 @@ msgstr "계정에 이미 비밀번호가 있는 경우 필요합니다"
 msgid "Required to mirror range filters, including the time range."
 msgstr "시간 범위를 포함한 범위 필터를 미러링하는 데 필요합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
-msgstr ""
+msgstr "OAuth2 클라이언트 ID와 secret, 그리고 “Impersonate logged in user”(고급 → 보안)가 필요합니다."
 
 msgid "Resample"
 msgstr "리샘플링"
@@ -13740,8 +14259,10 @@ msgstr "비밀번호 재설정"
 msgid "Reset state"
 msgstr "상태 재설정"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Reset to default datetime column"
-msgstr ""
+msgstr "기본 날짜/시간 열로 재설정"
 
 msgid "Reset to default folders?"
 msgstr "기본 폴더로 재설정할까요?"
@@ -13753,12 +14274,15 @@ msgstr "%(app_name)s 비밀번호 재설정"
 msgid "Resize"
 msgstr "크기 조정"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Resize widget from the %s corner"
-msgstr ""
+msgstr "%s 모서리에서 위젯 크기 조정"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Resized"
-msgstr ""
+msgstr "크기 조정됨"
 
 msgid "Resource already has an attached report."
 msgstr "이 리소스에는 이미 리포트가 연결되어 있습니다."
@@ -13778,21 +14302,25 @@ msgstr "이 버전 복원"
 msgid "Restore this version?"
 msgstr "이 버전을 복원할까요?"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored %s"
-msgstr ""
+msgstr "%s 복원됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restored %s; %s widget no longer exists or is no longer yours to place, "
 "so it was left out."
 msgid_plural ""
 "Restored %s; %s widgets no longer exist or are no longer yours to place, "
 "so they were left out."
-msgstr[0] ""
+msgstr[0] "%s를 복원했습니다. %s 위젯이 더 이상 존재하지 않거나 배치할 권한이 없으므로 제외되었습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Restored an earlier version"
-msgstr ""
+msgstr "이전 버전 복원됨"
 
 #, python-format
 msgid "Restored to '%s' version"
@@ -13805,9 +14333,10 @@ msgstr "버전 %s(으)로 복원됨"
 msgid "Restored version"
 msgstr "버전 복원됨"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored version %s"
-msgstr ""
+msgstr "버전 %s 복원됨"
 
 #, python-format
 msgid "Restored version · %s"
@@ -13818,24 +14347,29 @@ msgid ""
 "be lost."
 msgstr "복원하면 새 버전이 생성됩니다. 기존 버전 기록은 유지됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Restoring saves a new version, so no history is lost. Drafts started "
 "before the restore can no longer be published."
-msgstr ""
+msgstr "복원하면 새로운 버전으로 저장되므로 기록이 손실되지 않습니다. 복원 전에 시작한 초안은 더 이상 게시할 수 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restoring will remove %s chart added after this version from this "
 "dashboard. The chart itself will not be deleted."
 msgid_plural ""
 "Restoring will remove %s charts added after this version from this "
 "dashboard. The charts themselves will not be deleted."
-msgstr[0] ""
+msgstr[0] "복원하면 이 버전 이후에 대시보드에 추가된 차트 %s개가 삭제됩니다. 차트 자체는 삭제되지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
 "Set Aggregation function to \"Use metric definition\"."
-msgstr ""
+msgstr "세만틱 뷰의 피벗 테이블에서는 결과 집계가 지원되지 않습니다. 집계 함수를 \"메트릭 정의 사용\"으로 설정하십시오."
 
 msgid "Results"
 msgstr "결과"
@@ -13859,8 +14393,10 @@ msgstr "다시 시도"
 msgid "Retry fetching results"
 msgstr "결과 가져오기 다시 시도"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Retry filter"
-msgstr ""
+msgstr "필터 재시도"
 
 msgid ""
 "Retry generation failures before delivery starts. Alerts re-check their "
@@ -14038,11 +14574,15 @@ msgstr "행 (세로 레이아웃)"
 msgid "Rows per page, 0 means no pagination"
 msgstr "페이지당 행 수(0이면 페이지를 나누지 않음)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows per page. Viewers can change it under the table."
-msgstr ""
+msgstr "페이지당 행 수. 사용자는 테이블 아래에서 이를 변경할 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows shown per parent"
-msgstr ""
+msgstr "부모 항목당 표시되는 행 수"
 
 msgid "Rows subtotal position"
 msgstr "행 소계 위치"
@@ -14108,14 +14648,20 @@ msgstr "실행 중"
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "블록 %(block_count)s개 중 %(block_num)s번째 실행 중"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
 msgstr ""
+"Athena 쿼리 결과가 저장되는 S3 위치(예: s3://my-bucket/athena-results/). 워크그룹에서 쿼리 결과"
+" 위치를 정의하거나 관리형 쿼리 결과를 사용하는 경우 비워둘 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "S3 query results location"
-msgstr ""
+msgstr "S3 쿼리 결과 위치"
 
 msgid "SAT"
 msgstr "토"
@@ -14376,12 +14922,16 @@ msgstr "저장된 쿼리를 찾을 수 없습니다."
 msgid "Saved query parameters are invalid."
 msgstr "저장된 쿼리 매개변수가 유효하지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Saved semantic selections use a different identity format. Reset the "
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
 msgstr ""
+"저장된 세만틱 선택은 다른 ID 형식을 사용합니다. 차트 선택을 재설정하고 메트릭과 차원을 명시적으로 다시 선택한 후 차트를 "
+"저장하십시오. 표시 제목을 멤버 ID에 자동으로 매핑할 수 없습니다."
 
 msgid ""
 "Saved semantic selections use an older identity format. Reset and "
@@ -14394,8 +14944,10 @@ msgstr ""
 "표시 제목은 자동으로 복구할 수 없습니다. API 요청의 경우 현재 멤버 ID를 선택하고 데이터 소스 메타데이터 또는 MCP "
 "list_metrics의 semantic_selection_version을 제공하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Saving your changes…"
-msgstr ""
+msgstr "변경 사항 저장 중..."
 
 msgid "Saving..."
 msgstr "저장 중..."
@@ -14574,8 +15126,10 @@ msgstr "보조 메트릭"
 msgid "Secondary currency format"
 msgstr "보조 통화 형식"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Secondary text"
-msgstr ""
+msgstr "보조 텍스트"
 
 msgid "Secondary y-axis Bounds"
 msgstr "보조 Y축 경계"
@@ -14593,9 +15147,10 @@ msgstr "초 %s"
 msgid "Secure extra"
 msgstr "보안 추가 설정"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
-msgstr ""
+msgstr "Secure extra가 유효한 JSON이 아니므로 새 %s를 아직 저장할 수 없습니다."
 
 msgid "Security"
 msgstr "보안"
@@ -14745,8 +15300,10 @@ msgstr "모든 데이터 선택"
 msgid "Select all items"
 msgstr "모든 항목 선택"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Select an approved Teams channel"
-msgstr ""
+msgstr "승인된 Teams 채널을 선택하세요"
 
 msgid "Select catalog or type to search catalogs"
 msgstr "카탈로그를 선택하거나 검색하려면 입력하세요"
@@ -15053,8 +15610,10 @@ msgstr "시맨틱 뷰"
 msgid "Semantic cache"
 msgstr "시맨틱 캐시"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Semantic colors"
-msgstr ""
+msgstr "시맨틱 컬러"
 
 #, python-format
 msgid ""
@@ -15561,8 +16120,10 @@ msgstr "축에 주요 눈금을 표시합니다."
 msgid "Show the numbers along the value axis."
 msgstr "값 축을 따라 숫자를 표시합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Show the published canvas"
-msgstr ""
+msgstr "게시된 캔버스 표시"
 
 msgid "Show total"
 msgstr "합계 표시"
@@ -15778,8 +16339,10 @@ msgstr ""
 "이 데이터셋을 연 뒤에 다른 사용자 또는 다른 브라우저 탭에서 데이터셋을 저장했습니다. 지금 저장하면 그 변경 사항을 되돌리게 "
 "되므로 저장을 취소했습니다. 수정한 내용을 복사하고 이 대화 상자를 닫은 다음 데이터셋을 다시 열어 수정 내용을 다시 적용하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Something went wrong"
-msgstr ""
+msgstr "문제가 발생했습니다"
 
 msgid ""
 "Something went wrong loading the dashboard. Check the dev console for "
@@ -15951,8 +16514,10 @@ msgstr "스파크라인"
 msgid "Spatial"
 msgstr "공간"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Spatial Index"
-msgstr ""
+msgstr "공간 인덱스"
 
 msgid "Specific Date/Time"
 msgstr "특정 날짜/시간"
@@ -16130,9 +16695,10 @@ msgid ""
 "characters."
 msgstr "저장소 키가 허용되는 최대 길이인 %(max_length)d자를 초과합니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
-msgstr ""
+msgstr "%s에 저장되었습니다. 위의 Secure extra를 편집한 내용은 저장할 때까지 반영되지 않습니다."
 
 msgid "Stream"
 msgstr "스트림"
@@ -16274,10 +16840,14 @@ msgstr "Superset Embedded SDK 문서."
 msgid "Superset chart"
 msgstr "Superset 차트"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
 msgstr ""
+"Superset이 데이터베이스에 연결할 수 없습니다. 호스트, 포트, 네트워크 액세스 및 데이터베이스 가용성을 확인한 후 가져오기를"
+" 다시 시도하십시오."
 
 msgid "Superset docs link"
 msgstr "Superset 문서 링크"
@@ -16501,8 +17071,10 @@ msgstr "대상 색상"
 msgid "Target category"
 msgstr "대상 카테고리"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Target from metric"
-msgstr ""
+msgstr "메트릭에서 타겟 가져오기"
 
 msgid "Target value"
 msgstr "기준값"
@@ -16540,31 +17112,47 @@ msgstr "작업"
 msgid "Tasks will appear here as background operations are executed."
 msgstr "백그라운드 작업이 실행되면 여기에 표시됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Teams delivery is unavailable. Contact your administrator to check the "
 "integration configuration and optional Teams dependency."
-msgstr ""
+msgstr "Teams 전송을 사용할 수 없습니다. 관리자에게 문의하여 통합 구성 및 선택적 Teams 종속성을 확인하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
+msgstr "Teams 전송을 사용하려면 첨부 파일이 비활성화된 알림이 필요합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams deployment is not configured"
-msgstr ""
+msgstr "Teams 배포가 구성되지 않았습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination"
-msgstr ""
+msgstr "Teams 전송 대상"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination is not approved"
-msgstr ""
+msgstr "Teams 전송 대상이 승인되지 않았습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination keys must be unique within a schedule"
-msgstr ""
+msgstr "Teams 전송 대상 키는 일정 내에서 고유해야 합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require an alert schedule"
-msgstr ""
+msgstr "Teams 수신자는 알림 일정이 필요합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require disabled attachments (NONE format)"
-msgstr ""
+msgstr "Teams 수신자는 첨부 파일이 비활성화되어야 합니다(NONE 형식)"
 
 msgid "Template"
 msgstr "템플릿"
@@ -16631,25 +17219,34 @@ msgstr "텍스트 정렬"
 msgid "Text embedded in email"
 msgstr "이메일에 포함된 텍스트"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be saved."
-msgstr ""
+msgstr "변경 사항을 저장할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be undone."
-msgstr ""
+msgstr "변경 사항을 취소할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That draft could not be started."
-msgstr ""
+msgstr "초안을 시작할 수 없습니다."
 
 #, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "이 데이터베이스에서는 %(aggregate)s 집계가 지원되지 않습니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
 " received %(value)s. Enter a whole number of seconds (0 or greater) under"
 " Advanced > Performance."
 msgstr ""
+"metadata_cache_timeout의 %(key)s는 0 이상의 정수여야 하지만 %(value)s가 입력되었습니다. "
+"Advanced > Performance에서 0 이상의 초 단위 정수를 입력하십시오."
 
 #, python-format
 msgid "The %(op)s operator is only supported for multi-value (array) columns."
@@ -16741,21 +17338,29 @@ msgstr ""
 "          노드 높이는 시각화한 메트릭에 대응하므로 값이 어떻게 분포하고 변환되는지\n"
 "          명확하게 보여 줍니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
 msgstr ""
+"Snowflake 연결을 설정할 수 없습니다. 계정 식별자, 연결 주소, 네트워크 액세스 및 인증 설정을 확인한 후 가져오기를 다시"
+" 시도하십시오."
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL에 dataset_id 또는 slice_id 매개변수가 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
 msgstr ""
+"X축은 SQL 식이기 때문에 시간 범위 필터링이 자동으로 적용되지 않습니다. 시간 필터가 없으면 쿼리가 테이블 전체를 스캔할 수 "
+"있습니다. 읽어들이는 행의 수를 제한하려면 필터 섹션에서 데이터셋의 시간 열에 필터를 추가하십시오."
 
 msgid "The X-axis is not on the filters list"
 msgstr "X축이 필터 목록에 없습니다"
@@ -16770,15 +17375,17 @@ msgstr "X축이 필터 목록에 없어 대시보드의 시간 범위 필터에�
 msgid "The `%(field)s` field must be a string."
 msgstr "`%(field)s` 필드는 문자열이어야 합니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The `%(operation)s` post-processing operation failed: %(message)s"
-msgstr ""
+msgstr "`%(operation)s` 후처리 작업이 실패했습니다: %(message)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The `%(operation)s` post-processing operation references a column or "
 "level that is not in the query result: %(name)s"
-msgstr ""
+msgstr "`%(operation)s` 후처리 작업이 쿼리 결과에 없는 열 또는 레벨을 참조하고 있습니다: %(name)s"
 
 msgid ""
 "The affected charts or dashboards changed. Review the updated impact and "
@@ -16794,39 +17401,53 @@ msgstr "주석을 저장했습니다"
 msgid "The annotation has been updated"
 msgstr "주석을 업데이트했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The asset configuration is invalid. Review this file's fields and "
 "references. Re-export the assets from a compatible Superset version, then"
 " retry with the new file."
 msgstr ""
+"에셋 설정이 유효하지 않습니다. 이 파일의 필드와 참조를 검토하십시오. 호환되는 Superset 버전에서 에셋을 다시 내보낸 후 새"
+" 파일로 다시 시도하십시오."
 
 msgid "The background color of the charts."
 msgstr "차트의 배경색입니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
 "export the dashboard with its dependencies from a compatible Superset "
 "version, then retry."
 msgstr ""
+"번들에 가져온 에셋에 필요한 %(asset_type)s가 누락되었습니다. 호환되는 Superset 버전에서 종속 항목을 포함하여 "
+"대시보드를 다시 내보낸 후 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed since this draft started; start a new draft."
-msgstr ""
+msgstr "이 초안이 시작된 이후에 캔버스가 변경되었습니다. 새 초안을 시작하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed too much since your revision; reload it."
-msgstr ""
+msgstr "수정 버전 이후에 캔버스가 너무 많이 변경되었습니다. 다시 불러오십시오."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The canvas will be restored to %s."
-msgstr ""
+msgstr "캔버스가 %s로 복원됩니다."
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr "색상을 지정하는 데 사용되는 소스 노드의 카테고리입니다. 노드가 둘 이상의 카테고리와 연결된 경우 첫 번째 카테고리만 사용됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The chart could not be loaded."
-msgstr ""
+msgstr "차트를 불러올 수 없습니다."
 
 msgid ""
 "The chart data is too large to download. Please try reducing the date "
@@ -16895,12 +17516,15 @@ msgstr ""
 "이 차트의 색상은 관련 대시보드의 사용자 지정 레이블 색상으로 재정의될 수 있습니다.\n"
 "    고급 설정에서 JSON 메타데이터를 확인하세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The column \"%(column)s\" does not exist."
-msgstr ""
+msgstr "\"%(column)s\" 열이 존재하지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The column containing H3 hexagon indices"
-msgstr ""
+msgstr "H3 육각형 인덱스를 포함하는 열"
 
 msgid "The column header label"
 msgstr "열 헤더 레이블"
@@ -16940,12 +17564,15 @@ msgid ""
 "unavailable."
 msgstr "현재 버전을 확인할 수 없습니다. 잠시 동안 복원할 수 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
 msgstr ""
+"사용자 지정 SQL 식 %(expression)s를 이 데이터셋의 데이터베이스에서 실행할 수 없습니다: %(error)s. 이 "
+"데이터베이스가 지원하는 열과 함수만 사용하고 있는지 확인하십시오."
 
 msgid "The dashboard has been saved"
 msgstr "대시보드를 저장했습니다"
@@ -16966,32 +17593,42 @@ msgid ""
 "be previewed"
 msgstr "이 버전의 기반 데이터를 더 이상 사용할 수 없어 미리 볼 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
-msgstr ""
+msgstr "데이터베이스 TLS 연결에 실패했습니다. 관리자에게 인증서 및 연결 보안 설정을 확인하도록 요청한 후 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
 msgstr ""
+"데이터베이스 계정에 필요한 권한이 없습니다. 데이터베이스 관리자에게 필요한 데이터베이스, 스키마 및 테이블에 대한 액세스 권한을 "
+"요청한 후 다시 시도하십시오."
 
 msgid "The database columns that contains lines information"
 msgstr "선 정보가 포함된 데이터베이스 열"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
-msgstr ""
+msgstr "데이터베이스 연결 시간이 초과되었습니다. 데이터베이스 가용성 및 네트워크 액세스를 확인한 후 가져오기를 다시 시도하십시오."
 
 msgid "The database could not be found"
 msgstr "데이터베이스를 찾을 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
-msgstr ""
+msgstr "데이터베이스 드라이버를 불러올 수 없습니다. 관리자에게 필요한 드라이버를 설치하도록 요청한 후 가져오기를 다시 시도하십시오."
 
 msgid "The database is currently running too many queries."
 msgstr "데이터베이스에서 현재 너무 많은 쿼리를 실행하고 있습니다."
@@ -17004,16 +17641,22 @@ msgid ""
 "administrator for further assistance or try again."
 msgstr "이 쿼리에서 참조한 데이터베이스를 찾을 수 없습니다. 관리자에게 문의하거나 다시 시도하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
 msgstr ""
+"데이터베이스에서 연결 자격 증명을 거부했거나 필요한 연결 세부 정보가 누락되었습니다. 데이터베이스 인증 설정을 확인하고 연결을 "
+"테스트한 후 가져오기를 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
-msgstr ""
+msgstr "데이터베이스에 권한 부여가 필요합니다. 데이터베이스 연결을 열고 인증 제공업체로 로그인한 후 가져오기를 다시 시도하십시오."
 
 msgid "The database returned an unexpected error."
 msgstr "데이터베이스에서 예기치 않은 오류를 반환했습니다."
@@ -17027,11 +17670,14 @@ msgstr "데이터베이스가 삭제되었습니다."
 msgid "The database was not found."
 msgstr "데이터베이스를 찾을 수 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
 msgstr ""
+"데이터셋 \"%(table)s\"가 존재하지 않거나 이 클라이언트에서 볼 수 없습니다. 데이터셋의 이름은 "
+"workspace.collection.dataset 형식입니다."
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "이 차트와 연결된 데이터셋이 더 이상 존재하지 않습니다"
@@ -17069,11 +17715,15 @@ msgstr ""
 msgid "The dataset has been saved"
 msgstr "데이터셋을 저장했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
 "connection's default catalog, or ask an administrator to enable access to"
 " the required catalog."
 msgstr ""
+"데이터셋이 이 연결에서 허용되지 않는 카탈로그를 사용하고 있습니다. 연결의 기본 카탈로그를 사용하거나, 관리자에게 필요한 카탈로그에"
+" 대한 액세스를 활성화하도록 요청하십시오."
 
 msgid ""
 "The dataset was changed by another user or browser tab after you opened "
@@ -17110,25 +17760,33 @@ msgstr "대시보드에 표시되는 이름"
 msgid "The distance between cells, in pixels"
 msgstr "셀 간의 거리(픽셀)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The draft changed since your revision; reload it."
-msgstr ""
+msgstr "수정 이후에 초안이 변경되었습니다. 다시 불러오십시오."
 
 msgid ""
 "The duration of time in seconds before the cache is invalidated. Set to "
 "-1 to bypass the cache."
 msgstr "캐시가 무효화되기 전의 시간(초)입니다. 캐시를 우회하려면 -1로 설정하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
 msgstr ""
+"임베디드 게스트 개인 키를 읽을 수 없습니다. PEM 개인 키와 올바른 암호를 입력하십시오(암호화되지 않은 키의 경우 암호를 비워 "
+"두십시오)."
 
 msgid "The encoding format of the lines"
 msgstr "선의 인코딩 형식"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "비밀 정보가 너무 짧아서 끝부분이 숨겨졌습니다."
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -17142,10 +17800,12 @@ msgstr "모든 크기를 계산하는 데 사용할 지수입니다. \"EXP\"에�
 msgid "The extension %(id)s could not be loaded."
 msgstr "%(id)s 확장 기능을 불러올 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The extension may not be installed, may be switched off, or may have "
 "failed to load. Check the browser console and the Extensions screen."
-msgstr ""
+msgstr "확장 프로그램이 설치되지 않았거나, 꺼져 있거나, 로드에 실패했을 수 있습니다. 브라우저 콘솔과 확장 프로그램 화면을 확인하십시오."
 
 msgid ""
 "The extent of the map on application start. FIT DATA automatically sets "
@@ -17158,15 +17818,19 @@ msgstr ""
 msgid "The feature property to use for point labels"
 msgstr "포인트 레이블에 사용할 피처 속성"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from the link you opened could not be loaded, so this link "
 "shares the default view."
-msgstr ""
+msgstr "연 링크의 필터를 불러올 수 없으므로, 이 링크는 기본 뷰를 공유합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from this link have expired, so you’re seeing the default "
 "view."
-msgstr ""
+msgstr "이 링크의 필터 유효 기간이 만료되어 기본 뷰가 표시됩니다."
 
 msgid "The following charts could not be exported:"
 msgstr "다음 차트를 내보낼 수 없습니다:"
@@ -17176,11 +17840,15 @@ msgid ""
 "exporting them:"
 msgstr "내보내는 중 오류가 발생하여 다음 차트가 제외되었습니다:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
 msgstr ""
+"다음 차트들은 세만틱 뷰에서 아직 지원되지 않는 차트 유형이므로 생략되었습니다. 차트를 포함하려면 각 차트를 테이블, 막대 또는 "
+"선과 같이 지원되는 유형으로 전환하십시오."
 
 msgid ""
 "The following charts were omitted because their size cannot be determined"
@@ -17297,9 +17965,10 @@ msgstr "링크가 생성되었지만 복사할 수 없습니다: %s"
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "등치대 임계값 범위의 하한"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The mapping returns to the default datetime column (%(column)s)."
-msgstr ""
+msgstr "매핑이 기본 날짜/시간 열 (%(column)s)로 돌아갑니다."
 
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
@@ -17350,22 +18019,26 @@ msgstr "GetCapabilities에 설명된 레이어 이름"
 msgid "The name of the rule must be unique"
 msgstr "규칙 이름은 고유해야 합니다"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "새로운 %s의 만료일은 %s입니다. 완료를 클릭하여 저장하십시오."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "저장되지 않은 새로운 %s가 %s에 만료되었습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "저장되지 않은 새로운 %s가 %s일(%s) 후에 만료됩니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "저장되지 않은 새로운 %s가 오늘 %s에 만료됩니다."
 
 msgid "The number color \"steps\""
 msgstr "색상 \"단계\" 수"
@@ -17442,33 +18115,50 @@ msgstr "데이터베이스에 연결할 때 입력한 비밀번호가 올바르�
 msgid "The password reset was successful"
 msgstr "비밀번호를 재설정했습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the charts. Please note that the \"Certificate\" section of"
 " the database configuration is not present in export files, and should be"
 " added manually after the import if it is needed."
 msgstr ""
+"아래 데이터베이스의 차트와 함께 가져오려면 데이터베이스 비밀번호가 필요합니다. 데이터베이스 설정의 \"Certificate\" "
+"섹션은 내보내기 파일에 포함되지 않으므로, 필요한 경우 가져오기 후에 수동으로 추가해야 함에 유의하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the dashboards. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"아래 데이터베이스의 대시보드와 함께 가져오려면 데이터베이스 비밀번호가 필요합니다. 데이터베이스 설정의 \"Certificate\" "
+"섹션은 내보내기 파일에 포함되지 않으므로, 필요한 경우 가져오기 후에 수동으로 추가해야 함에 유의하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the datasets. Please note that the \"Certificate\" section "
 "of the database configuration is not present in export files, and should "
 "be added manually after the import if it is needed."
 msgstr ""
+"아래 데이터베이스의 데이터셋과 함께 가져오려면 데이터베이스 비밀번호가 필요합니다. 데이터베이스 설정의 \"Certificate\" "
+"섹션은 내보내기 파일에 포함되지 않으므로, 필요한 경우 가져오기 후에 수동으로 추가해야 함에 유의하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the saved queries. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
 msgstr ""
+"아래 데이터베이스의 저장된 쿼리와 함께 가져오려면 데이터베이스 비밀번호가 필요합니다. 데이터베이스 설정의 "
+"\"Certificate\" 섹션은 내보내기 파일에 포함되지 않으므로, 필요한 경우 가져오기 후에 수동으로 추가해야 함에 "
+"유의하십시오."
 
 msgid "The passwords for the databases below are needed in order to import them."
 msgstr "아래 데이터베이스를 가져오려면 비밀번호가 필요합니다."
@@ -17711,12 +18401,15 @@ msgstr "스크린샷을 다운로드했습니다."
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr "스크린샷을 생성 중입니다. 페이지를 벗어나지 마세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
 msgstr ""
+"선택한 %(type)s는 %(charts)s 및 %(dashboards)s에 연결되어 있습니다. 이를 아카이브하면 복구될 때까지 "
+"종속된 차트를 사용할 수 없게 됩니다."
 
 #, python-format
 msgid ""
@@ -17724,17 +18417,22 @@ msgid ""
 "dependent charts unavailable until they are recovered."
 msgstr "선택한 %(type)s은(는) %(charts)s에서 사용 중입니다. 보관하면 복구될 때까지 종속된 차트를 사용할 수 없게 됩니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
-msgstr ""
+msgstr "선택한 %s는 %s 및 %s에 연결되어 있습니다. 이를 삭제하면 해당 객체가 손상됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The selected metrics, dimensions and filters can't be combined in one "
 "query because the semantic view doesn't relate them. Remove a field or "
 "filter, or chart the metrics separately, then try again."
 msgstr ""
+"선택한 메트릭, 차원 및 필터는 세만틱 뷰가 서로 연관되어 있지 않기 때문에 하나의 쿼리로 결합할 수 없습니다. 필드나 필터를 "
+"제거하거나 메트릭을 별도로 차트로 만든 다음 다시 시도하십시오."
 
 msgid ""
 "The semantic layer could not verify that this query result is complete. "
@@ -17775,18 +18473,21 @@ msgstr "정사각형 셀의 크기(픽셀 단위)"
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "모든 크기를 계산하는 데 사용할 기울기입니다. \"LINEAR\"에만 해당"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "저장된 %s이(가) %s에 만료되었습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "저장된 %s은(는) %s일 후(%s)에 만료됩니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "저장된 %s이(가) 오늘 %s에 만료됩니다."
 
 msgid "The submitted payload failed validation."
 msgstr "제출된 페이로드가 유효성 검사에 실패했습니다."
@@ -17871,13 +18572,15 @@ msgstr ""
 msgid "The time unit used for the grouping of blocks"
 msgstr "블록 그룹화에 사용되는 시간 단위"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "토큰이 %s에 만료되었습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "토큰이 %s에 만료됩니다."
 
 msgid ""
 "The transform answered with a value the driver and the database do not "
@@ -18064,12 +18767,16 @@ msgstr "서비스 버전"
 msgid "The view configuration must be a JSON object."
 msgstr "뷰 구성은 JSON 객체여야 합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The virtual dataset query could not be safely parsed, so the tables it "
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
 msgstr ""
+"가상 데이터 세트 쿼리를 안전하게 파싱할 수 없어 참조하는 테이블을 해석할 수 없습니다. 테이블 이름을 명시적으로 지정하고 동적 "
+"SQL이나 기본 스키마를 변경하는 문(예: USE, search_path)을 피하십시오."
 
 msgid "The visible title of the layer"
 msgstr "화면에 표시할 레이어 제목"
@@ -18077,14 +18784,17 @@ msgstr "화면에 표시할 레이어 제목"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X축에서 눈금이 배치되는 방식"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The widget was changed by someone else. Reload it and apply your change "
 "to revision %(revision)s."
-msgstr ""
+msgstr "다른 사용자가 위젯을 변경했습니다. 새로 고침한 후 %(revision)s 리비전에 변경 사항을 적용하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The widget's query failed"
-msgstr ""
+msgstr "위젯 쿼리에 실패했습니다"
 
 msgid "The width of the Isoline in pixels"
 msgstr "등치선의 너비(픽셀)"
@@ -18115,8 +18825,10 @@ msgstr "테마를 생성할 수 없습니다."
 msgid "Theme could not be updated."
 msgstr "테마를 업데이트할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Theme does not exist"
-msgstr ""
+msgstr "테마가 존재하지 않습니다"
 
 msgid "Theme imported"
 msgstr "테마를 가져왔습니다"
@@ -18165,8 +18877,10 @@ msgid ""
 "have been deleted?"
 msgstr "이 구성 요소와 연결된 차트 정의가 없습니다. 삭제되었을 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "There is no chart to draw: the form data does not name a chart type."
-msgstr ""
+msgstr "그릴 차트가 없습니다: 폼 데이터에 차트 유형이 지정되지 않았습니다."
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -18280,9 +18994,10 @@ msgstr "보관하는 중 문제가 발생했습니다: %s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "작업을 취소하는 중 문제가 발생했습니다: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue creating the canvas: %s"
-msgstr ""
+msgstr "캔버스를 생성하는 중에 문제가 발생했습니다: %s"
 
 #, python-format
 msgid "There was an issue deleting %s"
@@ -18312,9 +19027,10 @@ msgstr "선택한 %s을(를) 삭제하는 중 문제가 발생했습니다: %s"
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "선택한 주석을 삭제하는 중 문제가 발생했습니다: %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue deleting the selected canvases: %s"
-msgstr ""
+msgstr "선택한 캔버스를 삭제하는 중에 문제가 발생했습니다: %s"
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -18437,11 +19153,14 @@ msgstr ""
 "이 %(schedule)s은(는) 다른 사용자로 실행됩니다. 관리자만 내용을 변경할 수 있습니다. 이 변경을 하려면 '실행 사용자'"
 " 필드를 본인 계정으로 설정하세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
 msgstr ""
+"이 %(type)s은(는) %(charts)s 및 %(dashboards)s에 연결되어 있습니다. 이를 아카이브하면 복구될 때까지 "
+"종속된 차트를 사용할 수 없게 됩니다."
 
 #, python-format
 msgid ""
@@ -18527,24 +19246,35 @@ msgid ""
 "mydatabase.com)."
 msgstr "IP 주소(예: 127.0.0.1) 또는 도메인 이름(예: mydatabase.com)을 입력할 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
 msgstr ""
+"IP 주소(예: 127.0.0.1) 또는 도메인 이름(예: mydatabase.com)을 입력할 수 있습니다. 이름이 지정된 "
+"인스턴스(host\\INSTANCE)의 경우 여기에 호스트만 입력하고 아래에 인스턴스가 리스닝하는 포트를 입력하거나, 대신 "
+"SQLAlchemy URI로 연결하십시오."
 
 msgid "This cannot be undone."
 msgstr "이 작업은 되돌릴 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas changed while you were editing, so your change was undone."
-msgstr ""
+msgstr "편집하는 동안 이 캔버스가 변경되어 변경 사항이 취소되었습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas does not exist, or you do not have access to it"
-msgstr ""
+msgstr "이 캔버스가 존재하지 않거나 접근 권한이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas is empty"
-msgstr ""
+msgstr "이 캔버스는 비어 있습니다"
 
 #, python-format
 msgid ""
@@ -18561,25 +19291,34 @@ msgid ""
 " with the same name."
 msgstr "이 차트는 동일한 이름의 열을 포함하는 데이터셋을 가진 차트에 교차 필터를 적용합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
+"이 차트의 데이터베이스 연결이 임베디드 대시보드용으로 설정되지 않았기 때문에 여기에서 표시할 수 없습니다. 대시보드 소유자에게 "
+"문의하십시오."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "This chart could not be drawn: %s"
-msgstr ""
+msgstr "이 차트를 그릴 수 없습니다: %s"
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "이 차트가 다른 필터 범위로 이동되었습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart is archived or unavailable."
-msgstr ""
+msgstr "이 차트는 아카이브되었거나 사용할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart is archived or unavailable. An editor can restore archived "
 "charts from Recently Archived."
-msgstr ""
+msgstr "이 차트는 보관되었거나 사용할 수 없습니다. 편집자는 '최근 보관됨'에서 보관된 차트를 복원할 수 있습니다."
 
 msgid "This chart is managed externally and can't be overwritten in Superset."
 msgstr "이 차트는 외부에서 관리되며 Superset에서 덮어쓸 수 없습니다."
@@ -18600,15 +19339,19 @@ msgstr "이 차트는 더 이상 존재하지 않습니다."
 msgid "This chart only"
 msgstr "이 차트만"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
-msgstr ""
+msgstr "이 차트는 선택한 색상 구성의 범위를 벗어난 레거시 색상 위치를 사용하므로, 여기에서 밴드 색상을 미리 보거나 편집할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
-msgstr ""
+msgstr "이 차트는 이 Superset 인스턴스에서 활성화되지 않은 Tree 쿼리 모드를 사용합니다."
 
 msgid ""
 "This chart version can't be restored because the dataset it used has been"
@@ -18641,8 +19384,10 @@ msgstr "이 차트가 복원된 집계를 사용하도록 업데이트되었습�
 msgid "This chart will be restored to the following version:"
 msgstr "이 차트는 다음 버전으로 복원됩니다:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart's cross-filtering scope doesn't include any other charts."
-msgstr ""
+msgstr "이 차트의 교차 필터링 범위에 다른 차트가 포함되어 있지 않습니다."
 
 msgid "This column holds the mapping instead of the default datetime column."
 msgstr "기본 날짜/시간 열 대신 이 열에 매핑이 설정되어 있습니다."
@@ -18657,14 +19402,20 @@ msgstr "이 열은 현재 데이터셋과 호환되지 않을 수 있습니다"
 msgid "This column must contain date/time information."
 msgstr "이 열은 날짜/시간 정보를 포함해야 합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This comparison time range is empty."
-msgstr ""
+msgstr "이 비교 시간 범위가 비어 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
 msgstr ""
+"이 연결에는 임베디드 게스트 자격 증명이 저장되어 있으며, 이는 \"로그인한 사용자 사칭\"이 켜져 있는 경우에만 적용됩니다. "
+"사칭을 끄기 전에 임베디드 자격 증명을 삭제하십시오."
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -18707,26 +19458,38 @@ msgstr ""
 "이 대시보드는 데이터가 너무 많아 직접 다운로드할 수 없습니다. 관리자에게 백그라운드 내보내기를 활성화하도록 요청하거나 차트의 행 "
 "제한을 낮추세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to add the execution account as a dashboard editor. If "
 "Run as is available, select an authorized account."
 msgstr ""
+"이 대시보드는 초안입니다. 실행 계정은 관리자 또는 대시보드 편집자여야 합니다. 공유할 준비가 되면 대시보드를 게시하거나, "
+"관리자에게 실행 계정을 대시보드 편집자로 추가해 달라고 요청하십시오. '실행 대상(Run as)'을 사용할 수 있는 경우, 권한이 "
+"있는 계정을 선택하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to identify the execution account and add it as a "
 "dashboard editor."
 msgstr ""
+"이 대시보드는 초안입니다. 실행 계정은 관리자 또는 대시보드 편집자여야 합니다. 공유할 준비가 되면 대시보드를 게시하거나, "
+"관리자에게 실행 계정을 확인하여 대시보드 편집자로 추가해 달라고 요청하십시오."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
 msgstr ""
+"이 대시보드는 초안입니다. 스케줄은 \"%s\"로 실행됩니다. 공유할 준비가 되면 대시보드를 게시하거나 \"%s\"를 대시보드 "
+"편집자로 추가하십시오. 초안 대시보드에는 관리자 또는 대시보드 편집자가 필요합니다."
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr "이 대시보드는 외부에서 관리되며 Superset에서 편집할 수 없습니다"
@@ -18813,19 +19576,25 @@ msgstr ""
 msgid "This defines the element to be plotted on the chart"
 msgstr "차트에 표시할 요소를 정의합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
-msgstr ""
+msgstr "이는 모든 사용자에 대해 캔버스를 삭제합니다. 캔버스에 있는 위젯은 삭제되지 않습니다."
 
 msgid ""
 "This dimension is not compatible with the current selections. Select a "
 "compatible dimension."
 msgstr "이 차원은 현재 선택과 호환되지 않습니다. 호환되는 차원을 선택하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft is no longer available"
-msgstr ""
+msgstr "이 초안은 더 이상 사용할 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
+msgstr "이 초안은 다른 곳에서 게시되었거나, 폐기되었거나, 만료되었습니다."
 
 msgid ""
 "This email is already associated with an account. Please choose another "
@@ -18859,16 +19628,22 @@ msgid ""
 " It is also used as the alias in the SQL query."
 msgstr "이 필드는 메트릭을 차트에 연결하는 고유 식별자로 사용됩니다. SQL 쿼리에서 별칭으로도 사용됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
 msgstr ""
+"이 파일은 지원되는 대시보드 내보내기 형식이 아닙니다. 호환되는 Superset 버전에서 대시보드를 다시 내보낸 후, 새 ZIP "
+"파일로 다시 시도하십시오."
 
 msgid "This filter already exist on the report"
 msgstr "이 필터는 이미 리포트에 있습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This filter cannot be saved until you start field selection."
-msgstr ""
+msgstr "필드 선택을 시작하기 전까지는 이 필터를 저장할 수 없습니다."
 
 msgid ""
 "This filter is also applied to a partition column for faster queries. See"
@@ -18985,15 +19760,19 @@ msgstr "이 메트릭은 현재 선택과 호환되지 않습니다. 호환되�
 msgid "This metric might be incompatible with current %s"
 msgstr "이 메트릭은 현재 %s과(와) 호환되지 않을 수 있습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric needs its date in the chart. Add the date to the chart, for "
 "example by month, then try again."
-msgstr ""
+msgstr "이 메트릭은 차트에 날짜가 필요합니다. 예를 들어 월 단위로 차트에 날짜를 추가한 후 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric requires a time range. Choose a time range with a start and "
 "end date, then try again."
-msgstr ""
+msgstr "이 메트릭은 시간 범위가 필요합니다. 시작일과 종료일이 포함된 시간 범위를 선택한 후 다시 시도하십시오."
 
 msgid "This name is already taken. Please choose another one."
 msgstr "이 이름은 이미 사용 중입니다. 다른 이름을 선택해 주세요."
@@ -19024,31 +19803,42 @@ msgstr ""
 "이 피벗 테이블은 업그레이드 전 버전에 따라 오래되었거나 잘못되었을 수 있는 테이블별 레거시 집계 설정을 사용했습니다. 이제 "
 "올바르게 계산되므로 합계와 소계가 이전과 다르게 보일 수 있습니다. 확인한 후 이 알림을 수락하거나 차트를 저장하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This placement has no data binding."
-msgstr ""
+msgstr "이 배치는 데이터 바인딩이 없습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
 msgstr ""
+"이 보고서는 %(username)s로 실행되지만, 해당 사용자는 이 %(kind)s에 액세스할 수 없습니다. 사용자가 액세스할 수 "
+"있는 %(kind)s를 선택하거나, 관리자에게 실행 계정의 액세스 권한을 업데이트하도록 요청하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
 "restore it or choose another destination."
-msgstr ""
+msgstr "저장된 Teams 대상을 사용할 수 없습니다. 관리자에게 복원을 요청하거나 다른 대상을 선택하십시오."
 
 msgid ""
 "This saved filter state predates the member-ID format. Reset it and "
 "explicitly choose its values again."
 msgstr "저장된 이 필터 상태는 멤버 ID 형식이 도입되기 전에 만들어졌습니다. 초기화한 후 값을 다시 직접 선택하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This schedule runs with your permissions. You must be an Admin or an "
 "editor of this draft dashboard. Publish the dashboard when it is ready to"
 " share, or ask an administrator to give you dashboard editor access."
 msgstr ""
+"이 스케줄은 사용자의 권한으로 실행됩니다. 사용자는 관리자이거나 이 초안 대시보드의 편집자여야 합니다. 공유할 준비가 되면 "
+"대시보드를 게시하거나, 관리자에게 대시보드 편집자 액세스 권한을 요청하십시오."
 
 msgid ""
 "This schedule will use your permissions. You need access to its content "
@@ -19127,8 +19917,10 @@ msgid ""
 "algorithm instead, so its colors may not look as designed."
 msgstr "이 테마는 라이트 알고리즘을 사용합니다. 대신 다크 알고리즘으로 렌더링되므로 색상이 의도한 대로 보이지 않을 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This time range is empty. Choose an end time later than the start time."
-msgstr ""
+msgstr "이 시간 범위는 비어 있습니다. 시작 시간보다 나중의 종료 시간을 선택하세요."
 
 msgid ""
 "This update would change the connection's effective destination "
@@ -19168,8 +19960,10 @@ msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "다음 원인으로 발생했을 수 있습니다:"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This widget is unavailable"
-msgstr ""
+msgstr "이 위젯을 사용할 수 없습니다"
 
 #, python-format
 msgid "This will abort (stop) the task for all %s subscriber(s)."
@@ -19282,10 +20076,12 @@ msgstr "시간 범위를 적용할 시간 열"
 msgid "Time comparison"
 msgstr "시간 비교"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
-msgstr ""
+msgstr "세맨틱 뷰에서는 아직 시간 비교를 지원하지 않습니다. 시간 시프트를 제거하고 다시 시도하세요."
 
 msgid ""
 "Time delta in natural language\n"
@@ -19336,10 +20132,12 @@ msgstr "시간 지연"
 msgid "Time range"
 msgstr "시간 범위"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
 "new charts."
-msgstr ""
+msgstr "새로운 차트 등에서 Explore가 이 데이터셋에 추가하는 시간 필터의 시간 범위."
 
 msgid "Time ratio"
 msgstr "시간 비율"
@@ -19365,18 +20163,22 @@ msgstr "시간 문자열이 모호합니다. [%(human_readable)s 전] 또는 [%(
 msgid "Time-series Period Pivot"
 msgstr "시계열 기간 피벗"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Period Pivot is not yet supported on semantic views. Use a "
 "Line or Bar chart."
-msgstr ""
+msgstr "세맨틱 뷰에서는 아직 시계열 기간 피벗을 지원하지 않습니다. 선 또는 막대 차트를 사용하세요."
 
 msgid "Time-series Table"
 msgstr "시계열 테이블"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Table is not yet supported on semantic views. Use a Table "
 "chart with an explicit time dimension."
-msgstr ""
+msgstr "세맨틱 뷰에서는 아직 시계열 테이블을 지원하지 않습니다. 명시적인 시간 차원이 포함된 테이블 차트를 사용하세요."
 
 msgid "Timed Out"
 msgstr "시간 초과"
@@ -19454,8 +20256,10 @@ msgstr "범례에 \"전체/반전\" 버튼을 표시하거나 숨깁니다."
 msgid "Token Request URI"
 msgstr "토큰 요청 URI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "토큰이 만료되었거나 곧 만료됩니다"
 
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr "이 데이터셋에 대한 미리보기 요청이 너무 많습니다. 잠시 기다린 후 다시 시도하세요."
@@ -19478,11 +20282,15 @@ msgid ""
 "allowed."
 msgstr "한 번의 요청에 포함된 뷰가 너무 많습니다. %(count)s개가 제공되었으며 최대 %(limit)s개까지 허용됩니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short"
-msgstr ""
+msgstr "너무 짧습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short to show safely"
-msgstr ""
+msgstr "안전하게 표시하기에는 너무 짧습니다"
 
 msgid "Tool Panel"
 msgstr "도구 패널"
@@ -19572,20 +20380,26 @@ msgstr "피벗 전치"
 msgid "Treat values as categorical."
 msgstr "값을 범주형으로 처리합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree"
-msgstr ""
+msgstr "트리"
 
 msgid "Tree Chart"
 msgstr "트리 차트"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree export parent query failed"
-msgstr ""
+msgstr "트리 내보내기 부모 쿼리에 실패했습니다"
 
 msgid "Tree layout"
 msgstr "트리 레이아웃"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree mode is turned off"
-msgstr ""
+msgstr "트리 모드가 꺼져 있습니다"
 
 msgid "Tree orientation"
 msgstr "트리 방향"
@@ -19614,8 +20428,10 @@ msgstr "지금 실행"
 msgid "True"
 msgstr "참"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Truncate"
-msgstr ""
+msgstr "잘라내기"
 
 msgid "Truncate Axis"
 msgstr "축 자르기"
@@ -19828,9 +20644,10 @@ msgstr "시맨틱 뷰 구조를 가져올 수 없습니다."
 msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr "시맨틱 뷰를 가져올 수 없습니다. 레이어 구성을 확인해 주세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Unable to find such a country: [%(country)s]"
-msgstr ""
+msgstr "해당 국가를 찾을 수 없습니다: [%(country)s]"
 
 #, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
@@ -19854,8 +20671,10 @@ msgid ""
 " as \"1 month ago\"."
 msgstr "시간 오프셋을 해석할 수 없습니다: %(offset)s. \"1 month ago\"와 같은 상대 시간을 사용하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Unable to load Teams destinations. Try reopening this dialog."
-msgstr ""
+msgstr "Teams 대상을 로드할 수 없습니다. 이 대화 상자를 다시 열어보세요."
 
 msgid "Unable to load columns for the selected table."
 msgstr "선택한 테이블의 열을 불러올 수 없습니다."
@@ -20079,8 +20898,10 @@ msgstr "제목 없는 데이터셋"
 msgid "Untitled Query"
 msgstr "제목 없는 쿼리"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled canvas"
-msgstr ""
+msgstr "제목 없는 캔버스"
 
 msgid "Untitled chart"
 msgstr "제목 없는 차트"
@@ -20094,15 +20915,18 @@ msgstr "제목 없는 데이터셋"
 msgid "Untitled query"
 msgstr "제목 없는 쿼리"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled tab"
-msgstr ""
+msgstr "제목 없는 탭"
 
 msgid "Unverified"
 msgstr "검증 전"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Up to %s"
-msgstr ""
+msgstr "최대 %s"
 
 msgid "Update"
 msgstr "업데이트"
@@ -20220,8 +21044,10 @@ msgstr "현재 범위 사용"
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "메트릭 값이 타임스탬프가 아니어도 날짜 형식을 적용합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use default"
-msgstr ""
+msgstr "기본값 사용"
 
 msgid ""
 "Use each metric’s own definition for cells and summaries (the default "
@@ -20243,8 +21069,10 @@ msgstr ""
 msgid "Use gradient"
 msgstr "그라데이션 사용"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use instance default"
-msgstr ""
+msgstr "인스턴스 기본값 사용"
 
 msgid "Use metric definition"
 msgstr "메트릭 정의 사용"
@@ -20255,8 +21083,10 @@ msgstr "메트릭을 열 또는 행의 최상위 그룹으로 사용합니다"
 msgid "Use only a single value."
 msgstr "단일 값만 사용합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use scheme colors"
-msgstr ""
+msgstr "스키마 색상 사용"
 
 msgid "Use the Advanced Analytics options below"
 msgstr "아래 고급 분석 옵션을 사용하세요"
@@ -20275,6 +21105,8 @@ msgid ""
 " from the pluginʼs package.json"
 msgstr "플러그인을 식별하기 위해 내부적으로 사용됩니다. 플러그인의 package.json에 있는 패키지 이름으로 설정해야 합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Used only when a dashboard is viewed through an embedded guest token. "
 "Every embedded viewer of this connection queries as this one user, so it "
@@ -20282,6 +21114,9 @@ msgid ""
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
 msgstr ""
+"임베디드 게스트 토큰을 통해 대시보드를 볼 때만 사용됩니다. 이 연결의 모든 임베디드 뷰어는 이 하나의 사용자로 쿼리하므로, 해당 "
+"대시보드에 필요한 최소한의 액세스 권한을 가진 전용 계정이어야 합니다. 로그인한 사용자는 영향을 받지 않으며 OAuth2를 통해 "
+"개별적으로 계속 인증합니다."
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -20489,9 +21324,10 @@ msgstr "다른 필터에서 선택한 값에 따라 이 필터에는 관련된 �
 msgid "Version"
 msgstr "버전"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Version %s"
-msgstr ""
+msgstr "버전 %s"
 
 msgid "Version history"
 msgstr "버전 기록"
@@ -20555,8 +21391,10 @@ msgstr "열람자"
 msgid "Viewers"
 msgstr "열람자"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
-msgstr ""
+msgstr "ENABLE_VIEWERS 기능 플래그가 비활성화된 상태에서는 뷰어를 추가할 수 없습니다"
 
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
@@ -20566,9 +21404,10 @@ msgstr ""
 "열람자는 대시보드를 볼 수 있는 대상 목록입니다. 열람자를 지정하지 않으면 적절한 데이터 소스 권한이 있는 모든 사용자가 대시보드에"
 " 접근할 수 있습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Viewing %s"
-msgstr ""
+msgstr "%s 보기 중"
 
 msgid "Viewport"
 msgstr "뷰포트"
@@ -20595,8 +21434,10 @@ msgstr "가상 데이터셋 쿼리는 읽기 전용이어야 합니다"
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "가상 데이터셋 템플릿 오류: %(msg)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Visual"
-msgstr ""
+msgstr "비주얼"
 
 msgid "Visual Tweaks"
 msgstr "시각적 조정"
@@ -20628,10 +21469,12 @@ msgid ""
 "grid view."
 msgstr "3D 건물, 지형, 사물 같은 지리 공간 데이터를 격자 형태로 시각화합니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Visualize geospatial data using H3 hexagonal indexing system with "
 "optional elevation"
-msgstr ""
+msgstr "H3 육각형 인덱싱 시스템을 사용하여 지리 공간 데이터를 시각화합니다(선택 사항으로 고도 지정 가능)"
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -20764,10 +21607,12 @@ msgstr "%(location)s번째 줄에서 \"%(column_name)s\" 열을 찾을 수 없�
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "\"%(column_name)s\" 열을 찾을 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
-msgstr ""
+msgstr "이 링크에서 필터를 불러올 수 없으므로 기본 보기가 표시됩니다."
 
 #, python-format
 msgid "We have the following keys: %s"
@@ -21052,8 +21897,10 @@ msgstr "그래프 위치 변경 및 확대/축소를 활성화할지 여부."
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "힘 기반 레이아웃 모드에서 노드 드래그를 활성화할지 여부."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Whether to extrude hexagons in 3D"
-msgstr ""
+msgstr "육각형을 3D로 돌출시킬지 여부"
 
 msgid "Whether to fill the objects"
 msgstr "객체를 채울지 여부"
@@ -21125,20 +21972,30 @@ msgstr "수염/이상값 옵션"
 msgid "Why do I need to create a database?"
 msgstr "데이터베이스를 왜 만들어야 하나요?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be created."
-msgstr ""
+msgstr "위젯을 생성할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be deleted."
-msgstr ""
+msgstr "위젯을 삭제할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be updated."
-msgstr ""
+msgstr "위젯을 업데이트할 수 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget parameters are invalid."
-msgstr ""
+msgstr "위젯 파라미터가 유효하지 않습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widgets this draft changes were changed since; start a new draft."
-msgstr ""
+msgstr "이 초안이 변경하려는 위젯이 이미 변경되었습니다. 새 초안을 시작하세요."
 
 msgid "Width"
 msgstr "너비"
@@ -21162,18 +22019,26 @@ msgstr "윈도우는 %(max)s 이하여야 합니다"
 msgid "With a subheader"
 msgstr "부제목 포함"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, \"Row limit\" percentages can't be combined with "
 "time comparison, so this chart will show an error. Turn off time "
 "comparison or server pagination, or calculate percentages over all "
 "records."
 msgstr ""
+"서버 페이지네이션을 사용하는 경우 \"행 제한\" 백분율을 시간 비교와 결합할 수 없으므로 이 차트에 오류가 표시됩니다. 시간 비교"
+" 또는 서버 페이지네이션을 끄거나 모든 레코드에 대해 백분율을 계산하세요."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, percentages are calculated over all rows within "
 "the row limit, not just the current page. Some data sources and databases"
 " can't compute this, and the chart will then show an error."
 msgstr ""
+"서버 페이지네이션을 사용하는 경우 백분율은 현재 페이지뿐만 아니라 행 제한 내의 모든 행에 대해 계산됩니다. 일부 데이터 소스 및 "
+"데이터베이스는 이를 계산할 수 없으며, 이 경우 차트에 오류가 표시됩니다."
 
 msgid "Word Cloud"
 msgstr "워드 클라우드"
@@ -21181,8 +22046,10 @@ msgstr "워드 클라우드"
 msgid "Word Rotation"
 msgstr "단어 회전"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Work Group"
-msgstr ""
+msgstr "작업 그룹"
 
 msgid "Working"
 msgstr "처리 중"
@@ -21330,22 +22197,28 @@ msgstr "예, 취소"
 msgid "Yes, overwrite changes"
 msgstr "예, 변경 사항 덮어쓰기"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You"
-msgstr ""
+msgstr "사용자"
 
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "%s개 %s에 태그를 추가합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
 "opened for editing."
-msgstr ""
+msgstr "이 차트를 이미 구독하고 있습니다. 기존 보고서가 편집을 위해 열렸습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this dashboard. Your existing report has "
 "been opened for editing."
-msgstr ""
+msgstr "이 대시보드를 이미 구독하고 있습니다. 기존 보고서가 편집을 위해 열렸습니다."
 
 msgid "You are editing a query from the virtual dataset "
 msgstr "가상 데이터셋의 쿼리를 편집하고 있습니다: "
@@ -21418,8 +22291,10 @@ msgstr "편집 모드에서 구성 요소를 추가할 수 있습니다."
 msgid "You can also just click on the chart to apply cross-filter."
 msgstr "차트를 클릭하여 교차 필터를 적용할 수도 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You can also select an authorized account in Run as."
-msgstr ""
+msgstr "\"Run as\"에서 권한이 있는 계정을 선택할 수도 있습니다."
 
 msgid ""
 "You can choose to display all charts that you have access to or only the "
@@ -21477,8 +22352,10 @@ msgstr "다음 테이블에 접근할 권한이 없습니다: %s."
 msgid "You do not have permission to access this datasource"
 msgstr "이 데이터 소스에 접근할 권한이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to change this layout."
-msgstr ""
+msgstr "이 레이아웃을 변경할 권한이 없습니다."
 
 #, python-format
 msgid "You do not have permission to edit this %s"
@@ -21490,16 +22367,22 @@ msgstr "이 차트를 편집할 권한이 없습니다"
 msgid "You do not have permission to edit this dashboard"
 msgstr "이 대시보드를 편집할 권한이 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You do not have permission to import this asset. Ask its owner or an "
 "administrator for the required access, then retry."
-msgstr ""
+msgstr "이 자산을 가져올 권한이 없습니다. 소유자 또는 관리자에게 필요한 액세스 권한을 요청한 후 다시 시도하십시오."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to modify this semantic view."
-msgstr ""
+msgstr "이 세만틱 뷰를 수정할 권한이 없습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to open this page."
-msgstr ""
+msgstr "이 페이지를 열 권한이 없습니다."
 
 msgid "You do not have permission to perform this operation"
 msgstr "이 작업을 수행할 권한이 없습니다"
@@ -21703,11 +22586,16 @@ msgid ""
 "match this new dataset have been retained."
 msgstr "데이터셋을 변경했습니다. 새 데이터셋과 일치하는 데이터(열, 메트릭)가 있는 컨트롤은 그대로 유지했습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: cs, de, fr, it,
+# ja, lv, pt, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
+#, fuzzy
 msgid "Your account is activated. You can sign in with your credentials."
-msgstr ""
+msgstr "계정이 활성화되었습니다. 자격 증명으로 로그인할 수 있습니다."
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
+msgstr "변경 사항이 수락되었지만 아직 반영되지 않았습니다."
 
 msgid "Your changes will be lost if you leave without saving."
 msgstr "저장하지 않고 나가면 변경 사항이 손실됩니다."
@@ -21739,9 +22627,10 @@ msgstr ""
 "대시보드가 너무 커서 저장할 수 없습니다. 직렬화된 레이아웃 길이는 %s이고 제한은 %s입니다. 대시보드 크기를 줄이거나(예: 여러"
 " 대시보드로 분할) SUPERSET_DASHBOARD_POSITION_DATA_LIMIT 설정 값을 높이세요."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your display control changes were not saved: %s"
-msgstr ""
+msgstr "디스플레이 컨트롤 변경 사항이 저장되지 않았습니다: %s"
 
 msgid ""
 "Your export is being generated and will download automatically when "
@@ -21765,9 +22654,10 @@ msgstr "\"%(title)s\" 내보내기를 완료할 수 없습니다."
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "\"%(title)s\" 내보내기가 준비되었습니다."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your filter changes were not saved: %s"
-msgstr ""
+msgstr "필터 변경 사항이 저장되지 않았습니다: %s"
 
 msgid "Your password could not be reset. Please try again later."
 msgstr "비밀번호를 재설정할 수 없습니다. 나중에 다시 시도하세요."
@@ -21821,8 +22711,10 @@ msgstr "Z-A"
 msgid "ZIP file contains multiple file types"
 msgstr "ZIP 파일에 여러 파일 형식이 포함되어 있습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ZIP file contains no data files"
-msgstr ""
+msgstr "ZIP 파일에 데이터 파일이 포함되어 있지 않습니다."
 
 msgid "Zebra striping"
 msgstr "줄무늬 행"
@@ -22007,11 +22899,15 @@ msgstr "불리언 유형 아이콘"
 msgid "bottom"
 msgstr "하단"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom left"
-msgstr ""
+msgstr "왼쪽 하단"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom right"
-msgstr ""
+msgstr "오른쪽 하단"
 
 msgid "button (cmd + z) until you save your changes."
 msgstr "버튼(cmd + z)으로 되돌릴 수 있습니다. 변경 사항을 저장하기 전까지만 가능합니다."
@@ -22027,8 +22923,10 @@ msgstr[0] "에 데이터셋 %s개가 아직 연결되어 있어 삭제할 수 �
 msgid "cannot be empty"
 msgstr "비울 수 없습니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "canvases"
-msgstr ""
+msgstr "캔버스"
 
 msgid "cell bar"
 msgstr "셀 막대"
@@ -22085,8 +22983,10 @@ msgstr "새로 만들"
 msgid "create a new chart"
 msgstr "새 차트를 만들거나"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "create a semantic view"
-msgstr ""
+msgstr "세만틱 뷰 생성"
 
 msgid "create dataset from SQL query"
 msgstr "SQL 쿼리에서 데이터셋 만들기"
@@ -22119,9 +23019,10 @@ msgstr "데이터 연결"
 msgid "database"
 msgstr "데이터베이스"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "데이터베이스 \"%(name)s\" (%(file)s)"
 
 msgid "databases"
 msgstr "데이터베이스"
@@ -22169,8 +23070,10 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "deck.gl 격자"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "deck.gl H3 Hexagon"
-msgstr ""
+msgstr "deck.gl H3 Hexagon"
 
 msgid "deck.gl Heatmap"
 msgstr "deck.gl 히트맵"
@@ -22227,17 +23130,23 @@ msgstr "예: ********"
 msgid "e.g. 127.0.0.1"
 msgstr "예: 127.0.0.1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 1433"
-msgstr ""
+msgstr "예: 1433"
 
 msgid "e.g. 5432"
 msgstr "예: 5432"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "예: 8082 (라우터의 경우 8888)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
-msgstr ""
+msgstr "예: AKIAIOSFODNN7EXAMPLE"
 
 msgid "e.g. AccountAdmin"
 msgstr "예: AccountAdmin"
@@ -22251,8 +23160,10 @@ msgstr "예: compute_wh"
 msgid "e.g. default"
 msgstr "예: default"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "예: embedded_viewer"
 
 msgid "e.g. hive_metastore"
 msgstr "예: hive_metastore"
@@ -22260,20 +23171,28 @@ msgstr "예: hive_metastore"
 msgid "e.g. param1=value1&param2=value2"
 msgstr "예: param1=value1&param2=value2"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. primary"
-msgstr ""
+msgstr "예: primary"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "예: quickstart"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "예: s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "예: sql/protocolv1/o/12345"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "예: us-east-1"
 
 msgid "e.g. world_population"
 msgstr "예: world_population"
@@ -22377,8 +23296,10 @@ msgstr "녹색 — 증가 / 빨간색 — 감소"
 msgid "greeting"
 msgstr "인사말"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "groupby must contain at least one column"
-msgstr ""
+msgstr "groupby에는 최소 하나의 열이 포함되어야 합니다"
 
 msgid "header"
 msgstr "헤더"
@@ -22426,11 +23347,12 @@ msgstr "정수여야 합니다"
 msgid "is false"
 msgstr "false임"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
-msgstr ""
+msgstr "%s개의 차트 및 %s개의 대시보드에 연결되어 있습니다. 계속하시겠습니까? 데이터 세트를 삭제하면 해당 개체가 손상됩니다."
 
 #, python-format
 msgid ""
@@ -22529,8 +23451,10 @@ msgstr "다중 값 유형 아이콘"
 msgid "must have a value"
 msgstr "값이 있어야 합니다"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "n must be a positive integer"
-msgstr ""
+msgstr "n은 양의 정수여야 합니다"
 
 msgid "name"
 msgstr "이름"
@@ -22661,9 +23585,10 @@ msgstr "쿼리"
 msgid "query"
 msgstr "쿼리"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "query_context is invalid: %(details)s"
-msgstr ""
+msgstr "query_context가 유효하지 않습니다: %(details)s"
 
 msgid "query_context must be a JSON object"
 msgstr "query_context는 JSON 객체여야 합니다"
@@ -22833,8 +23758,10 @@ msgstr "Handlebars 차트 문서"
 msgid "theme"
 msgstr "테마"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "this dashboard is unavailable or you no longer have access."
-msgstr ""
+msgstr "이 대시보드를 사용할 수 없거나 더 이상 액세스 권한이 없습니다."
 
 msgid "timestamp"
 msgstr "타임스탬프"
@@ -22845,11 +23772,15 @@ msgstr "~"
 msgid "top"
 msgstr "상단"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top left"
-msgstr ""
+msgstr "왼쪽 상단"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top right"
-msgstr ""
+msgstr "오른쪽 상단"
 
 msgid "undo"
 msgstr "실행 취소"
@@ -22929,8 +23860,10 @@ msgstr "y: 각 행 내에서 값이 정규화됩니다"
 msgid "year"
 msgstr "년"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
+msgstr "이 대시보드를 편집할 권한이 없습니다."
 
 #. do-not-translate
 msgid "your-project-1234-a1"

@@ -239,15 +239,17 @@ msgstr[0] "依存アセット %(count)s 件がアーカイブされています�
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr "%(dialect)s は、セキュリティ上の理由からデータソースとして使用できません。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
-msgstr ""
+msgstr "%(engine)s はパーティションフィルタのマッピングをサポートしていないため、チャートのフィルタがパーティション列に反映されません。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (データベース \"%(name)s\")"
 
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
@@ -255,7 +257,9 @@ msgstr ""
 msgid ""
 "%(firstSuggestions)s or %(lastSuggestion)s instead of "
 "\"%(undefinedParameter)s\"?"
-msgstr "\"%(undefinedParameter)s\" の代わりに %(firstSuggestions)s または %(lastSuggestion)s ですか？"
+msgstr ""
+"\"%(undefinedParameter)s\" の代わりに %(firstSuggestions)s または "
+"%(lastSuggestion)s ですか？"
 
 #, python-format
 msgid "%(label)s file"
@@ -835,8 +839,10 @@ msgstr ""
 "-- 注: クエリを保存しない限り、ブラウザのCookieを削除したりブラウザを変更したりすると、これらのタブは保持されません。\n"
 "\n"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "-----BEGIN PRIVATE KEY-----"
-msgstr ""
+msgstr "-----BEGIN PRIVATE KEY-----"
 
 #, python-format
 msgid "... and %d more"
@@ -1199,8 +1205,10 @@ msgstr "日付として解析する列のリスト(カンマ区切り)"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "ファイルのアップロードを許可するスキーマのリスト(カンマ区切り)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "設定済みの Teams 送信先キーが必要です"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1212,11 +1220,13 @@ msgid ""
 "another semantic view, remove this chart from its scope."
 msgstr "ダッシュボードのフィルターまたは表示コントロールに、互換性のないセマンティック選択が含まれています。バージョン管理されたセマンティックビューでは動的なグループ化はサポートされていません。このチャートをそのコントロールのスコープから削除してください。その他のフィルターやコントロールの場合は、フィールドや保存済みの値をリセットして選択し直してください。別のセマンティックビューを対象としている場合は、このチャートをそのスコープから削除してください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
-msgstr ""
+msgstr "データベース操作に失敗しました。送信先データベースの接続をテストし、認証情報と権限を確認してください。それでも失敗する場合は、以下のリファレンスを添えて管理者に連絡してください。"
 
 msgid "A database port is required when connecting via SSH Tunnel."
 msgstr "SSHトンネル経由で接続する場合、データベースポートは必須です。"
@@ -1401,11 +1411,13 @@ msgstr "ダッシュボードの識別可能なURL"
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "粒度を考慮した [時間] 設定への参照"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
-msgstr ""
+msgstr "参照されているデータベース、スキーマ、またはテーブルが利用できません。送信先接続に存在すること、およびデータベースアカウントがそれにアクセスできることを確認してから、再試行してください。"
 
 #, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1564,20 +1576,28 @@ msgstr "非同期クエリ実行"
 msgid "AUG"
 msgstr "8月"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "AWS アクセスキー ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "AWS シークレットアクセスキー"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS access key ID"
-msgstr ""
+msgstr "AWS アクセスキー ID"
 
 msgid "AWS region, e.g. us-east-1"
 msgstr "AWS リージョン（例: us-east-1）"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS secret access key"
-msgstr ""
+msgstr "AWS シークレットアクセスキー"
 
 msgid "Aborted"
 msgstr "中止済み"
@@ -2238,7 +2258,10 @@ msgid ""
 "parent. Parent columns must be the same on every row. Child level columns"
 " must be the same on every dataset row for one child ID; otherwise the "
 "count and Load more can disagree."
-msgstr "すべてのレベルはこのデータセットから取得されます。各子行はその親にリンクされています。親列はすべての行で同じでなければなりません。子レベルの列は、1 つの子 ID についてデータセットのすべての行で同じでなければなりません。そうでない場合、件数と「さらに読み込む」の結果が一致しなくなる可能性があります。"
+msgstr ""
+"すべてのレベルはこのデータセットから取得されます。各子行はその親にリンクされています。親列はすべての行で同じでなければなりません。子レベルの列は、1"
+" つの子 ID "
+"についてデータセットのすべての行で同じでなければなりません。そうでない場合、件数と「さらに読み込む」の結果が一致しなくなる可能性があります。"
 
 msgid "All panels"
 msgstr "すべてのパネル"
@@ -3345,10 +3368,14 @@ msgstr "期間比較付きビッグナンバー"
 msgid "Big Number with Trendline"
 msgstr "トレンドライン付きビッグナンバー"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
 msgstr ""
+"プロジェクトの一覧取得中に BigQuery のクォータを超過しました。後でもう一度試すか、Google Cloud "
+"にクォータの引き上げをリクエストしてください。"
 
 msgid "Bins"
 msgstr "ビン"
@@ -4162,6 +4189,7 @@ msgstr "チャートのプロパティを更新しました"
 msgid "Chart renamed"
 msgstr "チャートの名前を変更しました"
 
+#, python-format
 msgid "Chart renamed to '%s'"
 msgstr "チャートの名前を '%s' に変更しました"
 
@@ -4224,11 +4252,13 @@ msgstr "このチャートを確認: "
 msgid "Check out this dashboard: "
 msgstr "このダッシュボードを確認: "
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
-msgstr ""
+msgstr "インポートファイルと送信先接続の設定を確認してください。問題が解決しない場合は、エラー内容とインポート時刻を添えて管理者に連絡してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -5362,9 +5392,10 @@ msgstr "保存済みチャートをすべて取得できませんでした"
 msgid "Could not find %s"
 msgstr "%s が見つかりませんでした"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
-msgstr ""
+msgstr "%(asset)s をインポートできませんでした。 %(recovery)s リファレンス: %(reference)s"
 
 msgid "Could not load SQL Lab"
 msgstr "SQL Lab を読み込めませんでした"
@@ -5381,9 +5412,10 @@ msgid ""
 " See the server logs for details."
 msgstr "この構成のメタデータを読み込めませんでした。既定のフォームを表示しています。詳細はサーバーログを参照してください。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "保存されたシークレットを読み込めませんでした: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7552,25 +7584,36 @@ msgstr "埋め込み認証に失敗しました。ゲストトークンがリク
 msgid "Embedded dashboard could not be deleted."
 msgstr "埋め込みダッシュボードを削除できませんでした。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "埋め込みゲスト認証情報"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
-msgstr ""
+msgstr "埋め込みゲスト認証情報が無効であるか、不完全です。すべての必須フィールドを入力するか、空にして埋め込みビューアを未設定の状態にしてください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
-msgstr ""
+msgstr "埋め込み認証情報のフォールバックがオフの場合、埋め込みゲスト認証情報の追加や変更はできません。保存された認証情報をそのままにするか、クリアしてください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
 msgstr ""
+"\"Impersonate logged in user\" がオンの OAuth2 "
+"を使用する接続にのみ、埋め込みゲスト認証情報が適用されます。OAuth2 "
+"クライアント情報を設定して代行を有効にするか、埋め込み認証情報をクリアしてください。"
 
 msgid "Embedding deactivated."
 msgstr "埋め込みを無効にしました。"
@@ -7795,11 +7838,15 @@ msgstr "グループの名前を入力"
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "%(dbModelName)s に必要な認証情報を入力してください"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
 msgstr ""
+"Snowflake 統合で許可されているスコープを入力してください。例: session:role:ANALYST "
+"refresh_token。ロールのスコープを指定しない場合、Snowflake はユーザーのデフォルトロールを使用します。"
 
 msgid "Enter the unique project id for your database."
 msgstr "データベースの一意なプロジェクトIDを入力してください。"
@@ -8417,9 +8464,10 @@ msgstr "スタックトレースをクリップボードにコピーできませ
 msgid "Failed to create API key"
 msgstr "APIキーの作成に失敗しました"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "API キーの作成に失敗しました: %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8673,7 +8721,9 @@ msgstr "このフィールドは必須です"
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
-msgstr "セマンティックビューに不足しているフィールド: %(invalid_columns)s。セマンティックビューから再選択してください。名前が変更されたか削除された可能性があります。"
+msgstr ""
+"セマンティックビューに不足しているフィールド: "
+"%(invalid_columns)s。セマンティックビューから再選択してください。名前が変更されたか削除された可能性があります。"
 
 msgid "File extension is not allowed."
 msgstr "このファイル拡張子は許可されていません。"
@@ -9244,8 +9294,10 @@ msgid ""
 " them permanently, or ask an admin for help."
 msgstr "「アーカイブ」に移動してアーカイブ済みアセットの復元と再関連付けを行うか、完全に削除してください。または管理者にお問い合わせください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "「Secure extra」へ移動"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9334,7 +9386,9 @@ msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
-msgstr "残りを \"Others\" としてグループ化することは、セマンティックビューではこのメトリクスに対して計算できません。オフにするか、合計、カウント、最小、または最大のメトリクスを選択してください。"
+msgstr ""
+"残りを \"Others\" "
+"としてグループ化することは、セマンティックビューではこのメトリクスに対して計算できません。オフにするか、合計、カウント、最小、または最大のメトリクスを選択してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9374,8 +9428,10 @@ msgstr "H3 列"
 msgid "HTTP Path"
 msgstr "HTTPパス"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "Druid SQL エンドポイントへの接続には HTTPS が使用されます。"
 
 #. do-not-translate
 msgid "Handlebars"
@@ -9468,11 +9524,15 @@ msgid ""
 "chart with an explicit count metric."
 msgstr "ヒストグラムはセマンティックビューではまだサポートされていません。明示的なカウントメトリクスを持つ棒グラフまたは表チャートを使用してください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ko]
+#, fuzzy
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
 "partition column, or a time range on a column with a working partition "
 "mapping, and try again."
 msgstr ""
+"このテーブルでは Hive "
+"のパーティションフィルタが必要です。パーティション列にフィルタを追加するか、パーティションマッピングが機能している列に時間範囲を指定して、もう一度やり直してください。"
 
 msgid "Home"
 msgstr "ホーム"
@@ -9531,7 +9591,9 @@ msgid ""
 "How many column group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level columns (children collapsed)."
-msgstr "初期表示で列グループレベルをいくつ展開して表示するか。すべてのレベルを表示するには「完全展開」 (0) を選択します。最上位の列のみを表示するには「1」を選択します (子は折りたたまれます)。"
+msgstr ""
+"初期表示で列グループレベルをいくつ展開して表示するか。すべてのレベルを表示するには「完全展開」 (0) "
+"を選択します。最上位の列のみを表示するには「1」を選択します (子は折りたたまれます)。"
 
 msgid "How many periods into the future do we want to predict"
 msgstr "将来の何期間分を予測するか"
@@ -9540,7 +9602,9 @@ msgid ""
 "How many row group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level rows (children collapsed)."
-msgstr "初期表示で行グループレベルをいくつ展開して表示するか。すべてのレベルを表示するには「完全展開」 (0) を選択します。最上位の行のみを表示するには「1」を選択します (子は折りたたまれます)。"
+msgstr ""
+"初期表示で行グループレベルをいくつ展開して表示するか。すべてのレベルを表示するには「完全展開」 (0) "
+"を選択します。最上位の行のみを表示するには「1」を選択します (子は折りたたまれます)。"
 
 msgid "How many top values to select"
 msgstr "上位何件を選択するか"
@@ -9585,6 +9649,8 @@ msgstr "ID"
 msgid "Id of root node of the tree."
 msgstr "ツリーのルートノードのID。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -9597,6 +9663,13 @@ msgid ""
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
 msgstr ""
+"Presto または Trino の場合、SQL Lab 内のすべてのクエリは、実行権限を持つ現在ログイン中のユーザーとして実行されます。Hive"
+" で hive.server2.enable.doAs "
+"が有効な場合、クエリはサービスアカウントとして実行されますが、hive.server2.proxy.user "
+"プロパティを介して現在ログイン中のユーザーになりすましを行います。Databricks の場合は、OAuth2 "
+"を使用して現在ログイン中のユーザーとして認証します。Snowflake または Google Sheets で、データベースに対して OAuth "
+"認証が設定されている場合は、自身の OAuth2 資格情報を使用して、現在ログイン中のユーザーとしてクエリが実行されます。Snowflake の "
+"OAuth2 接続では、組み込みのゲスト資格情報にもこれが必要です。"
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "メトリクスを指定した場合、その値に基づいて並べ替えされます"
@@ -10277,8 +10350,10 @@ msgstr "キー"
 msgid "Key Prefix"
 msgstr "キーの接頭辞"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Key pair"
-msgstr ""
+msgstr "キーペア"
 
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
@@ -11162,7 +11237,12 @@ msgid ""
 "column, so on some databases a time grain on it can fail or return wrong "
 "results; a calculated column that casts the value to a timestamp avoids "
 "this."
-msgstr "この列を、時間範囲フィルターと時間粒度に使用する時間列としてマークします。データベース内の列の型が日付またはタイムスタンプでない場合は、以下で Datetime 形式を設定してください。文字列の場合は時間範囲フィルターの値の書き方を指定し、エポック数値（epoch_s、epoch_ms、epoch_us）の場合はタイムスタンプに変換します。Datetime 形式は文字列列を変換しないため、データベースによっては時間粒度の適用が失敗したり、誤った結果を返したりすることがあります。値をタイムスタンプにキャストする計算列を使えばこの問題を回避できます。"
+msgstr ""
+"この列を、時間範囲フィルターと時間粒度に使用する時間列としてマークします。データベース内の列の型が日付またはタイムスタンプでない場合は、以下で "
+"Datetime "
+"形式を設定してください。文字列の場合は時間範囲フィルターの値の書き方を指定し、エポック数値（epoch_s、epoch_ms、epoch_us）の場合はタイムスタンプに変換します。Datetime"
+" "
+"形式は文字列列を変換しないため、データベースによっては時間粒度の適用が失敗したり、誤った結果を返したりすることがあります。値をタイムスタンプにキャストする計算列を使えばこの問題を回避できます。"
 
 msgid "Markup type"
 msgstr "マークアップの種類"
@@ -11182,8 +11262,10 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "%(partitions)s 個のパーティションにわたる %(rows)s 件のサンプル行が一致しました"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "クエリを実行するためのクラスターをマテリアライズします。"
 
 msgid "Matrixify"
 msgstr "マトリックス化"
@@ -11853,10 +11935,14 @@ msgstr "データベースに名前を付けてください"
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "フォルダーに名前を付けます。後で編集する場合はフォルダー名をクリックしてください"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
+"名前付きインスタンスをホストとして入力することはできません。ホストとインスタンスがリッスンしているポートのみを入力するか、代わりに "
+"SQLAlchemy URI で接続してください。"
 
 msgid "Native filter column is required"
 msgstr "ネイティブフィルターの列が必要です"
@@ -12066,8 +12152,10 @@ msgstr "検索条件に一致するデータベースはありません"
 msgid "No description available."
 msgstr "説明はありません。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "このシークレットに利用可能な末尾はありません。"
 
 msgid "No entities have this tag currently assigned"
 msgstr "現在、このタグが割り当てられているエンティティはありません"
@@ -12686,9 +12774,10 @@ msgstr "単一のクエリのみをサポートしています"
 msgid "Only the default catalog is supported for this connection"
 msgstr "この接続では既定のカタログのみがサポートされています"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
-msgstr ""
+msgstr "%s 文字以上の長さを持つシークレットの末尾のみが表示されます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -12800,11 +12889,12 @@ msgstr "演算子"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "集計「%(name)s」に対する演算子が定義されていません"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
-msgstr ""
+msgstr "Opteryx がクライアント資格情報を拒否しました: %(detail)s。クライアント ID とシークレットを確認してください。"
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
@@ -12846,7 +12936,9 @@ msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
-msgstr "その値でゲージ軸の終端を設定する任意のメトリクス (例: 目標や容量)。数値を返す場合は最大値を上書きします。グループ化すると、すべてのゲージが1つの軸を共有するため、グループ全体の最大値が使用されます。"
+msgstr ""
+"その値でゲージ軸の終端を設定する任意のメトリクス (例: "
+"目標や容量)。数値を返す場合は最大値を上書きします。グループ化すると、すべてのゲージが1つの軸を共有するため、グループ全体の最大値が使用されます。"
 
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
@@ -13166,8 +13258,10 @@ msgstr "貼り付け"
 msgid "Paste Private Key here"
 msgstr "秘密鍵をここに貼り付けてください"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "「Secure extra」に新しいトークンを貼り付け、「完了」をクリックしてください。"
 
 msgid "Paste content of service credentials JSON file here"
 msgstr "サービス認証情報JSONファイルの内容をここに貼り付けてください"
@@ -13258,7 +13352,9 @@ msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
-msgstr "ページ分割された表の行数制限を超える割合計算は、このデータソースでは最大 %(max_rows)s 行まで計算できます。行数制限を下げるか、すべてのレコードに対して割合を計算してください。"
+msgstr ""
+"ページ分割された表の行数制限を超える割合計算は、このデータソースでは最大 %(max_rows)s "
+"行まで計算できます。行数制限を下げるか、すべてのレコードに対して割合を計算してください。"
 
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
@@ -13317,7 +13413,9 @@ msgid ""
 "Pick a color for each interval band defined above by its upper bound. "
 "Charts saved with the legacy 1-indexed \"Interval colors\" text field "
 "keep following the chosen color scheme until an interval color is edited."
-msgstr "上限で定義された各区間バンドの色を選択します。従来の 1 始まりの「Interval colors」テキストフィールドで保存されたチャートは、区間の色が編集されるまで選択したカラースキームに従い続けます。"
+msgstr ""
+"上限で定義された各区間バンドの色を選択します。従来の 1 始まりの「Interval "
+"colors」テキストフィールドで保存されたチャートは、区間の色が編集されるまで選択したカラースキームに従い続けます。"
 
 msgid "Pick a dimension from which categorical colors are defined"
 msgstr "カテゴリー色を定義するためのディメンションを選択"
@@ -13743,11 +13841,15 @@ msgstr "秘密鍵とパスワード"
 msgid "Private Key Password"
 msgstr "秘密鍵のパスワード"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "秘密鍵 (PEM)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "秘密鍵のパスフレーズ (任意)"
 
 msgid "Proceed"
 msgstr "進む"
@@ -13948,8 +14050,10 @@ msgstr "生のエポック変換ではパーティションバケットが指定
 msgid "Raw records"
 msgstr "未加工レコード"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "接続先を変更する場合は、アクセストークンを再入力してください。"
 
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
@@ -13966,8 +14070,10 @@ msgstr "フィールドを再選択"
 msgid "Re-pick fields for this chart"
 msgstr "このチャートのフィールドを再選択"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "トークンの exp クレームから読み取ります。"
 
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
@@ -13977,7 +14083,9 @@ msgstr "区間の境界を軸範囲に対する割合として読み取ります
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
-msgstr "範囲を各行のターゲットに対する割合として読み取ります (例: 50,90,120)。これにより、帯が各行に合わせて拡大縮小します。「メトリクスからターゲットを取得」が必要です。"
+msgstr ""
+"範囲を各行のターゲットに対する割合として読み取ります (例: "
+"50,90,120)。これにより、帯が各行に合わせて拡大縮小します。「メトリクスからターゲットを取得」が必要です。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14184,8 +14292,10 @@ msgstr "カスタマイズを削除"
 msgid "Remove dependency"
 msgstr "依存関係を削除"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "組み込みのゲスト資格情報を削除"
 
 msgid "Remove filter"
 msgstr "フィルターを削除"
@@ -14540,10 +14650,14 @@ msgstr "アカウントにすでにパスワードが設定されている場合
 msgid "Required to mirror range filters, including the time range."
 msgstr "時間範囲を含む範囲フィルターをミラーリングするために必要です。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
 msgstr ""
+"OAuth2 のクライアント ID とシークレット、および「Impersonate logged in user」（詳細 → "
+"セキュリティ）が必要です。"
 
 msgid "Resample"
 msgstr "リサンプリング"
@@ -14723,8 +14837,10 @@ msgstr "再試行"
 msgid "Retry fetching results"
 msgstr "結果の取得を再試行"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Retry filter"
-msgstr ""
+msgstr "フィルタを再試行"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15002,14 +15118,20 @@ msgstr "実行中"
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "全 %(block_count)s ブロック中、%(block_num)s 番目のブロックを実行中"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
 msgstr ""
+"Athena のクエリ結果が保存される S3 の場所（例: s3://my-bucket/athena-"
+"results/）。ワークグループでクエリ結果の場所が定義されている場合、または管理されたクエリ結果を使用している場合は、空のままにできます。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "S3 query results location"
-msgstr ""
+msgstr "S3 クエリ結果の場所"
 
 msgid "SAT"
 msgstr "土"
@@ -15300,7 +15422,10 @@ msgid ""
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
-msgstr "保存されたセマンティック選択は異なる ID 形式を使用しています。チャートの選択をリセットし、メトリクスとディメンションを明示的に再選択して、チャートを保存してください。表示タイトルをメンバー ID に自動的にマッピングすることはできません。"
+msgstr ""
+"保存されたセマンティック選択は異なる ID "
+"形式を使用しています。チャートの選択をリセットし、メトリクスとディメンションを明示的に再選択して、チャートを保存してください。表示タイトルをメンバー"
+" ID に自動的にマッピングすることはできません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15525,9 +15650,10 @@ msgstr "秒 %s"
 msgid "Secure extra"
 msgstr "セキュア設定"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
-msgstr ""
+msgstr "「Secure extra」は有効なJSONではないため、新しい %s をまだ保存できません。"
 
 msgid "Security"
 msgstr "セキュリティ"
@@ -17131,9 +17257,10 @@ msgid ""
 "characters."
 msgstr "ストレージキーが許可されている最大長 %(max_length)d 文字を超えています。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
-msgstr ""
+msgstr "%s に保存されています。上記の 「Secure extra」 の編集内容は、保存されるまで反映されません。"
 
 msgid "Stream"
 msgstr "ストリーム"
@@ -17291,10 +17418,14 @@ msgstr "Superset 埋め込み用 SDK ドキュメント。"
 msgid "Superset chart"
 msgstr "Superset チャート"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
 msgstr ""
+"Superset "
+"がデータベースに接続できませんでした。ホスト、ポート、ネットワークアクセス、およびデータベースの可用性を確認してから、インポートを再試行してください。"
 
 msgid "Superset docs link"
 msgstr "Superset ドキュメントへのリンク"
@@ -17673,7 +17804,9 @@ msgid ""
 "The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
 " received %(value)s. Enter a whole number of seconds (0 or greater) under"
 " Advanced > Performance."
-msgstr "metadata_cache_timeout の %(key)s は非負の整数でなければなりませんが、%(value)s を受け取りました。「Advanced > Performance」で 0 以上の整数（秒）を入力してください。"
+msgstr ""
+"metadata_cache_timeout の %(key)s は非負の整数でなければなりませんが、%(value)s "
+"を受け取りました。「Advanced > Performance」で 0 以上の整数（秒）を入力してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17777,11 +17910,15 @@ msgstr ""
 "          ノードは段階を表し、値のフローを示すリンクで接続されます。\n"
 "          ノードの高さは視覚化されたメトリクスに対応しており、値の分布と変化を明確に表現します。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
 msgstr ""
+"Snowflake "
+"への接続を確立できませんでした。アカウント識別子、接続先アドレス、ネットワークアクセス、および認証設定を確認してから、インポートを再試行してください。"
 
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL に dataset_id または slice_id パラメーターがありません。"
@@ -17791,7 +17928,9 @@ msgid ""
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
-msgstr "X 軸は SQL 式であるため、時間範囲フィルターは自動的には適用されません。時間フィルターがない場合、クエリはテーブル全体をスキャンする可能性があります。読み取る行を制限するには、フィルターセクションでデータセットの時間列にフィルターを追加してください。"
+msgstr ""
+"X 軸は SQL "
+"式であるため、時間範囲フィルターは自動的には適用されません。時間フィルターがない場合、クエリはテーブル全体をスキャンする可能性があります。読み取る行を制限するには、フィルターセクションでデータセットの時間列にフィルターを追加してください。"
 
 msgid "The X-axis is not on the filters list"
 msgstr "X軸がフィルターリストに含まれていません"
@@ -17839,7 +17978,9 @@ msgid ""
 "The asset configuration is invalid. Review this file's fields and "
 "references. Re-export the assets from a compatible Superset version, then"
 " retry with the new file."
-msgstr "アセットの設定が無効です。このファイルのフィールドと参照を確認してください。互換性のある Superset のバージョンからアセットを再エクスポートし、新しいファイルで再試行してください。"
+msgstr ""
+"アセットの設定が無効です。このファイルのフィールドと参照を確認してください。互換性のある Superset "
+"のバージョンからアセットを再エクスポートし、新しいファイルで再試行してください。"
 
 msgid "The background color of the charts."
 msgstr "チャートの背景色"
@@ -17849,7 +17990,9 @@ msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
 "export the dashboard with its dependencies from a compatible Superset "
 "version, then retry."
-msgstr "バンドルに、インポートされたアセットが必要とする %(asset_type)s が含まれていません。互換性のある Superset のバージョンから依存関係を含めてダッシュボードを再エクスポートし、再試行してください。"
+msgstr ""
+"バンドルに、インポートされたアセットが必要とする %(asset_type)s が含まれていません。互換性のある Superset "
+"のバージョンから依存関係を含めてダッシュボードを再エクスポートし、再試行してください。"
 
 msgid "The canvas changed since this draft started; start a new draft."
 msgstr "この下書きの開始後にキャンバスが変更されています。新しい下書きを開始してください。"
@@ -17988,7 +18131,9 @@ msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
-msgstr "カスタム SQL 式 %(expression)s をこのデータセットのデータベースに対して実行できませんでした: %(error)s。このデータベースがサポートする列と関数のみを使用しているか確認してください。"
+msgstr ""
+"カスタム SQL 式 %(expression)s をこのデータセットのデータベースに対して実行できませんでした: "
+"%(error)s。このデータベースがサポートする列と関数のみを使用しているか確認してください。"
 
 msgid "The dashboard has been saved"
 msgstr "ダッシュボードを保存しました"
@@ -18011,32 +18156,40 @@ msgid ""
 "be previewed"
 msgstr "このバージョンの作成元となったデータは利用できなくなったため、プレビューできません"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
-msgstr ""
+msgstr "データベースの TLS 接続に失敗しました。管理者に証明書と接続のセキュリティ設定を確認してもらい、再度試行してください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
-msgstr ""
+msgstr "データベースアカウントに必要な権限がありません。データベース管理者に、必要なデータベース、スキーマ、およびテーブルへのアクセス権を付与するよう依頼してから、再度試行してください。"
 
 msgid "The database columns that contains lines information"
 msgstr "線情報を含むデータベース列"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
-msgstr ""
+msgstr "データベース接続がタイムアウトしました。データベースの可用性とネットワークアクセスを確認してから、インポートを再試行してください。"
 
 msgid "The database could not be found"
 msgstr "データベースが見つかりませんでした"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
-msgstr ""
+msgstr "データベースドライバーをロードできませんでした。管理者に必要なドライバーをインストールしてもらい、インポートを再試行してください。"
 
 msgid "The database is currently running too many queries."
 msgstr "データベースで現在実行中のクエリが多すぎます。"
@@ -18049,16 +18202,20 @@ msgid ""
 "administrator for further assistance or try again."
 msgstr "このクエリで参照されているデータベースが見つかりませんでした。管理者に問い合わせるか、再度お試しください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
-msgstr ""
+msgstr "データベースが接続資格情報を拒否したか、必要な接続詳細が不足しています。データベースの認証設定を確認して接続テストを行い、インポートを再試行してください。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
-msgstr ""
+msgstr "データベースに承認が必要です。データベース接続を開き、その認証プロバイダーでサインインしてから、インポートを再試行してください。"
 
 msgid "The database returned an unexpected error."
 msgstr "データベースが予期しないエラーを返しました。"
@@ -18076,7 +18233,9 @@ msgstr "データベースが見つかりませんでした。"
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
-msgstr "データセット \"%(table)s\" は存在しないか、このクライアントには表示されません。データセットは workspace.collection.dataset という名前です。"
+msgstr ""
+"データセット \"%(table)s\" は存在しないか、このクライアントには表示されません。データセットは "
+"workspace.collection.dataset という名前です。"
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "このチャートに関連付けられたデータセットはもう存在しません"
@@ -18161,17 +18320,23 @@ msgid ""
 "-1 to bypass the cache."
 msgstr "キャッシュが無効になるまでの秒数。-1 に設定するとキャッシュをバイパスします。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
 msgstr ""
+"埋め込みゲストの秘密鍵を読み取れませんでした。PEM "
+"形式の秘密鍵と正しいパスフレーズを入力してください（暗号化されていない鍵の場合はパスフレーズを空にしてください）。"
 
 msgid "The encoding format of the lines"
 msgstr "線のエンコード形式"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "シークレットが短すぎるため、末尾が非表示になっています。"
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -18391,22 +18556,25 @@ msgstr "GetCapabilities で記述されているレイヤー名"
 msgid "The name of the rule must be unique"
 msgstr "ルール名は一意である必要があります"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "新しい %s は %s に期限が切れます。「完了」をクリックして保存してください。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "保存されていない新しい %s は %s に期限が切れました。"
 
 #, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
 msgstr[0] "新しい未保存の %s は %s 日後（%s）に有効期限が切れます。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "保存されていない新しい %s は、本日 %s に期限が切れます。"
 
 msgid "The number color \"steps\""
 msgstr "数字の色「ステップ数」"
@@ -18453,12 +18621,15 @@ msgid_plural "The following parameters in your query are undefined: %(parameters
 msgstr[0] "クエリ内のパラメーター %(parameters)s が定義されていません。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ko]
 #, fuzzy, python-format
 msgid ""
 "The partition column cannot be a calculated column whose expression uses "
 "Jinja templating. %(name)s is templated, so the predicate mirrored onto "
 "it could not be rendered."
 msgstr ""
+"パーティション列は、Jinja テンプレートを使用する式を含む計算列にすることはできません。%(name)s "
+"はテンプレート化されているため、そこにミラーリングされた述語をレンダリングできませんでした。"
 
 #, python-format
 msgid ""
@@ -18532,7 +18703,13 @@ msgid ""
 "format, put `epoch_s`, `epoch_ms` or `epoch_us`. If no pattern is "
 "specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
-msgstr "タイムスタンプ形式のパターン。文字列の場合は [Python datetime string pattern](%(python_url)s) 式を使用し、辞書順と時系列順が一致するよう [ISO 8601](%(iso_url)s) 標準に従う必要があります。タイムスタンプ形式が ISO 8601 標準に従っていない場合は、文字列を日付またはタイムスタンプに変換する式と型を定義する必要があります。現在、タイムゾーンはサポートされていません。時間がエポック形式で保存されている場合は `epoch_s`、`epoch_ms`、`epoch_us` のいずれかを入力してください。パターンが指定されていない場合は、extra パラメーターによるデータベース/列名ごとの任意のデフォルトにフォールバックします。"
+msgstr ""
+"タイムスタンプ形式のパターン。文字列の場合は [Python datetime string pattern](%(python_url)s) "
+"式を使用し、辞書順と時系列順が一致するよう [ISO 8601](%(iso_url)s) 標準に従う必要があります。タイムスタンプ形式が ISO"
+" 8601 "
+"標準に従っていない場合は、文字列を日付またはタイムスタンプに変換する式と型を定義する必要があります。現在、タイムゾーンはサポートされていません。時間がエポック形式で保存されている場合は"
+" `epoch_s`、`epoch_ms`、`epoch_us` のいずれかを入力してください。パターンが指定されていない場合は、extra "
+"パラメーターによるデータベース/列名ごとの任意のデフォルトにフォールバックします。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18653,6 +18830,7 @@ msgid ""
 "rendered size is this value multiplied by Point Radius Scale."
 msgstr "ポイントフィーチャの半径は以下の単位で指定されたものとなります。最終的にレンダリングされるサイズは、この値に「ポイント半径スケール」を乗じたものになります。"
 
+#, python-format
 msgid "The remaining %s will be moved to Recently Archived."
 msgstr "残りの %s は「アーカイブ」に移動されます。"
 
@@ -18752,7 +18930,9 @@ msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
-msgstr "選択した %(type)s は %(charts)s と %(dashboards)s にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
+msgstr ""
+"選択した %(type)s は %(charts)s と %(dashboards)s "
+"にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -18816,18 +18996,20 @@ msgstr "正方形セルのサイズ (ピクセル単位)"
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "すべてのサイズを計算する際の基準となる傾き。「線形」のみで使用"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "保存された %s は %s に期限が切れました。"
 
 #, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
 msgstr[0] "保存済みの %s は %s 日後（%s）に有効期限が切れます。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "保存された %s は本日 %s に期限が切れます。"
 
 msgid "The submitted payload failed validation."
 msgstr "送信されたペイロードの検証に失敗しました。"
@@ -18905,13 +19087,15 @@ msgstr "各ブロックの時間単位。domain_granularity より小さく、�
 msgid "The time unit used for the grouping of blocks"
 msgstr "ブロックのグループ化に使用される時間単位"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "トークンは %s に期限が切れました。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "トークンは %s に期限が切れます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18974,7 +19158,10 @@ msgid ""
 "Mirrored filters on this mapping would fail at the database. Return a "
 "value compatible with %(type)s; use an explicit CAST in the transform if "
 "appropriate."
-msgstr "変換が %(column)s に対して %(returned)s を返しました。これは %(kind)s です。このマッピングへのミラーリングされたフィルターはデータベースで失敗します。%(type)s と互換性のある値を返してください。必要に応じて変換で明示的な CAST を使用してください。"
+msgstr ""
+"変換が %(column)s に対して %(returned)s を返しました。これは %(kind)s "
+"です。このマッピングへのミラーリングされたフィルターはデータベースで失敗します。%(type)s "
+"と互換性のある値を返してください。必要に応じて変換で明示的な CAST を使用してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19041,6 +19228,7 @@ msgid ""
 "query. Defaults to the \"Run as\" user."
 msgstr "アラート条件のクエリを実行する際に、そのデータベース認証情報が使用されるユーザーです。既定は「実行ユーザー」です。"
 
+#, python-format
 msgid ""
 "The user whose permissions and database credentials are used to render "
 "this %s. Application default uses ALERT_REPORTS_EXECUTORS. Only admins "
@@ -19111,12 +19299,16 @@ msgstr "サービスのバージョン"
 msgid "The view configuration must be a JSON object."
 msgstr "ビューの設定はJSONオブジェクトである必要があります。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The virtual dataset query could not be safely parsed, so the tables it "
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
 msgstr ""
+"仮想データセットのクエリを安全に解析できなかったため、参照されているテーブルを解決できません。テーブルを明示的に修飾し、動的SQLやデフォルトのスキーマを変更するステートメント（例:"
+" USE、search_path）を避けてください。"
 
 msgid "The visible title of the layer"
 msgstr "表示されるレイヤーのタイトル"
@@ -19466,11 +19658,13 @@ msgstr "選択したクエリ「%s」のプレビュー中に問題が発生し�
 msgid "There was an issue previewing the selected query. %s"
 msgstr "選択したクエリのプレビュー中に問題が発生しました。 %s"
 
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived and may be permanently "
 "deleted on the next cleanup run."
 msgstr "これらの%(type)sは「アーカイブ」に移動され、次回のクリーンアップ実行時に完全に削除される場合があります。"
 
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived. You can recover them "
 "there within %(days)s day."
@@ -19479,6 +19673,7 @@ msgid_plural ""
 "there within %(days)s days."
 msgstr[0] "これらの%(type)sは「アーカイブ」に移動されます。%(days)s日以内であればそこから復元できます。"
 
+#, python-format
 msgid ""
 "These %(type)s will be moved to Recently Archived. You can recover them "
 "there."
@@ -19498,7 +19693,9 @@ msgstr "この%(schedule)sは別のユーザーとして実行されます。内
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
-msgstr "この %(type)s は %(charts)s と %(dashboards)s にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
+msgstr ""
+"この %(type)s は %(charts)s と %(dashboards)s "
+"にリンクされています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19507,11 +19704,13 @@ msgid ""
 "charts unavailable until it is recovered."
 msgstr "この%(type)sは%(charts)sで使用されています。アーカイブすると、復元されるまで依存するチャートが利用できなくなります。"
 
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived and may be permanently "
 "deleted on the next cleanup run."
 msgstr "この%(type)sは「アーカイブ」に移動され、次回のクリーンアップ実行時に完全に削除される場合があります。"
 
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived. You can recover it "
 "there within %(days)s day."
@@ -19520,6 +19719,7 @@ msgid_plural ""
 "there within %(days)s days."
 msgstr[0] "この%(type)sは「アーカイブ」に移動されます。%(days)s日以内であればそこから復元できます。"
 
+#, python-format
 msgid ""
 "This %(type)s will be moved to Recently Archived. You can recover it "
 "there."
@@ -19586,12 +19786,17 @@ msgid ""
 "mydatabase.com)."
 msgstr "これは IP アドレス (例: 127.0.0.1) またはドメイン名 (例: mydatabase.com) です。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
 msgstr ""
+"これはIPアドレス（例: 127.0.0.1）またはドメイン名（例: "
+"mydatabase.com）のいずれかです。名前付きインスタンス（host\\INSTANCE）の場合は、ここにホストのみを入力し、その下のインスタンスがリッスンしているポートを入力するか、代わりに"
+" SQLAlchemy URI で接続してください。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -19734,11 +19939,15 @@ msgstr "この列には日付/時刻情報が含まれている必要があり�
 msgid "This comparison time range is empty."
 msgstr "この比較時間範囲は空です。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
 msgstr ""
+"この接続には埋め込みゲスト認証情報が保存されます。これは \"Impersonate logged in user\" "
+"がオンの場合にのみ適用されます。なりすましをオフにする前に、埋め込み認証情報をクリアしてください。"
 
 msgid ""
 "This control filters the whole chart based on the selected time range. "
@@ -19796,7 +20005,9 @@ msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
-msgstr "このダッシュボードは下書きです。スケジュールは \"%s\" として実行されます。共有する準備ができたらダッシュボードを公開するか、\"%s\" をダッシュボード編集者として追加してください。下書きのダッシュボードには管理者またはダッシュボード編集者が必要です。"
+msgstr ""
+"このダッシュボードは下書きです。スケジュールは \"%s\" として実行されます。共有する準備ができたらダッシュボードを公開するか、\"%s\" "
+"をダッシュボード編集者として追加してください。下書きのダッシュボードには管理者またはダッシュボード編集者が必要です。"
 
 msgid "This dashboard is managed externally, and can't be edited in Superset"
 msgstr "このダッシュボードは外部で管理されているため、Superset では編集できません"
@@ -19944,7 +20155,9 @@ msgstr "このフィールドは、メトリクスをチャートに紐付ける
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
-msgstr "このファイルはサポートされているダッシュボードのエクスポートではありません。互換性のある Superset のバージョンからダッシュボードを再エクスポートし、新しい ZIP ファイルで再試行してください。"
+msgstr ""
+"このファイルはサポートされているダッシュボードのエクスポートではありません。互換性のある Superset "
+"のバージョンからダッシュボードを再エクスポートし、新しい ZIP ファイルで再試行してください。"
 
 msgid "This filter already exist on the report"
 msgstr "このフィルターは既にレポート内に存在します"
@@ -20123,7 +20336,9 @@ msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
-msgstr "このレポートは %(username)s として実行されますが、そのユーザーはこの %(kind)s にアクセスできません。そのユーザーがアクセスできる %(kind)s を選択するか、管理者に実行アカウントのアクセス権の更新を依頼してください。"
+msgstr ""
+"このレポートは %(username)s として実行されますが、そのユーザーはこの %(kind)s "
+"にアクセスできません。そのユーザーがアクセスできる %(kind)s を選択するか、管理者に実行アカウントのアクセス権の更新を依頼してください。"
 
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
@@ -20566,8 +20781,10 @@ msgstr "凡例の「すべて/反転」ボタンの表示/非表示を切り替�
 msgid "Token Request URI"
 msgstr "トークンリクエスト URI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "トークンが期限切れか、まもなく期限切れになります"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21411,9 +21628,8 @@ msgid ""
 "results — e.g. the median of a set of per-store averages. Query limits "
 "apply before a result aggregation runs."
 msgstr ""
-"セルと集計には各メトリクス自身の定義を使用する (SIP-216 以降の既定) "
-"か、メトリクス自身のグループ化された結果に対して再度集計します (例: "
-"店舗ごとの平均値のセットの中央値)。クエリの制限は、結果の集計が実行される前に適用されます。"
+"セルと集計には各メトリクス自身の定義を使用する (SIP-216 以降の既定) か、メトリクス自身のグループ化された結果に対して再度集計します "
+"(例: 店舗ごとの平均値のセットの中央値)。クエリの制限は、結果の集計が実行される前に適用されます。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21463,6 +21679,8 @@ msgid ""
 " from the pluginʼs package.json"
 msgstr "プラグインを識別するために内部的に使用されます。プラグインの package.json にあるパッケージ名を設定してください"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Used only when a dashboard is viewed through an embedded guest token. "
 "Every embedded viewer of this connection queries as this one user, so it "
@@ -21470,6 +21688,8 @@ msgid ""
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
 msgstr ""
+"ダッシュボードが埋め込みゲストトークンを通じて表示される場合にのみ使用されます。この接続のすべての埋め込みビューアはこの単一のユーザーとしてクエリを実行するため、それらのダッシュボードが必要とする最小限のアクセス権を持つ専用アカウントである必要があります。ログイン済みのユーザーには影響を与えず、引き続き"
+" OAuth2 を介して個別に認証されます。"
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -22387,8 +22607,10 @@ msgstr "ワードクラウド"
 msgid "Word Rotation"
 msgstr "単語の回転"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Work Group"
-msgstr ""
+msgstr "ワークグループ"
 
 msgid "Working"
 msgstr "処理中"
@@ -23392,9 +23614,10 @@ msgstr "データ接続"
 msgid "database"
 msgstr "データベース"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "データベース \"%(name)s\" (%(file)s)"
 
 msgid "databases"
 msgstr "データベース"
@@ -23442,8 +23665,10 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "deck.gl グリッド"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "deck.gl H3 Hexagon"
-msgstr ""
+msgstr "deck.gl H3 Hexagon"
 
 msgid "deck.gl Heatmap"
 msgstr "deck.gl ヒートマップ"
@@ -23502,17 +23727,23 @@ msgstr "例: ********"
 msgid "e.g. 127.0.0.1"
 msgstr "例: 127.0.0.1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 1433"
-msgstr ""
+msgstr "例: 1433"
 
 msgid "e.g. 5432"
 msgstr "例: 5432"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "例: 8082 (ルーターの場合は 8888)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
-msgstr ""
+msgstr "例: AKIAIOSFODNN7EXAMPLE"
 
 msgid "e.g. AccountAdmin"
 msgstr "例: AccountAdmin"
@@ -23526,8 +23757,10 @@ msgstr "例: compute_wh"
 msgid "e.g. default"
 msgstr "例: default"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "例: embedded_viewer"
 
 msgid "e.g. hive_metastore"
 msgstr "例: hive_metastore"
@@ -23535,20 +23768,28 @@ msgstr "例: hive_metastore"
 msgid "e.g. param1=value1&param2=value2"
 msgstr "例: param1=value1&param2=value2"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. primary"
-msgstr ""
+msgstr "例: primary"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "例: quickstart"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "例: s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "例: sql/protocolv1/o/12345"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "例: us-east-1"
 
 msgid "e.g. world_population"
 msgstr "例: world_population"
@@ -23716,7 +23957,9 @@ msgstr "偽 (False) である"
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
-msgstr "%s 件のチャートと %s 件のダッシュボードにリンクされています。続行してもよろしいですか？データセットを削除すると、それらのオブジェクトが壊れます。"
+msgstr ""
+"%s 件のチャートと %s "
+"件のダッシュボードにリンクされています。続行してもよろしいですか？データセットを削除すると、それらのオブジェクトが壊れます。"
 
 #, python-format
 msgid ""

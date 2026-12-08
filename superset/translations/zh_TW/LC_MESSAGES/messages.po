@@ -219,13 +219,15 @@ msgstr "% 佔列總計"
 msgid "% of total"
 msgstr "% 顯示總計"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s of %(parent)s %(id)s"
-msgstr ""
+msgstr "%(parent)s %(id)s 的 %(children)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(children)s shown per %(parent)s"
-msgstr ""
+msgstr "每 %(parent)s 顯示 %(children)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -255,23 +257,27 @@ msgstr[0] "%(count)s 個相依資產已封存。"
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr "出於安全原因，%(dialect)s SQLite 資料庫不能用作數據源。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "%(engine)s doesn't support partition filter mapping, so charts won't "
 "mirror filters onto the partition column."
-msgstr ""
+msgstr "%(engine)s 不支援分區過濾器映射，因此圖表不會將過濾器反映到分區列。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "%(file)s (database \"%(name)s\")"
-msgstr ""
+msgstr "%(file)s (資料庫 \"%(name)s\")"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ca, de, fr, it,
+# ja, ko, lv, mi, pt, ro, ru, sl, sr, sr_Latn, uk]
 #. i18n: %(firstSuggestions)s is a comma-separated list of every suggested
 #. parameter name except the last one, which is %(lastSuggestion)s.
-#, python-format
+#, fuzzy, python-format
 msgid ""
 "%(firstSuggestions)s or %(lastSuggestion)s instead of "
 "\"%(undefinedParameter)s\"?"
-msgstr ""
+msgstr "%(firstSuggestions)s 或 %(lastSuggestion)s 而不是 \"%(undefinedParameter)s\"？"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -279,9 +285,10 @@ msgstr ""
 msgid "%(label)s file"
 msgstr "%(label)s 檔案"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(loaded)s of %(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s 中的 %(loaded)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -344,9 +351,10 @@ msgid "%(num)d second"
 msgid_plural "%(num)d seconds"
 msgstr[0] "%(num)d 秒"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(number)s %(name)s"
-msgstr ""
+msgstr "%(number)s %(name)s"
 
 #, python-format
 msgid "%(object)s does not exist in this database."
@@ -367,11 +375,12 @@ msgid ""
 "constraints."
 msgstr "%(prefix)s結果因記憶體限制已截斷至 %(row_count)s 筆。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "%(reason)s Ask the asset owner or an administrator for the required "
 "access, then retry."
-msgstr ""
+msgstr "%(reason)s 請向資產所有者或管理員請求所需的存取權限，然後重試。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -386,18 +395,20 @@ msgstr "%(report_type)s 排程頻率超過限制。請設定每次執行最短�
 msgid "%(rows)d rows returned"
 msgstr "返回了 %(rows)d 行"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(start)s to %(end)s of %(total)s"
-msgstr ""
+msgstr "%(total)s 中的 %(start)s 到 %(end)s"
 
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr "用 %(suggestion)s 替换 \"%(undefinedParameter)s\" 嗎？"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%(total)s %(children)s"
-msgstr ""
+msgstr "%(total)s %(children)s"
 
 #, python-format
 msgid ""
@@ -413,26 +424,30 @@ msgstr ""
 msgid "%s %s"
 msgstr "%s%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Bot installation required)"
-msgstr ""
+msgstr "%s (需要安裝機器人)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Draft)"
-msgstr ""
+msgstr "%s (草稿)"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (Unavailable)"
-msgstr ""
+msgstr "%s (不可用)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "%s (copy from %s)"
 msgstr "%s（複製自 %s）"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s (semantic view, not selectable)"
-msgstr ""
+msgstr "%s (語義檢視，不可選擇)"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh]
@@ -534,9 +549,10 @@ msgstr[0] "%s 個受影響的圖表"
 msgid "%s aggregates(s)"
 msgstr "%s 聚合"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s change(s)"
-msgstr ""
+msgstr "%s 個變更"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -588,17 +604,20 @@ msgid "%s dependent asset is one you can't see. Ask an admin for help."
 msgid_plural "%s dependent assets are ones you can't see. Ask an admin for help."
 msgstr[0] "有 %s 個相依資產是您無法查看的。請向管理員尋求協助。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s details"
-msgstr ""
+msgstr "%s 詳細資訊"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expired"
-msgstr ""
+msgstr "%s 已過期"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s expires soon"
-msgstr ""
+msgstr "%s 即將過期"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -615,9 +634,10 @@ msgstr[0] "%s 小時前"
 msgid "%s imported"
 msgstr "已匯入 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s is required"
-msgstr ""
+msgstr "%s 為必填"
 
 #, python-format
 msgid "%s item"
@@ -743,13 +763,15 @@ msgstr "已選取「%s」分頁"
 msgid "%s updated"
 msgstr "已更新 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · ascending"
-msgstr ""
+msgstr "%s · 升冪"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "%s · descending"
-msgstr ""
+msgstr "%s · 降序"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -888,8 +910,10 @@ msgid ""
 "\n"
 msgstr "--  注意：除非您保存查詢，否則如果清除 cookie 或更改瀏覽器時，這些選項卡將不會保留。\n"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "-----BEGIN PRIVATE KEY-----"
-msgstr ""
+msgstr "-----BEGIN PRIVATE KEY-----"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, es, sr,
 # sr_Latn]
@@ -1317,8 +1341,10 @@ msgstr "應作為日期解析的列的逗號分隔列表。"
 msgid "A comma-separated list of schemas that files are allowed to upload to."
 msgstr "允許以逗號分割的 CSV 文件上傳"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "A configured Teams destination key is required"
-msgstr ""
+msgstr "需要已配置的 Teams 目標金鑰"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1330,11 +1356,13 @@ msgid ""
 "another semantic view, remove this chart from its scope."
 msgstr "儀表板篩選器或顯示控制項含有不相容的語意選取項目。版本化語意檢視不支援動態分組；請將此圖表從該控制項的範圍中移除。對於其他篩選器或控制項，請重設並重新選取欄位或已儲存的值。若其目標為另一個語意檢視，請將此圖表從其範圍中移除。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A database operation failed. Test the destination database connection and"
 " check its credentials and permissions. If it still fails, contact an "
 "administrator with the reference below."
-msgstr ""
+msgstr "資料庫操作失敗。請測試目標資料庫連線，並檢查其憑證與權限。如果仍然失敗，請聯繫管理員並提供下方的參考資訊。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -1556,11 +1584,13 @@ msgstr "為看板生成一個可讀的 URL"
 msgid "A reference to the [Time] configuration, taking granularity into account"
 msgstr "對 [時間] 配置的引用，會將粒度考慮在内"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "A referenced database, schema, or table is unavailable. Check that it "
 "exists in the destination connection and that the database account can "
 "access it, then retry."
-msgstr ""
+msgstr "引用的資料庫、架構或資料表無法使用。請檢查其是否存在於目標連線中，且資料庫帳戶是否可以存取，然後重試。"
 
 #, fuzzy, python-format
 msgid "A report named \"%(name)s\" already exists"
@@ -1578,8 +1608,10 @@ msgstr "可重複使用的資料集將與您的圖表一同儲存。"
 msgid "A rule with this name already exists."
 msgstr "已存在同名的規則。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "A saved query with this name already exists"
-msgstr ""
+msgstr "已存在同名的已儲存查詢"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -1694,11 +1726,15 @@ msgstr ""
 msgid "A-Z"
 msgstr "a-z 鍵"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI"
-msgstr ""
+msgstr "AI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AI assistant"
-msgstr ""
+msgstr "AI 助手"
 
 #, fuzzy
 msgid "AND"
@@ -1741,20 +1777,30 @@ msgstr "異步執行查詢"
 msgid "AUG"
 msgstr "八月"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Access Key ID"
-msgstr ""
+msgstr "AWS Access Key ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS Secret Access Key"
-msgstr ""
+msgstr "AWS Secret Access Key"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS access key ID"
-msgstr ""
+msgstr "AWS access key ID"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "AWS region, e.g. us-east-1"
-msgstr ""
+msgstr "AWS 區域，例如 us-east-1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "AWS secret access key"
-msgstr ""
+msgstr "AWS secret access key"
 
 #, fuzzy
 msgid "Aborted"
@@ -1805,11 +1851,13 @@ msgstr "操作"
 msgid "Active"
 msgstr "啟用"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Active alerts and reports may stop delivering if their execution account "
 "is not an Admin or dashboard editor. Check the accounts running those "
 "schedules before unpublishing."
-msgstr ""
+msgstr "如果執行帳戶不是管理員或儀表板編輯者，作用中的警示與報表可能會停止傳送。在取消發佈之前，請檢查執行這些排程的帳戶。"
 
 #, fuzzy
 msgid "Actual Values"
@@ -1899,8 +1947,10 @@ msgstr "新增插件"
 msgid "Add a dataset"
 msgstr "新增數據集"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add a datasource"
-msgstr ""
+msgstr "新增資料來源"
 
 msgid "Add a new tab"
 msgstr "新增新的選項卡"
@@ -1939,8 +1989,10 @@ msgstr "新增注釋層"
 msgid "Add another notification method"
 msgstr "新增通知方法"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add at least one level."
-msgstr ""
+msgstr "請至少新增一個層級。"
 
 msgid "Add calculated columns to dataset in \"Edit datasource\" modal"
 msgstr "在 “編輯數據源” 對话框中向數據集增加計算列"
@@ -2031,14 +2083,18 @@ msgstr "增加過濾條件"
 msgid "Add group"
 msgstr "新增群組"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add interval bounds above to configure colors here."
-msgstr ""
+msgstr "在上方新增區間邊界，即可在此設定顏色。"
 
 msgid "Add item"
 msgstr "增加條件"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add level"
-msgstr ""
+msgstr "新增層級"
 
 msgid "Add metric"
 msgstr "新增指標"
@@ -2072,8 +2128,10 @@ msgstr "範圍過濾"
 msgid "Add or edit filters and controls"
 msgstr "範圍過濾"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Add ranges above to configure their colors here."
-msgstr ""
+msgstr "在上方新增範圍，即可在此設定其顏色。"
 
 #, fuzzy
 msgid "Add report"
@@ -2132,10 +2190,11 @@ msgstr "已增加"
 msgid "Added %s '%s'"
 msgstr "已新增 %s '%s'"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Added %s widget"
 msgid_plural "Added %s widgets"
-msgstr[0] ""
+msgstr[0] "已新增 %s 個小工具"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -2345,9 +2404,11 @@ msgstr ""
 msgid "Alert"
 msgstr "警報"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Alert \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "警報 \"%(alertName)s\" 觸發成功"
 
 msgid "Alert Triggered, In Grace Period"
 msgstr "告警已觸發，在寬限期内"
@@ -2362,8 +2423,10 @@ msgstr "標籤内容"
 msgid "Alert ended grace period."
 msgstr "告警已结束寬限期。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Alert execution failed. Contact the alert owner for details."
-msgstr ""
+msgstr "警報執行失敗。請聯絡警報所有者以瞭解詳細資訊。"
 
 msgid "Alert failed"
 msgstr "告警失敗"
@@ -2509,12 +2572,16 @@ msgstr "所有過濾器"
 msgid "All groupable columns"
 msgstr "所有可分組的欄位"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "All levels come from this dataset. Each child row is linked to its "
 "parent. Parent columns must be the same on every row. Child level columns"
 " must be the same on every dataset row for one child ID; otherwise the "
 "count and Load more can disagree."
 msgstr ""
+"所有層級皆來自此資料集。每個子列行皆與其父列行連結。父列行欄位在每一列行中必須相同。針對單一子 "
+"ID，子層級欄位在資料集中的每一列行中必須相同；否則計數與「載入更多」的結果可能會不一致。"
 
 msgid "All panels"
 msgstr "應用於所有面板"
@@ -2851,9 +2918,10 @@ msgstr "擷取編輯者值時發生錯誤：%s"
 msgid "An error occurred while fetching function names."
 msgstr "獲取函數名稱時出錯。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "An error occurred while fetching modifiers: %s"
-msgstr ""
+msgstr "擷取修飾符時發生錯誤：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -3040,10 +3108,12 @@ msgstr "此儀表板的匯出作業已在進行中。"
 msgid "An unexpected error occurred"
 msgstr "發生了一個錯誤"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "An unexpected error occurred. Contact an administrator with this "
 "reference and the time of the import."
-msgstr ""
+msgstr "發生非預期的錯誤。請向管理員提供此參照與匯入時間。"
 
 msgid "Anchor to"
 msgstr "锚定到"
@@ -3288,8 +3358,10 @@ msgid ""
 "to target specific components."
 msgstr "將自訂 CSS 套用至儀表板。使用類別名稱或元素選擇器以指定特定元件。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply date filter to children"
-msgstr ""
+msgstr "將日期篩選器套用至子層級"
 
 #, fuzzy
 msgid "Apply filters"
@@ -3298,8 +3370,10 @@ msgstr "應用過濾器"
 msgid "Apply metrics on"
 msgstr "應用指標到"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Apply the level 1 date range to this level's time column."
-msgstr ""
+msgstr "將第 1 層級的日期範圍套用至此層級的時間欄位。"
 
 msgid "April"
 msgstr "四月"
@@ -3353,11 +3427,13 @@ msgstr "已封存 %s 個項目；已永久刪除 %s 個語意檢視"
 msgid "Archived by"
 msgstr "封存者"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Archived charts and dashboards may still depend on this dataset, "
 "including assets you cannot view. Archiving or permanently deleting this "
 "dataset can prevent those assets from working after they are recovered."
-msgstr ""
+msgstr "已封存的圖表和儀表板可能仍依賴此資料集，包括您無法查看的資產。封存或永久刪除此資料集可能會導致這些資產在復原後無法正常運作。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3397,8 +3473,10 @@ msgstr "確定要删除選定的 %s 嗎？"
 msgid "Are you sure you want to delete the selected annotations?"
 msgstr "確定要删除選定的注释嗎？"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Are you sure you want to delete the selected canvases?"
-msgstr ""
+msgstr "您確定要刪除所選的畫布嗎？"
 
 msgid "Are you sure you want to delete the selected charts?"
 msgstr "確定要删除所選圖表嗎？"
@@ -3513,12 +3591,15 @@ msgstr "時間序列面積圖與折線圖相似，因為它們表示具有相同
 msgid "Arrow"
 msgstr "箭頭"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ask an administrator to grant you %(permission)s on %(resource)s."
-msgstr ""
+msgstr "請要求管理員授予您對 %(resource)s 的 %(permission)s 權限。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Ask the chat to add widgets to it."
-msgstr ""
+msgstr "請要求聊天視窗為其新增小工具。"
 
 #, fuzzy
 msgid "Assign a set of parameters as"
@@ -3536,21 +3617,27 @@ msgstr "相關的警示和報告"
 msgid "Asynchronous query execution"
 msgstr "異步執行查詢"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Athena work group to run queries against"
-msgstr ""
+msgstr "用於執行查詢的 Athena 工作群組"
 
 #, fuzzy
 msgid "Attribution"
 msgstr "分布"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Audit info"
-msgstr ""
+msgstr "稽核資訊"
 
 msgid "August"
 msgstr "八月"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Authentication method"
-msgstr ""
+msgstr "驗證方式"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ru, sr, sr_Latn, tr, uk]
@@ -3696,8 +3783,10 @@ msgstr "返回"
 msgid "Back to all"
 msgstr "返回到列表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Back to current"
-msgstr ""
+msgstr "回到目前"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -3739,8 +3828,10 @@ msgstr "方向"
 msgid "Base"
 msgstr "基礎"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Base background"
-msgstr ""
+msgstr "基礎背景"
 
 #, fuzzy
 msgid "Base exponent"
@@ -3825,10 +3916,12 @@ msgstr "大數字與時間段比較"
 msgid "Big Number with Trendline"
 msgstr "带趋势線的數字"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "BigQuery quota exceeded while listing projects. Please retry later or "
 "request a quota increase from Google Cloud."
-msgstr ""
+msgstr "列出專案時超出 BigQuery 配額。請稍後再試，或向 Google Cloud 申請增加配額。"
 
 #, fuzzy
 msgid "Bins"
@@ -3844,8 +3937,10 @@ msgstr "布林值"
 msgid "Block %(block_num)s out of %(block_count)s"
 msgstr "第 %(block_num)s 個區塊，共 %(block_count)s 個"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Border"
-msgstr ""
+msgstr "邊框"
 
 #, fuzzy
 msgid "Border color"
@@ -3940,8 +4035,10 @@ msgstr "Y 軸的邊界。當空時，邊界是根据數據的最小/最大值動
 msgid "Box Plot"
 msgstr "箱線圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Break"
-msgstr ""
+msgstr "換行"
 
 msgid "Breakdowns"
 msgstr "分解"
@@ -4191,10 +4288,12 @@ msgstr "計算類型"
 msgid "Calendar Heatmap"
 msgstr "時間热力圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Calendar Heatmap is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "語義檢視尚未支援日曆熱圖。請使用折線圖或長條圖。"
 
 msgid "Can not move top level tab into nested tabs"
 msgstr "無法將頂級選項卡移動到嵌套選項卡中"
@@ -4238,15 +4337,17 @@ msgstr "K線在開盤和收盤之間繪製實心實體。開高低收在最高-�
 msgid "Cannot access the query"
 msgstr "無法訪問查詢"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Cannot compute percentages over the row limit: %(column)s is not numeric."
-msgstr ""
+msgstr "無法計算超出列數限制的百分比：%(column)s 不是數字。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Cannot compute percentages over the row limit: the result has no "
 "%(columns)s column."
-msgstr ""
+msgstr "無法計算超出列數限制的百分比：結果中沒有 %(columns)s 欄。"
 
 msgid "Cannot delete a database that has datasets attached"
 msgstr "無法删除附加了數據集的資料庫"
@@ -4266,8 +4367,10 @@ msgstr ""
 "{\"confirmed_impact_token\": <token>}——然後才能刪除資料庫。還原這些資料集 (POST "
 "/api/v1/dataset/<uuid>/restore) 可保留資料集，但仍無法刪除該資料庫。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cannot delete semantic views"
-msgstr ""
+msgstr "無法刪除語義檢視"
 
 #, fuzzy
 msgid "Cannot delete system themes"
@@ -4317,23 +4420,35 @@ msgstr "無法在預設資料夾中建立巢狀資料夾"
 msgid "Cannot parse time string [%(human_readable)s]"
 msgstr "無法解析時間字符串[%(human_readable)s]"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas"
-msgstr ""
+msgstr "畫布"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be created."
-msgstr ""
+msgstr "無法建立畫布。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be deleted."
-msgstr ""
+msgstr "無法刪除畫布。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas could not be updated."
-msgstr ""
+msgstr "無法更新畫布。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvas parameters are invalid."
-msgstr ""
+msgstr "畫布參數無效。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Canvases"
-msgstr ""
+msgstr "畫布"
 
 #, fuzzy
 msgid "Captcha"
@@ -4521,23 +4636,29 @@ msgstr "修改人"
 msgid "Changed color palette"
 msgstr "已變更調色盤"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed details"
-msgstr ""
+msgstr "已變更的詳細資訊"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Changed filter on '%s'"
 msgstr "已變更 '%s' 的篩選器"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed filter scopes"
-msgstr ""
+msgstr "已變更的篩選範圍"
 
 #, fuzzy
 msgid "Changed on"
 msgstr "範圍"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changed settings"
-msgstr ""
+msgstr "已變更的設定"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -4575,8 +4696,10 @@ msgstr "更改這些設定將影響使用此數據集的所有圖表，包括其
 msgid "Changing this Dashboard is forbidden"
 msgstr "無法修改該看板"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this canvas is forbidden"
-msgstr ""
+msgstr "禁止變更此畫布"
 
 msgid "Changing this chart is forbidden"
 msgstr "禁止更改此圖表"
@@ -4622,8 +4745,10 @@ msgstr "没有權限更新此數據集"
 msgid "Changing this theme is forbidden"
 msgstr "禁止變更此主題"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Changing this widget is forbidden."
-msgstr ""
+msgstr "禁止變更此小工具。"
 
 #, fuzzy
 msgid "Character to interpret as decimal point"
@@ -4692,9 +4817,10 @@ msgstr "圖表 [%s] 已經保存"
 msgid "Chart [%s] was added to dashboard [%s]"
 msgstr "圖表 [%s] 已經增加到看板 [%s]"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Chart archived: %s"
-msgstr ""
+msgstr "圖表已封存：%s"
 
 msgid "Chart cache timeout"
 msgstr "圖表缓存超時"
@@ -4804,8 +4930,10 @@ msgstr "圖表標題"
 msgid "Chart type"
 msgstr "圖表標題"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Chart type must be a string."
-msgstr ""
+msgstr "圖表類型必須為字串。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -4855,11 +4983,13 @@ msgstr "看看這張圖表："
 msgid "Check out this dashboard: "
 msgstr "查看此看板："
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Check the import file and destination connection settings. If the problem"
 " continues, contact an administrator with the error and time of the "
 "import."
-msgstr ""
+msgstr "請檢查匯入檔案與目標連線設定。如果問題持續發生，請向管理員回報錯誤訊息及匯入時間。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4884,8 +5014,10 @@ msgstr "正在檢查使用此資料集的圖表和儀表板…"
 msgid "Checking for affected charts and dashboards…"
 msgstr "正在檢查受影響的圖表和儀表板…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Checking which charts will be removed…"
-msgstr ""
+msgstr "正在檢查將被移除的圖表..."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -4973,8 +5105,10 @@ msgstr "從現有的儀表板篩選器中選擇，並選取值以精細化您的
 msgid "Choose how many X-Axis labels to show"
 msgstr "選擇要顯示多少個 X 軸標籤"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose how many children to load at a time for each parent."
-msgstr ""
+msgstr "選擇每個父層一次要載入多少個子層。"
 
 #, fuzzy
 msgid "Choose index column"
@@ -5010,32 +5144,46 @@ msgstr "Sheet名稱"
 msgid "Choose the annotation layer type"
 msgstr "選擇注释層類型"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column at this level that matches the parent level's ID."
-msgstr ""
+msgstr "選擇此層級中與父層 ID 相符的欄位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the column that identifies an item at this level."
-msgstr ""
+msgstr "請選擇用來識別此層級項目的欄位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the columns shown in this level's table."
-msgstr ""
+msgstr "請選擇在此層級表格中顯示的欄位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Choose the date or time column that \"Apply date filter to children\" "
 "uses for this level."
-msgstr ""
+msgstr "請選擇「將日期篩選器套用至子項」在此層級所使用的日期或時間欄位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the date or time column used to filter this level."
-msgstr ""
+msgstr "請選擇用於篩選此層級的日期或時間欄位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the fields shown when an item is expanded."
-msgstr ""
+msgstr "請選擇展開項目時顯示的欄位。"
 
 #, fuzzy
 msgid "Choose the format for legend values"
 msgstr "選擇圖例值的格式"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Choose the initial row order for this level."
-msgstr ""
+msgstr "請選擇此層級的初始列順序。"
 
 #, fuzzy
 msgid "Choose the position of the legend"
@@ -5276,8 +5424,10 @@ msgstr "關閉版本歷史記錄"
 msgid "Closing value for each period."
 msgstr "每個週期的收盤值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Cluster"
-msgstr ""
+msgstr "叢集"
 
 msgid "Cluster label aggregator"
 msgstr "聚類標籤聚合器"
@@ -5427,19 +5577,25 @@ msgstr "圖表右側長條的顏色"
 msgid "Color for breakpoint"
 msgstr "桶分割點"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for decrease"
-msgstr ""
+msgstr "減少時的顏色"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Color for increase"
-msgstr ""
+msgstr "增加時的顏色"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for interval up to %s"
-msgstr ""
+msgstr "到 %s 為止的區間顏色"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Color for range up to %s"
-msgstr ""
+msgstr "到 %s 為止的範圍顏色"
 
 msgid "Color metric"
 msgstr "颜色指標"
@@ -5460,15 +5616,19 @@ msgstr "配色方案"
 msgid "Color scheme: %s"
 msgstr "色彩配置：%s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric decreased from the "
 "comparison value. Defaults to red."
-msgstr ""
+msgstr "當指標低於比較值時，箭頭與符號所使用的顏色。預設為紅色。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Color used for the arrow and symbols when the metric increased from the "
 "comparison value. Defaults to green."
-msgstr ""
+msgstr "當指標高於比較值時，箭頭與符號所使用的顏色。預設為綠色。"
 
 msgid ""
 "Color used when the close value is greater than or equal to the open "
@@ -5617,9 +5777,10 @@ msgstr "增加指標"
 msgid "Columns folder can only contain column items"
 msgstr "欄位資料夾只能包含欄位項目"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Columns mapped to the same target: %(columns)s"
-msgstr ""
+msgstr "映射到相同目標的欄位: %(columns)s"
 
 #, fuzzy, python-format
 msgid "Columns missing in dataset: %(invalid_columns)s"
@@ -5848,8 +6009,10 @@ msgstr "配置此仪表板，以便將其嵌入到外部網路應用程序中。
 msgid "Configure your how you overlay is displayed here."
 msgstr "配置如何在這里顯示您的標注。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Configured"
-msgstr ""
+msgstr "已配置"
 
 #, fuzzy
 msgid "Confirm"
@@ -5936,8 +6099,10 @@ msgstr "連線正常！"
 msgid "Contact the report owner for error details."
 msgstr "請聯絡報告擁有者以了解錯誤詳情。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Container background"
-msgstr ""
+msgstr "容器背景"
 
 #, fuzzy
 msgid "Contains"
@@ -6159,23 +6324,28 @@ msgid ""
 "Deleting them may break charts and dashboards."
 msgstr "無法檢查哪些圖表和看板依賴於所選的%s。刪除它們可能會導致圖表和看板損壞。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not check which charts will be removed. Restoring may remove charts"
 " added after this version."
-msgstr ""
+msgstr "無法檢查哪些圖表將會被移除。還原可能會移除在此版本之後新增的圖表。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Could not compute percentages over the row limit: %(error)s"
-msgstr ""
+msgstr "無法計算超過列限制的百分比: %(error)s"
 
 #, fuzzy, python-format
 msgid "Could not connect to database: \"%(database)s\""
 msgstr "不能連接到資料庫\"%(database)s\""
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Could not enrich the controls for this widget; showing the default form. "
 "See the server logs for details."
-msgstr ""
+msgstr "無法增強此小工具的控制項；將顯示預設表單。詳情請參閱伺服器日誌。"
 
 msgid "Could not fetch all saved charts"
 msgstr "無法獲取所有保存的圖表"
@@ -6185,9 +6355,10 @@ msgstr "無法獲取所有保存的圖表"
 msgid "Could not find %s"
 msgstr "找不到 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not import %(asset)s. %(recovery)s Reference: %(reference)s"
-msgstr ""
+msgstr "無法匯入 %(asset)s。%(recovery)s 參考：%(reference)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
@@ -6210,9 +6381,10 @@ msgid ""
 " See the server logs for details."
 msgstr "無法載入此設定的中繼資料；顯示預設表單。詳情請參閱伺服器日誌。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Could not load the stored secrets: %s"
-msgstr ""
+msgstr "無法載入儲存的機密：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6243,8 +6415,10 @@ msgid ""
 "user."
 msgstr "無法解析資料庫連線上要模擬的使用者。查詢未執行，因為執行查詢會以錯誤的使用者身分連線。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Could not save this schedule"
-msgstr ""
+msgstr "無法儲存此排程"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -6259,9 +6433,10 @@ msgid ""
 "shown."
 msgstr "無法驗證哪些維度相容。已顯示所有維度。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Couldn't load %s —"
-msgstr ""
+msgstr "無法載入 %s —"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6316,8 +6491,10 @@ msgstr "國家欄位的類型"
 msgid "Country Map"
 msgstr "國家地圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Coverage"
-msgstr ""
+msgstr "覆蓋率"
 
 msgid "Create"
 msgstr "創建"
@@ -6423,10 +6600,12 @@ msgstr "血红色"
 msgid "Cross-filter column"
 msgstr "交叉篩選作用域"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Cross-filter will be applied to the charts in this chart's cross-"
 "filtering scope."
-msgstr ""
+msgstr "交叉篩選將套用到此圖表的交叉篩選範圍內的圖表。"
 
 #, fuzzy
 msgid "Cross-filtering is not enabled for this dashboard."
@@ -6758,9 +6937,10 @@ msgstr "看板"
 msgid "Dashboard %(dashboard_id)s not found"
 msgstr "找不到看板 %(dashboard_id)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Dashboard %(id)s not found"
-msgstr ""
+msgstr "找不到儀表板 %(id)s"
 
 #, fuzzy
 msgid "Dashboard Filter"
@@ -6804,8 +6984,10 @@ msgstr "看板無法更新。"
 msgid "Dashboard color configuration could not be updated."
 msgstr "看板無法更新。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Dashboard content"
-msgstr ""
+msgstr "儀表板內容"
 
 msgid "Dashboard could not be deleted."
 msgstr "看板無法被删除。"
@@ -7350,8 +7532,10 @@ msgstr "預設值"
 msgid "Default color"
 msgstr "預設值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default column expansion depth"
-msgstr ""
+msgstr "預設欄位展開深度"
 
 #, fuzzy
 msgid "Default datetime column"
@@ -7376,17 +7560,25 @@ msgid ""
 "than this if other columns don't need much space"
 msgstr "預設最小列寬(以像素為單位)，如果其他列不需要太多空間，则實際寬度可能仍大於此值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default row expansion depth"
-msgstr ""
+msgstr "預設列展開深度"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default schema (database) to connect to"
-msgstr ""
+msgstr "預設連線綱要 (資料庫)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default sort"
-msgstr ""
+msgstr "預設排序"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Default time filter"
-msgstr ""
+msgstr "預設時間篩選"
 
 msgid "Default value must be set when \"Filter has default value\" is checked"
 msgstr "選中篩選器具有預設值時，必須設定預設值"
@@ -7576,11 +7768,15 @@ msgstr "刪除所有權杖"
 msgid "Delete annotation"
 msgstr "删除注释"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas"
-msgstr ""
+msgstr "刪除畫布"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete canvas?"
-msgstr ""
+msgstr "要刪除畫布嗎？"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -7636,13 +7832,16 @@ msgstr "刪除所選項目"
 msgid "Delete template"
 msgstr "删除模板"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Delete the other semantic view, %s? This cannot be undone."
 msgid_plural "Delete the other semantic views, %s? This cannot be undone."
-msgstr[0] ""
+msgstr[0] "要刪除其他的語意檢視 %s 嗎？此操作無法復原。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Delete the other semantic views?"
-msgstr ""
+msgstr "要刪除其他語意檢視嗎？"
 
 #, fuzzy
 msgid "Delete theme"
@@ -7679,10 +7878,11 @@ msgid "Deleted %(num)d annotation layer"
 msgid_plural "Deleted %(num)d annotation layers"
 msgstr[0] "删除了 %(num)d 個注释層"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %(num)d canvas"
 msgid_plural "Deleted %(num)d canvases"
-msgstr[0] ""
+msgstr[0] "已刪除 %(num)d 個畫布"
 
 #, python-format
 msgid "Deleted %(num)d chart"
@@ -7739,10 +7939,11 @@ msgstr "已删除：%s"
 msgid "Deleted %s item(s)"
 msgstr "已刪除 %s 個項目"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Deleted %s semantic view"
 msgid_plural "Deleted %s semantic views"
-msgstr[0] ""
+msgstr[0] "已刪除 %s 個語意檢視"
 
 #, fuzzy, python-format
 msgid "Deleted group: %s"
@@ -7867,8 +8068,10 @@ msgstr "在大數字下面顯示描述文本"
 msgid "Deselect all"
 msgstr "反選所有"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Deselect the items you cannot modify and try again."
-msgstr ""
+msgstr "請取消選取無法修改的項目，然後再試一次。"
 
 #, fuzzy
 msgid "Design with"
@@ -7879,8 +8082,10 @@ msgstr "最小寬度"
 msgid "Detach or delete them first."
 msgstr "請先分離或刪除它們。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Detail fields"
-msgstr ""
+msgstr "詳細欄位"
 
 #, fuzzy
 msgid "Details"
@@ -8249,17 +8454,25 @@ msgstr "根據 LIMIT 設定正在下載 %(rows)s 列。如果您想要完整的�
 msgid "Draft"
 msgstr "草稿"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft dashboard access"
-msgstr ""
+msgstr "草稿儀表板存取權限"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft discarded"
-msgstr ""
+msgstr "草稿已捨棄"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft published"
-msgstr ""
+msgstr "草稿已發佈"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Draft. Only you can see these changes."
-msgstr ""
+msgstr "草稿。只有您能看到這些變更。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -8364,8 +8577,10 @@ msgstr[0] "將列/指標放在此處或單擊"
 msgid "Drop a temporal column here or click"
 msgstr "將時間列拖放到此處或單擊"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Drop a widget here"
-msgstr ""
+msgstr "將小工具拖放到此處"
 
 msgid "Drop columns/metrics here or click"
 msgstr "將列/指標拖放到此處或單擊"
@@ -8476,10 +8691,12 @@ msgstr "方向"
 msgid "Dynamic group by"
 msgstr "需要進行分組的一列或多列"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Dynamic group by is not supported on semantic views. Remove this display "
 "control to stop storing it."
-msgstr ""
+msgstr "語義檢視不支援動態群組。移除此顯示控制項以停止儲存。"
 
 #, fuzzy
 msgid "Dynamic section description"
@@ -8518,8 +8735,10 @@ msgstr "錯誤"
 msgid "ERROR: %s"
 msgstr "錯誤：%s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Each level needs an id_column"
-msgstr ""
+msgstr "每個層級都需要一個 id_column"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -8601,8 +8820,10 @@ msgstr "增加注释層"
 msgid "Edit annotation layer properties"
 msgstr "編輯注释圖層属性"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edit canvas"
-msgstr ""
+msgstr "編輯畫布"
 
 #, fuzzy
 msgid "Edit chart"
@@ -8678,13 +8899,16 @@ msgstr "可編輯"
 msgid "Edited"
 msgstr "已編輯"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Edited %s widget"
 msgid_plural "Edited %s widgets"
-msgstr[0] ""
+msgstr[0] "已編輯 %s 個小工具"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Edited widget content"
-msgstr ""
+msgstr "已編輯的小工具內容"
 
 msgid "Editing 1 filter:"
 msgstr "編輯 1 個過濾條件："
@@ -8737,8 +8961,10 @@ msgstr "重新加载"
 msgid "Elevation"
 msgstr "執行時間"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Elevation Scale"
-msgstr ""
+msgstr "海拔高度比例尺"
 
 #, fuzzy
 msgid "Email"
@@ -8790,25 +9016,33 @@ msgstr "嵌入式驗證失敗。訪客權杖可能超過請求標頭的大小限
 msgid "Embedded dashboard could not be deleted."
 msgstr "看板無法被删除。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Embedded guest credentials"
-msgstr ""
+msgstr "嵌入式訪客憑據"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials are invalid or incomplete. Provide all "
 "required fields or clear them to leave embedded viewers unconfigured."
-msgstr ""
+msgstr "嵌入式訪客憑據無效或不完整。請提供所有必填欄位，或清除它們以使嵌入式檢視器保持未配置狀態。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials can't be added or changed while the embedded "
 "credential fallback is turned off. Leave the stored credentials unchanged"
 " or clear them."
-msgstr ""
+msgstr "當嵌入式憑據回退已關閉時，無法新增或變更嵌入式訪客憑據。請保持儲存的憑據不變，或將其清除。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Embedded guest credentials only apply to connections that use OAuth2 with"
 " \"Impersonate logged in user\" turned on. Configure OAuth2 client "
 "information and turn on impersonation, or clear the embedded credentials."
-msgstr ""
+msgstr "嵌入式訪客憑據僅適用於啟用了「模擬已登入的使用者」的 OAuth2 連線。請配置 OAuth2 用戶端資訊並開啟模擬，或清除嵌入式憑據。"
 
 msgid "Embedding deactivated."
 msgstr "解除嵌入。"
@@ -8968,9 +9202,10 @@ msgstr "结束日期必須大於起始日期"
 msgid "Ends With"
 msgstr "邊缘寬度"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Ends with %s."
-msgstr ""
+msgstr "以 %s 結尾。"
 
 #, fuzzy, python-format
 msgid "Ends with (ILIKE %x)"
@@ -9068,11 +9303,15 @@ msgstr "告警名稱"
 msgid "Enter the required %(dbModelName)s credentials"
 msgstr "請输入必要的 %(dbModelName)s 的憑證"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Enter the scopes allowed by your Snowflake integration, for example "
 "session:role:ANALYST refresh_token. Without a role scope, Snowflake uses "
 "the user's default role."
 msgstr ""
+"輸入您的 Snowflake 整合所允許的範圍，例如 session:role:ANALYST "
+"refresh_token。若沒有角色範圍，Snowflake 將使用使用者的預設角色。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -9427,9 +9666,10 @@ msgstr "展開"
 msgid "Expand %s"
 msgstr "展開 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand %s level(s)"
-msgstr ""
+msgstr "展開 %s 個層級"
 
 #, fuzzy
 msgid "Expand All"
@@ -9443,8 +9683,10 @@ msgstr "展開 JSON"
 msgid "Expand all"
 msgstr "全部展開"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expand all to level"
-msgstr ""
+msgstr "全部展開至該層級"
 
 msgid "Expand data panel"
 msgstr "展開數據面板"
@@ -9460,9 +9702,10 @@ msgstr "標題行"
 msgid "Expand settings"
 msgstr "展開設定"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expand to %s"
-msgstr ""
+msgstr "展開至 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9490,13 +9733,15 @@ msgstr "實驗"
 msgid "Expired"
 msgstr "探索"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expired %s"
-msgstr ""
+msgstr "%s 已過期"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Expires %s"
-msgstr ""
+msgstr "將於 %s 到期"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9514,8 +9759,10 @@ msgstr "明確格式會依據內建邊界驗證所有值。支援的國家/地�
 msgid "Explore"
 msgstr "探索"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Explore chart"
-msgstr ""
+msgstr "探索圖表"
 
 msgid "Explore the result set in the data exploration view"
 msgstr "在數據探索視圖中探索结果集"
@@ -9684,8 +9931,10 @@ msgstr "不能為空"
 msgid "Expression evaluated — data not checked"
 msgstr "運算式已評估 — 未檢查資料"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Expression is nested too deeply"
-msgstr ""
+msgstr "運算式嵌套過深"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy, python-format
@@ -9752,8 +10001,10 @@ msgstr "用於 jinja 模板化查詢的額外 url"
 msgid "Extruded"
 msgstr "拉伸"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Extruded (3D)"
-msgstr ""
+msgstr "擠壓 (3D)"
 
 msgid "FEB"
 msgstr "二月"
@@ -9802,9 +10053,10 @@ msgstr "複製到剪貼簿"
 msgid "Failed to create API key"
 msgstr "創建報告發生錯誤"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Failed to create API key: %s"
-msgstr ""
+msgstr "建立 API 金鑰失敗：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10030,13 +10282,17 @@ msgstr "儲存查詢結果失敗，請再試一次。"
 msgid "Failed to tag items"
 msgstr "給對象打標籤失敗"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger alert \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "觸發警報 \"%(alertName)s\" 失敗：%(error)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Failed to trigger report \"%(alertName)s\": %(error)s"
-msgstr ""
+msgstr "觸發報表 \"%(alertName)s\" 失敗：%(error)s"
 
 msgid "Failed to update report"
 msgstr "更新報告失敗"
@@ -10116,11 +10372,12 @@ msgstr "不能為空"
 msgid "Field is required"
 msgstr "欄位是必需的"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Fields missing in semantic view: %(invalid_columns)s. Reselect them from "
 "the semantic view; they may have been renamed or removed."
-msgstr ""
+msgstr "語義檢視中缺少欄位：%(invalid_columns)s。請從語義檢視中重新選擇；它們可能已被重新命名或移除。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, ja, lv, mi, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -10422,10 +10679,12 @@ msgstr "符合資料"
 msgid "Fix the Extra JSON to edit certification"
 msgstr "請修正額外 JSON 以編輯認證"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Fix the JSON errors below to edit colors here; your changes sync "
 "automatically once the JSON is valid again."
-msgstr ""
+msgstr "請修正下方的 JSON 錯誤以在此編輯顏色；一旦 JSON 再次有效，您的變更將自動同步。"
 
 msgid ""
 "Fix the trend line to the full time range specified in case filtered "
@@ -10705,8 +10964,10 @@ msgstr "完整名稱"
 msgid "Fullscreen is not supported in this browser."
 msgstr "此圖表類型還不支持鑽取"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Fully expanded"
-msgstr ""
+msgstr "完全展開"
 
 msgid "Funnel Chart"
 msgstr "漏斗圖"
@@ -10801,8 +11062,10 @@ msgid ""
 " them permanently, or ask an admin for help."
 msgstr "請前往「最近封存」以還原並重新指向已封存的資產、永久刪除它們，或向管理員尋求協助。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Go to Secure extra"
-msgstr ""
+msgstr "前往 Secure extra"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10908,11 +11171,13 @@ msgstr "群組名稱"
 msgid "Group remaining as \"Others\""
 msgstr "將剩餘項目分組為「其他」"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
 "semantic view. Turn it off, or choose a sum, count, minimum, or maximum "
 "metric."
-msgstr ""
+msgstr "在語義檢視中，無法針對此指標計算將剩餘部分歸類為 \"Others\" 的群組。請將其關閉，或選擇總和、計數、最小值或最大值指標。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -10951,11 +11216,15 @@ msgstr "訪客使用者無法存取此查詢"
 msgid "Guest user cannot modify chart payload"
 msgstr "訪客使用者無法修改圖表資料"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3"
-msgstr ""
+msgstr "H3"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "H3 Column"
-msgstr ""
+msgstr "H3 欄"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -10963,8 +11232,10 @@ msgstr ""
 msgid "HTTP Path"
 msgstr "HTTP 路徑"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
-msgstr ""
+msgstr "將使用 HTTPS 連線至 Druid SQL 端點。"
 
 #. do-not-translate
 msgid "Handlebars"
@@ -11009,11 +11280,15 @@ msgstr "等值線的寬度（以像素為單位）"
 msgid "Height of the sparkline"
 msgstr "迷你圖的高度"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon"
-msgstr ""
+msgstr "六角形"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Hexagon size multiplier (0-1)"
-msgstr ""
+msgstr "六角形大小倍率 (0-1)"
 
 #, fuzzy
 msgid "Hidden"
@@ -11031,13 +11306,17 @@ msgstr "隐藏線"
 msgid "Hide chart description"
 msgstr "隐藏圖表說明"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "Hide columns with only null metric values. Keep columns with zeros or "
 "non-empty summaries. This does not change totals or percentages."
-msgstr ""
+msgstr "隱藏僅含 null 指標值的欄位。保留包含零或非空摘要的欄位。這不會改變總計或百分比。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Hide empty columns"
-msgstr ""
+msgstr "隱藏空白欄位"
 
 msgid "Hide layer"
 msgstr "隐藏 Layer"
@@ -11069,16 +11348,20 @@ msgstr "每個週期的最高值。"
 msgid "Histogram"
 msgstr "直方圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Histogram is not yet supported on semantic views. Use a Bar or Table "
 "chart with an explicit count metric."
-msgstr ""
+msgstr "直方圖尚未在語義視圖中支援。請使用具有明確計數指標的長條圖或表格圖表。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ko]
+#, fuzzy
 msgid ""
 "Hive requires a partition filter for this table. Add a filter on the "
 "partition column, or a time range on a column with a working partition "
 "mapping, and try again."
-msgstr ""
+msgstr "Hive 對於此資料表需要分區篩選器。請在分區欄位上新增篩選器，或在具有可用分區映射的欄位上新增時間範圍，然後重試。"
 
 msgid "Home"
 msgstr "主頁"
@@ -11086,8 +11369,10 @@ msgstr "主頁"
 msgid "Horizon Chart"
 msgstr "横向圖表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Horizon is not yet supported on semantic views. Use a Line or Bar chart."
-msgstr ""
+msgstr "語義視圖尚未支援 Horizon 圖。請使用折線圖或長條圖。"
 
 #, fuzzy
 msgid "Horizontal"
@@ -11126,11 +11411,13 @@ msgstr "小時偏移"
 msgid "How do you want to enter service account credentials?"
 msgstr "您希望如何输入服務帳戶憑證？"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How labels wider than the max width are shortened. \"Truncate\" cuts the "
 "label and adds an ellipsis. \"Break\" wraps the label onto additional "
 "lines."
-msgstr ""
+msgstr "說明如何縮短寬度超過最大寬度的標籤。「截斷」會切斷標籤並加上省略號。「換行」會將標籤折至新行。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -11139,20 +11426,24 @@ msgstr ""
 msgid "How many buckets should the data be grouped in."
 msgstr "資料應分為多少個區間。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many column group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level columns (children collapsed)."
-msgstr ""
+msgstr "初始載入時要展開顯示多少個欄位群組層級。選擇「完全展開」(0) 以顯示所有層級。選擇「1」僅顯示頂層欄位（子項會摺疊）。"
 
 msgid "How many periods into the future do we want to predict"
 msgstr "想要預测未來的多少個時期"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "How many row group levels to show expanded on initial load. Select "
 "\"Fully expanded\" (0) to show all levels. Select \"1\" to show only top-"
 "level rows (children collapsed)."
-msgstr ""
+msgstr "初始載入時要展開顯示多少個列群組層級。選擇「完全展開」(0) 以顯示所有層級。選擇「1」僅顯示頂層列（子項會摺疊）。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -11169,8 +11460,10 @@ msgstr "如何顯示時間偏移：作為單獨的行顯示；作為主時間序
 msgid "Huge"
 msgstr "巨大"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ID column"
-msgstr ""
+msgstr "ID 欄位"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11203,6 +11496,8 @@ msgstr "Id"
 msgid "Id of root node of the tree."
 msgstr "樹的根節點的 ID。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "If Presto or Trino, all the queries in SQL Lab are going to be executed "
 "as the currently logged on user who must have permission to run them. If "
@@ -11215,6 +11510,11 @@ msgid ""
 "credentials. Snowflake OAuth2 connections also require it for embedded "
 "guest credentials."
 msgstr ""
+"如果是 Presto 或 Trino，SQL Lab 中的所有查詢都將以目前登入的使用者身分執行，且該使用者必須具有執行權限。如果使用 Hive "
+"且啟用了 hive.server2.enable.doAs，則會以服務帳戶執行查詢，但會透過 hive.server2.proxy.user "
+"屬性模擬目前登入的使用者。如果是 Databricks，則使用 OAuth2 以目前登入的使用者身分進行驗證。如果是 Snowflake 或 "
+"Google Sheets，且資料庫已設定 OAuth 驗證，則會透過其自身的 OAuth2 "
+"憑證以目前登入的使用者身分執行查詢。Snowflake OAuth2 連線對於嵌入式訪客憑證也同樣需要此設定。"
 
 msgid "If a metric is specified, sorting will be done based on the metric value"
 msgstr "如果指定了度量，则將根据該度量值進行排序"
@@ -11382,8 +11682,10 @@ msgstr "在此視圖中，您可以預覽前 25 行。 "
 msgid "Inactive"
 msgstr "啟用"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Include :value in the transform to represent the filter value."
-msgstr ""
+msgstr "在轉換中包含 :value 以表示篩選值。"
 
 msgid "Include Series"
 msgstr "包含系列"
@@ -11545,10 +11847,12 @@ msgstr "上左"
 msgid "Inside top right"
 msgstr "上右"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Install the notification bot in the approved team before delivery. You "
 "can save this alert, but delivery requires an active installation."
-msgstr ""
+msgstr "在傳送之前，請先在經核准的團隊中安裝通知機器人。您可以儲存此警示，但傳送需要已啟用的安裝。"
 
 msgid "Intensity"
 msgstr "强度"
@@ -11581,8 +11885,10 @@ msgstr "間隔结束列"
 msgid "Interval bounds"
 msgstr "區間間隔"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Interval bounds as percentages"
-msgstr ""
+msgstr "以百分比表示區間邊界"
 
 msgid "Interval colors"
 msgstr "間隔颜色"
@@ -11623,14 +11929,20 @@ msgstr "JSON 中繼資料無效。請修正進階設定中的語法錯誤，以�
 msgid "Invalid SQL: %(error)s"
 msgstr "無效的 SQL：%(error)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams deployment configuration"
-msgstr ""
+msgstr "無效的 Teams 部署組態"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Teams recipient configuration"
-msgstr ""
+msgstr "無效的 Teams 收件者組態"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Invalid Tree export parent ID column"
-msgstr ""
+msgstr "無效的樹狀結構匯出父 ID 欄位"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11648,9 +11960,10 @@ msgstr "無效認證"
 msgid "Invalid color"
 msgstr "間隔颜色"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid column or metric name: %(column)s"
-msgstr ""
+msgstr "無效的欄位或指標名稱: %(column)s"
 
 #, fuzzy
 msgid ""
@@ -11687,16 +12000,18 @@ msgstr "累積運算符無效：%(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "已儲存指標中的貨幣代碼無效"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid dashboard id: %(id)s"
-msgstr ""
+msgstr "無效的儀表板 ID: %(id)s"
 
 msgid "Invalid date/timestamp format"
 msgstr "無效的日期/時間戳格式"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid default time filter: %(range)s"
-msgstr ""
+msgstr "無效的預設時間篩選器: %(range)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -11818,9 +12133,10 @@ msgstr "欄位 %(column)s 的時間篩選值無效"
 msgid "Invalid time range boundary for resample: %(value)s"
 msgstr "重新取樣的時間範圍邊界無效：%(value)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
-msgstr ""
+msgstr "%(column)s 的時間範圍無效: %(message)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -11903,8 +12219,10 @@ msgstr "Issue 1000 - 數據集太大，無法進行查詢。"
 msgid "Issue 1001 - The database is under an unusual load."
 msgstr "Issue 1001 - 資料庫負载異常。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "It was published, discarded or expired, or it belongs to someone else."
-msgstr ""
+msgstr "它已被發佈、捨棄或過期，或者它屬於其他人。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -12011,8 +12329,10 @@ msgstr "鍵"
 msgid "Key Prefix"
 msgstr "前缀"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Key pair"
-msgstr ""
+msgstr "金鑰對"
 
 msgid "Keyboard shortcuts"
 msgstr "鍵盘快捷鍵"
@@ -12042,11 +12362,15 @@ msgstr "標籤内容"
 msgid "Label Line"
 msgstr "標籤線"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Max Width"
-msgstr ""
+msgstr "標籤最大寬度"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Label Overflow"
-msgstr ""
+msgstr "標籤溢出"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es]
 #, fuzzy
@@ -12415,26 +12739,32 @@ msgstr "小於等於 (<=)"
 msgid "Less than (<)"
 msgstr "小於（<）"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s"
-msgstr ""
+msgstr "層級 %(number)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s is missing: %(fields)s."
-msgstr ""
+msgstr "層級 %(number)s 缺失：%(fields)s。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Level %(number)s: %(field)s can't be the level's own ID column."
-msgstr ""
+msgstr "層級 %(number)s：%(field)s 不能是該層級本身的 ID 欄位。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Level %(number)s: with \"Apply date filter to children\" on, its time "
 "column must be one of its Columns or Detail fields."
-msgstr ""
+msgstr "層級 %(number)s：若開啟「將日期篩選器套用到子層」，其時間欄位必須是其「欄位」或「詳細資訊」欄位之一。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Levels"
-msgstr ""
+msgstr "層級"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -12574,8 +12904,10 @@ msgstr "線段列"
 msgid "Lines encoding"
 msgstr "線段编碼"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Link"
-msgstr ""
+msgstr "連結"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -12583,12 +12915,15 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "連結已複製！"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Linked to %(parent)s by"
-msgstr ""
+msgstr "由 %(parent)s 連結"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Linked to parent by"
-msgstr ""
+msgstr "由父層連結"
 
 #, fuzzy
 msgid "List"
@@ -12639,14 +12974,20 @@ msgstr "列表已更新"
 msgid "List view"
 msgstr "數字"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal filters require scalar values"
-msgstr ""
+msgstr "字面值篩選器需要純量值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal membership filters require a non-empty list of scalar values"
-msgstr ""
+msgstr "字面值成員篩選器需要一個非空的純量值列表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Literal substring filters require a string column and value"
-msgstr ""
+msgstr "字面值子字串篩選器需要一個字串欄位與值"
 
 msgid "Live render"
 msgstr "實時渲染"
@@ -12675,9 +13016,10 @@ msgstr "已從語意快取載入"
 msgid "Loading"
 msgstr "加载中..."
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Loading %s"
-msgstr ""
+msgstr "正在載入 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -12703,8 +13045,10 @@ msgstr "正在載入語意層類型…"
 msgid "Loading semantic layers…"
 msgstr "正在載入語意層…"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Loading the view shared with you…"
-msgstr ""
+msgstr "正在載入與您共享的檢視…"
 
 #, fuzzy
 msgid "Loading timezones..."
@@ -12854,8 +13198,10 @@ msgstr "最小值"
 msgid "Main navigation"
 msgstr "動画"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make draft"
-msgstr ""
+msgstr "儲存為草稿"
 
 #, fuzzy
 msgid ""
@@ -12869,8 +13215,10 @@ msgstr "此查詢没有返回任何结果。如果希望返回结果，請確保
 msgid "Make the x-axis categorical"
 msgstr "將X軸設為類別型"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Make this dashboard a draft?"
-msgstr ""
+msgstr "要將此儀表板儲存為草稿嗎？"
 
 msgid ""
 "Malformed request. slice_id or table_name and db_name arguments are "
@@ -13023,6 +13371,8 @@ msgid ""
 " their validation guards."
 msgstr "標記透過 MCP 地理合約建立的圖表，以便 Explore 保留其驗證防護。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13033,6 +13383,10 @@ msgid ""
 "results; a calculated column that casts the value to a timestamp avoids "
 "this."
 msgstr ""
+"將此欄位標記為用於時間範圍篩選器和時間粒度的時間欄位。如果資料庫中的欄位類型不是日期或時間戳記，請在下方設定 Datetime "
+"格式：對於字串，它設定時間範圍篩選器值的寫入方式；對於 epoch 數字 (epoch_s, epoch_ms, "
+"epoch_us)，它會將其轉換為時間戳記。Datetime "
+"格式不會轉換字串欄位，因此在某些資料庫上，對其進行時間粒度操作可能會失敗或返回錯誤結果；使用將值轉換為時間戳記的計算欄位可以避免此問題。"
 
 msgid "Markup type"
 msgstr "Markup 類型"
@@ -13059,8 +13413,10 @@ msgid "Matched %(rows)s sampled rows across %(partitions)s partition"
 msgid_plural "Matched %(rows)s sampled rows across %(partitions)s partitions"
 msgstr[0] "在 %(partitions)s 個分割區中符合 %(rows)s 個取樣列"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Materialize cluster to run queries on."
-msgstr ""
+msgstr "物化叢集以進行查詢。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, fr,
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -13089,8 +13445,10 @@ msgstr "上限應大於下限"
 msgid "Max bound should be greater than target value"
 msgstr "上限應大於目標值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Max from metric"
-msgstr ""
+msgstr "從指標取得最大值"
 
 #, fuzzy
 msgid "Max value"
@@ -13151,15 +13509,19 @@ msgstr "圆的最大半徑尺寸，以像素為單位。随着縮放級别的變
 msgid "Maximum value"
 msgstr "最大值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum value on the gauge axis. Ignored when Max from metric returns a "
 "value."
-msgstr ""
+msgstr "儀表尺軸的最大值。若「從指標取得最大值」回傳值，則會忽略此項。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Maximum width (in pixels) of each line of a slice label. Set to 0 for no "
 "limit."
-msgstr ""
+msgstr "切片標籤每一行的最大寬度（以像素為單位）。設定為 0 表示不限制。"
 
 #, fuzzy
 msgid "Maximum width size of the path, in pixels or meters."
@@ -13310,8 +13672,10 @@ msgstr "蝴蝶圖右側顯示的指標"
 msgid "Metric factor change from `since` to `until`"
 msgstr "指標因子從 `since` 到 `until` 的變化"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Metric for hexagon elevation/color"
-msgstr ""
+msgstr "六角形高度/顏色的指標"
 
 msgid "Metric for node values"
 msgstr "節點值的指標"
@@ -13442,8 +13806,10 @@ msgstr "最小邊界應小於最大邊界"
 msgid "Min bound should be smaller than target value"
 msgstr "最小邊界應小於目標值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Min from metric"
-msgstr ""
+msgstr "從指標取得最小值"
 
 msgid "Min periods"
 msgstr "最小週期"
@@ -13527,10 +13893,12 @@ msgstr "最小值"
 msgid "Minimum value for label to be displayed on graph."
 msgstr "在圖形上顯示標籤的最小值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Minimum value on the gauge axis. Ignored when Min from metric returns a "
 "value."
-msgstr ""
+msgstr "儀表尺軸的最小值。若「從指標取得最小值」回傳值，則會忽略此項。"
 
 #, fuzzy
 msgid "Minimum width size of the path, in pixels or meters."
@@ -13675,11 +14043,15 @@ msgstr "將對應移至此欄位 →"
 msgid "Move only"
 msgstr "僅移動"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Move widget"
-msgstr ""
+msgstr "移動小工具"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Moved"
-msgstr ""
+msgstr "已移動"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -13731,8 +14103,10 @@ msgstr "多個結果列會解析為 %s；請在彙總前先將來源值正規化
 msgid "Multiplier"
 msgstr "倍數"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Multiplier for hexagon elevation"
-msgstr ""
+msgstr "六角形高度的倍率"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, it, ja,
 # ro, sr, sr_Latn]
@@ -13799,8 +14173,10 @@ msgstr "數字"
 msgid "Name"
 msgstr "名稱"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name a group of items at this level."
-msgstr ""
+msgstr "為此層級的一組項目命名。"
 
 msgid "Name is required"
 msgstr "需要名稱"
@@ -13832,8 +14208,10 @@ msgstr "目標節點名稱"
 msgid "Name of your tag"
 msgstr "標籤的名稱"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Name one item at this level."
-msgstr ""
+msgstr "為此層級的一個項目命名。"
 
 msgid ""
 "Name used for the candlestick series in the legend and tooltip when no "
@@ -13849,10 +14227,12 @@ msgstr "資料庫名稱"
 msgid "Name your folder and to edit it later, click on the folder name"
 msgstr "為您的資料夾命名，若要稍後編輯，請點擊資料夾名稱"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Named instances can't be entered as the host. Enter only the host and the"
 " port the instance listens on, or connect with a SQLAlchemy URI instead."
-msgstr ""
+msgstr "無法將具名實例作為主機輸入。請僅輸入主機及實例監聽的連接埠，或者改用 SQLAlchemy URI 進行連線。"
 
 #, fuzzy
 msgid "Native filter column is required"
@@ -13940,21 +14320,25 @@ msgstr "南丁格爾玫瑰圖"
 msgid "Nightingale Rose Chart"
 msgstr "南丁格爾玫瑰圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Nightingale Rose is not yet supported on semantic views. Use a Line or "
 "Bar chart."
-msgstr ""
+msgstr "語義視圖尚未支援南丁格玫瑰圖。請使用折線圖或柱狀圖。"
 
 msgid "No"
 msgstr "否"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s"
-msgstr ""
+msgstr "沒有 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No %s in the selected range"
-msgstr ""
+msgstr "所選範圍內沒有 %s"
 
 #, python-format
 msgid "No %s yet"
@@ -14012,8 +14396,10 @@ msgstr "没有注释"
 msgid "No applied filters"
 msgstr "没有應用過濾器"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No approved Teams destinations are configured. Contact your administrator."
-msgstr ""
+msgstr "未設定已核准的 Teams 目的地。請聯絡您的管理員。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -14092,8 +14478,10 @@ msgstr "没有與您的搜索匹配的資料庫"
 msgid "No description available."
 msgstr "没有可用的描述"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "No ending is available for this secret."
-msgstr ""
+msgstr "此密鑰沒有可用的結尾。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -14101,8 +14489,10 @@ msgstr ""
 msgid "No entities have this tag currently assigned"
 msgstr "目前沒有任何實體被分配此標籤"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "No extension provides a page with this name."
-msgstr ""
+msgstr "沒有擴充功能提供此名稱的頁面。"
 
 msgid "No filter"
 msgstr "無篩選"
@@ -14275,9 +14665,10 @@ msgid ""
 " a semantic layer or grant you access to one."
 msgstr "您沒有可用的語意層。請洽詢管理員設定語意層，或授予您存取權限。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "No semantic views were deleted because other assets depend on %s."
-msgstr ""
+msgstr "由於其他資產依賴於 %s，因此未刪除任何語義視圖。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14432,15 +14823,19 @@ msgstr "没有增加到任何看板"
 msgid "Not all required fields are complete. Please provide the following:"
 msgstr "並非所有必填欄位都已填寫完整。請提供以下資訊："
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not authorized"
-msgstr ""
+msgstr "未經授權"
 
 #, fuzzy
 msgid "Not available"
 msgstr "没有可用訊息"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Not available while editing. Save or discard your changes to export."
-msgstr ""
+msgstr "編輯時無法使用。請儲存或捨棄您的變更以進行匯出。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -14470,9 +14865,10 @@ msgstr "Not In"
 msgid "Not in this dataset, so viewers will not see: %s"
 msgstr "不在此資料集中，因此檢視者將看不到：%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Not in this dataset: %s."
-msgstr ""
+msgstr "此資料集中不包含：%s。"
 
 msgid "Not null"
 msgstr "非空"
@@ -14498,8 +14894,10 @@ msgstr "不是最新的"
 msgid "Nothing here yet"
 msgstr "無觸發"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Nothing to save yet"
-msgstr ""
+msgstr "尚未有任何內容可儲存"
 
 msgid "Nothing triggered"
 msgstr "無觸發"
@@ -14820,9 +15218,10 @@ msgstr "僅支持單個查詢"
 msgid "Only the default catalog is supported for this connection"
 msgstr "此連線僅支援預設目錄"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Only the ending of secrets with at least %s characters is shown."
-msgstr ""
+msgstr "僅顯示長度至少為 %s 個字元的金鑰結尾。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14916,11 +15315,15 @@ msgstr "在 SQL 工具箱中打開"
 msgid "Open in SQL lab"
 msgstr "在 SQL 工具箱中打開"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open in Superset"
-msgstr ""
+msgstr "在 Superset 中開啟"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Open page"
-msgstr ""
+msgstr "開啟頁面"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, ja]
 #, fuzzy
@@ -14933,8 +15336,10 @@ msgstr "在 SQL 工具箱中打開查詢"
 msgid "Opening value for each period."
 msgstr "每個週期的開盤值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Opens a page contributed by an extension."
-msgstr ""
+msgstr "開啟由擴充功能提供的頁面。"
 
 msgid ""
 "Operate the database in asynchronous mode, meaning that the queries are "
@@ -14952,21 +15357,24 @@ msgstr "運算符"
 msgid "Operator undefined for aggregator: %(name)s"
 msgstr "未定義聚合器的運算符：%(name)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid ""
 "Opteryx rejected the client credentials: %(detail)s. Check the client ID "
 "and secret."
-msgstr ""
+msgstr "Opteryx 拒絕了客戶端憑證：%(detail)s。請檢查客戶端 ID 與金鑰。"
 
 msgid ""
 "Optional CA_BUNDLE contents to validate HTTPS requests. Only available on"
 " certain database engines."
 msgstr "用於驗證 HTTPS 請求的可選 CA_BUNDLE 内容。僅在某些資料庫引擎上可用。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional custom color for each range band, e.g. to match a brand palette."
 " Bands left unset use the default shading."
-msgstr ""
+msgstr "每個範圍帶可選的自定義顏色，例如為了符合品牌配色。未設定的範圍帶將使用預設陰影。"
 
 #, fuzzy
 msgid "Optional d3 date format string"
@@ -14981,13 +15389,17 @@ msgid ""
 "series."
 msgstr "可選維度，用來將圖表拆成多個 K線系列。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Optional if your workgroup sets a result location."
-msgstr ""
+msgstr "若您的工作群組已設定結果存放位置，則此項為選填。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric drawn as a target tick on each row, using that row's own "
 "value, e.g. a per-region quota."
-msgstr ""
+msgstr "可選的指標，以該列自身的值作為目標刻度繪製，例如各區域的配額。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -14996,17 +15408,23 @@ msgid ""
 "linearly between the minimum and maximum dot size."
 msgstr "用於縮放每個點大小的選用指標。點的面積會在最小與最大點大小之間線性縮放。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the end of the gauge axis, e.g. a target"
 " or capacity. Overrides Max when it returns a number. With Group by, all "
 "gauges share one axis, so the largest value across groups is used."
 msgstr ""
+"可選的指標，其值用於設定儀表軸的終端，例如目標或容量。若返回數值，則會覆蓋 Max。使用 Group by "
+"時，所有儀表將共用同一個軸，因此會使用各群組中的最大值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Optional metric whose value sets the start of the gauge axis. Overrides "
 "Min when it returns a number. With Group by, the smallest value across "
 "groups is used."
-msgstr ""
+msgstr "可選的指標，其值用於設定儀表軸的始端。若返回數值，則會覆蓋 Min。使用 Group by 時，會使用各群組中的最小值。"
 
 msgid "Optional name of the data column."
 msgstr "數據列的可選名稱"
@@ -15224,16 +15642,20 @@ msgstr "頁長"
 msgid "Page navigation"
 msgstr "合計"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Page not found"
-msgstr ""
+msgstr "找不到頁面"
 
 msgid "Paired t-test Table"
 msgstr "配對 T 檢测表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Paired t-test is not yet supported on semantic views. Use a Table chart "
 "to inspect the metric by time."
-msgstr ""
+msgstr "配對 t 檢定尚未在語意檢視中支援。請使用表格圖表依時間檢查指標。"
 
 msgid "Pandas resample method"
 msgstr "Pandas 重採樣方法"
@@ -15352,8 +15774,10 @@ msgstr "更新"
 msgid "Paste Private Key here"
 msgstr "在此貼上私鑰"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Paste a new token into Secure extra and click Finish."
-msgstr ""
+msgstr "將新權杖貼上到 Secure extra 並點擊「完成」。"
 
 #, fuzzy
 msgid "Paste content of service credentials JSON file here"
@@ -15443,32 +15867,40 @@ msgstr "百分比閥值"
 msgid "Percentages"
 msgstr "百分比"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Percentages over the row limit do not support rollups."
-msgstr ""
+msgstr "超過列限制的百分比計算不支援彙總。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit need the totals of the first %(row_limit)s"
 " rows, and none were computed."
-msgstr ""
+msgstr "超過列限制的百分比計算需要前 %(row_limit)s 列的總計，但尚未進行計算。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table are not supported on this"
 " database."
-msgstr ""
+msgstr "此資料庫不支援分頁表格中超過列限制的百分比計算。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Percentages over the row limit of a paged table can be computed for at "
 "most %(max_rows)s rows on this datasource. Lower the row limit, or "
 "compute percentages over all records."
-msgstr ""
+msgstr "在此資料來源中，分頁表格中超過列限制的百分比計算最多只能計算 %(max_rows)s 列。請降低列限制，或針對所有紀錄計算百分比。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Percentages over the row limit of a paged table cannot be combined with "
 "time comparison. Compute percentages over all records, or turn off server"
 " pagination."
-msgstr ""
+msgstr "分頁表格中超過列限制的百分比計算無法與時間比較結合使用。請針對所有紀錄計算百分比，或關閉伺服器分頁。"
 
 msgid "Performance"
 msgstr "性能"
@@ -15524,11 +15956,15 @@ msgstr "實體"
 msgid "Physical (table or view)"
 msgstr "實體（表或視圖）"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pick a color for each interval band defined above by its upper bound. "
 "Charts saved with the legacy 1-indexed \"Interval colors\" text field "
 "keep following the chosen color scheme until an interval color is edited."
 msgstr ""
+"為上述由其上限定義的每個區間帶選擇顏色。使用舊版以 1 為索引的「Interval "
+"colors」文字欄位儲存的圖表，在編輯區間顏色之前，會持續遵循所選的配色方案。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -15605,21 +16041,27 @@ msgstr "編輯模式"
 msgid "Pivot Table"
 msgstr "透視表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table has too many rollup levels for a semantic view. Remove row or"
 " column dimensions and try again."
-msgstr ""
+msgstr "對於語義檢視 (semantic view) 而言，樞紐分析表的彙總層級過多。請移除列或欄維度後再試一次。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table level reached the row limit on a semantic view; it may be "
 "complete or truncated. Add filters or remove row or column dimensions and"
 " try again."
-msgstr ""
+msgstr "樞紐分析表層級在語義檢視中已達到列限制；結果可能完整或已被截斷。請新增篩選器或移除列或欄維度後再試一次。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Pivot Table pagination is not supported on semantic views. Clear the row "
 "offset and try again."
-msgstr ""
+msgstr "語義檢視不支援樞紐分析表的分頁。請清除列偏移量後再試一次。"
 
 msgid "Pivot operation must include at least one aggregate"
 msgstr "數據透視操作必須至少包含一個聚合"
@@ -15645,8 +16087,10 @@ msgstr "每個序列的像素高度"
 msgid "Pixels"
 msgstr "像素"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Placements you edited were changed since your revision."
-msgstr ""
+msgstr "您編輯過的配置自您的修訂版本以來已被更改。"
 
 msgid "Plain"
 msgstr "平铺"
@@ -15818,8 +16262,10 @@ msgstr "垂直地繪制數據中每一行的單個指標，並將它們链接成
 msgid "Plugins"
 msgstr "插件"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Plural name"
-msgstr ""
+msgstr "複數名稱"
 
 #, fuzzy
 msgid "Point Cluster Map"
@@ -15963,8 +16409,10 @@ msgstr "在 Explore 中儲存時，保留所產生的儀表板時間謂詞主體
 msgid "Preview"
 msgstr "預覽"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Preview temporarily unavailable"
-msgstr ""
+msgstr "預覽暫時無法使用"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16033,11 +16481,15 @@ msgstr "私鑰和密碼"
 msgid "Private Key Password"
 msgstr "私鑰密碼"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key (PEM)"
-msgstr ""
+msgstr "私鑰 (PEM)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Private key passphrase (optional)"
-msgstr ""
+msgstr "私鑰密碼 (選填)"
 
 #, fuzzy
 msgid "Proceed"
@@ -16229,8 +16681,10 @@ msgstr "範圍"
 msgid "Range Type"
 msgstr "範圍類型"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Range colors"
-msgstr ""
+msgstr "範圍顏色"
 
 msgid "Range filter"
 msgstr "範圍過濾"
@@ -16248,9 +16702,10 @@ msgstr "範圍類型"
 msgid "Ranges"
 msgstr "範圍"
 
-#, no-python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, no-python-format
 msgid "Ranges as % of target"
-msgstr ""
+msgstr "範圍佔目標的百分比 (%)"
 
 msgid "Ranking"
 msgstr "排名"
@@ -16269,13 +16724,17 @@ msgstr "原始 epoch 轉換並未指定分區桶。請使用能產生分區鍵�
 msgid "Raw records"
 msgstr "原始紀錄"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Re-enter the access token when changing the connection destination."
-msgstr ""
+msgstr "變更連線目的地時，請重新輸入存取權杖。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Re-export the assets from a compatible Superset version, then retry with "
 "the new file."
-msgstr ""
+msgstr "從相容的 Superset 版本重新匯出資產，然後使用新檔案重試。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -16287,26 +16746,34 @@ msgstr "重新選擇欄位"
 msgid "Re-pick fields for this chart"
 msgstr "重新選擇此圖表的欄位"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Read from the token's exp claim."
-msgstr ""
+msgstr "從權杖的 exp 宣告中讀取。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read interval bounds as percentages of the axis range, e.g. 50,80,100, so"
 " the colored intervals follow a min or max that comes from a metric."
-msgstr ""
+msgstr "將區間邊界讀取為軸範圍的百分比，例如 50,80,100，因此有顏色的區間會遵循來自指標的最小值或最大值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Read ranges as percentages of each row's target, e.g. 50,90,120, so the "
 "bands scale with each row. Requires Target from metric."
-msgstr ""
+msgstr "將範圍讀取為每列目標的百分比，例如 50,90,120，因此區間帶會隨著每列進行縮放。需要來自指標的目標值 (Target)。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Rearranged layout"
 msgstr "已重新排列版面配置"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rearranged the layout"
-msgstr ""
+msgstr "已重新排列版面配置"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16358,8 +16825,10 @@ msgstr "長方形"
 msgid "Recurring (every)"
 msgstr "週期性重複（每）"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Redo"
-msgstr ""
+msgstr "重做"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -16432,8 +16901,10 @@ msgstr "刷新圖表"
 msgid "Refreshing columns"
 msgstr "刷新列"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Region"
-msgstr ""
+msgstr "區域"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16546,8 +17017,10 @@ msgstr "可視化類型"
 msgid "Remove dependency"
 msgstr "移除相依性"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Remove embedded guest credentials"
-msgstr ""
+msgstr "移除嵌入式訪客憑據"
 
 #, fuzzy
 msgid "Remove filter"
@@ -16564,12 +17037,15 @@ msgstr "刪除群組"
 msgid "Remove item"
 msgstr "删除項"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove level"
-msgstr ""
+msgstr "移除層級"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Remove level %s"
-msgstr ""
+msgstr "移除層級 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16596,21 +17072,26 @@ msgstr "從日誌中删除查詢"
 msgid "Remove sheet"
 msgstr "移除工作表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Remove widget"
-msgstr ""
+msgstr "移除小工具"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Removed"
-msgstr ""
+msgstr "已移除"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "Removed %s '%s'"
 msgstr "已移除 %s '%s'"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Removed %s widget"
 msgid_plural "Removed %s widgets"
-msgstr[0] ""
+msgstr[0] "已移除 %s 個小工具"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16662,9 +17143,10 @@ msgstr "重命名選項卡"
 msgid "Renamed chart"
 msgstr "已重新命名圖表"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Renamed to “%s”"
-msgstr ""
+msgstr "已重新命名為「%s」"
 
 #, fuzzy
 msgid "Render HTML"
@@ -16697,9 +17179,11 @@ msgstr "在寄送時，將警示與報告電子郵件主旨中的 strftime 日�
 msgid "Report"
 msgstr "報表"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, fr, it, ja,
+# pt, pt_BR, sl, zh]
+#, fuzzy, python-format
 msgid "Report \"%(alertName)s\" triggered successfully"
-msgstr ""
+msgstr "報表 \"%(alertName)s\" 觸發成功"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -16940,10 +17424,12 @@ msgstr "若您的帳號已有密碼，則為必填"
 msgid "Required to mirror range filters, including the time range."
 msgstr "必須用於對應範圍篩選器，包括時間範圍。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Requires an OAuth2 client ID and secret, and “Impersonate logged in user”"
 " (Advanced → Security)."
-msgstr ""
+msgstr "需要 OAuth2 用戶端 ID 與密碼，以及「冒充已登入使用者」（進階 → 安全性）。"
 
 msgid "Resample"
 msgstr "重新採樣"
@@ -17006,8 +17492,10 @@ msgstr "重設密碼"
 msgid "Reset state"
 msgstr "狀態重置"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Reset to default datetime column"
-msgstr ""
+msgstr "重設為預設日期時間欄位"
 
 #, fuzzy
 msgid "Reset to default folders?"
@@ -17022,12 +17510,15 @@ msgstr "重設您的 %(app_name)s 密碼"
 msgid "Resize"
 msgstr "重置"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Resize widget from the %s corner"
-msgstr ""
+msgstr "從 %s 角調整小工具大小"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Resized"
-msgstr ""
+msgstr "已調整大小"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -17059,21 +17550,25 @@ msgstr "還原此版本"
 msgid "Restore this version?"
 msgstr "要還原此版本嗎？"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored %s"
-msgstr ""
+msgstr "已還原 %s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restored %s; %s widget no longer exists or is no longer yours to place, "
 "so it was left out."
 msgid_plural ""
 "Restored %s; %s widgets no longer exist or are no longer yours to place, "
 "so they were left out."
-msgstr[0] ""
+msgstr[0] "已還原 %s；%s 個小工具已不存在或不再屬於您的配置範圍，因此未包含在內。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Restored an earlier version"
-msgstr ""
+msgstr "已還原至較早的版本"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17090,9 +17585,10 @@ msgstr "已還原至版本 %s"
 msgid "Restored version"
 msgstr "已還原的版本"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Restored version %s"
-msgstr ""
+msgstr "已還原版本 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -17106,24 +17602,29 @@ msgid ""
 "be lost."
 msgstr "還原會建立新版本，您現有的版本歷史記錄不會遺失。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Restoring saves a new version, so no history is lost. Drafts started "
 "before the restore can no longer be published."
-msgstr ""
+msgstr "還原會儲存一個新版本，因此不會遺失歷史紀錄。還原前開始的草稿將無法發佈。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "Restoring will remove %s chart added after this version from this "
 "dashboard. The chart itself will not be deleted."
 msgid_plural ""
 "Restoring will remove %s charts added after this version from this "
 "dashboard. The charts themselves will not be deleted."
-msgstr[0] ""
+msgstr[0] "還原將從此儀表板中移除在此版本之後新增的 %s 個圖表。圖表本身不會被刪除。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Result aggregation is not supported for Pivot Tables on semantic views. "
 "Set Aggregation function to \"Use metric definition\"."
-msgstr ""
+msgstr "語義檢視上的樞紐分析表不支援結果聚合。請將聚合函數設定為「使用指標定義」。"
 
 msgid "Results"
 msgstr "结果"
@@ -17150,8 +17651,10 @@ msgstr "作者"
 msgid "Retry fetching results"
 msgstr "重新獲取结果"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Retry filter"
-msgstr ""
+msgstr "重試篩選器"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17369,11 +17872,15 @@ msgstr "縱向（左對齊）"
 msgid "Rows per page, 0 means no pagination"
 msgstr "每頁行數，0 表示没有分頁"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows per page. Viewers can change it under the table."
-msgstr ""
+msgstr "每頁列數。檢視者可以在表格下方進行變更。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Rows shown per parent"
-msgstr ""
+msgstr "每個父層顯示的行數"
 
 msgid "Rows subtotal position"
 msgstr "行小計的位置"
@@ -17456,14 +17963,20 @@ msgstr "正在執行"
 msgid "Running block %(block_num)s out of %(block_count)s"
 msgstr "正在執行第 %(block_num)s 個區塊，共 %(block_count)s 個"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "S3 location where Athena query results are stored, e.g. s3://my-bucket"
 "/athena-results/. Can be left empty when the work group defines a query "
 "result location or uses managed query results."
 msgstr ""
+"存放 Athena 查詢結果的 S3 位置，例如 s3://my-bucket/athena-"
+"results/。當工作群組定義了查詢結果位置或使用託管查詢結果時，可以保持空白。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "S3 query results location"
-msgstr ""
+msgstr "S3 查詢結果位置"
 
 msgid "SAT"
 msgstr "星期六"
@@ -17780,12 +18293,14 @@ msgstr "保存的查詢未找到"
 msgid "Saved query parameters are invalid."
 msgstr "保存的查詢参數無效"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Saved semantic selections use a different identity format. Reset the "
 "chart selections, explicitly reselect its metrics and dimensions, and "
 "save the chart. Display titles cannot be automatically mapped to member "
 "IDs."
-msgstr ""
+msgstr "已儲存的語義選擇使用了不同的識別格式。請重設圖表選擇，明確地重新選擇其指標和維度，然後儲存圖表。顯示標題無法自動映射到成員 ID。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17799,8 +18314,10 @@ msgstr ""
 "已儲存的語意選取使用較舊的識別格式。請重設並明確重新選取指標與維度，然後儲存圖表。顯示標題無法自動復原。對於 API 請求，請選取目前的成員 "
 "ID，並從資料來源中繼資料或 MCP list_metrics 提供 semantic_selection_version。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Saving your changes…"
-msgstr ""
+msgstr "正在儲存您的變更…"
 
 #, fuzzy
 msgid "Saving..."
@@ -18034,8 +18551,10 @@ msgstr "次計量指標"
 msgid "Secondary currency format"
 msgstr "次級貨幣格式"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Secondary text"
-msgstr ""
+msgstr "次要文字"
 
 #, fuzzy
 msgid "Secondary y-axis Bounds"
@@ -18054,9 +18573,10 @@ msgstr "%s 秒"
 msgid "Secure extra"
 msgstr "安全"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Secure extra isn't valid JSON, so the new %s can't be saved yet."
-msgstr ""
+msgstr "Secure extra 不是有效的 JSON，因此新的 %s 尚無法儲存。"
 
 msgid "Security"
 msgstr "安全"
@@ -18249,8 +18769,10 @@ msgstr "選擇所有數據"
 msgid "Select all items"
 msgstr "選擇所有項"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Select an approved Teams channel"
-msgstr ""
+msgstr "選擇已核准的 Teams 頻道"
 
 #, fuzzy
 msgid "Select catalog or type to search catalogs"
@@ -18645,8 +19167,10 @@ msgstr "語義視圖"
 msgid "Semantic cache"
 msgstr "語意快取"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Semantic colors"
-msgstr ""
+msgstr "語義顏色"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -19304,8 +19828,10 @@ msgstr "在軸上顯示主要刻度。"
 msgid "Show the numbers along the value axis."
 msgstr "沿數值軸顯示數字。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Show the published canvas"
-msgstr ""
+msgstr "顯示已發佈的畫布"
 
 #, fuzzy
 msgid "Show total"
@@ -19578,8 +20104,10 @@ msgid ""
 "reapply them."
 msgstr "其他人或您的其他瀏覽器分頁在您開啟此資料集後已儲存了它。現在儲存會復原那些變更，因此已取消儲存。請複製您的編輯內容，關閉此對話框，然後重新開啟資料集以重新套用。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Something went wrong"
-msgstr ""
+msgstr "發生錯誤"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -19783,8 +20311,10 @@ msgstr "標記線"
 msgid "Spatial"
 msgstr "空間"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Spatial Index"
-msgstr ""
+msgstr "空間索引"
 
 msgid "Specific Date/Time"
 msgstr "具體日期/時間"
@@ -20003,9 +20533,10 @@ msgid ""
 "characters."
 msgstr "儲存鍵超過允許的最大長度 %(max_length)d 個字元。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "Stored at %s. Edits to Secure extra above are not reflected until saved."
-msgstr ""
+msgstr "儲存在 %s。上方對 Secure extra 的編輯在儲存前不會生效。"
 
 #, fuzzy
 msgid "Stream"
@@ -20201,10 +20732,12 @@ msgstr "Superset 的嵌入 SDK 文檔。"
 msgid "Superset chart"
 msgstr "Superset 圖表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Superset could not reach the database. Check the host, port, network "
 "access, and database availability, then retry the import."
-msgstr ""
+msgstr "Superset 無法連接到資料庫。請檢查主機、連接埠、網路存取權限以及資料庫是否可用，然後重試匯入。"
 
 #, fuzzy
 msgid "Superset docs link"
@@ -20481,8 +21014,10 @@ msgstr "目標颜色"
 msgid "Target category"
 msgstr "目標類别"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Target from metric"
-msgstr ""
+msgstr "從指標獲取目標值"
 
 msgid "Target value"
 msgstr "目標值"
@@ -20536,31 +21071,47 @@ msgstr "標籤"
 msgid "Tasks will appear here as background operations are executed."
 msgstr "當背景操作執行時，任務將顯示在此處。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Teams delivery is unavailable. Contact your administrator to check the "
 "integration configuration and optional Teams dependency."
-msgstr ""
+msgstr "Teams 傳送功能不可用。請聯絡您的管理員以檢查整合配置和選用的 Teams 依賴項。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams delivery requires an alert with attachments disabled."
-msgstr ""
+msgstr "Teams 傳送功能需要停用附件的警報。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams deployment is not configured"
-msgstr ""
+msgstr "未配置 Teams 部署"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination"
-msgstr ""
+msgstr "Teams 目的地"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination is not approved"
-msgstr ""
+msgstr "Teams 目的地未經核准"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams destination keys must be unique within a schedule"
-msgstr ""
+msgstr "Teams 的目的地金鑰在排程內必須是唯一的"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require an alert schedule"
-msgstr ""
+msgstr "Teams 收件者需要警報排程"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Teams recipients require disabled attachments (NONE format)"
-msgstr ""
+msgstr "Teams 收件者需要停用附件（NONE 格式）"
 
 #, fuzzy
 msgid "Template"
@@ -20637,26 +21188,35 @@ msgstr "文本對齊"
 msgid "Text embedded in email"
 msgstr "郵件中嵌入的文本"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be saved."
-msgstr ""
+msgstr "無法儲存該變更。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That change could not be undone."
-msgstr ""
+msgstr "無法復原該變更。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "That draft could not be started."
-msgstr ""
+msgstr "無法啟動該草稿。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
 msgid "The %(aggregate)s aggregate is not supported on this database"
 msgstr "此資料庫不支援 %(aggregate)s 聚合"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The %(key)s in metadata_cache_timeout must be a non-negative integer, but"
 " received %(value)s. Enter a whole number of seconds (0 or greater) under"
 " Advanced > Performance."
 msgstr ""
+"metadata_cache_timeout 中的 %(key)s 必須是非負整數，但收到的值為 %(value)s。請在「進階 > "
+"效能」下輸入秒數（0 或更大）的整數。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20773,11 +21333,13 @@ msgstr ""
 "          節點代表各個階段，以描繪數值流動的連結線相互連接。節點\n"
 "          高度對應視覺化指標，清楚呈現數值的分佈與轉換情況。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The Snowflake connection could not be established. Check the account "
 "identifier, connection address, network access, and authentication "
 "settings, then retry the import."
-msgstr ""
+msgstr "無法建立 Snowflake 連線。請檢查帳戶識別碼、連線位址、網路存取和身分驗證設定，然後重試匯入。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -20786,12 +21348,16 @@ msgstr ""
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr "URL 缺少 dataset_id 或 slice_id 參數。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The X-axis is a SQL expression, so time range filtering is not applied "
 "automatically. Without a time filter, queries may scan the entire table. "
 "Add a filter on your dataset's time column in the Filters section to "
 "limit the rows read."
 msgstr ""
+"X 軸是一個 SQL "
+"表達式，因此不會自動套用時間範圍篩選。若沒有時間篩選，查詢可能會掃描整個資料表。請在「篩選器」區段中針對資料集的的時間欄位新增篩選，以限制讀取的列數。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -20814,15 +21380,17 @@ msgstr "X 軸不在篩選器清單中，這將導致無法在儀表板的時間�
 msgid "The `%(field)s` field must be a string."
 msgstr "`%(field)s` 欄位必須是字串。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The `%(operation)s` post-processing operation failed: %(message)s"
-msgstr ""
+msgstr "`%(operation)s` 後處理操作失敗：% (message)s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The `%(operation)s` post-processing operation references a column or "
 "level that is not in the query result: %(name)s"
-msgstr ""
+msgstr "`%(operation)s` 後處理操作引用了查詢結果中不存在的欄位或層級：% (name)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -20842,40 +21410,50 @@ msgstr "注释已保存。"
 msgid "The annotation has been updated"
 msgstr "注释已更新。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The asset configuration is invalid. Review this file's fields and "
 "references. Re-export the assets from a compatible Superset version, then"
 " retry with the new file."
-msgstr ""
+msgstr "資產組態無效。請檢查此檔案的欄位與引用。請從相容的 Superset 版本重新匯出資產，然後使用新檔案重試。"
 
 #, fuzzy
 msgid "The background color of the charts."
 msgstr "給圖表增加名稱"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The bundle is missing a %(asset_type)s required by an imported asset. Re-"
 "export the dashboard with its dependencies from a compatible Superset "
 "version, then retry."
-msgstr ""
+msgstr "組合包中缺少匯入資產所需的 %(asset_type)s。請從相容的 Superset 版本重新匯出包含其相依項的儀表板，然後重試。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed since this draft started; start a new draft."
-msgstr ""
+msgstr "自從此草稿開始以來，畫布已發生變更；請開始新的草稿。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The canvas changed too much since your revision; reload it."
-msgstr ""
+msgstr "自從您的版本以來，畫布變更過大；請重新載入。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The canvas will be restored to %s."
-msgstr ""
+msgstr "畫布將還原為 %s。"
 
 msgid ""
 "The category of source nodes used to assign colors. If a node is "
 "associated with more than one category, only the first will be used."
 msgstr "用於分配颜色的源節點類别。如果一個節點與多個類别關聯，则只使用第一個類别"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The chart could not be loaded."
-msgstr ""
+msgstr "無法載入圖表。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, fr, it,
 # ja, pt, pt_BR, sl, zh]
@@ -20957,12 +21535,15 @@ msgstr ""
 "此配色方案正被自定義標籤颜色覆盖。\n"
 "請在高級設定中檢查 JSON 元數據。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The column \"%(column)s\" does not exist."
-msgstr ""
+msgstr "欄位 \"%(column)s\" 不存在。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The column containing H3 hexagon indices"
-msgstr ""
+msgstr "包含 H3 六角形索引的欄位"
 
 #, fuzzy
 msgid "The column header label"
@@ -21021,12 +21602,13 @@ msgid ""
 "unavailable."
 msgstr "無法識別目前的版本。暫時無法還原。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The custom SQL expression %(expression)s could not be run against this "
 "dataset's database: %(error)s. Check that it only uses columns and "
 "functions this database supports."
-msgstr ""
+msgstr "自訂 SQL 表達式 %(expression)s 無法在該資料集的資料庫上執行：% (error)s。請檢查其是否僅使用此資料庫支援的欄位與函式。"
 
 msgid "The dashboard has been saved"
 msgstr "該看板已成功保存。"
@@ -21054,34 +21636,42 @@ msgid ""
 "be previewed"
 msgstr "此版本所依據的資料已不存在，因此無法預覽"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database TLS connection failed. Ask an administrator to check the "
 "certificate and connection security settings, then retry."
-msgstr ""
+msgstr "資料庫 TLS 連線失敗。請要求管理員檢查憑證和連線安全性設定，然後重試。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database account does not have the required permissions. Ask a "
 "database administrator to grant access to the required database, schema, "
 "and tables, then retry."
-msgstr ""
+msgstr "資料庫帳戶不具備所需的權限。請要求資料庫管理員授予所需資料庫、schema 和資料表的存取權限，然後重試。"
 
 #, fuzzy
 msgid "The database columns that contains lines information"
 msgstr "包含線段訊息的資料庫列"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database connection timed out. Check database availability and "
 "network access, then retry the import."
-msgstr ""
+msgstr "資料庫連線逾時。請檢查資料庫可用性與網路存取，然後重試匯入。"
 
 #, fuzzy
 msgid "The database could not be found"
 msgstr "資料庫没有找到"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database driver could not be loaded. Ask an administrator to install "
 "the required driver, then retry the import."
-msgstr ""
+msgstr "無法載入資料庫驅動程式。請要求管理員安裝所需的驅動程式，然後重試匯入。"
 
 msgid "The database is currently running too many queries."
 msgstr "資料庫當前運行的查詢太多"
@@ -21094,16 +21684,20 @@ msgid ""
 "administrator for further assistance or try again."
 msgstr "找不到此查詢中引用的資料庫。請與管理員聯繫以獲得進一步帮助，或重試。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database rejected the connection credentials or required connection "
 "details are missing. Check the database authentication settings and test "
 "the connection, then retry the import."
-msgstr ""
+msgstr "資料庫拒絕了連線憑據，或者缺少必要的連線詳細資訊。請檢查資料庫身分驗證設定並測試連線，然後重試匯入。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The database requires authorization. Open the database connection, sign "
 "in with its authentication provider, then retry the import."
-msgstr ""
+msgstr "資料庫需要授權。請開啟資料庫連線，並使用其身分驗證提供者登入，然後重試匯入。"
 
 msgid "The database returned an unexpected error."
 msgstr "資料庫返回意外錯誤。"
@@ -21118,11 +21712,12 @@ msgstr "資料庫已删除。"
 msgid "The database was not found."
 msgstr "資料庫没有找到"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The dataset \"%(table)s\" does not exist or is not visible to this "
 "client. Datasets are named workspace.collection.dataset."
-msgstr ""
+msgstr "資料集 \"%(table)s\" 不存在或對此用戶端不可見。資料集命名格式為 workspace.collection.dataset。"
 
 msgid "The dataset associated with this chart no longer exists"
 msgstr "這個圖表所链接的數據集可能被删除了。"
@@ -21165,11 +21760,13 @@ msgstr "這里公開的數據集配置會影響使用此數據集的所有圖表
 msgid "The dataset has been saved"
 msgstr "數據集已保存"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The dataset uses a catalog that this connection does not allow. Use the "
 "connection's default catalog, or ask an administrator to enable access to"
 " the required catalog."
-msgstr ""
+msgstr "該資料集使用的目錄 (catalog) 此連線不允許使用。請使用連線預設的目錄，或要求管理員啟用對所需目錄的存取。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21215,8 +21812,10 @@ msgstr "給看板增加名稱"
 msgid "The distance between cells, in pixels"
 msgstr "單元格之間的距離，以像素為單位"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The draft changed since your revision; reload it."
-msgstr ""
+msgstr "草稿自您的修訂版本以來已發生變更；請重新載入。"
 
 #, fuzzy
 msgid ""
@@ -21224,18 +21823,22 @@ msgid ""
 "-1 to bypass the cache."
 msgstr "缓存失效前的持續時間（以秒為單位）"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The embedded guest private key could not be read. Provide a PEM private "
 "key and its correct passphrase (leave the passphrase empty for an "
 "unencrypted key)."
-msgstr ""
+msgstr "無法讀取嵌入式訪客私鑰。請提供 PEM 私鑰及其正確的密碼 (若為未加密金鑰，請將密碼留空)。"
 
 #, fuzzy
 msgid "The encoding format of the lines"
 msgstr "線條的编碼格式"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "The ending is hidden because the secret is too short."
-msgstr ""
+msgstr "由於密鑰太短，結尾部分已隱藏。"
 
 msgid ""
 "The engine_params object gets unpacked into the sqlalchemy.create_engine "
@@ -21256,10 +21859,12 @@ msgstr "用於計算所有大小的指數。僅適用於「EXP」"
 msgid "The extension %(id)s could not be loaded."
 msgstr "無法載入擴充功能 %(id)s。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The extension may not be installed, may be switched off, or may have "
 "failed to load. Check the browser console and the Extensions screen."
-msgstr ""
+msgstr "擴充功能可能未安裝、已關閉或載入失敗。請檢查瀏覽器主控台與擴充功能頁面。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -21276,15 +21881,19 @@ msgstr "應用程式啟動時的地圖範圍。FIT DATA 自動設定範圍，使
 msgid "The feature property to use for point labels"
 msgstr "用於點標籤的要素屬性"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from the link you opened could not be loaded, so this link "
 "shares the default view."
-msgstr ""
+msgstr "無法載入您開啟的連結中的篩選條件，因此此連結將顯示預設檢視。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The filters from this link have expired, so you’re seeing the default "
 "view."
-msgstr ""
+msgstr "此連結的篩選條件已過期，因此您目前看到的是預設檢視。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -21298,11 +21907,13 @@ msgid ""
 "exporting them:"
 msgstr "以下圖表因匯出時發生錯誤而被略過："
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The following charts were omitted because their chart type is not yet "
 "supported on semantic views. To include them, switch each chart to a "
 "supported type such as Table, Bar or Line."
-msgstr ""
+msgstr "以下圖表因其圖表類型尚未在語意檢視中支援而被省略。若要包含它們，請將每個圖表切換至支援的類型，例如表格、長條圖或折線圖。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21450,9 +22061,10 @@ msgstr "連結已產生，但無法複製：%s"
 msgid "The lower limit of the threshold range of the Isoband"
 msgstr "等值帶閾值範圍的下限"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The mapping returns to the default datetime column (%(column)s)."
-msgstr ""
+msgstr "對應關係將返回預設的日期時間欄位 (%(column)s)。"
 
 msgid ""
 "The maximum number of subdivisions of each group; lower values are pruned"
@@ -21511,22 +22123,26 @@ msgstr "GetCapabilities中描述的圖層名稱"
 msgid "The name of the rule must be unique"
 msgstr "名稱必須是唯一的"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new %s expires on %s. Click Finish to save it."
-msgstr ""
+msgstr "新的 %s 將於 %s 到期。點擊「完成」進行儲存。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expired on %s."
-msgstr ""
+msgstr "新的、未儲存的 %s 已於 %s 到期。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires in %s day (%s)."
 msgid_plural "The new, unsaved %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "新的、未儲存的 %s 將在 %s 天後 (%s) 到期。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The new, unsaved %s expires today at %s."
-msgstr ""
+msgstr "新的、未儲存的 %s 將於今日 %s 到期。"
 
 msgid "The number color \"steps\""
 msgstr "色彩 \"Steps\" 數字"
@@ -21574,12 +22190,13 @@ msgid_plural "The following parameters in your query are undefined: %(parameters
 msgstr[0] "查詢中的以下参數未定義：%(parameters)s 。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ko]
 #, fuzzy, python-format
 msgid ""
 "The partition column cannot be a calculated column whose expression uses "
 "Jinja templating. %(name)s is templated, so the predicate mirrored onto "
 "it could not be rendered."
-msgstr ""
+msgstr "分割欄不能是使用 Jinja 範本表達式的計算欄位。%(name)s 使用了範本，因此無法渲染鏡像到該欄位的謂詞。"
 
 #, python-format
 msgid ""
@@ -21608,33 +22225,41 @@ msgstr "連接資料庫時提供的密碼無效。"
 msgid "The password reset was successful"
 msgstr "該看板已成功保存。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the charts. Please note that the \"Certificate\" section of"
 " the database configuration is not present in export files, and should be"
 " added manually after the import if it is needed."
-msgstr ""
+msgstr "為了將下列資料庫與圖表一併匯入，需要使用這些資料庫的密碼。請注意，「Certificate」區段的資料庫設定不會包含在匯出檔案中，如有需要，請在匯入後手動新增。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the dashboards. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
-msgstr ""
+msgstr "為了將下列資料庫與儀表板一併匯入，需要使用這些資料庫的密碼。請注意，「Certificate」區段的資料庫設定不會包含在匯出檔案中，如有需要，請在匯入後手動新增。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the datasets. Please note that the \"Certificate\" section "
 "of the database configuration is not present in export files, and should "
 "be added manually after the import if it is needed."
-msgstr ""
+msgstr "為了將下列資料庫與資料集一併匯入，需要使用這些資料庫的密碼。請注意，「Certificate」區段的資料庫設定不會包含在匯出檔案中，如有需要，請在匯入後手動新增。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The passwords for the databases below are needed in order to import them "
 "together with the saved queries. Please note that the \"Certificate\" "
 "section of the database configuration is not present in export files, and"
 " should be added manually after the import if it is needed."
-msgstr ""
+msgstr "為了將下列資料庫與儲存的查詢一併匯入，需要使用這些資料庫的密碼。請注意，「Certificate」區段的資料庫設定不會包含在匯出檔案中，如有需要，請在匯入後手動新增。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -21642,10 +22267,12 @@ msgstr ""
 msgid "The passwords for the databases below are needed in order to import them."
 msgstr "匯入以下資料庫需要提供其密碼。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: de, es, it, ja,
+# ko, zh]
 #. i18n: translate the whole sentence, including the link
 #. text; keep the [text](%(…)s) link syntax, the backticks
 #. and both placeholders unchanged
-#, python-format
+#, fuzzy, python-format
 msgid ""
 "The pattern of timestamp format. For strings use [Python datetime string "
 "pattern](%(python_url)s) expression which needs to adhere to the [ISO "
@@ -21658,6 +22285,11 @@ msgid ""
 "specified we fall back to using the optional defaults on a per "
 "database/column name level via the extra parameter."
 msgstr ""
+"時間戳格式模式。對於字串，請使用 [Python datetime 字串模式](%(python_url)s) 表達式，且必須遵循 [ISO "
+"8601](%(iso_url)s) 標準，以確保字典順序與時間順序一致。如果時間戳格式不符合 ISO 8601 "
+"標準，您將需要定義一個表達式和類型來將字串轉換為日期或時間戳。請注意，目前不支援時區。如果時間是以 epoch 格式儲存，請填寫 "
+"`epoch_s`、`epoch_ms` 或 `epoch_us`。如果未指定格式模式，系統將透過 extra "
+"參數，根據資料庫/欄位名稱層級回退使用選用的預設值。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21697,8 +22329,11 @@ msgstr "端口已關闭。"
 msgid "The port number is invalid."
 msgstr "端口值無效"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid "The preview could not be loaded. Try again."
-msgstr ""
+msgstr "無法載入預覽。請再試一次。"
 
 msgid "The primary metric is used to define the arc segment sizes"
 msgstr "主計量指標用於定義弧段大小。"
@@ -21899,12 +22534,13 @@ msgstr "報告已創建"
 msgid "The screenshot is being generated. Please, do not leave the page."
 msgstr "正在生成截圖。請勿離開此頁面。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %(type)s are linked to %(charts)s and %(dashboards)s. "
 "Archiving them will make dependent charts unavailable until they are "
 "recovered."
-msgstr ""
+msgstr "所選的 %(type)s 已連結至 %(charts)s 與 %(dashboards)s。封存它們將導致相依的圖表在恢復之前無法使用。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21913,17 +22549,22 @@ msgid ""
 "dependent charts unavailable until they are recovered."
 msgstr "所選的 %(type)s 正被 %(charts)s 使用。封存後，相依的圖表將無法使用，直到復原為止。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The selected %s are linked to %s and %s. Deleting them will break those "
 "objects."
-msgstr ""
+msgstr "所選的 %s 已連結至 %s 與 %s。刪除它們將會損壞這些物件。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "The selected metrics, dimensions and filters can't be combined in one "
 "query because the semantic view doesn't relate them. Remove a field or "
 "filter, or chart the metrics separately, then try again."
 msgstr ""
+"所選的指標、維度與篩選器無法在單一查詢中組合，因為語義檢視 (semantic view) "
+"未將它們關聯起來。請移除欄位或篩選器，或將指標分開繪製圖表，然後再試一次。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -21974,18 +22615,21 @@ msgstr "平方單元的大小，以像素為單位"
 msgid "The slope to compute all sizes from. \"LINEAR\" only"
 msgstr "用於計算所有大小的斜率。僅適用於「LINEAR」"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expired on %s."
-msgstr ""
+msgstr "儲存的 %s 已於 %s 過期。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "The stored %s expires in %s day (%s)."
 msgid_plural "The stored %s expires in %s days (%s)."
-msgstr[0] ""
+msgstr[0] "儲存的 %s 將在 %s 天 (%s) 後過期。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The stored %s expires today at %s."
-msgstr ""
+msgstr "儲存的 %s 將於今日 %s 過期。"
 
 #, fuzzy
 msgid "The submitted payload failed validation."
@@ -22061,13 +22705,15 @@ msgstr "每個块的時間單位。應該是主域域粒度更小的單位。應
 msgid "The time unit used for the grouping of blocks"
 msgstr "用於块分組的時間單位"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expired on %s."
-msgstr ""
+msgstr "Token 已於 %s 過期。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "The token expires on %s."
-msgstr ""
+msgstr "Token 將於 %s 過期。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22124,13 +22770,17 @@ msgstr ""
 msgid "The transform matched the sampled rows, not the entire dataset."
 msgstr "該轉換僅符合取樣的資料列，而非整個資料集。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The transform returned %(returned)s for %(column)s, which is %(kind)s. "
 "Mirrored filters on this mapping would fail at the database. Return a "
 "value compatible with %(type)s; use an explicit CAST in the transform if "
 "appropriate."
 msgstr ""
+"轉換對 %(column)s 回傳了 %(returned)s，其類型為 %(kind)s。此映射同步生成的篩選條件會在資料庫中執行失敗。請回傳與"
+" %(type)s 相容的值；如有必要，請在轉換中使用顯式的 CAST。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22142,10 +22792,12 @@ msgstr ""
 "該轉換為 %(column)s 傳回 %(returned)s，此資料庫無法在不變更的情況下將其作為 %(type)s "
 "值寫入查詢。此對應上的篩選器將不會被鏡像。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid ""
 "The transform returned NULL for one or more preview values, so no "
 "partition filter was generated."
-msgstr ""
+msgstr "轉換對一個或多個預覽值回傳了 NULL，因此未產生分割篩選器。"
 
 #, fuzzy
 msgid "The two passwords that you entered do not match!"
@@ -22245,16 +22897,21 @@ msgstr ""
 "值轉換呼叫了 "
 "%(functions)s，其結果取決於執行的時間與位置。該轉換在獨立的工作階段中評估且結果會被快取，因此產生的謂詞會凍結該時刻的快照。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy
 msgid ""
 "The value transform could not be parsed. Fix the expression to preview "
 "it. Filters will not be mirrored while it is invalid."
-msgstr ""
+msgstr "無法解析值轉換。請修正表達式以進行預覽。當表達式無效時，篩選條件將不會同步應用。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: es, it, ja, ko,
+# zh]
+#, fuzzy, python-format
 msgid ""
 "The value transform could not be parsed: %(detail)s Fix the expression to"
 " preview it. Filters will not be mirrored while it is invalid."
-msgstr ""
+msgstr "無法解析值轉換：%(detail)s 請修正表達式以進行預覽。當表達式無效時，篩選條件將不會同步應用。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22290,12 +22947,16 @@ msgstr "選擇圖例的位置"
 msgid "The view configuration must be a JSON object."
 msgstr "檢視設定必須是 JSON 物件。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "The virtual dataset query could not be safely parsed, so the tables it "
 "references cannot be resolved. Qualify tables explicitly and avoid "
 "dynamic SQL or statements that change the default schema (e.g. USE, "
 "search_path)."
 msgstr ""
+"虛擬資料集查詢無法被安全地解析，因此其引用的資料表無法解析。請明確指定資料表名稱，並避免使用動態 SQL 或會改變預設綱要 (schema) "
+"的語句（例如 USE、search_path）。"
 
 #, fuzzy
 msgid "The visible title of the layer"
@@ -22304,14 +22965,17 @@ msgstr "在柱子上方顯示值"
 msgid "The way the ticks are laid out on the X-axis"
 msgstr "X軸刻度的布局方式"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "The widget was changed by someone else. Reload it and apply your change "
 "to revision %(revision)s."
-msgstr ""
+msgstr "小工具已被其他人更改。請重新載入並將您的更改套用到修訂版本 %(revision)s。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "The widget's query failed"
-msgstr ""
+msgstr "小工具的查詢失敗"
 
 #, fuzzy
 msgid "The width of the Isoline in pixels"
@@ -22358,8 +23022,10 @@ msgstr "無法建立主題。"
 msgid "Theme could not be updated."
 msgstr "無法更新主題。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Theme does not exist"
-msgstr ""
+msgstr "主題不存在"
 
 #, fuzzy
 msgid "Theme imported"
@@ -22420,8 +23086,10 @@ msgid ""
 "have been deleted?"
 msgstr "没有與此組件關聯的圖表定義，是否已將其删除？"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "There is no chart to draw: the form data does not name a chart type."
-msgstr ""
+msgstr "沒有可繪製的圖表：表單資料未指定圖表類型。"
 
 msgid ""
 "There is not enough space for this component. Try decreasing its width, "
@@ -22584,9 +23252,10 @@ msgstr "封存時發生問題：%s"
 msgid "There was an issue cancelling the task: %s"
 msgstr "取消工作時發生問題：%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue creating the canvas: %s"
-msgstr ""
+msgstr "建立畫布時發生問題：%s"
 
 #, fuzzy, python-format
 msgid "There was an issue deleting %s"
@@ -22618,9 +23287,10 @@ msgstr "删除所選 %s 時出現問題: %s"
 msgid "There was an issue deleting the selected annotations: %s"
 msgstr "删除所選注释時出現問題：%s"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "There was an issue deleting the selected canvases: %s"
-msgstr ""
+msgstr "刪除選定的畫布時發生問題：%s"
 
 #, python-format
 msgid "There was an issue deleting the selected charts: %s"
@@ -22762,11 +23432,12 @@ msgid ""
 "content; set the Run As field to your own account to make this change."
 msgstr "此%(schedule)s以其他使用者身分執行。只有管理員可以變更其內容；請將「執行身分」欄位設為您自己的帳號以進行此變更。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This %(type)s is linked to %(charts)s and %(dashboards)s. Archiving it "
 "will make dependent charts unavailable until it is recovered."
-msgstr ""
+msgstr "此 %(type)s 已與 %(charts)s 和 %(dashboards)s 連結。將其封存將導致相依圖表在恢復之前無法使用。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -22863,26 +23534,36 @@ msgid ""
 "mydatabase.com)."
 msgstr "這可以是一個 IP 地址(例如 127.0.0.1)或一個域名(例如 mydatabase.com)。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This can be either an IP address (e.g. 127.0.0.1) or a domain name (e.g. "
 "mydatabase.com). For a named instance (host\\INSTANCE), enter only the "
 "host here and the port the instance listens on below, or connect with a "
 "SQLAlchemy URI instead."
 msgstr ""
+"這可以是 IP 位址（例如 127.0.0.1）或網域名稱（例如 mydatabase.com）。對於具名實例 "
+"(host\\INSTANCE)，請在此僅輸入主機，並在下方輸入實例監聽的連接埠，或者改用 SQLAlchemy URI 連線。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "This cannot be undone."
 msgstr "此操作無法復原。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas changed while you were editing, so your change was undone."
-msgstr ""
+msgstr "您在編輯時此畫布已變更，因此您的更改已取消。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas does not exist, or you do not have access to it"
-msgstr ""
+msgstr "此畫布不存在，或者您沒有存取權限"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This canvas is empty"
-msgstr ""
+msgstr "此畫布是空的"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy, python-format
@@ -22900,25 +23581,32 @@ msgid ""
 " with the same name."
 msgstr "此圖表將交叉篩選應用於那些數據集包含具有相同名稱列的圖表。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart can't be shown here because its database connection isn't set "
 "up for embedded dashboards. Please contact the dashboard's owner."
-msgstr ""
+msgstr "由於此圖表的資料庫連線未為嵌入式儀表板進行設定，因此無法在此顯示。請聯絡儀表板的所有者。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "This chart could not be drawn: %s"
-msgstr ""
+msgstr "無法繪製此圖表：%s"
 
 msgid "This chart has been moved to a different filter scope."
 msgstr "此圖表已移至其他過濾器範圍内。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart is archived or unavailable."
-msgstr ""
+msgstr "此圖表已封存或無法使用。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart is archived or unavailable. An editor can restore archived "
 "charts from Recently Archived."
-msgstr ""
+msgstr "此圖表已封存或無法使用。編輯者可以從「最近封存」中復原已封存的圖表。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -22951,15 +23639,19 @@ msgstr "此圖表已不存在。"
 msgid "This chart only"
 msgstr "僅此圖表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses legacy color positions past the end of the selected color"
 " scheme, so its band colors cannot be previewed or edited here."
-msgstr ""
+msgstr "此圖表使用了超出所選配色方案範圍的舊版顏色位置，因此無法在此預覽或編輯其色帶顏色。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This chart uses the Tree query mode, which is not enabled on this "
 "Superset instance."
-msgstr ""
+msgstr "此圖表使用樹狀查詢模式，但此 Superset 執行個體尚未啟用該模式。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22996,8 +23688,10 @@ msgstr "此圖表已更新為使用還原後的彙總"
 msgid "This chart will be restored to the following version:"
 msgstr "此圖表將還原至以下版本："
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This chart's cross-filtering scope doesn't include any other charts."
-msgstr ""
+msgstr "此圖表的交叉篩選範圍不包含任何其他圖表。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23017,14 +23711,18 @@ msgstr "此圖表可能與過濾器不兼容(數據集不匹配)"
 msgid "This column must contain date/time information."
 msgstr "此列必須包含日期時間訊息。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This comparison time range is empty."
-msgstr ""
+msgstr "此比較時間範圍為空。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "This connection stores embedded guest credentials, which only apply with "
 "\"Impersonate logged in user\" turned on. Clear the embedded credentials "
 "before turning impersonation off."
-msgstr ""
+msgstr "此連線儲存了嵌入式訪客憑證，這些憑證僅在開啟「模擬已登入使用者」時生效。在關閉模擬功能之前，請先清除嵌入式憑證。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -23081,26 +23779,33 @@ msgid ""
 "its charts."
 msgstr "此儀表板的資料量過大，無法直接下載。請聯絡管理員啟用背景匯出，或降低其圖表的列數上限。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to add the execution account as a dashboard editor. If "
 "Run as is available, select an authorized account."
-msgstr ""
+msgstr "此儀表板是草稿。執行帳戶必須是管理員或儀表板編輯者。準備好分享時，請發佈儀表板，或者要求管理員將執行帳戶新增為儀表板編輯者。如果「以...身份執行」可用，請選擇授權帳戶。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This dashboard is a draft. The execution account must be an Admin or "
 "dashboard editor. Publish the dashboard when it is ready to share, or ask"
 " an administrator to identify the execution account and add it as a "
 "dashboard editor."
-msgstr ""
+msgstr "此儀表板是草稿。執行帳戶必須是管理員或儀表板編輯者。準備好分享時，請發佈儀表板，或者要求管理員識別執行帳戶並將其新增為儀表板編輯者。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This dashboard is a draft. The schedule runs as \"%s\". Publish the "
 "dashboard when it is ready to share, or add \"%s\" as a dashboard editor."
 " Draft dashboards require an Admin or dashboard editor."
 msgstr ""
+"此儀表板是草稿。排程將以 \"%s\" 身份執行。準備好分享時，請發佈儀表板，或將 \"%s\" "
+"新增為儀表板編輯者。草稿儀表板需要管理員或儀表板編輯者。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -23213,8 +23918,10 @@ msgstr "此資料集已分區。若未指定時間範圍就列出篩選值，會
 msgid "This defines the element to be plotted on the chart"
 msgstr "這定義了要在圖表上繪制的元素"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
-msgstr ""
+msgstr "這將為所有人刪除畫布。畫布上的小工具不會被刪除。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23223,11 +23930,15 @@ msgid ""
 "compatible dimension."
 msgstr "此維度與目前的選擇不相容。請選擇相容的維度。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft is no longer available"
-msgstr ""
+msgstr "此草稿已無法使用"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This draft was published, discarded or expired elsewhere."
-msgstr ""
+msgstr "此草稿已在其他地方發佈、捨棄或過期。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -23277,17 +23988,21 @@ msgid ""
 " It is also used as the alias in the SQL query."
 msgstr "此欄位用作唯一識別符，以將指標附加到圖表。它也用作 SQL 查詢中的別名。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This file is not a supported dashboard export. Re-export the dashboard "
 "from a compatible Superset version, then retry with the new ZIP file."
-msgstr ""
+msgstr "此檔案不是支援的儀表板匯出檔。請從相容的 Superset 版本重新匯出儀表板，然後使用新的 ZIP 檔案重試。"
 
 #, fuzzy
 msgid "This filter already exist on the report"
 msgstr "過濾器值列表不能為空"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This filter cannot be saved until you start field selection."
-msgstr ""
+msgstr "在開始選擇欄位之前，無法儲存此篩選器。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23450,15 +24165,19 @@ msgstr "此指標與目前的選擇不相容。請選擇相容的指標。"
 msgid "This metric might be incompatible with current %s"
 msgstr "此指標可能與目前的 %s 不相容"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric needs its date in the chart. Add the date to the chart, for "
 "example by month, then try again."
-msgstr ""
+msgstr "此指標需要在圖表中包含日期。請將日期新增到圖表中（例如以月份為單位），然後重試。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This metric requires a time range. Choose a time range with a start and "
 "end date, then try again."
-msgstr ""
+msgstr "此指標需要時間範圍。請選擇具有開始日期和結束日期的時間範圍，然後重試。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # lv, ro, ru, sr, sr_Latn, tr, uk]
@@ -23504,20 +24223,27 @@ msgid ""
 "before. Please validate them, then accept this notice or save the chart."
 msgstr "此樞紐分析表使用了舊版的每表彙總設定，視您升級前的版本而定，該設定可能已過時或不正確。現在已能正確計算，因此總計與小計可能與先前不同。請先驗證，然後確認此通知或儲存圖表。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This placement has no data binding."
-msgstr ""
+msgstr "此配置沒有資料繫結。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
 msgstr ""
+"此報表以 %(username)s 身份執行，但該使用者無法存取此 %(kind)s。請選擇該使用者可存取的 "
+"%(kind)s，或要求管理員更新執行帳戶的存取權限。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This saved Teams destination is unavailable. Ask your administrator to "
 "restore it or choose another destination."
-msgstr ""
+msgstr "此已儲存的 Teams 目的地無法使用。請要求管理員還原，或選擇其他目的地。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23526,11 +24252,13 @@ msgid ""
 "explicitly choose its values again."
 msgstr "此已儲存的篩選器狀態早於成員 ID 格式。請將其重設，並明確地重新選擇其值。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "This schedule runs with your permissions. You must be an Admin or an "
 "editor of this draft dashboard. Publish the dashboard when it is ready to"
 " share, or ask an administrator to give you dashboard editor access."
-msgstr ""
+msgstr "此排程將以您的權限執行。您必須是管理員或此草稿儀表板的編輯者。準備好分享時，請發佈儀表板，或要求管理員授予您儀表板編輯者權限。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23630,8 +24358,10 @@ msgid ""
 "algorithm instead, so its colors may not look as designed."
 msgstr "此主題使用淺色演算法。系統將改以深色演算法呈現，因此其色彩可能與設計不符。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This time range is empty. Choose an end time later than the start time."
-msgstr ""
+msgstr "此時間範圍為空。請選擇晚於開始時間的結束時間。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -23681,8 +24411,10 @@ msgid "This was triggered by:"
 msgid_plural "This may be triggered by:"
 msgstr[0] "這是由以下因素引發的："
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "This widget is unavailable"
-msgstr ""
+msgstr "此小工具無法使用"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
@@ -23814,10 +24546,12 @@ msgstr "應用時間範圍的時間列"
 msgid "Time comparison"
 msgstr "時間比較"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time comparison is not yet supported on semantic views. Remove the time "
 "shift and try again."
-msgstr ""
+msgstr "語義檢視尚未支援時間比較。請移除時間偏移並重試。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -23877,10 +24611,12 @@ msgstr "時間範圍"
 msgid "Time range"
 msgstr "時間範圍"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time range of the time filters Explore adds for this dataset, such as on "
 "new charts."
-msgstr ""
+msgstr "Explore 為此資料集新增的時間篩選器時間範圍，例如在新建圖表時。"
 
 #, fuzzy
 msgid "Time ratio"
@@ -23908,18 +24644,22 @@ msgstr "時間字符串不明確。請指定為 [%(human_readable)s 前] 還是 
 msgid "Time-series Period Pivot"
 msgstr "時間序列 - 週期軸"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Period Pivot is not yet supported on semantic views. Use a "
 "Line or Bar chart."
-msgstr ""
+msgstr "語義檢視尚未支援時序週期樞紐。請使用折線圖或長條圖。"
 
 msgid "Time-series Table"
 msgstr "時間序列 - 表格"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Time-series Table is not yet supported on semantic views. Use a Table "
 "chart with an explicit time dimension."
-msgstr ""
+msgstr "語義檢視尚未支援時序表格。請使用具有明確時間維度的表格圖表。"
 
 #, fuzzy
 msgid "Timed Out"
@@ -24017,16 +24757,20 @@ msgstr "切換以顯示/隱藏圖例中的「全選/反選」按鈕。"
 msgid "Token Request URI"
 msgstr "權杖請求 URI"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Tokens expired or expiring soon"
-msgstr ""
+msgstr "權杖已過期或即將過期"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr "此資料集的預覽請求過多。請稍候片刻後再試一次。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "Too many preview requests. Wait a moment and try again."
-msgstr ""
+msgstr "預覽請求過多。請稍候後再試。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24047,11 +24791,15 @@ msgid ""
 "allowed."
 msgstr "單一請求中的檢視過多：已提供 %(count)s 個，最多允許 %(limit)s 個。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short"
-msgstr ""
+msgstr "太短"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Too short to show safely"
-msgstr ""
+msgstr "太短而無法安全顯示"
 
 #, fuzzy
 msgid "Tool Panel"
@@ -24166,20 +24914,26 @@ msgstr "轉置透視圖"
 msgid "Treat values as categorical."
 msgstr "將值視為分類。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree"
-msgstr ""
+msgstr "樹狀結構"
 
 msgid "Tree Chart"
 msgstr "樹狀圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree export parent query failed"
-msgstr ""
+msgstr "樹狀結構匯出父查詢失敗"
 
 msgid "Tree layout"
 msgstr "布局"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Tree mode is turned off"
-msgstr ""
+msgstr "樹狀結構模式已關閉"
 
 msgid "Tree orientation"
 msgstr "方向"
@@ -24216,8 +24970,10 @@ msgstr "立即觸發"
 msgid "True"
 msgstr "星期二"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Truncate"
-msgstr ""
+msgstr "截斷"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, it, zh]
 #, fuzzy
@@ -24515,9 +25271,10 @@ msgstr "無法擷取語意檢視的結構。"
 msgid "Unable to fetch semantic views. Check the layer configuration."
 msgstr "無法擷取語義視圖。請檢查圖層設定。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Unable to find such a country: [%(country)s]"
-msgstr ""
+msgstr "找不到此國家： [%(country)s]"
 
 #, python-format
 msgid "Unable to find such a holiday: [%(holiday)s]"
@@ -24549,8 +25306,10 @@ msgid ""
 " as \"1 month ago\"."
 msgstr "無法解讀時間偏移量：%(offset)s。請使用相對時間，例如「1 month ago」。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Unable to load Teams destinations. Try reopening this dialog."
-msgstr ""
+msgstr "無法載入 Teams 目標位置。請嘗試重新開啟此對話框。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24834,8 +25593,10 @@ msgstr "未命名的數據集"
 msgid "Untitled Query"
 msgstr "未命名的查詢"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled canvas"
-msgstr ""
+msgstr "未命名的畫布"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -24855,16 +25616,19 @@ msgstr "未命名資料集"
 msgid "Untitled query"
 msgstr "未命名的查詢"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Untitled tab"
-msgstr ""
+msgstr "未命名的分頁"
 
 #, fuzzy
 msgid "Unverified"
 msgstr "未命名"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Up to %s"
-msgstr ""
+msgstr "最多 %s"
 
 msgid "Update"
 msgstr "更新"
@@ -25010,8 +25774,10 @@ msgstr "運行查詢"
 msgid "Use date formatting even when metric value is not a timestamp"
 msgstr "即使指標值不是時間戳記，也使用日期格式"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use default"
-msgstr ""
+msgstr "使用預設值"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25038,8 +25804,10 @@ msgstr ""
 msgid "Use gradient"
 msgstr "時間粒度（grain）"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use instance default"
-msgstr ""
+msgstr "使用執行個體預設值"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25052,8 +25820,10 @@ msgstr "將指標作為列或行的頂級組使用"
 msgid "Use only a single value."
 msgstr "只使用一個值"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Use scheme colors"
-msgstr ""
+msgstr "使用配色方案顏色"
 
 msgid "Use the Advanced Analytics options below"
 msgstr "使用下面的高級分析選項"
@@ -25080,6 +25850,8 @@ msgid ""
 " from the pluginʼs package.json"
 msgstr "在内部用於標识插件。應該在插件的 package.json 内被設定為包名。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid ""
 "Used only when a dashboard is viewed through an embedded guest token. "
 "Every embedded viewer of this connection queries as this one user, so it "
@@ -25087,6 +25859,8 @@ msgid ""
 "need. Logged-in users are unaffected and continue to authenticate "
 "individually via OAuth2."
 msgstr ""
+"僅在透過嵌入式訪客權杖查看儀表板時使用。此連線的所有嵌入式檢視者都將以此使用者身分進行查詢，因此應使用具有這些儀表板所需最小存取權限的專用帳戶。已登入的使用者不受影響，並繼續透過"
+" OAuth2 個別進行身分驗證。"
 
 msgid ""
 "Used to summarize a set of data by grouping together multiple statistics "
@@ -25346,9 +26120,10 @@ msgstr "在其他篩選器中選取的值將影響篩選器選項，以僅顯示
 msgid "Version"
 msgstr "版本"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Version %s"
-msgstr ""
+msgstr "版本 %s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -25435,8 +26210,10 @@ msgstr "檢視者"
 msgid "Viewers"
 msgstr "檢視者"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Viewers cannot be added while the ENABLE_VIEWERS feature flag is disabled"
-msgstr ""
+msgstr "當 ENABLE_VIEWERS 功能旗標停用時，無法新增檢視者"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # fr, it, ja, lv, mi, nl, ru, sk, sl, tr, uk]
@@ -25447,9 +26224,10 @@ msgid ""
 "datasource permissions."
 msgstr "檢視者是可以檢視儀表板的對象清單。若未定義任何檢視者，則具有適當資料來源權限的所有使用者皆可存取該儀表板。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Viewing %s"
-msgstr ""
+msgstr "正在檢視 %s"
 
 msgid "Viewport"
 msgstr "視口"
@@ -25480,8 +26258,10 @@ msgstr "虛擬數據集查詢必須是只讀的"
 msgid "Virtual dataset template error: %(msg)s"
 msgstr "虛擬資料集範本錯誤：%(msg)s"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Visual"
-msgstr ""
+msgstr "視覺化"
 
 msgid "Visual Tweaks"
 msgstr "視觉調整"
@@ -25514,10 +26294,12 @@ msgid ""
 "grid view."
 msgstr "在格狀視圖中視覺化地理空間資料，例如 3D 建築物、景觀或物件。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "Visualize geospatial data using H3 hexagonal indexing system with "
 "optional elevation"
-msgstr ""
+msgstr "使用 H3 六角形索引系統進行地理空間數據視覺化（可選擇高度）。"
 
 msgid ""
 "Visualize multiple levels of hierarchy using a familiar tree-like "
@@ -25670,10 +26452,12 @@ msgstr "我們似乎無法解析行 %(location)s 所處的列 \"%(column_name)s\
 msgid "We can't seem to resolve the column \"%(column_name)s\"."
 msgstr "我們似乎無法解析欄位「%(column_name)s」。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "We couldn’t load the filters from this link, so you’re seeing the default"
 " view."
-msgstr ""
+msgstr "我們無法從此連結載入篩選器，因此您看到的是預設檢視。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr,
@@ -26001,8 +26785,10 @@ msgstr "是否啟用更改圖形位置和縮放。"
 msgid "Whether to enable node dragging in force layout mode."
 msgstr "是否在强制布局模式下啟用節點拖動。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Whether to extrude hexagons in 3D"
-msgstr ""
+msgstr "是否以 3D 方式擠壓六角形"
 
 #, fuzzy
 msgid "Whether to fill the objects"
@@ -26085,20 +26871,30 @@ msgstr "異常值/離群值選項"
 msgid "Why do I need to create a database?"
 msgstr "增加一個新資料庫?"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be created."
-msgstr ""
+msgstr "無法建立小工具。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be deleted."
-msgstr ""
+msgstr "無法刪除小工具。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget could not be updated."
-msgstr ""
+msgstr "無法更新小工具。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widget parameters are invalid."
-msgstr ""
+msgstr "小工具參數無效。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Widgets this draft changes were changed since; start a new draft."
-msgstr ""
+msgstr "此草稿所修改的小工具已在之後被變更；請開始新的草稿。"
 
 msgid "Width"
 msgstr "寬度"
@@ -26124,18 +26920,22 @@ msgstr "視窗不得超過 %(max)s"
 msgid "With a subheader"
 msgstr "子標題"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, \"Row limit\" percentages can't be combined with "
 "time comparison, so this chart will show an error. Turn off time "
 "comparison or server pagination, or calculate percentages over all "
 "records."
-msgstr ""
+msgstr "使用伺服器分頁時，「列限制」百分比無法與時間比較結合使用，因此此圖表將顯示錯誤。請關閉時間比較或伺服器分頁，或者針對所有記錄計算百分比。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "With server pagination, percentages are calculated over all rows within "
 "the row limit, not just the current page. Some data sources and databases"
 " can't compute this, and the chart will then show an error."
-msgstr ""
+msgstr "使用伺服器分頁時，百分比是根據列限制內的全部列進行計算，而不僅僅是當前頁面。某些數據源和資料庫無法進行此計算，圖表將顯示錯誤。"
 
 msgid "Word Cloud"
 msgstr "詞彙雲"
@@ -26143,8 +26943,10 @@ msgstr "詞彙雲"
 msgid "Word Rotation"
 msgstr "單詞旋轉"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "Work Group"
-msgstr ""
+msgstr "工作組"
 
 msgid "Working"
 msgstr "正在執行"
@@ -26323,22 +27125,28 @@ msgstr "是的，取消"
 msgid "Yes, overwrite changes"
 msgstr "是的，覆盖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You"
-msgstr ""
+msgstr "您"
 
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr "你給 %s %ss 增加了標籤"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
 "opened for editing."
-msgstr ""
+msgstr "您已訂閱此圖表。已開啟您現有的報表進行編輯。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You are already subscribed to this dashboard. Your existing report has "
 "been opened for editing."
-msgstr ""
+msgstr "您已訂閱此儀表板。已開啟您現有的報表進行編輯。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, lv,
 # ru, sr, sr_Latn, uk]
@@ -26435,8 +27243,10 @@ msgstr "您可以在編輯模式下新增元件。"
 msgid "You can also just click on the chart to apply cross-filter."
 msgstr "您也可以直接點擊圖表以套用交叉篩選。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You can also select an authorized account in Run as."
-msgstr ""
+msgstr "您也可以在「以...身分執行」中選擇已授權的帳戶。"
 
 msgid ""
 "You can choose to display all charts that you have access to or only the "
@@ -26502,8 +27312,10 @@ msgstr "您無權存取下列資料表：%s。"
 msgid "You do not have permission to access this datasource"
 msgstr "您沒有存取此資料來源的權限"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to change this layout."
-msgstr ""
+msgstr "您沒有權限變更此版面配置。"
 
 #, fuzzy, python-format
 msgid "You do not have permission to edit this %s"
@@ -26515,16 +27327,22 @@ msgstr "您没有編輯此圖表的權限"
 msgid "You do not have permission to edit this dashboard"
 msgstr "您没有編輯此看板的權限"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid ""
 "You do not have permission to import this asset. Ask its owner or an "
 "administrator for the required access, then retry."
-msgstr ""
+msgstr "您沒有權限匯入此資產。請向其擁有者或管理員要求必要的存取權限，然後重試。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to modify this semantic view."
-msgstr ""
+msgstr "您沒有權限修改此語義檢視。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "You do not have permission to open this page."
-msgstr ""
+msgstr "您沒有權限開啟此頁面。"
 
 #, fuzzy
 msgid "You do not have permission to perform this operation"
@@ -26807,11 +27625,16 @@ msgid ""
 "match this new dataset have been retained."
 msgstr "您已變更資料集。任何與此新資料集相符的資料控制項（欄位、指標）均已保留。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: cs, de, fr, it,
+# ja, lv, pt, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
+#, fuzzy
 msgid "Your account is activated. You can sign in with your credentials."
-msgstr ""
+msgstr "您的帳戶已啟用。您可以使用您的憑據登入。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "Your changes were accepted but are not live yet."
-msgstr ""
+msgstr "您的變更已被接受，但尚未生效。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ro, ru, sk, sr, sr_Latn, tr, uk]
@@ -26854,9 +27677,10 @@ msgstr ""
 "您的看板過大，無法儲存：序列化版面配置長度為 %s，但限制為 %s。請縮減看板大小（例如，將其拆分為多個看板）或提高 "
 "SUPERSET_DASHBOARD_POSITION_DATA_LIMIT 設定值。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your display control changes were not saved: %s"
-msgstr ""
+msgstr "您的顯示控制變更未儲存：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26890,9 +27714,10 @@ msgstr "您的「%(title)s」匯出無法完成。"
 msgid "Your export of \"%(title)s\" is ready."
 msgstr "您的「%(title)s」匯出已就緒。"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "Your filter changes were not saved: %s"
-msgstr ""
+msgstr "您的篩選變更未儲存：%s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -26962,8 +27787,10 @@ msgstr "z-a 鍵"
 msgid "ZIP file contains multiple file types"
 msgstr "ZIP 檔案包含多種檔案類型"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "ZIP file contains no data files"
-msgstr ""
+msgstr "ZIP 檔案不包含任何資料檔案"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27191,11 +28018,15 @@ msgstr "布林值類型圖示"
 msgid "bottom"
 msgstr "底部"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom left"
-msgstr ""
+msgstr "左下"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "bottom right"
-msgstr ""
+msgstr "右下"
 
 msgid "button (cmd + z) until you save your changes."
 msgstr "按钮（cmd + z）直到你保存它。"
@@ -27212,8 +28043,10 @@ msgstr[0] "無法刪除，因為仍有 %s 個資料集與其關聯。"
 msgid "cannot be empty"
 msgstr "不能為空"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "canvases"
-msgstr ""
+msgstr "畫布"
 
 #, fuzzy
 msgid "cell bar"
@@ -27293,8 +28126,10 @@ msgstr "創建"
 msgid "create a new chart"
 msgstr "創建新圖表"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "create a semantic view"
-msgstr ""
+msgstr "建立語義檢視"
 
 #, fuzzy
 msgid "create dataset from SQL query"
@@ -27331,9 +28166,10 @@ msgstr "資料庫連接"
 msgid "database"
 msgstr "資料庫"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy, python-format
 msgid "database \"%(name)s\" (%(file)s)"
-msgstr ""
+msgstr "資料庫 \"%(name)s\" (%(file)s)"
 
 #, fuzzy
 msgid "databases"
@@ -27389,8 +28225,10 @@ msgstr ""
 msgid "deck.gl Grid"
 msgstr "Deck.gl - 網格圖"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "deck.gl H3 Hexagon"
-msgstr ""
+msgstr "deck.gl H3 Hexagon"
 
 #, fuzzy
 msgid "deck.gl Heatmap"
@@ -27467,17 +28305,23 @@ msgstr "例如：********"
 msgid "e.g. 127.0.0.1"
 msgstr "例如：127.0.0.1"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 1433"
-msgstr ""
+msgstr "例如 1433"
 
 msgid "e.g. 5432"
 msgstr "例如：5432"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. 8082 (8888 for the router)"
-msgstr ""
+msgstr "例如 8082 (路由器為 8888)"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
-msgstr ""
+msgstr "例如 AKIAIOSFODNN7EXAMPLE"
 
 msgid "e.g. AccountAdmin"
 msgstr "例如：AccountAdmin"
@@ -27492,8 +28336,10 @@ msgstr "例如：compute_wh"
 msgid "e.g. default"
 msgstr "預設"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. embedded_viewer"
-msgstr ""
+msgstr "例如 embedded_viewer"
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
 # es, fa, fr, ja, lv, mi, pl, pt_BR, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -27504,20 +28350,28 @@ msgstr "例如 hive_metastore"
 msgid "e.g. param1=value1&param2=value2"
 msgstr "例如：param1=value1&param2=value2"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. primary"
-msgstr ""
+msgstr "例如 primary"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. quickstart"
-msgstr ""
+msgstr "例如 quickstart"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. s3://my-bucket/athena-results/"
-msgstr ""
+msgstr "例如 s3://my-bucket/athena-results/"
 
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr "例如：sql/protocolv1/o/12345"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [no refs]
+#, fuzzy
 msgid "e.g. us-east-1"
-msgstr ""
+msgstr "例如 us-east-1"
 
 msgid "e.g. world_population"
 msgstr "例如：world_population"
@@ -27664,8 +28518,10 @@ msgstr "綠色 — 增加 / 紅色 — 減少"
 msgid "greeting"
 msgstr "日誌保留"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "groupby must contain at least one column"
-msgstr ""
+msgstr "groupby 必須包含至少一個欄位"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -27727,11 +28583,12 @@ msgstr "應該為整數"
 msgid "is false"
 msgstr "禁用"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid ""
 "is linked to %s charts and %s dashboards. Are you sure you want to "
 "continue? Deleting the dataset will break those objects."
-msgstr ""
+msgstr "已連結至 %s 個圖表和 %s 個儀表板。您確定要繼續嗎？刪除該資料集將會導致這些物件失效。"
 
 #, fuzzy, python-format
 msgid ""
@@ -27853,8 +28710,10 @@ msgstr "多值類型圖示"
 msgid "must have a value"
 msgstr "必填"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "n must be a positive integer"
-msgstr ""
+msgstr "n 必須為正整數"
 
 #, fuzzy
 msgid "name"
@@ -28023,9 +28882,10 @@ msgstr "查詢"
 msgid "query"
 msgstr "查詢"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy, python-format
 msgid "query_context is invalid: %(details)s"
-msgstr ""
+msgstr "query_context 無效: %(details)s"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -28244,8 +29104,10 @@ msgstr "Handlebars 圖表文件"
 msgid "theme"
 msgstr "時間"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "this dashboard is unavailable or you no longer have access."
-msgstr ""
+msgstr "此儀表板無法使用，或者您不再擁有存取權限。"
 
 #, fuzzy
 msgid "timestamp"
@@ -28259,11 +29121,15 @@ msgstr "頂部"
 msgid "top"
 msgstr "頂部"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top left"
-msgstr ""
+msgstr "左上"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "top right"
-msgstr ""
+msgstr "右上"
 
 #, fuzzy
 msgid "undo"
@@ -28273,9 +29139,10 @@ msgstr "還原"
 msgid "unknown type icon"
 msgstr "未知類型圖標"
 
-#, python-format
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy, python-format
 msgid "unmatched parenthesis at position %(position)d."
-msgstr ""
+msgstr "位置 %(position)d 處有不匹配的括弧。"
 
 #, fuzzy
 msgid "unset"
@@ -28292,8 +29159,10 @@ msgid ""
 " than lower percentile."
 msgstr "上百分位數必須大於 0 且小於 100。而且必須高於下百分位。"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: it, ja, ko]
+#, fuzzy
 msgid "use a single SQL expression; this transform contains multiple expressions."
-msgstr ""
+msgstr "請使用單一 SQL 表達式；此轉換包含多個表達式。"
 
 #, fuzzy
 msgid "use latest_partition template"
@@ -28374,8 +29243,10 @@ msgstr "y：每行內的值已正規化"
 msgid "year"
 msgstr "年"
 
+# Machine-translated via backfill_po.py (gemma4-26b) [refs: ja]
+#, fuzzy
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
+msgstr "您沒有權限編輯此儀表板。"
 
 #. do-not-translate
 msgid "your-project-1234-a1"
