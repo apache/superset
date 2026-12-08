@@ -27,7 +27,10 @@ from superset.constants import EMBEDDED_CREDENTIALS_KEY
 from superset.connectors.sqla.models import SqlaTable
 from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.daos.dataset import DatasetDAO
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils.file import get_filename
 from superset.utils.ssh_tunnel import mask_password_info
 from superset.utils import json
@@ -178,6 +181,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
                     include_defaults=True,
                     export_uuids=True,
                 )
+                drop_unset_database_fields(payload)
                 # TODO (betodealmeida): move this logic to export_to_dict once this
                 # becomes the default export endpoint
                 if payload.get("extra"):
