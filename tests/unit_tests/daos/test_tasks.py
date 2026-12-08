@@ -168,7 +168,9 @@ def test_find_by_task_key_retries_on_deque_race(
     ]
     mocker.patch.object(TaskDAO, "_query", return_value=query)
 
-    result = TaskDAO.find_by_task_key(task_type=TEST_TASK_TYPE, task_key="k")
+    result = TaskDAO.find_by_task_key(
+        task_type=TEST_TASK_TYPE, task_key="k", scope=TaskScope.SHARED
+    )
 
     assert result is None
     assert query.filter.return_value.one_or_none.call_count == 2
@@ -185,7 +187,9 @@ def test_find_by_task_key_does_not_retry_other_runtime_errors(
     mocker.patch.object(TaskDAO, "_query", return_value=query)
 
     with pytest.raises(RuntimeError, match="boom"):
-        TaskDAO.find_by_task_key(task_type=TEST_TASK_TYPE, task_key="k")
+        TaskDAO.find_by_task_key(
+            task_type=TEST_TASK_TYPE, task_key="k", scope=TaskScope.SHARED
+        )
 
     assert query.filter.return_value.one_or_none.call_count == 1
 
