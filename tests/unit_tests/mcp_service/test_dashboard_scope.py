@@ -1776,3 +1776,300 @@ def test_dropdown_scope_reads_json_request_form() -> None:
         apply_call_dashboard_scope(
             "get_dashboard_info", signature, (), {"request": request}
         )
+
+
+# ---------------------------------------------------------------------------
+# A dashboard time range on every column a chart query bounds (#39681)
+# ---------------------------------------------------------------------------
+
+WINDOW = "2004-01-01 : 2005-01-01"
+_DAY_AXIS = {
+    "expressionType": "SQL",
+    "sqlExpression": "DATE(created_at)",
+    "label": "day",
+}
+
+
+def _window_table(always: bool = False) -> Any:
+    """The chart's dataset: ds is the main datetime column."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    return SqlaTable(
+        id=3,
+        table_name="orders",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name=name, type="DATETIME", is_dttm=True)
+            for name in ("ds", "created_at", "updated_at")
+        ]
+        + [TableColumn(column_name="client", type="VARCHAR")],
+        main_dttm_col="ds",
+        always_filter_main_dttm=always,
+    )
+
+
+def _saved(subject: str, comparator: str = "No filter") -> dict[str, Any]:
+    return {
+        "expressionType": "SIMPLE",
+        "clause": "WHERE",
+        "operator": "TEMPORAL_RANGE",
+        "subject": subject,
+        "comparator": comparator,
+    }
+
+
+def _tile_bounds(
+    chart_form_data: dict[str, Any], efd: dict[str, Any], table: Any
+) -> set[str]:
+    """The columns the tile's own query bounds with the dashboard range."""
+    from superset.common.query_context_factory import QueryContextFactory
+
+    x_axis = chart_form_data.get("x_axis")
+    query: dict[str, Any] = {
+        "columns": [
+            {"columnType": "BASE_AXIS", "sqlExpression": x_axis, "label": x_axis}
+            if isinstance(x_axis, str)
+            else {"columnType": "BASE_AXIS", **x_axis}
+        ]
+        if x_axis
+        else [],
+        "metrics": [
+            {"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "count"}
+        ],
+        "filters": [
+            {"col": flt["subject"], "op": "TEMPORAL_RANGE", "val": flt["comparator"]}
+            for flt in chart_form_data.get("adhoc_filters", [])
+        ],
+        "time_range": efd["time_range"],
+    }
+    if granularity := efd.get("granularity_sqla"):
+        query["granularity"] = granularity
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=table
+    ):
+        tile = (
+            QueryContextFactory()
+            .create(
+                datasource={"id": 3, "type": "table"},
+                queries=[query],
+                form_data={**chart_form_data, "extra_form_data": efd},
+            )
+            .queries[0]
+        )
+    bounded = {
+        flt["col"]
+        for flt in tile.filter
+        if flt["op"] == "TEMPORAL_RANGE"
+        and flt["val"] == efd["time_range"]
+        and isinstance(flt["col"], str)
+    }
+    if tile.granularity and tile.from_dttm:
+        bounded.add(tile.granularity)
+    return bounded
+
+
+def _scoped_request(
+    tool_name: str,
+    chart_form_data: dict[int, dict[str, Any]],
+    efd: dict[str, Any],
+    table: Any,
+    **request_fields: Any,
+) -> Any:
+    request = (
+        QueryDatasetRequest(dataset_id=3, metrics=["count"], **request_fields)
+        if tool_name == "query_dataset"
+        else GetTableRequest(dataset_id=3, metrics=["count"], **request_fields)
+    )
+    dataset = _dataset()
+    dataset.columns.extend(
+        [_column("created_at", is_dttm=True), _column("updated_at", is_dttm=True)]
+    )
+    dataset.adjust_time_bounds = lambda start, end, time_col: (start, end)
+    with (
+        scope_header(
+            encode(scope_payload({str(chart): dict(efd) for chart in chart_form_data}))
+        ),
+        dashboard(list(chart_form_data), chart_form_data=chart_form_data),
+        patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource",
+            return_value=table,
+        ),
+        patch(
+            "superset.mcp_service.dataset.dataset_utils.resolve_dataset",
+            return_value=dataset,
+        ),
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+    ):
+        return _rewrite(tool_name, request)
+
+
+def _windows(rewritten: Any) -> dict[str, str]:
+    """The time windows a rewritten dataset request applies, by column."""
+    windows = {
+        flt.col: flt.val for flt in rewritten.filters if flt.op == "TEMPORAL_RANGE"
+    }
+    if rewritten.time_range is not None:
+        windows[rewritten.time_column] = rewritten.time_range
+    return windows
+
+
+MULTI_WINDOW_CHARTS = [
+    # the gate-4 chart: the x-axis created_at gets a filter, ds keeps its own
+    pytest.param(
+        {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]},
+        {"time_range": WINDOW},
+        False,
+        {"created_at", "ds"},
+        id="x-axis-and-main-filter",
+    ),
+    # a Custom SQL x-axis reads created_at, and the chart filters ds
+    pytest.param(
+        {"x_axis": _DAY_AXIS, "adhoc_filters": [_saved("ds")]},
+        {"time_range": WINDOW},
+        False,
+        {"created_at", "ds"},
+        id="custom-sql-axis",
+    ),
+    # a Time Column override on a chart that also filters ds
+    pytest.param(
+        {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]},
+        {"time_range": WINDOW, "granularity_sqla": "updated_at"},
+        False,
+        {"ds", "updated_at"},
+        id="time-column-override",
+    ),
+    # a dataset that always filters its main datetime column
+    pytest.param(
+        {"x_axis": "created_at", "adhoc_filters": []},
+        {"time_range": WINDOW},
+        True,
+        {"created_at", "ds"},
+        id="always-filter-main-column",
+    ),
+]
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+@pytest.mark.parametrize(
+    ("chart_form_data", "efd", "always", "expected"), MULTI_WINDOW_CHARTS
+)
+def test_dataset_query_windows_every_column_the_chart_bounds(
+    app_context: None,
+    tool_name: str,
+    chart_form_data: dict[str, Any],
+    efd: dict[str, Any],
+    always: bool,
+    expected: set[str],
+) -> None:
+    """A chart bounding several columns gives one window per column, all AND-ed.
+
+    They are exactly the columns the tile's own query bounds with the
+    dashboard range, so the answer never has a row the tile does not show.
+    """
+    table = _window_table(always)
+    rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
+    assert _windows(rewritten) == dict.fromkeys(expected, WINDOW)
+    assert rewritten.time_range is None
+    assert rewritten.time_column is None
+    assert set(_windows(rewritten)) == _tile_bounds(chart_form_data, efd, table)
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_dataset_query_keeps_one_window_on_one_bounded_column(
+    app_context: None, tool_name: str
+) -> None:
+    """A chart bounding one column keeps the single time_range on it."""
+    chart_form_data = {
+        "x_axis": "ds",
+        "adhoc_filters": [_saved("created_at", "2000-01-01 : 2001-01-01")],
+    }
+    efd = {"time_range": WINDOW}
+    table = _window_table()
+    rewritten = _scoped_request(tool_name, {11: chart_form_data}, efd, table)
+    assert (rewritten.time_range, rewritten.time_column) == (WINDOW, "ds")
+    assert not [flt for flt in rewritten.filters if flt.op == "TEMPORAL_RANGE"]
+    assert _tile_bounds(chart_form_data, efd, table) == {"ds"}
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_dataset_query_ands_the_windows_of_every_chart(
+    app_context: None, tool_name: str
+) -> None:
+    """Charts on one dataset bounding different columns: every window applies."""
+    charts: dict[int, dict[str, Any]] = {
+        11: {"x_axis": "ds", "adhoc_filters": []},
+        12: {"x_axis": "updated_at", "adhoc_filters": [_saved("updated_at")]},
+    }
+    rewritten = _scoped_request(
+        tool_name, charts, {"time_range": WINDOW}, _window_table()
+    )
+    assert _windows(rewritten) == {"ds": WINDOW, "updated_at": WINDOW}
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_model_time_range_narrows_the_window_it_names(
+    app_context: None, tool_name: str
+) -> None:
+    """A model's time_range intersects the window on its time_column only."""
+    rewritten = _scoped_request(
+        tool_name,
+        {11: {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]}},
+        {"time_range": WINDOW},
+        _window_table(),
+        time_range="2004-03-01 : 2004-04-01",
+        time_column="created_at",
+    )
+    windows = _windows(rewritten)
+    assert windows["ds"] == WINDOW
+    assert windows["created_at"] != WINDOW
+    assert "2004-03-01" in windows["created_at"]
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_model_time_range_without_its_column_is_refused_on_several_windows(
+    app_context: None, tool_name: str
+) -> None:
+    """Which window a model's time_range narrows must be named."""
+    with pytest.raises(MCPDashboardScopeError, match="'created_at', 'ds'"):
+        _scoped_request(
+            tool_name,
+            {11: {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]}},
+            {"time_range": WINDOW},
+            _window_table(),
+            time_range="2004-03-01 : 2004-04-01",
+        )
+
+
+def test_sql_time_clause_bounds_every_window_column() -> None:
+    """SQL scope ANDs one time clause per window column."""
+    from superset.mcp_service.dashboard_scope_sql import _time_clauses
+    from superset.sql.parse import Table
+
+    table = _window_table()
+    constraints = DashboardConstraints((), WINDOW, "created_at", ("ds",))
+    clauses = _time_clauses([table], Table("orders"), constraints)
+    rendered = [str(clause) for clause in clauses]
+    assert len(rendered) == 2
+    assert "created_at" in rendered[0]
+    assert "ds" in rendered[1]
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_temporal_filter_without_a_column_is_still_refused(
+    app_context: None, tool_name: str
+) -> None:
+    """A chart's temporal filter that names no dataset column has no window."""
+    garbled = {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "operator": "TEMPORAL_RANGE",
+        "sqlExpression": "ds > now()",
+    }
+    with pytest.raises(MCPDashboardScopeError, match="cannot be mapped"):
+        _scoped_request(
+            tool_name,
+            {11: {"x_axis": "ds", "adhoc_filters": [garbled]}},
+            {"time_range": WINDOW},
+            _window_table(),
+        )

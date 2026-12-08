@@ -331,12 +331,9 @@ def _table_predicates(
             _parse(statement, database, _filter_clause(dataset, column, clause))
         )
     if constraints.time_range is not None:
-        expressions.append(
-            _parse(
-                statement,
-                database,
-                _time_clause(datasets, table, constraints),
-            )
+        expressions.extend(
+            _parse(statement, database, clause)
+            for clause in _time_clauses(datasets, table, constraints)
         )
     return expressions
 
@@ -471,8 +468,21 @@ def _in_list_clause(
     return ~condition if is_not_in else condition
 
 
-def _time_clause(
+def _time_clauses(
     datasets: list[SqlaTable], table: Table, constraints: DashboardConstraints
+) -> list[Any]:
+    """The dashboard time window on each column it applies to, to AND."""
+    return [
+        _time_clause(datasets, table, constraints, name)
+        for name in constraints.time_columns or (None,)
+    ]
+
+
+def _time_clause(
+    datasets: list[SqlaTable],
+    table: Table,
+    constraints: DashboardConstraints,
+    name: str | None = None,
 ) -> Any:
     from superset.common.utils.time_range_utils import (
         get_since_until_from_time_range,
@@ -484,7 +494,7 @@ def _time_clause(
             _SQL_GUIDANCE,
         )
     _check_template_markers(constraints.time_range)
-    name = constraints.time_column
+    name = name or constraints.time_column
     for dataset in datasets:
         for column in dataset.columns:
             if column.column_name == name and column.is_dttm and not column.expression:
