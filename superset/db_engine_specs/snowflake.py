@@ -28,7 +28,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from flask import current_app as app, has_request_context
-from flask_babel import gettext as __
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import fields, Schema
 from sqlalchemy import text, types
 from sqlalchemy.engine.reflection import Inspector
@@ -338,7 +338,7 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
             {},
         ),
         ACCOUNT_SUSPENDED_REGEX: (
-            __(
+            _(
                 "This Snowflake account is suspended due to a lack of payment "
                 "method. Please contact your Snowflake account administrator."
             ),

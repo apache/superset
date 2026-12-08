@@ -170,9 +170,7 @@ def test_streaming_export_surfaces_classified_db_error(
         error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
         level=ErrorLevel.ERROR,
     )
-    datasource.database.db_engine_spec.extract_errors.return_value = [
-        classified_error
-    ]
+    datasource.database.db_engine_spec.extract_errors.return_value = [classified_error]
 
     mocker.patch.object(
         StreamingCSVExportCommand,
@@ -182,9 +180,7 @@ def test_streaming_export_surfaces_classified_db_error(
     logger_warning = mocker.patch(
         "superset.commands.streaming_export.base.logger.warning"
     )
-    logger_error = mocker.patch(
-        "superset.commands.streaming_export.base.logger.error"
-    )
+    logger_error = mocker.patch("superset.commands.streaming_export.base.logger.error")
 
     command = StreamingCSVExportCommand(query_context)
     stream = "".join(command.run()())
