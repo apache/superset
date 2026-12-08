@@ -19,7 +19,13 @@ import logging
 from typing import Any
 
 from flask import request, Response
-from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
+from flask_appbuilder.api import (
+    expose,
+    permission_name,
+    protect,
+    rison as parse_rison,
+    safe,
+)
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import ValidationError
@@ -363,6 +369,7 @@ class RLSRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.delete",
         log_to_statsd=False,
     )
+    @permission_name("delete")
     def delete(self, pk: int) -> Response:
         """Delete an RLS rule.
         ---
@@ -395,17 +402,7 @@ class RLSRestApi(BaseSupersetModelRestApi):
             500:
               $ref: '#/components/responses/500'
         """
-        try:
-            DeleteRLSRuleCommand([pk]).run()
-            return self.response(200, message="OK")
-        except RLSRuleNotFoundError:
-            return self.response_404()
-        except RLSDatasourceForbiddenError:
-            return self.response_403()
-        except RuleDeleteFailedError as ex:
-            # The message is generic; the database error is only logged.
-            logger.error("Error deleting RLS rule %s: %s", pk, ex, exc_info=True)
-            return self.response_422(message=str(ex))
+        return self._delete_rules([pk], message="OK")
 
     @expose("/", methods=("DELETE",))
     @protect()
@@ -450,16 +447,21 @@ class RLSRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/500'
         """
         item_ids = kwargs["rison"]
+        return self._delete_rules(
+            item_ids,
+            message=ngettext(
+                "Deleted %(num)d rules",
+                "Deleted %(num)d rules",
+                num=len(item_ids),
+            ),
+        )
+
+    def _delete_rules(self, item_ids: list[int], message: str) -> Response:
+        """Delete RLS rules through ``DeleteRLSRuleCommand``, which checks
+        access on every dataset the rules are bound to."""
         try:
             DeleteRLSRuleCommand(item_ids).run()
-            return self.response(
-                200,
-                message=ngettext(
-                    "Deleted %(num)d rules",
-                    "Deleted %(num)d rules",
-                    num=len(item_ids),
-                ),
-            )
+            return self.response(200, message=message)
         except RLSRuleNotFoundError:
             return self.response_404()
         except RLSDatasourceForbiddenError:

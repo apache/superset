@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 # A newer push cancels the PR's earlier run. lint-test isn't a required check,
 # so the one hazard of cancelling (on a first-time contributor's PR, runs
@@ -23,10 +22,6 @@ jobs:
   lint-test:
     runs-on: ubuntu-slim
     steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true
-
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

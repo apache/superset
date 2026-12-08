@@ -638,6 +638,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
     # field is empty.
     title_column = "dashboard_title"
 
+    @staticmethod
+    def unreadable_new_chart_ids(
+        charts: list[Slice], allowed_chart_ids: set[int]
+    ) -> set[int]:
+        """IDs of the *charts* that would be newly linked to a dashboard and
+        that the caller cannot read; ids in *allowed_chart_ids* are accepted
+        without a check. Shared by dashboard saves and version restores."""
+        return _unreadable_new_chart_ids(charts, allowed_chart_ids)
+
     @classmethod
     def apply_column_operators(
         cls,

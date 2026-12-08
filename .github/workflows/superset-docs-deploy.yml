@@ -109,10 +109,6 @@ jobs:
       group: docs-deploy-asf-site
       cancel-in-progress: false
     steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
-        with:
-          expand-composite-actions: true
-
       - name: "Checkout ${{ github.event.workflow_run.head_sha || github.sha }}"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
