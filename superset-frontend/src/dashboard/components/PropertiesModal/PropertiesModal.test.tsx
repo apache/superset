@@ -2211,7 +2211,7 @@ test('a rename preserves an unchanged default removed from the interval list', a
       intervals: REFRESH_INTERVALS.filter(([value]) => value !== 60),
     },
   );
-  const title = screen.getAllByRole('textbox')[0];
+  const [title] = screen.getAllByRole('textbox');
   await userEvent.clear(title);
   await userEvent.type(title, 'Renamed dashboard');
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
@@ -2274,7 +2274,7 @@ test.each([
       { refresh_frequency: 0, auto_refresh_policy: policy },
       intervals ? { intervals } : {},
     );
-    const title = screen.getAllByRole('textbox')[0];
+    const [title] = screen.getAllByRole('textbox');
     await userEvent.clear(title);
     await userEvent.type(title, 'Renamed dashboard');
     await openRefresh();
@@ -2342,7 +2342,7 @@ test('a rename names both stored unknown policy keys and sends the update', asyn
     refresh_frequency: 0,
     auto_refresh_policy: policy,
   });
-  const title = screen.getAllByRole('textbox')[0];
+  const [title] = screen.getAllByRole('textbox');
   await userEvent.clear(title);
   await userEvent.type(title, 'Renamed dashboard');
   await openRefresh();

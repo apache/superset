@@ -1949,7 +1949,7 @@ test('an adjusted Save As posts the settings within the limits and opens the cop
     SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
   )(dispatch, getState);
 
-  const { endpoint, jsonPayload } = postStub.mock.calls[0][0];
+  const [[{ endpoint, jsonPayload }]] = postStub.mock.calls;
   expect(endpoint).toBe('/api/v1/dashboard/13/copy/');
   expect(JSON.parse(jsonPayload.json_metadata)).toMatchObject(settings);
   await waitFor(() =>
