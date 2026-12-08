@@ -73,13 +73,19 @@ const items = (value: unknown): Option[] =>
  */
 const grid = (option: Option, theme: SupersetTheme): Option => {
   const edge = theme.sizeUnit * 5;
-  const legends = items(option.legend).filter(legend => legend.show !== false);
+  // The defaults always add a legend, so one is drawn even when the option
+  // names none.
+  const legends = (
+    option.legend === undefined ? [{}] : items(option.legend)
+  ).filter(legend => legend.show !== false);
+  // ECharts 6 puts an unplaced legend at the bottom, and the chrome's
+  // "bottom" position sets `top: 'bottom'` rather than `bottom`.
+  const atBottom = (legend: Option) =>
+    legend.bottom !== undefined ||
+    legend.top === undefined ||
+    legend.top === 'bottom';
   const legendAt = (side: 'top' | 'bottom') =>
-    legends.some(legend =>
-      side === 'top'
-        ? legend.bottom === undefined
-        : legend.bottom !== undefined,
-    );
+    legends.some(legend => (side === 'top') !== atBottom(legend));
   const slider = items(option.dataZoom).some(zoom => zoom.type === 'slider');
   return {
     top: legendAt('top') ? edge * 2 : edge,
@@ -226,10 +232,12 @@ export function themedOption(
   Object.entries(COMPONENTS).forEach(([key, style]) => {
     if (option[key] !== undefined) defaults[key] = style(theme);
   });
+  const overrides = theme.echartsOptionsOverrides ?? {};
   if (option.xAxis !== undefined || option.yAxis !== undefined) {
-    defaults.grid = grid(option, theme);
+    // Laid out around the legend as drawn, which the theme can place.
+    defaults.grid = grid(merge(option, overrides), theme);
   }
-  const themed = merge(defaults, option, theme.echartsOptionsOverrides ?? {});
+  const themed = merge(defaults, option, overrides);
   const { series } = themed;
   if (Array.isArray(series)) {
     themed.series = series.map(item => themedSeries(item, theme));

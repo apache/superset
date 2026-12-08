@@ -117,11 +117,10 @@ export function MetricTileRenderer(widget: Props) {
         <Tooltip
           title={value === null ? undefined : `${prefix}${full}${suffix}`}
         >
+          {/* Prefix and suffix in the value: antd's own add a gap, `$ 10M`. */}
           <Statistic
-            value={short}
-            formatter={() => short}
-            prefix={prefix || undefined}
-            suffix={suffix || undefined}
+            value={`${prefix}${short}${suffix}`}
+            formatter={() => `${prefix}${short}${suffix}`}
             styles={{
               content: {
                 fontSize: theme.fontSizeHeading3,

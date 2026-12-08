@@ -131,7 +131,7 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
 
 test('a cartesian chart gets a tight grid, its labels flush with the title', () => {
   const { grid } = themedOption(
-    { xAxis: { type: 'category' }, yAxis: {} },
+    { xAxis: { type: 'category' }, yAxis: {}, legend: { show: false } },
     theme,
     [],
   );
@@ -148,12 +148,43 @@ test('a cartesian chart gets a tight grid, its labels flush with the title', () 
 
 test('the grid leaves room for a legend and a slider zoom', () => {
   const { grid } = themedOption(
-    { xAxis: {}, yAxis: {}, legend: {}, dataZoom: [{ type: 'slider' }] },
+    {
+      xAxis: {},
+      yAxis: {},
+      legend: { top: 0 },
+      dataZoom: [{ type: 'slider' }],
+    },
     theme,
     [],
   );
 
   expect(grid).toMatchObject({ top: 40, bottom: 60 });
+});
+
+test('an unplaced legend gets its room at the bottom, where ECharts 6 draws it', () => {
+  const { grid } = themedOption({ xAxis: {}, yAxis: {} }, theme, []);
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend placed at the bottom gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {}, legend: { top: 'bottom', left: 'center' } },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend the theme places at the top gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {} },
+    { ...theme, echartsOptionsOverrides: { legend: { top: 0 } } },
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 40, bottom: 20 });
 });
 
 test("the option's own grid wins over the default", () => {

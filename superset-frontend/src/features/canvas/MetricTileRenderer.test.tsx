@@ -104,3 +104,13 @@ test('a loading tile shows a placeholder', () => {
 
   expect(screen.getByTestId('canvas-widget-loading')).toBeInTheDocument();
 });
+
+test('a prefix and suffix sit flush against the value', () => {
+  mockRows.rows = [{ revenue: 10000000 }];
+  render(
+    <MetricTileRenderer {...tile({ prefix: '$', suffix: '+' }, 'Revenue')} />,
+    { useRedux: true },
+  );
+
+  expect(screen.getByText('$10M+')).toBeInTheDocument();
+});
