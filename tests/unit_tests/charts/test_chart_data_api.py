@@ -45,6 +45,7 @@ from superset.common.chart_data_timing import (
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.superset_typing import AdhocColumn
@@ -800,6 +801,33 @@ def test_get_data_response_redacts_guest_query_failure(app: SupersetApp) -> None
     assert json.loads(response.get_data(as_text=True))["message"] == str(
         GENERIC_ERROR_MESSAGE
     )
+
+
+def test_get_data_response_resolves_guest_sanitization_once(app: SupersetApp) -> None:
+    command = MagicMock()
+    command.execute.side_effect = ChartDataQueryFailedError(
+        "Error: no such column: secret_col",
+        errors=[
+            SupersetError(
+                message='We can\'t seem to resolve the column "secret_col"',
+                error_type=SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ],
+    )
+    api = ChartDataRestApi()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch(
+            "superset.security.SupersetSecurityManager.is_guest_user",
+            side_effect=[True] + [False] * 5,
+        ),
+    ):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 400
+    assert "secret_col" not in response.get_data(as_text=True)
 
 
 def test_get_data_response_redacts_a_real_engine_error_for_guests(
@@ -1872,7 +1900,7 @@ def test_get_data_response_streaming_up_front_maps_setup_errors(
         ) as mock_stream,
         patch(
             "superset.charts.data.api.sanitize_error_message",
-            side_effect=lambda message: message,
+            side_effect=lambda message, **_: message,
         ),
     ):
         mock_security_manager.can_access.return_value = True

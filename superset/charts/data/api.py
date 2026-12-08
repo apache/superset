@@ -88,6 +88,7 @@ from superset.utils.core import (
 from superset.utils.decorators import logs_context
 from superset.utils.download_reason import check_download_reason
 from superset.utils.error_sanitization import (
+    is_sanitization_required,
     redact_sensitive_query_fields,
     sanitize_error_message,
     sanitize_superset_errors,
@@ -861,15 +862,13 @@ class ChartDataRestApi(ChartRestApi):
         except ChartDataCacheLoadError as exc:
             return self.response_422(message=sanitize_error_message(exc.message))
         except ChartDataQueryFailedError as exc:
-            message = sanitize_error_message(exc.message)
+            required = is_sanitization_required()
+            message = sanitize_error_message(exc.message, required=required)
             if not exc.errors:
                 return self.response_400(message=message)
+            errors = sanitize_superset_errors(exc.errors, required=required)
             return self.response(
-                400,
-                message=message,
-                errors=[
-                    error.to_dict() for error in sanitize_superset_errors(exc.errors)
-                ],
+                400, message=message, errors=[error.to_dict() for error in errors]
             )
         except (
             SemanticLayerQueryRejectedError,
