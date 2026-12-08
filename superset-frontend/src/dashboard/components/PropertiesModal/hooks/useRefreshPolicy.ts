@@ -165,6 +165,7 @@ export function useRefreshPolicy({
     refreshFrequency: undefined,
   });
   const changeCount = useRef(0);
+  const frequencyPickedAfterJson = useRef(false);
 
   const allowedRef = useRef<HTMLDivElement>(null);
   const frequencyRef = useRef<HTMLDivElement>(null);
@@ -174,6 +175,7 @@ export function useRefreshPolicy({
   const rememberJson = useCallback(
     (metadata: Record<string, unknown> | undefined) => {
       lastParsed.current = readParsedKeys(metadata);
+      frequencyPickedAfterJson.current = false;
       const value = metadata?.[FREQUENCY_FIELD];
       setJsonFrequency(
         value !== undefined && typeof value !== 'number' ? value : undefined,
@@ -217,6 +219,7 @@ export function useRefreshPolicy({
           ? readPolicy
           : { [ALLOWED_KEY]: true },
         refreshFrequency:
+          !frequencyPickedAfterJson.current &&
           typeof lastParsed.current.refreshFrequency === 'number'
             ? lastParsed.current.refreshFrequency
             : refreshFrequency,
@@ -254,6 +257,7 @@ export function useRefreshPolicy({
   };
 
   const setFrequency = (value: number): RefreshPolicyValues => {
+    frequencyPickedAfterJson.current = true;
     setRefreshFrequency(value);
     clearServerErrors();
     return { policy, refreshFrequency: value };

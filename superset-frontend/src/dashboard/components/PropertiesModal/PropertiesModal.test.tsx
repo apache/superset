@@ -1271,6 +1271,27 @@ test('control edits made while the JSON is broken are kept when it is fixed, and
   expect(body.auto_refresh_policy.minimum_refresh_interval).toEqual(300);
 });
 
+test('a default picked while the JSON is broken is kept when the policy is turned on and the JSON is fixed', async () => {
+  const put = mockPut().mockResolvedValue(new Response('{}'));
+  await renderRefreshModal({ refresh_frequency: 0 });
+  const original = (await jsonEditor()).value;
+
+  await typeJson(original.slice(0, -1));
+  await openRefresh();
+  await userEvent.click(screen.getByRole('radio', { name: '1 minute' }));
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Use a refresh policy' }),
+  );
+  expect(screen.getByRole('radio', { name: '1 minute' })).toBeChecked();
+  await typeJson(original);
+  await openRefresh();
+
+  expect(screen.getByRole('radio', { name: '1 minute' })).toBeChecked();
+  const body = await save(put);
+  expect(body.refresh_frequency).toBe(60);
+  expect(body.auto_refresh_policy).toEqual(ALLOWED);
+});
+
 test('a parsed policy equal to the last parsed one is not copied back', async () => {
   await renderRefreshModal({
     refresh_frequency: 0,

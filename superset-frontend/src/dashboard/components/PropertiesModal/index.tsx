@@ -695,8 +695,8 @@ const PropertiesModal = ({
       writeRefreshJson(refreshPolicy.setFrequency(value));
       return;
     }
-    setRefreshFrequency(value);
-    if (refreshPolicyEnabled) refreshPolicy.clearServerErrors();
+    if (refreshPolicyEnabled) refreshPolicy.setFrequency(value);
+    else setRefreshFrequency(value);
     const metadata = parseJsonObject(jsonMetadata);
     if (!metadata) return;
     metadata.refresh_frequency = value;
