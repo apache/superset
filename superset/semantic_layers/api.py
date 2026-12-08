@@ -1135,7 +1135,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                               type: string
                               nullable: true
                               description: >-
-                                Same-origin URL of the provider's logo, or
+                                Path of the provider's logo on this server,
+                                relative to the application root (clients
+                                prefix it as they do other API paths), or
                                 null when the provider declares none.
             401:
               $ref: '#/components/responses/401'

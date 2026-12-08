@@ -102,7 +102,7 @@ The decorator registers the class in the semantic layers registry, making it ava
 
 ### Display name and logo
 
-A provider can declare a short display name and a logo for compact UI such as a provider picker:
+A provider can declare a short display name and a logo, for compact UI such as a provider picker:
 
 ```python
 @semantic_layer(
@@ -115,15 +115,32 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     ...
 ```
 
-- **`short_name`** is plain text. The UI uses `name` when it is not set.
-- **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset serves it from `/api/v1/extensions/<publisher>/<name>/<logo>`, so the browser never loads a provider logo from another host. Allowed types are `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` and `.webp`.
-- Bundle files are served with a one-year immutable cache. Put a version or content hash in the logo's file name and change it when the image changes.
-- Superset ignores a logo that is a URL (`https://…`, `//…`, `data:…`), an absolute path, a path containing `..`, `.`, `\`, `?` or `#`, or a file that is not an image. It logs a warning, registers the provider anyway, and the UI shows a generic icon.
-- A provider built into Superset (registered outside any extension) gives a static path on the host instead, such as `/static/assets/images/my-platform.svg`.
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
 
-`GET /api/v1/semantic_layer/types` returns both fields for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none.
+- **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
+- **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
+- The path may contain only letters, digits, `_`, `-`, `.` and `/`, must not start with `storage/`, and must end in `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`. Superset ignores any other value (a URL, an absolute path, `..`, `%` escapes, and so on) with a warning and registers the provider anyway. It does not check that the file exists in the bundle, so a misspelled path gives a broken image.
+- Bundle files are served with a one-year cache. The `?v=` parameter changes with each extension release, so bump the extension version when the logo changes.
+- A provider built into Superset (registered outside any extension) gives an image under the host's static path instead, such as `/static/assets/images/my-platform.svg`. An extension that registers its provider outside its entrypoint import is treated the same way, so register providers when the entrypoint is imported.
 
-**Compatibility:** `short_name` and `logo` are new in the `apache-superset-core` release after 0.2.0. A Superset host older than that raises `TypeError` when a provider passes them, so declare them only when your extension's minimum supported `apache-superset-core` includes them. Hosts that support them log a warning and ignore any registration argument they do not recognize, so later additions will not break loading on these hosts.
+**Compatibility:** `short_name` and `logo` are new in the `apache-superset-core` release after 0.2.0. Hosts from 0.2.0 and earlier raise `TypeError` when a provider passes them, which stops the rest of the extension's entrypoint from loading. Either declare them only when your extension's minimum supported `apache-superset-core` includes them, or pass them only when the host supports them:
+
+```python
+import inspect
+
+from superset_core.semantic_layers import decorators
+
+display = {"short_name": "My Data Platform", "logo": "images/my-platform.svg"}
+supported = inspect.signature(decorators.semantic_layer).parameters
+display = {key: value for key, value in display.items() if key in supported}
+
+
+@decorators.semantic_layer(id="my_platform", name="My Data Platform Semantic Layer", **display)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
 
 ## API permissions and runtime availability
 

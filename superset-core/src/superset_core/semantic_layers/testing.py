@@ -67,7 +67,9 @@ def _registration(
 ) -> Callable[[_T], _T]:
     """Set display metadata without registering the class with any host.
 
-    ``logo`` is accepted but not resolved: resolving it needs a host.
+    ``logo`` is accepted but neither validated nor resolved, so ``logo_url`` is
+    always ``None`` here: resolving it needs a host. Unlike the host, this stub
+    rejects unknown arguments, so provider tests catch misspelled ones.
     """
 
     def decorate(provider: _T) -> _T:
@@ -75,6 +77,7 @@ def _registration(
         setattr(provider, "name", name)  # noqa: B010
         setattr(provider, "description", description)  # noqa: B010
         setattr(provider, "short_name", short_name)  # noqa: B010
+        setattr(provider, "logo_url", None)  # noqa: B010
         return provider
 
     return decorate

@@ -77,9 +77,11 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   the other runtime requirements are unchanged from 0.2.0.
 - Hosts from 0.2.0 and earlier raise `TypeError` when a provider passes
   `short_name` or `logo` to `@semantic_layer`; declare them only when the
-  provider's minimum `apache-superset-core` includes them. The matching host logs
-  a warning and ignores registration arguments it does not recognize, instead of
-  failing to load the provider.
+  provider's minimum `apache-superset-core` includes them, or after checking the
+  host decorator's signature. The matching host logs a warning and ignores
+  registration arguments it does not recognize, instead of failing to load the
+  provider, so registration arguments are limited to display metadata that is
+  safe to ignore.
 
 ## 0.2.0 (7.0 release line)
 

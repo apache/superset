@@ -309,7 +309,11 @@ def inject_semantic_layer_implementations() -> None:
     import superset_core.semantic_layers.decorators as core_sl_module
 
     import superset.extensions.context as context_module
-    from superset.semantic_layers.display import resolve_logo_url
+    from superset.semantic_layers.display import (
+        clean_short_name,
+        ExtensionRef,
+        resolve_logo_url,
+    )
     from superset.semantic_layers.registry import registry
 
     def semantic_layer_impl(
@@ -321,31 +325,33 @@ def inject_semantic_layer_implementations() -> None:
         **unsupported: Any,
     ) -> Callable[[Any], Any]:
         def decorator(cls: Any) -> Any:
+            extension: ExtensionRef | None = None
             if context := context_module.get_current_extension_context():
-                publisher = context.extension.publisher
-                extension_name = context.extension.name
-                prefixed_id = f"extensions.{publisher}.{extension_name}.{id}"
+                extension = ExtensionRef(
+                    publisher=context.extension.publisher,
+                    name=context.extension.name,
+                    version=context.extension.version,
+                )
+                prefixed_id = f"extensions.{extension.publisher}.{extension.name}.{id}"
             else:
-                publisher = extension_name = None
                 prefixed_id = id
 
             if unsupported:
-                # A provider built against a newer superset-core may pass
-                # arguments this host does not know. Registering it without
-                # them is better than failing to load the extension.
+                # Registration arguments are display metadata that is safe to
+                # ignore, so a provider built against a newer superset-core
+                # still loads here. Behavior belongs on the provider class.
                 logger.warning(
-                    "Semantic layer %s passed arguments this Superset version "
-                    "does not support; ignoring: %s",
+                    "Semantic layer %r passed registration arguments this "
+                    "Superset version does not support (or misspelled them); "
+                    "ignoring: %r",
                     prefixed_id,
-                    ", ".join(sorted(unsupported)),
+                    sorted(unsupported),
                 )
 
             cls.name = name
             cls.description = description
-            cls.short_name = short_name
-            cls.logo_url = resolve_logo_url(
-                logo, prefixed_id, publisher, extension_name
-            )
+            cls.short_name = clean_short_name(short_name, prefixed_id)
+            cls.logo_url = resolve_logo_url(logo, prefixed_id, extension)
             cls._semantic_layer_id = prefixed_id
             registry[prefixed_id] = cls
             return cls

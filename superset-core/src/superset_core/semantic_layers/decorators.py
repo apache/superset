@@ -73,17 +73,19 @@ def semantic_layer(
         description: Optional description for documentation and UI
             tooltips.
         short_name: Optional short display name (e.g., "Snowflake") for
-            compact UI such as a provider picker. The UI falls back to
+            compact UI such as a provider picker. Clients fall back to
             ``name`` when it is not set.
         logo: Optional logo for the provider. An extension gives a path
             to an image inside its own frontend bundle, relative to
             ``frontend/dist`` (e.g., ``"images/logo.svg"``); a provider
-            built into Superset gives a static path on the host. The host
-            ignores, with a logged warning, a logo that is a URL, escapes
-            the bundle, or is not an image, and the UI then shows a
-            generic icon. Declare ``short_name`` and ``logo`` only when
-            the extension's minimum ``apache-superset-core`` version
-            includes them; older hosts reject unknown arguments.
+            built into Superset gives an image path under ``/static/``.
+            The host ignores, with a logged warning, any other value
+            (a URL, an absolute path, ``..``, ``%`` escapes, a non-image
+            file), and the provider still registers. Declare
+            ``short_name`` and ``logo`` only when the extension's minimum
+            ``apache-superset-core`` version includes them, or check the
+            host's decorator signature first: older hosts raise
+            ``TypeError`` for unknown arguments.
 
     Returns:
         Decorated semantic layer class registered with the host
