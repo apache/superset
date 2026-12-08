@@ -222,7 +222,7 @@ def test_export_to_file_has_details_but_table_does_not(
     assert "0 failed, 1 warning, 0 info." in result.stdout
     assert "chart 12" not in result.stdout
     report = path.read_text(encoding="utf-8")
-    assert "- **warn** `cache-backends`: Slow charts." in report
+    assert "- warn [cache-backends]: Slow charts." in report
     assert "  - chart 12: Sales" in report
 
 

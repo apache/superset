@@ -88,7 +88,7 @@ def test_doctor_is_admin_only() -> None:
     assert DoctorView.class_permission_name == "Doctor"
 
 
-@pytest.mark.parametrize("url", [*ENDPOINTS, "/doctor/list/"])
+@pytest.mark.parametrize("url", [*ENDPOINTS, "/doctor/", "/doctor/list/"])
 def test_feature_flag_off_is_404(
     client: Any, full_api_access: None, mocker: MockerFixture, url: str
 ) -> None:
@@ -131,3 +131,50 @@ def test_export_rejects_unknown_format(
 
     assert response.status_code == 400
     run_checks.assert_not_called()
+
+
+@pytest.mark.parametrize("url", ENDPOINTS)
+@pytest.mark.parametrize(
+    "error", [ImportError("No module named 'nope'"), TypeError("not a Check")]
+)
+def test_bad_extra_check_is_a_422_with_a_message(
+    client: Any, full_api_access: None, run_checks: Any, url: str, error: Exception
+) -> None:
+    run_checks.side_effect = error
+
+    response = client.get(url)
+
+    assert response.status_code == 422
+    assert response.json["message"].startswith("DOCTOR_EXTRA_CHECKS is invalid: ")
+
+
+@pytest.mark.parametrize("url", ["/doctor/", "/doctor/list/"])
+def test_page_is_served_at_both_urls(
+    client: Any, full_api_access: None, mocker: MockerFixture, url: str
+) -> None:
+    mocker.patch("superset.doctor.views.is_feature_enabled", return_value=True)
+    render = mocker.patch(
+        "superset.doctor.views.BaseSupersetView.render_app_template",
+        return_value="page",
+    )
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+    render.assert_called_once()
+
+
+def test_menu_entry_is_under_manage_and_follows_the_flag(
+    mocker: MockerFixture,
+) -> None:
+    from superset.extensions import appbuilder, feature_flag_manager
+
+    item = appbuilder.menu.find("Doctor")
+    assert item is not None
+    assert item.get_url().endswith("/doctor/")
+    mocker.patch.object(feature_flag_manager, "is_feature_enabled", return_value=True)
+    assert item.should_render()
+    mocker.patch.object(feature_flag_manager, "is_feature_enabled", return_value=False)
+    assert not item.should_render()
+    manage = appbuilder.menu.find("Manage")
+    assert item in manage.childs

@@ -28,7 +28,10 @@ class DoctorView(BaseSupersetView):
     # Same name as DoctorRestApi, so one "can read on Doctor" grants both.
     class_permission_name = "Doctor"
 
+    # "/doctor/list/" is where the page was first served. The first URL is the
+    # canonical one, and the one FAB links to from the menu.
     @expose("/list/")
+    @expose("/")
     @has_access
     @permission_name("read")
     def list(self) -> FlaskResponse:
