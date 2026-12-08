@@ -29,6 +29,7 @@ import {
   BoundUnit,
   ColorSchemeEnum,
   Comparator,
+  FormattingIcon,
   ObjectFormattingEnum,
   PercentDenominator,
 } from '@superset-ui/chart-controls';
@@ -1327,5 +1328,131 @@ test('opens a saved rule with the stored operator, target value, bound unit, and
         .closest('.ant-select')
         ?.querySelector('.ant-select-content'),
     ).toHaveTextContent('Column sum');
+  });
+});
+
+describe('formatting icon', () => {
+  const selectIcon = async (icon: FormattingIcon) => {
+    await userEvent.click(
+      await screen.findByRole('combobox', { name: 'Formatting icon' }),
+    );
+    const dropdown = await waitFor(() => {
+      const open = Array.from(
+        document.querySelectorAll<HTMLElement>('.ant-select-dropdown'),
+      ).filter(el => !el.classList.contains('ant-select-dropdown-hidden'));
+      expect(open.length).toBeGreaterThan(0);
+      return open[open.length - 1];
+    });
+    await userEvent.click(
+      await within(dropdown).findByTestId(`formatting-icon-${icon}`),
+    );
+  };
+
+  const renderWithIcons = (props = {}) =>
+    render(
+      <FormattingPopoverContent
+        onChange={mockOnChange}
+        columns={columns}
+        extraColorChoices={extraColorChoices}
+        showFormattingIcon
+        {...props}
+      />,
+    );
+
+  beforeEach(() => mockOnChange.mockClear());
+
+  test('hides the icon fields unless the chart supports icons', () => {
+    render(
+      <FormattingPopoverContent
+        onChange={mockOnChange}
+        columns={columns}
+        extraColorChoices={extraColorChoices}
+      />,
+    );
+
+    expect(
+      screen.queryByRole('combobox', { name: 'Formatting icon' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('No color')).not.toBeInTheDocument();
+    expect(screen.queryByText('Position')).not.toBeInTheDocument();
+  });
+
+  test('shows the icon fields when the chart supports icons', () => {
+    renderWithIcons();
+
+    expect(
+      screen.getByRole('combobox', { name: 'Formatting icon' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Position')).toBeInTheDocument();
+    expect(screen.getByLabelText('Prefix')).toBeChecked();
+    expect(screen.getByLabelText('Suffix')).not.toBeChecked();
+    expect(screen.getByLabelText('No color')).not.toBeChecked();
+  });
+
+  test('saves the chosen icon and position next to the color', async () => {
+    renderWithIcons();
+
+    await selectIcon(FormattingIcon.Check);
+    await userEvent.click(screen.getByLabelText('Suffix'));
+    fireEvent.click(screen.getByText('Apply'));
+
+    await waitFor(() => expect(mockOnChange).toHaveBeenCalledTimes(1));
+    expect(mockOnChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        icon: FormattingIcon.Check,
+        iconAlign: 'suffix',
+        colorScheme: expect.anything(),
+      }),
+    );
+  });
+
+  test('does not save an icon when none is chosen', async () => {
+    renderWithIcons();
+
+    fireEvent.click(screen.getByText('Apply'));
+
+    await waitFor(() => expect(mockOnChange).toHaveBeenCalledTimes(1));
+    const [[saved]] = mockOnChange.mock.calls;
+    expect(saved).not.toHaveProperty('icon');
+    expect(saved).not.toHaveProperty('iconAlign');
+    expect(saved).toHaveProperty('colorScheme');
+  });
+
+  test('"No color" saves an icon-only rule without a color', async () => {
+    renderWithIcons();
+
+    await userEvent.click(screen.getByLabelText('No color'));
+    await selectIcon(FormattingIcon.CaretUp);
+    fireEvent.click(screen.getByText('Apply'));
+
+    await waitFor(() => expect(mockOnChange).toHaveBeenCalledTimes(1));
+    const [[saved]] = mockOnChange.mock.calls;
+    expect(saved.icon).toBe(FormattingIcon.CaretUp);
+    expect(saved).not.toHaveProperty('colorScheme');
+  });
+
+  test('"No color" requires an icon', async () => {
+    renderWithIcons();
+
+    await userEvent.click(screen.getByLabelText('No color'));
+    fireEvent.click(screen.getByText('Apply'));
+
+    expect(await screen.findByText('Required')).toBeInTheDocument();
+    expect(mockOnChange).not.toHaveBeenCalled();
+  });
+
+  test('reopens an icon-only rule with "No color" checked', () => {
+    renderWithIcons({
+      config: {
+        column: 'column1',
+        operator: Comparator.GreaterThan,
+        targetValue: 1,
+        icon: FormattingIcon.Close,
+        iconAlign: 'suffix',
+      },
+    });
+
+    expect(screen.getByLabelText('No color')).toBeChecked();
+    expect(screen.getByLabelText('Suffix')).toBeChecked();
   });
 });
