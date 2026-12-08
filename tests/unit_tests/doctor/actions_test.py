@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -160,22 +161,88 @@ def record() -> AppliedChange:
     )
 
 
+OLDER, RESTORED = uuid4(), uuid4()
+FIELD_CHANGE = [{"path": ["cache_timeout"]}]
+
+
+def history(*entries: tuple[UUID, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    return [{"version_uuid": u, "changes": c} for u, c in entries]
+
+
+def undo_with(
+    mocker: MockerFixture,
+    before: list[dict[str, Any]],
+    live: list[UUID],
+    after: list[dict[str, Any]] | None = None,
+) -> None:
+    mocker.patch.object(actions, "list_versions", side_effect=[before, after])
+    mocker.patch.object(actions, "current_live_version_uuid", side_effect=live)
+
+
 def test_undo_restores_previous_version(
     target: SimpleNamespace, mocker: MockerFixture
 ) -> None:
-    mocker.patch.object(actions, "current_live_version_uuid", return_value=APPLIED)
+    pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
+    undo_with(mocker, pair, [APPLIED, RESTORED], [*pair, *history((RESTORED, []))])
     assert undo(record()) is None
     target.restore.assert_called_once_with(OBJ_UUID, BASELINE)
     target.restore.return_value.run.assert_called_once()
 
 
+def test_undo_refuses_an_older_version(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    undo_with(
+        mocker,
+        history((OLDER, []), (BASELINE, FIELD_CHANGE), (APPLIED, FIELD_CHANGE)),
+        [APPLIED],
+    )
+    forged = replace(record(), restore_version_uuid=str(OLDER))
+    with pytest.raises(ActionError, match="not the version before"):
+        undo(forged)
+    target.restore.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [[{"path": ["slice_name"]}], [*FIELD_CHANGE, {"path": ["params", "x"]}], []],
+)
+def test_undo_refuses_a_version_that_changed_other_fields(
+    target: SimpleNamespace, mocker: MockerFixture, changes: list[dict[str, Any]]
+) -> None:
+    undo_with(mocker, history((BASELINE, []), (APPLIED, changes)), [APPLIED])
+    with pytest.raises(ActionError, match="alone"):
+        undo(record())
+    target.restore.assert_not_called()
+
+
+def test_undo_refuses_an_unknown_applied_version(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    undo_with(mocker, history((BASELINE, [])), [APPLIED])
+    with pytest.raises(ActionError, match="does not match"):
+        undo(record())
+    target.restore.assert_not_called()
+
+
 def test_undo_refuses_after_a_later_edit(
     target: SimpleNamespace, mocker: MockerFixture
 ) -> None:
-    mocker.patch.object(actions, "current_live_version_uuid", return_value=uuid4())
+    pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
+    undo_with(mocker, pair, [uuid4()])
     with pytest.raises(StaleError, match="changed after"):
         undo(record())
     target.restore.assert_not_called()
+
+
+def test_undo_reports_an_edit_that_raced_the_restore(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
+    raced = [*pair, *history((uuid4(), []), (RESTORED, []))]
+    undo_with(mocker, pair, [APPLIED, RESTORED], raced)
+    with pytest.raises(StaleError, match="reverted too"):
+        undo(record())
 
 
 def test_undo_refuses_a_different_object_with_the_same_id(
@@ -269,6 +336,37 @@ def test_measure_reports_truncated_window(logs: Session, mocker: MockerFixture) 
     assert result["status"] == "not_enough_data"
 
 
+def test_measure_rejects_a_long_window(logs: Session) -> None:
+    with pytest.raises(ActionError, match="30 days"):
+        measure("chart", 1, NOW - timedelta(days=31), now=NOW)
+
+
+def test_measure_rejects_a_dataset_with_too_many_charts(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        actions.OBJECTS,
+        {"dataset": (target.model, target.dao, target.update, target.restore)},
+    )
+    mocker.patch.object(actions, "MAX_CHARTS", 2)
+    query = mocker.patch.object(actions.db.session, "query")
+    query.return_value.filter.return_value.limit.return_value = [(1,), (2,), (3,)]
+    with pytest.raises(ActionError, match="more than 2 saved charts"):
+        measure("dataset", 1, SINCE, now=NOW)
+
+
+def test_measure_reports_a_window_older_than_the_scanned_ids(
+    logs: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "SCAN_CAP", 50)
+    add_events(logs, SINCE + timedelta(hours=1), 100, is_cached=[True])
+    result = measure("chart", 1, SINCE, now=NOW)
+    assert result["after"]["scan_capped"]
+    assert result["after"]["requests"] == 50
+    assert result["status"] == "not_enough_data"
+    assert "newest 50 log ids" in result["reason"]
+
+
 @pytest.mark.parametrize(
     "record, outcome",
     [
@@ -299,7 +397,21 @@ def capture_session(app: SupersetApp) -> Iterator[Session]:
 @pytest.mark.parametrize(
     "app", [{"SQLALCHEMY_DATABASE_URI": "sqlite://"}], indirect=True
 )
-def test_apply_and_undo_round_trip(capture_session: Session) -> None:
+def test_apply_and_undo_round_trip(
+    capture_session: Session, mocker: MockerFixture
+) -> None:
+    # The change-record listeners are not registered in unit tests, so the
+    # versions carry no changed paths; add the one the update command writes.
+    real = actions.list_versions
+
+    def with_changes(*args: Any, **kwargs: Any) -> Any:
+        versions = real(*args, **kwargs)
+        for v in versions or []:
+            if v["operation_type"] == "update":
+                v["changes"] = [{"path": ["cache_timeout"]}]
+        return versions
+
+    mocker.patch.object(actions, "list_versions", side_effect=with_changes)
     dataset = SqlaTable(
         table_name="events",
         database=Database(database_name="db", sqlalchemy_uri="sqlite://"),

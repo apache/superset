@@ -857,6 +857,36 @@
         },
         "type": "object"
       },
+      "AppliedChangeSchema": {
+        "properties": {
+          "suggestion": {
+            "$ref": "#/components/schemas/SuggestionSchema"
+          },
+          "object_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "applied_version_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "restore_version_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "applied_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "applied_at",
+          "applied_version_uuid",
+          "object_uuid",
+          "restore_version_uuid",
+          "suggestion"
+        ],
+        "type": "object"
+      },
       "AvailableDomainsSchema": {
         "properties": {
           "domains": {
@@ -13401,6 +13431,50 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "SuggestionSchema": {
+        "properties": {
+          "object_type": {
+            "enum": [
+              "chart",
+              "dataset"
+            ],
+            "type": "string"
+          },
+          "object_id": {
+            "type": "integer"
+          },
+          "field": {
+            "enum": [
+              "cache_timeout"
+            ],
+            "type": "string"
+          },
+          "current": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "proposed": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "type": "string"
+          },
+          "finding_id": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "field",
+          "object_id",
+          "object_type",
+          "proposed"
+        ],
         "type": "object"
       },
       "SupersetGroupApi.get": {
@@ -30039,7 +30113,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/SuggestionSchema"
               }
             }
           },
@@ -30047,7 +30121,14 @@
         },
         "responses": {
           "200": {
-            "description": "The applied change, to pass to undo"
+            "description": "The applied change, to pass to undo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedChangeSchema"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -30142,7 +30223,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/AppliedChangeSchema"
               }
             }
           },

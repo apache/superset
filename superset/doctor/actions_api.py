@@ -93,6 +93,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
     method_permission_name = {"apply": "write", "undo": "write", "measure": "read"}
     allow_browser_login = True
     openapi_spec_tag = "Doctor"
+    openapi_spec_component_schemas = (SuggestionSchema, AppliedChangeSchema)
 
     def _run(self, action: Callable[[], Any]) -> Response:
         try:
@@ -129,10 +130,14 @@ class DoctorActionsRestApi(BaseSupersetApi):
             content:
               application/json:
                 schema:
-                  type: object
+                  $ref: '#/components/schemas/SuggestionSchema'
           responses:
             200:
               description: The applied change, to pass to undo
+              content:
+                application/json:
+                  schema:
+                    $ref: '#/components/schemas/AppliedChangeSchema'
             400:
               $ref: '#/components/responses/400'
             403:
@@ -169,7 +174,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
             content:
               application/json:
                 schema:
-                  type: object
+                  $ref: '#/components/schemas/AppliedChangeSchema'
           responses:
             200:
               description: The restored value
