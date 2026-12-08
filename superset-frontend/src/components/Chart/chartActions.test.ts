@@ -677,11 +677,11 @@ test('rejects rather than treating a repeat 202 body as chart data', async () =>
       expect(initialBody.async_mode).toBe(true);
       expect(typeof initialBody.tab_id).toBe('string');
       expect(initialBody.tab_id.length).toBeGreaterThan(0);
-      // A non-forced read-back is marked too; the submit is not.
-      expect(initialBody.async_read_back).toBeUndefined();
-      expect(JSON.parse(String(history[1].options.body)).async_read_back).toBe(
-        true,
-      );
+      // A non-forced read-back is marked too (as a query arg, so an older
+      // backend ignores it); the submit is not.
+      expect(history[0].url).not.toContain('async_read_back');
+      expect(history[1].url).toContain('async_read_back=true');
+      expect(String(history[1].options.body)).not.toContain('async_read_back');
     },
     { v1: true, asyncQuery: true },
   );
@@ -732,12 +732,8 @@ test('re-issues synchronously after async completion, reading the warm cache', a
       expect(String(history[1].options.body)).not.toContain('async_mode');
       // Only the read-back carries the event-log marker, so it is not counted
       // as an independent cache hit.
-      expect(
-        JSON.parse(String(history[0].options.body)).async_read_back,
-      ).toBeUndefined();
-      expect(JSON.parse(String(history[1].options.body)).async_read_back).toBe(
-        true,
-      );
+      expect(history[0].url).not.toContain('async_read_back');
+      expect(history[1].url).toContain('async_read_back=true');
       // The forced-refresh nonce IS the async task's UUID: the submit carries
       // none (the worker stamps each query with its own task id and records the
       // marker), and the synchronous re-issue carries the 202's task_ids as the

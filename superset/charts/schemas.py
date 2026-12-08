@@ -1843,28 +1843,14 @@ class ChartDataQueryContextSchema(Schema):
         allow_none=True,
     )
 
-    async_read_back = fields.Boolean(
-        metadata={
-            "description": "Set by the client on the synchronous re-issue that "
-            "reads back the result an async task cached, so the event log can "
-            "tell that row apart from an independent cache hit. Recorded in the "
-            "event log only; it does not change the query, its cache key or the "
-            "response. Default: `false`."
-        },
-        required=False,
-        allow_none=True,
-    )
-
     # pylint: disable=unused-argument
     @post_load
     def make_query_context(self, data: dict[str, Any], **kwargs: Any) -> QueryContext:
-        # ``async_mode``, ``tab_id`` and ``async_read_back`` are request-level hints
-        # (read by the API to decide sync vs async, to route the per-tab
-        # subscription, and by the event log), not part of the QueryContext, so
-        # drop them before building one.
+        # ``async_mode`` and ``tab_id`` are request-level hints (read by the API to
+        # decide sync vs async and to route the per-tab subscription), not part of
+        # the QueryContext, so drop them before building one.
         data.pop("async_mode", None)
         data.pop("tab_id", None)
-        data.pop("async_read_back", None)
         query_context = self.get_query_context_factory().create(**data)
         return query_context
 

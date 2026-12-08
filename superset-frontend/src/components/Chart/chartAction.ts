@@ -311,8 +311,9 @@ export interface GetChartDataRequestParams {
   // they keep the synchronous flow.
   enableAsyncMode?: boolean;
   // Marks the synchronous read-back of a finished async request (see
-  // requestChartDataResolved) with `async_read_back: true`, so the event log can
-  // tell it apart from an independent cache hit. Not part of the query.
+  // requestChartDataResolved) with the `async_read_back=true` query arg, so the
+  // event log can tell it apart from an independent cache hit. Not part of the
+  // query.
   asyncReadBack?: boolean;
 }
 
@@ -481,6 +482,10 @@ const v1ChartDataRequest = async (
   if (sliceId !== undefined) qs.form_data = `{"slice_id":${sliceId}}`;
   if (dashboardId !== undefined) qs.dashboard_id = String(dashboardId);
   if (force) qs.force = String(force);
+  // Marks the read-back of a finished async request so the event log does not
+  // count it as an independent cache hit. A query arg, not a body field, so a
+  // backend that does not know it ignores it instead of rejecting the body.
+  if (asyncReadBack) qs.async_read_back = 'true';
 
   const allowDomainSharding = Boolean(
     // eslint-disable-next-line camelcase
@@ -497,11 +502,7 @@ const v1ChartDataRequest = async (
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
   const body = JSON.stringify(
-    asyncMode
-      ? { ...payload, async_mode: true, tab_id: getTabId() }
-      : asyncReadBack
-        ? { ...payload, async_read_back: true }
-        : payload,
+    asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
   );
 
   const querySettings: QuerySettings = {
@@ -775,7 +776,7 @@ export function handleChartDataResponse(
  * cancels the outstanding tasks.
  */
 export async function requestChartDataResolved(
-  params: Omit<GetChartDataRequestParams, 'enableAsyncMode'>,
+  params: Omit<GetChartDataRequestParams, 'enableAsyncMode' | 'asyncReadBack'>,
   signal?: AbortSignal,
 ): Promise<QueryData[]> {
   // The synchronous read-back of a forced refresh stamps each query with its
