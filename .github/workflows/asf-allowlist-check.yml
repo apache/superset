@@ -47,7 +47,10 @@ jobs:
 
   asf-allowlist-check-required:
     needs: [asf-allowlist-check]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
