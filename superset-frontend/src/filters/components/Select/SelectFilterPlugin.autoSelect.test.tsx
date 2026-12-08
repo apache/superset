@@ -45,8 +45,8 @@ const AUTO_SELECTED_HINT = 'Selected automatically (only option)';
 const AUTO_PICK_CLEARED_HINT =
   'Automatic selection cleared: more than one option is available';
 
-const ONE_REP: DataRecord[] = [{ rep: 'Jordan' }];
-const TWO_REPS: DataRecord[] = [{ rep: 'Jordan' }, { rep: 'Sam' }];
+const ONE_REP: DataRecord[] = [{ rep: 'Value A' }];
+const TWO_REPS: DataRecord[] = [{ rep: 'Value A' }, { rep: 'Value B' }];
 
 const baseFormData = {
   sortAscending: true,
@@ -144,7 +144,7 @@ test('selects the only option on load when the filter has no value', async () =>
   renderPlugin(buildProps({ setDataMask }));
 
   await waitFor(() => {
-    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Jordan']));
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A']));
   });
 });
 
@@ -160,7 +160,7 @@ test('selects the only option left after the server narrowed the list by data ac
   );
 
   await waitFor(() => {
-    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Jordan']));
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A']));
   });
 });
 
@@ -169,8 +169,8 @@ test('selects nothing when several options are available', async () => {
   renderPlugin(buildProps({ setDataMask, data: TWO_REPS }));
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Sam']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value B']);
 });
 
 test.each([
@@ -197,7 +197,7 @@ test('does nothing when the setting is off', async () => {
   );
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
 });
 
 test('does nothing alongside inverse selection', async () => {
@@ -207,7 +207,7 @@ test('does nothing alongside inverse selection', async () => {
   );
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
 });
 
 test('does nothing in the filter editor default value preview', async () => {
@@ -217,18 +217,18 @@ test('does nothing in the filter editor default value preview', async () => {
   );
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
 });
 
 test.each([
-  ['a saved, shared or URL value', { value: ['Sam'] }],
+  ['a saved, shared or URL value', { value: ['Value B'] }],
   ['a value the viewer cleared', { value: null }],
 ])('never replaces %s', async (_label, filterState: FilterState) => {
   const setDataMask = jest.fn();
   renderPlugin(buildProps({ setDataMask, filterState }));
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
   expect(
     setDataMask.mock.calls.some(([mask]) => mask.filterState?.autoSelected),
   ).toBe(false);
@@ -237,29 +237,29 @@ test.each([
 test('never replaces the default value set in the filter editor', async () => {
   const setDataMask = jest.fn();
   renderPlugin(
-    buildProps({ setDataMask, formData: { defaultValue: ['Sam'] } }),
+    buildProps({ setDataMask, formData: { defaultValue: ['Value B'] } }),
   );
 
   await waitFor(() => {
     expect(setDataMask).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        filterState: expect.objectContaining({ value: ['Sam'] }),
+        filterState: expect.objectContaining({ value: ['Value B'] }),
       }),
     );
   });
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
 });
 
 test('marks an automatic pick with a hint', () => {
   renderPlugin(
-    buildProps({ filterState: { value: ['Jordan'], autoSelected: true } }),
+    buildProps({ filterState: { value: ['Value A'], autoSelected: true } }),
   );
 
   expect(screen.getByText(AUTO_SELECTED_HINT)).toBeInTheDocument();
 });
 
 test('shows no hint for a value picked by hand', () => {
-  renderPlugin(buildProps({ filterState: { value: ['Jordan'] } }));
+  renderPlugin(buildProps({ filterState: { value: ['Value A'] } }));
 
   expect(screen.queryByText(AUTO_SELECTED_HINT)).not.toBeInTheDocument();
 });
@@ -268,7 +268,7 @@ test('clearing an automatic pick with the clear icon keeps the filter empty', as
   const setDataMask = jest.fn();
   const props = buildProps({
     setDataMask,
-    filterState: { value: ['Jordan'], autoSelected: true },
+    filterState: { value: ['Value A'], autoSelected: true },
   });
   const { container, rerender } = renderPlugin(props);
   setDataMask.mockClear();
@@ -293,19 +293,19 @@ test('clearing an automatic pick with the clear icon keeps the filter empty', as
     <SelectFilterPlugin
       {...props}
       filterState={{ value: null }}
-      data={[{ rep: 'Jordan' }]}
+      data={[{ rep: 'Value A' }]}
     />,
   );
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
 });
 
 test('after a parent change, waits for the re-scoped options and switches to the new only value', async () => {
   const setDataMask = jest.fn();
   const props = buildProps({
     setDataMask,
-    filterState: { value: ['Jordan'], autoSelected: true },
+    filterState: { value: ['Value A'], autoSelected: true },
   });
   const { rerender } = renderPlugin(props);
   setDataMask.mockClear();
@@ -333,7 +333,7 @@ test('after a parent change, waits for the re-scoped options and switches to the
   );
   await act(async () => {});
 
-  expect(pickedValues(setDataMask)).not.toContainEqual(['Jordan']);
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
   expect(setDataMask).toHaveBeenLastCalledWith(
     expect.objectContaining({
       filterState: expect.objectContaining({
@@ -348,12 +348,12 @@ test('after a parent change, waits for the re-scoped options and switches to the
     <SelectFilterPlugin
       {...props}
       filterState={stagedState}
-      data={[{ rep: 'Sam' }]}
+      data={[{ rep: 'Value B' }]}
     />,
   );
 
   await waitFor(() => {
-    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Sam']));
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value B']));
   });
   expect(setDataMask.mock.lastCall[0].filterState.autoSelectPending).toBe(
     undefined,
@@ -364,7 +364,7 @@ test('after a parent change leaves several options, clears the automatic pick an
   const setDataMask = jest.fn();
   const props = buildProps({
     setDataMask,
-    filterState: { value: ['Jordan'], autoSelected: true },
+    filterState: { value: ['Value A'], autoSelected: true },
   });
   const { rerender } = renderPlugin(props);
   setDataMask.mockClear();
@@ -412,7 +412,7 @@ test('after a parent change, a value picked by hand is replaced by the only opti
   const props = buildProps({
     setDataMask,
     data: TWO_REPS,
-    filterState: { value: ['Sam'] },
+    filterState: { value: ['Value B'] },
   });
   const { rerender } = renderPlugin(props);
   setDataMask.mockClear();
@@ -431,7 +431,7 @@ test('after a parent change, a value picked by hand is replaced by the only opti
   );
 
   await waitFor(() => {
-    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Jordan']));
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A']));
   });
 });
 
@@ -453,7 +453,7 @@ test('a filter first shown after a parent change evaluates the options it loaded
   rerender(<SelectFilterPlugin {...props} />);
 
   await waitFor(() => {
-    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Jordan']));
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A']));
   });
 });
 

@@ -56,17 +56,19 @@ test.each([
 });
 
 test('the single option is picked when every row holds the same value', () => {
-  expect(getSingleOptionValue([{ rep: 'Jordan' }], 'rep')).toEqual(['Jordan']);
+  expect(getSingleOptionValue([{ rep: 'Value A' }], 'rep')).toEqual([
+    'Value A',
+  ]);
   expect(
-    getSingleOptionValue([{ rep: 'Jordan' }, { rep: 'Jordan' }], 'rep'),
-  ).toEqual(['Jordan']);
+    getSingleOptionValue([{ rep: 'Value A' }, { rep: 'Value A' }], 'rep'),
+  ).toEqual(['Value A']);
   expect(getSingleOptionValue([{ region: 7 }], 'region')).toEqual([7]);
 });
 
 test.each([
   ['no options', []],
-  ['several options', [{ rep: 'Jordan' }, { rep: 'Sam' }]],
-  ['a NULL option next to a value', [{ rep: 'Jordan' }, { rep: null }]],
+  ['several options', [{ rep: 'Value A' }, { rep: 'Value B' }]],
+  ['a NULL option next to a value', [{ rep: 'Value A' }, { rep: null }]],
   ['only a NULL option', [{ rep: null }]],
   ['only a blank option', [{ rep: '  ' }]],
 ])('nothing is picked with %s', (_label, data) => {
