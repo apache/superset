@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-08 04:16+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,49 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Curve smoothness"
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
-msgid "Show inner box"
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
 
 #, python-format
 msgid ""
@@ -597,6 +554,14 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s no longer exist."
+msgstr ""
+
+#, python-format
+msgid "%s no longer exists."
+msgstr ""
+
+#, python-format
 msgid "%s operator(s)"
 msgstr ""
 
@@ -803,6 +768,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -901,6 +872,9 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
+msgstr ""
+
+msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -2001,6 +1975,9 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr ""
 
@@ -3010,7 +2987,13 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -4933,6 +4916,9 @@ msgstr ""
 msgid "Currently rendered: %s"
 msgstr ""
 
+msgid "Curve smoothness"
+msgstr ""
+
 msgid "Custom"
 msgstr ""
 
@@ -5146,6 +5132,9 @@ msgstr ""
 msgid "Dashboard data exported to Excel"
 msgstr ""
 
+msgid "Dashboard default"
+msgstr ""
+
 msgid "Dashboard does not exist"
 msgstr ""
 
@@ -5184,6 +5173,9 @@ msgstr ""
 
 #, python-format
 msgid "Dashboard renamed to '%s'"
+msgstr ""
+
+msgid "Dashboard saved view parameters are invalid."
 msgstr ""
 
 msgid "Dashboard scheme"
@@ -5769,6 +5761,10 @@ msgstr[1] ""
 msgid "Delete the other semantic views?"
 msgstr ""
 
+#, python-format
+msgid "Delete the view \"%s\"?"
+msgstr ""
+
 msgid "Delete theme"
 msgstr ""
 
@@ -5931,6 +5927,9 @@ msgid "Delivery method"
 msgstr ""
 
 msgid "Density"
+msgstr ""
+
+msgid "Density requires numeric values"
 msgstr ""
 
 msgid "Dependencies"
@@ -6164,6 +6163,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -6266,6 +6268,9 @@ msgid "Draw split lines for minor y-axis ticks"
 msgstr ""
 
 msgid "Draw split lines for the main value axis ticks."
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
 msgid "Drill by"
@@ -7732,6 +7737,9 @@ msgid "Filters by columns"
 msgstr ""
 
 msgid "Filters by metrics"
+msgstr ""
+
+msgid "Filters changed"
 msgstr ""
 
 msgid "Filters for comparison must have a value"
@@ -9651,6 +9659,9 @@ msgstr ""
 msgid "Manage filters and customizations to set scoping, descriptions, and limitations. Create new elements for better dashboard insights."
 msgstr ""
 
+msgid "Manage my views"
+msgstr ""
+
 msgid "Mandatory"
 msgstr ""
 
@@ -10239,6 +10250,10 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -10268,6 +10283,13 @@ msgid "My column"
 msgstr ""
 
 msgid "My metric"
+msgstr ""
+
+msgid "My views"
+msgstr ""
+
+#, python-format
+msgid "My views on %s"
 msgstr ""
 
 msgid "N/A"
@@ -10541,6 +10563,9 @@ msgid "No filters are currently added to this dashboard."
 msgstr ""
 
 msgid "No filters or customizations created yet"
+msgstr ""
+
+msgid "No filters selected"
 msgstr ""
 
 msgid "No form settings were maintained"
@@ -11008,6 +11033,9 @@ msgstr ""
 msgid "Only admins can set this field to a user other than themselves"
 msgstr ""
 
+msgid "Only affects you. Shared links still open exactly as sent."
+msgstr ""
+
 msgid "Only applies when \"Label Type\" is not set to a percentage."
 msgstr ""
 
@@ -11109,6 +11137,12 @@ msgid "Open price"
 msgstr ""
 
 msgid "Open query in SQL Lab"
+msgstr ""
+
+msgid "Open the dashboard with this view"
+msgstr ""
+
+msgid "Open this dashboard with this view by default"
 msgstr ""
 
 msgid "Opening value for each period."
@@ -12382,6 +12416,9 @@ msgstr ""
 msgid "Removed filter on '%s'"
 msgstr ""
 
+msgid "Rename"
+msgstr ""
+
 msgid "Rename tab"
 msgstr ""
 
@@ -13143,6 +13180,9 @@ msgstr ""
 msgid "Save as new"
 msgstr ""
 
+msgid "Save as new view…"
+msgstr ""
+
 msgid "Save as..."
 msgstr ""
 
@@ -13162,6 +13202,9 @@ msgid "Save chart"
 msgstr ""
 
 msgid "Save color breakpoint values"
+msgstr ""
+
+msgid "Save current filters as a view…"
 msgstr ""
 
 msgid "Save dashboard"
@@ -13197,6 +13240,9 @@ msgstr ""
 msgid "Save this query as a virtual dataset to continue exploring"
 msgstr ""
 
+msgid "Save view"
+msgstr ""
+
 msgid "Saved"
 msgstr ""
 
@@ -13228,6 +13274,16 @@ msgid "Saved semantic selections use a different identity format. Reset the char
 msgstr ""
 
 msgid "Saved semantic selections use an older identity format. Reset and explicitly reselect the metrics and dimensions, then save the chart. Display titles cannot be recovered automatically. For API requests, select current member IDs and supply semantic_selection_version from datasource metadata or MCP list_metrics."
+msgstr ""
+
+msgid "Saved views"
+msgstr ""
+
+msgid "Saved views are only available to signed-in users."
+msgstr ""
+
+#, python-format
+msgid "Saves: %s"
 msgstr ""
 
 msgid "Saving your changes…"
@@ -14024,6 +14080,10 @@ msgid "Service version"
 msgstr ""
 
 #, python-format
+msgid "Set %s as default"
+msgstr ""
+
+#, python-format
 msgid "Set '%s'"
 msgstr ""
 
@@ -14240,6 +14300,9 @@ msgstr ""
 msgid "Show columns subtotal"
 msgstr ""
 
+msgid "Show dashboard default"
+msgstr ""
+
 msgid "Show empty columns"
 msgstr ""
 
@@ -14256,6 +14319,9 @@ msgid "Show hierarchical relationships of data, with the value represented by ar
 msgstr ""
 
 msgid "Show info tooltip"
+msgstr ""
+
+msgid "Show inner box"
 msgstr ""
 
 msgid "Show label"
@@ -14368,6 +14434,9 @@ msgstr ""
 
 #, python-format
 msgid "Showing %s of %s items"
+msgstr ""
+
+msgid "Showing your default view"
 msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
@@ -14820,6 +14889,9 @@ msgid "Stepped-line graph (also called step chart) is a variation of line chart 
 msgstr ""
 
 msgid "Stop"
+msgstr ""
+
+msgid "Stop opening the dashboard with this view"
 msgstr ""
 
 msgid "Stop query"
@@ -15449,6 +15521,9 @@ msgstr ""
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
 msgstr ""
 
+msgid "The change could not be saved."
+msgstr ""
+
 msgid "The chart could not be loaded."
 msgstr ""
 
@@ -16034,6 +16109,9 @@ msgstr ""
 msgid "The report will be sent to your email at"
 msgstr ""
 
+msgid "The rest of the view was applied."
+msgstr ""
+
 msgid "The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or \"1\" (compatible with Python's float() function)."
 msgstr ""
 
@@ -16066,6 +16144,15 @@ msgstr ""
 
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
+msgstr ""
+
+msgid "The saved view could not be created."
+msgstr ""
+
+msgid "The saved view could not be deleted."
+msgstr ""
+
+msgid "The saved view could not be updated."
 msgstr ""
 
 #, python-format
@@ -16322,6 +16409,15 @@ msgid "The version of the service"
 msgstr ""
 
 msgid "The view configuration must be a JSON object."
+msgstr ""
+
+msgid "The view could not be applied."
+msgstr ""
+
+msgid "The view could not be saved."
+msgstr ""
+
+msgid "The view could not be updated."
 msgstr ""
 
 msgid "The virtual dataset query could not be safely parsed, so the tables it references cannot be resolved. Qualify tables explicitly and avoid dynamic SQL or statements that change the default schema (e.g. USE, search_path)."
@@ -17119,14 +17215,14 @@ msgid_plural "This semantic layer cannot be deleted because it still contains %s
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "This semantic layer contains no semantic views. This cannot be undone."
-msgstr ""
-
 #, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
@@ -17454,6 +17550,9 @@ msgid "To request access, reach out to the chart owner: %s."
 msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "To share one, open it and use Share › Copy link with current filters. Views are never visible to anyone else."
+msgstr ""
 
 msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
 msgstr ""
@@ -17977,6 +18076,10 @@ msgid "Unsaved dashboard edits"
 msgstr ""
 
 #, python-format
+msgid "Unset %s as default"
+msgstr ""
+
+#, python-format
 msgid "Unsupported clause type: %(clause)s"
 msgstr ""
 
@@ -18043,10 +18146,17 @@ msgstr ""
 msgid "Update"
 msgstr ""
 
+#, python-format
+msgid "Update \"%s\""
+msgstr ""
+
 msgid "Update auto-refresh"
 msgstr ""
 
 msgid "Update chart"
+msgstr ""
+
+msgid "Update view"
 msgstr ""
 
 msgid "Updating chart was stopped"
@@ -18415,6 +18525,9 @@ msgstr ""
 msgid "View in SQL Lab"
 msgstr ""
 
+msgid "View name"
+msgstr ""
+
 msgid "View query"
 msgstr ""
 
@@ -18422,6 +18535,10 @@ msgid "View theme properties"
 msgstr ""
 
 msgid "View version history"
+msgstr ""
+
+#, python-format
+msgid "View: %s"
 msgstr ""
 
 msgid "Viewed"
@@ -18451,6 +18568,12 @@ msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
@@ -18671,6 +18794,9 @@ msgid "What should be shown on the label?"
 msgstr ""
 
 msgid "What should happen if the table already exists"
+msgstr ""
+
+msgid "What the dashboard editor set up"
 msgstr ""
 
 msgid "When `Calculation type` is set to \"Percentage change\", the Y Axis Format is forced to `.1%`"
@@ -19099,6 +19225,12 @@ msgstr ""
 msgid "You"
 msgstr ""
 
+msgid "You already have a view with this name on this dashboard."
+msgstr ""
+
+msgid "You already have a view with this name."
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr ""
@@ -19176,6 +19308,14 @@ msgid "You can enter a value that is not listed."
 msgstr ""
 
 msgid "You can preview the list of dashboards in the chart settings dropdown."
+msgstr ""
+
+#, python-format
+msgid "You can save at most %(limit)s views on a dashboard. Delete a view to save a new one."
+msgstr ""
+
+#, python-format
+msgid "You can save up to %s views on a dashboard."
 msgstr ""
 
 msgid "You can't apply cross-filter on this data point."
@@ -19312,6 +19452,9 @@ msgstr ""
 msgid "You have been removed from task: %s"
 msgstr ""
 
+msgid "You have no saved views on this dashboard."
+msgstr ""
+
 msgid "You have removed this filter."
 msgstr ""
 
@@ -19414,6 +19557,9 @@ msgstr ""
 
 #, python-format
 msgid "Your dashboard is too large to save: the serialized layout length is %s but the limit is %s. Reduce the dashboard size (for example, split it into multiple dashboards) or raise the SUPERSET_DASHBOARD_POSITION_DATA_LIMIT config setting."
+msgstr ""
+
+msgid "Your default view"
 msgstr ""
 
 #, python-format
@@ -20552,6 +20698,10 @@ msgstr ""
 msgid "was created"
 msgstr ""
 
+#, python-format
+msgid "was removed from this dashboard after you saved “%s”."
+msgstr ""
+
 msgid "week"
 msgstr ""
 
@@ -20602,4 +20752,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+msgid "★ = opens by default for you. Only you see your views."
 msgstr ""
