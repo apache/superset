@@ -31,7 +31,9 @@ import {
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Global } from '@emotion/react';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { bindActionCreators } from 'redux';
 import { VisuallyHidden } from 'src/components/Accessibility';
 import { LOG_ACTIONS_TOGGLE_EDIT_DASHBOARD } from 'src/logger/LogUtils';
@@ -120,6 +122,7 @@ type DashboardPropertiesUpdate = {
   certifiedBy?: string;
   certificationDetails?: string;
   editors?: Subject[];
+  viewers?: Subject[];
   tags?: TagType[];
   theme?: { id: number; theme_name: string; json_data: string } | null;
   css?: string;
@@ -239,7 +242,7 @@ interface HeaderComponentProps {
 }
 
 const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const isMobile = useIsMobile();
   const [didNotifyMaxUndoHistoryToast, setDidNotifyMaxUndoHistoryToast] =
@@ -464,6 +467,9 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       dashboard_title: dashboardTitle,
       last_modified_time: actualLastModifiedTime,
       editors: dashboardInfo.editors,
+      ...(isFeatureEnabled(FeatureFlag.EnableViewers) && {
+        viewers: dashboardInfo.viewers,
+      }),
       slug,
       description: dashboardInfo.description,
       tags: (dashboardInfo.tags || []).filter(
@@ -515,6 +521,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     dashboardInfo.id,
     dashboardInfo.metadata,
     dashboardInfo.editors,
+    dashboardInfo.viewers,
     dashboardInfo.tags,
     dashboardTitle,
     layout,
@@ -607,6 +614,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         certified_by: updates.certifiedBy,
         certification_details: updates.certificationDetails,
         editors: updates.editors,
+        ...(updates.viewers !== undefined && { viewers: updates.viewers }),
         tags: updates.tags,
         // Conditional spread: omit `theme` key entirely when undefined
         // to prevent the reducer from overwriting the existing theme.

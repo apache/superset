@@ -61,6 +61,7 @@ import {
   getFreshLabelsColorMapEntries,
 } from 'src/utils/colorScheme';
 import { useDispatch } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   setColorScheme,
   setDashboardMetadata,
@@ -146,7 +147,7 @@ const PropertiesModal = ({
   show = false,
   renderExtraFields,
 }: PropertiesModalProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const theme = useTheme();
   const [form] = Form.useForm();
 

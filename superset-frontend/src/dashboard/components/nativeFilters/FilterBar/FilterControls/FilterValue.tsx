@@ -48,7 +48,9 @@ import {
 } from '@superset-ui/core';
 import { styled, SupersetTheme } from '@apache-superset/core/theme';
 import { useTheme } from '@emotion/react';
-import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { isEqual, isEqualWith } from 'lodash-es';
 import { requestChartDataResolved } from 'src/components/Chart/chartAction';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
@@ -242,7 +244,7 @@ const FilterValue: FC<FilterValueProps> = ({
     setIsLoading(true);
     setRetryRequested(true);
   }, []);
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
 
   // When a Date Range parent filter is active and the filter has no
   // granularity_sqla of its own, the request needs one to apply the temporal
