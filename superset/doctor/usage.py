@@ -36,6 +36,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from flask import current_app
+from flask_babel import lazy_gettext as _l
 from sqlalchemy import and_, func
 
 from superset import db
@@ -738,8 +739,7 @@ def check_usage() -> list[Result]:
 register_check(
     Check(
         "usage",
-        "Usage",
-        "Chart cache usage in recent chart data events",
+        _l("Usage"),
         check_usage,
         needs=frozenset({"metadata_db"}),
     )
