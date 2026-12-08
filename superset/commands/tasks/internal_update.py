@@ -156,6 +156,7 @@ class InternalStatusTransitionCommand(BaseCommand):
         properties: TaskProperties | None = None,
         set_started_at: bool = False,
         set_ended_at: bool = False,
+        set_heartbeat: bool = False,
     ):
         """
         Initialize status transition command.
@@ -170,6 +171,7 @@ class InternalStatusTransitionCommand(BaseCommand):
             Should be True for PENDING → IN_PROGRESS transitions.
         :param set_ended_at: If True, also set ended_at to current timestamp.
             Should be True for terminal status transitions.
+        :param set_heartbeat: If True, also stamp last_heartbeat in the same update.
         """
         self._task_uuid = task_uuid
         self._new_status = new_status
@@ -177,6 +179,7 @@ class InternalStatusTransitionCommand(BaseCommand):
         self._properties = properties
         self._set_started_at = set_started_at
         self._set_ended_at = set_ended_at
+        self._set_heartbeat = set_heartbeat
 
     def validate(self) -> None:
         """No validation needed for internal command."""
@@ -220,4 +223,5 @@ class InternalStatusTransitionCommand(BaseCommand):
             properties=self._properties,
             set_started_at=self._set_started_at,
             set_ended_at=self._set_ended_at,
+            set_heartbeat=self._set_heartbeat,
         )
