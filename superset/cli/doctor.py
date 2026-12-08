@@ -17,7 +17,6 @@
 import click
 from flask.cli import with_appcontext
 
-from superset.doctor import definitions  # noqa: F401  # registers its checks
 from superset.doctor.checks import (
     CHECKS,
     FAIL,
