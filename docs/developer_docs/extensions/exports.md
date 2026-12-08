@@ -130,3 +130,56 @@ class ChartExportAPI(RestApi):
         rows = [result.data for result in results]
         return self.response(200, result={"rows": rows})
 ```
+
+## Canvas widgets
+
+The `superset_core.canvas.export` module exports the data of canvas widgets, with the same rows the widget shows. These functions run in the backend. Your extension sends the filter values from its frontend to its own backend route.
+
+| Signature | Purpose |
+| --- | --- |
+| `run_canvas_widget(canvas_id: int \| UUID, node_id: str, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasWidgetResult` | Runs one data widget as the current user. Failures raise. |
+| `iter_canvas_widget_results(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> Iterator[CanvasWidgetResult]` | Yields one result per data widget, across all tabs, in reading order. A failing widget yields a skipped result. |
+| `describe_canvas_export(canvas_id: int \| UUID, filters: Mapping[str, Any], cross_filters: Mapping[str, Any]) -> CanvasExportInfo` | Returns the title, URL and applied filters that accompany a canvas export. |
+| `can_export_canvas(canvas_id: int \| UUID) -> bool` | Checks that the current user can read the canvas. |
+
+`CanvasWidgetResult` has `node_id`, `widget_id`, `title`, `queries` (a list of `ChartQueryResult`) and `skipped_reason`. `CanvasExportInfo` has `title`, `url` and `applied_filters` (a list of `AppliedFilter`). Import both from `superset_core.canvas.export_types`.
+
+### Building the inputs
+
+`filters` and `cross_filters` map the ID of the node that sets a value to that value. Build them in the frontend from `canvas.getWidget(nodeId)` or `canvas.getWidgets()`. Each widget has a `filters` list and a `crossFilters` list of `{ filterNodeId, value }` entries. Collapse each list into a map from `filterNodeId` to `value`.
+
+A widget-menu command receives `{ canvasId, nodeId }`. Send these with the two maps to your backend route.
+
+Superset decides which values reach which widget. It ignores values from nodes that do not reach the widget, or that are not in the canvas. It also ignores values it cannot turn into a filter. A value that has the right shape but is invalid, such as a time range that does not parse, fails the widget. Cross-filters are applied, unlike in dashboard exports. If cross-filters are turned off in the canvas settings, they are ignored.
+
+### Published canvas only
+
+Every function reads the published canvas. It does not see a draft or an older version. Hide your menu item while the page shows either one. Listen to `canvas.onDidChangeActiveCanvas`, and dispose your widget-menu registration while `canvas.getActiveCanvas()` has a `draft` or a `previewedVersion`. Register it again when neither is set.
+
+A canvas published after the page loaded is not detected. The export reads the newest published canvas.
+
+### Permissions
+
+Every function checks that the user can read the canvas. A canvas that is missing, unreadable, or hidden by the `CANVAS` feature flag counts as not found. Data access, row-level security and caching apply to each widget as on screen.
+
+These functions do not check the export permission. Call both `can_export_canvas(canvas_id)` and `can_export_data()` before any export, and return a 403 when either is false.
+
+### Background tasks
+
+Run canvas exports inside `as_user`, as described in [Background tasks](#background-tasks). Take `user_id` from the authenticated request, never from the client.
+
+```python
+from superset_core.canvas.export import (
+    describe_canvas_export,
+    iter_canvas_widget_results,
+)
+from superset_core.exports.export import as_user
+
+with as_user(user_id):
+    info = describe_canvas_export(canvas_id, filters, cross_filters)
+    for result in iter_canvas_widget_results(canvas_id, filters, cross_filters):
+        if result.skipped_reason is not None:
+            continue
+        for query in result.queries:
+            ...
+```

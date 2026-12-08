@@ -217,6 +217,26 @@ def inject_export_implementations() -> None:
     core_export_module.as_user = as_user
 
 
+def inject_canvas_export_implementations() -> None:
+    """
+    Replace abstract canvas export functions in superset_core.canvas.export with
+    concrete implementations from Superset.
+    """
+    import superset_core.canvas.export as core_canvas_export_module
+
+    from superset.canvas.export import (
+        can_export_canvas,
+        describe_canvas_export,
+        iter_canvas_widget_results,
+        run_canvas_widget,
+    )
+
+    core_canvas_export_module.run_canvas_widget = run_canvas_widget
+    core_canvas_export_module.iter_canvas_widget_results = iter_canvas_widget_results
+    core_canvas_export_module.describe_canvas_export = describe_canvas_export
+    core_canvas_export_module.can_export_canvas = can_export_canvas
+
+
 def inject_rest_api_implementations() -> None:
     """
     Replace abstract REST API decorators in superset_core.rest_api.decorators
@@ -511,6 +531,7 @@ def initialize_core_api_dependencies() -> None:
     inject_query_implementations()
     inject_task_implementations()
     inject_export_implementations()
+    inject_canvas_export_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
     inject_widget_implementations()

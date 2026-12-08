@@ -23,9 +23,13 @@ from typing import Any
 import pytest
 from flask import g
 from pytest_mock import MockerFixture
+from superset_core.canvas import export as canvas_api
 from superset_core.exports import export as api
 
-from superset.core.api.core_api_injection import inject_export_implementations
+from superset.core.api.core_api_injection import (
+    inject_canvas_export_implementations,
+    inject_export_implementations,
+)
 
 _STUB_NAMES = (
     "run_query_context",
@@ -37,6 +41,13 @@ _STUB_NAMES = (
     "as_user",
 )
 
+_CANVAS_STUB_NAMES = (
+    "run_canvas_widget",
+    "iter_canvas_widget_results",
+    "describe_canvas_export",
+    "can_export_canvas",
+)
+
 
 @pytest.fixture(autouse=True)
 def restore_export_stubs() -> Iterator[None]:
@@ -44,6 +55,23 @@ def restore_export_stubs() -> Iterator[None]:
     yield
     for name, original in originals.items():
         setattr(api, name, original)
+
+
+@pytest.fixture(autouse=True)
+def restore_canvas_export_stubs() -> Iterator[None]:
+    originals = {name: getattr(canvas_api, name) for name in _CANVAS_STUB_NAMES}
+    yield
+    for name, original in originals.items():
+        setattr(canvas_api, name, original)
+
+
+def test_inject_canvas_export_implementations(app_context: None) -> None:
+    from superset.canvas import export as host
+
+    inject_canvas_export_implementations()
+
+    for name in _CANVAS_STUB_NAMES:
+        assert getattr(canvas_api, name) is getattr(host, name)
 
 
 def test_injection_replaces_every_stub(app_context: None) -> None:
