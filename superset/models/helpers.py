@@ -8334,29 +8334,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         self.make_orderby_compatible(select_exprs, orderby_exprs)
 
-        for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
-            if not db_engine_spec.allows_alias_in_orderby and isinstance(col, Label):
-                # if engine does not allow using SELECT alias in ORDER BY
-                # revert to the underlying column
-                col = col.element
-
-            if (
-                db_engine_spec.get_allows_alias_in_select(self.database)
-                and db_engine_spec.allows_hidden_cc_in_orderby
-                and col.name in [select_col.name for select_col in select_exprs]
-            ):
-                col = literal_column(quote(col.name))
-            direction = sa.asc if ascending else sa.desc
-            qry = qry.order_by(direction(col))
-
-        # A GROUPING SETS query computes a bounded set of rollup levels; applying
-        # a row LIMIT is both unnecessary and unparseable by some SQL parsers
-        # (LIMIT after a GROUPING SETS GROUP BY), so skip it for that path.
-        if row_limit and not use_grouping_sets:
-            qry = qry.limit(row_limit)
-        if row_offset and self.database.db_engine_spec.supports_offset:
-            qry = qry.offset(row_offset)
-
         if series_limit and groupby_series_columns:
             if db_engine_spec.allows_joins and db_engine_spec.allows_subqueries:
                 # some sql dialects require for order by expressions
@@ -8550,6 +8527,33 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     else:
                         # Original behavior: filter to only top groups
                         qry = qry.where(top_groups)
+
+        # Applied after the series-limit processing: the "Group remaining as
+        # Others" paths rebuild the query from scratch, so ordering, row limit
+        # and offset applied any earlier would silently vanish. SQLAlchemy
+        # assembles the final SQL irrespective of when these clauses are added.
+        for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
+            if not db_engine_spec.allows_alias_in_orderby and isinstance(col, Label):
+                # if engine does not allow using SELECT alias in ORDER BY
+                # revert to the underlying column
+                col = col.element
+
+            if (
+                db_engine_spec.get_allows_alias_in_select(self.database)
+                and db_engine_spec.allows_hidden_cc_in_orderby
+                and col.name in [select_col.name for select_col in select_exprs]
+            ):
+                col = literal_column(quote(col.name))
+            direction = sa.asc if ascending else sa.desc
+            qry = qry.order_by(direction(col))
+
+        # A GROUPING SETS query computes a bounded set of rollup levels; applying
+        # a row LIMIT is both unnecessary and unparseable by some SQL parsers
+        # (LIMIT after a GROUPING SETS GROUP BY), so skip it for that path.
+        if row_limit and not use_grouping_sets:
+            qry = qry.limit(row_limit)
+        if row_offset and self.database.db_engine_spec.supports_offset:
+            qry = qry.offset(row_offset)
 
         qry = qry.select_from(tbl)
         self.rename_shadowing_aliases(qry)

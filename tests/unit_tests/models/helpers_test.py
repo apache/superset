@@ -4031,6 +4031,47 @@ def test_series_limit_others_with_shortened_series_label(
     assert "series_limit.short_31 IS NOT NULL" in sql
 
 
+def test_series_limit_others_keeps_outer_order_limit_offset(
+    database: Database,
+) -> None:
+    """
+    With "Group remaining as Others" the query is rebuilt from scratch, which
+    used to silently drop the outer ORDER BY, LIMIT and OFFSET (#46819).
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="dim", type="VARCHAR"),
+            TableColumn(column_name="ds", type="TIMESTAMP", is_dttm=True),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["dim"],
+        metrics=["count"],
+        series_columns=["dim"],
+        series_limit=10,
+        group_others_when_limit_reached=True,
+        orderby=[("count", False)],
+        row_limit=100,
+        row_offset=5,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    # the inner ranking subquery keeps its own LIMIT 10; the outer query must
+    # carry the user-facing ordering, row limit and offset
+    outer = sql.rstrip()
+    assert outer.endswith("LIMIT 100 OFFSET 5"), sql
+    assert "ORDER BY count DESC" in outer[outer.index("GROUP BY") :]
+
+
 def test_calculated_column_top_groups_predicate_is_parenthesized(
     database: Database,
 ) -> None:
