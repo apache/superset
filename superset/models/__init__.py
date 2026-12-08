@@ -19,6 +19,7 @@ from superset.integrations.teams import models as teams_models  # noqa: F401
 from . import (  # noqa: F401
     canvas,
     core,
+    dashboard_saved_view,
     dynamic_plugins,
     purge_audit_log,
     sql_lab,

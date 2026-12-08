@@ -191,6 +191,9 @@ SAMPLES_ROW_LIMIT = 1000
 NATIVE_FILTER_DEFAULT_ROW_LIMIT = 1000
 # max rows retrieved by filter select auto complete
 FILTER_SELECT_ROW_LIMIT = 10000
+# Maximum number of saved views (DASHBOARD_SAVED_VIEWS) a user can keep on a
+# single dashboard
+DASHBOARD_SAVED_VIEWS_MAX_PER_USER = 25
 
 # Upper bound on the number of time-shift comparisons a single chart may request.
 # Each comparison spawns an additional query, so this caps the work amplification
@@ -901,6 +904,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enable caching per impersonation key in datasources with user impersonation
     # @lifecycle: testing
     "CACHE_IMPERSONATION": False,
+    # Lets signed-in users save named views of a dashboard's native filter
+    # selections, reopen them from the filter bar and pick one to open the
+    # dashboard with by default. Views are personal and hidden from embedded
+    # guests and anonymous users.
+    # @lifecycle: testing
+    "DASHBOARD_SAVED_VIEWS": False,
     # Allow users to optionally specify date formats in email subjects
     # @lifecycle: testing
     # @docs: https://superset.apache.org/docs/configuration/alerts-reports

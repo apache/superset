@@ -1,0 +1,488 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Commands for a user's saved dashboard views, against an in-memory database."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from unittest.mock import MagicMock
+
+import pytest
+from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
+
+from superset.utils import json
+
+FILTER_REGION = "NATIVE_FILTER-region"
+FILTER_QUARTER = "NATIVE_FILTER-quarter"
+BASE = "superset.commands.dashboard.saved_view.base"
+RESOLVE = "superset.commands.dashboard.saved_view.resolve"
+
+
+def _select_filter(filter_id: str, name: str, column: str) -> dict[str, Any]:
+    return {
+        "id": filter_id,
+        "name": name,
+        "type": "NATIVE_FILTER",
+        "filterType": "filter_select",
+        "targets": [{"datasetId": 7, "column": {"name": column}}],
+        "controlValues": {},
+    }
+
+
+def _select_mask(filter_id: str, column: str, values: list[Any]) -> dict[str, Any]:
+    return {
+        "extraFormData": {"filters": [{"col": column, "op": "IN", "val": values}]},
+        "filterState": {"value": values, "label": ", ".join(map(str, values))},
+        "ownState": {},
+    }
+
+
+@pytest.fixture
+def users(session: Session) -> list[Any]:
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.models.dashboard import Dashboard
+
+    engine = session.get_bind()
+    Dashboard.metadata.create_all(engine)  # pylint: disable=no-member
+    created = [
+        User(
+            id=user_id,
+            username=f"viewer{user_id}",
+            first_name="A",
+            last_name="B",
+            email=f"viewer{user_id}@example.org",
+            active=True,
+        )
+        for user_id in (1, 2)
+    ]
+    session.add_all(created)
+    session.commit()
+    return created
+
+
+@pytest.fixture
+def dashboard(session: Session, users: list[Any], mocker: MockerFixture) -> Any:
+    from superset.models.dashboard import Dashboard
+
+    dash = Dashboard(
+        id=100,
+        dashboard_title="Sales",
+        slug="sales",
+        published=True,
+        json_metadata=json.dumps(
+            {
+                "native_filter_configuration": [
+                    _select_filter(FILTER_REGION, "Region", "region"),
+                    _select_filter(FILTER_QUARTER, "Quarter", "quarter"),
+                    {"id": "DIVIDER-1", "type": "DIVIDER", "title": "x"},
+                ]
+            }
+        ),
+    )
+    session.add(dash)
+    session.commit()
+    mocker.patch(f"{BASE}.is_feature_enabled", return_value=True)
+    mocker.patch(
+        "superset.daos.dashboard.DashboardDAO.get_by_id_or_slug", return_value=dash
+    )
+    return dash
+
+
+@pytest.fixture
+def as_user(users: list[Any]) -> Iterator[Any]:
+    from superset.utils.core import override_user
+
+    with override_user(users[0]):
+        yield users[0]
+
+
+def _create(name: str, data_mask: dict[str, Any], **kwargs: Any) -> Any:
+    from superset.commands.dashboard.saved_view.create import (
+        CreateDashboardSavedViewCommand,
+    )
+
+    return CreateDashboardSavedViewCommand(
+        100, {"name": name, "data_mask": data_mask, **kwargs}
+    ).run()
+
+
+def test_create_keeps_only_native_filter_selections(dashboard: Any, as_user: Any):
+    view = _create(
+        "  EMEA  ",
+        {
+            FILTER_REGION: {
+                **_select_mask(FILTER_REGION, "region", ["EMEA"]),
+                "unexpected": 1,
+            },
+            "NATIVE_FILTER-gone": _select_mask("x", "x", ["y"]),
+            "DIVIDER-1": {"filterState": {}},
+            "CHART_CUSTOMIZATION-1": {"filterState": {"value": "x"}},
+        },
+    )
+
+    assert view.name == "EMEA"
+    assert view.user_id == as_user.id
+    assert list(view.data_mask) == [FILTER_REGION]
+    assert view.data_mask[FILTER_REGION] == {
+        "id": FILTER_REGION,
+        **_select_mask(FILTER_REGION, "region", ["EMEA"]),
+    }
+    assert view.filter_names == {FILTER_REGION: "Region"}
+
+
+def test_create_rejects_duplicate_name_ignoring_case(dashboard: Any, as_user: Any):
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewInvalidError,
+    )
+
+    _create("EMEA", {})
+    with pytest.raises(DashboardSavedViewInvalidError) as excinfo:
+        _create("emea", {})
+    assert "name" in excinfo.value.normalized_messages()
+
+
+def test_create_enforces_per_user_limit(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewInvalidError,
+    )
+
+    mocker.patch(f"{BASE}.max_views_per_user", return_value=2)
+    mocker.patch(
+        "superset.commands.dashboard.saved_view.create.max_views_per_user",
+        return_value=2,
+    )
+    _create("one", {})
+    _create("two", {})
+    with pytest.raises(DashboardSavedViewInvalidError):
+        _create("three", {})
+
+
+def test_default_is_unique_per_user_and_dashboard(
+    dashboard: Any, as_user: Any, users: list[Any]
+):
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+    from superset.utils.core import override_user
+
+    first = _create("first", {}, is_default=True)
+    with override_user(users[1]):
+        other_users_default = _create("mine", {}, is_default=True)
+    second = _create("second", {}, is_default=True)
+
+    def is_default(view_id: int) -> bool:
+        view = DashboardSavedViewDAO.find_by_id(view_id)
+        assert view is not None
+        return bool(view.is_default)
+
+    assert not is_default(first.id)
+    assert is_default(second.id)
+    assert is_default(other_users_default.id)
+
+    UpdateDashboardSavedViewCommand(100, first.uuid, {"is_default": True}).run()
+    default = DashboardSavedViewDAO.find_default_for_user(100, as_user.id)
+    assert default is not None
+    assert default.id == first.id
+    UpdateDashboardSavedViewCommand(100, first.uuid, {"is_default": False}).run()
+    assert DashboardSavedViewDAO.find_default_for_user(100, as_user.id) is None
+
+
+def test_views_are_private_to_their_owner(
+    dashboard: Any, as_user: Any, users: list[Any]
+):
+    from superset.commands.dashboard.saved_view.delete import (
+        DeleteDashboardSavedViewCommand,
+    )
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewNotFoundError,
+    )
+    from superset.commands.dashboard.saved_view.resolve import (
+        ListDashboardSavedViewsCommand,
+        ResolveDashboardSavedViewCommand,
+    )
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+    from superset.utils.core import override_user
+
+    view = _create("EMEA", {})
+    with override_user(users[1]):
+        assert ListDashboardSavedViewsCommand(100).run()[1] == []
+        with pytest.raises(DashboardSavedViewNotFoundError):
+            UpdateDashboardSavedViewCommand(100, view.uuid, {"name": "x"}).run()
+        with pytest.raises(DashboardSavedViewNotFoundError):
+            DeleteDashboardSavedViewCommand(100, view.uuid).run()
+        with pytest.raises(DashboardSavedViewNotFoundError):
+            ResolveDashboardSavedViewCommand(100, view.uuid).run()
+    assert [v.name for v in ListDashboardSavedViewsCommand(100).run()[1]] == ["EMEA"]
+
+
+def test_update_and_delete(dashboard: Any, as_user: Any):
+    from superset.commands.dashboard.saved_view.delete import (
+        DeleteDashboardSavedViewCommand,
+    )
+    from superset.commands.dashboard.saved_view.resolve import (
+        ListDashboardSavedViewsCommand,
+    )
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+
+    view = _create("EMEA", {FILTER_REGION: _select_mask("", "region", ["EMEA"])})
+    updated = UpdateDashboardSavedViewCommand(
+        100,
+        view.uuid,
+        {
+            "name": "APAC",
+            "data_mask": {FILTER_REGION: _select_mask("", "region", ["APAC"])},
+        },
+    ).run()
+    assert updated.name == "APAC"
+    assert updated.data_mask[FILTER_REGION]["filterState"]["value"] == ["APAC"]
+
+    DeleteDashboardSavedViewCommand(100, view.uuid).run()
+    assert ListDashboardSavedViewsCommand(100).run()[1] == []
+
+
+def test_events_carry_ids_but_no_filter_values(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    log = mocker.patch(f"{BASE}.event_logger.log_with_context")
+    view = _create(
+        "EMEA", {FILTER_REGION: _select_mask("", "region", ["EMEA"])}, is_default=True
+    )
+
+    actions = [call.kwargs["action"] for call in log.call_args_list]
+    assert actions == ["dashboard_view_saved", "dashboard_view_default_set"]
+    for call in log.call_args_list:
+        assert call.kwargs["dashboard_id"] == 100
+        assert call.kwargs["view_id"] == str(view.uuid)
+        assert call.kwargs["include_request_data"] is False
+        assert "EMEA" not in json.dumps(call.kwargs)
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        None,
+        MagicMock(is_anonymous=True),
+    ],
+)
+def test_anonymous_users_cannot_own_views(dashboard: Any, user: Any):
+    from flask import g
+
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewForbiddenError,
+    )
+
+    g.user = user
+    with pytest.raises(DashboardSavedViewForbiddenError):
+        _create("EMEA", {})
+
+
+def test_guest_users_cannot_own_views(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewForbiddenError,
+    )
+
+    mocker.patch(f"{BASE}.security_manager.is_guest_user", return_value=True)
+    with pytest.raises(DashboardSavedViewForbiddenError):
+        _create("EMEA", {})
+
+
+def test_disabled_feature_flag(dashboard: Any, as_user: Any, mocker: MockerFixture):
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewDisabledError,
+    )
+    from superset.commands.dashboard.saved_view.resolve import (
+        ListDashboardSavedViewsCommand,
+    )
+
+    mocker.patch(f"{BASE}.is_feature_enabled", return_value=False)
+    with pytest.raises(DashboardSavedViewDisabledError):
+        ListDashboardSavedViewsCommand(100).run()
+
+
+def _mock_column_values(
+    mocker: MockerFixture, values: dict[str, list[Any]], limit: int = 1000
+) -> MagicMock:
+    dataset = MagicMock(normalize_columns=False)
+    dataset.get_column.side_effect = lambda name: MagicMock(is_string=True)
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    mocker.patch(f"{RESOLVE}.apply_max_row_limit", return_value=limit)
+
+    def column_values(_dataset: Any, *, column_name: str, search: Any, **_: Any):
+        found = values[column_name]
+        if search is not None:
+            found = [value for value in found if search.lower() in value.lower()]
+        return found[:limit], False
+
+    return mocker.patch(
+        "superset.datasource.api.get_cached_column_values",
+        side_effect=column_values,
+    )
+
+
+def test_resolve_skips_removed_filters_and_missing_values(
+    dashboard: Any, as_user: Any, session: Session, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create(
+        "Mixed",
+        {
+            FILTER_REGION: _select_mask("", "region", ["EMEA", "Atlantis"]),
+            FILTER_QUARTER: _select_mask("", "quarter", ["Q9"]),
+        },
+    )
+    # The quarter filter is removed from the dashboard after the view is saved.
+    dashboard.json_metadata = json.dumps(
+        {
+            "native_filter_configuration": [
+                _select_filter(FILTER_REGION, "Area", "region"),
+            ]
+        }
+    )
+    session.commit()
+    _mock_column_values(mocker, {"region": ["APAC", "EMEA"]})
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    region = resolved.data_mask[FILTER_REGION]
+    assert region["filterState"] == {"value": ["EMEA"]}
+    assert region["extraFormData"]["filters"][0]["val"] == ["EMEA"]
+    assert list(resolved.data_mask) == [FILTER_REGION]
+    assert resolved.skipped == [
+        {
+            "filter_id": FILTER_REGION,
+            "filter_name": "Area",
+            "reason": "values_missing",
+            "values": ["Atlantis"],
+        },
+        {
+            "filter_id": FILTER_QUARTER,
+            "filter_name": "Quarter",
+            "reason": "filter_removed",
+            "values": [],
+        },
+    ]
+
+
+def test_resolve_drops_filter_when_no_saved_value_is_left(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create("Gone", {FILTER_REGION: _select_mask("", "region", ["Atlantis"])})
+    _mock_column_values(mocker, {"region": ["APAC", "EMEA"]})
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert resolved.data_mask == {}
+    assert [entry["reason"] for entry in resolved.skipped] == ["values_missing"]
+
+
+def test_resolve_searches_truncated_columns_before_reporting_a_value(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create(
+        "Long", {FILTER_REGION: _select_mask("", "region", ["Zulu", "Nowhere"])}
+    )
+    # Two values per page: the first page is truncated and holds neither value.
+    column_values = _mock_column_values(
+        mocker, {"region": ["Alpha", "Bravo", "Charlie", "Zulu"]}, limit=2
+    )
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["Zulu"]
+    assert resolved.skipped[0]["values"] == ["Nowhere"]
+    searches = [call.kwargs["search"] for call in column_values.call_args_list]
+    assert searches == [None, "Zulu", "Nowhere"]
+
+
+def test_resolve_keeps_values_it_cannot_check(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+    from superset.exceptions import SupersetSecurityException
+
+    view = _create("EMEA", {FILTER_REGION: _select_mask("", "region", ["EMEA"])})
+    dataset = MagicMock()
+    dataset.raise_for_access.side_effect = SupersetSecurityException(MagicMock())
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert resolved.skipped == []
+    assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["EMEA"]
+
+
+def test_resolve_default_view(dashboard: Any, as_user: Any):
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    assert ResolveDashboardSavedViewCommand(100, default=True).run() is None
+    view = _create("EMEA", {}, is_default=True)
+    resolved = ResolveDashboardSavedViewCommand(100, default=True).run()
+    assert resolved is not None
+    assert resolved.view.id == view.id
+
+
+def test_views_are_deleted_with_their_dashboard_and_user(
+    dashboard: Any, as_user: Any, users: list[Any], session: Session
+):
+    from sqlalchemy import text
+
+    from superset.models.dashboard_saved_view import DashboardSavedView
+    from superset.utils.core import override_user
+
+    session.execute(text("PRAGMA foreign_keys=ON"))
+    _create("EMEA", {})
+    with override_user(users[1]):
+        _create("APAC", {})
+
+    session.delete(users[0])
+    session.commit()
+    assert [view.name for view in session.query(DashboardSavedView)] == ["APAC"]
+
+    session.delete(dashboard)
+    session.commit()
+    assert session.query(DashboardSavedView).count() == 0

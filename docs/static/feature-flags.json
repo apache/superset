@@ -195,6 +195,12 @@
         "description": "Enable caching per impersonation key in datasources with user impersonation"
       },
       {
+        "name": "DASHBOARD_SAVED_VIEWS",
+        "default": false,
+        "lifecycle": "testing",
+        "description": "Lets signed-in users save named views of a dashboard's native filter selections, reopen them from the filter bar and pick one to open the dashboard with by default. Views are personal and hidden from embedded guests and anonymous users."
+      },
+      {
         "name": "DATE_FORMAT_IN_EMAIL_SUBJECT",
         "default": false,
         "lifecycle": "testing",
