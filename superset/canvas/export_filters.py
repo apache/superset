@@ -20,7 +20,11 @@ The shape rule here is the server half of `runtimeFilters` in the canvas page,
 pinned to it by a shared case file.
 """
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
+
+from superset.canvas.data import PlacementDataRequest, RuntimeFilter
 
 
 def shape_runtime_filter(value: Any) -> dict[str, Any] | None:
@@ -47,3 +51,39 @@ def shape_runtime_filter(value: Any) -> dict[str, Any] | None:
     if isinstance(time_range, str) and time_range:
         return {"datasetId": dataset_id, "column": column, "timeRange": time_range}
     return None
+
+
+@dataclass(frozen=True)
+class ReachingValue:
+    """A runtime filter and the node whose value it came from."""
+
+    source_node_id: str
+    runtime_filter: RuntimeFilter
+
+
+def reaching_values(
+    scopes: dict[str, dict[str, list[str]]],
+    node_id: str,
+    filters: Mapping[str, Any],
+    cross_filters: Mapping[str, Any],
+) -> list[ReachingValue]:
+    """Return the filter values scoped to `node_id`, filters before cross-filters.
+
+    Raises pydantic's ValidationError for a value that has the sent shape but is
+    not a valid filter, and for more runtime filters than a placement accepts.
+    """
+    reaching: list[ReachingValue] = []
+    for scope_key, values in (
+        ("filterScopes", filters),
+        ("crossFilterScopes", cross_filters),
+    ):
+        for source, targets in scopes.get(scope_key, {}).items():
+            if node_id not in targets or source not in values:
+                continue
+            shaped = shape_runtime_filter(values[source])
+            if shaped is not None:
+                reaching.append(
+                    ReachingValue(source, RuntimeFilter.model_validate(shaped))
+                )
+    PlacementDataRequest(runtime_filters=[item.runtime_filter for item in reaching])
+    return reaching
