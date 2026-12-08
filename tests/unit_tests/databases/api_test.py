@@ -4574,7 +4574,8 @@ def test_event_log_never_records_import_form_secrets(
             )
         },
     )
-    mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command = mocker.patch("superset.databases.api.ImportDatabasesCommand")
+    command.return_value.warnings = []
 
     response = client.post(
         "/api/v1/database/import/",
