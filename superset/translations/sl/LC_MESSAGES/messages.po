@@ -3685,6 +3685,9 @@ msgstr "Osnoven"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "Osnovni eksponent"
 
@@ -3709,6 +3712,9 @@ msgstr "Slog zemljevida osnovne plasti. Oglejte si dokumentacijo MapLibre: %s"
 # es, fr, ja, lv, mi, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "Base slope"
 msgstr "Osnovni nagib"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "Osnovna širina"
@@ -4785,6 +4791,9 @@ msgstr "Izberite podatkovno bazo..."
 msgid "Choose a delimiter"
 msgstr "Izberite ločilnik"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "Izberite mero za desno os"
 
@@ -5631,6 +5640,9 @@ msgstr "Konfigurirajte samodejno osveževanje nadzorne plošče"
 # ja, lv, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "Configure caching and performance settings"
 msgstr "Konfigurirajte predpomnjenje in nastavitve delovanja"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "Nastavi prilagojeno časovno obdobje"
@@ -8657,6 +8669,9 @@ msgstr "Vnesite novo geslo"
 msgid "Enter a part of the object name"
 msgstr "Vnesite del imena predmeta"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -8965,6 +8980,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "Izvoz primera ne podpira grafikonov ali filtrov, ki uporabljajo "
 "semantične poglede."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "Vzorci"
@@ -10922,6 +10940,9 @@ msgstr "Vstavite URL plasti"
 # es, fr, ja, lv, mi, pt_BR, ro, ru, sk, sr, sr_Latn, tr, uk]
 msgid "Insert Layer title"
 msgstr "Vstavite naslov plasti"
+
+msgid "Insert token"
+msgstr ""
 
 msgid "Inside"
 msgstr "V notranjosti"
@@ -13392,6 +13413,9 @@ msgstr "Ni ustreznih rezultatov"
 
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Na to nadzorno ploščo trenutno ni dodanih večplastnih grafikonov deck.gl."
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -16742,6 +16766,9 @@ msgstr "Shranite ali zavrzite neshranjene spremembe, da obnovite različico."
 msgid "Save query"
 msgstr "Shrani poizvedbo"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -19632,6 +19659,11 @@ msgstr ""
 
 msgid "The background color of the charts."
 msgstr "Barva ozadja grafikonov."
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22803,6 +22835,9 @@ msgstr "Naslov je obvezen"
 msgid "Title or Slug"
 msgstr "Naslov ali `Slug`"
 
+msgid "Title template"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 msgid ""
@@ -23659,6 +23694,10 @@ msgstr "Posodobite samodejno osveževanje"
 msgid "Update chart"
 msgstr "Posodobi grafikon"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "Posodabljanje grafikona je bilo ustavljeno"
 
@@ -23750,6 +23789,9 @@ msgstr ""
 "Razpoložljive spremenljivke temeljijo na vaši zgornji izbiri vsebine "
 "orodnih namigov."
 
+msgid "Use a dynamic title"
+msgstr ""
+
 msgid "Use a log scale"
 msgstr "Uporabi logaritemsko skalo"
 
@@ -23837,6 +23879,9 @@ msgstr "Ta sklop uporabite, če želite poizvedbo za posamezne vrstice"
 
 msgid "Use this to define a static color for all circles"
 msgstr "S tem definirate določeno barvo za vse kroge"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -25714,6 +25759,9 @@ msgstr "Stopnja povečave"
 
 msgid "Zoom level of the map"
 msgstr "Stopnja povečave zemljevida"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ neimenovana nadzorna plošča ]"

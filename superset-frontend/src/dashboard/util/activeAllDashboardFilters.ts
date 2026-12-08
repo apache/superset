@@ -57,6 +57,25 @@ interface LayerInfo {
   chartIds: Set<number>;
 }
 
+/**
+ * Filters merged into a chart's query, in merge order: native filters first so
+ * cross-filter override keys take precedence. Ignored filters are skipped.
+ */
+export const getFilterIdsAppliedOnChart = (
+  activeFilters: ActiveFilters,
+  nativeFilters: PartialFilters | undefined,
+  chartId: number,
+  ignoredFilterIds: string[] = [],
+): string[] =>
+  Object.entries(activeFilters)
+    .filter(
+      ([id, activeFilter]) =>
+        activeFilter?.scope?.includes(chartId) &&
+        !ignoredFilterIds.includes(id),
+    )
+    .map(([filterId]) => filterId)
+    .sort((a, b) => Number(!nativeFilters?.[a]) - Number(!nativeFilters?.[b]));
+
 const extractLayerIndicesFromKeys = (selectedLayers: string[]): LayerInfo => {
   const layerMap: { [chartId: number]: number[] } = {};
   const chartIds = new Set<number>();

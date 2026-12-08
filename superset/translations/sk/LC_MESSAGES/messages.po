@@ -3721,6 +3721,9 @@ msgstr "Základna"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "Exponent základu"
 
@@ -3747,6 +3750,9 @@ msgstr "Styl mapy základný vrstvy. Viz dokumentaci Mapbox: %s"
 
 msgid "Base slope"
 msgstr "Sklon základu"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "Šírka základu"
@@ -4823,6 +4829,9 @@ msgstr "Vyberte databázy..."
 msgid "Choose a delimiter"
 msgstr "Vyberte oddelovač"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "Vyberte metriku pre pravou osu"
 
@@ -5703,6 +5712,9 @@ msgstr "Konfigurovať automatické obnovenie nástenky"
 
 msgid "Configure caching and performance settings"
 msgstr "Konfigurovať nastavenie cache a výkonu"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "Konfigurovať vlastný časový rozsah"
@@ -8938,6 +8950,9 @@ msgstr "Zadajte nové heslo"
 msgid "Enter a part of the object name"
 msgstr "Zadejte část názvu objektu"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -9265,6 +9280,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "Export príkladov nepodporuje grafy ani filtre využívajúce sémantické "
 "pohľady."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: ar, ca, cs,
 # de, es, fa, fr, it, ja, lv, mi, nl, pl, pt, pt_BR, ro, ru, sl, sr, sr_Latn,
@@ -11417,6 +11435,9 @@ msgstr "Vložiť URL vrstvy"
 
 msgid "Insert Layer title"
 msgstr "Vložiť názov vrstvy"
+
+msgid "Insert token"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, lv, pt, ru, sl, sr, sr_Latn, ta, tr, uk, zh]
@@ -14096,6 +14117,9 @@ msgstr "Žiadne zodpovedajúci výsledky"
 #, fuzzy
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Na tejto nástenke nesú v současné dobe pridanýy žiadne filtre."
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -17788,6 +17812,9 @@ msgstr "Uložte alebo zahoďte neuložené zmeny, aby ste mohli obnoviť verziu.
 msgid "Save query"
 msgstr "Uložiť dotaz"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -20997,6 +21024,11 @@ msgstr ""
 #, fuzzy
 msgid "The background color of the charts."
 msgstr "Farba pozadia grafov."
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -24358,6 +24390,9 @@ msgstr "Názov je povinný"
 msgid "Title or Slug"
 msgstr "Názov alebo Slug"
 
+msgid "Title template"
+msgstr ""
+
 msgid ""
 "To begin using your Google Sheets, you need to create a database first. "
 "Databases are used as a way to identify your data so that it can be "
@@ -25263,6 +25298,10 @@ msgstr "Nastaviť interval automatického obnovenie"
 msgid "Update chart"
 msgstr "Aktualizovať graf"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "Aktualizácia grafu bola zastavena"
 
@@ -25353,6 +25392,9 @@ msgid ""
 msgstr ""
 "Použite syntax Handlebars na vytvorenie vlastných popisov. Dostupné "
 "premenné vychádzajú z vášho výberu obsahu popisov vyššie."
+
+msgid "Use a dynamic title"
+msgstr ""
 
 msgid "Use a log scale"
 msgstr "Použít logaritmickou stupnici"
@@ -25446,6 +25488,9 @@ msgstr "Použijte tuto sekci, pokiaľ chcete dotazovať atomické riadky"
 
 msgid "Use this to define a static color for all circles"
 msgstr "Použijte toto k definovanie statické farby pre všetky kruhy"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -27518,6 +27563,9 @@ msgstr "Úroveň priblíženie"
 
 msgid "Zoom level of the map"
 msgstr "Úroveň priblíženie mapy"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ nepojmenovaná nástenka ]"

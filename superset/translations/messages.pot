@@ -46,6 +46,12 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
+msgid "Base title"
+msgstr ""
+
 msgid "Box"
 msgstr ""
 
@@ -56,6 +62,12 @@ msgid "Cached %s, expires %s"
 msgstr ""
 
 msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Choose a filter or the base title"
+msgstr ""
+
+msgid "Configure chart title"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -76,11 +88,42 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
+msgid "Enter a title template."
+msgstr ""
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
+
+msgid "Insert token"
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
+msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 msgid "Show inner box"
+msgstr ""
+
+msgid "The base title is shown when a referenced filter has no value or no longer affects this chart."
+msgstr ""
+
+msgid "Title template"
+msgstr ""
+
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
+msgid "Use a dynamic title"
+msgstr ""
+
+msgid "Use tokens in the format {{filter_name}}."
 msgstr ""
 
 msgid "Violin"
@@ -19545,6 +19588,9 @@ msgid "Zoom level"
 msgstr ""
 
 msgid "Zoom level of the map"
+msgstr ""
+
+msgid "[ untitled chart ]"
 msgstr ""
 
 msgid "[ untitled dashboard ]"

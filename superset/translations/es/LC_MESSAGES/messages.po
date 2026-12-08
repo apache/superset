@@ -3623,6 +3623,9 @@ msgstr "Base"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "Exponente de la base"
 
@@ -3648,6 +3651,9 @@ msgstr "Estilo del mapa de la capa base. Consulta la documentación de Mapbox: %
 
 msgid "Base slope"
 msgstr "Pendiente de la base"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "Anchura de la base"
@@ -4729,6 +4735,9 @@ msgstr "Elige una base de datos..."
 msgid "Choose a delimiter"
 msgstr "Elige un delimitador"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "Elige una métrica para el eje derecho"
 
@@ -5568,6 +5577,9 @@ msgstr "Configurar la actualización automática del panel"
 #, fuzzy
 msgid "Configure caching and performance settings"
 msgstr "Configurar los ajustes de caché y rendimiento"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "Configurar intervalo de tiempo personalizado"
@@ -8579,6 +8591,9 @@ msgstr "Introduce una contraseña nueva"
 msgid "Enter a part of the object name"
 msgstr "Introduce parte del nombre del objeto"
 
+msgid "Enter a title template."
+msgstr ""
+
 msgid "Enter a value transform before validating against data."
 msgstr "Introduce una transformación de valor antes de validar con los datos."
 
@@ -8880,6 +8895,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "La exportación como ejemplo no admite gráficos ni filtros que utilicen "
 "vistas semánticas."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "Ejemplos"
@@ -10820,6 +10838,9 @@ msgstr "Insertar URL de la capa"
 
 msgid "Insert Layer title"
 msgstr "Insertar título de la capa"
+
+msgid "Insert token"
+msgstr ""
 
 msgid "Inside"
 msgstr "Interior"
@@ -13248,6 +13269,9 @@ msgstr "No se han encontrado registros coincidentes"
 #, fuzzy
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Actualmente no se han añadido filtros a este panel de control."
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "No partition column is set."
@@ -16551,6 +16575,9 @@ msgstr "Guarda o descarta los cambios pendientes para restaurar una versión."
 msgid "Save query"
 msgstr "Guardar consulta"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 msgid "Save the dataset before validating against data."
 msgstr "Guarda el conjunto de datos antes de validar con los datos."
 
@@ -19506,6 +19533,11 @@ msgstr ""
 
 msgid "The background color of the charts."
 msgstr "El color de fondo de los gráficos."
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -22706,6 +22738,9 @@ msgstr "El título es obligatorio"
 msgid "Title or Slug"
 msgstr "Título o «slug»"
 
+msgid "Title template"
+msgstr ""
+
 msgid ""
 "To begin using your Google Sheets, you need to create a database first. "
 "Databases are used as a way to identify your data so that it can be "
@@ -23538,6 +23573,10 @@ msgstr "Establecer intervalo de actualización automática"
 msgid "Update chart"
 msgstr "Actualizar gráfico"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "Se ha detenido la actualización del gráfico"
 
@@ -23626,6 +23665,9 @@ msgstr ""
 "Use la sintaxis de Handlebars para crear información emergente "
 "personalizada. Las variables disponibles se basan en la selección de "
 "contenido de información emergente anterior."
+
+msgid "Use a dynamic title"
+msgstr ""
 
 msgid "Use a log scale"
 msgstr "Utilizar una escala logarítmica"
@@ -23716,6 +23758,9 @@ msgstr "Utiliza esta sección si quieres consultar filas atómicas"
 
 msgid "Use this to define a static color for all circles"
 msgstr "Utiliza esto para definir un color estático para todos los círculos"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -25573,6 +25618,9 @@ msgstr "Nivel de «zoom»"
 
 msgid "Zoom level of the map"
 msgstr "Nivel de «zoom» del mapa"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ untitled dashboard ]"

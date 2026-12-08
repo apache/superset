@@ -3983,6 +3983,9 @@ msgstr "Podstawa"
 msgid "Base background"
 msgstr ""
 
+msgid "Base chart title"
+msgstr ""
+
 #, fuzzy
 msgid "Base exponent"
 msgstr "Wykładnik podstawowy"
@@ -4014,6 +4017,9 @@ msgstr "Styl mapy bazowej. Zobacz dokumentację MapLibre: %s"
 #, fuzzy
 msgid "Base slope"
 msgstr "Podstawowe nachylenie"
+
+msgid "Base title"
+msgstr ""
 
 #, fuzzy
 msgid "Base width"
@@ -5136,6 +5142,9 @@ msgstr "Wybierz bazę danych..."
 msgid "Choose a delimiter"
 msgstr "Wybierz separator"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "Wybierz miarę dla prawej osi"
 
@@ -6080,6 +6089,9 @@ msgstr "Skonfiguruj automatyczne odświeżanie pulpitu"
 #, fuzzy
 msgid "Configure caching and performance settings"
 msgstr "Skonfiguruj ustawienia buforowania i wydajności"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "Skonfiguruj niestandardowy zakres czasowy"
@@ -9416,6 +9428,9 @@ msgstr "Wpisz nowe hasło"
 msgid "Enter a part of the object name"
 msgstr "Wpisz fragment nazwy obiektu"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -9763,6 +9778,9 @@ msgid "Example export does not support charts or filters using semantic views."
 msgstr ""
 "Eksport przykładów nie obsługuje wykresów ani filtrów korzystających z "
 "widoków semantycznych."
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "Przykłady"
@@ -11947,6 +11965,9 @@ msgstr "Wstaw adres URL warstwy"
 #, fuzzy
 msgid "Insert Layer title"
 msgstr "Wstaw tytuł warstwy"
+
+msgid "Insert token"
+msgstr ""
 
 #, fuzzy
 msgid "Inside"
@@ -14599,6 +14620,9 @@ msgstr "Nie znaleziono pasujących rekordów"
 #, fuzzy
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Do tego pulpitu nie dodano żadnych wielowarstwowych wykresów deck.gl."
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -18243,6 +18267,9 @@ msgstr "Zapisz lub odrzuć niezapisane zmiany, aby przywrócić wersję."
 msgid "Save query"
 msgstr "Zapisz zapytanie"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -21520,6 +21547,11 @@ msgstr ""
 #, fuzzy
 msgid "The background color of the charts."
 msgstr "Kolor tła wykresów."
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -24934,6 +24966,9 @@ msgstr "Tytuł jest wymagany"
 msgid "Title or Slug"
 msgstr "Tytuł lub identyfikator w adresie URL"
 
+msgid "Title template"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25871,6 +25906,10 @@ msgstr "Ustaw interwał automatycznego odświeżania"
 msgid "Update chart"
 msgstr "Aktualizuj wykres"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 #, fuzzy
 msgid "Updating chart was stopped"
 msgstr "Aktualizacja wykresu została zatrzymana"
@@ -25977,6 +26016,9 @@ msgstr ""
 "Użyj składni Handlebars, aby tworzyć niestandardowe podpowiedzi. Dostępne"
 " zmienne są oparte na wyborze zawartości podpowiedzi powyżej."
 
+msgid "Use a dynamic title"
+msgstr ""
+
 msgid "Use a log scale"
 msgstr "Użyj skali logarytmicznej"
 
@@ -26071,6 +26113,9 @@ msgstr "Użyj tej sekcji, aby pobrać wiersze bez agregacji"
 
 msgid "Use this to define a static color for all circles"
 msgstr "Użyj tego, aby zdefiniować stały kolor dla wszystkich okręgów"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -28091,6 +28136,9 @@ msgstr "Poziom powiększenia"
 
 msgid "Zoom level of the map"
 msgstr "Poziom powiększenia mapy"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 #, fuzzy
 msgid "[ untitled dashboard ]"

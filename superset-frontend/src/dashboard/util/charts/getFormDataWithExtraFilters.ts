@@ -54,7 +54,10 @@ import {
   ChartDatasources,
 } from './getIgnoredDashboardFilterIds';
 import getEffectiveExtraFilters from './getEffectiveExtraFilters';
-import { getAllActiveFilters } from '../activeAllDashboardFilters';
+import {
+  getAllActiveFilters,
+  getFilterIdsAppliedOnChart,
+} from '../activeAllDashboardFilters';
 
 /** Return provenance only for customizations that contribute member selections. */
 export function getCustomizationSelectionSources({
@@ -598,16 +601,15 @@ export default function getFormDataWithExtraFilters({
   let extraData: JsonObject = {};
   // Cross-filter ids are chart ids, so plain key order would put them before
   // native filter ids and let a native filter's override keys (e.g. a Time
-  // Range filter's time_range) replace the cross-filter's. Merge native
-  // filters first so a cross-filter selection takes precedence.
-  const filterIdsAppliedOnChart = Object.entries(activeFilters)
-    .filter(
-      ([id, activeFilter]) =>
-        activeFilter?.scope?.includes(chart.id) &&
-        !ignoredFilterIds.includes(id),
-    )
-    .map(([filterId]) => filterId)
-    .sort((a, b) => Number(!nativeFilters?.[a]) - Number(!nativeFilters?.[b]));
+  // Range filter's time_range) replace the cross-filter's. The shared helper
+  // merges native filters first so a cross-filter selection takes precedence,
+  // and dynamic chart titles follow the same order.
+  const filterIdsAppliedOnChart = getFilterIdsAppliedOnChart(
+    activeFilters,
+    nativeFilters,
+    chart.id,
+    ignoredFilterIds,
+  );
   // Control types let the merge drop provenance a cleared grain control
   // carries, including masks saved before its type was considered.
   const controlTypes: Record<string, string | undefined> = {

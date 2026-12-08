@@ -3286,6 +3286,9 @@ msgstr "基本"
 msgid "Base background"
 msgstr "ベースの背景"
 
+msgid "Base chart title"
+msgstr ""
+
 msgid "Base exponent"
 msgstr "基本の指数"
 
@@ -3304,6 +3307,9 @@ msgstr "ベースレイヤーのマップスタイル。MapLibre のドキュメ
 
 msgid "Base slope"
 msgstr "基本の勾配"
+
+msgid "Base title"
+msgstr ""
 
 msgid "Base width"
 msgstr "基本の幅"
@@ -4278,6 +4284,9 @@ msgstr "データベースを選択..."
 msgid "Choose a delimiter"
 msgstr "区切り文字を選択"
 
+msgid "Choose a filter or the base title"
+msgstr ""
+
 msgid "Choose a metric for right axis"
 msgstr "右軸に使用するメトリクスを選択"
 
@@ -5046,6 +5055,9 @@ msgstr "ダッシュボードの自動更新を設定"
 
 msgid "Configure caching and performance settings"
 msgstr "キャッシュとパフォーマンス設定"
+
+msgid "Configure chart title"
+msgstr ""
 
 msgid "Configure custom time range"
 msgstr "カスタム時間範囲の構成"
@@ -7742,6 +7754,9 @@ msgstr "新しいパスワードを入力"
 msgid "Enter a part of the object name"
 msgstr "オブジェクト名の一部を入力"
 
+msgid "Enter a title template."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Enter a value transform before validating against data."
@@ -8028,6 +8043,9 @@ msgstr "例"
 #, fuzzy
 msgid "Example export does not support charts or filters using semantic views."
 msgstr "サンプルのエクスポートは、セマンティックビューを使用するチャートやフィルターをサポートしていません。"
+
+msgid "Example: {{chart_title}} - {{country}}"
+msgstr ""
 
 msgid "Examples"
 msgstr "サンプル"
@@ -9829,6 +9847,9 @@ msgstr "レイヤーのURLを挿入"
 
 msgid "Insert Layer title"
 msgstr "レイヤーのタイトルを挿入"
+
+msgid "Insert token"
+msgstr ""
 
 msgid "Inside"
 msgstr "内側"
@@ -12133,6 +12154,9 @@ msgstr "一致する結果が見つかりません"
 
 msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "このダッシュボードにはマルチレイヤーdeck.glチャートはまだ追加されていません。"
+
+msgid "No native filters affect this chart."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -15248,6 +15272,9 @@ msgstr "バージョンを復元するには、未保存の変更を保存する
 msgid "Save query"
 msgstr "クエリを保存"
 
+msgid "Save the dashboard to persist these changes."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
 msgid "Save the dataset before validating against data."
@@ -17843,6 +17870,11 @@ msgstr "アセットの設定が無効です。このファイルのフィール
 
 msgid "The background color of the charts."
 msgstr "チャートの背景色"
+
+msgid ""
+"The base title is shown when a referenced filter has no value or no "
+"longer affects this chart."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -20527,6 +20559,9 @@ msgstr "タイトルは必須です"
 msgid "Title or Slug"
 msgstr "タイトルまたはスラッグ"
 
+msgid "Title template"
+msgstr ""
+
 msgid ""
 "To begin using your Google Sheets, you need to create a database first. "
 "Databases are used as a way to identify your data so that it can be "
@@ -21287,6 +21322,10 @@ msgstr "自動更新の設定を更新"
 msgid "Update chart"
 msgstr "チャートを更新"
 
+#, python-format
+msgid "Update or remove invalid tokens: %s"
+msgstr ""
+
 msgid "Updating chart was stopped"
 msgstr "チャートの更新が停止されました"
 
@@ -21370,6 +21409,9 @@ msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr "Handlebars 構文を使用してカスタムツールチップを作成できます。利用可能な変数は上記で選択したツールチップの内容に基づきます。"
+
+msgid "Use a dynamic title"
+msgstr ""
 
 msgid "Use a log scale"
 msgstr "対数スケールを使用"
@@ -21457,6 +21499,9 @@ msgstr "最小単位の行をクエリする場合はこのセクションを使
 
 msgid "Use this to define a static color for all circles"
 msgstr "すべての円に固定色を指定する場合に使用します"
+
+msgid "Use tokens in the format {{filter_name}}."
+msgstr ""
 
 msgid ""
 "Used internally to identify the plugin. Should be set to the package name"
@@ -23103,6 +23148,9 @@ msgstr "ズームレベル"
 
 msgid "Zoom level of the map"
 msgstr "マップのズームレベル"
+
+msgid "[ untitled chart ]"
+msgstr ""
 
 msgid "[ untitled dashboard ]"
 msgstr "[ 無題のダッシュボード ]"
