@@ -642,9 +642,10 @@ class ChartDataRestApi(ChartRestApi):
     ) -> dict[str, Any]:
         """What the worker rebuilds the export from."""
         slice_ = query_context.slice_
+        row_limit = self._authored_row_limit(json_body)
         payload: dict[str, Any] = {
             "format": export_format,
-            "query_context": self._uncapped_query_payload(query_context, json_body),
+            "query_context": self._uncapped_query_payload(query_context, row_limit),
             "label": (
                 slice_.slice_name
                 if slice_ is not None and slice_.slice_name
@@ -652,12 +653,12 @@ class ChartDataRestApi(ChartRestApi):
             ),
             "slice_id": slice_.id if slice_ is not None else None,
         }
-        if note := self._partial_note(query_context):
+        if note := self._partial_note(query_context, row_limit):
             payload["partial_note"] = note
         return payload
 
     @staticmethod
-    def _partial_note(query_context: QueryContext) -> str | None:
+    def _partial_note(query_context: QueryContext, row_limit: int | None) -> str | None:
         """How the file differs from the chart, for the email to say.
 
         The export streams the query's own rows straight from the warehouse,
@@ -712,16 +713,31 @@ class ChartDataRestApi(ChartRestApi):
             omitted.append(_("time-comparison series"))
 
         reshaped = any(operation in RESHAPING_OPERATIONS for operation in operations)
+        # A chart's own Row limit is kept, so "export all rows" can hand back
+        # far fewer than the query has. The control carries a default, which
+        # most charts never change, so saying nothing leaves that looking like
+        # a bug in the export rather than the chart's own setting.
+        capped = (
+            _(
+                "The chart limits its query to %(limit)s rows, so that is what "
+                "this file holds. Raise or clear the chart's row limit to "
+                "export everything.",
+                limit=f"{row_limit:,}",
+            )
+            if row_limit is not None
+            else None
+        )
         if not omitted:
             if not reshaped:
-                return None
+                return capped
             # Nothing is missing, but a pivot table's file is not laid out
             # like the pivot table, which is worth saying before someone
             # opens it expecting the grid they were looking at.
-            return _(
+            layout = _(
                 "This file holds the rows the chart's query returns, one row "
                 "per group, rather than the layout shown on screen."
             )
+            return f"{layout} {capped}" if capped else layout
         note = _(
             "This file holds the rows the chart's query returns, without %(omitted)s.",
             # Joined with a plain comma rather than a translated conjunction:
@@ -735,7 +751,7 @@ class ChartDataRestApi(ChartRestApi):
             # reach a translator.
             layout = _("They are laid out one row per group.")
             note = f"{note} {layout}"
-        return note
+        return f"{note} {capped}" if capped else note
 
     @staticmethod
     def _authored_row_limit(json_body: dict[str, Any]) -> int | None:
@@ -767,7 +783,7 @@ class ChartDataRestApi(ChartRestApi):
 
     @staticmethod
     def _uncapped_query_payload(
-        query_context: QueryContext, json_body: dict[str, Any]
+        query_context: QueryContext, row_limit: int | None
     ) -> dict[str, Any]:
         """Serialize ``query_context``'s first query with the server cap off.
 
@@ -781,10 +797,7 @@ class ChartDataRestApi(ChartRestApi):
         serialized = serialize_query(query_context, 0)
         payload: dict[str, Any] = {
             **serialized,
-            "query": {
-                **serialized["query"],
-                "row_limit": ChartDataRestApi._authored_row_limit(json_body),
-            },
+            "query": {**serialized["query"], "row_limit": row_limit},
             "preserve_null_row_limit": True,
         }
         return payload
