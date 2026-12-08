@@ -37,42 +37,36 @@ function setLocationSearch(search: string): void {
   });
 }
 
-describe('RedirectWarning interstitial', () => {
-  test('does NOT offer a Continue button when ?url=%2F%5Cevil.com', () => {
-    setLocationSearch('?url=%2F%5Cevil.example.com');
-    render(<RedirectWarning />);
-    expect(
-      screen.queryByRole('button', { name: /continue/i }),
-    ).not.toBeInTheDocument();
-  });
+test('does NOT offer a Continue button when ?url=%2F%5Cevil.com', () => {
+  setLocationSearch('?url=%2F%5Cevil.example.com');
+  render(<RedirectWarning />);
+  expect(
+    screen.queryByRole('button', { name: /continue/i }),
+  ).not.toBeInTheDocument();
+});
 
-  test('shows a blocked-URL message for /\\evil.com', () => {
-    setLocationSearch('?url=%2F%5Cevil.example.com');
-    render(<RedirectWarning />);
-    // The page surfaces an unsafe / blocked state — assert the text shape
-    // without pinning the exact wording so copy changes do not break the
-    // security regression. The standard "External link warning" title must
-    // not appear for this input.
-    expect(
-      screen.queryByText(/external link warning/i),
-    ).not.toBeInTheDocument();
-  });
+test('shows a blocked-URL message for /\\evil.com', () => {
+  setLocationSearch('?url=%2F%5Cevil.example.com');
+  render(<RedirectWarning />);
+  // The page surfaces an unsafe / blocked state — assert the text shape
+  // without pinning the exact wording so copy changes do not break the
+  // security regression. The standard "External link warning" title must
+  // not appear for this input.
+  expect(screen.queryByText(/external link warning/i)).not.toBeInTheDocument();
+});
 
-  test('still renders the standard Continue flow for a legit https target', () => {
-    setLocationSearch('?url=https%3A%2F%2Fexample.com%2Fpage');
-    render(<RedirectWarning />);
-    expect(
-      screen.getByRole('button', { name: /continue/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/external link warning/i)).toBeInTheDocument();
-  });
+test('still renders the standard Continue flow for a legit https target', () => {
+  setLocationSearch('?url=https%3A%2F%2Fexample.com%2Fpage');
+  render(<RedirectWarning />);
+  expect(screen.getByRole('button', { name: /continue/i })).toBeInTheDocument();
+  expect(screen.getByText(/external link warning/i)).toBeInTheDocument();
+});
 
-  test('shows the missing-URL state when no url query parameter is present', () => {
-    setLocationSearch('');
-    render(<RedirectWarning />);
-    expect(
-      screen.queryByRole('button', { name: /continue/i }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText(/missing url parameter/i)).toBeInTheDocument();
-  });
+test('shows the missing-URL state when no url query parameter is present', () => {
+  setLocationSearch('');
+  render(<RedirectWarning />);
+  expect(
+    screen.queryByRole('button', { name: /continue/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText(/missing url parameter/i)).toBeInTheDocument();
 });

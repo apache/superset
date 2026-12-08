@@ -19,7 +19,8 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from time import struct_time
 
@@ -47,6 +48,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.constants import InstantTimeComparison, LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
+from superset.utils.dates import normalize_time_bound
 
 ParserElement.enable_packrat()
 
@@ -153,7 +155,9 @@ def get_past_or_future(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
     human_readable = _rewrite_quarters_as_months(human_readable)
-    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0])
+    return dttm_from_timetuple(cal.parse(human_readable, source_dttm)[0]).replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
 
 
 def is_parseable_human_timedelta(human_readable: str | None) -> bool:
@@ -208,7 +212,9 @@ def parse_human_timedelta(
     source_dttm = dttm_from_timetuple(
         source_time.timetuple() if source_time else datetime.now().timetuple()
     )
-    return get_past_or_future(human_readable, source_time) - source_dttm
+    return get_past_or_future(human_readable, source_time) - source_dttm.replace(
+        tzinfo=source_time.tzinfo if source_time else None
+    )
 
 
 def parse_past_timedelta(
@@ -513,6 +519,8 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     relative_start: str | None = None,
     relative_end: str | None = None,
     instant_time_comparison_range: str | None = None,
+    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
+    | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Return `since` and `until` date time tuple from string representations of
     time_range, since, until and time_shift.
@@ -767,6 +775,21 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
         from superset import feature_flag_manager
 
         if feature_flag_manager.is_feature_enabled("CHART_PLUGINS_EXPERIMENTAL"):
+            if (
+                instant_time_comparison_range == InstantTimeComparison.INHERITED
+                and _since
+                and _until
+                and (_since.utcoffset() is not None or _until.utcoffset() is not None)
+            ):
+                _since, _until = (
+                    time_range_normalizer(_since, _until)
+                    if time_range_normalizer
+                    else (
+                        normalize_time_bound(_since).replace(tzinfo=timezone.utc),
+                        normalize_time_bound(_until).replace(tzinfo=timezone.utc),
+                    )
+                )
+
             time_unit = ""
             duration: timedelta | None = None
             if instant_time_comparison_range == InstantTimeComparison.YEAR:
@@ -785,22 +808,17 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
 
             delta_in_days = duration.days if duration is not None else None
             if time_unit:
-                strtfime_since = (
-                    _since.strftime("%Y-%m-%dT%H:%M:%S") if _since else relative_start
-                )
-                strtfime_until = (
-                    _until.strftime("%Y-%m-%dT%H:%M:%S") if _until else relative_end
-                )
+                if duration is not None and _since is not None:
+                    if duration < timedelta(0):
+                        raise ValueError(_("From date cannot be larger than to date"))
+                    return _since - duration, _since
+
+                iso_since = _since.isoformat() if _since else relative_start
+                iso_until = _until.isoformat() if _until else relative_end
 
                 since_and_until = [
-                    (
-                        f"DATEADD(DATETIME('{strtfime_since}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
-                    (
-                        f"DATEADD(DATETIME('{strtfime_until}'), "
-                        f"-{delta_in_days or 1}, {time_unit})"
-                    ),
+                    f"DATEADD(DATETIME('{iso_since}'), -1, {time_unit})",
+                    f"DATEADD(DATETIME('{iso_until}'), -1, {time_unit})",
                 ]
 
                 _since, _until = map(datetime_eval, since_and_until)
