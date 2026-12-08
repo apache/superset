@@ -320,10 +320,12 @@ assists people when migrating to a new version.
     editors.
   - `all_charts_view`: see every chart.
 
-  A user holding them can do what a listed viewer can, and no more: only
-  editors can change an object's definition. Neither permission grants data
-  access either: querying a chart still requires access to its dataset, which
-  Alpha already has through `all_datasource_access`.
+  A user holding them can do what a listed viewer can, and no more (for
+  example, they can add or remove a tag on a single dashboard or chart through
+  the API, and if they open a chart that has no query context in Explore, one
+  is generated and stored). Neither permission grants data access either:
+  querying a chart still requires access to its dataset, which Alpha already
+  has through `all_datasource_access`.
 
   **This changes what Alpha users can see.** Previously, adding viewers to a
   dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
