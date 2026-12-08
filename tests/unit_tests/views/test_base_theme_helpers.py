@@ -591,9 +591,9 @@ class TestGetThemeBootstrapData:
         """``THEME_DARK`` unset disables dark mode even with a system dark theme.
 
         Unsetting it is the documented way to force a single theme on all users,
-        and a system dark theme left in the database (set through the UI, or
-        seeded by an earlier config) must not re-enable dark mode behind the
-        operator's back. The light slot keeps coming from the database.
+        and a system dark theme left in the database (set through the UI
+        before ``THEME_DARK`` was unset) must not re-enable dark mode behind
+        the operator's back. The light slot keeps coming from the database.
         """
         mock_app.config = MagicMock()
         mock_app.config.get.side_effect = lambda k, d=None: {

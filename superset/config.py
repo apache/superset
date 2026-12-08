@@ -1416,7 +1416,8 @@ def sync_theme_logo_href(
 # To force a single theme on all users, set THEME_DARK = None (an empty
 # dict counts as unset too). A theme designated as the system dark theme
 # in the UI does not override this.
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #

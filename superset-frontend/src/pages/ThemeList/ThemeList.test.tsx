@@ -1133,6 +1133,9 @@ test('disables setting a system dark theme when dark mode is off in config', asy
     expect.stringContaining('THEME_DARK'),
   );
 
+  // handleSetSystemDark only opens the confirm modal, so the modal staying
+  // shut is what proves the click was refused.
   await userEvent.click(setDarkButtons[0]);
+  expect(screen.queryByText('Set System Dark Theme')).not.toBeInTheDocument();
   expect(setSystemDarkTheme).not.toHaveBeenCalled();
 });
