@@ -69,7 +69,7 @@ const AdvancedSection = ({
 }: AdvancedSectionProps) => (
   <>
     <ModalFormField
-      label={t('Custom Time Presets')}
+      label={t('Custom time presets')}
       testId="dashboard-custom-time-presets"
       helperText={t(
         'Enter custom relative time ranges (e.g., "Last 5 minutes", "Last 2 hours")',
