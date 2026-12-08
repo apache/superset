@@ -35,6 +35,7 @@ from superset.utils.core import FilterOperator, get_column_name
 from superset.utils.csv import escape_value
 from superset.utils.date_parser import is_no_time_range
 from superset.utils.dates import EPOCH
+from superset.utils.error_sanitization import can_view_query_sql
 
 if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
@@ -217,22 +218,6 @@ def _dashboard_time_range(form_data: dict[str, Any] | None) -> str | None:
     return None
 
 
-def _can_view_custom_sql() -> bool:
-    """
-    Whether the export may list the chart's custom SQL.
-
-    Follows ``redact_sensitive_query_fields``: embedded guests only see the
-    chart's SQL when their role can view the query.
-    """
-    # pylint: disable=import-outside-toplevel
-    from superset import security_manager
-    from superset.utils.error_sanitization import is_sanitization_required
-
-    if not is_sanitization_required():
-        return True
-    return security_manager.can_access("can_view_query", "Dashboard")
-
-
 def _is_applied(column: Any, applied_columns: set[Any] | None) -> bool:
     """Whether a filter on ``column`` reached the query, when that is known."""
     try:
@@ -256,7 +241,7 @@ def _custom_sql_rows(query_obj: QueryObject) -> list[FilterRow]:
         for clause in ("where", "having")
         if isinstance(sql := raw_clauses.get(clause), str) and sql.strip()
     ]
-    if not clauses or not _can_view_custom_sql():
+    if not clauses or not can_view_query_sql():
         return []
     label = _("Custom SQL")
     return [
