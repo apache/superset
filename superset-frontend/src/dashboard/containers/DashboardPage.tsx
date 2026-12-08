@@ -32,6 +32,7 @@ import { t } from '@apache-superset/core/translation';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import useDashboardFilterSync from 'src/dashboard/useDashboardFilterSync';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
@@ -221,7 +222,7 @@ export const DashboardPage: FC<PageProps> = ({
   onLoadError,
 }: PageProps) => {
   const theme = useTheme();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const history = useHistory();
   const dashboardPageId = useMemo(() => nanoid(), []);
   const hasDashboardInfoInitiated = useSelector<RootState, boolean>(

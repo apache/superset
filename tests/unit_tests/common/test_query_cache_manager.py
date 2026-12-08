@@ -111,3 +111,50 @@ def test_kept_big_integer_column_survives_cache_round_trip(
     assert loaded.df["value"].dtype == object
     assert [type(value) for value in loaded.df["value"]] == [type(v) for v in values]
     pd.testing.assert_frame_equal(loaded.df, df)
+
+
+def test_cache_hit_reports_the_timeout_it_was_stored_with(
+    app: SupersetApp, tmp_path: Path
+) -> None:
+    """A hit carries the TTL used at write time, not the one resolved later."""
+    cache = Cache(
+        config={"CACHE_TYPE": "FileSystemCache", "CACHE_DIR": str(tmp_path / "cache")}
+    )
+    cache.init_app(app)
+    df = pd.DataFrame({"value": [1]})
+
+    with patch(
+        "superset.common.utils.query_cache_manager._cache",
+        {CacheRegion.DEFAULT: cache, CacheRegion.DATA: cache},
+    ):
+        written = QueryCacheManager()
+        written.set_query_result(
+            key="stored-ttl",
+            query_result=QueryResult(df=df, query="", duration=timedelta(0)),
+            timeout=300,
+            region=CacheRegion.DATA,
+        )
+        loaded = QueryCacheManager.get(key="stored-ttl", region=CacheRegion.DATA)
+
+    assert written.cache_timeout == 300
+    assert loaded.is_cached
+    assert loaded.cache_timeout == 300
+
+
+def test_cache_hit_written_before_the_timeout_was_stored() -> None:
+    """Older values have no stored TTL; the hit leaves it unset."""
+    mock_cache = MagicMock()
+    mock_cache.get.return_value = {
+        "df": None,
+        "query": "",
+        "dttm": "2026-08-04T00:00:00+00:00",
+    }
+
+    with patch(
+        "superset.common.utils.query_cache_manager._cache",
+        {CacheRegion.DEFAULT: mock_cache},
+    ):
+        result = QueryCacheManager.get(key="some-key")
+
+    assert result.is_cached is True
+    assert result.cache_timeout is None
