@@ -60,6 +60,7 @@ export const StyledFormHeader = styled.header`
     margin: 0;
   }
 
+  /* Doubled to win over antd's h4.ant-typography. */
   && h4 {
     color: ${({ theme }) => theme.colorText};
     font-size: ${({ theme }) => theme.fontSizeLG}px;
@@ -213,9 +214,9 @@ export const validatedFormStyles = (theme: SupersetTheme) => css`
     margin-bottom: 0;
   }
 
-  /* One 16px rhythm between fields, as in the semantic layer form. */
+  /* One 16px rhythm between fields. */
   .ant-flex:has(> label) {
-    height: ${theme.sizeUnit * 5}px;
+    min-height: ${theme.sizeUnit * 5}px;
   }
   .ant-flex > label {
     line-height: ${theme.sizeUnit * 5}px;

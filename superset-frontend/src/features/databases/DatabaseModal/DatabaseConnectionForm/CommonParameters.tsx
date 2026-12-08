@@ -108,7 +108,7 @@ export const httpPath = ({
       label={t('HTTP path')}
       onChange={changeMethods.onExtraInputChange}
       hasTooltip
-      tooltipText={t('Copy the name of the HTTP Path of your cluster.')}
+      tooltipText={t('Copy the HTTP path of your cluster.')}
     />
   );
 };
@@ -196,7 +196,7 @@ export const httpPathField = ({
     label={t('HTTP path')}
     onChange={changeMethods.onParametersChange}
     hasTooltip
-    tooltipText={t('Copy the name of the HTTP Path of your cluster.')}
+    tooltipText={t('Copy the HTTP path of your cluster.')}
   />
 );
 export const usernameField = ({

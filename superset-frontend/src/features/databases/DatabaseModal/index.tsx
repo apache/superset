@@ -1582,7 +1582,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (importingModal) {
       return (
         <>
-          <StyledFooterButton key="back" onClick={handleBackButtonOnConnect}>
+          <StyledFooterButton
+            key="back"
+            onClick={handleBackButtonOnConnect}
+            buttonStyle="secondary"
+          >
             {t('Back')}
           </StyledFooterButton>
           <StyledFooterButton
@@ -2031,8 +2035,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       ];
     }
     if (alertErrors.length) {
-      // Babel's extractor skips a t() nested in another call's arguments.
-      const fallbackName = t('the database');
+      const name = dbModel.name || db?.database_name;
+      const reason = alertErrors[0] || validationErrors?.description || '';
       return (
         <ErrorAlertContainer ref={revealOnMount}>
           <Alert
@@ -2040,10 +2044,17 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             role="alert"
             showIcon
             closable={false}
-            message={t("Couldn't connect to %(name)s: %(reason)s", {
-              name: dbModel.name || db?.database_name || fallbackName,
-              reason: alertErrors?.[0] || validationErrors?.description,
-            })}
+            message={
+              // Two whole sentences, so no translated fragment is nested.
+              name
+                ? t("Couldn't connect to %(name)s: %(reason)s", {
+                    name,
+                    reason,
+                  })
+                : t("Couldn't connect to the database: %(reason)s", {
+                    reason,
+                  })
+            }
           />
         </ErrorAlertContainer>
       );

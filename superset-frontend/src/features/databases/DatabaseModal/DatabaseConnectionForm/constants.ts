@@ -43,8 +43,8 @@ import { DRUID_ENGINE, DRUID_FORM_FIELD_MAP } from './DruidParameters';
 import { MSSQL_ENGINE, MSSQL_FORM_FIELD_MAP } from './MssqlParameters';
 import SSHTunnelSwitch from '../SSHTunnelSwitch';
 
-// Same order as the semantic layer form: credentials, connection details,
-// options, and the display name last.
+// Credentials first, then connection details and options; the display name,
+// which has a usable default, comes last.
 export const FormFieldOrder = [
   'username',
   'password',
@@ -53,7 +53,7 @@ export const FormFieldOrder = [
   'service_account_info',
   'host',
   'port',
-  // Account before database, as in the Snowflake semantic layer form.
+  // The account identifies the server, so it precedes the database.
   'account',
   'database',
   'materializedb_cluster',

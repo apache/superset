@@ -35,6 +35,11 @@ export interface SupersetTextConfig {
       contact_link?: string;
       contact_description_link?: string;
     };
+    /**
+     * Addresses to allow, keyed by a regular expression matched against the
+     * hostname (`default` otherwise). Separate addresses with " / ", commas or
+     * new lines; CIDR ranges are kept whole.
+     */
     REGIONAL_IPS?: Record<string, string>;
     [key: string]: unknown;
   };

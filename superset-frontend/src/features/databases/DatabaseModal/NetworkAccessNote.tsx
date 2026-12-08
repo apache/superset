@@ -63,8 +63,10 @@ export const regionalIpAddresses = (
   Object.entries(regionalIPs).forEach(([region, range]) => {
     if (hostname.match(new RegExp(region))) ipRange = range;
   });
+  // Addresses are separated by " / ", commas or new lines; a bare "/" belongs
+  // to a CIDR range such as 203.0.113.0/24.
   return ipRange
-    .split('/')
+    .split(/\s+\/\s+|[,\n]/)
     .map(ip => ip.trim())
     .filter(Boolean);
 };
@@ -73,11 +75,20 @@ export const regionalIpAddresses = (
  * One quiet line on the connection form whose link opens the network addresses
  * to allow, from `DB_CONNECTION_ALERTS` in `superset_text.yml`. The older
  * `message` and `description` keys still work as the popover title and text.
+ * Without any addresses, the note is just the text, as the old alert was.
  */
 export default function NetworkAccessNote() {
   const alert = getConnectionAlert()?.DEFAULT;
+  if (!alert) return null;
   const ips = regionalIpAddresses();
-  if (!alert || !ips.length) return null;
+  if (!ips.length) {
+    const text = alert.lead || alert.description || alert.message;
+    return text ? (
+      <Note>
+        <Typography.Text type="secondary">{text}</Typography.Text>
+      </Note>
+    ) : null;
+  }
 
   const content = (
     <PopoverBody>

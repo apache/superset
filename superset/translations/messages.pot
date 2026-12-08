@@ -3748,6 +3748,9 @@ msgstr ""
 msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
+msgid "Choose a database"
+msgstr ""
+
 msgid "Choose a database..."
 msgstr ""
 
@@ -4625,13 +4628,13 @@ msgstr ""
 msgid "Copy query link to your clipboard"
 msgstr ""
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 msgid "Copy the current data"
 msgstr ""
 
 msgid "Copy the identifier of the account you are trying to connect to."
-msgstr ""
-
-msgid "Copy the name of the HTTP Path of your cluster."
 msgstr ""
 
 msgid "Copy to Clipboard"
@@ -4737,7 +4740,12 @@ msgstr ""
 msgid "Could not verify which dimensions are compatible. All dimensions are shown."
 msgstr ""
 
+#, python-format
 msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
 msgstr ""
 
 #, python-format
@@ -5571,6 +5579,9 @@ msgid "Default minimal column width in pixels, actual width may still be larger 
 msgstr ""
 
 msgid "Default row expansion depth"
+msgstr ""
+
+msgid "Default schema"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
@@ -6864,6 +6875,7 @@ msgstr ""
 msgid "Enter values"
 msgstr ""
 
+#, python-format
 msgid "Enter your %(dbModelName)s database connection details"
 msgstr ""
 
@@ -10340,6 +10352,7 @@ msgstr ""
 msgid "Need help? Learn how to connect your database"
 msgstr ""
 
+#, python-format
 msgid "Need help? Read the %(dbModelName)s setup guide"
 msgstr ""
 
@@ -14794,6 +14807,7 @@ msgstr ""
 msgid "Status: Published"
 msgstr ""
 
+#, python-format
 msgid "Step %(stepCurr)s of %(stepLast)s"
 msgstr ""
 

@@ -76,6 +76,33 @@ test('uses the older message and description keys in the popover', async () => {
   expect(screen.getByText('Allow these.')).toBeInTheDocument();
 });
 
+test('keeps CIDR ranges whole and accepts commas and new lines', () => {
+  mockAlert.mockReturnValue({
+    DEFAULT: {},
+    REGIONAL_IPS: { default: '203.0.113.0/24, 192.0.2.10\n198.51.100.7' },
+  });
+  expect(regionalIpAddresses('localhost')).toEqual([
+    '203.0.113.0/24',
+    '192.0.2.10',
+    '198.51.100.7',
+  ]);
+});
+
+test('shows a configured notice as text when no addresses are set', () => {
+  mockAlert.mockReturnValue({
+    DEFAULT: { message: 'Network access', description: 'Ask your admin.' },
+  });
+  render(<NetworkAccessNote />, { useRedux: true });
+  expect(screen.getByText('Ask your admin.')).toBeInTheDocument();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+test('renders nothing without a DEFAULT notice', () => {
+  mockAlert.mockReturnValue({ REGIONAL_IPS: alerts.REGIONAL_IPS });
+  const { container } = render(<NetworkAccessNote />, { useRedux: true });
+  expect(container).toBeEmptyDOMElement();
+});
+
 test('renders nothing without configured IP addresses', () => {
   mockAlert.mockReturnValue(undefined);
   const { container } = render(<NetworkAccessNote />, { useRedux: true });
