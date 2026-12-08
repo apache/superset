@@ -1234,6 +1234,31 @@ test('a widget carried to another grid belongs to it at once', () => {
   expect(result.current.childOrder).toEqual({ root: ['trend'], g: ['kpi'] });
 });
 
+test("a widget carried into a row of another grid shows at that row's height", () => {
+  fetchMock.patch(endpoint, {
+    result: { revision: 4, ops: [], placements: {} },
+  });
+  const TALL: GridPlacement = { col: 1, row: 1, colSpan: 6, rowSpan: 8 };
+  const { result } = renderHook(() =>
+    useCanvasLayout(
+      7,
+      {
+        ...resultAt(3, true, { kpi: KPI, trend: TREND, tall: TALL }),
+        layouts: { kpi: KPI, trend: TREND, tall: TALL },
+        childOrder: { root: ['trend', 'kpi'], g: ['tall'] },
+        gridColumns: { g: 24 },
+      } as unknown as CanvasDefinitionResult,
+      jest.fn(),
+    ),
+  );
+
+  act(() => result.current.move('kpi', 'g', 1, MOVED));
+
+  // Not its old height until the response lands: the server grows it too.
+  expect(result.current.placements.kpi).toEqual({ ...MOVED, rowSpan: 8 });
+  expect(result.current.layouts.kpi).toEqual({ ...MOVED, rowSpan: 8 });
+});
+
 test('a drop within one grid is ordered as its placements were settled', () => {
   // The placements below are settled from a replay that reorders the drop,
   // so the order has to follow: anything re-derived from it before the

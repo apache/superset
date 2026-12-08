@@ -265,6 +265,24 @@ const settledBy = (
     Object.assign(stored, replayed.layouts);
     reorder(parent, replayed.order);
   });
+
+  // Carried to another grid: settled there as its arrival was previewed, at
+  // the height of the row it lands on (`move` has no layout of its own there
+  // to keep). `carriedTo` gives it its place in the order.
+  entries.forEach(([nodeId, entry]) => {
+    if (entry.kind !== 'move' || entry.parent === parentOf(nodeId)) return;
+    const columns = columnsOf(entry.parent);
+    if (columns === undefined) return;
+    const replayed = replayPlacements(
+      order[entry.parent] ?? [],
+      layouts,
+      columns,
+      [{ nodeId, layout: entry.layout }],
+      constraints,
+    );
+    Object.assign(settled, replayed.placements);
+    Object.assign(stored, replayed.layouts);
+  });
   return { placements: settled, order: reordered ?? order, layouts: stored };
 };
 

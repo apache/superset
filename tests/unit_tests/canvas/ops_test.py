@@ -776,6 +776,41 @@ def test_a_container_shrinks_when_a_container_inside_it_does() -> None:
     assert result["nodes"]["outer"]["layout"]["rowSpan"] == 4
 
 
+def test_a_tabs_container_shrinks_when_a_tab_loses_content() -> None:
+    doc = build(
+        add("tabs", id="t", layout=_layout(1, 1, 24, 10)),
+        add("tab", id="tab", parent="t"),
+        add("chart-1", parent="tab", layout=_layout(1, 1, 12, 4)),
+        add("chart-2", id="b", parent="tab", layout=_layout(1, 5, 12, 4)),
+        add("chart-3", id="below", layout=_layout(1, 11, 24, 2)),
+    )
+
+    result, _ = apply(doc, {"op": "remove", "id": "b"})
+
+    assert result["nodes"]["t"]["layout"]["rowSpan"] == 4
+    assert result["nodes"]["below"]["layout"]["row"] == 5
+
+
+def test_a_container_does_not_shrink_below_its_minimum() -> None:
+    rules = changed_rules("group", min_row_span=6)
+    doc = apply_with(
+        rules,
+        empty_definition(),
+        add("group", id="g", layout=_layout(1, 1, 24, 8)),
+        add("chart-1", parent="g", layout=_layout(1, 1, 6, 2)),
+        add("chart-2", id="b", parent="g", layout=_layout(1, 3, 6, 6)),
+    )
+
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "remove", "id": "b"}),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+
+    assert result["nodes"]["g"]["layout"]["rowSpan"] == 6
+
+
 def test_a_container_keeps_a_height_its_children_fit_in() -> None:
     doc = build(
         add(
@@ -1451,6 +1486,26 @@ def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
     assert [entry.op for entry in applied] == [{"op": "tidy"}]
     # Layout help, like compaction: nothing is touched, so nothing is strict.
     assert applied[0].touched == []
+
+
+def test_tidy_pushes_down_rather_than_sideways_and_a_second_does_nothing() -> None:
+    doc = build(
+        add("chart-1", layout=_layout(1, 1, 8, 2)),
+        add("chart-2", layout=_layout(9, 1, 8, 5)),
+        add("chart-3", layout=_layout(1, 3, 8, 2)),
+        add("chart-4", layout=_layout(17, 1, 8, 1)),
+    )
+
+    once, _ = apply(doc, {"op": "tidy"})
+    twice, _ = apply(once, {"op": "tidy"})
+
+    assert _rows(once) == {
+        "n0": (1, 1, 5),
+        "n1": (9, 1, 5),
+        "n2": (1, 6, 2),
+        "n3": (17, 1, 5),
+    }
+    assert _rows(twice) == _rows(once)
 
 
 def test_tidy_keeps_a_child_whose_width_predates_a_raised_minimum() -> None:

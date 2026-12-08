@@ -83,6 +83,10 @@ export function useDraftActions(
         addDangerToast(
           (error.status === 409 &&
             outcome === 'commit' &&
+            // A stale draft revision is the draft moving on, not the canvas:
+            // the server's wording says to reload, which keeps the changes.
+            (error as { error_type?: string }).error_type !==
+              'DraftRevisionConflict' &&
             t(
               "This canvas changed while you were editing, so your changes couldn't be saved.",
             )) ||

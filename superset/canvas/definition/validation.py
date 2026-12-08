@@ -49,6 +49,7 @@ from superset_core.canvas.base import MAX_GRID_ROW, MAX_GRID_ROW_SPAN
 from superset_core.widgets import Widget
 
 from superset.canvas.definition.grid import (
+    compact,
     compact_grid,
     equalized,
     Rect,
@@ -377,6 +378,10 @@ class _Validator:
         is in it keeps that height until something leaves it.
         """
         parent_id = self.parents.get(node_id, ROOT_ID)
+        if node_id in self.shrink and parent_id != ROOT_ID:
+            # Content taken out of it was taken out of what holds it too: a
+            # group in a group, or a tab, which its tabs container sizes.
+            self.shrink.add(parent_id)
         parent = self.node_types.get(parent_id)
         on_grid = parent_id == ROOT_ID or (
             parent is not None and parent.behavior.grid_columns is not None
@@ -392,11 +397,12 @@ class _Validator:
             if current < rows:
                 layout["rowSpan"] = min(rows, MAX_GRID_ROW_SPAN)
             elif rows and current > rows and node_id in self.shrink:
-                layout["rowSpan"] = rows
-                # What sat below it moves up into the rows it gave back, and a
-                # container holding it may now be taller than its content.
+                # Not below its type's minimum, which later writes enforce.
+                layout["rowSpan"] = max(
+                    rows, self.node_types[node_id].ui.min_row_span or 1
+                )
+                # What sat below it moves up into the rows it gave back.
                 self.compact.add(parent_id)
-                self.shrink.add(parent_id)
 
     def _resolve_children(
         self,
@@ -480,11 +486,25 @@ class _Validator:
             else SpanLimits()
             for child in children
         ]
-        return [
-            layout if span == rect.row_span else {**layout, "rowSpan": span}
-            for layout, rect, span in zip(
-                layouts, rects, equalized(rects, limits), strict=True
+        # Grown in place: a taller row pushes what is under it straight down,
+        # where ``resolve_grid`` would slide it sideways as it does a drop.
+        # Pushed down, a widget can start a row with others, so even out again
+        # until nothing changes: heights only grow, so this settles, and a
+        # second tidy then finds nothing to do.
+        grown = rects
+        for _ in range(len(rects) + 1):
+            evened = compact(
+                [
+                    Rect(rect.col, rect.row, rect.col_span, span)
+                    for rect, span in zip(grown, equalized(grown, limits), strict=True)
+                ]
             )
+            if evened == grown:
+                break
+            grown = evened
+        return [
+            {**layout, "col": rect.col, "row": rect.row, "rowSpan": rect.row_span}
+            for layout, rect in zip(layouts, grown, strict=True)
         ]
 
     def _check_rows(self, children: list[str], rects: list[Rect]) -> None:

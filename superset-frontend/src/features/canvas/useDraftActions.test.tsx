@@ -191,6 +191,25 @@ test('a save the canvas has moved past says so without the API wording', async (
   );
 });
 
+test('a save behind a newer draft revision says to reload, not that it failed', async () => {
+  fetchMock.post(commitEndpoint, {
+    status: 409,
+    body: {
+      message: 'The draft changed since your revision; reload it.',
+      error_type: 'DraftRevisionConflict',
+    },
+  });
+  renderHarness();
+
+  click('Publish');
+
+  await waitFor(() =>
+    expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+      'The draft changed since your revision; reload it.',
+    ),
+  );
+});
+
 test('changes that are gone say so without the API wording', async () => {
   fetchMock.delete(draftEndpoint, {
     status: 404,
