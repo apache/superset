@@ -50,7 +50,6 @@ from sqlglot.optimizer.scope import (
     Scope,
     ScopeType,
     traverse_scope,
-    walk_in_scope,
 )
 from sqlglot.tokens import Token, Tokenizer, TokenType
 
@@ -285,6 +284,20 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # Engines where a ``WITH RECURSIVE`` CTE body can read any CTE of its clause,
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
+
+# Reserved words that a dialect evaluates as niladic functions when written
+# without parentheses, but that sqlglot parses as plain column references. Each
+# keyword maps to the names of the functions it is equivalent to, so a
+# disallowed-function entry for either spelling matches. Only unquoted,
+# unqualified references count; a quoted or table-qualified ``user`` is a column.
+NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
+    Dialects.ORACLE: {"USER": set()},
+    Dialects.POSTGRES: {
+        "USER": {"CURRENT_USER"},
+        "CURRENT_ROLE": {"CURRENT_USER"},
+    },
+    Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
 
 
 @lru_cache(maxsize=None)
@@ -565,15 +578,32 @@ class RLSAsPredicateTransformer(RLSTransformer):
         if not predicate:
             return node
 
+        # A table in parentheses, ``(tbl)`` or ``((tbl)) AS t``, and the table heading
+        # a parenthesised join group, ``(tbl JOIN other ON ...)``, parse as a
+        # ``Subquery`` wrapping the table. Attach the predicate where the outermost
+        # wrapper sits, as for a bare table, qualified by the name visible there.
+        table_alias = node.args.get("alias")
+        target: exp.Expression = node
+        while isinstance(target.parent, exp.Subquery) and target.arg_key == "this":
+            target = target.parent
+            if wrapper_alias := target.args.get("alias"):
+                if node.args.get("joins"):
+                    # The alias names the whole join group and hides the table's
+                    # own name, so no qualifier reaches only this table's columns.
+                    raise ValueError(
+                        "Cannot apply a predicate to a table heading an aliased "
+                        "join group"
+                    )
+                table_alias = wrapper_alias
+
         # Qualify with the parsed alias node, not the ``node.alias`` string (which drops
         # quoting and could inject SQL); use the table when the alias has no name.
-        table_alias = node.args.get("alias")
         qualifier = (table_alias and table_alias.this) or node.this
         for column in predicate.find_all(exp.Column):
             column.set("table", qualifier.copy())
 
-        if isinstance(node.parent, exp.From):
-            select = node.parent.parent
+        if isinstance(target.parent, exp.From):
+            select = target.parent.parent
             if where := select.args.get("where"):
                 predicate = exp.And(
                     this=predicate,
@@ -581,14 +611,19 @@ class RLSAsPredicateTransformer(RLSTransformer):
                 )
             select.set("where", exp.Where(this=predicate))
 
-        elif isinstance(node.parent, exp.Join):
-            join = node.parent
+        elif isinstance(target.parent, exp.Join):
+            join = target.parent
             if on := join.args.get("on"):
                 predicate = exp.And(
                     this=predicate,
                     expression=exp.Paren(this=on),
                 )
             join.set("on", predicate)
+
+        else:
+            raise ValueError(
+                "Cannot apply a predicate to a table read outside FROM or JOIN"
+            )
 
         return node
 
@@ -1079,10 +1114,10 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
         :param method: The method to use for applying the rules.
-        :param subquery_predicates: Mapping of fully qualified ``Table`` to raw
-            predicate SQL strings, for tables read inside a sub-query (scalar,
-            ``IN`` or ``EXISTS``) whose rows don't reach the statement's output.
-            Defaults to ``predicates``.
+        :param subquery_predicates: The rules for tables read inside a sub-query
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -1378,6 +1413,34 @@ def _deduplicate_oracle_output_names(query: exp.Expression) -> None:
             projection.set("alias", alias)
         else:
             projection.replace(exp.alias_(projection.copy(), alias))
+
+
+def _strip_db_link(name: str) -> str:
+    """Drop an Oracle database-link suffix (``REQUEST@lnk`` -> ``REQUEST``)."""
+    return name.split("@", 1)[0]
+
+
+def _is_dotted_call(function: exp.Expression) -> bool:
+    """Whether ``function`` is the call at the right end of an ``exp.Dot`` chain."""
+    parent = function.parent
+    return isinstance(parent, exp.Dot) and parent.expression is function
+
+
+def _call_path(node: exp.Expression) -> list[str]:
+    """
+    Return the upper-cased dotted path of a call, e.g. ``["SYS", "UTL_HTTP",
+    "REQUEST"]``.
+
+    The parser folds an Oracle database link (``REQUEST@lnk.example.com``) into
+    the chain, so the path is cut at the first part carrying ``@``.
+    """
+    parts = node.flatten() if isinstance(node, exp.Dot) else node.parts
+    names: list[str] = []
+    for part in parts:
+        names.append(_strip_db_link(part.name).upper())
+        if "@" in part.name:
+            break
+    return names
 
 
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
@@ -2457,6 +2520,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # nodes on SQLite, so the exp.Command fallback never sees them.
             exp.Attach,
             exp.Detach,
+            # INSTALL <extension> (DuckDB) fetches an extension and writes it
+            # into the local extension directory; it loads code rather than
+            # reading data and has no read-only form. sqlglot models it as a
+            # structured exp.Install, so the exp.Command fallback never sees
+            # it (unlike the sibling LOAD, which has no structured node and is
+            # caught by the "LOAD" entry in _MUTATING_COMMAND_NAMES below).
+            exp.Install,
             # `LOAD DATA ... INTO TABLE` (Hive/Spark) writes rows into a table
             # from a file. Structured as its own node, so the exp.Command
             # fallback below never sees it.
@@ -2758,7 +2828,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     except AttributeError:
                         pass
             else:
-                present.add(function.name.upper())
+                if _is_dotted_call(function):
+                    present.add(_call_path(function.parent)[-1])
+                else:
+                    present.add(_strip_db_link(function.name).upper())
+
+        if self._dialect == Dialects.ORACLE:
+            present |= self._get_oracle_package_calls()
 
         # MySQL `@@<name>` syntax (also Oracle/SQL-Server `@@name`) parses as
         # `exp.SessionParameter`, which is *not* a subclass of `exp.Func`, so
@@ -2767,7 +2843,74 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for param in self._parsed.find_all(exp.SessionParameter):
             present.add(param.name.upper())
 
+        present |= self._get_bare_function_names()
+
         return {function for function in functions if function.upper() in present}
+
+    def _get_bare_function_names(self) -> set[str]:
+        """
+        Return the names of functions referenced without call syntax.
+
+        Covers niladic functions written without parentheses and statement
+        forms that sqlglot does not parse into ``exp.Func`` nodes.
+
+        :return: Uppercased function names
+        """
+        names: set[str] = set()
+
+        # Niladic functions written without parentheses (e.g. ``SELECT user`` in
+        # Postgres) parse as column references, so match the dialect's reserved
+        # keywords when they appear unquoted and unqualified.
+        if keywords := NILADIC_FUNCTION_KEYWORDS.get(self._dialect):
+            for column in self._parsed.find_all(exp.Column):
+                identifier = column.this
+                if (
+                    isinstance(identifier, exp.Identifier)
+                    and not identifier.quoted
+                    and not column.table
+                    and (name := identifier.name.upper()) in keywords
+                ):
+                    names.add(name)
+                    names.update(keywords[name])
+
+        # Statements such as ``KILL 123`` parse to statement nodes, and syntax
+        # sqlglot does not model falls back to ``exp.Command``; neither is an
+        # ``exp.Func``, so match them by their leading keyword.
+        if self._parsed.find(exp.Kill):
+            names.add("KILL")
+        for command in self._parsed.find_all(exp.Command):
+            names.add(command.name.upper())
+
+        return names
+
+    def _get_oracle_package_calls(self) -> set[str]:
+        """
+        Return the package and ``PACKAGE.FUNCTION`` of each Oracle package call.
+
+        A call without parentheses (``UTL_INADDR.GET_HOST_NAME``) parses as a
+        column; it is told apart from a column reference by a qualifier that
+        names no table, alias or CTE in the statement.
+        """
+        sources = {
+            node.alias_or_name.upper()
+            for node in self._parsed.find_all(exp.Table, exp.TableAlias)
+        }
+        paths = [
+            _call_path(node.parent)
+            for node in self._parsed.find_all(exp.Anonymous)
+            if _is_dotted_call(node)
+        ]
+        paths += [
+            path
+            for column in self._parsed.find_all(exp.Column)
+            if len(path := _call_path(column)) > 1 and path[-2] not in sources
+        ]
+        return {
+            name
+            for *qualifiers, leaf in paths
+            if qualifiers and qualifiers[-1]
+            for name in (qualifiers[-1], f"{qualifiers[-1]}.{leaf}")
+        }
 
     def check_tables_present(
         self, tables: set[str], default_schema: str | None = None
@@ -3447,10 +3590,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         :param predicates: Mapping of fully qualified ``Table`` to raw predicate
             SQL strings.
         :param method: The method to use for applying the rules.
-        :param subquery_predicates: Mapping of fully qualified ``Table`` to raw
-            predicate SQL strings, for tables read inside a sub-query (scalar,
-            ``IN`` or ``EXISTS``) whose rows don't reach the statement's output.
-            Defaults to ``predicates``.
+        :param subquery_predicates: The rules for tables read inside a sub-query
+            (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
+            ``CROSS APPLY`` body, which the enclosing query's own predicates don't
+            reach. Defaults to ``predicates``.
         :param catalog_schemas: The schema a reference naming a catalog but no
             schema (``catalog..table``) is read from, by lower-cased catalog, or
             ``None`` when the catalog doesn't say. Without it such a reference
@@ -4519,32 +4662,32 @@ def _count_weighted_table_references(statement: exp.Expression) -> int:
 
 def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
     """
-    Find the scopes whose rows only reach a statement through a sub-query.
+    Find the scopes whose rows the enclosing query's own predicates don't reach.
 
-    That is every uncorrelated ``SUBQUERY`` scope (a scalar, ``IN`` or ``EXISTS``
-    sub-query), every scope nested inside one, and every CTE one of them reads from,
-    including the scopes nested inside that CTE. Only a CTE named in the sub-query's
-    own ``FROM`` or joins counts, not every CTE in lexical scope (which
-    ``Scope.sources`` holds), so a CTE only joined in the main ``FROM`` keeps the
-    outer query's rules. A CTE read both from a sub-query and
+    That is every ``SUBQUERY`` scope -- a scalar, ``IN`` or ``EXISTS`` sub-query,
+    correlated or not, and the body of a ``LATERAL``/``CROSS APPLY`` (sqlglot wraps
+    it in a ``SUBQUERY`` scope under the ``UDTF``) -- every scope nested inside one,
+    and every CTE one of them reads from, including the scopes nested inside that
+    CTE. Only a CTE named in the sub-query's own ``FROM`` or joins counts, not every
+    CTE in lexical scope (which ``Scope.sources`` holds), so a CTE only joined in the
+    main ``FROM`` keeps the outer query's rules. A CTE read both from a sub-query and
     from the statement's ``FROM`` counts as a sub-query, so its reads get the stricter
-    rules. The body of a ``LATERAL`` or ``CROSS APPLY`` feeds the output like a join,
-    so it is left out. A correlated sub-query is left out too: it is typically a
-    lookup keyed to the enclosing rows, often over a table without the rule's
-    columns, which the rules would break the same way they would break a join. The
-    outer query doesn't scope such a sub-query's tables either (UPDATING.md).
+    rules. The wrapping ``UDTF`` scope itself is left out: it re-reads the enclosing
+    table a correlated ``LATERAL`` references, which the outer query already covers.
+
+    A correlated sub-query and a ``LATERAL`` body are included for the same reason as
+    an uncorrelated one: the enclosing query's predicate application targets the
+    tables read in its own ``FROM`` and joins, never a table read inside the nested
+    scope, so a rule keyed to a table referenced there is applied only when this set
+    routes it the completing predicates. A table that carries no rule of its own
+    receives nothing (``get_predicate`` returns ``None``), so a lookup table whose
+    columns a rule never names is left as written.
 
     :param scopes: The scopes of the statement, as returned by ``traverse_scope``
     :returns: The ``id`` of each scope found
     """
     found: set[int] = set()
-    pending = [
-        scope
-        for scope in scopes
-        if scope.scope_type == ScopeType.SUBQUERY
-        and not (scope.parent and scope.parent.scope_type == ScopeType.UDTF)
-        and not _is_correlated(scope)
-    ]
+    pending = [scope for scope in scopes if scope.scope_type == ScopeType.SUBQUERY]
     while pending:
         scope = pending.pop()
         if id(scope) in found:
@@ -4557,49 +4700,6 @@ def _find_subquery_scopes(scopes: list[Scope]) -> set[int]:
             if isinstance(source, Scope) and source.scope_type == ScopeType.CTE
         )
     return found
-
-
-def _is_correlated(scope: Scope) -> bool:
-    """
-    Does a sub-query reference a table of an enclosing query?
-
-    Only a column qualified with an enclosing table's name or alias counts, when the
-    sub-query has no table of its own under that name. An unqualified column can't
-    be told apart from one of the sub-query's own, so it is treated as local, which
-    errs toward the sub-query getting the stricter rules. (``Scope``'s own
-    ``is_correlated_subquery`` treats every unqualified column as external.) An
-    unaliased source, such as a derived table without an alias, is keyed ``''`` in
-    ``Scope.selected_sources``, the same as an unqualified column's table, so the
-    column must be qualified for the names to be compared at all.
-
-    Only the sub-query's own columns count, not those of a sub-query nested in it
-    (which ``Scope.columns`` includes): a nested correlated sub-query doesn't key the
-    wrapping sub-query's tables to the enclosing rows.
-
-    Names are the ones each query reads in its ``FROM`` and joins
-    (``Scope.selected_sources``), not every CTE in lexical scope, so a reference to
-    a CTE the enclosing query reads counts as external. They are compared ignoring
-    letter-case, since most engines fold unquoted names. On one that doesn't, a
-    qualifier matching only when case is ignored either names one of the
-    sub-query's own tables, which errs toward the stricter rules, or names no table
-    at all and the engine rejects the query.
-
-    :param scope: A ``SUBQUERY`` scope
-    :returns: True if the sub-query is correlated
-    """
-    enclosing: set[str] = set()
-    parent = scope.parent
-    while parent:
-        enclosing.update(name.lower() for name in parent.selected_sources)
-        parent = parent.parent
-    local = {name.lower() for name in scope.selected_sources}
-    return any(
-        isinstance(node, exp.Column)
-        and node.table
-        and node.table.lower() in enclosing
-        and node.table.lower() not in local
-        for node in walk_in_scope(scope.expression)
-    )
 
 
 def is_cte(
@@ -4813,20 +4913,24 @@ def process_jinja_sql(
             globals=processor.env.globals,
         )
         # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a dynamic attribute lookup) does not
-        # execute during this render.
+        # neutralization (e.g. via a subscript or dynamic attribute lookup)
+        # does not execute during this render. Every namespace holding them
+        # is stubbed, not only the processor's own: some processors expose
+        # the same macros under a second name (``presto`` on Trino, ``hive``
+        # on Spark).
         context = processor.get_template_context(**(template_params or {}))
-        if (engine := getattr(processor, "engine", None)) and isinstance(
-            context.get(engine), dict
-        ):
-            context[engine] = {
-                key: (
-                    (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                    if key in PARTITION_MACRO_NAMES
-                    else value
-                )
-                for key, value in context[engine].items()
-            }
+        for name, value in list(context.items()):
+            if isinstance(value, dict) and any(
+                callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+            ):
+                context[name] = {
+                    key: (
+                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
+                        if key in PARTITION_MACRO_NAMES and callable(macro)
+                        else macro
+                    )
+                    for key, macro in value.items()
+                }
         rendered_sql = template.render(context)
 
     parsed_script = SQLScript(

@@ -47,6 +47,7 @@ from superset.mcp_service.dashboard_scope import (
     DashboardScope,
     MCPDashboardScopeError,
 )
+from superset.mcp_service.utils.tool_errors import log_tool_exception
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -174,8 +175,8 @@ def scope_sql(
         # always built the same way.
         method = RLSMethod.AS_SUBQUERY
     if method != RLSMethod.AS_SUBQUERY:
-        # The predicate form only attaches to a table read directly under FROM
-        # or JOIN, so a parenthesised read would run unfiltered.
+        # Dashboard filters are only applied with the sub-query form, which
+        # swaps each read for a filtered sub-query whatever join it sits in.
         raise MCPDashboardScopeError(
             "this database cannot run the sub-query form the dashboard filters "
             "are applied with.",
@@ -252,8 +253,9 @@ def _parse_script(
             "Check the SQL syntax.",
         ) from ex
     except Exception as ex:  # noqa: BLE001 - engine-specific resolution gates
+        log_tool_exception("Failed to resolve query default schema", ex)
         raise MCPDashboardScopeError(
-            f"the query's default schema could not be resolved ({ex}).",
+            "the query's default schema could not be resolved.",
             _SQL_GUIDANCE,
         ) from ex
 

@@ -291,6 +291,32 @@ test('a counted response with an empty name page keeps the count but omits the l
   ).not.toBeInTheDocument();
 });
 
+test('archived views also block the delete and point at Recently Archived', async () => {
+  window.featureFlags = { SEMANTIC_LAYERS: true, SOFT_DELETE: true } as never;
+  setupMocks({ dependents: [] });
+  const archivedRoute = 'glob:*/api/v1/semantic_view/?q=*';
+  fetchMock.get(archivedRoute, { result: [], count: 2 });
+  renderDatabaseList();
+
+  const dialog = await openDeleteModal();
+
+  expect(
+    await within(dialog).findByText(
+      'This semantic layer cannot be deleted because it still contains 2 archived semantic views. Open Recently Archived and delete them permanently first.',
+    ),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByTestId('delete-modal-input')).toBeDisabled();
+  const q = new URL(
+    fetchMock.callHistory.calls(archivedRoute)[0].url,
+  ).searchParams.get('q') as string;
+  expect(rison.decode(q)).toMatchObject({
+    filters: [
+      { col: 'semantic_layer_uuid', opr: 'eq', value: SL_UUID },
+      { col: 'id', opr: 'semantic_view_deleted_state', value: 'only' },
+    ],
+  });
+});
+
 test('a failed view lookup still opens the modal and leaves the decision to the server', async () => {
   setupMocks({ dependents: [], dependentsError: true });
   renderDatabaseList();

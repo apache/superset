@@ -2723,7 +2723,8 @@ def test_post_semantic_view_retry_after_timeout_adds_remaining_views(
     dao: MagicMock = mocker.patch(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
-    dao.validate_uniqueness.side_effect = lambda name, *_: name not in existing
+    dao.validate_uniqueness.side_effect = lambda name, *_, **__: name not in existing
+    dao.find_twin.return_value = None
 
     def create(attributes: dict[str, Any]) -> MagicMock:
         existing.add(attributes["name"])
@@ -3693,6 +3694,7 @@ def test_post_semantic_view_provider_validation(
         "superset.commands.semantic_layer.create.SemanticViewDAO"
     )
     dao.validate_uniqueness.return_value = unique
+    dao.find_twin.return_value = None
     response: TestResponse = client.post(
         "/api/v1/semantic_view/",
         json={
