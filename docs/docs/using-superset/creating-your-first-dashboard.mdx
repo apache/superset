@@ -663,3 +663,38 @@ When saving or adding a chart to a dashboard from Explore, you can select which 
 - [Dashboard Customization](https://docs.preset.io/docs/dashboard-customization) - Advanced dashboard styling and layout options
 - [Blog: BI Dashboard Best Practices](https://preset.io/blog/bi-dashboard-best-practices/)
   :::
+
+
+### Sharing a dashboard tab
+
+Switching tabs updates the dashboard address with `active_tabs`, including nested
+tabs (for example, `?active_tabs=regions/emea`). Reloading the page or bookmarking
+that address opens the same tabs. Multiple visible tab groups are separated by
+commas. Existing links containing tab IDs continue to work.
+
+In the dashboard's **Share** menu, choose **Copy link to this tab** to share a
+readable tab link without capturing filters. Choose **Copy link with current
+filters** to create a permalink that captures the filter and tab state. Tab links
+do not grant access: recipients still need permission to view the dashboard.
+
+![Sharing a nested dashboard tab](/img/dashboard-tab-sharing.png)
+
+In edit mode, open **Tab settings** beside a tab's title to change its **URL
+name**. Names start from the title and use lowercase letters, numbers and single
+hyphens, up to 64 characters. They must be unique within the enclosing tab;
+previous names are reserved so older links keep working. Renaming a tab's title
+does not change its stored URL name. Save the dashboard to persist these changes.
+
+![Editing a tab URL name](/img/dashboard-tab-url-settings.png)
+
+If a linked tab has been deleted, the dashboard opens the first available tab at
+that level and explains the fallback instead of failing to load.
+
+Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
+from the title; use it to make the dashboard portion of the link readable too.
+
+For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
+`url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
+`get_dashboard_layout` and `get_dashboard_info` accept a `tab` selector (ID,
+URL-name path, or exact title, in that order). `get_dashboard_info` returns
+`tab_url` for a requested tab, or for the active tabs in a shared permalink.
