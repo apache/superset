@@ -800,3 +800,48 @@ def test_completeness_failure_does_not_publish_task_success(
         task_context.update_task.assert_called_once_with(
             payload={"semantic_result_error": reason}, immediate=True
         )
+
+
+@pytest.mark.parametrize(
+    "frame, accepted",
+    [
+        ({"revenue": [130]}, True),
+        # An ordinary grouped read truncated to one row, grouped by an ad hoc
+        # or temporal column, still carries that column.
+        ({"region (adhoc)": ["A"], "revenue": [40]}, False),
+        ({"__timestamp": ["2024-01-01"], "revenue": [40]}, False),
+        ({"revenue": [40, 30]}, False),
+        ({"other": [1]}, False),
+    ],
+    ids=["window-totals", "adhoc-group", "temporal-group", "rows", "missing"],
+)
+def test_window_pages_accept_only_window_totals(
+    mocker: MockerFixture, frame: dict[str, list[Any]], accepted: bool
+) -> None:
+    from superset.exceptions import SupersetException
+    from superset.tasks.async_queries import _inject_contribution_totals
+
+    cache = mocker.MagicMock()
+    cache.is_loaded = True
+    cache.df = pd.DataFrame(frame)
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+        return_value=cache,
+    )
+    page = mocker.MagicMock()
+    page.metric_names = ["revenue", "other"]
+    page.post_processing = [
+        {
+            "operation": "contribution",
+            "options": {"columns": ["revenue"], "window_row_limit": 6},
+        }
+    ]
+
+    if accepted:
+        _inject_contribution_totals(page, "window-key")
+        assert page.post_processing[0]["options"]["contribution_totals"] == {
+            "revenue": 130
+        }
+    else:
+        with pytest.raises(SupersetException, match="Window totals"):
+            _inject_contribution_totals(page, "window-key")

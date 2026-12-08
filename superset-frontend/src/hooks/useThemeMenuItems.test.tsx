@@ -38,247 +38,243 @@ const TestComponent = (props: ThemeSubMenuProps) => {
   return <Menu items={[menuItem]} />;
 };
 
-describe('useThemeMenuItems', () => {
-  const defaultProps = {
-    allowOSPreference: true,
-    setThemeMode: jest.fn(),
-    themeMode: ThemeMode.DEFAULT,
+const defaultProps = {
+  allowOSPreference: true,
+  setThemeMode: jest.fn(),
+  themeMode: ThemeMode.DEFAULT,
+  hasLocalOverride: false,
+  onClearLocalSettings: jest.fn(),
+};
+
+const renderThemeMenu = (props = defaultProps) =>
+  render(<TestComponent {...props} />);
+
+const findMenuWithText = async (text: string) => {
+  await waitFor(() => {
+    const found = screen
+      .getAllByRole('menu')
+      .some(m => within(m).queryByText(text));
+
+    if (!found) throw new Error(`Menu with text "${text}" not yet rendered`);
+  });
+
+  return screen.getAllByRole('menu').find(m => within(m).queryByText(text))!;
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+test('renders Light and Dark theme options by default', async () => {
+  renderThemeMenu();
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Light');
+
+  expect(within(menu!).getByText('Light')).toBeInTheDocument();
+  expect(within(menu!).getByText('Dark')).toBeInTheDocument();
+});
+
+test('does not render Match system option when allowOSPreference is false', async () => {
+  renderThemeMenu({ ...defaultProps, allowOSPreference: false });
+  await userEvent.hover(await screen.findByRole('menuitem'));
+
+  await waitFor(() => {
+    expect(screen.queryByText('Match system')).not.toBeInTheDocument();
+  });
+});
+
+test('renders with allowOSPreference as true by default', async () => {
+  renderThemeMenu();
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Match system');
+
+  expect(within(menu).getByText('Match system')).toBeInTheDocument();
+});
+
+test('renders clear option when both hasLocalOverride and onClearLocalSettings are provided', async () => {
+  const mockClear = jest.fn();
+  renderThemeMenu({
+    ...defaultProps,
+    hasLocalOverride: true,
+    onClearLocalSettings: mockClear,
+  });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Clear local theme');
+
+  expect(within(menu).getByText('Clear local theme')).toBeInTheDocument();
+});
+
+test('does not render clear option when hasLocalOverride is false', async () => {
+  const mockClear = jest.fn();
+  renderThemeMenu({
+    ...defaultProps,
     hasLocalOverride: false,
+    onClearLocalSettings: mockClear,
+  });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+
+  await waitFor(() => {
+    expect(screen.queryByText('Clear local theme')).not.toBeInTheDocument();
+  });
+});
+
+test('calls setThemeMode with DEFAULT when Light is clicked', async () => {
+  const mockSet = jest.fn();
+  renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Light');
+  await userEvent.click(within(menu).getByText('Light'));
+
+  expect(mockSet).toHaveBeenCalledWith(ThemeMode.DEFAULT);
+});
+
+test('calls setThemeMode with DARK when Dark is clicked', async () => {
+  const mockSet = jest.fn();
+  renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Dark');
+  await userEvent.click(within(menu).getByText('Dark'));
+
+  expect(mockSet).toHaveBeenCalledWith(ThemeMode.DARK);
+});
+
+test('calls setThemeMode with SYSTEM when Match system is clicked', async () => {
+  const mockSet = jest.fn();
+  renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Match system');
+  await userEvent.click(within(menu).getByText('Match system'));
+
+  expect(mockSet).toHaveBeenCalledWith(ThemeMode.SYSTEM);
+});
+
+test('calls onClearLocalSettings when Clear local theme is clicked', async () => {
+  const mockClear = jest.fn();
+  renderThemeMenu({
+    ...defaultProps,
+    hasLocalOverride: true,
+    onClearLocalSettings: mockClear,
+  });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Clear local theme');
+  await userEvent.click(within(menu).getByText('Clear local theme'));
+
+  expect(mockClear).toHaveBeenCalledTimes(1);
+});
+
+test('displays sun icon for DEFAULT theme', () => {
+  renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.DEFAULT });
+  expect(screen.getByTestId('sun')).toBeInTheDocument();
+});
+
+test('displays moon icon for DARK theme', () => {
+  renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.DARK });
+  expect(screen.getByTestId('moon')).toBeInTheDocument();
+});
+
+test('displays format-painter icon for SYSTEM theme', () => {
+  renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.SYSTEM });
+  expect(screen.getByTestId('format-painter')).toBeInTheDocument();
+});
+
+test('displays override icon when hasLocalOverride is true', () => {
+  renderThemeMenu({ ...defaultProps, hasLocalOverride: true });
+  expect(screen.getByTestId('thunderbolt')).toBeInTheDocument();
+});
+
+test('renders Theme group header', async () => {
+  renderThemeMenu();
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Theme');
+
+  expect(within(menu).getByText('Theme')).toBeInTheDocument();
+});
+
+test('renders sun icon for Light theme option', async () => {
+  renderThemeMenu();
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Light');
+  const lightOption = within(menu).getByText('Light').closest('li');
+
+  expect(within(lightOption!).getByTestId('sun')).toBeInTheDocument();
+});
+
+test('renders moon icon for Dark theme option', async () => {
+  renderThemeMenu();
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Dark');
+  const darkOption = within(menu).getByText('Dark').closest('li');
+
+  expect(within(darkOption!).getByTestId('moon')).toBeInTheDocument();
+});
+
+test('renders format-painter icon for Match system option', async () => {
+  renderThemeMenu({ ...defaultProps, allowOSPreference: true });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Match system');
+  const matchOption = within(menu).getByText('Match system').closest('li');
+
+  expect(
+    within(matchOption!).getByTestId('format-painter'),
+  ).toBeInTheDocument();
+});
+
+test('renders clear icon for Clear local theme option', async () => {
+  renderThemeMenu({
+    ...defaultProps,
+    hasLocalOverride: true,
     onClearLocalSettings: jest.fn(),
-  };
-
-  const renderThemeMenu = (props = defaultProps) =>
-    render(<TestComponent {...props} />);
-
-  const findMenuWithText = async (text: string) => {
-    await waitFor(() => {
-      const found = screen
-        .getAllByRole('menu')
-        .some(m => within(m).queryByText(text));
-
-      if (!found) throw new Error(`Menu with text "${text}" not yet rendered`);
-    });
-
-    return screen.getAllByRole('menu').find(m => within(m).queryByText(text))!;
-  };
-
-  beforeEach(() => {
-    jest.clearAllMocks();
   });
 
-  test('renders Light and Dark theme options by default', async () => {
-    renderThemeMenu();
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Clear local theme');
+  const clearOption = within(menu).getByText('Clear local theme').closest('li');
 
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Light');
+  expect(within(clearOption!).getByTestId('clear')).toBeInTheDocument();
+});
 
-    expect(within(menu!).getByText('Light')).toBeInTheDocument();
-    expect(within(menu!).getByText('Dark')).toBeInTheDocument();
+test('renders divider before clear option when clear option is present', async () => {
+  renderThemeMenu({
+    ...defaultProps,
+    hasLocalOverride: true,
+    onClearLocalSettings: jest.fn(),
   });
 
-  test('does not render Match system option when allowOSPreference is false', async () => {
-    renderThemeMenu({ ...defaultProps, allowOSPreference: false });
-    await userEvent.hover(await screen.findByRole('menuitem'));
+  await userEvent.hover(await screen.findByRole('menuitem'));
 
-    await waitFor(() => {
-      expect(screen.queryByText('Match system')).not.toBeInTheDocument();
-    });
-  });
+  const menu = await findMenuWithText('Clear local theme');
+  const divider = within(menu).queryByRole('separator');
 
-  test('renders with allowOSPreference as true by default', async () => {
-    renderThemeMenu();
+  expect(divider).toBeInTheDocument();
+});
 
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Match system');
+test('does not render divider when clear option is not present', async () => {
+  renderThemeMenu({ ...defaultProps });
 
-    expect(within(menu).getByText('Match system')).toBeInTheDocument();
-  });
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const divider = document.querySelector('.ant-menu-item-divider');
 
-  test('renders clear option when both hasLocalOverride and onClearLocalSettings are provided', async () => {
-    const mockClear = jest.fn();
-    renderThemeMenu({
-      ...defaultProps,
-      hasLocalOverride: true,
-      onClearLocalSettings: mockClear,
-    });
+  expect(divider).toBeNull();
+});
 
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Clear local theme');
+test('renders the down-chevron caret icon, not the caret glyph (regression #43531)', async () => {
+  renderThemeMenu();
 
-    expect(within(menu).getByText('Clear local theme')).toBeInTheDocument();
-  });
+  const menuItem = await screen.findByRole('menuitem');
+  const caret = menuItem.querySelector('.ant-menu-item-icon');
 
-  test('does not render clear option when hasLocalOverride is false', async () => {
-    const mockClear = jest.fn();
-    renderThemeMenu({
-      ...defaultProps,
-      hasLocalOverride: false,
-      onClearLocalSettings: mockClear,
-    });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-
-    await waitFor(() => {
-      expect(screen.queryByText('Clear local theme')).not.toBeInTheDocument();
-    });
-  });
-
-  test('calls setThemeMode with DEFAULT when Light is clicked', async () => {
-    const mockSet = jest.fn();
-    renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Light');
-    await userEvent.click(within(menu).getByText('Light'));
-
-    expect(mockSet).toHaveBeenCalledWith(ThemeMode.DEFAULT);
-  });
-
-  test('calls setThemeMode with DARK when Dark is clicked', async () => {
-    const mockSet = jest.fn();
-    renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Dark');
-    await userEvent.click(within(menu).getByText('Dark'));
-
-    expect(mockSet).toHaveBeenCalledWith(ThemeMode.DARK);
-  });
-
-  test('calls setThemeMode with SYSTEM when Match system is clicked', async () => {
-    const mockSet = jest.fn();
-    renderThemeMenu({ ...defaultProps, setThemeMode: mockSet });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Match system');
-    await userEvent.click(within(menu).getByText('Match system'));
-
-    expect(mockSet).toHaveBeenCalledWith(ThemeMode.SYSTEM);
-  });
-
-  test('calls onClearLocalSettings when Clear local theme is clicked', async () => {
-    const mockClear = jest.fn();
-    renderThemeMenu({
-      ...defaultProps,
-      hasLocalOverride: true,
-      onClearLocalSettings: mockClear,
-    });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Clear local theme');
-    await userEvent.click(within(menu).getByText('Clear local theme'));
-
-    expect(mockClear).toHaveBeenCalledTimes(1);
-  });
-
-  test('displays sun icon for DEFAULT theme', () => {
-    renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.DEFAULT });
-    expect(screen.getByTestId('sun')).toBeInTheDocument();
-  });
-
-  test('displays moon icon for DARK theme', () => {
-    renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.DARK });
-    expect(screen.getByTestId('moon')).toBeInTheDocument();
-  });
-
-  test('displays format-painter icon for SYSTEM theme', () => {
-    renderThemeMenu({ ...defaultProps, themeMode: ThemeMode.SYSTEM });
-    expect(screen.getByTestId('format-painter')).toBeInTheDocument();
-  });
-
-  test('displays override icon when hasLocalOverride is true', () => {
-    renderThemeMenu({ ...defaultProps, hasLocalOverride: true });
-    expect(screen.getByTestId('thunderbolt')).toBeInTheDocument();
-  });
-
-  test('renders Theme group header', async () => {
-    renderThemeMenu();
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Theme');
-
-    expect(within(menu).getByText('Theme')).toBeInTheDocument();
-  });
-
-  test('renders sun icon for Light theme option', async () => {
-    renderThemeMenu();
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Light');
-    const lightOption = within(menu).getByText('Light').closest('li');
-
-    expect(within(lightOption!).getByTestId('sun')).toBeInTheDocument();
-  });
-
-  test('renders moon icon for Dark theme option', async () => {
-    renderThemeMenu();
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Dark');
-    const darkOption = within(menu).getByText('Dark').closest('li');
-
-    expect(within(darkOption!).getByTestId('moon')).toBeInTheDocument();
-  });
-
-  test('renders format-painter icon for Match system option', async () => {
-    renderThemeMenu({ ...defaultProps, allowOSPreference: true });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Match system');
-    const matchOption = within(menu).getByText('Match system').closest('li');
-
-    expect(
-      within(matchOption!).getByTestId('format-painter'),
-    ).toBeInTheDocument();
-  });
-
-  test('renders clear icon for Clear local theme option', async () => {
-    renderThemeMenu({
-      ...defaultProps,
-      hasLocalOverride: true,
-      onClearLocalSettings: jest.fn(),
-    });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const menu = await findMenuWithText('Clear local theme');
-    const clearOption = within(menu)
-      .getByText('Clear local theme')
-      .closest('li');
-
-    expect(within(clearOption!).getByTestId('clear')).toBeInTheDocument();
-  });
-
-  test('renders divider before clear option when clear option is present', async () => {
-    renderThemeMenu({
-      ...defaultProps,
-      hasLocalOverride: true,
-      onClearLocalSettings: jest.fn(),
-    });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-
-    const menu = await findMenuWithText('Clear local theme');
-    const divider = within(menu).queryByRole('separator');
-
-    expect(divider).toBeInTheDocument();
-  });
-
-  test('does not render divider when clear option is not present', async () => {
-    renderThemeMenu({ ...defaultProps });
-
-    await userEvent.hover(await screen.findByRole('menuitem'));
-    const divider = document.querySelector('.ant-menu-item-divider');
-
-    expect(divider).toBeNull();
-  });
-
-  test('renders the down-chevron caret icon, not the caret glyph (regression #43531)', async () => {
-    renderThemeMenu();
-
-    const menuItem = await screen.findByRole('menuitem');
-    const caret = menuItem.querySelector('.ant-menu-item-icon');
-
-    expect(caret).toHaveClass('anticon-down');
-    expect(caret?.querySelector('svg')).toHaveAttribute('data-icon', 'down');
-  });
+  expect(caret).toHaveClass('anticon-down');
+  expect(caret?.querySelector('svg')).toHaveAttribute('data-icon', 'down');
 });

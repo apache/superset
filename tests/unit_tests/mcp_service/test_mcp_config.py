@@ -108,6 +108,39 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
     assert "direct them to their workspace admin" in instructions
 
 
+def test_get_default_instructions_describe_non_destructive_update_chart() -> None:
+    """update_chart guidance matches merge-on-update semantics."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert "requires the full" not in flat
+    assert "Omitted settings keep their saved values" in flat
+    assert "columns and filters you send replace the saved ones" in flat
+    assert "except on a dataset_id/view_id rebind" in flat
+    assert "add_columns" in flat
+    assert "Changing chart_type keeps only" in flat
+
+
+def test_get_default_instructions_read_form_data_before_write() -> None:
+    """The edit workflow asks for form_data, which is not returned by default."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert "Read before you write" in flat
+    assert '"datasource_type", "filters", "form_data"]' in flat
+    assert "_response_truncated" in flat
+    assert "Do NOT pass form_data back as config" in flat
+
+
+def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
+    """Copies retain the source family instead of rebuilding a generate config."""
+    flat = " ".join(get_default_instructions().split())
+
+    assert "use duplicate_chart" in flat
+    assert "Omit config for an exact copy" in flat
+    assert "Semantic overrides follow update_chart validation" in flat
+    assert "IDENTICAL preview config" in flat
+    assert "a config rebuilt from its form_data" not in flat
+
+
 def _mock_flask_config(app_name: str) -> MagicMock:
     """Return a Flask app mock whose config.get() returns correct types per key."""
     mock = MagicMock()
