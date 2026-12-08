@@ -1,0 +1,132 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import type {
+  PartialApply,
+  SavedView,
+  SavedViewsState,
+} from '../components/nativeFilters/FilterBar/SavedViews/types';
+
+export const SAVED_VIEWS_LOADED = 'SAVED_VIEWS_LOADED';
+export const SAVED_VIEW_UPSERTED = 'SAVED_VIEW_UPSERTED';
+export const SAVED_VIEW_REMOVED = 'SAVED_VIEW_REMOVED';
+export const SAVED_VIEW_ACTIVATED = 'SAVED_VIEW_ACTIVATED';
+export const DEFAULT_VIEW_BANNER_DISMISSED = 'DEFAULT_VIEW_BANNER_DISMISSED';
+export const PARTIAL_APPLY_DISMISSED = 'PARTIAL_APPLY_DISMISSED';
+
+export type SavedViewsAction =
+  | {
+      type: typeof SAVED_VIEWS_LOADED;
+      dashboardId: number;
+      views: SavedView[];
+      maxCount: number;
+    }
+  | { type: typeof SAVED_VIEW_UPSERTED; view: SavedView }
+  | { type: typeof SAVED_VIEW_REMOVED; viewId: string }
+  | {
+      type: typeof SAVED_VIEW_ACTIVATED;
+      dashboardId: number;
+      viewId: string | null;
+      openedWithDefault?: boolean;
+      partialApply?: PartialApply | null;
+    }
+  | { type: typeof DEFAULT_VIEW_BANNER_DISMISSED }
+  | { type: typeof PARTIAL_APPLY_DISMISSED };
+
+export const initialSavedViewsState: SavedViewsState = {
+  dashboardId: null,
+  loaded: false,
+  views: [],
+  maxCount: 25,
+  activeViewId: null,
+  openedWithDefault: false,
+  partialApply: null,
+};
+
+const sortViews = (views: SavedView[]) =>
+  [...views].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+  );
+
+/** Moving to another dashboard forgets the previous one's views. */
+const forDashboard = (
+  state: SavedViewsState,
+  dashboardId: number,
+): SavedViewsState =>
+  state.dashboardId === dashboardId
+    ? state
+    : { ...initialSavedViewsState, dashboardId };
+
+export default function savedViewsReducer(
+  state: SavedViewsState = initialSavedViewsState,
+  action: SavedViewsAction,
+): SavedViewsState {
+  switch (action.type) {
+    case SAVED_VIEWS_LOADED: {
+      const current = forDashboard(state, action.dashboardId);
+      const views = sortViews(action.views);
+      return {
+        ...current,
+        loaded: true,
+        views,
+        maxCount: action.maxCount,
+        activeViewId: views.some(view => view.id === current.activeViewId)
+          ? current.activeViewId
+          : null,
+      };
+    }
+    case SAVED_VIEW_UPSERTED: {
+      const others = state.views
+        .filter(view => view.id !== action.view.id)
+        .map(view =>
+          action.view.is_default && view.is_default
+            ? { ...view, is_default: false }
+            : view,
+        );
+      return { ...state, views: sortViews([...others, action.view]) };
+    }
+    case SAVED_VIEW_REMOVED:
+      return {
+        ...state,
+        views: state.views.filter(view => view.id !== action.viewId),
+        activeViewId:
+          state.activeViewId === action.viewId ? null : state.activeViewId,
+        openedWithDefault:
+          state.activeViewId === action.viewId
+            ? false
+            : state.openedWithDefault,
+        partialApply:
+          state.partialApply?.viewId === action.viewId
+            ? null
+            : state.partialApply,
+      };
+    case SAVED_VIEW_ACTIVATED:
+      return {
+        ...forDashboard(state, action.dashboardId),
+        activeViewId: action.viewId,
+        openedWithDefault: action.openedWithDefault ?? false,
+        partialApply: action.partialApply ?? null,
+      };
+    case DEFAULT_VIEW_BANNER_DISMISSED:
+      return { ...state, openedWithDefault: false };
+    case PARTIAL_APPLY_DISMISSED:
+      return { ...state, partialApply: null };
+    default:
+      return state;
+  }
+}

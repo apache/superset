@@ -1,0 +1,156 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { t } from '@apache-superset/core/translation';
+import {
+  ensureIsArray,
+  isNativeFilter,
+  type DataMask,
+  type DataMaskStateWithId,
+  type DataMaskWithId,
+  type Filter,
+  type Filters,
+} from '@superset-ui/core';
+import { getInitialDataMask } from 'src/dataMask/reducer';
+import { extractLabel } from '../../selectors';
+import type { SavedView } from './types';
+
+const NO_TIME_RANGE = 'No filter';
+const SUMMARY_SEPARATOR = ' · ';
+
+export const getNativeFilters = (filters: Filters): Filter[] =>
+  Object.values(filters).filter(isNativeFilter) as Filter[];
+
+/** The data mask keys a saved view keeps for a native filter. */
+const pickMask = (mask: DataMask): DataMask => ({
+  extraFormData: mask.extraFormData ?? {},
+  filterState: mask.filterState ?? {},
+  ownState: mask.ownState ?? {},
+});
+
+/** The applied selections of the dashboard's native filters, to save in a view. */
+export const getNativeFilterSelections = (
+  filters: Filters,
+  dataMask: DataMaskStateWithId,
+): Record<string, DataMask> =>
+  Object.fromEntries(
+    getNativeFilters(filters)
+      .filter(filter => dataMask[filter.id])
+      .map(filter => [filter.id, pickMask(dataMask[filter.id])]),
+  );
+
+/**
+ * The full data mask of every native filter once a view is applied: the
+ * view's selection where it has one, the dashboard default otherwise. An
+ * empty `selections` gives the dashboard default.
+ */
+export const getDataMaskForView = (
+  filters: Filters,
+  selections: Record<string, DataMask>,
+): Record<string, DataMaskWithId> =>
+  Object.fromEntries(
+    getNativeFilters(filters).map(filter => [
+      filter.id,
+      {
+        ...(getInitialDataMask(filter.id) as DataMaskWithId),
+        ...(selections[filter.id] ?? filter.defaultDataMask),
+        id: filter.id,
+      },
+    ]),
+  );
+
+const normalizeValue = (value: unknown): string | null => {
+  if (value === undefined || value === null || value === NO_TIME_RANGE) {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    if (value.every(item => item === null || item === undefined)) return null;
+    return JSON.stringify(value);
+  }
+  return JSON.stringify(value);
+};
+
+/**
+ * Whether the applied native filter values differ from a view's, or from the
+ * dashboard default when `view` is null. Filters that pick their first value
+ * on their own are not counted against an empty default.
+ */
+export const hasChangesFromView = (
+  filters: Filters,
+  dataMask: DataMaskStateWithId,
+  view: SavedView | null,
+): boolean =>
+  getNativeFilters(filters).some(filter => {
+    const baseline = view
+      ? (view.data_mask[filter.id] ?? filter.defaultDataMask)
+      : filter.defaultDataMask;
+    const expected = normalizeValue(baseline?.filterState?.value);
+    const actual = normalizeValue(dataMask[filter.id]?.filterState?.value);
+    if (
+      expected === null &&
+      actual !== null &&
+      filter.controlValues?.defaultToFirstItem
+    ) {
+      return false;
+    }
+    return expected !== actual;
+  });
+
+const describeValue = (mask?: DataMask): string | null => {
+  const label = extractLabel(mask?.filterState);
+  if (label === null || label === NO_TIME_RANGE) return null;
+  return label;
+};
+
+/**
+ * A short description of the selections, such as "Region: EMEA · Quarter: Q4".
+ * Filters without a value are left out. Filters are named after the
+ * dashboard's current filters, falling back to the names kept in the view.
+ */
+export const summarizeSelections = (
+  selections: Record<string, DataMask>,
+  filters: Filters,
+  filterNames: Record<string, string> = {},
+): string => {
+  const parts = Object.entries(selections).flatMap(([filterId, mask]) => {
+    const value = describeValue(mask);
+    if (value === null) return [];
+    const name = filters[filterId]?.name ?? filterNames[filterId] ?? filterId;
+    return [`${name}: ${value}`];
+  });
+  return parts.length
+    ? parts.join(SUMMARY_SEPARATOR)
+    : t('No filters selected');
+};
+
+export const formatSkippedValues = (values: unknown[]): string =>
+  ensureIsArray(values)
+    .map(value => `“${String(value)}”`)
+    .join(', ');
+
+export const isNameTaken = (
+  views: SavedView[],
+  name: string,
+  exceptViewId?: string,
+): boolean => {
+  const normalized = name.trim().toLowerCase();
+  return views.some(
+    view =>
+      view.id !== exceptViewId && view.name.trim().toLowerCase() === normalized,
+  );
+};

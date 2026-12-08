@@ -1,0 +1,285 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { SupersetClient, type DataMask } from '@superset-ui/core';
+import type { AnyAction } from 'redux';
+import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
+import { removeDataMask, updateDataMask } from 'src/dataMask/actions';
+import { logEvent } from 'src/logger/actions';
+import {
+  LOG_ACTIONS_DASHBOARD_VIEW_APPLIED,
+  LOG_ACTIONS_DASHBOARD_VIEW_PARTIAL_APPLY,
+} from 'src/logger/LogUtils';
+import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
+import type { RootState } from '../types';
+import type {
+  ResolvedSavedView,
+  SavedView,
+  SavedViewApplySource,
+} from '../components/nativeFilters/FilterBar/SavedViews/types';
+import {
+  getDataMaskForView,
+  getNativeFilterSelections,
+} from '../components/nativeFilters/FilterBar/SavedViews/utils';
+import {
+  DEFAULT_VIEW_BANNER_DISMISSED,
+  PARTIAL_APPLY_DISMISSED,
+  SAVED_VIEW_ACTIVATED,
+  SAVED_VIEW_REMOVED,
+  SAVED_VIEW_UPSERTED,
+  SAVED_VIEWS_LOADED,
+  type SavedViewsAction,
+} from '../reducers/savedViews';
+
+type SavedViewsThunk<R = void> = ThunkAction<
+  Promise<R>,
+  RootState,
+  unknown,
+  AnyAction
+>;
+
+const endpoint = (dashboardId: number, suffix = '') =>
+  `/api/v1/dashboard/${dashboardId}/saved_views/${suffix}`;
+
+export async function fetchSavedViews(
+  dashboardId: number,
+  signal?: AbortSignal,
+): Promise<{ views: SavedView[]; maxCount: number }> {
+  const { json } = await SupersetClient.get({
+    endpoint: endpoint(dashboardId),
+    signal,
+  });
+  return { views: json.result ?? [], maxCount: json.max_count };
+}
+
+export async function fetchResolvedSavedView(
+  dashboardId: number,
+  viewId: string,
+  signal?: AbortSignal,
+): Promise<ResolvedSavedView> {
+  const { json } = await SupersetClient.get({
+    endpoint: endpoint(dashboardId, `${viewId}/resolved`),
+    signal,
+  });
+  return json.result;
+}
+
+/**
+ * The user's default view of a dashboard with its selections resolved, or
+ * null when there is none. The list is returned too, so it isn't fetched
+ * twice while the dashboard loads.
+ */
+export async function fetchDefaultSavedView(
+  dashboardId: number,
+  signal?: AbortSignal,
+): Promise<{
+  views: SavedView[];
+  maxCount: number;
+  resolved: ResolvedSavedView | null;
+}> {
+  const { views, maxCount } = await fetchSavedViews(dashboardId, signal);
+  const defaultView = views.find(view => view.is_default);
+  const resolved = defaultView
+    ? await fetchResolvedSavedView(dashboardId, defaultView.id, signal)
+    : null;
+  return { views, maxCount, resolved };
+}
+
+export const savedViewsLoaded = (
+  dashboardId: number,
+  views: SavedView[],
+  maxCount: number,
+): SavedViewsAction => ({
+  type: SAVED_VIEWS_LOADED,
+  dashboardId,
+  views,
+  maxCount,
+});
+
+export const savedViewActivated = (
+  dashboardId: number,
+  resolved: ResolvedSavedView | null,
+  openedWithDefault = false,
+): SavedViewsAction => ({
+  type: SAVED_VIEW_ACTIVATED,
+  dashboardId,
+  viewId: resolved?.view.id ?? null,
+  openedWithDefault,
+  partialApply:
+    resolved && resolved.skipped.length
+      ? {
+          viewId: resolved.view.id,
+          viewName: resolved.view.name,
+          skipped: resolved.skipped,
+        }
+      : null,
+});
+
+export const dismissDefaultViewBanner = (): SavedViewsAction => ({
+  type: DEFAULT_VIEW_BANNER_DISMISSED,
+});
+
+export const dismissPartialApply = (): SavedViewsAction => ({
+  type: PARTIAL_APPLY_DISMISSED,
+});
+
+/** Log that a view was applied, and which of its selections were skipped. */
+export const logViewApplied =
+  (
+    dashboardId: number,
+    resolved: ResolvedSavedView,
+    applySource: SavedViewApplySource,
+  ) =>
+  (dispatch: ThunkDispatch<RootState, unknown, AnyAction>) => {
+    // IDs and counts only: filter values never go into an event.
+    const payload = {
+      dashboard_id: dashboardId,
+      view_id: resolved.view.id,
+      apply_source: applySource,
+    };
+    dispatch(logEvent(LOG_ACTIONS_DASHBOARD_VIEW_APPLIED, payload));
+    if (resolved.skipped.length) {
+      dispatch(
+        logEvent(LOG_ACTIONS_DASHBOARD_VIEW_PARTIAL_APPLY, {
+          ...payload,
+          skipped_count: resolved.skipped.length,
+        }),
+      );
+    }
+  };
+
+/** Replace every native filter's applied selection, as a filter change. */
+const applySelections =
+  (selections: Record<string, DataMask>) =>
+  (
+    dispatch: ThunkDispatch<RootState, unknown, AnyAction>,
+    getState: () => RootState,
+  ) => {
+    const masks = getDataMaskForView(
+      getState().nativeFilters.filters,
+      selections,
+    );
+    // A shared link's state must not be re-applied over the chosen view.
+    releaseFilterKeyPublish();
+    Object.entries(masks).forEach(([filterId, mask]) => {
+      // Remove first: updateDataMask merges rather than replaces.
+      dispatch(removeDataMask(filterId));
+      dispatch(updateDataMask(filterId, mask));
+    });
+  };
+
+export const loadSavedViews =
+  (dashboardId: number): SavedViewsThunk =>
+  async (dispatch, getState) => {
+    const state = getState().dashboardSavedViews;
+    if (state?.loaded && state.dashboardId === dashboardId) return;
+    const { views, maxCount } = await fetchSavedViews(dashboardId);
+    dispatch(savedViewsLoaded(dashboardId, views, maxCount));
+  };
+
+export const applySavedView =
+  (dashboardId: number, viewId: string): SavedViewsThunk<ResolvedSavedView> =>
+  async dispatch => {
+    const resolved = await fetchResolvedSavedView(dashboardId, viewId);
+    dispatch(applySelections(resolved.data_mask));
+    dispatch(savedViewActivated(dashboardId, resolved));
+    dispatch(logViewApplied(dashboardId, resolved, 'picker'));
+    return resolved;
+  };
+
+export const applyDashboardDefault =
+  (dashboardId: number): SavedViewsThunk =>
+  async dispatch => {
+    dispatch(applySelections({}));
+    dispatch(savedViewActivated(dashboardId, null));
+  };
+
+const putView = async (
+  dashboardId: number,
+  viewId: string,
+  payload: Record<string, unknown>,
+): Promise<SavedView> => {
+  const { json } = await SupersetClient.put({
+    endpoint: endpoint(dashboardId, viewId),
+    jsonPayload: payload,
+  });
+  return json.result;
+};
+
+/** Save the applied filters as a new view and make it the current one. */
+export const createSavedView =
+  (
+    dashboardId: number,
+    name: string,
+    isDefault: boolean,
+  ): SavedViewsThunk<SavedView> =>
+  async (dispatch, getState) => {
+    const { nativeFilters, dataMask } = getState();
+    const { json } = await SupersetClient.post({
+      endpoint: endpoint(dashboardId),
+      jsonPayload: {
+        name,
+        is_default: isDefault,
+        data_mask: getNativeFilterSelections(nativeFilters.filters, dataMask),
+      },
+    });
+    const view: SavedView = json.result;
+    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    dispatch({
+      type: SAVED_VIEW_ACTIVATED,
+      dashboardId,
+      viewId: view.id,
+    });
+    return view;
+  };
+
+/** Replace a view's selections with the applied filters. */
+export const updateSavedViewFilters =
+  (dashboardId: number, viewId: string): SavedViewsThunk<SavedView> =>
+  async (dispatch, getState) => {
+    const { nativeFilters, dataMask } = getState();
+    const view = await putView(dashboardId, viewId, {
+      data_mask: getNativeFilterSelections(nativeFilters.filters, dataMask),
+    });
+    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+    if (getState().dashboardSavedViews?.partialApply?.viewId === viewId) {
+      dispatch(dismissPartialApply());
+    }
+    return view;
+  };
+
+export const renameSavedView =
+  (dashboardId: number, viewId: string, name: string): SavedViewsThunk =>
+  async dispatch => {
+    const view = await putView(dashboardId, viewId, { name });
+    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+  };
+
+export const setDefaultSavedView =
+  (dashboardId: number, viewId: string, isDefault: boolean): SavedViewsThunk =>
+  async dispatch => {
+    const view = await putView(dashboardId, viewId, { is_default: isDefault });
+    dispatch({ type: SAVED_VIEW_UPSERTED, view });
+  };
+
+export const deleteSavedView =
+  (dashboardId: number, viewId: string): SavedViewsThunk =>
+  async dispatch => {
+    await SupersetClient.delete({ endpoint: endpoint(dashboardId, viewId) });
+    dispatch({ type: SAVED_VIEW_REMOVED, viewId });
+  };

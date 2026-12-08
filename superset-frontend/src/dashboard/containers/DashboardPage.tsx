@@ -60,7 +60,19 @@ import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { sanitizeDocumentTitle } from 'src/utils/sanitizeDocumentTitle';
 import { setDatasetsStatus } from 'src/dashboard/actions/dashboardState';
-import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
+import {
+  DASHBOARD_HEADER_ID,
+  DashboardStandaloneMode,
+} from 'src/dashboard/util/constants';
+import {
+  fetchDefaultSavedView,
+  logViewApplied,
+  savedViewActivated,
+  savedViewsLoaded,
+} from 'src/dashboard/actions/savedViews';
+import type { ResolvedSavedView } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/types';
+import { isCurrentUserBot } from 'src/utils/isBot';
+import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import {
   fetchFilterValue,
   fetchPermalinkValue,
@@ -102,7 +114,9 @@ import SyncDashboardState, {
 import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
 import {
   DataMaskStateWithId,
+  FeatureFlag,
   Filter,
+  isFeatureEnabled,
   PartialFilters,
   SupersetApiError,
 } from '@superset-ui/core';
@@ -425,6 +439,35 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               []) as FilterConfigEntry[],
           }) ?? dataMask;
       }
+      // A personal default view wins over the last used selections. Reports,
+      // alerts and thumbnails render as a real user in a headless browser, so
+      // they never get that user's personal view.
+      let defaultView: ResolvedSavedView | null = null;
+      if (
+        !opensWithLinkFilters &&
+        userId != null &&
+        isFeatureEnabled(FeatureFlag.DashboardSavedViews) &&
+        !isEmbedded() &&
+        !isCurrentUserBot() &&
+        Number(getUrlParam(URL_PARAMS.standalone)) !==
+          DashboardStandaloneMode.Report
+      ) {
+        try {
+          const { views, maxCount, resolved } = await fetchDefaultSavedView(
+            id,
+            controller.signal,
+          );
+          if (cancelled) return null;
+          dispatch(savedViewsLoaded(id, views, maxCount));
+          if (resolved) {
+            defaultView = resolved;
+            dataMask = resolved.data_mask as DataMaskStateWithId;
+          }
+        } catch {
+          // The dashboard opens without the default view rather than failing.
+          if (cancelled) return null;
+        }
+      }
       if (isOldRison) {
         // Normalize legacy `currentState` → `filterState`. Pre-2021 URLs stored
         // per-filter selections under `currentState`; modern dataMask uses
@@ -503,6 +546,10 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       if (readyToRender) {
         setFilterPersistence({ dashboardId: id, suspended: true });
         hydrateWithState({ dataMask, activeTabs, chartStates, anchor });
+        if (defaultView) {
+          dispatch(savedViewActivated(id, defaultView, true));
+          dispatch(logViewApplied(id, defaultView, 'default_on_load'));
+        }
       }
       return null;
     }

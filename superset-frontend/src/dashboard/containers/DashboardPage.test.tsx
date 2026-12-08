@@ -1461,3 +1461,162 @@ test('a version preview never saves its filters, even after it closes', async ()
     });
   });
 });
+
+const SAVED_VIEW_ID = '33333333-3333-3333-3333-333333333333';
+const savedViewMask = {
+  'NATIVE_FILTER-region': {
+    id: 'NATIVE_FILTER-region',
+    filterState: { value: ['APAC'] },
+    extraFormData: { filters: [{ col: 'region', op: 'IN', val: ['APAC'] }] },
+  },
+};
+const defaultSavedView = {
+  id: SAVED_VIEW_ID,
+  name: 'APAC weekly',
+  is_default: true,
+  data_mask: savedViewMask,
+  filter_names: {},
+  changed_on: null,
+};
+
+const mockSavedViewsApi = (views = [defaultSavedView]) =>
+  jest.spyOn(SupersetClient, 'get').mockImplementation((async ({
+    endpoint,
+  }: {
+    endpoint: string;
+  }) => {
+    if (endpoint.endsWith(`/saved_views/${SAVED_VIEW_ID}/resolved`)) {
+      return {
+        json: {
+          result: {
+            view: defaultSavedView,
+            data_mask: savedViewMask,
+            skipped: [],
+          },
+        },
+      };
+    }
+    if (endpoint.endsWith('/saved_views/')) {
+      return { json: { result: views, count: views.length, max_count: 25 } };
+    }
+    throw new Error(`Unexpected request ${endpoint}`);
+  }) as unknown as typeof SupersetClient.get);
+
+const renderSignedIn = (
+  store = createStore(
+    {
+      user: { userId: 1 },
+      dashboardInfo: { id: 1, metadata: {} },
+      dashboardState: { sliceIds: [] },
+      nativeFilters: { filters: {} },
+      dataMask: {},
+    },
+    reducerIndex,
+  ),
+) => {
+  render(
+    <Suspense fallback="loading">
+      <DashboardPage idOrSlug="1" />
+    </Suspense>,
+    { useRedux: true, useRouter: true, store },
+  );
+  return store;
+};
+
+test('a plain link opens with the user default saved view', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  mockSavedViewsApi();
+  const store = renderSignedIn();
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: savedViewMask }),
+    );
+  });
+  expect(
+    (store.getState() as unknown as RootState).dashboardSavedViews,
+  ).toEqual(
+    expect.objectContaining({
+      activeViewId: SAVED_VIEW_ID,
+      openedWithDefault: true,
+      partialApply: null,
+    }),
+  );
+  window.featureFlags = {};
+});
+
+test('a link with filter state never applies the default saved view', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  const get = mockSavedViewsApi();
+  const permalinkMask = {
+    'NATIVE_FILTER-region': {
+      id: 'NATIVE_FILTER-region',
+      filterState: { value: ['EMEA'] },
+    },
+  };
+  mockFetchPermalinkValue.mockResolvedValue({
+    state: { dataMask: permalinkMask },
+  });
+  mockGetUrlParam.mockImplementation((param: { name: string }) =>
+    param.name === 'permalink_key' ? 'perma' : null,
+  );
+  const store = renderSignedIn();
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: permalinkMask }),
+    );
+  });
+  expect(get).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: expect.stringContaining('saved_views'),
+    }),
+  );
+  expect(
+    (store.getState() as unknown as RootState).dashboardSavedViews
+      ?.activeViewId,
+  ).toBeNull();
+  window.featureFlags = {};
+});
+
+test('report captures never apply a personal default view', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  const get = mockSavedViewsApi();
+  mockGetUrlParam.mockImplementation((param: { name: string }) =>
+    param.name === 'standalone' ? 3 : null,
+  );
+  renderSignedIn();
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: {} }),
+    );
+  });
+  expect(get).not.toHaveBeenCalled();
+  window.featureFlags = {};
+});
+
+test('the default saved view is not looked up when the feature is off', async () => {
+  const get = mockSavedViewsApi();
+  renderSignedIn();
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: {} }),
+    );
+  });
+  expect(get).not.toHaveBeenCalled();
+});
+
+test('the dashboard still opens when the saved views cannot be loaded', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  jest.spyOn(SupersetClient, 'get').mockRejectedValue(new Error('unavailable'));
+  renderSignedIn();
+
+  await waitFor(() => {
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: {} }),
+    );
+  });
+  window.featureFlags = {};
+});
