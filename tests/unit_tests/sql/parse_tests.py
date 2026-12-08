@@ -10533,6 +10533,17 @@ def test_sybase_preserves_quoted_tokens(quoted: str) -> None:
     assert not script.has_mutation()
 
 
+def test_sybase_preserves_quotes_after_empty_statements() -> None:
+    """Empty statements must not interrupt delimiter preservation in ASE batches."""
+    dialect = SQLGLOT_DIALECTS["sybase"]
+    statements = sqlglot.parse(';SELECT "a""b";;SELECT [value];', dialect=dialect)
+
+    assert [
+        statement.sql(dialect=dialect) if statement is not None else None
+        for statement in statements
+    ] == [None, 'SELECT "a""b"', None, "SELECT [value]"]
+
+
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
     "batch",
