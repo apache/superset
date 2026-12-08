@@ -759,8 +759,13 @@ def parse_time_range(value: str) -> str:
     from superset.utils.date_parser import get_since_until
 
     try:
-        get_since_until(time_range=value)
-    # Mixed naive/aware datetimes raise TypeError, years past 9999 OverflowError.
+        since, until = get_since_until(time_range=value)
+        if (
+            since is not None
+            and until is not None
+            and (since.utcoffset() is None) != (until.utcoffset() is None)
+        ):
+            raise ValueError("Time range bounds must both include or omit an offset")
     except (MarshmallowValidationError, ValueError, TypeError, OverflowError) as ex:
         detail = (
             " ".join(str(message) for message in ex.messages)

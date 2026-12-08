@@ -149,8 +149,8 @@ test('should set the data mask to error when the range is incorrect', async () =
   getWrapper({ filterState: { value: [null, null] } });
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
-  const toInput = inputs[1];
+  const [fromInput] = inputs;
+  const [, toInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '20');
@@ -472,7 +472,7 @@ test('should allow decimal input via keyboard', async () => {
   getWrapper(decimalProps);
 
   const inputs = screen.getAllByRole('spinbutton');
-  const fromInput = inputs[0];
+  const [fromInput] = inputs;
 
   await userEvent.clear(fromInput);
   await userEvent.type(fromInput, '2.5');

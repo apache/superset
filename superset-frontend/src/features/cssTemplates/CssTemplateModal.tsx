@@ -83,11 +83,13 @@ const CssTemplateModal: FunctionComponent<CssTemplateModalProps> = ({
   show,
   cssTemplate = null,
 }) => {
-  const [disableSave, setDisableSave] = useState<boolean>(true);
   const [currentCssTemplate, setCurrentCssTemplate] =
     useState<TemplateObject | null>(null);
   const [isHidden, setIsHidden] = useState<boolean>(true);
   const isEditMode = cssTemplate !== null;
+  const disableSave =
+    !currentCssTemplate?.template_name?.trim() ||
+    !currentCssTemplate?.css?.length;
 
   // cssTemplate fetch logic
   const {
@@ -167,17 +169,6 @@ const CssTemplateModal: FunctionComponent<CssTemplateModalProps> = ({
     setCurrentCssTemplate(data);
   };
 
-  const validate = () => {
-    if (
-      currentCssTemplate?.template_name.length &&
-      currentCssTemplate?.css?.length
-    ) {
-      setDisableSave(false);
-    } else {
-      setDisableSave(true);
-    }
-  };
-
   // Initialize
   useEffect(() => {
     if (
@@ -207,14 +198,6 @@ const CssTemplateModal: FunctionComponent<CssTemplateModalProps> = ({
       setCurrentCssTemplate(resource);
     }
   }, [resource]);
-
-  // Validation
-  useEffect(() => {
-    validate();
-  }, [
-    currentCssTemplate ? currentCssTemplate.template_name : '',
-    currentCssTemplate ? currentCssTemplate.css : '',
-  ]);
 
   // Show/hide
   if (isHidden && show) {
