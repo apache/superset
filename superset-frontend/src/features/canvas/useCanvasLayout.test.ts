@@ -180,7 +180,7 @@ test('a conflicting write reloads the canvas and reapplies the gesture', async (
   rerender({ revision: 4 });
 
   await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(2));
-  const retried = fetchMock.callHistory.calls()[1];
+  const [, retried] = fetchMock.callHistory.calls();
   expect(JSON.parse(retried.options.body as string)).toEqual({
     base_revision: 4,
     ops: [{ op: 'place', id: 'kpi', layout: MOVED }],
@@ -693,7 +693,7 @@ test('switching surface drops the revision confirmed on the other one', async ()
   act(() => result.current.place('kpi', MOVED));
 
   await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(2));
-  const draftCall = fetchMock.callHistory.calls()[1];
+  const [, draftCall] = fetchMock.callHistory.calls();
   expect(JSON.parse(draftCall.options.body as string).revision).toBe(0);
 });
 
@@ -749,7 +749,7 @@ test('a write still in flight when the surface changes is dropped', async () => 
   act(() => result.current.place('kpi', MOVED));
 
   await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(2));
-  const draftCall = fetchMock.callHistory.calls()[1];
+  const [, draftCall] = fetchMock.callHistory.calls();
   expect(JSON.parse(draftCall.options.body as string).revision).toBe(0);
   // And the stale revision never surfaced as the draft's own.
   expect(result.current.revision).toBe(1);
