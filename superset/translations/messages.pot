@@ -46,16 +46,10 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
-msgid "Based on the latest 10,000 requests only."
-msgstr ""
-
 msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Could not load usage data: %s"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -70,29 +64,17 @@ msgstr ""
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
-msgid "Event logging to the database is disabled"
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
 msgstr ""
 
-msgid "Last 7 days: %s, %s from cache."
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
-msgid "No chart loads in the last 7 days"
-msgstr ""
-
-msgid "Queries that missed the cache took %s median, %s p90."
-msgstr ""
-
 msgid "Show inner box"
-msgstr ""
-
-msgid "Show last 7 days usage"
-msgstr ""
-
-msgid "Usage data is not available: event logging to the database is disabled"
 msgstr ""
 
 msgid "Violin"
@@ -1538,6 +1520,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -6383,9 +6368,6 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
 msgstr ""
 
-msgid "Duration (in seconds) of the caching timeout for this chart. Set to -1 to bypass the cache. Note this defaults to the dataset's timeout if undefined."
-msgstr ""
-
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
 msgstr ""
 
@@ -8990,6 +8972,9 @@ msgstr ""
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
 msgstr ""
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr ""
 
@@ -11404,6 +11389,9 @@ msgstr ""
 msgid "Partition pruning on %(mapped)s has not been confirmed. Preview its value transform to check it."
 msgstr ""
 
+msgid "Partition time-series options are not yet supported on semantic views. Choose \"Not Time Series\" or use a Line or Bar chart."
+msgstr ""
+
 msgid "Partitions whose height to parent height proportions are below this value are pruned"
 msgstr ""
 
@@ -12311,6 +12299,9 @@ msgid "Remove System Default Theme"
 msgstr ""
 
 msgid "Remove color mapping"
+msgstr ""
+
+msgid "Remove condition"
 msgstr ""
 
 msgid "Remove cross-filter"
@@ -13442,6 +13433,12 @@ msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
@@ -15689,9 +15686,6 @@ msgstr ""
 msgid "The draft changed since your revision; reload it."
 msgstr ""
 
-msgid "The duration of time in seconds before the cache is invalidated. Set to -1 to bypass the cache."
-msgstr ""
-
 msgid "The embedded guest private key could not be read. Provide a PEM private key and its correct passphrase (leave the passphrase empty for an unencrypted key)."
 msgstr ""
 
@@ -16445,6 +16439,9 @@ msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
@@ -18153,6 +18150,9 @@ msgstr ""
 msgid "Use a log scale for the Y-axis"
 msgstr ""
 
+msgid "Use a logarithmic scale for the Y axis"
+msgstr ""
+
 msgid "Use an encrypted connection to the database"
 msgstr ""
 
@@ -19045,6 +19045,9 @@ msgid "Y Axis Format"
 msgstr ""
 
 msgid "Y Axis Label"
+msgstr ""
+
+msgid "Y Axis Log Scale"
 msgstr ""
 
 msgid "Y Axis Minimum Interval"
