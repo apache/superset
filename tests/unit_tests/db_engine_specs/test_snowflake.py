@@ -63,7 +63,9 @@ def catalog_connection_cache(
         engine = mocker.MagicMock()
         engine.url = uri
         engine.connect.return_value.__enter__.return_value.execute.side_effect = (
-            lambda statement: [(name,) for name in visible_catalogs[uri.username]]
+            lambda statement: [
+                SimpleNamespace(name=name) for name in visible_catalogs[uri.username]
+            ]
         )
         return engine
 
@@ -2098,7 +2100,7 @@ def test_unambiguous_catalog_does_not_need_listing(
 
 def test_get_catalog_names_uses_show_databases() -> None:
     """``SHOW DATABASES`` works without a current database on the session,
-    unlike ``information_schema.databases`` (SUPERSET-PYTHON-1DPZ)."""
+    unlike ``information_schema.databases``."""
     from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 
     inspector = mock.MagicMock()
