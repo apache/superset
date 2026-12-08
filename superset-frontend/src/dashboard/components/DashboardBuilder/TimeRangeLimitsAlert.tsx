@@ -242,6 +242,11 @@ const selectChartsChecking = (state: RootState): boolean =>
     hold => hold.status === 'checking',
   );
 
+const selectChartRejected = (state: RootState): boolean =>
+  Object.values(state.timeRangeLimits.charts).some(
+    hold => hold.status === 'rejected',
+  );
+
 const limitRejected = (chart: RootState['charts'][number]) =>
   chart.chartStatus === 'failed' &&
   (chart.queriesResponse?.[0] as JsonObject | undefined)?.errors?.[0]
@@ -300,6 +305,7 @@ export default function TimeRangeLimitsAlert({
     isEqual,
   );
   const chartsSettled = useSelector<RootState, boolean>(selectChartsSettled);
+  const chartRejected = useSelector<RootState, boolean>(selectChartRejected);
   const userApply = useSelector<RootState, TimeRangeUserApply | undefined>(
     state => state.timeRangeLimits.userApply,
   );
@@ -475,13 +481,22 @@ export default function TimeRangeLimitsAlert({
 
   // A time range problem after the user's own Apply or "Use last …" moves
   // focus once to the filter; nothing else after the load's first judgement.
+  // A rejected chart is marked with its filter only when it is checked again,
+  // so after a rejection the applied value failing the reloaded limits is
+  // enough.
   useEffect(() => {
     if (!userApply || mode !== 'on' || filterChecksPending) {
       return;
     }
-    const target = invalidFilters.find(
-      ({ id, value }) => userApply.filters[id] === value,
-    );
+    const applied = ({ id, value }: { id: string; value: string }) =>
+      userApply.filters[id] === value;
+    const target =
+      invalidFilters.find(applied) ??
+      (chartRejected
+        ? filterLimits.find(
+            filter => applied(filter) && checkMessage(checks[filter.id], false),
+          )
+        : undefined);
     if (!target) {
       if (userApply.started && chartsSettled) {
         dispatch(setTimeRangeUserApply(null));

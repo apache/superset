@@ -1210,6 +1210,120 @@ test("a server rejection after the user's Apply filters moves focus once to the 
   }
 });
 
+test('a server rejection under tightened limits moves focus to the filter before any chart check marks it', async () => {
+  prepareLimits();
+  const title = addFilterTitle();
+  try {
+    const store = renderLimitsDashboard(
+      limitsDashboardState({
+        value: 'Last week',
+        dashboard: {
+          ...NO_RULES,
+          max_span: { quantity: 400, time_grain: 'P1D' },
+        },
+      }),
+    );
+    await loadSettled();
+    expect(setDirectPathToChild).not.toHaveBeenCalled();
+
+    act(() => {
+      store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
+      store.dispatch(
+        dataMaskActions.updateDataMask(TIME_FILTER, {
+          extraFormData: { time_range: 'Last year' },
+          filterState: { value: 'Last year' },
+        }),
+      );
+      store.dispatch(holdChart({ signature: '{}', status: 'checking' }));
+      store.dispatch(holdChart({ signature: '{}', status: 'queried' }));
+    });
+    act(() => {
+      store.dispatch(holdChart({ signature: '{}', status: 'rejected' }));
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADING',
+        dashboardId: LIMITS_DASHBOARD_ID,
+        request: 2,
+      });
+    });
+    act(() => {
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADED',
+        request: 2,
+        payload: {
+          global: NO_RULES,
+          dashboard: SPAN_90_DAYS,
+          datasets: [],
+          timezone: 'UTC',
+        },
+      });
+    });
+
+    await waitFor(() =>
+      expect(setDirectPathToChild).toHaveBeenCalledWith([TIME_FILTER]),
+    );
+    expect(store.getState().timeRangeLimits.userApply).toBeUndefined();
+    await pause();
+    expect(setDirectPathToChild).toHaveBeenCalledTimes(1);
+  } finally {
+    title.remove();
+  }
+});
+
+test('limits tightened after an Apply without a server rejection do not move focus', async () => {
+  prepareLimits();
+  const title = addFilterTitle();
+  try {
+    const store = renderLimitsDashboard(
+      limitsDashboardState({
+        value: 'Last week',
+        dashboard: {
+          ...NO_RULES,
+          max_span: { quantity: 400, time_grain: 'P1D' },
+        },
+      }),
+    );
+    await loadSettled();
+
+    act(() => {
+      store.dispatch(setTimeRangeUserApply({ [TIME_FILTER]: 'Last year' }));
+      store.dispatch(
+        dataMaskActions.updateDataMask(TIME_FILTER, {
+          extraFormData: { time_range: 'Last year' },
+          filterState: { value: 'Last year' },
+        }),
+      );
+      store.dispatch(holdChart({ signature: '{}', status: 'checking' }));
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADING',
+        dashboardId: LIMITS_DASHBOARD_ID,
+        request: 2,
+      });
+    });
+    act(() => {
+      store.dispatch({
+        type: 'TIME_RANGE_LIMITS_LOADED',
+        request: 2,
+        payload: {
+          global: NO_RULES,
+          dashboard: SPAN_90_DAYS,
+          datasets: [],
+          timezone: 'UTC',
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls('alert-time-range').length,
+      ).toBeGreaterThan(1),
+    );
+    await pause();
+
+    expect(setDirectPathToChild).not.toHaveBeenCalled();
+  } finally {
+    title.remove();
+  }
+});
+
 test('a server rejection after "Use last 90 days" moves focus to the filter again', async () => {
   prepareLimits();
   const title = addFilterTitle();
