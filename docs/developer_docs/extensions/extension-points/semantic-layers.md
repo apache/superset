@@ -104,6 +104,8 @@ The decorator registers the class in the semantic layers registry, making it ava
 
 The connection form renders fields one per line, in `x-propertyOrder` order (or the schema's property order). A provider can shape the form with optional `x-` keywords on a field's JSON Schema. Each one is a presentation hint only: it changes neither validation nor the configuration Superset stores, and a host that does not know a hint ignores it.
 
+Two defaults apply with or without hints: `integer` and `number` fields render as a numeric input (showing the schema default until the user changes it) rather than a slider, and an input without `examples` has no placeholder.
+
 | Keyword | Value | Effect |
 |---|---|---|
 | `examples` | list | The first entry is the input's placeholder, shown as "e.g. …". Without it the input has no placeholder. |
@@ -112,9 +114,9 @@ The connection form renders fields one per line, in `x-propertyOrder` order (or 
 | `x-help-visible` | `true` | Shows the description below the field instead of in a tooltip. Use it when the field can't be filled in without reading it. PEM fields (`x-input-type: "pem"`) always show it. |
 | `x-row` | string | Fields with the same value sit side by side, at the position of the first of them. Keep a row to two or three short fields. |
 | `x-advanced` | `true` | Moves the field into a collapsed "Advanced settings" section after the other fields. The section opens by itself when one of its fields has a validation error. Use it for fields most users leave at their defaults. |
-| `x-hidden` | `true` | The field is not rendered. A value already in the configuration (for example from an older form, or set by an API client) is kept and saved unchanged. Don't hide a required field that has no default. |
-| `x-unit` | string | For `integer` and `number` fields: shown after the input, for example `seconds`. `seconds`, `minutes`, `hours`, `days`, `rows` and `pages` are translated; any other value is shown as is. These fields render as a numeric input rather than a slider. A nullable number (`int \| None`, an `anyOf` in JSON Schema) is not covered: give it a default instead. |
-| `x-pending` | object | For `x-dynamic` fields: a placeholder for each entry in `x-dependsOn`. Until its inputs are filled the field shows as a disabled list with the placeholder for the first missing input, for example "Enter an access token first". |
+| `x-hidden` | `true` | The field is not rendered. A value already in the configuration (for example from an older form, or set by an API client) is kept and saved unchanged. Hidden fields are still validated, so a hidden field must accept every value it may already hold, and a required one needs a default. Don't hide `x-dynamic` or `readOnly` fields: the form clears a dynamic field when its inputs change, and a read-only default is only written while its field is shown. A hidden `const` field works as usual. |
+| `x-unit` | string | For `integer` and `number` fields: shown after the input, for example `seconds`. `seconds`, `minutes`, `hours`, `days`, `rows` and `pages` are translated; any other value is shown as is. A nullable number (`int \| None`, an `anyOf` in JSON Schema) is not covered: give it a default instead. |
+| `x-pending` | object | For `x-dynamic` string fields: a placeholder for each entry in `x-dependsOn`. While an input is missing and the provider has returned no options, the field shows as a disabled list with the placeholder for the first missing input, for example "Enter an access token first"; a stored value stays visible. Once the inputs are filled the field works as before, including manual entry while options load. |
 
 With Pydantic, set the hints through `json_schema_extra`:
 
@@ -133,8 +135,8 @@ class MyConfig(BaseModel):
         examples=["ANALYTICS_WH"],
         json_schema_extra={"x-row": "compute"},
     )
-    role: str | None = Field(
-        default=None,
+    role: str = Field(
+        default="",
         title="Role",
         json_schema_extra={"x-row": "compute"},
     )

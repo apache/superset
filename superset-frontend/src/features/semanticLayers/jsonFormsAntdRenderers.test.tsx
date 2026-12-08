@@ -460,6 +460,51 @@ test('bounded numbers use an input with a unit instead of a slider', async () =>
   );
 });
 
+test('an untouched number shows its schema default', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      timeout: { type: 'integer', title: 'Timeout', default: 30 },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('spinbutton', { name: 'Timeout' })).toHaveValue('30');
+});
+
+test('clearing a nullable number stores null', async () => {
+  const { onChange } = renderForm(
+    {
+      type: 'object',
+      properties: {
+        limit: { type: ['integer', 'null'], title: 'Limit' },
+      },
+    } as JsonSchema,
+    { limit: 5 },
+  );
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Limit' }), {
+    target: { value: '' },
+  });
+  await waitFor(() =>
+    expect(onChange.mock.calls.at(-1)[0].data).toEqual({ limit: null }),
+  );
+});
+
+test('x-help-visible also shows help under a named-option select', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      region: {
+        type: 'string',
+        title: 'Region',
+        enum: ['a', 'b'],
+        'x-enumNames': ['Region A', 'Region B'],
+        description: 'Pick the region of your account.',
+        'x-help-visible': true,
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getByText('Pick the region of your account.')).toBeVisible();
+});
+
 test('fields sharing an x-row render side by side', () => {
   renderForm({
     type: 'object',
@@ -541,7 +586,9 @@ test('advanced settings open when one of their fields has an error', async () =>
   );
 });
 
-test('advanced settings stay closed while errors are hidden', () => {
+test('advanced settings open on an error even while errors are hidden', async () => {
+  // The modal disables saving while errors exist, so it never reaches
+  // ValidateAndShow with an error to show.
   render(
     <JsonForms
       schema={advancedSchema}
@@ -552,7 +599,37 @@ test('advanced settings stay closed while errors are hidden', () => {
       validationMode="ValidateAndHide"
     />,
   );
-  expect(screen.queryByRole('textbox', { name: 'Host' })).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Host' })).toBeVisible(),
+  );
+});
+
+test('advanced settings open for an error inside a nested advanced object', async () => {
+  const nestedSchema = {
+    type: 'object',
+    properties: {
+      token: { type: 'string', title: 'Token' },
+      proxy: {
+        type: 'object',
+        title: 'Proxy',
+        'x-advanced': true,
+        properties: { url: { type: 'string', title: 'URL' } },
+        required: ['url'],
+      },
+    },
+  } as JsonSchema;
+  render(
+    <JsonForms
+      schema={nestedSchema}
+      uischema={buildUiSchema(nestedSchema)}
+      data={{ token: 'synthetic', proxy: {} }}
+      renderers={renderers}
+      cells={cellRegistryEntries}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'URL' })).toBeVisible(),
+  );
 });
 
 test('a description that repeats the label shows no tooltip icon', () => {
@@ -628,6 +705,43 @@ test('a discovered list waits as a disabled select until its inputs are filled',
   expect(
     screen.queryByRole('textbox', { name: 'Account' }),
   ).not.toBeInTheDocument();
+});
+
+test('a pending list keeps showing a stored value', () => {
+  renderForm(
+    {
+      type: 'object',
+      properties: {
+        service_token: { type: 'string', title: 'Service token' },
+        account_id: {
+          type: 'string',
+          title: 'Account',
+          'x-dynamic': true,
+          'x-dependsOn': ['service_token'],
+          'x-pending': { service_token: 'Enter a service token first' },
+        },
+      },
+    } as JsonSchema,
+    { account_id: 'acct_1' },
+  );
+  expect(screen.getByRole('combobox', { name: 'Account' })).toBeDisabled();
+  expect(screen.getByText('acct_1')).toBeInTheDocument();
+});
+
+test('a field never waits for its own value', () => {
+  renderForm({
+    type: 'object',
+    properties: {
+      mode: {
+        type: 'string',
+        title: 'Mode',
+        'x-dynamic': true,
+        'x-dependsOn': ['mode'],
+        'x-pending': { mode: 'Waiting' },
+      },
+    },
+  } as JsonSchema);
+  expect(screen.getByRole('textbox', { name: 'Mode' })).toBeEnabled();
 });
 
 test('a pending list names the first missing input', () => {

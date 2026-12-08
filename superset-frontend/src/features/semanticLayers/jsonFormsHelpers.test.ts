@@ -115,10 +115,9 @@ test('buildUiSchema respects x-propertyOrder and includes placeholders/tooltips'
   expect(uiSchema.elements[1].scope).toBe('#/properties/database');
   expect(uiSchema.elements[1].options).toEqual({
     placeholderText: 'e.g. examples',
-    tooltip: 'Target database',
   });
-  expect(uiSchema.elements[1].formItemProps).toMatchObject({
-    tooltip: { title: 'Target database' },
+  expect(uiSchema.elements[1].formItemProps).toEqual({
+    tooltip: 'Target database',
   });
 });
 
@@ -131,6 +130,8 @@ type UiNode = {
 };
 const elementsOf = (ui: UISchemaElement | undefined) =>
   (ui as unknown as UiNode).elements ?? [];
+const columnsOf = (node: UiNode) =>
+  (node as { layoutProps?: { columns: number } }).layoutProps?.columns;
 
 test('buildUiSchema groups x-row fields and moves x-advanced fields last', () => {
   const schema = {
@@ -156,6 +157,9 @@ test('buildUiSchema groups x-row fields and moves x-advanced fields last', () =>
   expect(elementsOf(elements[0] as UISchemaElement).map(e => e.scope)).toEqual([
     '#/properties/role',
     '#/properties/warehouse',
+  ]);
+  expect(elementsOf(elements[0] as UISchemaElement).map(columnsOf)).toEqual([
+    12, 12,
   ]);
   expect(elements[2].options?.advanced).toBe(true);
   const advanced = elementsOf(elements[2] as UISchemaElement);
@@ -206,9 +210,7 @@ test('buildUiSchema keeps visible help only for fields that need it', () => {
   expect(elements[0].formItemProps).toEqual({ extra: 'Paste it' });
   expect(elements[0].options?.tooltip).toBeUndefined();
   expect(elements[1].formItemProps).toEqual({ extra: 'Shown below the field' });
-  expect(elements[2].formItemProps).toMatchObject({
-    tooltip: { title: 'In a tooltip' },
-  });
+  expect(elements[2].formItemProps).toEqual({ tooltip: 'In a tooltip' });
 });
 
 test('buildUiSchema drops the tooltip when x-tooltip is false', () => {
@@ -223,8 +225,33 @@ test('buildUiSchema drops the tooltip when x-tooltip is false', () => {
     },
   } as JsonSchema;
   const [element] = elementsOf(buildUiSchema(schema));
-  expect(element.options?.tooltip).toBeUndefined();
-  expect(element.formItemProps?.tooltip).toBeUndefined();
+  expect(element.formItemProps).toBeUndefined();
+});
+
+test('buildUiSchema shares a three-field row evenly', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      a: { type: 'string', 'x-row': 'r' },
+      b: { type: 'string', 'x-row': 'r' },
+      c: { type: 'string', 'x-row': 'r' },
+    },
+  } as JsonSchema;
+  const [row] = elementsOf(buildUiSchema(schema));
+  expect(elementsOf(row as UISchemaElement).map(columnsOf)).toEqual([8, 8, 8]);
+});
+
+test('buildUiSchema keeps a hidden const so its value is still written', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      kind: { const: 'token', 'x-hidden': true },
+      token: { type: 'string' },
+    },
+  } as JsonSchema;
+  expect(
+    elementsOf(buildUiSchema(schema)).map(element => element.scope),
+  ).toEqual(['#/properties/kind', '#/properties/token']);
 });
 
 test('buildUiSchema leaves x-hidden fields out of the form', () => {

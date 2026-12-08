@@ -18,6 +18,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { isEqual } from 'lodash-es';
+import type { ErrorObject } from 'ajv';
 import { t } from '@apache-superset/core/translation';
 import { css, type SupersetTheme } from '@apache-superset/core/theme';
 import { Collapse, FormItem, Select } from '@superset-ui/core/components';
@@ -90,7 +91,7 @@ type FieldSchema = JsonSchema & {
 };
 
 /** Descriptions go into the label tooltip unless the field can't be filled without them. */
-export function showsHelp(schema: JsonSchema): boolean {
+function showsHelp(schema: JsonSchema): boolean {
   const field = schema as FieldSchema;
   return field['x-help-visible'] === true || field['x-input-type'] === 'pem';
 }
@@ -113,7 +114,7 @@ function tooltipOf(schema: JsonSchema): string | undefined {
 }
 
 /** Label tooltip with the info icon the database form uses. */
-export function infoTooltip(title: unknown) {
+function labelTooltip(title: unknown) {
   return typeof title === 'string' && title
     ? { title, icon: <Icons.InfoCircleOutlined iconSize="s" /> }
     : undefined;
@@ -122,7 +123,7 @@ export function infoTooltip(title: unknown) {
 function helpProps(schema: JsonSchema) {
   return showsHelp(schema)
     ? { extra: schema.description }
-    : { tooltip: infoTooltip(tooltipOf(schema)) };
+    : { tooltip: labelTooltip(tooltipOf(schema)) };
 }
 
 /** Only collapse a nullable password, not a genuine choice of auth methods. */
@@ -326,6 +327,35 @@ export function areDependenciesSatisfied(
   });
 }
 
+function firstMissingDependency(
+  dependencies: string[],
+  data: Record<string, unknown>,
+  schema?: JsonSchema,
+): string | undefined {
+  return dependencies.find(
+    dep => !areDependenciesSatisfied([dep], data, schema),
+  );
+}
+
+/** A dynamic list that can't be discovered yet; any stored value stays visible. */
+function PendingSelect(props: ControlProps & { placeholder: string }) {
+  return (
+    <FormItem
+      label={props.label}
+      required={props.required}
+      {...helpProps(props.schema)}
+    >
+      <Select
+        ariaLabel={props.label || undefined}
+        value={(props.data as string | number | undefined) ?? undefined}
+        options={[]}
+        disabled
+        placeholder={props.placeholder}
+      />
+    </FormItem>
+  );
+}
+
 /**
  * Renderer for fields marked `x-dynamic` in the JSON Schema.
  * Shows a loading spinner inside the input while the schema is being
@@ -384,38 +414,24 @@ export function DynamicFieldControl(props: ControlProps) {
   );
 
   // ``x-pending``: until its inputs are filled, a discovered list shows as
-  // a disabled select that says which input it is waiting for.
+  // a disabled select that says which input it is waiting for. Once the
+  // inputs are filled the field behaves as before, so manual entry still
+  // works while discovery runs.
   const pending = (props.schema as FieldSchema)['x-pending'];
   const missingDep =
     pending && Array.isArray(deps) && !enumValues?.length
-      ? (deps as string[]).find(
-          dep =>
-            !areDependenciesSatisfied(
-              [dep],
-              (cfgData as Record<string, unknown>) ?? {},
-              props.rootSchema,
-            ),
+      ? firstMissingDependency(
+          (deps as string[]).filter(dep => dep !== fieldName),
+          (cfgData as Record<string, unknown>) ?? {},
+          props.rootSchema,
         )
       : undefined;
-  if (pending && (missingDep || (refreshing && !enumValues?.length))) {
+  if (pending && missingDep) {
     return (
-      <FormItem
-        label={props.label}
-        required={props.required}
-        {...helpProps(props.schema)}
-      >
-        <Select
-          ariaLabel={props.label || undefined}
-          options={[]}
-          disabled
-          loading={refreshing}
-          placeholder={
-            missingDep
-              ? (pending[missingDep] ?? t('Not available yet'))
-              : t('Loading...')
-          }
-        />
-      </FormItem>
+      <PendingSelect
+        {...props}
+        placeholder={pending[missingDep] ?? t('Not available yet')}
+      />
     );
   }
 
@@ -507,11 +523,8 @@ function EnumNamesControl(props: ControlProps) {
     [enumValues, enumNames],
   );
 
-  const tooltip = (props.uischema?.options as Record<string, unknown>)
-    ?.tooltip as string | undefined;
-
   return (
-    <FormItem label={props.label} tooltip={infoTooltip(tooltip)}>
+    <FormItem label={props.label} {...helpProps(props.schema)}>
       <Select
         ariaLabel={props.label || undefined}
         value={props.data ?? undefined}
@@ -592,11 +605,8 @@ export function MultiEnumControl(props: ControlProps) {
 
   const value = Array.isArray(props.data) ? (props.data as unknown[]) : [];
 
-  const tooltip = (props.uischema?.options as Record<string, unknown>)
-    ?.tooltip as string | undefined;
-
   return (
-    <FormItem label={props.label} tooltip={infoTooltip(tooltip)}>
+    <FormItem label={props.label} {...helpProps(props.schema)}>
       <Select
         ariaLabel={props.label || undefined}
         mode="multiple"
@@ -649,6 +659,13 @@ const unitLabel = (unit: string) =>
     pages: t('pages'),
   })[unit] ?? unit;
 
+/** A cleared nullable number stores null; any other cleared number is removed. */
+function clearedNumber(schema: JsonSchema): null | undefined {
+  return Array.isArray(schema.type) && schema.type.includes('null')
+    ? null
+    : undefined;
+}
+
 /** Numbers render as a full-width input with an optional unit, never as a slider. */
 export function NumberControl(props: ControlProps) {
   const schema = props.schema as FieldSchema;
@@ -665,13 +682,15 @@ export function NumberControl(props: ControlProps) {
       <InputNumber
         aria-label={props.label || undefined}
         css={{ width: '100%' }}
-        value={typeof props.data === 'number' ? props.data : undefined}
-        min={
-          schema.minimum ??
-          (typeof schema.exclusiveMinimum === 'number'
-            ? schema.exclusiveMinimum
-            : undefined)
+        // JSON Forms doesn't write defaults into the data; show them anyway.
+        value={
+          typeof props.data === 'number'
+            ? props.data
+            : props.data === undefined && typeof schema.default === 'number'
+              ? schema.default
+              : undefined
         }
+        min={schema.minimum}
         max={schema.maximum}
         precision={schema.type === 'integer' ? 0 : undefined}
         placeholder={exampleOf(schema) || undefined}
@@ -680,7 +699,7 @@ export function NumberControl(props: ControlProps) {
         onChange={value =>
           props.handleChange(
             props.path,
-            typeof value === 'number' ? value : undefined,
+            typeof value === 'number' ? value : clearedNumber(schema),
           )
         }
       />
@@ -705,6 +724,14 @@ function scopeField(element: UISchemaElement): string | undefined {
   return typeof scope === 'string' ? scope.split('/').pop() : undefined;
 }
 
+/** The top-level property an AJV error belongs to. */
+function topLevelFieldOf(error: ErrorObject): string {
+  return (
+    error.instancePath.split('/')[1] ||
+    ((error.params as { missingProperty?: string })?.missingProperty ?? '')
+  );
+}
+
 function fieldsOf(elements: UISchemaElement[]): string[] {
   return elements.flatMap(element =>
     'elements' in element
@@ -713,16 +740,16 @@ function fieldsOf(elements: UISchemaElement[]): string[] {
   );
 }
 
-// Doubled class: aligns the section with the fields above it even inside
-// modals that pad every collapse body.
+// Lines the section up with the fields above it. The doubled class outranks
+// antd's own collapse padding and that of modals that pad every collapse;
+// child combinators keep it off any collapse nested inside the section.
 const advancedStyles = (theme: SupersetTheme) => css`
-  && .ant-collapse-header {
+  && > .ant-collapse-item > .ant-collapse-header {
     padding-inline: 0;
     color: ${theme.colorTextSecondary};
   }
-  && .ant-collapse-body {
+  && > .ant-collapse-item > .ant-collapse-panel > .ant-collapse-body {
     padding-inline: 0;
-    padding-top: ${theme.sizeUnit * 2}px;
   }
 `;
 
@@ -738,14 +765,11 @@ export function AdvancedLayout({
   const { core } = useJsonForms();
   const { elements } = uischema as Layout;
   const fields = useMemo(() => fieldsOf(elements), [elements]);
-  const hasError =
-    core?.validationMode === 'ValidateAndShow' &&
-    (core.errors ?? []).some(error => {
-      const field =
-        (error.params as { missingProperty?: string })?.missingProperty ??
-        error.instancePath.split('/')[1];
-      return fields.includes(field);
-    });
+  // Any validation mode: the host may disable saving while errors exist,
+  // so waiting for errors to be shown would leave the cause hidden.
+  const hasError = (core?.errors ?? []).some(error =>
+    fields.includes(topLevelFieldOf(error)),
+  );
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (hasError) setOpen(true);
@@ -780,6 +804,7 @@ export function AdvancedLayout({
   );
 }
 const advancedEntry = {
+  // Rank 10 beats the vendor Group layout (2).
   tester: rankWith(
     10,
     and(uiTypeIs('Group'), (ui: UISchemaElement) => !!ui.options?.advanced),
@@ -856,13 +881,19 @@ function controlFor(key: string, prop: FieldSchema): UISchemaElement {
   const options: Record<string, unknown> = {};
   const placeholder = exampleOf(prop);
   if (placeholder) options.placeholderText = placeholder;
+  // Our renderers add help themselves; this plain-data copy is for the
+  // vendor ones (booleans, plain enums, auth choices).
   const tooltip = tooltipOf(prop);
-  if (tooltip && !showsHelp(prop)) options.tooltip = tooltip;
+  const formItemProps = showsHelp(prop)
+    ? { extra: prop.description }
+    : tooltip
+      ? { tooltip }
+      : undefined;
   return {
     type: 'Control',
     scope: `#/properties/${key}`,
     ...(Object.keys(options).length > 0 ? { options } : {}),
-    ...(prop.description ? { formItemProps: helpProps(prop) } : {}),
+    ...(formItemProps ? { formItemProps } : {}),
   } as UISchemaElement;
 }
 
@@ -886,6 +917,14 @@ function withRows(
         elements: rowElements,
       } as UISchemaElement);
     }
+  }
+  for (const row of rows.values()) {
+    if (row.length < 2) continue;
+    // Share the row evenly; the vendor layout defaults to half width each.
+    const columns = Math.floor(24 / row.length);
+    row.forEach(control =>
+      Object.assign(control, { layoutProps: { columns } }),
+    );
   }
   return elements.map(element =>
     'elements' in element && (element as Layout).elements.length === 1
@@ -912,7 +951,8 @@ export function buildUiSchema(schema: JsonSchema): UISchemaElement | undefined {
     key =>
       typeof properties[key] === 'object' &&
       properties[key] !== null &&
-      !properties[key]['x-hidden'],
+      // A hidden const still has to mount to write its value.
+      (!properties[key]['x-hidden'] || 'const' in properties[key]),
   );
   const main = keys.filter(key => !properties[key]['x-advanced']);
   const advanced = keys.filter(key => properties[key]['x-advanced']);
