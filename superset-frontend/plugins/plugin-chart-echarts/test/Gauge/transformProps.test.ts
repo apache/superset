@@ -999,10 +999,13 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
     return (result.echartOptions as any).series[0];
   };
 
-  test('preserves the exact legacy radius when showAxisLabel is true or omitted', () => {
+  test('preserves the exact legacy radius when showAxisLabel is true, omitted, or null', () => {
     const legacySeries = getGaugeSeries();
     const explicitTrueSeries = getGaugeSeries({ showAxisLabel: true });
     const undefinedSeries = getGaugeSeries({ showAxisLabel: undefined });
+    const nullSeries = getGaugeSeries({
+      showAxisLabel: null as unknown as boolean,
+    });
 
     // For width=800, height=600, fontSize=14, min=0, max=100, splitNumber=10:
     // axisLabelLength=2, axisLineWidth=14, axisTickLength=3.5
@@ -1014,6 +1017,8 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
     expect(legacySeries.radius).toBeCloseTo(expectedLegacyRadius, 5);
     expect(explicitTrueSeries.radius).toBe(legacySeries.radius);
     expect(undefinedSeries.radius).toBe(legacySeries.radius);
+    expect(nullSeries.axisLabel.show).toBe(true);
+    expect(nullSeries.radius).toBe(legacySeries.radius);
   });
 
   test('expands radius with minimal ticksFromLine margin when showAxisLabel, showSplitLine, and showAxisTick are false, preserving center, detail, and title', () => {
@@ -1118,6 +1123,21 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
     );
 
     expect(series.radius).toBe(0);
+  });
+
+  test('expands radius based on width in a portrait container (width < height) when showAxisLabel is false', () => {
+    const portraitWidth = 300;
+    const portraitHeight = 600;
+    const series = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+      },
+      { width: portraitWidth, height: portraitHeight },
+    );
+
+    expect(series.radius).toBe(portraitWidth / 2 - OFFSETS.ticksFromLine);
   });
 });
 

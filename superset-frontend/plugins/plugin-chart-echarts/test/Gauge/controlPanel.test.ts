@@ -29,6 +29,7 @@ type ControlItem = {
     default?: unknown;
     hidden?: boolean;
     renderTrigger?: boolean;
+    resetOnHide?: boolean;
     visibility?: (props: ControlPanelsContainerProps) => boolean;
     mapStateToProps?: (state: ControlPanelState) => Record<string, unknown>;
   };
@@ -121,4 +122,8 @@ test('split_number visibility hides only when show_axis_label, show_split_line, 
       show_axis_tick: { value: false },
     }),
   ).toBe(false);
+});
+
+test('split_number sets resetOnHide to false so hiding it preserves custom values', () => {
+  expect(findControl('split_number')?.config.resetOnHide).toBe(false);
 });
