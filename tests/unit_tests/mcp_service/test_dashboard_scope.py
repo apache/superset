@@ -2056,18 +2056,110 @@ def test_model_time_range_narrows_the_window_it_names(
     assert "2004-03-01" in windows["created_at"]
 
 
+MODEL_RANGE = "2004-03-01 : 2004-04-01"
+
+
 @pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
-def test_model_time_range_without_its_column_is_refused_on_several_windows(
+@pytest.mark.parametrize(
+    ("chart_form_data", "efd", "master_column"),
+    [
+        # the gate-4 chart: master windowed ds, its only time filter
+        pytest.param(
+            {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]},
+            {"time_range": WINDOW},
+            "ds",
+            id="x-axis-and-main-filter",
+        ),
+        # a Time Column override: master re-subjected the filter to it
+        pytest.param(
+            {"x_axis": "created_at", "adhoc_filters": [_saved("created_at")]},
+            {"time_range": WINDOW, "granularity_sqla": "updated_at"},
+            "updated_at",
+            id="time-column-override",
+        ),
+        # one window: the request master built
+        pytest.param(
+            {"x_axis": "ds", "adhoc_filters": [_saved("ds")]},
+            {"time_range": WINDOW},
+            "ds",
+            id="one-window",
+        ),
+    ],
+)
+def test_model_time_range_without_time_column_narrows_as_master(
+    app_context: None,
+    tool_name: str,
+    chart_form_data: dict[str, Any],
+    efd: dict[str, Any],
+    master_column: str,
+) -> None:
+    """A model time_range without time_column narrows master's window column.
+
+    Master windowed the column the chart's time filters name, and returned
+    the model range intersected with the dashboard range on it; that window
+    is unchanged, and every other column the chart bounds keeps the
+    dashboard window.
+    """
+    rewritten = _scoped_request(
+        tool_name,
+        {11: chart_form_data},
+        efd,
+        _window_table(),
+        time_range=MODEL_RANGE,
+    )
+    master_range = intersect_time_ranges(WINDOW, MODEL_RANGE, lambda bound: bound)
+    windows = _windows(rewritten)
+    assert windows[master_column] == master_range
+    assert all(
+        value == WINDOW for column, value in windows.items() if column != master_column
+    )
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_model_time_range_without_time_column_narrows_the_main_column(
     app_context: None, tool_name: str
 ) -> None:
-    """Which window a model's time_range narrows must be named."""
-    with pytest.raises(MCPDashboardScopeError, match="'created_at', 'ds'"):
+    """Without one column named by the chart's time filters, the main one.
+
+    The charts' time filters name ds and updated_at, so master refused; the
+    window on ds, the dataset's main datetime column, takes the model range.
+    """
+    rewritten = _scoped_request(
+        tool_name,
+        {
+            11: {
+                "x_axis": "created_at",
+                "adhoc_filters": [_saved("ds"), _saved("updated_at", "2001 : 2002")],
+            }
+        },
+        {"time_range": WINDOW},
+        _window_table(),
+        time_range=MODEL_RANGE,
+    )
+    assert _windows(rewritten) == {
+        "created_at": WINDOW,
+        "ds": intersect_time_ranges(WINDOW, MODEL_RANGE, lambda bound: bound),
+    }
+
+
+@pytest.mark.parametrize("tool_name", ["query_dataset", "get_table"])
+def test_model_time_range_without_a_window_to_narrow_is_refused(
+    app_context: None, tool_name: str
+) -> None:
+    """No window column is named by the charts' filters or is the main one."""
+    with pytest.raises(MCPDashboardScopeError, match="'created_at', 'updated_at'"):
         _scoped_request(
             tool_name,
-            {11: {"x_axis": "created_at", "adhoc_filters": [_saved("ds")]}},
+            {
+                11: {
+                    "x_axis": "created_at",
+                    "granularity_sqla": "updated_at",
+                    "adhoc_filters": [_saved("created_at")],
+                }
+            },
             {"time_range": WINDOW},
             _window_table(),
-            time_range="2004-03-01 : 2004-04-01",
+            time_range=MODEL_RANGE,
         )
 
 

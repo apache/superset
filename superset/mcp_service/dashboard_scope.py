@@ -183,6 +183,10 @@ class DashboardConstraints:
     time_range: str | None
     time_column: str | None
     extra_time_columns: tuple[str, ...] = ()
+    # The column a model's time range without a time column narrows when the
+    # window spans several columns: the one the charts' time filters name
+    # (see ``_chart_filter_time_column``), if they agree on one.
+    default_time_column: str | None = None
 
     @property
     def time_columns(self) -> tuple[str, ...]:
@@ -783,6 +787,39 @@ def _chart_window_columns(
     return frozenset({granularity or time_column})
 
 
+def _chart_filter_time_column(
+    chart: Slice | None, efd: Mapping[str, Any]
+) -> str | None:
+    """The one column a chart's time filters and legacy target name, if any.
+
+    That is the column every temporal filter takes the dashboard range on
+    without the chart's datasource; a model's time range without a time
+    column narrows the window on it, as it did before the window spanned
+    the chart's time columns only.
+    """
+    from superset.utils.core import merge_extra_form_data
+
+    if chart is None:
+        return None
+    form_data = deepcopy(chart.form_data)
+    form_data["extra_form_data"] = deepcopy(dict(efd))
+    try:
+        merge_extra_form_data(form_data)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    columns = {
+        clause.get("subject")
+        for clause in form_data.get("adhoc_filters") or []
+        if isinstance(clause, dict) and clause.get("operator") == TEMPORAL_RANGE
+    }
+    legacy = [form_data.get("granularity") or form_data.get("granularity_sqla")]
+    if efd.get("granularity_sqla") is None or efd.get("time_column") is not None:
+        legacy.append(form_data.get("time_column"))
+    columns.update(column for column in legacy if column)
+    column = next(iter(columns)) if len(columns) == 1 else None
+    return column if isinstance(column, str) and column else None
+
+
 def dashboard_constraints(
     scope: DashboardScope, *, dataset_ids: set[int] | None = None
 ) -> DashboardConstraints:
@@ -819,6 +856,7 @@ def dashboard_constraints(
     clauses: dict[str, dict[str, Any]] = {}
     time_ranges: set[str] = set()
     time_columns: set[str | None] = set()
+    filter_time_columns: set[str | None] = set()
 
     for chart_id, efd in sorted(chart_filters.items()):
         if efd.get("relative_start") or efd.get("relative_end"):
@@ -852,6 +890,10 @@ def dashboard_constraints(
 
         if (time_range := _time_range(efd)) is not None:
             time_ranges.add(time_range)
+            if dataset_ids is not None:
+                filter_time_columns.add(
+                    _chart_filter_time_column(dataset_charts.get(chart_id), efd)
+                )
             time_columns.update(
                 _chart_window_columns(
                     chart_id,
@@ -875,7 +917,14 @@ def dashboard_constraints(
     ordered = tuple(clauses[key] for key in sorted(clauses))
     if None in time_columns or not columns:
         return DashboardConstraints(ordered, time_range, None)
-    return DashboardConstraints(ordered, time_range, columns[0], tuple(columns[1:]))
+    default = next(iter(filter_time_columns)) if len(filter_time_columns) == 1 else None
+    return DashboardConstraints(
+        ordered,
+        time_range,
+        columns[0],
+        tuple(columns[1:]),
+        default if default in columns else None,
+    )
 
 
 def intersect_time_ranges(
@@ -1127,6 +1176,7 @@ def scoped_dataset_query(
     time_range: str | None,
     time_column: str | None,
     normalize_bound: Callable[[datetime], datetime] = normalize_time_bound,
+    main_time_column: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND the dashboard constraints into a name-based dataset query.
 
@@ -1135,7 +1185,10 @@ def scoped_dataset_query(
     the time column, which becomes the query granularity. A dashboard window on
     several columns becomes one TEMPORAL_RANGE filter per column instead, with
     no time range or time column: each filter bounds its own column, and none
-    becomes the granularity that another column's range could replace.
+    becomes the granularity that another column's range could replace. A model
+    time range without a time column then narrows the window on the column the
+    charts' time filters name, else on ``main_time_column`` (the tools'
+    documented default), when either is one of them.
     """
     if missing := sorted(constraints.columns - columns):
         raise MCPDashboardScopeError(
@@ -1146,42 +1199,27 @@ def scoped_dataset_query(
         )
 
     scope_filters = [dict(clause) for clause in constraints.clauses]
+    if constraints.time_range is not None:
+        _check_time_window(
+            constraints,
+            subject=subject,
+            temporal_columns=temporal_columns,
+            filters=filters,
+            time_column=time_column,
+        )
     if constraints.time_range is not None and constraints.extra_time_columns:
         return _windowed_dataset_query(
             constraints,
             subject=subject,
-            temporal_columns=temporal_columns,
             filters=[*filters, *scope_filters],
             time_range=time_range,
-            time_column=time_column,
+            time_column=_narrowed_window_column(
+                constraints, time_column, main_time_column
+            ),
             normalize_bound=normalize_bound,
         )
     if constraints.time_range is not None:
         scope_column = constraints.time_column
-        if not scope_column or scope_column not in temporal_columns:
-            raise MCPDashboardScopeError(
-                f"{subject} has no datetime column "
-                f"{scope_column!r} to apply the dashboard time range to."
-                if scope_column
-                else f"{subject} has no resolved time-filter column to apply the "
-                "dashboard time range to.",
-                "Query a dataset with a datetime column or use the dashboard's "
-                "charts; the request must stay within the active dashboard "
-                "time filter.",
-            )
-        if time_column and time_column != scope_column:
-            raise MCPDashboardScopeError(
-                f"the dashboard time range applies to {scope_column!r}, and a "
-                f"time range on {time_column!r} cannot be combined with it here.",
-                f"Omit time_column or set it to {scope_column!r}.",
-            )
-        if any(f.get("op") == TEMPORAL_RANGE for f in filters):
-            raise MCPDashboardScopeError(
-                "TEMPORAL_RANGE filters cannot be combined with the dashboard "
-                "time range.",
-                "Pass the window as time_range instead; it is intersected with "
-                "the dashboard time range.",
-            )
         time_range = intersect_time_ranges(
             constraints.time_range, time_range, normalize_bound
         )
@@ -1203,11 +1241,78 @@ def scoped_dataset_query(
     return final, time_range, time_column
 
 
-def _windowed_dataset_query(  # pylint: disable=too-many-arguments
+def _check_time_window(
     constraints: DashboardConstraints,
     *,
     subject: str,
     temporal_columns: set[str],
+    filters: list[dict[str, Any]],
+    time_column: str | None,
+) -> None:
+    """Refuse a query the dashboard time window cannot be AND-ed into."""
+    window_columns = constraints.time_columns
+    # A window without a resolved column has nothing to apply to.
+    missing: list[str | None] = (
+        [c for c in window_columns if c not in temporal_columns]
+        if window_columns
+        else [None]
+    )
+    if missing:
+        raise MCPDashboardScopeError(
+            f"{subject} has no datetime column "
+            f"{missing[0]!r} to apply the dashboard time range to."
+            if missing[0]
+            else f"{subject} has no resolved time-filter column to apply the "
+            "dashboard time range to.",
+            "Query a dataset with a datetime column or use the dashboard's "
+            "charts; the request must stay within the active dashboard "
+            "time filter.",
+        )
+    names = ", ".join(repr(column) for column in window_columns)
+    target = names if len(window_columns) == 1 else f"one of {names}"
+    if time_column and time_column not in window_columns:
+        raise MCPDashboardScopeError(
+            f"the dashboard time range applies to {names}, and a "
+            f"time range on {time_column!r} cannot be combined with it here.",
+            f"Omit time_column or set it to {target}.",
+        )
+    if any(f.get("op") == TEMPORAL_RANGE for f in filters):
+        raise MCPDashboardScopeError(
+            "TEMPORAL_RANGE filters cannot be combined with the dashboard time range.",
+            "Pass the window as time_range instead; it is intersected with "
+            "the dashboard time range.",
+        )
+
+
+def _narrowed_window_column(
+    constraints: DashboardConstraints,
+    time_column: str | None,
+    main_time_column: str | None,
+) -> str | None:
+    """The window column a model's time range narrows, if it can be told.
+
+    Its time column, else the column the charts' time filters name, else the
+    dataset's main datetime column, the first that is a window column.
+    """
+    window_columns = constraints.time_columns
+    return next(
+        (
+            column
+            for column in (
+                time_column,
+                constraints.default_time_column,
+                main_time_column,
+            )
+            if column and column in window_columns
+        ),
+        None,
+    )
+
+
+def _windowed_dataset_query(
+    constraints: DashboardConstraints,
+    *,
+    subject: str,
     filters: list[dict[str, Any]],
     time_range: str | None,
     time_column: str | None,
@@ -1215,36 +1320,17 @@ def _windowed_dataset_query(  # pylint: disable=too-many-arguments
 ) -> tuple[list[dict[str, Any]], str | None, str | None]:
     """AND a dashboard window on several columns into a dataset query.
 
-    A model's time range narrows the window on its time column, which must be
-    one of them.
+    A model's time range narrows the window on ``time_column``, which must be
+    resolved (see ``_narrowed_window_column``).
     """
     window_columns = constraints.time_columns
-    names = ", ".join(repr(column) for column in window_columns)
-    if missing := [c for c in window_columns if c not in temporal_columns]:
-        raise MCPDashboardScopeError(
-            f"{subject} has no datetime column {missing[0]!r} to apply the "
-            "dashboard time range to.",
-            "Query a dataset with that datetime column or use the dashboard's "
-            "charts; the request must stay within the active dashboard "
-            "time filter.",
-        )
-    if time_column and time_column not in window_columns:
-        raise MCPDashboardScopeError(
-            f"the dashboard time range applies to {names}, and a time range on "
-            f"{time_column!r} cannot be combined with it here.",
-            f"Omit time_column or set it to one of {names}.",
-        )
     if time_range and not time_column:
+        names = ", ".join(repr(column) for column in window_columns)
         raise MCPDashboardScopeError(
-            f"the dashboard time range applies to {names}, so a time_range "
+            f"the dashboard time range applies to {names} in {subject}, and the "
+            "dataset's main datetime column is not one of them, so a time_range "
             "must name the column it narrows.",
             f"Set time_column to one of {names}.",
-        )
-    if any(f.get("op") == TEMPORAL_RANGE for f in filters):
-        raise MCPDashboardScopeError(
-            "TEMPORAL_RANGE filters cannot be combined with the dashboard time range.",
-            "Pass the window as time_range instead; it is intersected with "
-            "the dashboard time range.",
         )
     window = cast(str, constraints.time_range)
     narrowed = (
@@ -1323,11 +1409,15 @@ def _rewrite_dataset_request(
     dataset: Any,
     make_filter: Callable[[dict[str, Any]], Any],
 ) -> Any:
-    # The column a model's time range is intersected on: its time_column when
-    # the dashboard window applies to it, else the window's column.
-    requested: object = _field(request, "time_column")
+    # The column a model's time range is intersected on.
+    main_time_column: object = getattr(dataset, "main_dttm_col", None)
     range_column = (
-        requested if requested in constraints.time_columns else constraints.time_column
+        _narrowed_window_column(
+            constraints,
+            _field(request, "time_column"),
+            main_time_column if isinstance(main_time_column, str) else None,
+        )
+        or constraints.time_column
     )
     time_col = next(
         (col for col in dataset.columns if col.column_name == range_column),
@@ -1352,6 +1442,9 @@ def _rewrite_dataset_request(
         time_range=_field(request, "time_range"),
         time_column=_field(request, "time_column"),
         normalize_bound=normalize_bound,
+        main_time_column=main_time_column
+        if isinstance(main_time_column, str)
+        else None,
     )
     scope_filters = [make_filter(clause) for clause in filters[len(request_filters) :]]
     return _with_fields(
