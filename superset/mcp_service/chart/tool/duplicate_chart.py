@@ -341,6 +341,23 @@ async def duplicate_chart(  # noqa: C901
                     if validation is not None:
                         return finalize_generate_chart_response(validation)
 
+            elif source_type == DatasourceType.TABLE.value and owner is not None:
+                from superset.daos.dataset import DatasetDAO
+                from superset.mcp_service.chart.validation.dataset_validator import (
+                    build_dataset_context_from_orm,
+                )
+
+                # Prepare exact copies once, before either direct save or caching.
+                # Snapshot consumption must never repair the reviewed settings.
+                normalized = owner.normalize_saved_form_data(
+                    candidate,
+                    lambda: build_dataset_context_from_orm(
+                        DatasetDAO.find_by_id(datasource_id)
+                    ),
+                )
+                if normalized is not None:
+                    candidate = normalized
+
             # Identity/name rewriting must follow the semantic proof recheck.
             candidate = canonicalize_operation_form_data(
                 deepcopy(candidate),

@@ -1287,3 +1287,153 @@ async def test_metric_patch_cannot_certify_stale_semantic_fields(
     assert response.error.message == "Complete semantic reselection is required"
     env["create"].assert_not_called()
     env["cache"].assert_not_called()
+
+
+async def test_sunburst_exact_preview_is_normalized_before_snapshot(
+    snapshot_env: dict[str, Any],
+    mocker: MockerFixture,
+) -> None:
+    """A legacy exact copy can be previewed then saved without a repair loop."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.chart.tool.update_chart import (
+        _validate_metric_patch_against_target,
+    )
+    from superset.models.core import Database
+
+    env = snapshot_env
+    dataset = SqlaTable(
+        id=22,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="Region", type="TEXT")],
+        metrics=[SqlMetric(metric_name="Revenue", expression="SUM(sales)")],
+    )
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    mocker.patch("superset.mcp_service.auth.has_dataset_access", return_value=True)
+    mocker.patch.object(
+        module,
+        "_validate_metric_patch_against_target",
+        _validate_metric_patch_against_target,
+    )
+    env["source"].datasource = dataset
+    env["source"].viz_type = "sunburst_v2"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "sunburst_v2",
+            "datasource": "22__table",
+            "columns": ["region"],
+            "metric": "revenue",
+        }
+    )
+    source_before = env["source"].params
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    assert preview.success, preview.error
+    cached = deepcopy(env["actual_cache"].get(preview.form_data_key))
+    candidate = json.loads(cached["form_data"])
+    assert candidate["columns"] == ["Region"]
+    assert candidate["metric"] == "Revenue"
+    saved = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            form_data_key=preview.form_data_key,
+            save_chart=True,
+            generate_preview=False,
+        ),
+        AsyncMock(),
+    )
+    assert saved.success, saved.error
+    assert env["create"].call_args.args[0]["params"] == cached["form_data"]
+    assert env["actual_cache"].get(preview.form_data_key) == cached
+    assert env["source"].params == source_before
+
+
+async def test_snapshot_save_rejects_semantic_version_drift_without_restamping(
+    snapshot_env: dict[str, Any],
+    mocker: MockerFixture,
+) -> None:
+    """The ordinary semantic mapper rejects old reviewed selections at compilation."""
+    from unittest.mock import MagicMock
+
+    from superset.mcp_service.chart.compile import _compile_chart
+    from superset.mcp_service.chart.datasource_resolver import ChartDatasource
+    from superset.mcp_service.chart.tool.update_chart import (
+        _validate_metric_patch_against_target,
+    )
+    from superset.semantic_layers.mapper import validate_query_object
+    from superset.utils.core import DatasourceType
+    from tests.unit_tests.semantic_layers.selection_identity_test import IdentityView
+
+    env = snapshot_env
+    implementation = IdentityView()
+    view = MagicMock(
+        id=22,
+        type="semantic_view",
+        implementation=implementation,
+        columns=[],
+        metrics=[Mock(metric_name="Orders.b", expression="Orders.b", description=None)],
+        column_names=[],
+        main_dttm_col=None,
+        database=None,
+    )
+    target = ChartDatasource(view, DatasourceType.SEMANTIC_VIEW, 22, "Orders")
+    env["source"].datasource_type = "semantic_view"
+    env["source"].viz_type = "big_number_total"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "big_number_total",
+            "datasource": "22__semantic_view",
+            "metric": "Orders.b",
+            "semantic_selection_version": implementation.selection_identity_version,
+        }
+    )
+    for path in (
+        "superset.mcp_service.chart.tool.duplicate_chart",
+        "superset.mcp_service.chart.tool.update_chart",
+        "superset.mcp_service.chart.duplicate_snapshot",
+    ):
+        mocker.patch(path + ".resolve_semantic_view", return_value=target)
+    mocker.patch.object(
+        module,
+        "_validate_metric_patch_against_target",
+        _validate_metric_patch_against_target,
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch.object(module, "_compile_chart", _compile_chart)
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+
+    def execute() -> dict[str, Any]:
+        """Keep ordinary semantic validation; isolate only provider execution."""
+        context = command.call_args.args[0]
+        for query in context.queries:
+            validate_query_object(query)
+        return {"queries": [{"data": [{"Orders.b": 10}]}]}
+
+    command.return_value.run.side_effect = execute
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    assert preview.success, preview.error
+    cached = deepcopy(env["actual_cache"].get(preview.form_data_key))
+    implementation.selection_identity_version = "cube-member-id-v2"
+    write_cache = mocker.spy(module.MCPCreateFormDataCommand, "run")
+    saved = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42, form_data_key=preview.form_data_key, save_chart=True
+        ),
+        AsyncMock(),
+    )
+    assert not saved.success
+    assert "reselect" in saved.error.details
+    env["create"].assert_not_called()
+    write_cache.assert_not_called()
+    assert env["actual_cache"].get(preview.form_data_key) == cached
+    assert (
+        json.loads(cached["form_data"])["semantic_selection_version"]
+        == "cube-member-id-v1"
+    )
