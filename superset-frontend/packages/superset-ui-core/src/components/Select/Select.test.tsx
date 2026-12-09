@@ -2362,3 +2362,18 @@ test('keeps announcing the selected label for a consumer-supplied aria-label', (
     }),
   ).toBeInTheDocument();
 });
+
+test('does not double a trailing colon in the accessible name', () => {
+  render(
+    <Select
+      {...defaultProps}
+      ariaLabel="Page Size:"
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    screen.getByRole('combobox', { name: `Page Size: ${OPTIONS[0].label}` }),
+  ).toBeInTheDocument();
+});

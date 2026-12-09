@@ -49,6 +49,7 @@ import {
 import { debounce, isEqual, uniq } from 'lodash-es';
 import { Constants, Icons } from '@superset-ui/core/components';
 import {
+  getAccessibleName,
   getSelectedLabel,
   getValue,
   hasOption,
@@ -1006,10 +1007,12 @@ const AsyncSelect = forwardRef(
 
     // The selected label is appended to the name so that assistive technology
     // announces "Name: Label" for a single selection.
-    const accessibleName = ariaLabel || ariaLabelProp || name;
-    const selectedLabel = isSingleMode
-      ? getSelectedLabel(selectValue, fullSelectOptions)
-      : undefined;
+    const accessibleName = getAccessibleName(
+      ariaLabel || ariaLabelProp || name,
+      isSingleMode
+        ? getSelectedLabel(selectValue, fullSelectOptions)
+        : undefined,
+    );
 
     return (
       <StyledContainer ref={selectContainerRef} headerPosition={headerPosition}>
@@ -1018,11 +1021,7 @@ const AsyncSelect = forwardRef(
         )}
         <StyledSelect
           allowClear={!isLoading && allowClear}
-          aria-label={
-            selectedLabel
-              ? `${accessibleName}: ${selectedLabel}`
-              : accessibleName
-          }
+          aria-label={accessibleName}
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}

@@ -168,6 +168,23 @@ export function getSelectedLabel(
 }
 
 /**
+ * Accessible name of a Select: the name followed by the selected label, e.g.
+ * "Color scheme: Superset Colors". A trailing colon on the name is not
+ * doubled, and a missing name falls back to the selected label.
+ */
+export function getAccessibleName(
+  name?: string,
+  selectedLabel?: string,
+): string | undefined {
+  if (!selectedLabel) {
+    return name;
+  }
+  return name
+    ? `${name.replace(/:\s*$/, '')}: ${selectedLabel}`
+    : selectedLabel;
+}
+
+/**
  * It creates a comparator to check for a specific property.
  * Can be used with string, number, and bigint property values.
  * */
