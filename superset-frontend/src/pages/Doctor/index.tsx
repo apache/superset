@@ -67,6 +67,9 @@ type AppliedChange = {
   applied_version_uuid: string;
   restore_version_uuid: string;
   applied_at: string;
+  // Set when another edit was saved while the change was applied.
+  concurrent_edit?: boolean;
+  message?: string;
 };
 
 type MeasureWindow = {
@@ -261,6 +264,11 @@ function ResultAction({
           </Button>
         )}
       </div>
+      {record?.concurrent_edit && (
+        <Typography.Paragraph className="doctor-fix" type="warning">
+          {record.message}
+        </Typography.Paragraph>
+      )}
       {measurement && (
         <div className="doctor-fix">
           {measurement.before && (

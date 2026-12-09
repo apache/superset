@@ -75,6 +75,9 @@ class AppliedChangeSchema(Schema):
     applied_version_uuid = fields.UUID(required=True)
     restore_version_uuid = fields.UUID(required=True)
     applied_at = fields.String(required=True)
+    # Set by apply when another edit was saved between the check and the update.
+    concurrent_edit = fields.Boolean(load_default=False)
+    message = fields.String(load_default="")
 
 
 class MeasureSchema(Schema):
@@ -90,6 +93,8 @@ def _applied_change(data: dict[str, Any]) -> AppliedChange:
         applied_version_uuid=str(data["applied_version_uuid"]),
         restore_version_uuid=str(data["restore_version_uuid"]),
         applied_at=data["applied_at"],
+        concurrent_edit=data["concurrent_edit"],
+        message=data["message"],
     )
 
 

@@ -160,6 +160,13 @@ def test_undo(
     assert record.restore_version_uuid == payload["restore_version_uuid"]
     assert record.suggestion == Suggestion(**SUGGESTION)
 
+    # The page sends the apply response back unchanged, warning fields too.
+    response = client.post(
+        f"{URL}/undo", json={**payload, "concurrent_edit": True, "message": "m"}
+    )
+    assert response.status_code == 200
+    assert undo.call_args.args[0].concurrent_edit is True
+
 
 def test_measure(
     client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture

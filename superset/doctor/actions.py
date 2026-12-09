@@ -105,6 +105,9 @@ class AppliedChange:
     applied_version_uuid: str
     restore_version_uuid: str
     applied_at: str
+    # True when another edit was saved between the check and the update.
+    concurrent_edit: bool = False
+    message: str = ""
 
 
 def _target(object_type: str, field: str) -> tuple[Any, Any, Any, Any]:
@@ -178,30 +181,41 @@ def apply_suggestion(
         raise ActionError(_("The proposed value is the current value; nothing to do."))
     obj_id, obj_uuid = obj.id, obj.uuid
     before = current_live_version_uuid(model, obj_id, obj_uuid)
-    # The check above and the update are not one locked read, so an
-    # edit in between is overwritten; the version history still has it.
+    # The check above and the update are not one locked read, so an edit in
+    # between can land first. It is found below from the version history.
     update_command(suggestion.object_id, {suggestion.field: suggestion.proposed}).run()
     after = current_live_version_uuid(model, obj_id, obj_uuid)
 
-    restore = before
-    if before is None:
-        # The first edit under version history also writes a baseline version,
-        # which sorts first, so it is the one before the new version.
-        versions = list_versions(model, obj_uuid, entity=obj) or []
-        restore = versions[-2]["version_uuid"] if len(versions) >= 2 else None
-    if after is None or after == before or restore is None:
+    ids = [
+        str(v["version_uuid"]) for v in list_versions(model, obj_uuid, entity=obj) or []
+    ]
+    at = ids.index(str(after)) if str(after) in ids else 0
+    if after is None or after == before or at == 0:
         raise ActionError(
             _(
                 "Applied, but no new version was recorded, so it cannot be "
                 "undone from here. Use the object's version history."
             )
         )
+    # Undo restores the version directly before the change. That is the one
+    # read before the update, or, on the first edit under version history,
+    # the baseline the update wrote first. Anything else is an edit that
+    # landed in between.
+    concurrent = ids[at - 1] != str(before) if before is not None else at != 1
     return AppliedChange(
         suggestion=suggestion,
         object_uuid=str(obj_uuid),
         applied_version_uuid=str(after),
-        restore_version_uuid=str(restore),
+        restore_version_uuid=ids[at - 1],
         applied_at=naive_utcnow().isoformat(),
+        concurrent_edit=concurrent,
+        message=_(
+            "Another edit was saved while this change was applied, so it was "
+            "applied on top of that edit. Undo keeps that edit; check the "
+            "object's version history."
+        )
+        if concurrent
+        else "",
     )
 
 

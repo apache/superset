@@ -94,6 +94,39 @@ def test_apply_goes_through_update_command_and_records_versions(
     assert record.object_uuid == str(OBJ_UUID)
     assert record.restore_version_uuid == str(BASELINE)
     assert record.applied_version_uuid == str(APPLIED)
+    assert not record.concurrent_edit
+
+
+@pytest.mark.parametrize(
+    ("before", "versions", "concurrent"),
+    [
+        # An edit saved between the read before the update and the update.
+        (BASELINE, [BASELINE, "other", APPLIED], True),
+        # First edit under version history: the update wrote the baseline.
+        (None, [BASELINE, APPLIED], False),
+        (None, [BASELINE, "other", APPLIED], True),
+    ],
+)
+def test_apply_reports_a_concurrent_edit(
+    target: SimpleNamespace,
+    mocker: MockerFixture,
+    before: UUID | None,
+    versions: list[Any],
+    concurrent: bool,
+) -> None:
+    mocker.patch.object(
+        actions, "current_live_version_uuid", side_effect=[before, APPLIED]
+    )
+    mocker.patch.object(
+        actions, "list_versions", return_value=[{"version_uuid": v} for v in versions]
+    )
+
+    record = apply_suggestion(suggestion())
+
+    assert record.concurrent_edit is concurrent
+    assert bool(record.message) is concurrent
+    # Undo restores the version directly before the change, keeping that edit.
+    assert record.restore_version_uuid == str(versions[-2])
 
 
 def test_apply_refuses_stale_value(target: SimpleNamespace) -> None:

@@ -279,6 +279,31 @@ test('Apply sends the value the check saw as expected', async () => {
   });
 });
 
+test('Apply shows a concurrent edit as a warning', async () => {
+  mockActionResult();
+  fetchMock.post('glob:*/api/v1/doctor/actions/apply', {
+    result: {
+      ...record,
+      concurrent_edit: true,
+      message: 'Another edit was saved while this change was applied.',
+    },
+  });
+  renderDoctor();
+  await screen.findByText('Chart 12 misses its cache.');
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await userEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Apply',
+    }),
+  );
+
+  expect(
+    await screen.findByText(
+      'Another edit was saved while this change was applied.',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('a refused apply shows the server message in a toast', async () => {
   mockActionResult();
   fetchMock.post('glob:*/api/v1/doctor/actions/apply', {
