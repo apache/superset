@@ -1797,3 +1797,58 @@ class TestDestructiveDDLBlocking:
             assert all(
                 f"SQL execution failed: {engine_error}" in text for text in reported
             )
+
+
+@pytest.mark.asyncio
+async def test_rendered_sql_reads_partitions_in_the_selected_schema(
+    app_context,
+) -> None:
+    """
+    The render that produces the SQL the destructive-SQL guard and execution
+    both use runs partition macros against the request's schema, the one the
+    access check qualified, not the table of the same name in the default
+    schema.
+    """
+    import sys
+
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.extensions import feature_flag_manager
+    from superset.mcp_service.sql_lab.schemas import ExecuteSqlRequest
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    execute_sql_mod = sys.modules["superset.mcp_service.sql_lab.tool.execute_sql"]
+    database = Database(database_name="presto_db", sqlalchemy_uri="presto://host/hive")
+    request = ExecuteSqlRequest(
+        database_id=1,
+        sql="SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+        catalog="hive",
+        schema_name="selected",
+    )
+    ctx = MagicMock()
+
+    async def _noop(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    ctx.error = _noop
+    dialect = MagicMock()
+    dialect.name = "presto"
+    with (
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(Database, "get_dialect", return_value=dialect),
+        patch.object(
+            feature_flag_manager,
+            "get_feature_flags",
+            return_value={"ENABLE_TEMPLATE_PROCESSING": True},
+        ),
+    ):
+        result = await execute_sql_mod._authorize_rendered_sql(
+            ctx, database, request, {}, MagicMock()
+        )
+
+    assert isinstance(result, str)
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")

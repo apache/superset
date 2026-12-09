@@ -87,6 +87,8 @@ async def _validate_non_destructive_sql(
     """
     with event_logger.log_context(action="mcp.execute_sql.ddl_check"):
         try:
+            # ``sql`` is the text execution will run. Parsing it here, rather
+            # than rendering again, keeps the guard on that same string.
             script = SQLScript(sql, database.db_engine_spec.engine)
             if script.has_destructive():
                 await ctx.error("Destructive DDL blocked: sql_preview=%r" % sql_preview)
@@ -129,7 +131,12 @@ async def _authorize_rendered_sql(
     from superset.sqllab.utils import requires_dataset_match
 
     try:
-        rendered_sql = get_template_processor(database=database).process_template(
+        template_processor = get_template_processor(database=database)
+        # Partition macros resolve unqualified names against the request's
+        # catalog and schema, the same way ``SQLExecutor._render_sql_template``
+        # does. Execution below skips rendering, so this is the only render.
+        template_processor.set_default_location(request.catalog, request.schema_name)
+        rendered_sql = template_processor.process_template(
             request.sql, **template_params
         )
     except (TemplateError, SupersetTemplateException):

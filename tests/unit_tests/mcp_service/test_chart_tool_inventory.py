@@ -31,6 +31,7 @@ from superset.mcp_service.app import mcp
 from superset.mcp_service.chart.schemas import (
     CHART_CONFIG_REFERENCE_SCHEMA,
     CHART_TYPE_VALUES,
+    DuplicateChartRequest,
     GenerateChartRequest,
     GenerateExploreLinkRequest,
     UpdateChartPreviewRequest,
@@ -52,6 +53,7 @@ from tests.unit_tests.mcp_service.test_tool_inventory import (
 
 CHART_TOOLS = [
     ("generate_chart", GenerateChartRequest),
+    ("duplicate_chart", DuplicateChartRequest),
     ("update_chart", UpdateChartRequest),
     ("update_chart_preview", UpdateChartPreviewRequest),
     ("generate_explore_link", GenerateExploreLinkRequest),
@@ -72,6 +74,8 @@ CHART_TOOLS = [
 # update_chart_preview 2003, generate_explore_link 1924; apply the same formula.
 TOOL_BUDGETS: list[tuple[str, int]] = [
     ("generate_chart", 2_800),
+    # 2,414 measured bytes, rounded up plus 100-byte headroom.
+    ("duplicate_chart", 2_600),
     ("update_chart", 4_500),
     ("update_chart_preview", 2_200),
     ("generate_explore_link", 2_100),
@@ -80,7 +84,7 @@ TOOL_BUDGETS: list[tuple[str, int]] = [
 
 def _request_key(name: str) -> str:
     """Return the resource key required by a chart tool request."""
-    return "identifier" if name == "update_chart" else "dataset_id"
+    return "identifier" if name in {"update_chart", "duplicate_chart"} else "dataset_id"
 
 
 @pytest.mark.parametrize(
@@ -88,6 +92,7 @@ def _request_key(name: str) -> str:
     [
         ("generate_chart", "dataset_id"),
         ("update_chart", "identifier"),
+        ("duplicate_chart", "identifier"),
         ("update_chart_preview", "dataset_id"),
         ("generate_explore_link", "dataset_id"),
     ],
