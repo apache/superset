@@ -66,13 +66,13 @@ def target(mocker: MockerFixture) -> SimpleNamespace:
         dao=MagicMock(**{"find_by_id.return_value": obj}),
         update=MagicMock(),
         restore=MagicMock(),
+        lock=mocker.patch.object(actions, "_lock"),
     )
     mocker.patch.dict(
         actions.OBJECTS,
         {"chart": (fake.model, fake.dao, fake.update, fake.restore)},
     )
     mocker.patch.object(actions, "capture_enabled", return_value=True)
-    mocker.patch.object(actions, "_lock")
     # Log ids, of which apply records the newest.
     mocker.patch.object(actions, "scan_range", return_value=range(5, 43))
     # Live version before and after the update.
@@ -328,7 +328,7 @@ def test_undo_refuses_an_edit_that_lands_after_the_checks(
     undo_with(mocker, pair, [APPLIED, uuid4()])
     with pytest.raises(StaleError, match="edited while the undo ran"):
         undo(record())
-    actions._lock.assert_called_once()
+    target.lock.assert_called_once()
     target.restore.assert_not_called()
 
 
@@ -541,7 +541,11 @@ def test_measure_counts_async_submissions_as_misses_with_unknown_time(
 # ---- recent ----------------------------------------------------------------
 
 # The request body a refused apply logs, with no applied record.
-SUGGESTION_FIELDS = {"object_type": "chart", "object_id": 1, "proposed": 3600}
+SUGGESTION_FIELDS: dict[str, Any] = {
+    "object_type": "chart",
+    "object_id": 1,
+    "proposed": 3600,
+}
 
 
 def add_action(
