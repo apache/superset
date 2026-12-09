@@ -54,14 +54,17 @@ schema; existing destination upload checks still apply.
 
 ## Adding an importer
 
-In an installed extension's backend entrypoint, expose a sequence named
-`file_importers` containing instances of
-`superset_core.extensions.file_importers.ExtensionFileImporter`:
+Decorate an `ExtensionFileImporter` subclass with `@file_importer` and define
+or import that class in the extension's backend entrypoint:
 
 ```python
-from .importer import MyFileImporter
+from superset_core.file_importers import ExtensionFileImporter
+from superset_core.file_importers.decorators import file_importer
 
-file_importers = (MyFileImporter(),)
+@file_importer(id="sqlite", name="SQLite", extensions={"sqlite", "sqlite3"})
+class SQLiteImporter(ExtensionFileImporter):
+    # Implement list_sources() and read_source().
+    ...
 ```
 
 Enable `ENABLE_EXTENSIONS` and load the bundle using the
@@ -69,9 +72,9 @@ Enable `ENABLE_EXTENSIONS` and load the bundle using the
 load the importer. Built-in formats are available independently of the feature
 flag.
 
-Each importer declares an `id`, a display `name`, and `extensions` (a
-frozenset of suffixes without leading dots). Use a stable ID, ideally prefixed
-with the extension's ID, such as `acme.sqlite`. Duplicate IDs are rejected.
+Use a stable importer ID unique within the extension. Superset builds the
+catalog ID as `extensions.<publisher>.<extension-name>.<importer-id>`.
+Declare suffixes without leading dots.
 An operator must add the extension's suffixes to `ALLOWED_EXTENSIONS` while
 retaining any built-in suffixes they want to allow.
 
@@ -84,7 +87,7 @@ retaining any built-in suffixes they want to allow.
   request data local to each call because the importer is shared. Raise
   `FileImportError` for unreadable content.
 
-Send the extension's ID as `type` in the metadata request. Its response
+Send the importer’s catalog ID as `type` in the metadata request. Its response
 contains `result.sources`, for example
 `[{"id": "orders", "name": "Orders"}]`. Send the file again to the upload
 endpoint with one of those IDs as `source_id`, along with the destination

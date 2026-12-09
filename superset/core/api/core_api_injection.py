@@ -297,6 +297,15 @@ def inject_model_session_implementation() -> None:
     core_models_module.get_session = get_session
 
 
+def inject_file_importer_decorator() -> None:
+    """Install Superset's file importer decorator before loading extensions."""
+    import superset_core.file_importers.decorators as core_file_importers
+
+    from superset.commands.database.uploaders.registration import file_importer
+
+    core_file_importers.file_importer = file_importer
+
+
 def inject_semantic_layer_implementations() -> None:
     """
     Replace abstract semantic layer decorator in
@@ -467,6 +476,7 @@ def initialize_core_api_dependencies() -> None:
     inject_task_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
+    inject_file_importer_decorator()
     inject_widget_implementations()
     inject_storage_implementations()
     inject_extension_context()

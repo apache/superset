@@ -21,7 +21,7 @@ from typing import Any
 from flask_babel import lazy_gettext as _
 from marshmallow import ValidationError
 from pandas import DataFrame
-from superset_core.extensions.file_importers import (
+from superset_core.file_importers import (
     ExtensionFileImporter,
     FileImportError,
     FileImportSource,
