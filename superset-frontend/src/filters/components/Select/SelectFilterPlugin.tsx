@@ -584,6 +584,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     [formData.sortAscending, formData.sortMetric, datatype],
   );
 
+  // `undefined` means "never set", as opposed to `null` for "user cleared".
+  // A value reset to `undefined` from outside (e.g. the dashboard being
+  // re-hydrated) must re-run the defaults below, even when `data` is unchanged.
+  const isValueUnset = filterState.value === undefined;
+
   // Use effect for initialisation for filter plugin
   // this should run only once when filter is configured & saved
   // & shouldnt run when the component is remounted on change of
@@ -663,6 +668,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     col,
     inverseSelection,
     clearAllTrigger,
+    isValueUnset,
   ]);
 
   useEffect(() => {
@@ -707,7 +713,6 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
 
   // Only unsearched, fully loaded options may initialize an automatic pick.
   const hasDefaultValue = ensureIsArray(formData.defaultValue).length > 0;
-  const isValueUnset = filterState.value === undefined;
   useEffect(() => {
     if (
       !isAutoSelectEnabled ||
