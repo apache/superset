@@ -36,6 +36,7 @@ import {
   getOnlyExtraFormData,
   getFiltersToApply,
   isRequiredFirst,
+  shouldApplyInstantly,
 } from './utils';
 
 // Factory functions for test data
@@ -993,4 +994,55 @@ test('isRequiredFirst is true only for requiredFirst === true', () => {
   );
   expect(isRequiredFirst({ requiredFirst: false })).toBe(false);
   expect(isRequiredFirst({})).toBe(false);
+});
+
+test('shouldApplyInstantly needs the applyInstantly flag', () => {
+  const dataMask = {
+    filterState: { value: 'Last month' },
+    extraFormData: { time_range: 'Last month' },
+  };
+  expect(shouldApplyInstantly({ controlValues: {} }, undefined, dataMask)).toBe(
+    false,
+  );
+  expect(
+    shouldApplyInstantly(
+      { controlValues: { applyInstantly: true } },
+      undefined,
+      dataMask,
+    ),
+  ).toBe(true);
+});
+
+test('shouldApplyInstantly skips values that are already applied', () => {
+  const dataMask = {
+    filterState: { value: 'Last month' },
+    extraFormData: { time_range: 'Last month' },
+  };
+  expect(
+    shouldApplyInstantly(
+      { controlValues: { applyInstantly: true } },
+      dataMask,
+      dataMask,
+    ),
+  ).toBe(false);
+});
+
+test('shouldApplyInstantly waits for extraFormData and applies a clear', () => {
+  const filter = { controlValues: { applyInstantly: true } };
+  expect(
+    shouldApplyInstantly(filter, undefined, {
+      filterState: { value: 'Last month' },
+      extraFormData: {},
+    }),
+  ).toBe(false);
+  expect(
+    shouldApplyInstantly(
+      filter,
+      {
+        filterState: { value: 'Last month' },
+        extraFormData: { time_range: 'Last month' },
+      },
+      { filterState: { value: undefined }, extraFormData: {} },
+    ),
+  ).toBe(true);
 });

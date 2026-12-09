@@ -18,6 +18,7 @@
  */
 
 import {
+  DataMask,
   DataMaskStateWithId,
   ExtraFormData,
   Filter,
@@ -241,6 +242,19 @@ export const getAppliedFilterLogPayload = (
 // hold other values (e.g. `{}`), which must not count as enabled.
 export const isRequiredFirst = (filter: Pick<Filter, 'requiredFirst'>) =>
   filter.requiredFirst === true;
+
+// A filter flagged `controlValues.applyInstantly` commits every change without
+// the filter bar's Apply button. A value set without its extraFormData is still
+// being resolved and is skipped; clearing the value commits right away.
+export const shouldApplyInstantly = (
+  filter: Pick<Filter, 'controlValues'>,
+  appliedDataMask: Partial<DataMask> | undefined,
+  dataMask: Partial<DataMask>,
+) =>
+  !!filter.controlValues?.applyInstantly &&
+  !isEqual(appliedDataMask?.filterState?.value, dataMask.filterState?.value) &&
+  (dataMask.filterState?.value === undefined ||
+    Object.keys(dataMask.extraFormData || {}).length > 0);
 
 export const FILTER_BAR_TEST_ID = 'filter-bar';
 export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);
