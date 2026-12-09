@@ -42,6 +42,17 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
+- The database connection modal reads `DB_CONNECTION_ALERTS` in `superset_text.yml` differently.
+  `DEFAULT` now renders as one line on the connection step, whose link opens the addresses from
+  `REGIONAL_IPS` with a copy button. New optional keys `lead`, `link`, `popover_title` and
+  `popover_description` set that copy; `message` and `description` still work as the popover's
+  title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
+  are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
+  The built-in "Additional fields may be required" and Google Sheets notices were removed, and
+  several labels changed to sentence case, which leaves those strings untranslated until the
+  catalogs catch up.
+
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to
   `(database_id, table_name, schema=_Unset, catalog=_Unset, skip_base_filter=False)`.

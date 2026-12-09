@@ -444,7 +444,7 @@ const setup = (propsOverwrite: Partial<DatabaseModalProps> = {}) =>
 
 /** Check that closing a mounted modal cannot reuse a saved connection id. */
 const expectFreshCreateAfterEdit = async (
-  closeAction: 'Close' | 'X' | 'Finish' | 'Late X',
+  closeAction: 'Close' | 'X' | 'Save' | 'Late X',
 ): Promise<void> => {
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
@@ -526,8 +526,8 @@ const expectFreshCreateAfterEdit = async (
     }
     await userEvent.click(document.querySelector('.ant-modal-wrap')!);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    if (closeAction === 'Finish') {
-      await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    if (closeAction === 'Save') {
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     } else if (closeAction === 'X' || closeAction === 'Late X') {
       await userEvent.click(screen.getAllByLabelText('Close')[0]);
     } else {
@@ -624,7 +624,7 @@ test('X edit then creating uses POST without the old id', async () => {
 });
 
 test('saving edit then creating uses POST without the old id', async () => {
-  await expectFreshCreateAfterEdit('Finish');
+  await expectFreshCreateAfterEdit('Save');
 });
 
 test('late edit fetch after X then creating uses POST without the old id', async () => {
@@ -684,7 +684,7 @@ test('edit submits string cache timeouts as integers', async () => {
     expect(JSON.parse(validationBody.extra).metadata_cache_timeout).toEqual(
       expectedTimeouts,
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(
         fetchMock.callHistory.calls(DATABASE_FETCH_ENDPOINT, {
@@ -752,7 +752,7 @@ test('edit shows the server explanation when validation rejects extra', async ()
     expect(
       await screen.findByDisplayValue('Existing connection'),
     ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(
         (
@@ -1108,10 +1108,13 @@ test('renders the initial load of Step 1 correctly', async () => {
     /sqlite/i,
   );
   // renderAvailableSelector() => <Select> - Supported databases selector
+  // One heading, and the Select names itself for screen readers.
   const supportedDbsHeader = screen.getByRole('heading', {
-    name: /or choose from a list of other databases we support:/i,
+    name: 'Or choose from all databases',
   });
-  const selectorLabel = screen.getByText(/supported databases/i);
+  const selectorLabel = screen.getByRole('combobox', {
+    name: 'Choose a database',
+  });
   const selectorPlaceholder = screen.getByText(/choose a database\.\.\./i);
   const selectorArrow = screen.getByRole('img', {
     name: /down/i,
@@ -1124,11 +1127,13 @@ test('renders the initial load of Step 1 correctly', async () => {
 
   // renderAvailableSelector() => <Alert> - Supported databases alert
   const alertIcon = screen.getAllByRole('img', { name: /info-circle/i });
-  const alertMessage = screen.getByText(/want to add a new database\?/i);
-  const alertDescription = screen.getByText(
-    /any databases that allow connections via sql alchemy uris can be added\. learn about how to connect a database driver \./i,
+  // One concise message, no title plus description.
+  const alertMessage = screen.getByText(
+    /any database with a sqlalchemy uri can be added\./i,
   );
-  const alertLink = screen.getByRole('link', { name: /here/i });
+  const alertLink = screen.getByRole('link', {
+    name: /learn how to connect a database driver/i,
+  });
 
   // ---------- Assertions ----------
   const visibleComponents = [
@@ -1142,7 +1147,6 @@ test('renders the initial load of Step 1 correctly', async () => {
     selectorArrow,
     alertIcon[0],
     alertMessage,
-    alertDescription,
     alertLink,
     preferredDbButtonPostgreSQL,
     preferredDbButtonPresto,
@@ -1157,8 +1161,10 @@ test('renders the initial load of Step 1 correctly', async () => {
   visibleComponents.forEach(component => {
     expect(component).toBeInTheDocument();
   });
-  // there should be a footer but it should not have any buttons in it
-  expect(footer).toBeEmptyDOMElement();
+  // step 1 footer offers Cancel, like the modal's other steps
+  expect(
+    within(footer as HTMLElement).getByRole('button', { name: 'Cancel' }),
+  ).toBeInTheDocument();
 });
 
 test('shows database options when pasting text in the select', async () => {
@@ -1212,7 +1218,7 @@ test('renders the "Basic" tab of SQL Alchemy form (step 2 of 2) correctly', asyn
 
   // ---------- Components ----------
   // <TabHeader> - AntD header
-  const closeButton = screen.getByRole('img', { name: 'close' });
+  const closeButton = screen.getByRole('button', { name: 'Close' });
 
   const basicHeader = screen.getByRole('heading', {
     name: /connect a database/i,
@@ -1260,18 +1266,10 @@ test('renders the "Basic" tab of SQL Alchemy form (step 2 of 2) correctly', asyn
   const testConnectionButton = screen.getByRole('button', {
     name: /test connection/i,
   });
-  // <Alert> - Basic tab's alert
-  const alertIcons = screen.getAllByRole('img', { name: /info-circle/i });
-  const alertIcon =
-    alertIcons.find(icon => icon.closest('.ant-alert-icon') !== null) ||
-    alertIcons[0];
-  const alertMessage = screen.getByText(/additional fields may be required/i);
-  const alertDescription = screen.getByText(
-    /select databases require additional fields to be completed in the advanced tab to successfully connect the database\. learn what requirements your databases has \./i,
-  );
-  const alertLink = within(alertDescription).getByRole('link', {
-    name: /here/i,
-  });
+  // The informational "Additional fields may be required" banner is gone.
+  expect(
+    screen.queryByText(/additional fields may be required/i),
+  ).not.toBeInTheDocument();
   // renderModalFooter() - Basic tab's footer
   const backButton = screen.getByRole('button', { name: /back/i });
   const connectButton = screen.getByRole('button', { name: 'Connect' });
@@ -1297,10 +1295,6 @@ test('renders the "Basic" tab of SQL Alchemy form (step 2 of 2) correctly', asyn
     SSHTunnelUsernameInput,
     SSHTunnelPasswordInput,
     testConnectionButton,
-    alertIcon,
-    alertMessage,
-    alertDescription,
-    alertLink,
     backButton,
     connectButton,
   ];
@@ -2556,7 +2550,9 @@ test('shows the unknown fields checkbox with the overwrite and password prompts 
   expect(
     document.querySelector('input[name="confirm_overwrite"]'),
   ).toBeInTheDocument();
-  expect(screen.getByText('Database passwords')).toBeInTheDocument();
+  expect(
+    screen.getByText('Enter the database passwords to import them.'),
+  ).toBeInTheDocument();
   expect(
     document.querySelector('input[name="password_needed"]'),
   ).toBeInTheDocument();
@@ -2722,14 +2718,14 @@ test('if the SSH Tunneling toggle is not displayed, nothing should get displayed
 test('Error displays when it is an object', async () => {
   setup({ dbEngine: 'PostgreSQL' });
   const step2of3text = await screen.findByText(/step 2 of 3/i);
-  const errorSection = screen.getByText(/Database Creation Error/i);
+  const errorSection = screen.getByText(/Couldn't connect to/i);
   expect(step2of3text).toBeInTheDocument();
   expect(errorSection).toBeInTheDocument();
 });
 
 const useSingleViewResourceMock = jest.spyOn(hooks, 'useSingleViewResource');
 
-useSingleViewResourceMock.mockReturnValue({
+const stringErrorResource = {
   state: {
     loading: false,
     resource: null,
@@ -2740,19 +2736,50 @@ useSingleViewResourceMock.mockReturnValue({
   updateResource: jest.fn(),
   clearError: jest.fn(),
   setResource: jest.fn(),
-});
+};
+
+useSingleViewResourceMock.mockReturnValue(stringErrorResource);
 
 test('Error displays when it is a string', async () => {
   setup({ dbEngine: 'PostgreSQL' });
 
   const step2of3text = await screen.findByText(/step 2 of 3/i);
-  const errorTitleMessage = screen.getByText(/Database Creation Error/i);
+  const errorTitleMessage = screen.getByText(/Couldn't connect to/i);
   expect(errorTitleMessage).toBeInTheDocument();
-  const button = screen.getByText('See more');
-  await userEvent.click(button);
   const errorMessage = screen.getByText(/Test Error With String/i);
   expect(errorMessage).toBeInTheDocument();
   expect(step2of3text).toBeInTheDocument();
+});
+
+test('the connection error is one message naming the database and the reason', async () => {
+  setup({ dbEngine: 'PostgreSQL' });
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(
+    "Couldn't connect to PostgreSQL: Test Error With String",
+  );
+  expect(screen.queryByText('See more')).not.toBeInTheDocument();
+});
+
+test('editing a field clears the connection error', async () => {
+  const clearError = jest.fn();
+  useSingleViewResourceMock.mockReturnValue({
+    ...stringErrorResource,
+    clearError,
+  });
+  try {
+    setup({ dbEngine: 'PostgreSQL' });
+
+    await screen.findByText(/Couldn't connect to/i);
+    clearError.mockClear();
+    await userEvent.type(
+      document.querySelector<HTMLInputElement>('input[name="host"]')!,
+      'x',
+    );
+    expect(clearError).toHaveBeenCalled();
+  } finally {
+    useSingleViewResourceMock.mockReturnValue(stringErrorResource);
+  }
 });
 
 function registerSshTunnelExtension() {
@@ -4262,9 +4289,7 @@ test.each([true, false])(
           target: { value: 'databricks://example.cloud.databricks.com' },
         });
         expect(uri).toHaveValue('databricks://example.cloud.databricks.com');
-        await userEvent.click(
-          screen.getByRole('button', { name: /^finish$/i }),
-        );
+        await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
         expect(updateResource).toHaveBeenCalledWith(
           10,
           expect.objectContaining({
@@ -4415,7 +4440,7 @@ test('a save that keeps the modal open drops revealed endings, so they are fetch
     await userEvent.click(await screen.findByRole('button', { name: 'Show' }));
     expect(await screen.findByDisplayValue(/Ab3dE$/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /finish/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() =>
       expect(
@@ -4509,7 +4534,7 @@ test('a save that keeps the modal open reloads the stored secret fields', async 
     await userEvent.click(screen.getByTestId('security-label-test'));
     expect(await screen.findAllByTestId('secure-extra-hint')).toHaveLength(1);
 
-    await userEvent.click(screen.getByRole('button', { name: /finish/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
     await waitFor(() =>
       expect(

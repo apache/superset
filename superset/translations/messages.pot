@@ -928,9 +928,6 @@ msgstr ""
 msgid "2/98 percentiles"
 msgstr ""
 
-msgid "22"
-msgstr ""
-
 msgid "24 hours"
 msgstr ""
 
@@ -1387,7 +1384,7 @@ msgstr ""
 msgid "Accessible"
 msgstr ""
 
-msgid "Account"
+msgid "Account identifier"
 msgstr ""
 
 msgid "Action"
@@ -1485,9 +1482,6 @@ msgid "Add a new tab"
 msgstr ""
 
 msgid "Add a new tab to create SQL Query"
-msgstr ""
-
-msgid "Add additional custom parameters"
 msgstr ""
 
 msgid "Add alert"
@@ -1693,12 +1687,6 @@ msgid "Added to 1 dashboard"
 msgid_plural "Added to %s dashboards"
 msgstr[0] ""
 msgstr[1] ""
-
-msgid "Additional Parameters"
-msgstr ""
-
-msgid "Additional fields may be required"
-msgstr ""
 
 msgid "Additional information"
 msgstr ""
@@ -1997,6 +1985,9 @@ msgid "Allow node selections"
 msgstr ""
 
 msgid "Allow the execution of DDL (Data Definition Language: CREATE, DROP, TRUNCATE, etc.) and DML (Data Modification Language: INSERT, UPDATE, DELETE, etc)"
+msgstr ""
+
+msgid "Allow these addresses in your firewall or network policy."
 msgstr ""
 
 msgid "Allow this database to be explored"
@@ -2487,10 +2478,7 @@ msgstr ""
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr ""
 
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. "
-msgstr ""
-
-msgid "Any databases that allow connections via SQL Alchemy URIs can be added. Learn about how to connect a database driver "
+msgid "Any database with a SQLAlchemy URI can be added."
 msgstr ""
 
 msgid "Application default"
@@ -3773,6 +3761,9 @@ msgstr ""
 msgid "Choose a data connection to browse schemas, tables, and views."
 msgstr ""
 
+msgid "Choose a database"
+msgstr ""
+
 msgid "Choose a database..."
 msgstr ""
 
@@ -4610,6 +4601,9 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+msgid "Copy IP addresses"
+msgstr ""
+
 msgid "Copy SELECT statement"
 msgstr ""
 
@@ -4647,16 +4641,13 @@ msgstr ""
 msgid "Copy query link to your clipboard"
 msgstr ""
 
+msgid "Copy the HTTP path of your cluster."
+msgstr ""
+
 msgid "Copy the current data"
 msgstr ""
 
 msgid "Copy the identifier of the account you are trying to connect to."
-msgstr ""
-
-msgid "Copy the name of the HTTP Path of your cluster."
-msgstr ""
-
-msgid "Copy the name of the database you are trying to connect to."
 msgstr ""
 
 msgid "Copy to Clipboard"
@@ -4760,6 +4751,14 @@ msgid "Could not validate the user in the current session."
 msgstr ""
 
 msgid "Could not verify which dimensions are compatible. All dimensions are shown."
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to %(name)s: %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Couldn't connect to the database: %(reason)s"
 msgstr ""
 
 #, python-format
@@ -5307,9 +5306,6 @@ msgstr ""
 msgid "Database Connections"
 msgstr ""
 
-msgid "Database Creation Error"
-msgstr ""
-
 msgid "Database connected"
 msgstr ""
 
@@ -5556,13 +5552,7 @@ msgstr ""
 msgid "Default"
 msgstr ""
 
-msgid "Default Catalog"
-msgstr ""
-
 msgid "Default Column Settings"
-msgstr ""
-
-msgid "Default Schema"
 msgstr ""
 
 msgid "Default URL"
@@ -5572,6 +5562,9 @@ msgid "Default URL to redirect to when accessing from the dataset list page. Acc
 msgstr ""
 
 msgid "Default Value"
+msgstr ""
+
+msgid "Default catalog"
 msgstr ""
 
 msgid "Default color"
@@ -5599,6 +5592,9 @@ msgid "Default minimal column width in pixels, actual width may still be larger 
 msgstr ""
 
 msgid "Default row expansion depth"
+msgstr ""
+
+msgid "Default schema"
 msgstr ""
 
 msgid "Default schema (database) to connect to"
@@ -6091,9 +6087,6 @@ msgstr ""
 msgid "Discard transform"
 msgstr ""
 
-msgid "Display Name"
-msgstr ""
-
 msgid "Display all"
 msgstr ""
 
@@ -6157,6 +6150,9 @@ msgid "Display labels for each row on the left side of the matrix"
 msgstr ""
 
 msgid "Display metrics side by side within each column, as opposed to each column being displayed side by side for each metric."
+msgstr ""
+
+msgid "Display name"
 msgstr ""
 
 msgid "Display percents in the label and tooltip as the percent of the total value, from the first step of the funnel, or from the previous step in the funnel."
@@ -6756,9 +6752,6 @@ msgstr ""
 msgid "Encrypted extra field must be a mapping from string keys to values."
 msgstr ""
 
-msgid "Encrypted extra fields"
-msgstr ""
-
 msgid "End"
 msgstr ""
 
@@ -6849,6 +6842,9 @@ msgstr ""
 msgid "Enter stored epoch partition keys, not timestamps"
 msgstr ""
 
+msgid "Enter the database passwords to import them."
+msgstr ""
+
 msgid "Enter the email address of your account and we will send you a link to reset your password."
 msgstr ""
 
@@ -6868,9 +6864,6 @@ msgstr ""
 msgid "Enter the scopes allowed by your Snowflake integration, for example session:role:ANALYST refresh_token. Without a role scope, Snowflake uses the user's default role."
 msgstr ""
 
-msgid "Enter the unique project id for your database."
-msgstr ""
-
 msgid "Enter the user's email"
 msgstr ""
 
@@ -6886,10 +6879,17 @@ msgstr ""
 msgid "Enter the user's username"
 msgstr ""
 
+msgid "Enter the values that were masked on export to import this database."
+msgstr ""
+
 msgid "Enter theme name"
 msgstr ""
 
 msgid "Enter values"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(dbModelName)s database connection details"
 msgstr ""
 
 msgid "Enter your current password"
@@ -8211,7 +8211,7 @@ msgstr ""
 msgid "H3 Column"
 msgstr ""
 
-msgid "HTTP Path"
+msgid "HTTP path"
 msgstr ""
 
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
@@ -8372,6 +8372,12 @@ msgid "Huge"
 msgstr ""
 
 msgid "ID column"
+msgstr ""
+
+msgid "IP addresses"
+msgstr ""
+
+msgid "IP addresses to allow"
 msgstr ""
 
 msgid "ISO 3166-2"
@@ -9209,6 +9215,9 @@ msgid "Layout type of graph"
 msgstr ""
 
 msgid "Layout type of tree"
+msgstr ""
+
+msgid "Learn how to connect a database driver"
 msgstr ""
 
 msgid "Least recently modified"
@@ -10362,7 +10371,8 @@ msgstr ""
 msgid "Need help? Learn how to connect your database"
 msgstr ""
 
-msgid "Need help? Learn more about"
+#, python-format
+msgid "Need help? Read the %(dbModelName)s setup guide"
 msgstr ""
 
 msgid "Network Error"
@@ -11196,7 +11206,7 @@ msgstr ""
 msgid "Options"
 msgstr ""
 
-msgid "Or choose from a list of other databases we support:"
+msgid "Or choose from all databases"
 msgstr ""
 
 msgid "Order results by selected columns"
@@ -11430,16 +11440,13 @@ msgstr ""
 msgid "Paste Private Key here"
 msgstr ""
 
-msgid "Paste a new token into Secure extra and click Finish."
+msgid "Paste a new token into Secure extra and click Save."
 msgstr ""
 
 msgid "Paste content of service credentials JSON file here"
 msgstr ""
 
 msgid "Paste the shareable Google Sheet URL here"
-msgstr ""
-
-msgid "Paste your access token here"
 msgstr ""
 
 msgid "Path Color"
@@ -11567,9 +11574,6 @@ msgid "Pick a dimension from which categorical colors are defined"
 msgstr ""
 
 msgid "Pick a name to help you identify this database."
-msgstr ""
-
-msgid "Pick a nickname for how the database will display in Superset."
 msgstr ""
 
 msgid "Pick a title for you annotation."
@@ -11955,7 +11959,7 @@ msgstr ""
 msgid "Progressive"
 msgstr ""
 
-msgid "Project Id"
+msgid "Project ID"
 msgstr ""
 
 msgid "Properties updated"
@@ -13100,10 +13104,6 @@ msgstr ""
 msgid "SSL Mode \"require\" will be used."
 msgstr ""
 
-#, python-format
-msgid "STEP %(stepCurr)s OF %(stepLast)s"
-msgstr ""
-
 msgid "STRING"
 msgstr ""
 
@@ -13688,9 +13688,6 @@ msgid "Select dashboards"
 msgstr ""
 
 msgid "Select database"
-msgstr ""
-
-msgid "Select databases require additional fields to be completed in the Advanced tab to successfully connect the database. Learn what requirements your databases has "
 msgstr ""
 
 msgid "Select dataset source"
@@ -14361,6 +14358,9 @@ msgstr ""
 msgid "Show summary"
 msgstr ""
 
+msgid "Show the IP addresses to allow"
+msgstr ""
+
 msgid "Show the main ticks on axes."
 msgstr ""
 
@@ -14833,6 +14833,10 @@ msgid "Status: Draft"
 msgstr ""
 
 msgid "Status: Published"
+msgstr ""
+
+#, python-format
+msgid "Step %(stepCurr)s of %(stepLast)s"
 msgstr ""
 
 msgid "Step - end"
@@ -15681,12 +15685,6 @@ msgstr ""
 msgid "The datasource is too large to query."
 msgstr ""
 
-msgid "The default catalog that should be used for the connection."
-msgstr ""
-
-msgid "The default schema that should be used for the connection."
-msgstr ""
-
 msgid "The deletion impact could not be determined. This dataset cannot be permanently deleted until the check succeeds."
 msgstr ""
 
@@ -15753,9 +15751,6 @@ msgstr ""
 
 #, python-format
 msgid "The following entries in `series_columns` are missing in `columns`: %(columns)s. "
-msgstr ""
-
-msgid "The following fields contain sensitive information that was masked during export. Please provide the values to import this database."
 msgstr ""
 
 #, python-format
@@ -15964,9 +15959,6 @@ msgid "The passwords for the databases below are needed in order to import them 
 msgstr ""
 
 msgid "The passwords for the databases below are needed in order to import them together with the saved queries. Please note that the \"Certificate\" section of the database configuration is not present in export files, and should be added manually after the import if it is needed."
-msgstr ""
-
-msgid "The passwords for the databases below are needed in order to import them."
 msgstr ""
 
 #. i18n: translate the whole sentence, including the link
@@ -16707,6 +16699,9 @@ msgid "These %(type)s will be moved to Recently Archived. You can recover them t
 msgstr ""
 
 msgid "These are the datasets this filter will be applied to."
+msgstr ""
+
+msgid "These databases already exist. Overwriting them may lose some of your work."
 msgstr ""
 
 #, python-format
@@ -17469,9 +17464,6 @@ msgid "Title is required"
 msgstr ""
 
 msgid "Title or Slug"
-msgstr ""
-
-msgid "To begin using your Google Sheets, you need to create a database first. Databases are used as a way to identify your data so that it can be queried and visualized. This database will hold all of your individual Google Sheets you choose to connect here."
 msgstr ""
 
 msgid "To enable multiple column sorting, hold down the ⇧ Shift key while clicking the column header."
@@ -18298,6 +18290,9 @@ msgstr ""
 msgid "Uses the first 25 values if the dimension has more."
 msgstr ""
 
+msgid "Using a firewall?"
+msgstr ""
+
 msgid "Valid SQL expression"
 msgstr ""
 
@@ -18585,9 +18580,6 @@ msgstr ""
 msgid "Waiting on database..."
 msgstr ""
 
-msgid "Want to add a new database?"
-msgstr ""
-
 msgid "Warehouse"
 msgstr ""
 
@@ -18607,9 +18599,6 @@ msgid "Was unable to check your query"
 msgstr ""
 
 msgid "Waterfall Chart"
-msgstr ""
-
-msgid "We are unable to connect to your database."
 msgstr ""
 
 msgid "We are working on your query"
@@ -18932,9 +18921,6 @@ msgstr ""
 msgid "Why are you downloading this data?"
 msgstr ""
 
-msgid "Why do I need to create a database?"
-msgstr ""
-
 msgid "Widget could not be created."
 msgstr ""
 
@@ -18984,7 +18970,7 @@ msgstr ""
 msgid "Word Rotation"
 msgstr ""
 
-msgid "Work Group"
+msgid "Work group"
 msgstr ""
 
 msgid "Working"
@@ -19156,9 +19142,6 @@ msgid "You are importing one or more charts that already exist. Overwriting migh
 msgstr ""
 
 msgid "You are importing one or more dashboards that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
-msgstr ""
-
-msgid "You are importing one or more databases that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
 msgstr ""
 
 msgid "You are importing one or more datasets that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?"
@@ -19773,10 +19756,6 @@ msgstr ""
 msgid "column"
 msgstr ""
 
-#, python-format
-msgid "connecting to %(dbModelName)s"
-msgstr ""
-
 msgid "containing"
 msgstr ""
 
@@ -19936,13 +19915,13 @@ msgstr ""
 msgid "dttm"
 msgstr ""
 
-msgid "e.g. ********"
-msgstr ""
-
 msgid "e.g. 127.0.0.1"
 msgstr ""
 
 msgid "e.g. 1433"
+msgstr ""
+
+msgid "e.g. 22"
 msgstr ""
 
 msgid "e.g. 5432"
@@ -19954,10 +19933,10 @@ msgstr ""
 msgid "e.g. AKIAIOSFODNN7EXAMPLE"
 msgstr ""
 
-msgid "e.g. AccountAdmin"
+msgid "e.g. Analytics"
 msgstr ""
 
-msgid "e.g. Analytics"
+msgid "e.g. analyst"
 msgstr ""
 
 msgid "e.g. compute_wh"
@@ -19972,6 +19951,9 @@ msgstr ""
 msgid "e.g. hive_metastore"
 msgstr ""
 
+msgid "e.g. myorg-myaccount"
+msgstr ""
+
 msgid "e.g. param1=value1&param2=value2"
 msgstr ""
 
@@ -19984,6 +19966,9 @@ msgstr ""
 msgid "e.g. s3://my-bucket/athena-results/"
 msgstr ""
 
+msgid "e.g. schema1,schema2"
+msgstr ""
+
 msgid "e.g. sql/protocolv1/o/12345"
 msgstr ""
 
@@ -19993,7 +19978,7 @@ msgstr ""
 msgid "e.g. world_population"
 msgstr ""
 
-msgid "e.g. xy12345.us-east-2.aws"
+msgid "e.g. your-project-1234-a1"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
@@ -20424,10 +20409,6 @@ msgstr ""
 msgid "schedule \"%s\" runs more often than the minimum interval"
 msgstr ""
 
-#. do-not-translate
-msgid "schema1,schema2"
-msgstr ""
-
 msgid "seconds"
 msgstr ""
 
@@ -20623,10 +20604,6 @@ msgid "year"
 msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
-msgstr ""
-
-#. do-not-translate
-msgid "your-project-1234-a1"
 msgstr ""
 
 msgid "zoom area"

@@ -48,9 +48,7 @@ import {
   Upload,
   type UploadChangeParam,
   type UploadFile,
-  FormLabel,
 } from '@superset-ui/core/components';
-import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
 import {
@@ -110,7 +108,8 @@ import {
 import ModalHeader, { DOCUMENTATION_LINK } from './ModalHeader';
 import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
-import { normalizeMetadataCacheTimeouts } from './utils';
+import NetworkAccessNote from './NetworkAccessNote';
+import { normalizeMetadataCacheTimeouts, revealOnMount } from './utils';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -119,19 +118,6 @@ const DEFAULT_EXTRA = JSON.stringify({ allows_virtual_table_explore: true });
 const TABS_KEYS = {
   BASIC: 'basic',
   ADVANCED: 'advanced',
-};
-
-const engineSpecificAlertMapping = {
-  [Engines.GSheet]: {
-    message: t('Why do I need to create a database?'),
-    description: t(
-      'To begin using your Google Sheets, you need to create a database first. ' +
-        'Databases are used as a way to identify ' +
-        'your data so that it can be queried and visualized. This ' +
-        'database will hold all of your individual Google Sheets ' +
-        'you choose to connect here.',
-    ),
-  },
 };
 
 const TabsStyled = styled(Tabs)`
@@ -147,7 +133,7 @@ const TabsStyled = styled(Tabs)`
 
 const ErrorAlertContainer = styled.div`
   ${({ theme }) => `
-    margin: ${theme.sizeUnit * 8}px ${theme.sizeUnit * 4}px;
+    margin: ${theme.sizeUnit * 4}px;
   `};
 `;
 
@@ -271,8 +257,8 @@ export type DBReducerActionType =
 
 const StyledBtns = styled.div`
   display: flex;
-  justify-content: center;
-  padding: ${({ theme }) => theme.sizeUnit * 5}px;
+  gap: ${({ theme }) => theme.sizeUnit * 2}px;
+  padding: ${({ theme }) => theme.sizeUnit * 4}px;
 `;
 
 export function dbReducer(
@@ -865,14 +851,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const dbImages = getDatabaseImages();
   const connectionAlert = getConnectionAlert();
   const isEditMode = !!databaseId;
-  const hasAlert =
-    connectionAlert ||
-    !!(
-      db?.engine &&
-      engineSpecificAlertMapping[
-        db.engine as keyof typeof engineSpecificAlertMapping
-      ]
-    );
+  // Network requirements don't apply to Google Sheets.
+  const hasAlert = !!connectionAlert?.DEFAULT && db?.engine !== Engines.GSheet;
   const useSqlAlchemyForm =
     db?.configuration_method === ConfigurationMethod.SqlalchemyUri;
   const useTabLayout = isEditMode || useSqlAlchemyForm;
@@ -984,8 +964,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       payload: CustomTextType | DBReducerPayloadType,
     ) => {
       setDB({ type, payload } as DBReducerActionType);
+      // A connection error describes the values as they were; editing clears it.
+      clearError();
     },
-    [],
+    [clearError],
   );
 
   const handleParametersChange = useCallback(
@@ -1392,30 +1374,66 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   };
 
+  const renderAddDatabaseAlert = () => {
+    const addDatabase = connectionAlert?.ADD_DATABASE;
+    return (
+      <Alert
+        showIcon
+        closable={false}
+        css={(theme: SupersetTheme) => antDAlertStyles(theme)}
+        type="info"
+        message={
+          addDatabase ? (
+            <>
+              {addDatabase.message}{' '}
+              <a
+                href={addDatabase.contact_link}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {addDatabase.contact_description_link}
+              </a>{' '}
+              {addDatabase.description}
+            </>
+          ) : (
+            <>
+              {t('Any database with a SQLAlchemy URI can be added.')}{' '}
+              <a
+                href={DOCUMENTATION_LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Learn how to connect a database driver')}
+              </a>
+            </>
+          )
+        }
+      />
+    );
+  };
+
+  const databaseOptions = () => [
+    ...(availableDbs?.databases || []).map(
+      (database: DatabaseForm, index: number) => ({
+        value: database.name,
+        label: database.name,
+        // lets a search for the backend name (e.g. "mssql") find it
+        engine: database.engine,
+        key: `database-${index}`,
+      }),
+    ),
+    { value: 'Other', label: t('Other'), key: 'Other' },
+  ];
+
   const renderAvailableSelector = () => (
     <div className="available">
-      <h4 className="available-label">
-        {t('Or choose from a list of other databases we support:')}
-      </h4>
-      <FormLabel className="control-label">
-        {t('Supported databases')}
-      </FormLabel>
+      <h4 className="available-label">{t('Or choose from all databases')}</h4>
       <Select
         className="available-select"
+        ariaLabel={t('Choose a database')}
         onChange={setDatabaseModel}
         placeholder={t('Choose a database...')}
-        options={[
-          ...(availableDbs?.databases || []).map(
-            (database: DatabaseForm, index: number) => ({
-              value: database.name,
-              label: database.name,
-              // lets a search for the backend name (e.g. "mssql") find it
-              engine: database.engine,
-              key: `database-${index}`,
-            }),
-          ),
-          { value: 'Other', label: t('Other'), key: 'Other' },
-        ]}
+        options={databaseOptions()}
         optionFilterProps={['label', 'value', 'engine']}
         showSearch
         sortComparator={(a, b) => {
@@ -1428,47 +1446,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         getPopupContainer={() => document.body}
         dropdownStyle={{ maxHeight: 400, overflow: 'auto' }}
       />
-      <Alert
-        showIcon
-        closable={false}
-        css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-        type="info"
-        message={
-          connectionAlert?.ADD_DATABASE?.message ||
-          t('Want to add a new database?')
-        }
-        description={
-          connectionAlert?.ADD_DATABASE ? (
-            <>
-              {t(
-                'Any databases that allow connections via SQL Alchemy URIs can be added. ',
-              )}
-              <a
-                href={connectionAlert?.ADD_DATABASE.contact_link}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {connectionAlert?.ADD_DATABASE.contact_description_link}
-              </a>{' '}
-              {connectionAlert?.ADD_DATABASE.description}
-            </>
-          ) : (
-            <>
-              {t(
-                'Any databases that allow connections via SQL Alchemy URIs can be added. Learn about how to connect a database driver ',
-              )}
-              <a
-                href={DOCUMENTATION_LINK}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {t('here')}
-              </a>
-              .
-            </>
-          )
-        }
-      />
+      {renderAddDatabaseAlert()}
     </div>
   );
 
@@ -1580,7 +1558,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
       return (
         <>
-          <StyledFooterButton key="back" onClick={handleBackButtonOnFinish}>
+          <StyledFooterButton
+            key="back"
+            onClick={handleBackButtonOnFinish}
+            buttonStyle="secondary"
+          >
             {t('Back')}
           </StyledFooterButton>
           <StyledFooterButton
@@ -1600,7 +1582,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (importingModal) {
       return (
         <>
-          <StyledFooterButton key="back" onClick={handleBackButtonOnConnect}>
+          <StyledFooterButton
+            key="back"
+            onClick={handleBackButtonOnConnect}
+            buttonStyle="secondary"
+          >
             {t('Back')}
           </StyledFooterButton>
           <StyledFooterButton
@@ -1616,7 +1602,15 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       );
     }
 
-    return <></>;
+    return (
+      <StyledFooterButton
+        key="cancel"
+        onClick={onClose}
+        buttonStyle="secondary"
+      >
+        {t('Cancel')}
+      </StyledFooterButton>
+    );
   };
 
   const renderEditModalFooter = (db: Partial<DatabaseObject> | null) => (
@@ -1638,7 +1632,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             : ''
         }
       >
-        {t('Finish')}
+        {t('Save')}
       </StyledFooterButton>
     </>
   );
@@ -1822,10 +1816,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antDAlertStyles(theme)}
             type="info"
             showIcon
-            message="Database passwords"
-            description={t(
-              `The passwords for the databases below are needed in order to import them.`,
-            )}
+            message={t('Enter the database passwords to import them.')}
           />
         </StyledAlertMargin>
         {passwordFields?.indexOf(database) >= 0 && (
@@ -1918,9 +1909,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antDAlertStyles(theme)}
             type="info"
             showIcon
-            message={t('Encrypted extra fields')}
-            description={t(
-              `The following fields contain sensitive information that was masked during export. Please provide the values to import this database.`,
+            message={t(
+              'Enter the values that were masked on export to import this database.',
             )}
           />
         </StyledAlertMargin>
@@ -1957,7 +1947,13 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
     return (
       <StyledAlertMargin>
-        <ErrorAlert message={importingErrorMessage} />
+        <Alert
+          type="error"
+          role="alert"
+          showIcon
+          closable={false}
+          message={importingErrorMessage}
+        />
       </StyledAlertMargin>
     );
   };
@@ -1992,9 +1988,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             css={(theme: SupersetTheme) => antdWarningAlertStyles(theme)}
             type="warning"
             showIcon
-            message=""
-            description={t(
-              'You are importing one or more databases that already exist. Overwriting might cause you to lose some of your work. Are you sure you want to overwrite?',
+            message={t(
+              'These databases already exist. Overwriting them may lose some of your work.',
             )}
           />
         </StyledAlertMargin>
@@ -2021,38 +2016,6 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSecureExtraFocusPending(true);
   };
 
-  const renderStepTwoAlert = () => {
-    const { hostname } = window.location;
-    let ipAlert = connectionAlert?.REGIONAL_IPS?.default || '';
-    const regionalIPs = connectionAlert?.REGIONAL_IPS || {};
-    Object.entries(regionalIPs).forEach(([ipRegion, ipRange]) => {
-      const regex = new RegExp(ipRegion);
-      if (hostname.match(regex)) ipAlert = ipRange;
-    });
-    return (
-      db?.engine && (
-        <StyledAlertMargin>
-          <Alert
-            closable={false}
-            css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-            type="info"
-            showIcon
-            message={
-              engineSpecificAlertMapping[
-                db.engine as keyof typeof engineSpecificAlertMapping
-              ]?.message || connectionAlert?.DEFAULT?.message
-            }
-            description={
-              engineSpecificAlertMapping[
-                db.engine as keyof typeof engineSpecificAlertMapping
-              ]?.description || connectionAlert?.DEFAULT?.description + ipAlert
-            }
-          />
-        </StyledAlertMargin>
-      )
-    );
-  };
-
   // eslint-disable-next-line consistent-return
   const errorAlert = () => {
     let alertErrors: string[] = [];
@@ -2072,15 +2035,26 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       ];
     }
     if (alertErrors.length) {
+      const name = dbModel.name || db?.database_name;
+      const reason = alertErrors[0] || validationErrors?.description || '';
       return (
-        <ErrorAlertContainer>
-          <ErrorMessageWithStackTrace
-            title={t('Database Creation Error')}
-            subtitle={t('We are unable to connect to your database.')}
-            descriptionDetails={
-              alertErrors?.[0] || validationErrors?.description
+        <ErrorAlertContainer ref={revealOnMount}>
+          <Alert
+            type="error"
+            role="alert"
+            showIcon
+            closable={false}
+            message={
+              // Two whole sentences, so no translated fragment is nested.
+              name
+                ? t("Couldn't connect to %(name)s: %(reason)s", {
+                    name,
+                    reason,
+                  })
+                : t("Couldn't connect to the database: %(reason)s", {
+                    reason,
+                  })
             }
-            copyText={validationErrors?.description}
           />
         </ErrorAlertContainer>
       );
@@ -2437,33 +2411,6 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                 ) : (
                   renderDatabaseConnectionForm()
                 )}
-                {!isEditMode && (
-                  <StyledAlertMargin>
-                    <Alert
-                      closable={false}
-                      css={(theme: SupersetTheme) => antDAlertStyles(theme)}
-                      message={t('Additional fields may be required')}
-                      showIcon
-                      description={
-                        <>
-                          {t(
-                            'Select databases require additional fields to be completed in the Advanced tab to successfully connect the database. Learn what requirements your databases has ',
-                          )}
-                          <a
-                            href={DOCUMENTATION_LINK}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="additional-fields-alert-description"
-                          >
-                            {t('here')}
-                          </a>
-                          .
-                        </>
-                      }
-                      type="info"
-                    />
-                  </StyledAlertMargin>
-                )}
                 {showDBError && errorAlert()}
               </>
             ),
@@ -2611,7 +2558,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   dbName={dbName}
                   dbModel={dbModel}
                 />
-                {hasAlert && renderStepTwoAlert()}
+                {hasAlert && <NetworkAccessNote />}
                 {renderDatabaseConnectionForm()}
                 <div css={(theme: SupersetTheme) => infoTooltip(theme)}>
                   {dbModel.engine !== Engines.GSheet && (
