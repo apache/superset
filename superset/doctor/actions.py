@@ -273,9 +273,9 @@ def _check_pair(model: Any, obj: Any, record: AppliedChange) -> None:
 def undo(record: AppliedChange) -> dict[str, Any]:
     """
     Restore the version from before an applied change and return the restored
-    ``value`` and a ``warning``, empty unless the restore also reverted an
-    edit. Refused if the record does not match the object's version history,
-    or if the object was edited after the change, because the restore reverts
+    ``value`` and an empty ``warning``. Refused if the record does not match
+    the object's version history, or if the object was edited after the change
+    (also when that happens while the undo runs), because the restore reverts
     the whole object and would drop that edit.
     """
     suggestion = record.suggestion
@@ -299,29 +299,33 @@ def undo(record: AppliedChange) -> dict[str, Any]:
                 i=suggestion.object_id,
             )
         )
+    # Lock the row in the transaction the restore then runs in, and read the
+    # version again, so an edit that landed since the check above is refused
+    # instead of being reverted by the restore.
+    _lock(model, obj)
+    if str(current_live_version_uuid(model, obj.id, obj.uuid)) != (
+        record.applied_version_uuid
+    ):
+        raise StaleError(
+            _(
+                "%(t)s %(i)s was edited while the undo ran. Not undone; "
+                "restore a version from its history.",
+                t=suggestion.object_type,
+                i=suggestion.object_id,
+            )
+        )
     restore_command(obj.uuid, UUID(record.restore_version_uuid)).run()
-    # The restore command takes no expected version, so an edit that lands
-    # between the check above and the restore's row lock cannot be refused. The
-    # restore's own version must sit directly after the applied one; if not,
-    # an edit was reverted along with the change, and the caller is told.
-    ids = [
-        str(v["version_uuid"]) for v in list_versions(model, obj.uuid, entity=obj) or []
-    ]
-    new = str(current_live_version_uuid(model, obj.id, obj.uuid))
-    raced = (
-        new not in ids
-        or ids.index(new) == 0
-        or (ids[ids.index(new) - 1] != record.applied_version_uuid)
-    )
     return {
         "value": getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field),
-        "warning": _(
-            "Restored, but the object was edited while the undo ran and that "
-            "edit was reverted too. Check its version history."
-        )
-        if raced
-        else "",
+        "warning": "",
     }
+
+
+def _lock(model: Any, obj: Any) -> None:
+    # Commit first so the version read after the lock sees edits committed
+    # while the checks ran, then hold the row lock until the restore commits.
+    db.session.commit()
+    db.session.query(model.id).filter(model.id == obj.id).with_for_update().one()
 
 
 def _undoable(change: AppliedChange) -> bool:
@@ -353,19 +357,26 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
     against the object's version history as undo checks it, so a record that
     no longer matches, or whose change is no longer the live version because
     the object was edited or restored since, is left out. Reads at most
-    ``RECENT_LIMIT`` apply and undo rows of the last 30 days, by time rather
-    than by the newest log ids, so they are found on a busy instance too.
+    ``RECENT_LIMIT`` apply and undo rows of the last 30 days inside the newest
+    ``scan_cap`` log ids, as the event scan does, since ``action`` is not
+    indexed. ``capped`` is true when older log ids were left unread.
     """
     now = now or naive_utcnow()
+    ids = scan_range()
+    capped = ids.start > 1
     rows = (
         db.session.query(Log.action, Log.json)
         .filter(
+            Log.id >= ids.start,
+            Log.id < ids.stop,
             Log.dttm >= now - RECENT_WINDOW,
             Log.action.in_((APPLY_ACTION, UNDO_ACTION)),
         )
         .order_by(Log.id.desc())
         .limit(RECENT_LIMIT)
         .all()
+        if ids
+        else []
     )
     notes: list[str] = []
     if len(rows) >= RECENT_LIMIT:
@@ -401,7 +412,7 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
             continue
         if _undoable(change):
             changes.append(asdict(change))
-    return {"changes": changes, "notes": notes}
+    return {"changes": changes, "notes": notes, "capped": capped}
 
 
 def _window(

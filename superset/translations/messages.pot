@@ -145,6 +145,10 @@ msgstr ""
 msgid "%s: %s hits, %s misses, median miss time %s"
 msgstr ""
 
+#, python-format
+msgid "%(t)s %(i)s was edited while the undo ran. Not undone; restore a version from its history."
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -339,6 +343,9 @@ msgid "No dashboard auto-refreshes more often than every %(seconds)s seconds in 
 msgstr ""
 
 msgid "No dashboard refreshes faster than its charts' cache."
+msgstr ""
+
+msgid "Older doctor changes may be missing: the log scan is capped."
 msgstr ""
 
 #, python-format
