@@ -29,10 +29,12 @@ import Doctor from 'src/pages/Doctor';
 
 const mockAddDangerToast = jest.fn();
 const mockAddSuccessToast = jest.fn();
+const mockAddWarningToast = jest.fn();
 jest.mock('src/components/MessageToasts/withToasts', () => ({
   useToasts: () => ({
     addDangerToast: mockAddDangerToast,
     addSuccessToast: mockAddSuccessToast,
+    addWarningToast: mockAddWarningToast,
   }),
 }));
 
@@ -143,9 +145,13 @@ const record = {
   applied_version_uuid: 'b7a1c2d3-0000-4000-8000-000000000002',
   restore_version_uuid: 'b7a1c2d3-0000-4000-8000-000000000003',
   applied_at: '2026-12-09T01:02:03',
+  log_id: 42,
 };
 
-const mockActionResult = (extra: Record<string, unknown> = {}) => {
+const mockActionResult = (
+  extra: Record<string, unknown> = {},
+  own: string | null = '60',
+) => {
   fetchMock.removeRoutes();
   mockRecent();
   fetchMock.get(doctorEndpoint, {
@@ -163,7 +169,7 @@ const mockActionResult = (extra: Record<string, unknown> = {}) => {
     ],
   });
   // The chart API serializes cache_timeout as a string.
-  fetchMock.get('glob:*/api/v1/chart/12', { result: { cache_timeout: '60' } });
+  fetchMock.get('glob:*/api/v1/chart/12', { result: { cache_timeout: own } });
 };
 
 test('Apply confirms old and new values, then Undo restores', async () => {
@@ -187,6 +193,11 @@ test('Apply confirms old and new values, then Undo restores', async () => {
   expect(
     await screen.findByText(/Applied: chart 12 cache_timeout from 60 to 3600/),
   ).toBeInTheDocument();
+  // The change is listed in its own block, and the finding offers no Apply.
+  expect(screen.getByText('Applied changes')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Apply' }),
+  ).not.toBeInTheDocument();
   const applyCall = fetchMock.callHistory.lastCall(
     'glob:*/api/v1/doctor/actions/apply',
   );
@@ -263,16 +274,74 @@ test('Measure shows before and after counts or not enough data', async () => {
   )?.url;
   expect(url).toContain('since=2026-12-09T01%3A02%3A03');
   expect(url).toContain('object_type=chart');
+  expect(url).toContain('log_id=42');
+  expect(
+    screen.getByText(/Before and after are adjacent windows/),
+  ).toBeInTheDocument();
 });
 
-test('Apply sends the value the check saw as expected', async () => {
-  mockActionResult({ current: null });
+test.each([
+  [
+    true,
+    [18.9, 56.1],
+    'Hit rate 50.0% before, 87.5% after: +37.5 points, with a 95 percent interval of +18.9 to +56.1 points. The interval leaves out 0, so the hit rate changed.',
+  ],
+  [
+    false,
+    [-8.1, 83.1],
+    'Hit rate 50.0% before, 87.5% after: +37.5 points, with a 95 percent interval of -8.1 to +83.1 points. Not enough evidence of a change: the interval includes 0.',
+  ],
+])(
+  'Measure shows the hit rate change with its interval (evidence %s)',
+  async (evidence, interval, text) => {
+    fetchMock.removeRoutes();
+    mockRecent([record]);
+    fetchMock.get(doctorEndpoint, {
+      generated_at: '2026-12-09T00:00:00+00:00',
+      results: [],
+    });
+    fetchMock.get('glob:*/api/v1/doctor/actions/measure?*', {
+      result: {
+        status: 'ok',
+        cache_timeout: 3600,
+        max_age_s: 3600,
+        before: { hits: 20, misses: 20, miss_query_ms_p50: 200 },
+        after: { hits: 35, misses: 5, miss_query_ms_p50: 100 },
+        change: {
+          hit_rate: {
+            before: 0.5,
+            after: 0.875,
+            points: 37.5,
+            points_ci95: interval,
+            evidence,
+          },
+        },
+      },
+    });
+    renderDoctor();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Measure' }),
+    );
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  },
+);
+
+test('Apply to a chart that inherits its timeout sends null as expected', async () => {
+  // The chart has no own value; 900 is the one it inherits.
+  mockActionResult({ current: null, effective: 900 }, null);
   fetchMock.post('glob:*/api/v1/doctor/actions/apply', { result: record });
   renderDoctor();
   await screen.findByText('Chart 12 misses its cache.');
   await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  expect(
+    await screen.findByText(
+      'Change cache_timeout of chart 12 from inherited 900 s to 3600. You can undo it from this page.',
+    ),
+  ).toBeInTheDocument();
   await userEvent.click(
-    within(await screen.findByRole('dialog')).getByRole('button', {
+    within(screen.getByRole('dialog')).getByRole('button', {
       name: 'Apply',
     }),
   );
@@ -285,8 +354,13 @@ test('Apply sends the value the check saw as expected', async () => {
   const applyCall = fetchMock.callHistory.lastCall(
     'glob:*/api/v1/doctor/actions/apply',
   );
-  expect(JSON.parse(applyCall?.options.body as string)).toMatchObject({
-    current: 60,
+  // The own value, not the inherited one; effective is never sent.
+  expect(JSON.parse(applyCall?.options.body as string)).toEqual({
+    object_type: 'chart',
+    object_id: 12,
+    field: 'cache_timeout',
+    current: null,
+    proposed: 3600,
     expected: null,
   });
 });
@@ -297,7 +371,7 @@ test('Apply shows a concurrent edit as a warning', async () => {
     result: {
       ...record,
       concurrent_edit: true,
-      message: 'Another edit was saved while this change was applied.',
+      warning: 'Another edit was saved while this change was applied.',
     },
   });
   renderDoctor();
@@ -316,6 +390,31 @@ test('Apply shows a concurrent edit as a warning', async () => {
   ).toBeInTheDocument();
 });
 
+test('a change saved without a version shows its warning and no Undo', async () => {
+  fetchMock.removeRoutes();
+  mockRecent([
+    {
+      ...record,
+      applied_version_uuid: '',
+      restore_version_uuid: '',
+      warning: 'Applied, but no new version was recorded.',
+    },
+  ]);
+  fetchMock.get(doctorEndpoint, {
+    generated_at: '2026-12-09T00:00:00+00:00',
+    results: [],
+  });
+  renderDoctor();
+
+  expect(
+    await screen.findByText('Applied, but no new version was recorded.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Measure' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Undo' }),
+  ).not.toBeInTheDocument();
+});
+
 test('changes applied before a reload keep Undo and Measure', async () => {
   // The finding is gone after the change, so the record is listed on its own.
   fetchMock.removeRoutes();
@@ -325,7 +424,7 @@ test('changes applied before a reload keep Undo and Measure', async () => {
     results: [],
   });
   fetchMock.post('glob:*/api/v1/doctor/actions/undo', {
-    result: { value: 60 },
+    result: { value: 60, warning: 'An edit was reverted too.' },
   });
   renderDoctor();
 
@@ -340,6 +439,7 @@ test('changes applied before a reload keep Undo and Measure', async () => {
   await waitFor(() =>
     expect(screen.queryByText('Applied changes')).not.toBeInTheDocument(),
   );
+  expect(mockAddWarningToast).toHaveBeenCalledWith('An edit was reverted too.');
   const undoCall = fetchMock.callHistory.lastCall(
     'glob:*/api/v1/doctor/actions/undo',
   );

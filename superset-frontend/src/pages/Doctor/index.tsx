@@ -44,12 +44,15 @@ export type DoctorResult = {
 };
 
 export type DoctorAction = {
-  object_type: 'chart' | 'dataset';
+  object_type: 'chart';
   object_id: number;
   field: string;
   value: number | null;
-  // The value the check saw when it ran, when the check reports it.
+  // The chart's own value the check saw, null when it has none and inherits
+  // one. Sent as expected, so an edit since the check is refused.
   current?: number | null;
+  // The value in effect when the check ran, shown when current is null.
+  effective?: number | null;
 };
 
 type Suggestion = {
@@ -69,7 +72,10 @@ type AppliedChange = {
   applied_at: string;
   // Set when another edit was saved while the change was applied.
   concurrent_edit?: boolean;
-  message?: string;
+  // Set when the change was saved but needs a look.
+  warning?: string;
+  // The newest event log id at apply time, which measure reads from.
+  log_id?: number;
 };
 
 type MeasureWindow = {
@@ -87,6 +93,16 @@ type Measurement = {
   max_age_s?: number | null;
   before?: MeasureWindow;
   after?: MeasureWindow;
+  change?: {
+    // Hit rates, the difference in points and its 95% interval.
+    hit_rate: {
+      before: number;
+      after: number;
+      points: number;
+      points_ci95: [number, number];
+      evidence: boolean;
+    };
+  };
 };
 
 const STATUS_LABEL: Record<DoctorResult['status'], LabelType> = {
@@ -133,6 +149,15 @@ const Content = styled.div`
 const showValue = (value: number | null) =>
   value === null ? t('not set') : String(value);
 
+// A chart with no value of its own shows the one it inherits.
+const showFrom = (current: number | null, effective?: number | null) =>
+  current === null && effective != null
+    ? t('inherited %s s', effective)
+    : showValue(current);
+
+const percent = (rate: number) => `${(rate * 100).toFixed(1)}%`;
+const signed = (points: number) => `${points > 0 ? '+' : ''}${points}`;
+
 const actionKey = ({
   object_type,
   object_id,
@@ -151,29 +176,21 @@ const describeWindow = (label: string, window: MeasureWindow) =>
       : t('%s ms', window.miss_query_ms_p50),
   );
 
-function ResultAction({
+function ApplyAction({
   action,
-  record,
   onRecord,
 }: {
   action: DoctorAction;
-  record?: AppliedChange;
   onRecord: (key: string, record?: AppliedChange) => void;
 }) {
-  const { addDangerToast, addSuccessToast } = useToasts();
+  const { addDangerToast } = useToasts();
   const [pending, setPending] = useState<Suggestion | null>(null);
-  const [measurement, setMeasurement] = useState<Measurement | null>(null);
-  const fail =
-    (describe: (error: string) => string) => async (response: Response) => {
-      const { error } = await getClientErrorObject(response);
-      addDangerToast(describe(String(error)));
-    };
 
-  // The suggestion carries the value shown in the confirmation, read here at
-  // click time, so the server refuses the change if the object is edited
-  // before it is confirmed. The value the check saw is sent as expected (see
-  // apply), so an edit between the check and the click is refused too. The
-  // chart API returns cache_timeout as a string, the dataset API as a number.
+  // The suggestion carries the chart's own value read at click time, so the
+  // server refuses the change if the chart is edited before it is confirmed.
+  // The own value the check saw is sent as expected (null allowed), so an edit
+  // between the check and the click is refused too. The chart API returns
+  // cache_timeout as a string.
   const confirm = () =>
     SupersetClient.get({
       endpoint: `/api/v1/${action.object_type}/${action.object_id}`,
@@ -190,7 +207,12 @@ function ResultAction({
           proposed: action.value,
         }),
       )
-      .catch(fail(error => t('Could not read the current value: %s', error)));
+      .catch(async response => {
+        const { error } = await getClientErrorObject(response);
+        addDangerToast(
+          t('Could not read the current value: %s', String(error)),
+        );
+      });
 
   const apply = () => {
     const suggestion = pending;
@@ -203,12 +225,56 @@ function ResultAction({
           ? suggestion
           : { ...suggestion, expected: action.current },
     })
-      .then(({ json }) => {
-        setMeasurement(null);
-        onRecord(actionKey(action), json.result);
-      })
-      .catch(fail(error => t('Could not apply the change: %s', error)));
+      .then(({ json }) => onRecord(actionKey(action), json.result))
+      .catch(async response => {
+        const { error } = await getClientErrorObject(response);
+        addDangerToast(t('Could not apply the change: %s', String(error)));
+      });
   };
+
+  return (
+    <>
+      <div className="doctor-action">
+        <Button buttonSize="small" buttonStyle="primary" onClick={confirm}>
+          {t('Apply')}
+        </Button>
+      </div>
+      <Modal
+        show={pending !== null}
+        title={t('Apply this change?')}
+        onHide={() => setPending(null)}
+        onHandledPrimaryAction={apply}
+        primaryButtonName={t('Apply')}
+      >
+        {pending &&
+          t(
+            'Change %s of %s %s from %s to %s. You can undo it from this page.',
+            pending.field,
+            pending.object_type,
+            pending.object_id,
+            showFrom(pending.current, action.effective),
+            showValue(pending.proposed),
+          )}
+      </Modal>
+    </>
+  );
+}
+
+function AppliedAction({
+  record,
+  onRecord,
+}: {
+  record: AppliedChange;
+  onRecord: (key: string, record?: AppliedChange) => void;
+}) {
+  const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
+  const [measurement, setMeasurement] = useState<Measurement | null>(null);
+  const { suggestion } = record;
+  const fail =
+    (describe: (error: string) => string) => async (response: Response) => {
+      const { error } = await getClientErrorObject(response);
+      addDangerToast(describe(String(error)));
+    };
 
   const undo = () =>
     SupersetClient.post({
@@ -217,20 +283,24 @@ function ResultAction({
     })
       .then(({ json }) => {
         addSuccessToast(
-          t('Restored %s to %s', action.field, showValue(json.result.value)),
+          t(
+            'Restored %s to %s',
+            suggestion.field,
+            showValue(json.result.value),
+          ),
         );
-        setMeasurement(null);
-        onRecord(actionKey(action));
+        if (json.result.warning) addWarningToast(json.result.warning);
+        onRecord(actionKey(suggestion));
       })
       .catch(fail(error => t('Could not undo the change: %s', error)));
 
   const measure = () => {
-    if (!record) return;
     // applied_at is naive UTC; send it as is so no local offset is added.
     const params = new URLSearchParams({
-      object_type: action.object_type,
-      object_id: String(action.object_id),
+      object_type: suggestion.object_type,
+      object_id: String(suggestion.object_id),
       since: record.applied_at,
+      log_id: String(record.log_id ?? 0),
     });
     SupersetClient.get({
       endpoint: `/api/v1/doctor/actions/measure?${params}`,
@@ -239,42 +309,33 @@ function ResultAction({
       .catch(fail(error => t('Could not measure the change: %s', error)));
   };
 
+  const hitRate = measurement?.change?.hit_rate;
   return (
     <>
       <div className="doctor-action">
-        {record ? (
-          <>
-            <Typography.Text>
-              {t(
-                'Applied: %s %s %s from %s to %s at %s UTC.',
-                action.object_type,
-                action.object_id,
-                action.field,
-                showValue(record.suggestion.current),
-                showValue(record.suggestion.proposed),
-                record.applied_at,
-              )}
-            </Typography.Text>
-            <Button buttonSize="small" buttonStyle="secondary" onClick={undo}>
-              {t('Undo')}
-            </Button>
-            <Button
-              buttonSize="small"
-              buttonStyle="secondary"
-              onClick={measure}
-            >
-              {t('Measure')}
-            </Button>
-          </>
-        ) : (
-          <Button buttonSize="small" buttonStyle="primary" onClick={confirm}>
-            {t('Apply')}
+        <Typography.Text>
+          {t(
+            'Applied: %s %s %s from %s to %s at %s UTC.',
+            suggestion.object_type,
+            suggestion.object_id,
+            suggestion.field,
+            showValue(suggestion.current),
+            showValue(suggestion.proposed),
+            record.applied_at,
+          )}
+        </Typography.Text>
+        {record.applied_version_uuid && (
+          <Button buttonSize="small" buttonStyle="secondary" onClick={undo}>
+            {t('Undo')}
           </Button>
         )}
+        <Button buttonSize="small" buttonStyle="secondary" onClick={measure}>
+          {t('Measure')}
+        </Button>
       </div>
-      {record?.concurrent_edit && (
+      {record.warning && (
         <Typography.Paragraph className="doctor-fix" type="warning">
-          {record.message}
+          {record.warning}
         </Typography.Paragraph>
       )}
       {measurement && (
@@ -291,8 +352,13 @@ function ResultAction({
                     'cache_timeout is %s, so it sets no bound of its own on the age of data served from the cache.',
                     showValue(measurement.cache_timeout),
                   )}
-              {action.object_type === 'dataset' &&
-                ` ${t('Charts with their own cache_timeout use theirs.')}`}
+            </Typography.Paragraph>
+          )}
+          {measurement.before && (
+            <Typography.Paragraph type="secondary">
+              {t(
+                'Before and after are adjacent windows of the same length, so a difference in time of day or day of week between them can show as a change.',
+              )}
             </Typography.Paragraph>
           )}
           {measurement.before && (
@@ -305,6 +371,23 @@ function ResultAction({
               {describeWindow(t('After'), measurement.after)}
             </Typography.Paragraph>
           )}
+          {hitRate && (
+            <Typography.Paragraph>
+              {t(
+                'Hit rate %s before, %s after: %s points, with a 95 percent interval of %s to %s points.',
+                percent(hitRate.before),
+                percent(hitRate.after),
+                signed(hitRate.points),
+                signed(hitRate.points_ci95[0]),
+                signed(hitRate.points_ci95[1]),
+              )}{' '}
+              {hitRate.evidence
+                ? t('The interval leaves out 0, so the hit rate changed.')
+                : t(
+                    'Not enough evidence of a change: the interval includes 0.',
+                  )}
+            </Typography.Paragraph>
+          )}
           {measurement.status === 'not_enough_data' && (
             <Typography.Paragraph type="secondary">
               {t('Not enough data: %s', measurement.reason ?? '')}
@@ -312,23 +395,6 @@ function ResultAction({
           )}
         </div>
       )}
-      <Modal
-        show={pending !== null}
-        title={t('Apply this change?')}
-        onHide={() => setPending(null)}
-        onHandledPrimaryAction={apply}
-        primaryButtonName={t('Apply')}
-      >
-        {pending &&
-          t(
-            'Change %s of %s %s from %s to %s. You can undo it from this page.',
-            pending.field,
-            pending.object_type,
-            pending.object_id,
-            showValue(pending.current),
-            showValue(pending.proposed),
-          )}
-      </Modal>
     </>
   );
 }
@@ -409,17 +475,6 @@ function Doctor() {
       });
   }, [addDangerToast]);
 
-  // Applied changes whose finding is not in the results, for example because
-  // the change fixed it, are listed on their own so they keep Undo and Measure.
-  const otherRecords = useMemo(() => {
-    const shown = new Set(
-      (results ?? []).flatMap(result =>
-        result.action ? [actionKey(result.action)] : [],
-      ),
-    );
-    return Object.entries(records).filter(([key]) => !shown.has(key));
-  }, [results, records]);
-
   const areas = useMemo(() => {
     const grouped = new Map<string, DoctorResult[]>();
     (results ?? []).forEach(result =>
@@ -454,6 +509,17 @@ function Doctor() {
                 )}
               </Typography.Paragraph>
             )}
+            {Object.keys(records).length > 0 && (
+              <Card title={t('Applied changes')}>
+                {Object.entries(records).map(([key, record]) => (
+                  <AppliedAction
+                    key={`${key}-${record.applied_at}`}
+                    record={record}
+                    onRecord={setRecord}
+                  />
+                ))}
+              </Card>
+            )}
             {areas.map(([area, areaResults]) => (
               <Card key={area} title={area}>
                 {areaResults.map((result, index) => (
@@ -475,13 +541,16 @@ function Doctor() {
                         {t('Fix: %s', result.fix)}
                       </Typography.Paragraph>
                     )}
-                    {result.action && (
-                      <ResultAction
-                        action={result.action}
-                        record={records[actionKey(result.action)]}
-                        onRecord={setRecord}
-                      />
-                    )}
+                    {result.action &&
+                      // Applied changes are listed in their own block, so a
+                      // suggestion already applied offers no second Apply.
+                      records[actionKey(result.action)]?.suggestion.proposed !==
+                        result.action.value && (
+                        <ApplyAction
+                          action={result.action}
+                          onRecord={setRecord}
+                        />
+                      )}
                     {result.details?.length > 0 && (
                       <details className="doctor-fix">
                         <summary>
@@ -498,23 +567,6 @@ function Doctor() {
                 ))}
               </Card>
             ))}
-            {otherRecords.length > 0 && (
-              <Card title={t('Applied changes')}>
-                {otherRecords.map(([key, record]) => (
-                  <ResultAction
-                    key={key}
-                    action={{
-                      object_type: record.suggestion.object_type,
-                      object_id: record.suggestion.object_id,
-                      field: record.suggestion.field,
-                      value: record.suggestion.proposed,
-                    }}
-                    record={record}
-                    onRecord={setRecord}
-                  />
-                ))}
-              </Card>
-            )}
           </>
         )}
       </Content>
