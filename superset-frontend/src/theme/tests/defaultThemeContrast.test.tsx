@@ -22,6 +22,7 @@ import {
   ContextType,
   ElementType,
   Key,
+  memo,
   ReactElement,
   StrictMode,
   useContext,
@@ -1605,7 +1606,7 @@ test('the theme provider passes the other ConfigProvider settings through', () =
     componentSize: 'small',
     componentDisabled: true,
     virtual: false,
-    popupMatchSelectWidth: 300,
+    popupMatchSelectWidth: false,
     variant: 'filled',
     csp: { nonce: 'caller-nonce' },
     getPopupContainer,
@@ -1642,7 +1643,7 @@ test('the theme provider passes the other ConfigProvider settings through', () =
 
   expect(seenSize).toBe('small');
   expect(seenDisabled).toBe(true);
-  const inherited = seen as Record<string, unknown>;
+  const inherited = seen as unknown as Record<string, unknown>;
   (Object.keys(callerSettings) as (keyof typeof callerSettings)[]).forEach(
     key => {
       if (key === 'componentSize' || key === 'componentDisabled') {
@@ -1697,4 +1698,72 @@ test('the link-color class is applied once in strict mode', async () => {
   expect(linkOnSurface(defaultTheme, link)).toBeGreaterThanOrEqual(
     LINK_CONTRAST,
   );
+});
+
+// A caller can set antd's class prefix, which renames the tooltip classes the
+// rule is written against.
+test('a caller class prefix still gets the link colors', async () => {
+  render(
+    <ConfigProvider prefixCls="caller">
+      {nestedProvider([defaultTheme], openTooltip)}
+    </ConfigProvider>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(
+    contrast(
+      cascadedValue(link, 'color'),
+      cascadedValue(
+        link.closest<HTMLElement>('.caller-tooltip-container') as HTMLElement,
+        'background',
+      ),
+      tokens.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(LINK_CONTRAST);
+});
+
+// antd's unique mode shares one popup between the tooltips of a provider; the
+// theme provider establishes it again for its own subtree, and the tooltips it
+// holds keep working and keep the caller's configuration.
+test("an ancestor's unique tooltip mode keeps working under the theme provider", async () => {
+  render(
+    <ConfigProvider tooltip={{ ...callerTooltipConfig, unique: true }}>
+      {nestedProvider([defaultTheme], openTooltip)}
+    </ConfigProvider>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(tooltipRootOf(link).classList.contains(CALLER_TOOLTIP_CLASS)).toBe(
+    true,
+  );
+});
+
+// antd keeps its tooltip configuration out of the components that render a
+// Tooltip internally, so the link colors of a Popover (an elevated, light
+// surface) are not touched by the class.
+test('the link-color class does not reach a Popover', async () => {
+  withProvider(
+    defaultTheme,
+    <Popover open content={docsLink}>
+      <span>trigger</span>
+    </Popover>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  const root = link.closest<HTMLElement>('.ant-popover') as HTMLElement;
+  expect(spotlightClassesOf(root)).toEqual([]);
+});
+
+// The antd configuration is the context every component below the provider
+// reads: a new object on each render would re-render all of them.
+test('re-rendering the theme provider leaves the antd configuration untouched', () => {
+  let renders = 0;
+  const Probe = memo(() => {
+    useContext(ConfigProvider.ConfigContext);
+    renders += 1;
+    return null;
+  });
+  const app = () => nestedProvider([defaultTheme], <Probe />);
+  const { rerender } = render(app());
+  expect(renders).toBe(1);
+  rerender(app());
+  rerender(app());
+  expect(renders).toBe(1);
 });
