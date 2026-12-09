@@ -30,9 +30,10 @@ from __future__ import annotations
 import contextlib
 import math
 import numbers
-import os
 import re
+import shutil
 import string
+import tempfile
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -254,9 +255,15 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
+        # Every temp file xlsxwriter makes goes here, so abandoning a workbook
+        # is one directory to remove rather than a set of handles to chase --
+        # including the ones ``close()`` itself creates, which a failure
+        # part-way through writing the archive would otherwise leave behind.
+        self._tmpdir = tempfile.mkdtemp(prefix="superset-xlsx-")
         self._workbook = xlsxwriter.Workbook(
             path,
             {
+                "tmpdir": self._tmpdir,
                 "constant_memory": True,
                 # strings_to_urls=False writes URL-like text as plain strings:
                 # as links, values past Excel's per-sheet link limit or URL
@@ -437,20 +444,21 @@ class StreamingXlsxWriter:
         self.sheet_count += 1
 
     def discard(self) -> None:
-        """Release the workbook's temporary files without writing the file.
+        """Give up on the workbook, leaving no temporary files behind.
 
         ``close()`` zips every row written so far, which for a large workbook
         takes long enough to matter when the caller is already out of time.
-        Dropping the workbook instead would leak xlsxwriter's per-worksheet
-        row-data file (it survives garbage collection), so release those here.
+        Dropping the workbook instead would leak xlsxwriter's temp files --
+        they survive garbage collection -- so close the open handles and
+        remove the directory they all live in. Safe after a failed
+        ``close()``, which is the other way this is reached.
         """
         for worksheet in self._workbook.worksheets():
             # The one documented way to release the row-data handle in
             # constant_memory mode; it guards against closing twice.
-            worksheet._opt_close()  # noqa: SLF001  # pylint: disable=protected-access
-            if name := getattr(worksheet, "row_data_filename", None):
-                with contextlib.suppress(OSError):
-                    os.unlink(name)
+            with contextlib.suppress(Exception):
+                worksheet._opt_close()  # noqa: SLF001  # pylint: disable=protected-access
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
 
     def close(self) -> None:
         """Finalize and write the workbook to disk."""
@@ -458,3 +466,4 @@ class StreamingXlsxWriter:
             # Excel requires at least one worksheet for a valid file.
             self._workbook.add_worksheet("Export")
         self._workbook.close()
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
