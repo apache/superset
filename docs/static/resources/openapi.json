@@ -1740,8 +1740,9 @@
             "example": "country"
           },
           "grain": {
-            "description": "Optional time grain for temporal filters",
+            "description": "Optional time grain for temporal filters. Omit it to use the dimension's default; null compares the native value.",
             "example": "PT1M",
+            "nullable": true,
             "type": "string"
           },
           "isExtra": {

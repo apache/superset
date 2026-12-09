@@ -137,19 +137,29 @@ names (`allows_default_grain`, `GrainDefault.NATIVE`, `ungrained_filter`) are
 unchanged. Compatibility results remain catalog dimensions with support
 narrowed to the selected metrics and configured restrictions.
 
+Every provider must be rebuilt against this SDK, including one whose catalog
+declares no grains: its query code receives `DimensionSelection` operands,
+which are not `Dimension` instances. `isinstance(operand, Dimension)` checks and
+`operand in catalog` membership tests are silently false, so code that branches
+on them drops filters or group-bys without an error. Handle operands only
+through `DimensionSelection` and `catalog_selection`.
+
 A provider whose saved view configuration names per-grain fields recovers through
 re-selection. On read (`get_semantic_view`), raise `SemanticViewConfigurationError`
 for a stored format it no longer accepts; the host shows fixed guidance to re-open
-the view and re-select its fields. On write, `SemanticLayer.prepare_view_configuration`
-normalizes the new submission before validation and persistence; stored-view reads
-and import/export do not call it.
+the view and re-select its fields. `SemanticLayer.prepare_view_configuration`
+normalizes a configuration before validation and persistence. The host calls it
+when a view is created, when its fields are re-selected, and once per view when
+it lists the views a layer offers, so it must be pure, deterministic,
+idempotent and cheap, must not raise on listing input, and must return a
+dictionary. Stored-view reads and import/export do not call it.
 
 | Field | Governs | Allowed values |
 |---|---|---|
 | `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
-| `allows_default_grain` | Grouping, ordering and ranking by the native value | `True` or `False` |
+| `allows_default_grain` | Every native operand: grouping, ordering and ranking by the native value, native filter leaves and native value lookups | `True` or `False` |
 | `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
-| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. `REJECT` refuses every chart with a time range or series-limit bound on the member. |
 
 Filter semantics:
 
@@ -192,9 +202,16 @@ Providers bind every operand with `catalog_selection(selection, dimensions)`:
   against the full catalog, so a time range stays valid on a dimension whose
   grains the metrics narrow.
 
-The host calls `get_compatible_dimensions` while mapping a chart query, so the
-hook is part of the execution path: its refusals and backend errors are
-translated like `get_table` errors. The host refuses a chart query that groups,
+The host calls `get_compatible_dimensions` while mapping every chart query that
+groups, orders or filters on a dimension, so the hook is part of the execution
+path: keep it cheap and deterministic. Its refusals and backend errors are
+translated like `get_table` errors. Each returned member must keep its catalog
+`name` and `id` (otherwise `catalog_selection` refuses every operand) and may
+only drop grains or native selection; when narrowing removes a default grain,
+re-derive `omitted_grain` and `ungrained_filter` inside the narrowed support.
+Empty `selected_metrics` means no metric constrains the answer. The host
+binds range filter operands against the catalog definition of each field the
+answer keeps. The host refuses a chart query that groups,
 orders or filters on a catalog dimension missing from that answer, so the
 chart's own predicates never silently disappear. Dashboard column filters and
 cross-filters on such a dimension are skipped for that chart and reported as
@@ -210,14 +227,17 @@ raises `UNSUPPORTED_QUERY`. The conformance kit checks binding with a
 caller-widened grain, a forged native operand and a grain the metrics narrow
 out. From the `grain` fixture it also checks that a grained `>=` with a bound
 inside the first bucket returns what the same bound on the native leaf returns
-(so it compares raw values, neither dropping nor keeping the whole bucket;
-a provider may instead refuse it with `UNSUPPORTED_QUERY` or
-`UNALIGNED_TIME_RANGE`),
-that grained `=` and `IN` on bucket starts keep exactly those buckets (a
+(so it compares raw values, neither dropping nor keeping the whole bucket).
+Where the metrics allow no native operand, it instead checks that a bound in
+the first bucket's last second (last day) drops or changes that bucket, so a
+provider that keeps the whole bucket fails. A provider may instead refuse
+either bound with `UNSUPPORTED_QUERY` or `UNALIGNED_TIME_RANGE`. The kit also
+checks that grained `=` and `IN` on bucket starts keep exactly those buckets (a
 provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared
 defaults stay inside each dimension's grains, also when narrowed by each
 metric. The grain fixture's first bucket must hold rows on both sides of some
-point inside it, and rows after its first second (first day for a DATE member).
+point inside it, rows after its first second (first day for a DATE member),
+and rows before its last second (last day), whose removal changes its metrics.
 
 `get_values(dimension, filters)` returns its Arrow value column under
 `dimension.name` for nonempty results. The private `id` and display `verbose_name`

@@ -155,9 +155,10 @@ class SemanticView(ABC):
         """
         Return distinct values for a dimension.
 
-        Name the value column exactly ``dimension.name``, not ``dimension.id``
-        or its display label. The host looks up that name for nonempty results;
-        its legacy single-column fallback and empty-result handling are unchanged.
+        Name the value column exactly ``dimension.name``, not
+        ``dimension.dimension.id`` or its display label. The host looks up that
+        name for nonempty results; its legacy single-column fallback and
+        empty-result handling are unchanged.
 
         Raise ``superset_core.semantic_layers.errors.SemanticResultCompletenessError``
         when the result is incomplete or its completeness cannot be verified;
@@ -253,4 +254,15 @@ class SemanticView(ABC):
 
         Intersect selected metrics and configured restrictions; do not silently
         select a grain or use an unrestricted catalog union for query validation.
+
+        The host calls this while mapping every chart query that groups, orders
+        or filters on a dimension, so it is on the execution path: keep it cheap
+        and deterministic, and refuse or fail as ``get_table`` would. Each
+        returned member must keep its catalog ``name`` and ``id`` (otherwise
+        ``catalog_selection`` refuses every operand) and may only drop grains
+        or native selection. When narrowing removes a default grain, re-derive
+        ``omitted_grain`` and ``ungrained_filter`` inside the narrowed support,
+        or ``Dimension`` raises ``ValueError``. Empty ``selected_metrics`` means
+        no metric constrains the answer: return the dimensions compatible with
+        ``selected_dimensions`` alone.
         """

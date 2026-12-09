@@ -132,6 +132,16 @@ OPERATOR_MAP = {
     FilterOperator.IS_NOT_NULL.value: Operator.IS_NOT_NULL,
 }
 
+# Operators that compare raw values, so their operands bind to the full catalog.
+RANGE_FILTER_OPERATORS: frozenset[str] = frozenset(
+    {
+        FilterOperator.GREATER_THAN.value,
+        FilterOperator.LESS_THAN.value,
+        FilterOperator.GREATER_THAN_OR_EQUALS.value,
+        FilterOperator.LESS_THAN_OR_EQUALS.value,
+    }
+)
+
 SUPPORTED_FILTER_OPERATORS = frozenset(OPERATOR_MAP) | {
     FilterOperator.TEMPORAL_RANGE.value
 }
@@ -703,6 +713,11 @@ def _map_query_object(
                 f"The filter dimension '{filter_['col']}' "
                 "is not supported in this query."
             )
+    # Range operands compare raw values, so they bind against the catalog's
+    # definition of each field the context keeps, not its narrowed grains.
+    range_dimensions: dict[str, Dimension] = {
+        name: all_dimensions[name] for name in contextual_dimensions
+    }
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
     if (
@@ -751,6 +766,7 @@ def _map_query_object(
         query_object,
         all_metrics,
         all_dimensions=all_dimensions,
+        range_dimensions=range_dimensions,
         view_dimensions=view_dimensions,
         ranking_dimensions=resolve_dimensions(
             view_dimensions,
@@ -769,6 +785,7 @@ def _map_query_object(
             all_dimensions,
             is_time_series=offset_axis_column in normalized_columns,
             view_dimensions=view_dimensions,
+            range_dimensions=range_dimensions,
         )
         queries.append(
             SemanticQuery(
@@ -795,12 +812,14 @@ def _get_filters_from_query_object(
     *,
     is_time_series: bool = False,
     view_dimensions: tuple[Dimension, ...] = (),
+    range_dimensions: dict[str, Dimension] | None = None,
 ) -> set[FilterExpression]:
     """
     Extract all filters from the query object, including time range filters.
 
     This simplifies the complexity of from_dttm/to_dttm/inner_from_dttm/inner_to_dttm
-    by converting all time constraints into filters.
+    by converting all time constraints into filters. ``range_dimensions`` holds
+    the catalog definitions that range operands bind against.
     """
     filters: set[FilterExpression] = set()
 
@@ -823,7 +842,7 @@ def _get_filters_from_query_object(
     time_filters: set[Filter] = _get_time_filter(
         query_object,
         time_offset,
-        all_dimensions,
+        range_dimensions if range_dimensions is not None else all_dimensions,
     )
     filters.update(time_filters)
 
@@ -842,6 +861,7 @@ def _get_filters_from_query_object(
             replace_all_axis_ranges=time_offset is not None and is_time_series,
             time_shift=time_offset if not is_time_series else None,
             view_dimensions=view_dimensions,
+            range_dimensions=range_dimensions,
         )
     )
 
@@ -856,6 +876,7 @@ def _get_adhoc_filters(
     replace_all_axis_ranges: bool = False,
     time_shift: str | None = None,
     view_dimensions: tuple[Dimension, ...] = (),
+    range_dimensions: dict[str, Dimension] | None = None,
 ) -> set[FilterExpression]:
     """Replace axis predicates with the factory-derived bounds.
 
@@ -890,6 +911,7 @@ def _get_adhoc_filters(
             all_dimensions,
             time_shift=time_shift,
             view_dimensions=view_dimensions,
+            range_dimensions=range_dimensions,
         )
         if converted:
             filters.update(converted)
@@ -1084,9 +1106,13 @@ def _convert_query_object_filter(
     *,
     time_shift: str | None = None,
     view_dimensions: tuple[Dimension, ...] = (),
+    range_dimensions: dict[str, Dimension] | None = None,
 ) -> set[FilterExpression] | None:
     """
     Convert a QueryObject filter dict to a semantic layer Filter.
+
+    Range operands bind against ``range_dimensions`` (catalog definitions);
+    bucket and value operands bind against the query's ``all_dimensions``.
     """
     operator_str = filter_["op"]
 
@@ -1102,7 +1128,12 @@ def _convert_query_object_filter(
         # Dropping a range that was never sent would widen the results.
         raise QueryObjectValidationError("Must specify a value for this comparison.")
 
-    catalog_dimension: Dimension = all_dimensions[col]
+    catalog_dimension: Dimension = (
+        range_dimensions[col]
+        if range_dimensions is not None
+        and (is_range or operator_str in RANGE_FILTER_OPERATORS)
+        else all_dimensions[col]
+    )
     dimension: DimensionSelection
 
     # Clients omit ``val`` for unary operators (IS NULL, IS NOT NULL); other
@@ -1439,6 +1470,7 @@ def _get_group_limit_from_query_object(
     all_dimensions: dict[str, Dimension],
     ranking_dimensions: dict[str, DimensionSelection],
     view_dimensions: tuple[Dimension, ...] = (),
+    range_dimensions: dict[str, Dimension] | None = None,
 ) -> GroupLimit | None:
     if query_object.series_limit > 0 and not query_object.series_columns:
         logger.debug(
@@ -1467,7 +1499,10 @@ def _get_group_limit_from_query_object(
     # Check if we need separate filters for the group limit subquery
     # This happens when inner_from_dttm/inner_to_dttm differ from from_dttm/to_dttm
     group_limit_filters: set[FilterExpression] | None = _get_group_limit_filters(
-        query_object, all_dimensions, view_dimensions=view_dimensions
+        query_object,
+        all_dimensions,
+        view_dimensions=view_dimensions,
+        range_dimensions=range_dimensions,
     )
 
     return GroupLimit(
@@ -1485,6 +1520,7 @@ def _get_group_limit_filters(
     all_dimensions: dict[str, Dimension],
     *,
     view_dimensions: tuple[Dimension, ...] = (),
+    range_dimensions: dict[str, Dimension] | None = None,
 ) -> set[FilterExpression] | None:
     """
     Get separate filters for the group limit subquery if needed.
@@ -1518,7 +1554,11 @@ def _get_group_limit_filters(
     # through to the outer bounds.
     time_axis_column: str | None = _get_time_axis_column(query_object, all_dimensions)
     time_dimension: Dimension | None
-    if time_axis_column and (time_dimension := all_dimensions.get(time_axis_column)):
+    if time_axis_column and (
+        time_dimension := (
+            range_dimensions if range_dimensions is not None else all_dimensions
+        ).get(time_axis_column)
+    ):
         filters.update(
             {
                 Filter(
@@ -1566,6 +1606,7 @@ def _get_group_limit_filters(
             time_axis_column if time_bounds_emitted else None,
             replace_all_axis_ranges=time_bounds_emitted,
             view_dimensions=view_dimensions,
+            range_dimensions=range_dimensions,
         )
     )
 
@@ -1656,8 +1697,8 @@ def _get_grain_time_axis_column(
     the selected columns include exactly one temporal dimension — otherwise
     which one is the x-axis is ambiguous from the ``QueryObject`` alone
     (form_data's ``x_axis`` is not available here). Returning ``None`` on
-    ambiguity lets the grain-application code fall back to raw variants for
-    every column rather than silently applying the grain to whichever
+    ambiguity lets each column keep its own omission default rather than
+    silently applying the grain to whichever
     temporal column happens to be iterated first.
     """
     if query_object.granularity:

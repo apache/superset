@@ -52,30 +52,57 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   falls inside a period the metrics can only answer whole (for example
   mid-month on a month-only metric). The host shows fixed guidance to choose
   period boundaries; the conformance kit accepts it as a range-leaf refusal.
-- `SemanticLayer.prepare_view_configuration` normalizes explicit new-view
-  submissions before validation and persistence. The default preserves the
+- Grain selection types in `superset_core.semantic_layers.types`: `GrainDefault`
+  (`NATIVE`, `REJECT`), `DimensionSelection` and `catalog_selection`, and the
+  `Dimension` fields `grains`, `allows_default_grain`, `omitted_grain` and
+  `ungrained_filter`.
+- `SemanticViewConfigurationError` in `superset_core.semantic_layers.errors`,
+  raised by a provider for a saved view format it no longer accepts.
+- `SemanticLayer.prepare_view_configuration` normalizes a view configuration
+  before validation. The host calls it when a view is created, when its fields
+  are re-selected, and once per view when it lists the views a layer offers.
+  It must be pure, deterministic, idempotent and cheap, must not raise on
+  listing input, and must return a dictionary. The default preserves the
   supplied configuration. Stored-view reads and import/export do not call it.
 
 ### Compatibility
 
-- Breaking semantic-layer contract: each catalog `Dimension` is one member per
-  `name` that declares its supported `grains`, whether native grouping is
-  allowed (`allows_default_grain`) and the defaults for an omitted grouping
-  grain (`omitted_grain`) and for filters the host adds without a grain
-  (`ungrained_filter`). Query, filter, order, group-limit, value and
-  compatibility operands are `DimensionSelection(dimension, grain)` values,
-  where `grain=None` selects the native value. Providers bind every operand to
-  their own catalog with `catalog_selection`, which refuses unknown or
-  ambiguous members and unsupported grains with `INVALID_QUERY`. Upgrade the
-  host and every provider together; per-grain catalog variants are not
-  supported. The host now calls `get_compatible_dimensions` while mapping
-  chart queries and refuses one that groups, orders or filters on a dimension
-  missing from the answer, so the hook is part of the execution contract.
+- Breaking semantic-layer contract: `Dimension.grain` is removed. Each catalog
+  `Dimension` is one member per `name` that declares its supported `grains`,
+  whether native operands are allowed (`allows_default_grain`) and the
+  defaults for an omitted grouping grain (`omitted_grain`) and for filters the
+  host adds without a grain (`ungrained_filter`). Query, filter, order,
+  group-limit, value and compatibility operands are
+  `DimensionSelection(dimension, grain)` values, where `grain=None` selects
+  the native value. Providers bind every operand to their own catalog with
+  `catalog_selection`, which refuses unknown or ambiguous members, ids the
+  provider did not issue and unsupported grains with `INVALID_QUERY`.
+  Per-grain catalog variants are not supported. There is no deprecation
+  period: a compatibility shim cannot present several per-grain variants as
+  one member.
+- **Every provider must be rebuilt against this SDK and upgraded together with
+  the host**, including providers whose catalogs declare no grains. Their
+  catalogs load unchanged, but their query code receives `DimensionSelection`
+  operands, which are not `Dimension` instances: `operand.id` raises, and
+  `isinstance(operand, Dimension)` checks and `operand in catalog` membership
+  tests are silently false, so a provider that branches on them drops filters
+  or group-bys without an error. Move all operand handling to
+  `DimensionSelection` and `catalog_selection`. Providers must require the
+  first `apache-superset-core` release after 0.2.0 (expected 0.3.0); until it
+  is published, pin a git SHA instead. The host does not detect a provider
+  built for an older SDK; its failures surface as generic errors.
+- The host now calls `get_compatible_dimensions` while mapping every chart
+  query that groups, orders or filters on a dimension, so the hook is part of
+  the execution contract. Its answer must keep each catalog member's `name`
+  and `id` (otherwise `catalog_selection` refuses every operand), keep each
+  narrowed member's defaults inside its narrowed grains, and is translated
+  like `get_table` errors when it refuses. The host refuses a chart query
+  that groups, orders or filters on a dimension missing from the answer.
   Dashboard column filters and cross-filters on such a dimension are skipped
-  and reported as rejected; dashboard time ranges on it are refused. Providers
-  must require the first
-  `apache-superset-core` release after 0.2.0 (expected 0.3.0); until it is
-  published, pin a git SHA instead.
+  and reported as rejected; dashboard time ranges on it are refused.
+- Semantic-view column metadata (`columns[].extra` in Explore datasource data,
+  the datasource API and MCP) replaces `grain` with `grains` (sorted grain
+  representations) and `allows_default_grain`.
 - Range filter operators compare a member's raw value whatever grain the leaf
   carries, so a dashboard time range on a grain-only member keeps mid-period
   rows. Equality and membership on a grained leaf compare bucket labels (the
@@ -116,13 +143,15 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 The 0.2.0 host chose a variant for omitted grouping grains, filters and column
 metadata with one preference: the raw variant (`grain=None`) first, then the
-finest known grain. Declare one `Dimension` per `name` instead:
+first of `PT1S`, `PT1M`, `PT1H`, `P1D`, `P1W`, `P1M`, `P3M`, `P1Y` the member
+offered, then other representations in lexical order. Declare one `Dimension`
+per `name` instead:
 
 | 0.2.0 catalog shape | New declaration |
 | --- | --- |
 | One raw variant only | `grains=frozenset()`; keep the defaults `allows_default_grain=True`, `omitted_grain=NATIVE` and `ungrained_filter=NATIVE`. |
-| A raw variant plus grain variants G1…Gn | `grains={G1…Gn}`, `allows_default_grain=True`, `omitted_grain=NATIVE`, `ungrained_filter=NATIVE`. This matches the old preference, which picked the raw variant. |
-| Grain variants G1…Gn, no raw variant | `grains={G1…Gn}`, `allows_default_grain=False`, and set `omitted_grain` and `ungrained_filter` explicitly: the finest Gi keeps the old fallback, `REJECT` makes callers choose. The `NATIVE` defaults are invalid here and `Dimension` raises `ValueError`. Range filters still compare raw values. |
+| A raw variant plus grain variants G1…Gn | `grains=frozenset({G1, …, Gn})`, `allows_default_grain=True`, `omitted_grain=NATIVE`, `ungrained_filter=NATIVE`. This matches the old preference, which picked the raw variant. |
+| Grain variants G1…Gn, no raw variant | `grains=frozenset({G1, …, Gn})`, `allows_default_grain=False`, and set `omitted_grain` and `ungrained_filter` explicitly. The grain the old preference above picked keeps the old fallback. `REJECT` makes callers choose a grouping grain, but as `ungrained_filter` it also refuses every chart with a time range or series-limit bound on the member, which the 0.2.0 host filtered. The `NATIVE` defaults are invalid here and `Dimension` raises `ValueError`. Range filters still compare raw values. |
 | One provider ID per variant | One `id` per member; map the selected `grain` to your own native member when rendering. |
 | A `Dimension` variant used as a query, filter, order, group-limit or value operand | `DimensionSelection(dimension, grain)`, bound with `catalog_selection`; `grain=None` is the native value. |
 | Saved view configuration that lists per-grain IDs | Refuse it with re-selection guidance or convert it on read. If a member `name` changes meaning, bump `selection_identity_version`. |
@@ -130,8 +159,9 @@ finest known grain. Declare one `Dimension` per `name` instead:
 The conformance kit checks that every declared default stays inside the
 dimension's grains and that metric-narrowed dimensions never widen the catalog.
 
-This release keeps the `allows_default_grain=True` and `NATIVE` defaults so
-dimensions without grains need no change. Before general availability,
+This release keeps the `allows_default_grain=True` and `NATIVE` defaults, so
+catalogs whose dimensions declare no grains need no change; their query code
+still must, as described above. Before general availability,
 `allows_default_grain`, `omitted_grain` and `ungrained_filter` will be required
 whenever a dimension declares `grains`; set them explicitly now.
 

@@ -109,7 +109,12 @@ class SemanticViewConfigurationError(ValueError):
     """
 
     def __init__(self) -> None:
-        super().__init__(
+        # No constructor arguments in ``args``, so pickling and copying rebuild it.
+        super().__init__()
+
+    def __str__(self) -> str:
+        """Return the fixed recovery text."""
+        return (
             "This semantic view configuration version is no longer supported. "
             "Ask the semantic view's owner to open it, click Re-select fields "
             "and save."

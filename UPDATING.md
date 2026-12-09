@@ -37,8 +37,10 @@ assists people when migrating to a new version.
   catalog dimension declaring `grains` and explicit omission defaults. Query
   operands use composed `DimensionSelection(dimension, grain)` values, including
   filters, order/group limits, value lookups and compatibility inputs. This is a
-  breaking SDK contract: upgrade the host and every provider together, and have
-  providers require the first `apache-superset-core` release after 0.2.0 (see
+  breaking SDK contract: every provider, including one whose catalog declares no
+  grains, must be rebuilt against the new SDK and upgraded together with the
+  host, and providers must require the first `apache-superset-core` release
+  after 0.2.0 (see
   `superset-core/CHANGELOG.md`). A provider that saved per-grain field IDs in a
   semantic view's configuration must refuse or convert them; for example, a view
   saved with a curated list of per-grain fields must be re-saved (edit and
@@ -56,7 +58,10 @@ assists people when migrating to a new version.
   - `POST /api/v1/datasource/<type>/<id>/compatible` accepts
     `dimension_grains` and, for semantic views, returns `dimension_support`.
   - Chart data requests accept `extras.dimension_grains` (dimension name to
-    grain, or null for the native value).
+    grain, or null for the native value). A filter's `grain` may be null to
+    compare the native value; omitting it uses the dimension's default.
+  - Semantic-view column metadata (`columns[].extra`) replaces `grain` with
+    `grains` and `allows_default_grain`.
   - The MCP `get_table` tool refuses a grain on a filter whose operator is `>`,
     `>=`, `<`, `<=` or `TEMPORAL_RANGE`, because range filters compare raw
     values; use an equality or membership filter on the grained value, or drop

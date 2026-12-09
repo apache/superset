@@ -1137,3 +1137,73 @@ def test_range_raw_native_probe_may_be_refused(
     SemanticProviderConformance().test_grained_filter_semantics(
         "range_raw", semantic_view, semantic_query_cases
     )
+
+
+def _without_native_selection(
+    semantic_view: "QueryView", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the query's metrics answer only whole months, so no native probe runs."""
+    compatible: Callable[..., set[Dimension]] = semantic_view.get_compatible_dimensions
+
+    def months_only(*args: object) -> set[Dimension]:
+        return {
+            replace(
+                dimension,
+                allows_default_grain=False,
+                omitted_grain=Grains.MONTH,
+                ungrained_filter=Grains.MONTH,
+            )
+            if dimension.name == "occurred"
+            else dimension
+            for dimension in compatible(*args)
+        }
+
+    monkeypatch.setattr(semantic_view, "get_compatible_dimensions", months_only)
+
+
+def test_range_raw_without_native_reference_still_compares_raw_values(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A correct provider passes when the kit cannot probe the native member."""
+    _without_native_selection(semantic_view, monkeypatch)
+    SemanticProviderConformance().test_grained_filter_semantics(
+        "range_raw", semantic_view, semantic_query_cases
+    )
+
+
+def test_range_raw_rejects_whole_bucket_retention_without_native_reference(
+    semantic_view: "QueryView",
+    semantic_query_cases: dict[str, tuple[SemanticQuery, pa.Table]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Comparing truncated values keeps the whole first bucket; the kit must fail it."""
+    _without_native_selection(semantic_view, monkeypatch)
+    get_table: Callable[[SemanticQuery], SemanticResult] = semantic_view.get_table
+
+    def whole_buckets(query: SemanticQuery) -> SemanticResult:
+        # Every row is in or after the first bucket, so ignoring a bound inside
+        # it is exactly what truncating both sides of ``>=`` would return.
+        return get_table(
+            replace(
+                query,
+                filters={
+                    item
+                    for item in query.filters or set()
+                    if not (
+                        isinstance(item, Filter)
+                        and isinstance(item.column, DimensionSelection)
+                        and item.column.grain is not None
+                        and item.operator == Operator.GREATER_THAN_OR_EQUAL
+                    )
+                }
+                or None,
+            )
+        )
+
+    monkeypatch.setattr(semantic_view, "get_table", whole_buckets)
+    with pytest.raises(AssertionError, match="range_raw"):
+        SemanticProviderConformance().test_grained_filter_semantics(
+            "range_raw", semantic_view, semantic_query_cases
+        )

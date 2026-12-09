@@ -353,11 +353,14 @@ class SemanticProviderConformance:
         the same bound on the native leaf: comparing bucket starts with the
         bound drops the first bucket, truncating both sides keeps it whole.
         Otherwise the bound is one second (one day for DATE members) after the
-        bucket starts and the bucket must survive. Later buckets must be
-        unchanged either way. ``equals_bucket`` keeps the first bucket and
-        ``in_bucket`` a strict subset of buckets. The grain fixture's first
-        bucket must hold at least two distinct native values, after its first
-        second (first day). A provider that cannot render a leaf with these
+        bucket starts and the bucket must survive, and a second bound in the
+        bucket's last second (last day) must drop or change the bucket, which
+        keeping it whole would not. Later buckets must be unchanged either way.
+        ``equals_bucket`` keeps the first bucket and ``in_bucket`` a strict
+        subset of buckets. The grain fixture's first bucket must hold at least
+        two distinct native values, after its first second (first day), and
+        rows before its last second (last day) whose removal changes its
+        metrics. A provider that cannot render a leaf with these
         semantics may refuse it with ``UNSUPPORTED_QUERY``; a range leaf also
         with ``UNALIGNED_TIME_RANGE`` (its bound falls inside a bucket).
         """
@@ -451,6 +454,10 @@ class SemanticProviderConformance:
         if native is not None:
             # Equal to the raw leaf: comparing buckets would keep the whole bucket.
             _assert_result_equal(actual, native.results)
+        else:
+            _assert_late_bound_trims_bucket(
+                semantic_view, query, expected, target, starts
+            )
 
     def test_grain_defaults_consistent(self, semantic_view: SemanticView) -> None:
         """Declared defaults stay inside each member's grains, also when narrowed.
@@ -779,6 +786,53 @@ def _assert_result_equal(actual: pa.Table, expected: pa.Table) -> None:
             f"got {actual.column(name).to_pylist()}; "
             f"expected schema {expected.schema}, got {actual.schema}"
         )
+
+
+def _assert_late_bound_trims_bucket(
+    view: SemanticView,
+    query: SemanticQuery,
+    expected: pa.Table,
+    target: DimensionSelection,
+    starts: list[date],
+) -> None:
+    """Without a native reference, bound in the first bucket's last unit.
+
+    Comparing raw values drops or shrinks the first bucket; comparing bucket
+    starts (truncating both sides) keeps it whole, which fails.
+    """
+    first: date = starts[0]
+    late: date = starts[1] - (
+        timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
+    )
+    leaf: Filter = Filter(
+        PredicateType.WHERE, target, Operator.GREATER_THAN_OR_EQUAL, late
+    )
+    try:
+        trimmed: pa.Table = view.get_table(
+            replace(query, filters={*(query.filters or set()), leaf})
+        ).results
+    except SemanticQueryRejectedError as error:
+        refusal: SemanticQueryErrorCode = error.code
+        assert refusal in _RANGE_REFUSALS, (
+            "range_raw: a valid grained range may only be refused as "
+            f"{' or '.join(sorted(item.value for item in _RANGE_REFUSALS))}, "
+            f"got {refusal}"
+        )
+        return
+    first_rows: pa.Table = expected.filter(
+        pa.array([value == first for value in expected.column(target.name).to_pylist()])
+    )
+    kept: pa.Table = trimmed.filter(
+        pa.array([value == first for value in trimmed.column(target.name).to_pylist()])
+    )
+    assert kept.num_rows == 0 or not all(
+        kept.column(name).equals(first_rows.column(name))
+        for name in first_rows.column_names
+        if name != target.name
+    ), (
+        "range_raw: a bound in the first bucket's last unit left the bucket "
+        "whole, so the range leaf compared bucket starts, not raw values"
+    )
 
 
 def _splitting_bound(

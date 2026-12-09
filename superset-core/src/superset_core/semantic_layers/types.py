@@ -149,7 +149,9 @@ class Dimension:
     one of ``grains``.
 
     * ``grains`` contains supported explicit buckets; an empty set grants none.
-    * ``allows_default_grain`` permits grouping by the native value.
+    * ``allows_default_grain`` permits every native operand: grouping, ordering
+      and ranking by the native value, native filter leaves and native value
+      lookups. When it is false only grained operands are accepted.
     * ``omitted_grain`` resolves a grouping request that names no grain:
       NATIVE (only when ``allows_default_grain``), REJECT or an allowed grain.
     * ``ungrained_filter`` resolves the operand of filters the host adds
@@ -273,13 +275,14 @@ def catalog_selection(
     forged operands consistently.
     """
     matches: set[Dimension] = {
-        dimension
-        for dimension in dimensions
-        if dimension.name == selection.name and dimension.id == selection.dimension.id
+        dimension for dimension in dimensions if dimension.name == selection.name
     }
+    # Unknown or ambiguous names, and an id the provider did not issue, refuse.
     if len(matches) != 1:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     dimension: Dimension = next(iter(matches))
+    if dimension.id != selection.dimension.id:
+        raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     if (selection.grain is None and not dimension.allows_default_grain) or (
         selection.grain is not None and selection.grain not in dimension.grains
     ):

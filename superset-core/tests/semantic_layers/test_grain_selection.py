@@ -119,6 +119,11 @@ def test_catalog_binding_refuses_with_one_code() -> None:
             types.DimensionSelection(catalog, types.Grains.MONTH),
             [catalog, replace(catalog, definition="twin")],
         ),
+        # Two provider ids under one name are ambiguous, whichever is selected.
+        (
+            types.DimensionSelection(catalog, types.Grains.MONTH),
+            [catalog, replace(catalog, id="twin-id")],
+        ),
     ]:
         with pytest.raises(SemanticQueryRejectedError) as refused:
             types.catalog_selection(selection, candidates)
