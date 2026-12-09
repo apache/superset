@@ -103,7 +103,7 @@ jobs:
 
           # Fail closed: if the diff base can't be resolved, check every file
           # instead of silently checking nothing. Previously an empty file list
-          # made `pre-commit run --files` a no-op that still reported success,
+          # made `prek run --files` a no-op that still reported success,
           # which let unlinted code reach master.
           if [ -z "${base}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "::notice::Could not resolve a diff base; falling back to --all-files."
@@ -155,19 +155,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
 
       - name: Install helm-docs
         run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
-
-      # Spike: run the existing .pre-commit-config.yaml through prek (a Rust
-      # reimplementation of pre-commit) instead of pre-commit itself, to see
-      # whether it's viable to speed up this job. CI-only — contributors keep
-      # installing/running `pre-commit` locally exactly as documented; nothing
-      # here changes that.
-      - name: Install prek
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/j178/prek/releases/download/v0.4.11/prek-installer.sh | sh
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
@@ -291,10 +282,14 @@ jobs:
           done
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: pre-commit
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-slim
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
-        with:
-          expand-composite-actions: true
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

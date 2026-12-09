@@ -114,6 +114,7 @@ import {
 } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import {
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getZoomLabelOptions,
@@ -256,6 +257,8 @@ export default function transformProps(
     forceMaxInterval,
     percentageThreshold,
     showQueryIdentifiers = false,
+    truncateMetric,
+    truncateMetricB,
     metrics = [],
     metricsB = [],
   }: EchartsMixedTimeseriesFormData = { ...DEFAULT_FORM_DATA, ...formData };
@@ -504,13 +507,37 @@ export default function transformProps(
   // the same dash pattern, mirroring the regular Timeseries transform.
   const offsetPatterns: { [key: string]: number } = {};
 
+  // With "Truncate Metric", the backend drops the metric from the series names
+  // of a single-metric query with dimensions (see renameOperator), so those
+  // names are rendered as they come. When both queries are truncated and share
+  // a series name that no query identifier tells apart, both keep the metric
+  // so that each series stays distinguishable (#38190).
+  const isMetricTruncatedA =
+    Boolean(truncateMetric) &&
+    groupby.length > 0 &&
+    ensureIsArray(metrics).length === 1;
+  const isMetricTruncatedB =
+    Boolean(truncateMetricB) &&
+    groupbyB.length > 0 &&
+    ensureIsArray(metricsB).length === 1;
+  const seriesNamesA = new Set(
+    rawSeriesA.map(entry => String(entry.name || '')),
+  );
+  const truncatedNamesClash =
+    isMetricTruncatedA &&
+    isMetricTruncatedB &&
+    !showQueryIdentifiers &&
+    rawSeriesB.some(entry => seriesNamesA.has(String(entry.name || '')));
+  const keepTruncatedNamesA = isMetricTruncatedA && !truncatedNamesClash;
+  const keepTruncatedNamesB = isMetricTruncatedB && !truncatedNamesClash;
+
   // The rendered ECharts series names are display names that can diverge from
   // the backend `label_map` keys: the metric display name is prepended when
-  // dimensions are present, query identifiers may be appended, and verbose
-  // names replace the raw column labels. Cross-filtering and drill lookups in
-  // EchartsMixedTimeseries resolve the clicked series name through the label
-  // map, so expose maps re-keyed by the rendered series names to keep those
-  // lookups working (#41622).
+  // dimensions are present and the metric is not truncated, query identifiers
+  // may be appended, and verbose names replace the raw column labels.
+  // Cross-filtering and drill lookups in EchartsMixedTimeseries resolve the
+  // clicked series name through the label map, so expose maps re-keyed by the
+  // rendered series names to keep those lookups working (#41622).
   const displayLabelMap: Record<string, string[]> = {};
   const displayLabelMapB: Record<string, string[]> = {};
 
@@ -548,7 +575,7 @@ export default function transformProps(
 
     let displayName: string;
 
-    if (groupby.length > 0) {
+    if (groupby.length > 0 && !keepTruncatedNamesA) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -565,7 +592,8 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby or a truncated metric, format as just the entry name
+      // with optional query identifier
       displayName = showQueryIdentifiers ? `${entryName} (Query A)` : entryName;
     }
     if (labelMapValues) {
@@ -661,7 +689,7 @@ export default function transformProps(
 
     let displayName: string;
 
-    if (groupbyB.length > 0) {
+    if (groupbyB.length > 0 && !keepTruncatedNamesB) {
       // When we have groupby, format as "metric, dimension". Each series
       // belongs to the metric recorded in its label-map tuple
       // ([metric, ...dimensions]) — always using the first metric would
@@ -678,7 +706,8 @@ export default function transformProps(
         ? entryName
         : `${metricPart}, ${entryName}`;
     } else {
-      // When no groupby, format as just the entry name with optional query identifier
+      // When no groupby or a truncated metric, format as just the entry name
+      // with optional query identifier
       displayName = showQueryIdentifiers ? `${entryName} (Query B)` : entryName;
     }
     if (labelMapValuesB) {
@@ -772,26 +801,47 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  const xAxisDomain = getXAxisDomain(
-    [
-      rebasedDataA as Record<string, unknown>[],
-      rebasedDataB as Record<string, unknown>[],
-    ],
-    xAxisLabel,
-  );
+  // The domain is only read on a Time axis (the spacing formatter, the
+  // padded-extent floor and the zoom labels), and the scan coerces every
+  // record's x value, so keep it behind the Time check instead of walking the
+  // data on every render of a category axis.
+  const xAxisDomain: [number | undefined, number | undefined] =
+    xAxisType === AxisType.Time
+      ? getXAxisDomain(
+          [
+            rebasedDataA as Record<string, unknown>[],
+            rebasedDataB as Record<string, unknown>[],
+          ],
+          xAxisLabel,
+        )
+      : [undefined, undefined];
   const boundaryFormatter = getBoundaryTimeFormatter(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  // ECharts pads a time axis beyond the data extent, and a tick on that
+  // padding can carry sub-second noise that drops smart_date to its
+  // millisecond tier ('.943ms', #44698). Floor only ticks outside the data
+  // domain — the padding — so genuine sub-second data keeps its precision.
+  // The forced boundary labels sit on that padded extent, so the boundary
+  // formatter needs the same floor as the regular tick formatter.
+  const paddedExtentFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
+      : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
   const deduplicatedFormatter = showMaxLabel
     ? createSpacedXAxisFormatter(
-        xAxisFormatter,
+        paddedExtentFormatter,
         ...xAxisDomain,
         Math.max(width - 2 * TIMESERIES_CONSTANTS.gridOffsetLeft, 0),
         showAllLabels,
-        boundaryFormatter,
+        paddedExtentBoundaryFormatter,
       )
-    : xAxisFormatter;
+    : paddedExtentFormatter;
 
   const yAxisTitleMarginPx = convertInteger(yAxisTitleMargin);
   const xAxisTitleMarginPx = convertInteger(xAxisTitleMargin);

@@ -58,9 +58,13 @@ export const checkIsMissingRequiredValue = (
   if (!isRequired) return false;
 
   const value = filterState?.value;
+  const isMissing =
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && value.every(item => item === null));
 
   // TODO: this property should be unhardcoded
-  return value === null || value === undefined;
+  return isMissing;
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
@@ -177,10 +181,16 @@ const hasFilterValue = (value: unknown): boolean =>
 
 /**
  * Determines which filters should be applied when the Apply button is clicked.
+ *
+ * Out-of-scope filters are applied only when they hold a value, so an
+ * uninitialized control on another tab cannot wipe its applied selection.
+ * `forceApplyIds` overrides that for filters whose cleared value is
+ * intentional, such as descendants cleared by a parent filter change.
  */
 export const getFiltersToApply = (
   dataMaskSelected: DataMaskStateWithId,
   inScopeFilterIds: Set<string>,
+  forceApplyIds: ReadonlySet<string> = new Set(),
 ): string[] =>
   Object.entries(dataMaskSelected)
     .filter(([filterId, dataMask]) => {
@@ -190,7 +200,7 @@ export const getFiltersToApply = (
       const hasValue = hasFilterValue(dataMask.filterState?.value);
 
       // Apply if in-scope OR if out-of-scope with a value
-      return isInScope || hasValue;
+      return isInScope || hasValue || forceApplyIds.has(filterId);
     })
     .map(([filterId]) => filterId);
 
@@ -226,6 +236,11 @@ export const getAppliedFilterLogPayload = (
       },
     ];
   });
+
+// Only `true` marks a filter as required first. Stored dashboard metadata can
+// hold other values (e.g. `{}`), which must not count as enabled.
+export const isRequiredFirst = (filter: Pick<Filter, 'requiredFirst'>) =>
+  filter.requiredFirst === true;
 
 export const FILTER_BAR_TEST_ID = 'filter-bar';
 export const getFilterBarTestId = testWithId(FILTER_BAR_TEST_ID);

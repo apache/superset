@@ -27,6 +27,7 @@ on:
     paths:
       - ".github/workflows/testcontainers.yml"
       - "tests/testcontainers/**"
+      - "!tests/testcontainers/versioning/**"
       - "superset/db_engine_specs/**"
       - "pyproject.toml"
       - "requirements/development.in"
@@ -202,10 +203,16 @@ jobs:
           retention-days: 7
 
   actions-timeline:
+    # The timeline lists every job in the run through the GitHub API, which
+    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
+    # and manual runs keep it; pull requests skip it, and its runner slot.
     needs: [testcontainers]
-    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset')
+    if: always() && (github.event_name != 'schedule' || github.repository == 'apache/superset') && github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
+    # It waits out an exhausted rate limit rather than failing, which once
+    # held a runner for 50 minutes; cap it.
+    timeout-minutes: 5
     permissions:
       actions: read
     steps:
-      - uses: Kesin11/actions-timeline@460b1f8a750077029ad3589824d371b200e91dcf # v3.2.1
+      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

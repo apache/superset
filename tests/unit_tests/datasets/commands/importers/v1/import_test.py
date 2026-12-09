@@ -45,7 +45,7 @@ from superset.commands.dataset.importers.v1.utils import (
     import_dataset,
     validate_data_uri,
 )
-from superset.commands.exceptions import ImportFailedError
+from superset.commands.exceptions import ForbiddenError, ImportFailedError
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.datasets.schemas import ImportV1ColumnSchema, ImportV1DatasetSchema
@@ -1368,6 +1368,33 @@ def test_import_dataset_schema_rejects_duplicate_column_uuids() -> None:
     assert duplicate in str(excinfo.value.messages["columns"])
 
 
+@pytest.mark.parametrize(
+    "extra", [{"default_time_filter": "Last dya"}, '{"default_time_filter": "foo"}']
+)
+def test_import_dataset_schema_rejects_an_invalid_default_time_filter(
+    extra: Any,
+) -> None:
+    """An import with a default time filter the parser rejects fails."""
+    config = {**_dataset_config_with_children(metrics=[], columns=[]), "extra": extra}
+
+    with pytest.raises(ValidationError) as excinfo:
+        ImportV1DatasetSchema().load(config)
+
+    assert "extra" in excinfo.value.messages
+
+
+def test_import_dataset_schema_accepts_a_valid_default_time_filter() -> None:
+    """A valid default time filter is imported unchanged."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "extra": {"default_time_filter": "Last week"},
+    }
+
+    assert ImportV1DatasetSchema().load(config)["extra"] == {
+        "default_time_filter": "Last week"
+    }
+
+
 def test_import_dataset_schema_allows_distinct_and_missing_child_uuids() -> None:
     """
     Distinct UUIDs — and children with no UUID at all — remain valid.
@@ -2314,7 +2341,7 @@ def test_import_dataset_without_editor_permission(
     )
 
     with override_user(user):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(config, overwrite=True)
 
         assert (
@@ -2512,7 +2539,7 @@ def test_import_soft_deleted_dataset_non_overwrite_raises_for_non_editor(
     )
 
     with override_user(non_editor):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(config, overwrite=False)
     assert "permissions to restore" in str(excinfo.value)
     mock_is_editor.assert_called_once_with(existing)
@@ -2564,7 +2591,7 @@ def test_import_soft_deleted_dataset_raises_when_caller_lacks_can_write(
     db.session.add(existing)
     db.session.flush()
 
-    with pytest.raises(ImportFailedError) as excinfo:
+    with pytest.raises(ForbiddenError) as excinfo:
         import_dataset(config, overwrite=False)
     assert "can_write" in str(excinfo.value)
     # Case B contract: deleted_at must remain set after the exception. A
@@ -2891,6 +2918,21 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     validate_data_uri(uri_in_examples)
 
 
+def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
+    """``DatasetForbiddenDataURI`` is raised when the forbidden-data-URI
+    security control correctly rejects a payload during dataset import.
+    That rejection must surface to the REST client as a 400 (bad/forbidden
+    input), not escape as an unhandled 500 — it inherits from
+    ``ImportRefusedError`` (not the base ``ImportFailedError``, whose
+    default ``status`` is 500) precisely so the REST layer's generic
+    ``CommandException``-to-response handling picks the right status."""
+    from superset.commands.exceptions import ImportRefusedError
+
+    exc = DatasetForbiddenDataURI()
+    assert isinstance(exc, ImportRefusedError)
+    assert exc.status == 400
+
+
 def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
     """file:// URIs outside the examples folder are blocked."""
     current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
@@ -2958,6 +3000,94 @@ def test_validate_data_uri_no_hostname_raises() -> None:
     # "not hostname or not is_safe_host(hostname)" guard.
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri("data:text/csv,col1,col2")
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "ftp://files.example.com/data.csv",
+        "ftps://files.example.com/data.csv",
+        "gopher://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
+    """Remote fetches are constrained to http and https; other schemes are
+    rejected even when the host would pass the allowlist and host checks, so
+    the fetch always goes through the http/https openers."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        with pytest.raises(DatasetForbiddenDataURI):
+            validate_data_uri(data_uri)
+
+
+@pytest.mark.parametrize(
+    "data_uri",
+    [
+        "http://files.example.com/data.csv",
+        "https://files.example.com/data.csv",
+    ],
+)
+def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
+    """http and https URLs that pass the allowlist and host checks remain
+    permitted after the scheme constraint is applied."""
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        # Should not raise.
+        validate_data_uri(data_uri)
+
+
+def test_redirect_handler_rejects_non_http_scheme_target() -> None:
+    """A redirect pointing at a non-http(s) scheme is rejected by re-running
+    validate_data_uri() on the new URL before it is followed."""
+    from superset.commands.dataset.importers.v1.utils import (
+        _ValidatingRedirectHandler,
+    )
+
+    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
+    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+
+    handler = _ValidatingRedirectHandler()
+    with patch(
+        "superset.commands.dataset.importers.v1.utils.is_safe_host",
+        return_value=True,
+    ):
+        req = request.Request("http://files.example.com/data.csv")
+        with pytest.raises(DatasetForbiddenDataURI):
+            handler.redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                {},
+                "ftp://files.example.com/data.csv",
+            )
+
+
+def test_import_dataset_schema_rejects_non_http_data_url() -> None:
+    """The import schema's ``data`` URL field accepts http/https only; ftp and
+    ftps URLs (admitted by the marshmallow default) are rejected."""
+    schema = ImportV1DatasetSchema()
+    for scheme in ("ftp", "ftps"):
+        with pytest.raises(ValidationError):
+            schema.load(
+                {"data": f"{scheme}://files.example.com/data.csv"},
+                partial=True,
+            )
+    # http/https stay valid.
+    for scheme in ("http", "https"):
+        loaded = schema.load(
+            {"data": f"{scheme}://files.example.com/data.csv"},
+            partial=True,
+        )
+        assert loaded["data"] == f"{scheme}://files.example.com/data.csv"
 
 
 def test_redirect_handler_blocks_disallowed_redirect_target() -> None:
@@ -3146,7 +3276,7 @@ def test_import_dataset_identity_collision_requires_overwrite_permission(
     }
 
     with override_user(importer_user):
-        with pytest.raises(ImportFailedError) as excinfo:
+        with pytest.raises(ForbiddenError) as excinfo:
             import_dataset(copy.deepcopy(config), overwrite=True)
     assert "overwrite" in str(excinfo.value).lower()
 
@@ -3818,13 +3948,13 @@ def test_import_keeps_a_usable_transform(session: Session) -> None:
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=False)
-def test_import_leaves_transforms_alone_while_the_feature_is_off(
+def test_import_drops_an_unsavable_transform_while_the_feature_is_off(
     session: Session,
 ) -> None:
     """
-    No *usability* check runs with the flag off: nothing mirrors, so there is
-    only stored configuration to lose. The structural check still runs, and
-    Jinja passes it -- balanced blocks are substituted out before parsing.
+    The blocking checks do not answer to the flag. Skipped while it was off, a
+    transform no save accepts was imported and stored, and the first flag-on
+    save of the dataset was refused over it.
     """
     engine = db.session.get_bind()
     SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
@@ -3837,10 +3967,7 @@ def test_import_leaves_transforms_alone_while_the_feature_is_off(
     )
     drop_unusable_partition_transforms(config)
 
-    assert (
-        config["columns"][0]["partition_value_transform"]
-        == "unix_timestamp({{ current_username() }})"
-    )
+    assert config["columns"][0]["partition_value_transform"] is None
 
 
 #: Expressions the save path refuses outright, rather than ones that merely
@@ -3977,3 +4104,75 @@ def test_an_unfinished_transform_survives_the_export_import_round_trip(
     drop_unusable_partition_transforms(config)
 
     assert config["columns"][0]["partition_value_transform"] == transform
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_overwrite_reads_omitted_mapping_fields_as_their_defaults(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    Export leaves the mapping fields out while they hold their defaults, so an
+    older Superset can import the bundle. Omitted therefore means "the default":
+    read as "keep what is stored", overwriting a mapped dataset with a bundle
+    from one that is not mapped kept a mapping the source does not have.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pm_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "lower(:value)")
+    mapped = import_dataset(copy.deepcopy(config), overwrite=True)
+    assert mapped.partition_column == "dt_epoch"
+
+    unmapped = copy.deepcopy(config)
+    for key in ("partition_column", "partition_mapped_column"):
+        del unmapped[key]
+    for column in unmapped["columns"]:
+        column.pop("partition_value_transform", None)
+        column.pop("partition_transform_is_monotonic", None)
+    dataset = import_dataset(unmapped, overwrite=True)
+
+    assert dataset.partition_column is None
+    assert dataset.partition_mapped_column is None
+    assert all(c.partition_value_transform is None for c in dataset.columns)
+    assert not any(c.partition_transform_is_monotonic for c in dataset.columns)
+
+
+@with_feature_flags(PARTITION_FILTER_MAPPING=True)
+def test_an_overwrite_resets_an_omitted_transform_but_keeps_the_mapping(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A mapped column with no transform exports without the transform fields.
+    Overwriting a dataset whose mapped column stores one has to reset that
+    column, while the references the bundle does carry keep the mapping.
+    """
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "is_editor", return_value=True)
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+    database = Database(database_name="pm_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = _partition_mapping_config(database.id, "lower(:value)")
+    stored = import_dataset(copy.deepcopy(config), overwrite=True)
+    event_time = next(c for c in stored.columns if c.column_name == "event_time")
+    assert event_time.partition_value_transform == "lower(:value)"
+    assert event_time.partition_transform_is_monotonic is True
+
+    no_transform = copy.deepcopy(config)
+    for column in no_transform["columns"]:
+        column.pop("partition_value_transform", None)
+        column.pop("partition_transform_is_monotonic", None)
+    dataset = import_dataset(no_transform, overwrite=True)
+
+    assert dataset.partition_column == "dt_epoch"
+    assert dataset.partition_mapped_column == "event_time"
+    event_time = next(c for c in dataset.columns if c.column_name == "event_time")
+    assert event_time.partition_value_transform is None
+    assert event_time.partition_transform_is_monotonic is False

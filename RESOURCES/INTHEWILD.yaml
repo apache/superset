@@ -127,6 +127,10 @@ categories:
       url: https://popoko.live
 
   E-Commerce:
+    - name: Affenhand
+      url: https://www.affenhand.de
+      contributors: ["@p-w"]
+
     - name: AiHello
       url: https://www.aihello.com
       contributors: ["@ganeshkrishnan1"]
@@ -761,6 +765,10 @@ categories:
       url: https://www.hollyland.com
       logo: hollyland猛玛.svg
       contributors: ["@hlyda0601"]
+
+    - name: Huwiz Inc.
+      url: https://www.huwiz.com
+      contributors: ["@sylvain-prado"]
 
     - name: Increff
       url: https://www.increff.com/

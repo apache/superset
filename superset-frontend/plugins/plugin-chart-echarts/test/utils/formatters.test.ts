@@ -28,13 +28,15 @@ import {
 } from '@superset-ui/core';
 import {
   coerceTemporalMs,
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
-  getPercentFormatter,
   getBoundaryTimeFormatter,
-  getZoomLabelOptions,
+  getPercentFormatter,
+  getSmartDateFormatter,
   getTooltipTimeFormatter,
   getXAxisDomain,
   getXAxisFormatter,
+  getZoomLabelOptions,
 } from '../../src/utils/formatters';
 
 // The app normally registers these via setupFormatters() at bootstrap.
@@ -320,10 +322,7 @@ test('getTooltipTimeFormatter respects the time grain for the SMART_DATE path', 
     SMART_DATE_ID,
     TimeGranularity.QUARTER,
   ) as TimeFormatter;
-  expect(quarterFormatter.format(date)).toEqual(expect.stringContaining('Q1'));
-  expect(quarterFormatter.format(date)).toEqual(
-    expect.stringContaining('2021'),
-  );
+  expect(quarterFormatter.format(date)).toEqual('2021 Q1');
 
   const yearFormatter = getTooltipTimeFormatter(
     SMART_DATE_ID,
@@ -354,6 +353,32 @@ test('getTooltipTimeFormatter honors an explicit custom format over the time gra
   expect(formatter.format(new Date(Date.UTC(2021, 0, 7)))).toEqual(
     '2021-01-07',
   );
+});
+
+test('getXAxisFormatter should render quarter grain as %Y Q%q', () => {
+  const formatter = getXAxisFormatter(
+    SMART_DATE_ID,
+    TimeGranularity.QUARTER,
+  ) as TimeFormatter;
+  expect(formatter).toBeInstanceOf(TimeFormatter);
+  expect(formatter.format(new Date('2024-01-15T00:00:00Z'))).toBe('2024 Q1');
+  expect(formatter.format(new Date('2024-04-01T00:00:00Z'))).toBe('2024 Q2');
+  expect(formatter.format(new Date('2024-07-01T00:00:00Z'))).toBe('2024 Q3');
+  expect(formatter.format(new Date('2024-10-01T00:00:00Z'))).toBe('2024 Q4');
+});
+
+test('getXAxisFormatter with an explicit format should ignore quarter grain', () => {
+  const formatter = getXAxisFormatter(
+    '%Y-%m-%d',
+    TimeGranularity.QUARTER,
+  ) as TimeFormatter;
+  expect(formatter.format(new Date('2024-01-15T00:00:00Z'))).toBe('2024-01-15');
+});
+
+test('getSmartDateFormatter should render quarter grain as %Y Q%q', () => {
+  const formatter = getSmartDateFormatter(TimeGranularity.QUARTER);
+  expect(formatter).toBeInstanceOf(TimeFormatter);
+  expect(formatter.format(new Date('2024-04-10T00:00:00Z'))).toBe('2024 Q2');
 });
 
 test('getXAxisFormatter produces stable SMART_DATE output for a valid Date', () => {
@@ -831,4 +856,91 @@ describe('getXAxisDomain', () => {
       undefined,
     ]);
   });
+});
+
+test('smart date x-axis formatter ignores sub-second noise on padded-extent ticks', () => {
+  // ECharts pads the time axis beyond the data extent; a boundary tick on
+  // that padding carries sub-second noise and would otherwise render as
+  // '.943ms' (#44698). The flooring lives in createPaddedExtentFloorFormatter
+  // (see below), so it only applies to ticks outside the data domain.
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    Date.UTC(2004, 0, 1),
+    Date.UTC(2009, 0, 1),
+  );
+  // A padded max tick past the last data point must not fall into the
+  // millisecond tier.
+  const paddedBoundary = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(paddedBoundary)).toBe('2009');
+  expect(formatter(paddedBoundary)).not.toContain('ms');
+  // A tick inside the domain keeps its genuine sub-second precision.
+  const genuine = Date.UTC(2006, 0, 1) + 500;
+  expect(formatter(genuine)).toBe(base.format(genuine));
+});
+
+test('createPaddedExtentFloorFormatter passes through in-domain ticks untouched', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const domainMin = Date.UTC(2004, 0, 1);
+  const domainMax = Date.UTC(2009, 0, 1);
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    domainMin,
+    domainMax,
+  );
+  // Ticks on the domain edges themselves are real data, not padding.
+  expect(formatter(domainMin)).toBe(base.format(domainMin));
+  expect(formatter(domainMax)).toBe(base.format(domainMax));
+  // Padding ticks below the domain floor to the nearest second too.
+  const paddedMin = domainMin - 943;
+  expect(formatter(paddedMin)).toBe(base.format(domainMin - 1000));
+});
+
+test('createPaddedExtentFloorFormatter with no domain falls back to formatting as-is', () => {
+  // No temporal data -> getXAxisDomain returns undefined bounds; the wrapper
+  // must not floor anything (nothing is provably padding) and must still
+  // format values rather than crash.
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    undefined,
+    undefined,
+  );
+  const noisy = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(noisy)).toBe(base.format(noisy));
+  expect(typeof formatter('2009-01-01')).toBe('string');
+});
+
+test('forced boundary label on a padded extent tick is floored like the other ticks', () => {
+  // transformProps wraps the boundary formatter too: the live axis layout
+  // reports ECharts' padded extent as the boundary value, and with no time
+  // grain the smart_date boundary formatter would otherwise render '.943'.
+  const domainMin = Date.UTC(2000, 0, 1);
+  const domainMax = Date.UTC(2008, 0, 1);
+  const paddedMax = Date.UTC(2009, 0, 1) + 943;
+  const formatter = createSpacedXAxisFormatter(
+    createPaddedExtentFloorFormatter(
+      getXAxisFormatter(SMART_DATE_ID),
+      domainMin,
+      domainMax,
+    ),
+    domainMin,
+    domainMax,
+    800,
+    false,
+    createPaddedExtentFloorFormatter(
+      getBoundaryTimeFormatter(SMART_DATE_ID),
+      domainMin,
+      domainMax,
+    ),
+  );
+  formatter.getAxisLayout = () => ({
+    domainMin,
+    domainMax: paddedMax,
+    plotWidthPx: 800,
+    minLabelValue: domainMin,
+    maxLabelValue: paddedMax,
+  });
+  expect(formatter(domainMin)).toBe('2000');
+  expect(formatter(paddedMax)).toBe('2009');
 });
