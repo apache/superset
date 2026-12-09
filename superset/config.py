@@ -1742,6 +1742,9 @@ DOCTOR_THRESHOLDS: dict[str, Any] = {
     # Newest `logs` row ids read when chart data requests are analyzed. The
     # table has no index on action, so the scan is bounded by id, not by time.
     "scan_cap": 200_000,
+    # Requests with a known cache hit or miss needed in each window before the
+    # Doctor page compares a chart's hit rate before and after an applied change.
+    "measure_min_samples": 30,
 }
 
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.

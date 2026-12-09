@@ -39,12 +39,9 @@ from flask_babel import gettext as _
 from superset import is_feature_enabled
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
-from superset.commands.dataset.restore_version import RestoreDatasetVersionCommand
-from superset.commands.dataset.update import UpdateDatasetCommand
-from superset.connectors.sqla.models import SqlaTable
 from superset.daos.chart import ChartDAO
-from superset.daos.dataset import DatasetDAO
-from superset.doctor.events import _record, ACTION, parse_event, scan_range
+from superset.doctor.checks import threshold
+from superset.doctor.events import _record, ACTION, parse_event, SCAN_CAP, scan_range
 from superset.extensions import db, event_logger
 from superset.models.core import Log
 from superset.models.slice import Slice
@@ -53,24 +50,19 @@ from superset.utils.log import DBEventLogger
 from superset.versioning.queries import current_live_version_uuid, list_versions
 from superset.versioning.utils import capture_enabled
 
-# object type -> (model, DAO, update command, restore-version command)
+# object type -> (model, DAO, update command, restore-version command). Charts
+# only for now; datasets are a later step.
 OBJECTS: dict[str, tuple[Any, Any, Any, Any]] = {
     "chart": (Slice, ChartDAO, UpdateChartCommand, RestoreChartVersionCommand),
-    "dataset": (
-        SqlaTable,
-        DatasetDAO,
-        UpdateDatasetCommand,
-        RestoreDatasetVersionCommand,
-    ),
 }
 FIELDS = {"cache_timeout"}
 
 # Rows read per window; a window that reaches it is reported as truncated.
 ROW_LIMIT = 50_000
-# Longest span from ``since`` to now, and most charts of a dataset, measured.
+# Longest span from ``since`` to now measured.
 MAX_WINDOW = timedelta(days=30)
-MAX_CHARTS = 500
-# Requests with a known hit or miss needed in each window to compare them.
+# Default of DOCTOR_THRESHOLDS["measure_min_samples"]: requests with a known
+# hit or miss needed in each window to compare them.
 MIN_SAMPLES = 30
 # Event log actions of the apply and undo endpoints, read by ``recent``.
 APPLY_ACTION = "DoctorActionsRestApi.apply"
@@ -114,7 +106,11 @@ class AppliedChange:
     applied_at: str
     # True when another edit was saved between the check and the update.
     concurrent_edit: bool = False
-    message: str = ""
+    # Set when the change was saved but something about it needs a look.
+    warning: str = ""
+    # The newest event log id when the change was applied; measure reads the
+    # window before the change from here back.
+    log_id: int = 0
 
 
 def _target(object_type: str, field: str) -> tuple[Any, Any, Any, Any]:
@@ -135,8 +131,12 @@ def _find(dao: Any, object_type: str, object_id: int) -> Any:
     return obj
 
 
+def _shown(value: Any) -> str:
+    return _("not set") if value is None else str(value)
+
+
 def _validate_timeout(value: Any) -> None:
-    # Same values the chart and dataset PUT endpoints accept: None falls back to
+    # Same values the chart PUT endpoint accepts: None falls back to
     # the dataset, database or default timeout, -1 disables caching.
     if value is not None and (
         isinstance(value, bool) or not isinstance(value, int) or value < -1
@@ -164,29 +164,35 @@ def apply_suggestion(
             )
         )
     obj = _find(dao, suggestion.object_type, suggestion.object_id)
-    if expected is not NOT_GIVEN and getattr(obj, suggestion.field) != expected:
+    # The object's own column, None when it has no value of its own and
+    # inherits one. ``expected`` and ``current`` are own values too, so None
+    # matches only an object that still has no value of its own.
+    own = getattr(obj, suggestion.field)
+    if expected is not NOT_GIVEN and own != expected:
         raise StaleError(
             _(
-                "%(field)s changed since the check ran: now %(now)r, was "
-                "%(was)r. Not applied; run the checks again.",
+                "%(field)s changed since the check ran: its own value is now "
+                "%(now)s, the check saw %(was)s. Not applied; run the checks "
+                "again.",
                 field=suggestion.field,
-                now=getattr(obj, suggestion.field),
-                was=expected,
+                now=_shown(own),
+                was=_shown(expected),
             )
         )
-    if getattr(obj, suggestion.field) != suggestion.current:
+    if own != suggestion.current:
         raise StaleError(
             _(
-                "%(field)s is now %(now)r, not %(was)r as when the suggestion "
+                "%(field)s is now %(now)s; it was %(was)s when the suggestion "
                 "was made. Not applied.",
                 field=suggestion.field,
-                now=getattr(obj, suggestion.field),
-                was=suggestion.current,
+                now=_shown(own),
+                was=_shown(suggestion.current),
             )
         )
     if suggestion.proposed == suggestion.current:
         raise ActionError(_("The proposed value is the current value; nothing to do."))
     obj_id, obj_uuid = obj.id, obj.uuid
+    log_id = max(scan_range().stop - 1, 0)
     before = current_live_version_uuid(model, obj_id, obj_uuid)
     # The check above and the update are not one locked read, so an edit in
     # between can land first. It is found below from the version history.
@@ -198,11 +204,19 @@ def apply_suggestion(
     ]
     at = ids.index(str(after)) if str(after) in ids else 0
     if after is None or after == before or at == 0:
-        raise ActionError(
-            _(
+        # The change is saved, so it is reported as applied, with no versions
+        # to undo it from here.
+        return AppliedChange(
+            suggestion=suggestion,
+            object_uuid=str(obj_uuid),
+            applied_version_uuid="",
+            restore_version_uuid="",
+            applied_at=naive_utcnow().isoformat(),
+            warning=_(
                 "Applied, but no new version was recorded, so it cannot be "
                 "undone from here. Use the object's version history."
-            )
+            ),
+            log_id=log_id,
         )
     # Undo restores the version directly before the change. That is the one
     # read before the update, or, on the first edit under version history,
@@ -216,13 +230,14 @@ def apply_suggestion(
         restore_version_uuid=ids[at - 1],
         applied_at=naive_utcnow().isoformat(),
         concurrent_edit=concurrent,
-        message=_(
+        warning=_(
             "Another edit was saved while this change was applied, so it was "
             "applied on top of that edit. Undo keeps that edit; check the "
             "object's version history."
         )
         if concurrent
         else "",
+        log_id=log_id,
     )
 
 
@@ -255,13 +270,13 @@ def _check_pair(model: Any, obj: Any, record: AppliedChange) -> None:
         )
 
 
-def undo(record: AppliedChange) -> Any:
+def undo(record: AppliedChange) -> dict[str, Any]:
     """
     Restore the version from before an applied change and return the restored
-    value. Refused if the record does not match the object's version history,
+    ``value`` and a ``warning``, empty unless the restore also reverted an
+    edit. Refused if the record does not match the object's version history,
     or if the object was edited after the change, because the restore reverts
-    the whole object (for a dataset also its columns and metrics) and would
-    drop that edit.
+    the whole object and would drop that edit.
     """
     suggestion = record.suggestion
     model, dao, _update, restore_command = _target(
@@ -293,18 +308,20 @@ def undo(record: AppliedChange) -> Any:
         str(v["version_uuid"]) for v in list_versions(model, obj.uuid, entity=obj) or []
     ]
     new = str(current_live_version_uuid(model, obj.id, obj.uuid))
-    if (
+    raced = (
         new not in ids
         or ids.index(new) == 0
         or (ids[ids.index(new) - 1] != record.applied_version_uuid)
-    ):
-        raise StaleError(
-            _(
-                "Restored, but the object was edited while the undo ran and that "
-                "edit was reverted too. Check its version history."
-            )
+    )
+    return {
+        "value": getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field),
+        "warning": _(
+            "Restored, but the object was edited while the undo ran and that "
+            "edit was reverted too. Check its version history."
         )
-    return getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field)
+        if raced
+        else "",
+    }
 
 
 def _undoable(change: AppliedChange) -> bool:
@@ -336,23 +353,19 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
     against the object's version history as undo checks it, so a record that
     no longer matches, or whose change is no longer the live version because
     the object was edited or restored since, is left out. Reads at most
-    ``RECENT_LIMIT`` rows among the newest log ids.
+    ``RECENT_LIMIT`` apply and undo rows of the last 30 days, by time rather
+    than by the newest log ids, so they are found on a busy instance too.
     """
     now = now or naive_utcnow()
-    ids = scan_range()
     rows = (
         db.session.query(Log.action, Log.json)
         .filter(
-            Log.action.in_((APPLY_ACTION, UNDO_ACTION)),
             Log.dttm >= now - RECENT_WINDOW,
-            Log.id >= ids.start,
-            Log.id < ids.stop,
+            Log.action.in_((APPLY_ACTION, UNDO_ACTION)),
         )
         .order_by(Log.id.desc())
         .limit(RECENT_LIMIT)
         .all()
-        if ids
-        else []
     )
     notes: list[str] = []
     if len(rows) >= RECENT_LIMIT:
@@ -392,8 +405,13 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
 
 
 def _window(
-    slice_ids: list[int], start: datetime, end: datetime, ids: range
+    slice_ids: list[int], start: datetime, end: datetime, ids: range, cut: bool
 ) -> dict[str, Any]:
+    """
+    Chart data events of ``slice_ids`` in ``[start, end)`` among log ``ids``.
+    ``cut`` is whether the scan cap shortened ``ids``, so a window whose rows do
+    not reach back to ``start`` may be partly missing.
+    """
     rows = (
         db.session.query(Log.id, Log.dttm, Log.slice_id, Log.dashboard_id, Log.json)
         .filter(
@@ -433,9 +451,7 @@ def _window(
         "covered_start": rows[-1].dttm.isoformat() if rows else None,
         "covered_end": rows[0].dttm.isoformat() if rows else None,
         "truncated": len(rows) >= ROW_LIMIT,
-        # Only the newest log ids are read, so an older window may be partly
-        # missing.
-        "scan_capped": ids.start > 1 and (not rows or rows[-1].dttm > start),
+        "scan_capped": cut and (not rows or rows[-1].dttm > start),
         "requests": len(rows) - read_backs,
         "read_backs": read_backs,
         "hits": hits,
@@ -447,25 +463,7 @@ def _window(
     }
 
 
-def _dataset_chart_ids(dataset: Any) -> list[int]:
-    ids = [
-        chart_id
-        for (chart_id,) in db.session.query(Slice.id)
-        .filter(Slice.datasource_id == dataset.id, Slice.datasource_type == "table")
-        .limit(MAX_CHARTS + 1)
-    ]
-    if len(ids) > MAX_CHARTS:
-        raise ActionError(
-            _(
-                "The dataset has more than %(n)s saved charts; measure one of "
-                "its charts instead.",
-                n=MAX_CHARTS,
-            )
-        )
-    return ids
-
-
-def _max_age(object_type: str, timeout: Any) -> tuple[int | None, list[str]]:
+def _max_age(timeout: Any) -> tuple[int | None, list[str]]:
     """
     The most seconds old data served from the cache can be under a
     cache_timeout, since a cached result expires after it, and a note saying
@@ -479,53 +477,73 @@ def _max_age(object_type: str, timeout: Any) -> tuple[int | None, list[str]]:
         max_age_s = max(
             timeout, current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL", 0)
         )
-    note = (
+    return max_age_s, [
         f"Data served from the cache is at most {max_age_s} seconds old, by "
         f"construction of cache_timeout {timeout}."
-    )
-    if object_type == "dataset":
-        note += " Charts with their own cache_timeout use theirs."
-    return max_age_s, [note]
+    ]
+
+
+def _hit_rate_change(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """
+    The hit rate difference after minus before, in percentage points, with a
+    95% interval from the normal approximation for two proportions. There is
+    evidence of a change only when the interval leaves out 0.
+    """
+    n1, n2 = before["hits"] + before["misses"], after["hits"] + after["misses"]
+    p1, p2 = before["hits"] / n1, after["hits"] / n2
+    diff = p2 - p1
+    margin = 1.96 * math.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+    return {
+        "before": round(p1, 4),
+        "after": round(p2, 4),
+        "points": round(100 * diff, 1),
+        "points_ci95": [
+            round(100 * (diff - margin), 1),
+            round(100 * (diff + margin), 1),
+        ],
+        "evidence": diff - margin > 0 or diff + margin < 0,
+    }
 
 
 def measure(
     object_type: str,
     object_id: int,
     since: datetime,
+    log_id: int,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """
-    Compare chart data events for an object after ``since`` with a window of
-    the same length and the same hours of the week before it, from the event
-    log. Read-only.
+    Compare a chart's data events after ``since`` with the window of the same
+    length directly before it, from the event log. ``log_id`` is the newest log
+    id when the change was applied: the before window is read from it back and
+    the after window from it on, each over at most ``scan_cap`` ids, so both
+    are found on a busy instance. Read-only.
     """
     _model, dao, _update, _restore = _target(object_type, "cache_timeout")
     obj = _find(dao, object_type, object_id)
     if since.tzinfo is not None:
         since = since.astimezone(timezone.utc).replace(tzinfo=None)
     now = now or naive_utcnow()
+    min_samples = threshold("measure_min_samples", MIN_SAMPLES)
     notes = [
         "query_ms is the time Superset spent fetching data, not warehouse time.",
+        "Before and after are adjacent windows of the same length, so a "
+        "difference in time of day or day of week between them can show as a "
+        "change.",
     ]
     if not isinstance(event_logger, DBEventLogger):
         notes.append(
             "A custom EVENT_LOGGER is in use; the logs table may not have chart "
             "data events."
         )
-    slice_ids = [obj.id] if object_type == "chart" else _dataset_chart_ids(obj)
-    if object_type == "dataset":
-        notes.append(
-            f"Counts chart data requests of the dataset's {len(slice_ids)} saved "
-            "charts; unsaved Explore queries are not counted."
-        )
-    max_age_s, age_notes = _max_age(object_type, obj.cache_timeout)
+    max_age_s, age_notes = _max_age(obj.cache_timeout)
     notes += age_notes
     result: dict[str, Any] = {
         "object_type": object_type,
         "object_id": object_id,
         "cache_timeout": obj.cache_timeout,
         "max_age_s": max_age_s,
-        "min_samples": MIN_SAMPLES,
+        "min_samples": min_samples,
         "notes": notes,
     }
     if now - since > MAX_WINDOW:
@@ -533,33 +551,44 @@ def measure(
     if since >= now:
         return {**result, "status": "not_enough_data", "reason": "since is not past"}
 
-    # Shift the before window back by whole weeks, so both cover the same hours
-    # of the week (weekday and hour) and do not overlap.
-    length = now - since
-    shift = timedelta(weeks=math.ceil(length / timedelta(weeks=1)))
-    ids = scan_range()
-    before = _window(slice_ids, since - shift, now - shift, ids)
-    after = _window(slice_ids, since, now, ids)
+    cap = threshold("scan_cap", SCAN_CAP)
+    newest = scan_range()
+    # Clamped to the ids that exist, since the caller sends it.
+    anchor = min(max(log_id, 0), newest.stop - 1 if newest else 0)
+    before = _window(
+        [obj.id],
+        since - (now - since),
+        since,
+        range(max(anchor - cap, 0) + 1, anchor + 1),
+        cut=anchor > cap,
+    )
+    after = _window(
+        [obj.id],
+        since,
+        now,
+        range(max(newest.start, anchor + 1), newest.stop),
+        cut=newest.start > anchor + 1,
+    )
     result.update(before=before, after=after)
 
     if before["truncated"] or after["truncated"]:
         reason = f"A window has more than {ROW_LIMIT} log rows; use a shorter one."
     elif before["scan_capped"] or after["scan_capped"]:
         reason = (
-            f"Only the newest {len(ids)} log ids are read, and a window starts "
-            "before them; use a shorter one."
+            f"Only {cap} log ids are read on each side of the change, and a "
+            "window reaches past them; use a shorter one."
         )
     elif not before["requests"] and not after["requests"]:
         reason = "No chart data events; the logs table may be empty or pruned."
-    elif min(w["hits"] + w["misses"] for w in (before, after)) < MIN_SAMPLES:
-        reason = f"Fewer than {MIN_SAMPLES} requests with a known hit or miss."
+    elif min(w["hits"] + w["misses"] for w in (before, after)) < min_samples:
+        reason = f"Fewer than {min_samples} requests with a known hit or miss."
     else:
         before_ms, after_ms = before["miss_query_ms_p50"], after["miss_query_ms_p50"]
         return {
             **result,
             "status": "ok",
             "change": {
-                "hit_rate": round(after["hit_rate"] - before["hit_rate"], 4),
+                "hit_rate": _hit_rate_change(before, after),
                 "miss_query_ms_p50": None
                 if before_ms is None or after_ms is None
                 else round(after_ms - before_ms, 2),

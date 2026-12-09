@@ -68,10 +68,14 @@ class TestDoctorActionsApi(SupersetTestCase):
         assert original != 3600
         self.login(ADMIN_USERNAME)
 
-        rv = self.client.post(f"{URL}/apply", json=self._suggestion(chart))
+        # expected is the chart's own value the check saw, null when it has none.
+        rv = self.client.post(
+            f"{URL}/apply",
+            json=self._suggestion(chart, expected=chart.cache_timeout),
+        )
         assert rv.status_code == 200, rv.data
         record = rv.json["result"]
-        assert record["concurrent_edit"] is False
+        assert (record["concurrent_edit"], record["warning"]) == (False, "")
         assert self._chart().cache_timeout == 3600
 
         rv = self.client.get(f"{URL}/recent")

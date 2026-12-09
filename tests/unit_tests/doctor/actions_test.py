@@ -28,6 +28,7 @@ import pytest
 from flask import current_app
 from flask_appbuilder import Model
 from pytest_mock import MockerFixture
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from superset import security_manager
@@ -44,8 +45,10 @@ from superset.doctor.actions import (
     Suggestion,
     undo,
 )
+from superset.doctor.events import scan_range
 from superset.extensions import db
 from superset.models.core import Database, Log
+from superset.models.slice import Slice
 from superset.utils import json
 from superset.utils.core import override_user
 
@@ -69,6 +72,8 @@ def target(mocker: MockerFixture) -> SimpleNamespace:
         {"chart": (fake.model, fake.dao, fake.update, fake.restore)},
     )
     mocker.patch.object(actions, "capture_enabled", return_value=True)
+    # Log ids, of which apply records the newest.
+    mocker.patch.object(actions, "scan_range", return_value=range(5, 43))
     # Live version before and after the update.
     mocker.patch.object(
         actions, "current_live_version_uuid", side_effect=[BASELINE, APPLIED]
@@ -125,14 +130,14 @@ def test_apply_reports_a_concurrent_edit(
     record = apply_suggestion(suggestion())
 
     assert record.concurrent_edit is concurrent
-    assert bool(record.message) is concurrent
+    assert bool(record.warning) is concurrent
     # Undo restores the version directly before the change, keeping that edit.
     assert record.restore_version_uuid == str(versions[-2])
 
 
 def test_apply_refuses_stale_value(target: SimpleNamespace) -> None:
     target.obj.cache_timeout = 60
-    with pytest.raises(StaleError, match="now 60"):
+    with pytest.raises(StaleError, match="is now 60; it was not set"):
         apply_suggestion(suggestion(current=None))
     target.update.assert_not_called()
 
@@ -142,14 +147,30 @@ def test_apply_refuses_a_value_changed_since_the_check(
 ) -> None:
     # The confirmation read 60 at click time, but the check saw None.
     target.obj.cache_timeout = 60
-    with pytest.raises(StaleError, match="changed since the check ran: now 60"):
+    with pytest.raises(StaleError, match="own value is now 60, the check saw not"):
         apply_suggestion(suggestion(current=60), expected=None)
     target.update.assert_not_called()
 
 
-def test_apply_accepts_the_expected_value(target: SimpleNamespace) -> None:
+def test_apply_to_a_chart_that_inherits_its_timeout(target: SimpleNamespace) -> None:
+    # The chart's own column is NULL and the check saw no own value (null),
+    # though the timeout in effect, from the dataset, may be 900.
     apply_suggestion(suggestion(current=None), expected=None)
     target.update.assert_called_once()
+
+
+def test_apply_refuses_an_effective_value_sent_as_expected(
+    target: SimpleNamespace,
+) -> None:
+    # The chart's own column is NULL, but the check reported 900: the value in
+    # effect, not the chart's own, so it is refused with a clear message.
+    with pytest.raises(StaleError, match="own value is now not set, the check saw 900"):
+        apply_suggestion(suggestion(current=None), expected=900)
+    target.update.assert_not_called()
+
+
+def test_apply_records_the_newest_log_id(target: SimpleNamespace) -> None:
+    assert apply_suggestion(suggestion()).log_id == 42
 
 
 def test_apply_refuses_no_op_change(target: SimpleNamespace) -> None:
@@ -169,8 +190,10 @@ def test_apply_reads_live_version_before_and_after_update(
         return APPLIED
 
     mocker.patch.object(actions, "current_live_version_uuid", side_effect=live_version)
-    with pytest.raises(ActionError, match="no new version was recorded"):
-        apply_suggestion(suggestion())
+    # The change is saved, so it is a success with a warning, not an error.
+    record = apply_suggestion(suggestion())
+    assert "no new version was recorded" in record.warning
+    assert record.applied_version_uuid == record.restore_version_uuid == ""
     assert calls == ["version", "update", "version"]
 
 
@@ -235,7 +258,7 @@ def test_undo_restores_previous_version(
 ) -> None:
     pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
     undo_with(mocker, pair, [APPLIED, RESTORED], [*pair, *history((RESTORED, []))])
-    assert undo(record()) is None
+    assert undo(record()) == {"value": None, "warning": ""}
     target.restore.assert_called_once_with(OBJ_UUID, BASELINE)
     target.restore.return_value.run.assert_called_once()
 
@@ -292,8 +315,10 @@ def test_undo_reports_an_edit_that_raced_the_restore(
     pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
     raced = [*pair, *history((uuid4(), []), (RESTORED, []))]
     undo_with(mocker, pair, [APPLIED, RESTORED], raced)
-    with pytest.raises(StaleError, match="reverted too"):
-        undo(record())
+    # The restore is saved, so it is a success with a warning, not an error.
+    result = undo(record())
+    assert "reverted too" in result["warning"]
+    target.restore.return_value.run.assert_called_once()
 
 
 def test_undo_refuses_a_different_object_with_the_same_id(
@@ -312,17 +337,24 @@ SINCE = NOW - timedelta(days=2)
 
 
 @pytest.fixture
-def logs(session: Session, target: SimpleNamespace) -> Session:
+def logs(session: Session, target: SimpleNamespace, mocker: MockerFixture) -> Session:
     Log.__table__.create(session.get_bind())
+    mocker.patch.object(actions, "scan_range", scan_range)
     return session
 
 
-def add_events(session: Session, at: datetime, count: int, **fields: Any) -> None:
+def newest_id(session: Session) -> int:
+    return session.query(func.max(Log.id)).scalar() or 0
+
+
+def add_events(
+    session: Session, at: datetime, count: int, slice_id: int = 1, **fields: Any
+) -> None:
     for _ in range(count):
         session.add(
             Log(
                 action="ChartDataRestApi.data",
-                slice_id=1,
+                slice_id=slice_id,
                 dttm=at,
                 json=json.dumps(fields),
             )
@@ -330,13 +362,13 @@ def add_events(session: Session, at: datetime, count: int, **fields: Any) -> Non
     session.flush()
 
 
-def test_measure_compares_same_hours_of_the_previous_week(logs: Session) -> None:
-    week_ago = SINCE - timedelta(weeks=1)
+def test_measure_compares_adjacent_windows(logs: Session) -> None:
     # Before: half the queries miss at ~200 ms.
-    add_events(logs, week_ago + timedelta(hours=1), 20, query_ms=[200.0])
-    add_events(logs, week_ago + timedelta(hours=2), 20, is_cached=[True])
-    # Outside both windows: ignored.
-    add_events(logs, SINCE - timedelta(days=1), 50, query_ms=[900.0])
+    add_events(logs, SINCE - timedelta(hours=1), 20, query_ms=[200.0])
+    add_events(logs, SINCE - timedelta(hours=2), 20, is_cached=[True])
+    # Older than the before window, which is as long as the after one: ignored.
+    add_events(logs, SINCE - timedelta(days=3), 50, query_ms=[900.0])
+    log_id = newest_id(logs)
     # After: per-query fields, mostly hits.
     add_events(logs, SINCE + timedelta(hours=1), 5, query_ms=[100.0], is_cached=[None])
     add_events(
@@ -348,33 +380,111 @@ def test_measure_compares_same_hours_of_the_previous_week(logs: Session) -> None
         is_cached=[True],
     )
 
-    result = measure("chart", 1, SINCE, now=NOW)
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
 
     assert result["status"] == "ok"
-    assert result["before"]["start"] == week_ago.isoformat()
-    assert result["before"]["end"] == (NOW - timedelta(weeks=1)).isoformat()
+    assert result["before"]["start"] == (SINCE - timedelta(days=2)).isoformat()
+    assert result["before"]["end"] == SINCE.isoformat()
     assert (result["before"]["hits"], result["before"]["misses"]) == (20, 20)
     assert (result["after"]["hits"], result["after"]["misses"]) == (35, 5)
     assert result["before"]["miss_query_ms_samples"] == 20
-    assert result["change"]["hit_rate"] == pytest.approx(0.375)
+    hit_rate = result["change"]["hit_rate"]
+    assert (hit_rate["before"], hit_rate["after"]) == (0.5, 0.875)
+    assert hit_rate["points"] == pytest.approx(37.5)
+    assert hit_rate["points_ci95"] == pytest.approx([18.9, 56.1])
+    assert hit_rate["evidence"] is True
     assert result["change"]["miss_query_ms_p50"] == pytest.approx(-100.0)
     assert result["change"]["samples"] == {"before": 40, "after": 40}
+    assert any("adjacent windows" in note for note in result["notes"])
+
+
+def test_measure_reads_the_before_window_back_from_the_log_id(
+    logs: Session, mocker: MockerFixture
+) -> None:
+    # A busy instance: the newest 100 ids no longer reach the before window,
+    # but it is read from the apply's log id back.
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 100}})
+    add_events(logs, SINCE - timedelta(hours=1), 40, is_cached=[False])
+    log_id = newest_id(logs)
+    add_events(logs, SINCE + timedelta(minutes=1), 30, slice_id=2, is_cached=[True])
+    add_events(logs, SINCE + timedelta(hours=1), 40, is_cached=[True])
+
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
+
+    assert result["status"] == "ok"
+    assert result["before"]["misses"] == 40
+    assert result["after"]["hits"] == 40
+
+
+def test_measure_reports_a_window_past_the_scanned_ids(
+    logs: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 10}})
+    add_events(logs, SINCE - timedelta(hours=1), 40, is_cached=[True])
+    log_id = newest_id(logs)
+    add_events(logs, SINCE + timedelta(hours=1), 40, is_cached=[True])
+
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
+
+    assert result["before"]["scan_capped"]
+    assert result["before"]["requests"] == 10
+    assert result["status"] == "not_enough_data"
+    assert "Only 10 log ids are read on each side" in result["reason"]
+
+
+def test_measure_reports_no_evidence_when_the_interval_includes_zero(
+    logs: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        current_app.config, {"DOCTOR_THRESHOLDS": {"measure_min_samples": 5}}
+    )
+    add_events(logs, SINCE - timedelta(hours=1), 3, is_cached=[True])
+    add_events(logs, SINCE - timedelta(hours=1), 2, is_cached=[False])
+    log_id = newest_id(logs)
+    add_events(logs, SINCE + timedelta(hours=1), 4, is_cached=[True])
+    add_events(logs, SINCE + timedelta(hours=1), 1, is_cached=[False])
+
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
+
+    assert (result["status"], result["min_samples"]) == ("ok", 5)
+    hit_rate = result["change"]["hit_rate"]
+    assert hit_rate["points"] == pytest.approx(20.0)
+    low, high = hit_rate["points_ci95"]
+    assert low < 0 < high
+    assert hit_rate["evidence"] is False
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "evidence"),
+    [((5, 0), (5, 0), False), ((0, 5), (5, 0), True)],
+)
+def test_hit_rate_change_without_spread(
+    before: tuple[int, int], after: tuple[int, int], evidence: bool
+) -> None:
+    # All hits or all misses on each side: the interval is the difference.
+    change = actions._hit_rate_change(
+        {"hits": before[0], "misses": before[1]},
+        {"hits": after[0], "misses": after[1]},
+    )
+    assert change["points_ci95"] == [change["points"]] * 2
+    assert change["evidence"] is evidence
 
 
 def test_measure_reports_not_enough_data(logs: Session) -> None:
+    add_events(logs, SINCE - timedelta(hours=1), 5, is_cached=[None])
+    log_id = newest_id(logs)
     add_events(logs, SINCE + timedelta(hours=1), 40, is_cached=[True])
-    add_events(logs, SINCE - timedelta(weeks=1), 5, is_cached=[None])
 
-    result = measure("chart", 1, SINCE, now=NOW)
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
 
     assert result["status"] == "not_enough_data"
-    assert "Fewer than" in result["reason"]
+    assert "Fewer than 30" in result["reason"]
     assert "change" not in result
     assert result["before"]["requests"] == 5
 
 
 def test_measure_with_empty_logs(logs: Session) -> None:
-    result = measure("chart", 1, SINCE, now=NOW)
+    result = measure("chart", 1, SINCE, 0, now=NOW)
     assert result["status"] == "not_enough_data"
     assert "logs table may be empty" in result["reason"]
 
@@ -382,40 +492,14 @@ def test_measure_with_empty_logs(logs: Session) -> None:
 def test_measure_reports_truncated_window(logs: Session, mocker: MockerFixture) -> None:
     mocker.patch.object(actions, "ROW_LIMIT", 10)
     add_events(logs, SINCE + timedelta(hours=1), 10, is_cached=[True])
-    result = measure("chart", 1, SINCE, now=NOW)
+    result = measure("chart", 1, SINCE, 0, now=NOW)
     assert result["after"]["truncated"]
     assert result["status"] == "not_enough_data"
 
 
 def test_measure_rejects_a_long_window(logs: Session) -> None:
     with pytest.raises(ActionError, match="30 days"):
-        measure("chart", 1, NOW - timedelta(days=31), now=NOW)
-
-
-def test_measure_rejects_a_dataset_with_too_many_charts(
-    target: SimpleNamespace, mocker: MockerFixture
-) -> None:
-    mocker.patch.dict(
-        actions.OBJECTS,
-        {"dataset": (target.model, target.dao, target.update, target.restore)},
-    )
-    mocker.patch.object(actions, "MAX_CHARTS", 2)
-    query = mocker.patch.object(actions.db.session, "query")
-    query.return_value.filter.return_value.limit.return_value = [(1,), (2,), (3,)]
-    with pytest.raises(ActionError, match="more than 2 saved charts"):
-        measure("dataset", 1, SINCE, now=NOW)
-
-
-def test_measure_reports_a_window_older_than_the_scanned_ids(
-    logs: Session, mocker: MockerFixture
-) -> None:
-    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 50}})
-    add_events(logs, SINCE + timedelta(hours=1), 100, is_cached=[True])
-    result = measure("chart", 1, SINCE, now=NOW)
-    assert result["after"]["scan_capped"]
-    assert result["after"]["requests"] == 50
-    assert result["status"] == "not_enough_data"
-    assert "newest 50 log ids" in result["reason"]
+        measure("chart", 1, NOW - timedelta(days=31), 0, now=NOW)
 
 
 def test_measure_skips_async_read_backs(logs: Session) -> None:
@@ -423,7 +507,7 @@ def test_measure_skips_async_read_backs(logs: Session) -> None:
     # Read-backs of async results are cached rows but are not hits.
     add_events(logs, SINCE + timedelta(hours=2), 7, async_read_back="true")
 
-    after = measure("chart", 1, SINCE, now=NOW)["after"]
+    after = measure("chart", 1, SINCE, 0, now=NOW)["after"]
 
     assert (after["hits"], after["misses"], after["unknown"]) == (40, 0, 0)
     assert after["read_backs"] == 7
@@ -436,7 +520,7 @@ def test_measure_counts_async_submissions_as_misses_with_unknown_time(
     add_events(logs, SINCE + timedelta(hours=1), 3, async_submitted=True)
     add_events(logs, SINCE + timedelta(hours=2), 2, query_ms=[50.0])
 
-    after = measure("chart", 1, SINCE, now=NOW)["after"]
+    after = measure("chart", 1, SINCE, 0, now=NOW)["after"]
 
     assert (after["hits"], after["misses"]) == (0, 5)
     assert after["miss_query_ms_samples"] == 2
@@ -511,6 +595,16 @@ def test_recent_leaves_out_a_change_edited_since(
     assert recent(now=NOW)["changes"] == []
 
 
+def test_recent_finds_changes_older_than_the_newest_log_ids(
+    applied: Session, mocker: MockerFixture
+) -> None:
+    # A busy instance: many log rows after the apply. They are read by time.
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 5}})
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    add_events(applied, NOW, 20, is_cached=[True])
+    assert recent(now=NOW)["changes"] == [asdict(record())]
+
+
 def test_recent_reports_a_capped_read(applied: Session, mocker: MockerFixture) -> None:
     mocker.patch.object(actions, "RECENT_LIMIT", 1)
     add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
@@ -554,8 +648,17 @@ def test_apply_and_undo_round_trip(
         username="admin", first_name="a", last_name="b", email="a@b.c"
     )
     capture_session.add_all([dataset, user])
+    capture_session.flush()
+    chart = Slice(
+        slice_name="c",
+        viz_type="table",
+        datasource_type="table",
+        datasource_id=dataset.id,
+        params="{}",
+    )
+    capture_session.add(chart)
     capture_session.commit()
-    dataset_id = dataset.id
+    chart_id = chart.id
 
     with (
         override_user(user),
@@ -564,15 +667,15 @@ def test_apply_and_undo_round_trip(
         patch.object(security_manager, "can_access_all_databases", return_value=True),
     ):
         applied = apply_suggestion(
-            Suggestion("dataset", dataset_id, "cache_timeout", None, 3600)
+            Suggestion("chart", chart_id, "cache_timeout", None, 3600)
         )
         capture_session.expire_all()
-        assert capture_session.get(SqlaTable, dataset_id).cache_timeout == 3600
+        assert capture_session.get(Slice, chart_id).cache_timeout == 3600
         assert UUID(applied.restore_version_uuid) != UUID(applied.applied_version_uuid)
 
-        assert undo(applied) is None
+        assert undo(applied) == {"value": None, "warning": ""}
         capture_session.expire_all()
-        assert capture_session.get(SqlaTable, dataset_id).cache_timeout is None
+        assert capture_session.get(Slice, chart_id).cache_timeout is None
 
         # The restore is a new version, so undoing twice is refused.
         with pytest.raises(StaleError):
@@ -595,7 +698,7 @@ def test_measure_states_the_age_bound_of_the_cache_timeout(
     mocker.patch.object(actions, "is_feature_enabled", return_value=async_on)
     mocker.patch.dict(current_app.config, {"GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL": 300})
 
-    result = measure("chart", 1, SINCE, now=NOW)
+    result = measure("chart", 1, SINCE, 0, now=NOW)
 
     assert (result["cache_timeout"], result["max_age_s"]) == (timeout, max_age_s)
     assert any("at most" in note for note in result["notes"]) is bool(max_age_s)

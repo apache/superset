@@ -26,7 +26,6 @@ from flask_appbuilder.api import expose, protect, safe
 from marshmallow import fields, Schema, validate, ValidationError
 
 from superset.commands.chart.exceptions import ChartNotFoundError
-from superset.commands.dataset.exceptions import DatasetNotFoundError
 from superset.commands.exceptions import (
     CommandException,
     CommandInvalidError,
@@ -65,8 +64,9 @@ class SuggestionSchema(Schema):
 
 
 class ApplySchema(SuggestionSchema):
-    # The value the check saw when it ran, from the finding's action. Optional;
-    # if given, the change is refused with 409 when the stored value differs.
+    # The object's own value the check saw when it ran, null when it had none
+    # and inherited one (the finding action's `current`). Optional; if given,
+    # the change is refused with 409 when the stored own value differs.
     expected = fields.Integer(allow_none=True, strict=True)
 
 
@@ -78,13 +78,16 @@ class AppliedChangeSchema(Schema):
     applied_at = fields.String(required=True)
     # Set by apply when another edit was saved between the check and the update.
     concurrent_edit = fields.Boolean(load_default=False)
-    message = fields.String(load_default="")
+    warning = fields.String(load_default="")
+    # The newest event log id at apply time, which measure reads from.
+    log_id = fields.Integer(load_default=0)
 
 
 class MeasureSchema(Schema):
     object_type = fields.String(required=True, validate=validate.OneOf(list(OBJECTS)))
     object_id = fields.Integer(required=True)
     since = fields.DateTime(required=True)
+    log_id = fields.Integer(required=True)
 
 
 def _applied_change(data: dict[str, Any]) -> AppliedChange:
@@ -95,7 +98,8 @@ def _applied_change(data: dict[str, Any]) -> AppliedChange:
         restore_version_uuid=str(data["restore_version_uuid"]),
         applied_at=data["applied_at"],
         concurrent_edit=data["concurrent_edit"],
-        message=data["message"],
+        warning=data["warning"],
+        log_id=data["log_id"],
     )
 
 
@@ -106,7 +110,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
     method_permission_name = {
         "apply": "write",
         "undo": "write",
-        "recent": "write",
+        "recent": "read",
         "measure": "read",
     }
     allow_browser_login = True
@@ -122,7 +126,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
             return self.response(200, result=action())
         except ValidationError as ex:
             return self.response_400(message=ex.messages)
-        except (ActionNotFoundError, ChartNotFoundError, DatasetNotFoundError):
+        except (ActionNotFoundError, ChartNotFoundError):
             return self.response_404()
         except ForbiddenError:
             return self.response_403()
@@ -156,7 +160,10 @@ class DoctorActionsRestApi(BaseSupersetApi):
                   $ref: '#/components/schemas/ApplySchema'
           responses:
             200:
-              description: The applied change, to pass to undo
+              description: >-
+                The applied change, to pass to undo. `warning` is set when the
+                change was saved but needs a look, for example when no version
+                was recorded to undo it from
               content:
                 application/json:
                   schema:
@@ -208,7 +215,9 @@ class DoctorActionsRestApi(BaseSupersetApi):
                   $ref: '#/components/schemas/AppliedChangeSchema'
           responses:
             200:
-              description: The restored value
+              description: >-
+                `value`, the restored value, and `warning`, set when the
+                restore also reverted an edit saved while it ran
             400:
               $ref: '#/components/responses/400'
             403:
@@ -223,10 +232,10 @@ class DoctorActionsRestApi(BaseSupersetApi):
 
         def run() -> dict[str, Any]:
             record = _applied_change(AppliedChangeSchema().load(request.json))
-            value = undo(record)
+            result = undo(record)
             # Marks the change undone for recent.
             add_extra_log_payload(undone=record.applied_version_uuid)
-            return {"value": value}
+            return result
 
         return self._run(run)
 
@@ -245,10 +254,10 @@ class DoctorActionsRestApi(BaseSupersetApi):
         get:
           summary: List recent doctor changes that can still be undone or measured
           description: >-
-            Rebuilt from the event log rows of apply and undo and checked
-            against each object's version history. Reads at most 100 of the
-            newest apply and undo events; a custom EVENT_LOGGER that does not
-            write to the logs table leaves it empty.
+            Rebuilt from the event log rows of apply and undo of the last 30
+            days and checked against each object's version history. Reads at
+            most the 100 newest of those rows; a custom EVENT_LOGGER that does
+            not write to the logs table leaves it empty.
           responses:
             200:
               description: >-
@@ -271,7 +280,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
         log_to_statsd=False,
     )
     def measure(self) -> Response:
-        """Compare cache hit rate and miss latency before and after a time.
+        """Compare cache hit rate and miss latency before and after a change.
         ---
         get:
           summary: Measure the effect of a change from the event log
@@ -292,9 +301,18 @@ class DoctorActionsRestApi(BaseSupersetApi):
             schema:
               type: string
               format: date-time
+          - in: query
+            name: log_id
+            required: true
+            description: The `log_id` of the applied change
+            schema:
+              type: integer
           responses:
             200:
-              description: Before and after windows, or not enough data
+              description: >-
+                Adjacent windows of the same length before and after the
+                change, the hit rate change in points with a 95% interval, or
+                not enough data
             400:
               $ref: '#/components/responses/400'
             403:

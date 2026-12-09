@@ -54,8 +54,23 @@ def test_doctor_is_admin_only() -> None:
         assert sm._is_admin_only(pvm)
 
 
-def test_permission_denied_without_doctor_write(
-    client: Any, mocker: MockerFixture, flag_on: None
+@pytest.mark.parametrize(
+    ("method", "path", "permission"),
+    [
+        ("post", "apply", "can_write"),
+        ("post", "undo", "can_write"),
+        # Listing changes only reads, like the findings GET.
+        ("get", "recent", "can_read"),
+        ("get", "measure", "can_read"),
+    ],
+)
+def test_permissions(
+    client: Any,
+    mocker: MockerFixture,
+    flag_on: None,
+    method: str,
+    path: str,
+    permission: str,
 ) -> None:
     mocker.patch(
         "flask_appbuilder.security.decorators.verify_jwt_in_request",
@@ -65,10 +80,10 @@ def test_permission_denied_without_doctor_write(
     has_access = mocker.patch.object(security_manager, "has_access", return_value=False)
     apply = mocker.patch("superset.doctor.actions_api.apply_suggestion")
 
-    response = client.post(f"{URL}/apply", json=SUGGESTION)
+    response = getattr(client, method)(f"{URL}/{path}", json=SUGGESTION)
 
     assert response.status_code == 403
-    has_access.assert_called_with("can_write", "Doctor")
+    has_access.assert_called_with(permission, "Doctor")
     apply.assert_not_called()
 
 
@@ -145,7 +160,10 @@ def test_apply_stale_is_conflict(
 def test_undo(
     client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
 ) -> None:
-    undo = mocker.patch("superset.doctor.actions_api.undo", return_value=None)
+    undo = mocker.patch(
+        "superset.doctor.actions_api.undo",
+        return_value={"value": None, "warning": ""},
+    )
     payload = {
         "suggestion": SUGGESTION,
         "object_uuid": str(uuid4()),
@@ -157,17 +175,19 @@ def test_undo(
     response = client.post(f"{URL}/undo", json=payload)
 
     assert response.status_code == 200
-    assert response.json["result"] == {"value": None}
+    assert response.json["result"] == {"value": None, "warning": ""}
     record = undo.call_args.args[0]
     assert record.restore_version_uuid == payload["restore_version_uuid"]
     assert record.suggestion == Suggestion(**SUGGESTION)
 
     # The page sends the apply response back unchanged, warning fields too.
     response = client.post(
-        f"{URL}/undo", json={**payload, "concurrent_edit": True, "message": "m"}
+        f"{URL}/undo",
+        json={**payload, "concurrent_edit": True, "warning": "w", "log_id": 7},
     )
     assert response.status_code == 200
     assert undo.call_args.args[0].concurrent_edit is True
+    assert undo.call_args.args[0].log_id == 7
 
 
 def test_measure(
@@ -178,29 +198,51 @@ def test_measure(
         return_value={"status": "not_enough_data"},
     )
     response = client.get(
-        f"{URL}/measure?object_type=dataset&object_id=3&since=2026-12-01T00:00:00Z"
+        f"{URL}/measure?object_type=chart&object_id=3"
+        "&since=2026-12-01T00:00:00Z&log_id=42"
     )
     assert response.status_code == 200
     assert response.json["result"] == {"status": "not_enough_data"}
     kwargs = measure.call_args.kwargs
-    assert (kwargs["object_type"], kwargs["object_id"]) == ("dataset", 3)
+    assert (kwargs["object_type"], kwargs["object_id"]) == ("chart", 3)
+    assert kwargs["log_id"] == 42
     assert kwargs["since"].tzinfo is not None
+    # Datasets are not supported yet.
+    response = client.get(
+        f"{URL}/measure?object_type=dataset&object_id=3"
+        "&since=2026-12-01T00:00:00Z&log_id=42"
+    )
+    assert response.status_code == 400
 
 
 def test_apply_and_undo_log_the_record_for_recent(
     client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
 ) -> None:
+    # A change saved with a warning is a success and is logged too.
     record = AppliedChange(
-        Suggestion(**SUGGESTION), str(uuid4()), str(uuid4()), str(uuid4()), "t"
+        Suggestion(**SUGGESTION),
+        str(uuid4()),
+        str(uuid4()),
+        str(uuid4()),
+        "t",
+        warning="w",
     )
     mocker.patch("superset.doctor.actions_api.apply_suggestion", return_value=record)
-    mocker.patch("superset.doctor.actions_api.undo", return_value=None)
+    mocker.patch(
+        "superset.doctor.actions_api.undo",
+        return_value={"value": None, "warning": "reverted"},
+    )
     log = mocker.patch.object(event_logger, "log_with_context")
 
-    client.post(f"{URL}/apply", json=SUGGESTION)
+    response = client.post(f"{URL}/apply", json=SUGGESTION)
+    assert response.status_code == 200
+    assert response.json["result"]["warning"] == "w"
     assert log.call_args.kwargs["applied"] == asdict(record)
 
-    client.post(f"{URL}/undo", json=asdict(record))
+    # An undo with a warning is still a success, logged for recent.
+    response = client.post(f"{URL}/undo", json=asdict(record))
+    assert response.status_code == 200
+    assert response.json["result"]["warning"] == "reverted"
     assert log.call_args.kwargs["undone"] == record.applied_version_uuid
 
 
