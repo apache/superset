@@ -1344,10 +1344,12 @@ _THEME_DEFAULT_BASE: Theme = {
         # "brandSpinnerUrl": "/static/assets/images/loading.gif",
         "brandSpinnerUrl": None,
         "brandSpinnerSvg": None,
-        # Default colors
-        "colorPrimary": "#2893B3",  # NOTE: previous lighter primary color was #20a7c9 # noqa: E501
-        "colorLink": "#2893B3",
-        "colorError": "#e04355",
+        # Default colors. The primary, link and error colors reach the 4.5:1
+        # text contrast WCAG 2.2 requires (SC 1.4.3) on a white background:
+        # white text on the primary color is 4.65:1, the error color on white 5.02:1.
+        "colorPrimary": "#227e9a",
+        "colorLink": "#227e9a",
+        "colorError": "#d72338",
         "colorWarning": "#fcc700",
         "colorSuccess": "#5ac189",
         "colorInfo": "#66bcfe",
@@ -1388,6 +1390,12 @@ _THEME_DARK_BASE: Theme = {
     **_THEME_DEFAULT_BASE,
     "token": {
         **_THEME_DEFAULT_BASE["token"],
+        # The dark theme keeps the brand colors it shipped with. The default
+        # theme's colors above are darkened for a white background and would
+        # read worse on the dark surfaces.
+        "colorPrimary": "#2893B3",
+        "colorLink": "#2893B3",
+        "colorError": "#e04355",
         # Darker selection color for dark mode
         "colorEditorSelection": "#5c4d1a",
     },
