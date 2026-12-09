@@ -790,6 +790,12 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
             else ("point_radius_fixed",)
         ]
 
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Wrap adhoc replacements of legacy scalar radii in the native control."""
+        if path == ("point_radius_fixed",) and isinstance(metric, Mapping):
+            return {"type": "metric", "value": metric}
+        return metric
+
     def result_metrics(self, form_data: Mapping[str, Any]) -> list[Any]:
         """Require the radius metric when the radius is metric-backed.
 

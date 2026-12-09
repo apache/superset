@@ -298,3 +298,76 @@ async def test_primary_range_override_refused_before_io(
     assert "A-only" in response.error.details or "A-only" in response.error.message
     for key in ("cache", "preview", "create", "update"):
         env[key].assert_not_called()
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize(
+    "new",
+    [
+        {"name": "Revenue", "saved_metric": True},
+        {"name": "sales", "aggregate": "SUM"},
+        {"sql_expression": "SUM(sales)", "label": "Revenue"},
+    ],
+)
+async def test_legacy_radius_replacement_through_tool(
+    metric_tool_env: dict[str, Any],
+    tool: str,
+    save: bool,
+    new: dict[str, Any],
+) -> None:
+    """Both tools validate and publish legacy radius edits in their native shape."""
+    from superset.mcp_service.chart.chart_utils import create_metric_object
+    from superset.mcp_service.chart.schemas import MetricReplacement
+
+    env = metric_tool_env
+    native = {
+        "viz_type": "deck_scatter",
+        "datasource": "22__table",
+        "mcp_geographic": True,
+        "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
+        "point_radius_fixed": "old_primary",
+        "unknown_control": {"keep": True},
+    }
+    env["source"].viz_type = native["viz_type"]
+    env["source"].params = json.dumps(native)
+    before = env["source"].params
+    replacement = MetricReplacement(old="old_primary", new=new)
+    request = (
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=[replacement],
+            save_chart=save,
+            generate_preview=not save,
+        )
+        if tool == "duplicate"
+        else UpdateChartRequest(
+            identifier=42,
+            replace_metrics=[replacement],
+            generate_preview=not save,
+            preview_formats=[],
+        )
+    )
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert response.success, response.error
+    if tool == "duplicate":
+        candidate = json.loads(
+            env["create"].call_args.args[0]["params"]
+            if save
+            else env["cache"].call_args.args[0].form_data
+        )
+    else:
+        candidate = (
+            json.loads(env["update"].call_args.args[1]["params"])
+            if save
+            else env["preview"].call_args.args[1]
+        )
+    expected = create_metric_object(replacement.new)
+    assert candidate["point_radius_fixed"] == (
+        expected if isinstance(expected, str) else {"type": "metric", "value": expected}
+    )
+    assert candidate["spatial"] == native["spatial"]
+    assert candidate["unknown_control"] == native["unknown_control"]
+    assert env["source"].params == before

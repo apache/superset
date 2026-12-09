@@ -377,3 +377,50 @@ def test_secondary_warning_names_actual_control(explicit: bool) -> None:
     )
     if not explicit:
         assert all("series_limit_metric_b" not in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize(
+    "new",
+    [
+        {"name": "replacement", "saved_metric": True},
+        {"name": "sales", "aggregate": "SUM"},
+        {"sql_expression": "SUM(sales)", "label": "Revenue"},
+    ],
+)
+def test_geographic_radius_replacement_encoding(
+    legacy: bool, new: dict[str, Any]
+) -> None:
+    """Legacy and typed radius slots stay queryable for every replacement shape."""
+    from superset.mcp_service.chart.chart_utils import create_metric_object
+    from superset.mcp_service.chart.plugins.geographic import DeckScatterChartPlugin
+    from superset.mcp_service.chart.registry import plugin_for_viz_type
+
+    source = {
+        "viz_type": "deck_scatter",
+        "mcp_geographic": True,
+        "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
+        "point_radius_fixed": "old" if legacy else {"type": "metric", "value": "old"},
+        "unknown_control": {"keep": True},
+    }
+    before = deepcopy(source)
+    replacement = MetricReplacement(old="old", new=new)
+    expected = create_metric_object(replacement.new)
+    candidate, _ = replace_native_metrics(source, [replacement])
+    assert candidate["point_radius_fixed"] == (
+        expected
+        if legacy and isinstance(expected, str)
+        else {"type": "metric", "value": expected}
+    )
+    plugin = plugin_for_viz_type("deck_scatter")
+    assert isinstance(plugin, DeckScatterChartPlugin)
+    assert plugin.result_metrics(candidate) == [expected]
+    queries = plugin.build_query_dicts(
+        candidate, viz_type="deck_scatter", engine="", row_limit=None, order_desc=None
+    )
+    assert queries is not None
+    assert queries[0]["metrics"] == [expected]
+    assert [slot.metric for slot in metric_slots(candidate)] == [expected]
+    assert candidate["spatial"] == before["spatial"]
+    assert candidate["unknown_control"] == before["unknown_control"]
+    assert source == before

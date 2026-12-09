@@ -171,7 +171,8 @@ def replace_native_metrics(  # noqa: C901
     form_data: dict[str, Any], replacements: list[MetricReplacement]
 ) -> tuple[dict[str, Any], list[str]]:
     """Apply simultaneous exact swaps, rejecting ambiguity and new label collisions."""
-    if plugin_for_viz_type(form_data.get("viz_type")) is None:
+    plugin = plugin_for_viz_type(form_data.get("viz_type"))
+    if plugin is None:
         raise MCPValidationError(
             "replace_metrics requires a registered owning chart plugin"
         )
@@ -250,7 +251,9 @@ def replace_native_metrics(  # noqa: C901
             parent = candidate
             for part in slot.path[:-1]:
                 parent = parent[part]
-            parent[slot.path[-1]] = deepcopy(new)
+            parent[slot.path[-1]] = deepcopy(
+                plugin.encode_metric_replacement(slot.path, new)
+            )
         elif index is None:
             candidate[destination] = deepcopy(new)
         else:

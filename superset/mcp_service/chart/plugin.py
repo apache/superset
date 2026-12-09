@@ -204,6 +204,10 @@ class ChartTypePlugin(Protocol):
         """Expose plugin-owned native metric controls outside shared query aliases."""
         ...
 
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode a replacement for a plugin-owned native metric path."""
+        ...
+
     def normalize_column_refs(
         self,
         config: Any,
@@ -611,6 +615,10 @@ class BaseChartPlugin:
     ) -> list[tuple[str, ...]]:
         """Shared top-level aliases cover plugins without nested metric controls."""
         return []
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Ordinary native metric slots store the metric directly."""
+        return metric
 
     def normalize_column_refs(
         self,
