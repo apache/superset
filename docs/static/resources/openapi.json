@@ -870,9 +870,9 @@
             "default": false,
             "type": "boolean"
           },
-          "message": {
-            "default": "",
-            "type": "string"
+          "log_id": {
+            "default": 0,
+            "type": "integer"
           },
           "object_uuid": {
             "format": "uuid",
@@ -884,6 +884,10 @@
           },
           "suggestion": {
             "$ref": "#/components/schemas/SuggestionSchema"
+          },
+          "warning": {
+            "default": "",
+            "type": "string"
           }
         },
         "required": [
@@ -920,8 +924,7 @@
           },
           "object_type": {
             "enum": [
-              "chart",
-              "dataset"
+              "chart"
             ],
             "type": "string"
           },
@@ -13510,8 +13513,7 @@
           },
           "object_type": {
             "enum": [
-              "chart",
-              "dataset"
+              "chart"
             ],
             "type": "string"
           },
@@ -30187,7 +30189,7 @@
                 }
               }
             },
-            "description": "The applied change, to pass to undo"
+            "description": "The applied change, to pass to undo. `warning` is set when the change was saved but needs a look, for example when no version was recorded to undo it from"
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -30246,11 +30248,20 @@
               "format": "date-time",
               "type": "string"
             }
+          },
+          {
+            "description": "The `log_id` of the applied change",
+            "in": "query",
+            "name": "log_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Before and after windows, or not enough data"
+            "description": "Adjacent windows of the same length before and after the change, the hit rate change in points with a 95% interval, or not enough data"
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -30278,7 +30289,7 @@
     },
     "/api/v1/doctor/actions/recent": {
       "get": {
-        "description": "Rebuilt from the event log rows of apply and undo and checked against each object's version history. Reads at most 100 of the newest apply and undo events; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
+        "description": "Rebuilt from the event log rows of apply and undo of the last 30 days and checked against each object's version history. Reads at most the 100 newest of those rows; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
         "responses": {
           "200": {
             "description": "`changes`, a list of AppliedChangeSchema records, newest first, and `notes` on what was not read"
@@ -30318,7 +30329,7 @@
         },
         "responses": {
           "200": {
-            "description": "The restored value"
+            "description": "`value`, the restored value, and `warning`, set when the restore also reverted an edit saved while it ran"
           },
           "400": {
             "$ref": "#/components/responses/400"

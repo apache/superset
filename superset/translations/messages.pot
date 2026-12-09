@@ -58,11 +58,11 @@ msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
 msgstr ""
 
 #, python-format
-msgid "%(field)s changed since the check ran: now %(now)r, was %(was)r. Not applied; run the checks again."
+msgid "%(field)s changed since the check ran: its own value is now %(now)s, the check saw %(was)s. Not applied; run the checks again."
 msgstr ""
 
 #, python-format
-msgid "%(field)s is now %(now)r, not %(was)r as when the suggestion was made. Not applied."
+msgid "%(field)s is now %(now)s; it was %(was)s when the suggestion was made. Not applied."
 msgstr ""
 
 #, python-format
@@ -174,6 +174,9 @@ msgid "Applied: %s %s %s from %s to %s at %s UTC."
 msgstr ""
 
 msgid "Apply this change?"
+msgstr ""
+
+msgid "Before and after are adjacent windows of the same length, so a difference in time of day or day of week between them can show as a change."
 msgstr ""
 
 msgid "Box"
@@ -296,6 +299,10 @@ msgstr ""
 msgid "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and workers must share its CACHE_DIR."
 msgstr ""
 
+#, python-format
+msgid "Hit rate %s before, %s after: %s points, with a 95 percent interval of %s to %s points."
+msgstr ""
+
 msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
 msgstr ""
 
@@ -336,6 +343,9 @@ msgstr ""
 
 #, python-format
 msgid "Not enough data: %s"
+msgstr ""
+
+msgid "Not enough evidence of a change: the interval includes 0."
 msgstr ""
 
 #, python-format
@@ -380,8 +390,7 @@ msgstr ""
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
-#, python-format
-msgid "The dataset has more than %(n)s saved charts; measure one of its charts instead."
+msgid "The interval leaves out 0, so the hit rate changed."
 msgstr ""
 
 msgid "The proposed value is the current value; nothing to do."
@@ -20466,6 +20475,10 @@ msgid "in order to run this operation."
 msgstr ""
 
 msgid "info"
+msgstr ""
+
+#, python-format
+msgid "inherited %s s"
 msgstr ""
 
 msgid "invalid email"
