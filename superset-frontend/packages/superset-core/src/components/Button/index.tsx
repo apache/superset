@@ -18,7 +18,12 @@
  */
 import { Children, ReactElement, Fragment, forwardRef, Ref } from 'react';
 import { Button as AntdButton } from 'antd';
+import tinycolor from 'tinycolor2';
 import { useTheme } from '../../theme';
+import {
+  getContrastRatio,
+  MIN_TEXT_CONTRAST,
+} from '../../theme/utils/contrast';
 import { Tooltip } from '../Tooltip';
 import type { SupersetTheme } from '../../theme';
 import type {
@@ -45,44 +50,83 @@ import type {
  *   cannot be applied via inline styles)
  *
  * Available tokens (all optional, with sensible fallbacks):
- * - buttonSecondaryColor: Text color (fallback: colorPrimary)
+ * - buttonSecondaryColor: Text color (fallback: the first readable candidate for
+ *   the state's background, see getReadableLabelColor)
  * - buttonSecondaryBg: Background color (fallback: colorPrimaryBg)
  * - buttonSecondaryBorderColor: Border color (fallback: transparent)
- * - buttonSecondaryHoverColor: Hover text color (fallback: colorPrimary)
+ * - buttonSecondaryHoverColor: Hover text color (fallback: as buttonSecondaryColor)
  * - buttonSecondaryHoverBg: Hover background (fallback: colorPrimaryBgHover)
  * - buttonSecondaryHoverBorderColor: Hover border (fallback: transparent)
- * - buttonSecondaryActiveColor: Active/pressed text color (fallback: colorPrimary)
+ * - buttonSecondaryActiveColor: Active/pressed text color (fallback: as buttonSecondaryColor)
  * - buttonSecondaryActiveBg: Active/pressed background (fallback: colorPrimaryBorder)
  * - buttonSecondaryActiveBorderColor: Active/pressed border (fallback: transparent)
  */
 
 /**
+ * Label color for a secondary button state that has no explicit label token,
+ * chosen against that state's resolved `background`.
+ *
+ * Antd derives the fallback backgrounds from colorPrimary, so colorPrimary text
+ * on them stays near 3:1 however dark the primary color is. Candidates, in
+ * order: colorPrimary (the label color before this rule), colorPrimary mixed 45%
+ * toward colorTextBase, colorTextBase. The first of the first two that reaches
+ * 4.5:1 is used; otherwise the most contrasting of the three (the earlier one
+ * on ties), so the result is never less readable than colorPrimary alone.
+ */
+const getReadableLabelColor = (theme: SupersetTheme, background: string) => {
+  const candidates = [
+    theme.colorPrimary,
+    tinycolor.mix(theme.colorPrimary, theme.colorTextBase, 45).toHexString(),
+    theme.colorTextBase,
+  ];
+  const contrast = (color: string) =>
+    getContrastRatio(color, background, theme.colorBgContainer);
+  return (
+    candidates
+      .slice(0, 2)
+      .find(color => contrast(color) >= MIN_TEXT_CONTRAST) ??
+    candidates.reduce((best, color) =>
+      contrast(color) > contrast(best) ? color : best,
+    )
+  );
+};
+
+/**
  * Generates inline styles for secondary buttons (default state).
  * Inline styles have higher specificity than CSS classes, so no !important needed.
  */
-export const getSecondaryButtonStyle = (theme: SupersetTheme) => ({
-  color: theme.buttonSecondaryColor || theme.colorPrimary,
-  backgroundColor: theme.buttonSecondaryBg || theme.colorPrimaryBg,
-  borderColor: theme.buttonSecondaryBorderColor || 'transparent',
-});
+export const getSecondaryButtonStyle = (theme: SupersetTheme) => {
+  const backgroundColor = theme.buttonSecondaryBg || theme.colorPrimaryBg;
+  return {
+    color:
+      theme.buttonSecondaryColor ||
+      getReadableLabelColor(theme, backgroundColor),
+    backgroundColor,
+    borderColor: theme.buttonSecondaryBorderColor || 'transparent',
+  };
+};
 
 /**
  * Generates CSS styles for secondary button hover/active states.
  * Must use CSS (not inline styles) since pseudo-selectors cannot be applied via style prop.
  * Uses !important to override Ant Design's default styles.
  */
-export const getSecondaryButtonHoverStyles = (theme: SupersetTheme) => ({
-  '&:hover': {
-    color: `${theme.buttonSecondaryHoverColor || theme.colorPrimary} !important`,
-    backgroundColor: `${theme.buttonSecondaryHoverBg || theme.colorPrimaryBgHover} !important`,
-    borderColor: `${theme.buttonSecondaryHoverBorderColor || 'transparent'} !important`,
-  },
-  '&:active': {
-    color: `${theme.buttonSecondaryActiveColor || theme.colorPrimary} !important`,
-    backgroundColor: `${theme.buttonSecondaryActiveBg || theme.colorPrimaryBorder} !important`,
-    borderColor: `${theme.buttonSecondaryActiveBorderColor || 'transparent'} !important`,
-  },
-});
+export const getSecondaryButtonHoverStyles = (theme: SupersetTheme) => {
+  const hoverBg = theme.buttonSecondaryHoverBg || theme.colorPrimaryBgHover;
+  const activeBg = theme.buttonSecondaryActiveBg || theme.colorPrimaryBorder;
+  return {
+    '&:hover': {
+      color: `${theme.buttonSecondaryHoverColor || getReadableLabelColor(theme, hoverBg)} !important`,
+      backgroundColor: `${hoverBg} !important`,
+      borderColor: `${theme.buttonSecondaryHoverBorderColor || 'transparent'} !important`,
+    },
+    '&:active': {
+      color: `${theme.buttonSecondaryActiveColor || getReadableLabelColor(theme, activeBg)} !important`,
+      backgroundColor: `${activeBg} !important`,
+      borderColor: `${theme.buttonSecondaryActiveBorderColor || 'transparent'} !important`,
+    },
+  };
+};
 
 type ButtonStyleMapping = {
   type?: ButtonType;
