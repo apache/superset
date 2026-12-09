@@ -1182,6 +1182,176 @@ test('the tooltip link rule follows an in-place theme update', async () => {
   );
 });
 
+// Themes nest (a dashboard theme under the app theme), and a tooltip belongs to
+// the theme whose provider it is rendered under: its link must follow that
+// theme's palette, not the other providers around it. antd's nested providers
+// inherit their ancestors' component tokens, so a tooltip under a provider with
+// a Tooltip palette is drawn on that palette whether or not its own theme sets
+// one, and keeps the page link color.
+const configuredLight = buildTheme(lightSeeds, 'default', {
+  Tooltip: TOOLTIP_PALETTE.light,
+});
+type Nested = [name: string, levels: Theme[], corrected: boolean[]];
+const NESTED: Nested[] = [
+  [
+    'default under default',
+    [defaultTheme, buildTheme(lightSeeds)],
+    [true, true],
+  ],
+  [
+    'configured palette under default',
+    [defaultTheme, configuredLight],
+    [true, false],
+  ],
+  [
+    'default under configured palette (inherits the palette)',
+    [configuredLight, buildTheme(lightSeeds)],
+    [false, false],
+  ],
+  ['dark under light', [defaultTheme, darkTheme], [true, true]],
+  ['light under dark', [darkTheme, defaultTheme], [true, true]],
+  [
+    'light configured palette under dark',
+    [darkTheme, configuredLight],
+    [true, false],
+  ],
+  [
+    'dark under light configured palette',
+    [configuredLight, darkTheme],
+    [false, false],
+  ],
+  [
+    'default under configured under default',
+    [defaultTheme, configuredLight, buildTheme(lightSeeds)],
+    [true, false, false],
+  ],
+  [
+    'configured under default under configured',
+    [configuredLight, defaultTheme, configuredLight],
+    [false, false, false],
+  ],
+];
+
+// Renders one open Tooltip with a link, and a plain page link, per theme, each
+// under its own provider and inside the previous one; `innerFirst` mounts the
+// nested provider before the Tooltip of its parent. Returns the tooltip links
+// and the page links, outermost first.
+const renderNestedLinks = async (levels: Theme[], innerFirst: boolean) => {
+  const level = (index: number): ReactElement => {
+    const Provider = levels[index].SupersetThemeProvider;
+    const tooltip = (
+      <Tooltip
+        key="tooltip"
+        open
+        title={<a href="#docs">{`${LINK_TEXT} ${index}`}</a>}
+      >
+        <span>{`trigger ${index}`}</span>
+      </Tooltip>
+    );
+    const inner = index + 1 < levels.length ? level(index + 1) : null;
+    return (
+      <Provider key={index}>
+        <a href="#page">{`page ${index}`}</a>
+        {innerFirst ? [inner, tooltip] : [tooltip, inner]}
+      </Provider>
+    );
+  };
+  render(level(0));
+  return {
+    links: await Promise.all(
+      levels.map((_, index) => screen.findByText(`${LINK_TEXT} ${index}`)),
+    ),
+    pageLinks: levels.map((_, index) => screen.getByText(`page ${index}`)),
+  };
+};
+
+const NESTED_CASES = NESTED.flatMap(([name, levels, corrected]) => [
+  [name, levels, corrected, false] as const,
+  [`${name}, nested provider mounted first`, levels, corrected, true] as const,
+]);
+
+test.each(NESTED_CASES)(
+  'tooltip links follow their own theme: %s',
+  async (_name, levels, corrected, innerFirst) => {
+    const { links, pageLinks } = await renderNestedLinks(
+      [...levels],
+      innerFirst,
+    );
+    links.forEach((link, index) => {
+      const theme = levels[index];
+      if (corrected[index]) {
+        // The rule of the owning theme: readable at rest and hovered.
+        expect(linkOnSurface(theme, link)).toBeGreaterThanOrEqual(
+          LINK_CONTRAST,
+        );
+        expect(linkOnSurface(theme, link, [':hover'])).toBeGreaterThanOrEqual(
+          LINK_CONTRAST,
+        );
+      } else {
+        // A tooltip on a Tooltip palette keeps the page link color.
+        expect(
+          sameColor(
+            cascadedValue(link, 'color'),
+            cascadedValue(pageLinks[index], 'color'),
+          ),
+        ).toBe(true);
+      }
+    });
+  },
+);
+
+test('toast links are unchanged by a nested Tooltip palette', async () => {
+  const Inner = configuredLight.SupersetThemeProvider;
+  withProvider(
+    defaultTheme,
+    <>
+      <Inner>
+        <Tooltip open title={docsLink}>
+          <span>trigger</span>
+        </Tooltip>
+      </Inner>
+      <ToastPresenter
+        removeToast={() => undefined}
+        toasts={[
+          {
+            id: 'archived',
+            toastType: ToastType.Success,
+            text: `Archived <a href="/archived/">${LINK_TEXT} toast</a>`,
+            duration: 0,
+            allowHtml: true,
+          },
+        ]}
+      />
+    </>,
+  );
+  const toastLink = await screen.findByText(`${LINK_TEXT} toast`);
+  expect(sameColor(cascadedValue(toastLink, 'color'), '#ffffff')).toBe(true);
+  expect(linkOnSurface(defaultTheme, toastLink)).toBeCloseTo(15.13, 1);
+});
+
+// A palette changed in place on the nested theme moves only its tooltips.
+test('an in-place palette update on a nested theme leaves the outer tooltip alone', async () => {
+  const outer = buildTheme(lightSeeds);
+  const inner = buildTheme(lightSeeds);
+  const {
+    links: [outerLink, innerLink],
+  } = await renderNestedLinks([outer, inner], false);
+  expect(sameColor(cascadedValue(innerLink, 'color'), '#ffffff')).toBe(true);
+
+  act(() => {
+    inner.setConfig({
+      token: lightSeeds,
+      components: { Tooltip: TOOLTIP_PALETTE.light },
+      algorithm: 'default',
+    } as never);
+  });
+
+  expect(
+    sameColor(cascadedValue(innerLink, 'color'), inner.theme.colorLink),
+  ).toBe(true);
+  expect(sameColor(cascadedValue(outerLink, 'color'), '#ffffff')).toBe(true);
+});
+
 // Toasts draw the global spotlight palette directly, so a Tooltip palette does
 // not change their links.
 test('a configured Tooltip palette does not change toast links', async () => {
