@@ -595,6 +595,11 @@ Claude also falls back to LLMAO when Claude can't be reached, and retries
 there any language Claude left with failed entries. Pass `--no-fallback` to
 turn that off.
 
+The script prints one result line per language. It exits with status 1 when
+a language's backfill exits with an error on its last pass, after every
+language has run. Failed entries alone keep the status at 0, because the next
+run retries them.
+
 #### Scheduled backfill in CI
 
 The `Backfill Translations` workflow
@@ -605,7 +610,9 @@ so review it and merge (or close) it to let the next week's run proceed. It
 translates with Claude through the `ANTHROPIC_API_KEY` secret and falls back to
 Apache LLMAO (the `LLMAO_KEY` secret) the same way `backfill_all.sh` does. It
 can also be started by hand from the Actions tab, optionally limited to
-specific languages, or with a different provider or model.
+specific languages, or with a different provider or model. When
+`backfill_all.sh` exits with an error, the workflow still opens the PR with
+the catalogs that changed, and then fails.
 
 ## Linting
 
