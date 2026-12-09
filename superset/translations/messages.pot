@@ -255,6 +255,10 @@ msgstr ""
 msgid "Data served from the cache is at most %s seconds old, by construction of cache_timeout %s."
 msgstr ""
 
+#, python-format
+msgid "Data served from the cache will then be up to %s seconds old."
+msgstr ""
+
 msgid "Density requires numeric values"
 msgstr ""
 

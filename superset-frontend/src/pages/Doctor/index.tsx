@@ -253,15 +253,27 @@ function ApplyAction({
         onHandledPrimaryAction={apply}
         primaryButtonName={t('Apply')}
       >
-        {pending &&
-          t(
-            'Change %s of %s %s from %s to %s. You can undo it from this page.',
-            pending.field,
-            pending.object_type,
-            pending.object_id,
-            showFrom(pending.current, action.effective),
-            showValue(pending.proposed),
-          )}
+        {pending && (
+          <>
+            {t(
+              'Change %s of %s %s from %s to %s. You can undo it from this page.',
+              pending.field,
+              pending.object_type,
+              pending.object_id,
+              showFrom(pending.current, action.effective),
+              showValue(pending.proposed),
+            )}
+            {pending.proposed !== null &&
+              pending.proposed > (pending.current ?? action.effective ?? 0) && (
+                <div>
+                  {t(
+                    'Data served from the cache will then be up to %s seconds old.',
+                    pending.proposed,
+                  )}
+                </div>
+              )}
+          </>
+        )}
       </Modal>
     </>
   );
