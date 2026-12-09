@@ -51,14 +51,18 @@ class SampleImporter(ExtensionFileImporter):
         """Inspect the sources and verify the extension context is set."""
         assert context.get_context().extension.id == "test.sample"
         try:
-            return [{"id": name, "name": name} for name in json.loads(file.read())]
+            return [
+                {"id": 0 if name == "0" else name, "name": name}
+                for name in json.loads(file.read())
+            ]
         except ValueError as ex:
             raise FileImportError("Invalid sample file") from ex
 
-    def read_source(self, file: BinaryIO, source_id: str) -> DataFrame:
+    def read_source(self, file: BinaryIO, source_id: str | int) -> DataFrame:
         """Read the chosen source from the start of the stream."""
         assert context.get_context().extension.id == "test.sample"
-        return DataFrame(json.loads(file.read())[source_id])
+        assert source_id != "0"
+        return DataFrame(json.loads(file.read())[str(source_id)])
 
 
 SAMPLE_FORMAT = "extensions.test.sample.sample"
@@ -132,23 +136,17 @@ def test_cached_importers_follow_app_configuration(sample_importer: None) -> Non
 
 def sample_file() -> tuple[BytesIO, str]:
     """Supply two sources so selecting the wrong one is observable."""
-    return BytesIO(b'{"first": [{"value": 1}], "second": [{"value": 2}]}'), "x.SAMPLE"
+    return BytesIO(b'{"first": [{"value": 1}], "0": [{"value": 2}]}'), "x.SAMPLE"
 
 
-@with_feature_flags(ENABLE_EXTENSIONS=True)
-def test_extension_file_import(
-    client: FlaskClient,
-    full_api_access: None,
-    sample_importer: None,
-    tmp_path: Path,
-    mocker: MockerFixture,
-    session: Session,
-) -> None:
-    """Discover, inspect, and write the chosen source to a real destination."""
-    destination_uri = f"sqlite:///{tmp_path / 'destination.db'}"
+@pytest.fixture
+def upload_destination(
+    tmp_path: Path, mocker: MockerFixture, session: Session
+) -> Database:
+    """Register an isolated writable SQLite destination for upload tests."""
     database = Database(
         database_name="extension_upload_destination",
-        sqlalchemy_uri=destination_uri,
+        sqlalchemy_uri=f"sqlite:///{tmp_path / 'destination.db'}",
         allow_file_upload=True,
     )
     mocker.patch(
@@ -157,6 +155,17 @@ def test_extension_file_import(
     Database.metadata.create_all(session.get_bind())
     session.add(database)
     session.commit()
+    return database
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+def test_extension_file_import(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+    upload_destination: Database,
+) -> None:
+    """Discover and import a source identified by the integer zero."""
     catalog = client.get("/api/v1/database/upload_formats/")
     assert catalog.status_code == 200
     assert {"id": SAMPLE_FORMAT, "name": "Sample", "extensions": ["sample"]} in (
@@ -174,10 +183,10 @@ def test_extension_file_import(
     assert response.status_code == 200
     assert response.json["result"]["sources"] == [
         {"id": "first", "name": "first"},
-        {"id": "second", "name": "second"},
+        {"id": "0", "name": "0"},
     ]
 
-    url = f"/api/v1/database/{database.id}/upload/"
+    url = f"/api/v1/database/{upload_destination.id}/upload/"
     response = client.post(
         url,
         data={
@@ -195,12 +204,12 @@ def test_extension_file_import(
         data={
             "type": SAMPLE_FORMAT,
             "file": sample_file(),
-            "source_id": "second",
+            "source_id": "0",
             "table_name": "imported",
         },
     )
     assert response.status_code == 201, response.json
-    engine = create_engine(destination_uri)
+    engine = create_engine(upload_destination.sqlalchemy_uri)
     try:
         with engine.connect() as connection:
             assert connection.execute(text("SELECT value FROM imported")).scalar() == 2
@@ -235,3 +244,83 @@ def test_extension_file_import_rejects_invalid_format_or_suffix(
     )
     assert response.status_code == 400
     assert field in response.json["message"]
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+@pytest.mark.parametrize("upload", [False, True])
+def test_importer_parser_errors_return_upload_failure(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+    upload_destination: Database,
+    mocker: MockerFixture,
+    upload: bool,
+) -> None:
+    """Unexpected exceptions in either callback become controlled upload errors."""
+    error = ValueError("internal parser details")
+    data: dict[str, str | tuple[BytesIO, str]] = {
+        "type": SAMPLE_FORMAT,
+        "file": sample_file(),
+    }
+    if upload:
+        mocker.patch.object(SampleImporter, "read_source", side_effect=error)
+        data.update({"source_id": "0", "table_name": "imported"})
+        url = f"/api/v1/database/{upload_destination.id}/upload/"
+    else:
+        mocker.patch.object(SampleImporter, "list_sources", side_effect=error)
+        url = "/api/v1/database/upload_metadata/"
+    response = client.post(url, data=data)
+    assert response.status_code == 422
+    assert "internal parser details" not in response.get_data(as_text=True)
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+def test_rejects_ambiguous_source_ids(
+    client: FlaskClient,
+    full_api_access: None,
+    sample_importer: None,
+    mocker: MockerFixture,
+) -> None:
+    """Two original IDs may not serialize to the same form value."""
+    mocker.patch.object(
+        SampleImporter,
+        "list_sources",
+        return_value=[{"id": 0, "name": "Number"}, {"id": "0", "name": "Text"}],
+    )
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": SAMPLE_FORMAT, "file": sample_file()},
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("upload", [False, True])
+@pytest.mark.parametrize(
+    "filename,allowed",
+    [
+        ("data.parquet", {"csv", "parquet"}),
+        ("data.csv", {"parquet"}),
+    ],
+)
+def test_built_in_format_rejects_disallowed_suffix(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    upload: bool,
+    filename: str,
+    allowed: set[str],
+) -> None:
+    """Both endpoints enforce the format and global allowlists."""
+    mocker.patch.dict(current_app.config, {"ALLOWED_EXTENSIONS": allowed})
+    data: dict[str, str | tuple[BytesIO, str]] = {
+        "type": "csv",
+        "file": (BytesIO(b"a,b\n1,2"), filename),
+    }
+    if upload:
+        data["table_name"] = "imported"
+        url = "/api/v1/database/1/upload/"
+    else:
+        url = "/api/v1/database/upload_metadata/"
+    response = client.post(url, data=data)
+    assert response.status_code == 400
+    assert "file" in response.json["message"]
