@@ -346,6 +346,7 @@ def test_inherited_timeout_is_explained_and_current_is_the_own_column(
     findings, _ = analyze(_gap_rows([11, 12, 13, 14, 15]))
     expired = _checks(findings)["usage_expired_misses"]
     assert "chart inherits 600 s from its dataset, database" in expired.message
+    assert expired.action is not None
     assert expired.action["current"] is None
     assert expired.action["effective"] == 600
 
@@ -429,6 +430,7 @@ def test_hard_cap_is_named_in_the_message(analyze: Any, mocker: MockerFixture) -
     analyze.chart_info.return_value = {1: 600}
     findings, _ = analyze(_gap_rows([60] * 5))
     expired = _checks(findings)["usage_expired_misses"]
+    assert expired.action is not None
     assert expired.action["value"] == 1000
     assert "capped at 1000 s (max_suggested_timeout)" in expired.message
 
@@ -444,6 +446,7 @@ def test_expired_misses_suggestion_is_capped_per_step(analyze: Any) -> None:
     analyze.chart_info.return_value = {1: 600}
     findings, _ = analyze(_gap_rows([60] * 5))  # 3600 s gaps, cap is 4 x 600
     expired = _checks(findings)["usage_expired_misses"]
+    assert expired.action is not None
     assert expired.action["value"] == 2400
     assert "would have served 0 of them" in expired.message
     assert "capped at 4x the current timeout; run again after it settles" in (

@@ -554,8 +554,7 @@ def _chart_findings(  # noqa: C901
             )
         )
 
-    suggested = cost["suggested_timeout"]
-    if suggested is not None:
+    if (suggested := cost["suggested_timeout"]) is not None:
         gaps = _expired_gaps(chart, timeout, info.changed_on)
         served = sum(1 for gap in gaps if gap <= suggested)
         message = ngettext(
