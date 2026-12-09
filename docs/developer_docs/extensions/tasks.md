@@ -532,10 +532,7 @@ See `superset/config.py` for a complete example configuration.
 
 A task whose worker dies mid-execution (OOM kill, crash, lost broker message) would otherwise stay `IN_PROGRESS` forever. To prevent this, a worker writes a liveness heartbeat while it holds a task, and a dedicated `reap_orphaned_tasks` beat job reaps orphans:
 
-- **Claiming** — the worker writes the first heartbeat when it claims the task.
-  Only the worker that owns the task refreshes it, so duplicate deliveries
-  cannot postpone orphan reaping.
-  [PR #47008](https://github.com/apache/superset/pull/47008)
+- **Claiming** — the worker writes the first heartbeat when it claims the task. Only the worker that owns the task refreshes it, so duplicate deliveries cannot postpone orphan reaping.
 - **Heartbeat** — every `GTF_TASK_HEARTBEAT_INTERVAL` seconds (default 15) the executing worker refreshes `tasks.last_heartbeat`. This write is deliberately out-of-band and does not update `changed_on`.
 - **Reaping** — `reap_orphaned_tasks` marks any active task whose heartbeat is older than `GTF_ORPHAN_TASK_TIMEOUT` (default 60) as `FAILURE` so waiters and dependents unblock, revokes its Celery job so a redelivered copy (with `task_acks_late`) will not run, and — on engines that support query cancellation, when the dead worker had captured a cancel handle — cancels the abandoned warehouse query out-of-band. The handle names the operation the worker was running and is cleared when that operation ends, so the reaper never cancels an operation that is already over. A task still being worked on keeps a fresh heartbeat and is never reaped, so this never interferes with a live worker's cooperative abort/cleanup.
 - **Unclaimed tasks** — the same job also fails a `PENDING` task that no worker ever picked up (no heartbeat and no Celery job id, e.g. its Celery message was lost or never sent) once it has been queued longer than `GTF_QUEUED_TASK_TIMEOUT` (default 3600 seconds), so its dedup key is freed. Time a DAG dependent spends waiting on prerequisites does not count, and a worker that claims the task at the same moment wins. Set it above the longest broker backlog you expect, or to `None` or `0` to disable this. Each such task emits the `gtf.task.unclaimed_reaped` metric.
