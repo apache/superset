@@ -350,7 +350,7 @@ test('can add new columns', async () => {
 
   // newColumn (Column name) is the first textbox in the tab
   await waitFor(() => {
-    const newColumn = screen.getAllByRole('textbox')[0];
+    const [newColumn] = screen.getAllByRole('textbox');
     expect(newColumn).toHaveValue('<new column>');
   });
 });
@@ -374,6 +374,18 @@ test('renders Data type label in calculated columns tab', async () => {
 
   const dataTypeLabels = await calcColsPanel.findAllByText('Data type');
   expect(dataTypeLabels.length).toBeGreaterThanOrEqual(2);
+});
+
+test('the Default URL field has an accessible name', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  expect(
+    panel.getByRole('textbox', { name: 'Default URL' }),
+  ).toBeInTheDocument();
 });
 
 test('renders isSqla fields', async () => {
