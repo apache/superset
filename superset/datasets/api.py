@@ -163,6 +163,30 @@ from superset.views.filters import (
 
 logger = logging.getLogger(__name__)
 
+
+def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
+    """
+    Find a connection-invalidating ``OperationalError`` in the cause chain.
+
+    ``RefreshDatasetCommand``'s ``@transaction`` decorator wraps any
+    ``SQLAlchemyError`` (e.g. a dropped/"SSL connection has been closed
+    unexpectedly" ``OperationalError`` from the metadata database) into a
+    ``DatasetRefreshFailedError`` via ``raise ... from ex``, so the original
+    error is one ``__cause__`` link down. ``connection_invalidated`` is
+    SQLAlchemy's own signal -- based on dialect inspection of the DBAPI
+    error -- that the connection itself was lost, as opposed to a
+    query-level failure that should keep being treated as a real error.
+    """
+    seen: set[int] = set()
+    cause = ex.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, OperationalError) and cause.connection_invalidated:
+            return cause
+        cause = cause.__cause__
+    return None
+
+
 _DATASET_PURGE_BINDING = SoftDeleteBinding(
     dao=DatasetDAO,
     not_found=DatasetNotFoundError,
@@ -1264,12 +1288,26 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         except DatasetForbiddenError:
             return self.response_403()
         except DatasetRefreshFailedError as ex:
-            logger.error(
-                "Error refreshing dataset %s: %s",
-                self.__class__.__name__,
-                str(ex),
-                exc_info=True,
-            )
+            if _connection_failure_cause(ex) is not None:
+                # The metadata database dropped/invalidated a pooled
+                # connection mid-request (e.g. "SSL connection has been
+                # closed unexpectedly"). That is a transient infra blip, not
+                # a dataset/Superset bug: log at warning so it doesn't read
+                # as an unhandled error in Sentry, while still returning the
+                # same typed 422 the client already handles.
+                logger.warning(
+                    "Transient database connection error refreshing dataset %s: %s",
+                    self.__class__.__name__,
+                    str(ex),
+                    exc_info=True,
+                )
+            else:
+                logger.error(
+                    "Error refreshing dataset %s: %s",
+                    self.__class__.__name__,
+                    str(ex),
+                    exc_info=True,
+                )
             return self.response_422(message=str(ex))
 
     @expose("/<pk>/detect_datetime_formats", methods=("POST",))
