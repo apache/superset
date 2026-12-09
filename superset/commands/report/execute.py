@@ -111,6 +111,7 @@ from superset.reports.notifications.slack_transport import (
 from superset.reports.utils import get_dynamic_executor, get_email_addresses
 from superset.semantic_layers.chart_types import (
     pin_saved_chart_type,
+    saved_chart_form_data,
     semantic_chart_refusal,
 )
 from superset.subjects.types import SubjectType
@@ -1261,6 +1262,8 @@ class BaseReportState:
                     self._report_schedule.dashboard.digest,
                     window_size=window_size,
                     thumb_size=app.config["WEBDRIVER_WINDOW"]["dashboard"],
+                    # A schedule that pins a height gets exactly that height.
+                    trim_to_content=not self._report_schedule.custom_height,
                 )
                 for url in urls
             ]
@@ -1506,6 +1509,7 @@ class BaseReportState:
         if refusal := semantic_chart_refusal(
             self._report_schedule.chart.datasource_type,
             self._report_schedule.chart.viz_type,
+            form_data=saved_chart_form_data(self._report_schedule.chart),
         ):
             raise failed_error(refusal)
 
