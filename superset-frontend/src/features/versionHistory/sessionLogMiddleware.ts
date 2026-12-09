@@ -19,6 +19,7 @@
 import type { Middleware } from 'redux';
 import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { isEqualish } from 'src/utils/getChartFormDiffs';
 import {
   appendVersionSessionLog,
   clearVersionSessionLog,
@@ -213,14 +214,23 @@ export const versionSessionLogMiddleware: Middleware =
       !action.programmatic
     ) {
       const state = store.getState() as SessionLogState;
-      store.dispatch(
-        appendVersionSessionLog({
-          label: t("Changed '%s'", controlLabel(state, action.controlName)),
-          controlName: action.controlName,
-          ts: Date.now(),
-          user: userName(state),
-        }),
-      );
+      const after = state.explore?.form_data;
+      // Match Altered's empty-value semantics, including dependent controls
+      // that the reducer recomputes alongside the named control.
+      if (
+        changedFormDataKeys(before, after).some(
+          key => !isEqualish(before?.[key], after?.[key]),
+        )
+      ) {
+        store.dispatch(
+          appendVersionSessionLog({
+            label: t("Changed '%s'", controlLabel(state, action.controlName)),
+            controlName: action.controlName,
+            ts: Date.now(),
+            user: userName(state),
+          }),
+        );
+      }
     }
     const state = store.getState() as SessionLogState;
     const changedControls = normalizationControlsNoLongerMatching(
