@@ -425,3 +425,19 @@ def test_sql_that_bounds_nothing_still_exports(authored: str) -> None:
     sql, *_ = command._get_sql_and_database()  # noqa: SLF001
 
     assert "LIMIT" not in sql.upper()
+
+
+def test_a_templated_query_says_the_template_is_the_problem() -> None:
+    """Re-running with a higher limit cannot help here: the template is what
+    the parser cannot see past."""
+    command = _command(
+        sql="SELECT a FROM t WHERE d > '{{ from_dttm }}'",
+        executed_sql="SELECT a FROM t LIMIT 100001",
+    )
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        command._get_sql_and_database()  # noqa: SLF001
+
+    message = str(excinfo.value.error.message)
+    assert "templated" in message
+    assert "higher limit" not in message

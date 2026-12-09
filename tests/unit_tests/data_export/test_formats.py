@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 import pytest
 from flask import current_app
+from pytest_mock import MockerFixture
 
 from superset.data_export.formats import (
     content_type,
@@ -221,6 +222,48 @@ def test_an_excel_export_streams_rather_than_buffering(
     resolve_format(FORMAT_XLSX).write(_source(command), path)
 
     assert pulled == 50
+
+
+def test_the_xlsx_writer_writes_as_it_reads(
+    app_context: None, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """Pulling every row first and writing afterwards also satisfies a plain
+    "all rows were read" assertion, while holding the whole result in memory --
+    the one thing an uncapped export cannot do. Assert each row reaches the
+    sheet before the next is pulled."""
+    from superset.data_export import formats
+    from superset.utils.excel_streaming import StreamingXlsxWriter
+
+    written = 0
+
+    class _Counting(StreamingXlsxWriter):
+        def _write_cell(self, worksheet: Any, row: int, col: int, value: Any) -> None:
+            nonlocal written
+            if col == 0:
+                written = row
+            super()._write_cell(worksheet, row, col, value)
+
+    mocker.patch.object(formats, "StreamingXlsxWriter", _Counting)
+
+    class _Interleaved(_FakeCommand):
+        def run_rows(self) -> Any:
+            def stream() -> Iterator[Sequence[Any]]:
+                yield ["n"]
+                for index in range(20):
+                    # Row ``index`` is pulled only once ``index`` rows are on
+                    # the sheet; a writer that buffered would still be at 0.
+                    assert written == index, (
+                        f"row {index} pulled with {written} written"
+                    )
+                    yield [index]
+
+            return stream
+
+    resolve_format(FORMAT_XLSX).write(
+        _source(_Interleaved(["n"], [])), str(tmp_path / "out.xlsx")
+    )
+
+    assert written == 20
 
 
 def test_the_format_table_covers_every_offered_name(app_context: None) -> None:
