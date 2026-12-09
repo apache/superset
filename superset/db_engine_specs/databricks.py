@@ -69,6 +69,15 @@ INSUFFICIENT_PERMISSIONS_REGEX: Pattern[str] = re.compile(
     r"\[INSUFFICIENT_PERMISSIONS\]|\bSQLSTATE:\s*42501\b"
 )
 
+# Raised by databricks-sql-connector's ThriftBackend when a connection attempt
+# (e.g. to a slow/unresponsive warehouse) keeps failing until the connector's
+# own retry-duration budget is exhausted. Without this pattern it falls
+# through to the generic "unexpected error" message instead of being
+# reported as a connection timeout.
+RETRY_POLICY_EXCEEDED_REGEX: Pattern[str] = re.compile(
+    r"Retry (?:request|policy) would exceed .*max retry duration"
+)
+
 
 try:
     from databricks.sql.utils import ParamEscaper
@@ -330,6 +339,19 @@ class DatabricksBaseEngineSpec(SparkSqlBooleanEqualityMixin, BaseEngineSpec):
                 SupersetError(
                     error_type=SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
                     message=raw_message,
+                    level=ErrorLevel.WARNING,
+                    extra={"engine_name": cls.engine_name},
+                )
+            ]
+        if RETRY_POLICY_EXCEEDED_REGEX.search(raw_message):
+            return [
+                SupersetError(
+                    error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
+                    message=__(
+                        "Please check your connection details and database settings, "  # noqa: E501
+                        "and ensure that your database is accepting connections, "
+                        "then try connecting again."
+                    ),
                     level=ErrorLevel.WARNING,
                     extra={"engine_name": cls.engine_name},
                 )

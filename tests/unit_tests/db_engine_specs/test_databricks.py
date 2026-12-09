@@ -2661,3 +2661,43 @@ def test_databricks_connection_del_still_closes_open_session(
     conn.__del__()
 
     close_mock.assert_called_once_with(close_cursors=False)
+
+
+def test_extract_errors_retry_policy_exceeded() -> None:
+    """
+    A connection attempt that fails until databricks-sql-connector's own
+    retry-duration budget is exhausted (e.g. a slow/unresponsive warehouse)
+    should be classified as a connection timeout with the standard
+    user-facing timeout message, instead of falling through to the generic
+    "unexpected error" message.
+    """
+    msg = (
+        "ThriftBackend.attempt_request: Exception: Retry request would "
+        "exceed Retry policy max retry duration of 900.0 seconds"
+    )
+    result = DatabricksNativeEngineSpec.extract_errors(Exception(msg))
+
+    assert result == [
+        SupersetError(
+            message=(
+                "Please check your connection details and database settings, "
+                "and ensure that your database is accepting connections, "
+                "then try connecting again."
+            ),
+            error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
+            level=ErrorLevel.WARNING,
+            extra={
+                "engine_name": "Databricks (legacy)",
+                "issue_codes": [
+                    {
+                        "code": 1001,
+                        "message": "Issue 1001 - The database is under an unusual load.",  # noqa: E501
+                    },
+                    {
+                        "code": 1009,
+                        "message": "Issue 1009 - The host might be down, and can't be reached on the provided port.",  # noqa: E501
+                    },
+                ],
+            },
+        )
+    ]
