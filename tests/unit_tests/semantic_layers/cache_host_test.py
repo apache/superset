@@ -144,6 +144,18 @@ def _datasource() -> MagicMock:
     return datasource
 
 
+def test_personal_global_cache_requires_an_execution_context(
+    mocker: MockerFixture,
+) -> None:
+    """A personal provider cannot use global containment reuse without a principal."""
+    datasource = _datasource()
+    datasource.semantic_layer.implementation._superset_personal_oauth = True
+    mocker.patch(
+        "superset.semantic_layers.cache_host._execution_context", return_value=None
+    )
+    assert build_cache_configuration(datasource) is None
+
+
 @pytest.mark.parametrize(
     "mutation",
     [
@@ -373,3 +385,21 @@ def test_definition_digest_rotates_for_grouped_filter_format() -> None:
     assert SemanticCacheIdentityFactory.definition({"changed_on": "None"}).digest == (
         "v5:b947b0b82833f9abfadae97ee05ecfe25a913fa68c0659327b69f1d226b691de"
     )
+
+
+def test_personal_oauth_cannot_opt_out_of_host_containment_partition(
+    mocker: MockerFixture,
+) -> None:
+    """A GLOBAL provider declaration cannot share personal results across users."""
+    datasource = _datasource()
+    datasource.semantic_layer.implementation._superset_personal_oauth = True
+    context = MagicMock(host_identity="first-user")
+    mocker.patch(
+        "superset.semantic_layers.cache_host._execution_context", return_value=context
+    )
+    first = build_cache_configuration(datasource)
+    context.host_identity = "second-user"
+    second = build_cache_configuration(datasource)
+    assert first is not None
+    assert second is not None
+    assert first[0] != second[0]

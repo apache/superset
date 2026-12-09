@@ -29,6 +29,7 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.semantic_layers.models import SemanticLayer, SemanticView
+from superset.semantic_layers.registry import ContextualSemanticLayer
 from tests.unit_tests.semantic_layers.conftest import LegacyLayer
 
 
@@ -61,13 +62,13 @@ def execution_view(app: Any, mocker: MockerFixture) -> SemanticView:
     return view
 
 
-def test_connection_credentials_keys_unchanged(
+def test_connection_credentials_cache_keys(
     client: Any,
     full_api_access: None,
     execution_view: SemanticView,
     mocker: MockerFixture,
 ) -> None:
-    """Connection credentials preserve upstream result-cache identity."""
+    """Dimension values and chart results include the requesting user's partition."""
     cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.return_value = ["cached"]
     keys: list[str] = []
@@ -99,12 +100,12 @@ def test_connection_credentials_keys_unchanged(
     assert chart_key is not None
     keys.append(chart_key)
     assert keys == [
-        "col_values:eb5d43a7322c2a03556fc53bc62d54fbbe0b3d26d561d18a0e385c7457abd822",
-        # Compatibility identity includes changed_on="None" for this view.
-        "compatible:a2e526c4cd1db4f68fd34cc7dffe06cc4fbd029975f2147b4b11bb55179795b8",
-        # NULL-preserving exclusions use semantic-null-filters-v2 in chart keys;
-        # the execution-context contract adds no discriminator.
-        "0b34147df459869c54682b7f1c9f65ea642ee8b746193352ed2322e75c318575",
+        # Dimension values use the requesting user's OAuth cache partition.
+        "col_values:ef5f1012d43907f9aeed4b06bc9f847dfe2d6bf2117d7ecaf806d1a484df5bff",
+        # Compatibility identity includes the requesting user and changed_on.
+        "compatible:351b2fd9f6ac71f0b838d50f784023f4072f37aef78f08205f4b0f492a49520f",
+        # Chart keys also include the requesting user's OAuth cache partition.
+        "42f6e7cf8a530cf1b763bb1ff4dad28fcffcd54ac0f13dcd00612c6f6f2d1ff3",
     ]
 
 
@@ -501,6 +502,63 @@ def test_refusal_log_includes_method_and_provider_declarations(
     ) in caplog.text
 
 
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
+)
+def test_discovery_redacts_invalid_stored_configuration(
+    client: Any,
+    full_api_access: None,
+    execution_view: SemanticView,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Provider configuration validation cannot expose Pydantic input in logs."""
+    from pydantic import BaseModel, ValidationError
+
+    from superset.semantic_layers.exceptions import is_provider_fault
+    from superset.semantic_layers.execution import resolve_method
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    class Configuration(BaseModel):
+        port: int
+
+    layer = execution_view.semantic_layer
+    layer.configuration = '{"port":"private-stored-credential"}'
+    mocker.patch.object(LegacyLayer, "configuration_class", Configuration)
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    response = client.post(f"/api/v1/semantic_layer/{layer.uuid}/views", json={})
+    assert response.status_code == 400
+    assert "error=ValidationError" in caplog.text
+    assert "private-stored-credential" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    with pytest.raises(ValidationError) as raised:
+        resolve_method(layer, make_execution_context())
+    assert is_provider_fault(raised.value)
+
+
+@pytest.mark.parametrize("failure", ["registry", "json"])
+def test_resolve_method_keeps_host_fault_attribution(
+    execution_view: SemanticView, failure: str
+) -> None:
+    """Host registry and persisted JSON errors remain distinguishable from providers."""
+    from superset.semantic_layers.exceptions import is_provider_fault
+    from superset.semantic_layers.execution import resolve_method
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    layer = execution_view.semantic_layer
+    if failure == "registry":
+        layer.type = "missing-provider"
+    else:
+        layer.configuration = "invalid-json"
+    with pytest.raises((KeyError, ValueError)) as raised:
+        resolve_method(layer, make_execution_context())
+    assert not is_provider_fault(raised.value)
+
+
 @pytest.mark.parametrize("theme_fails", [False, True])
 @pytest.mark.usefixtures("enabled_namespace_bootstrap")
 def test_namespace_bootstrap_failure_has_its_own_boundary(
@@ -817,20 +875,33 @@ def test_one_session_two_principals_never_share_instances(
         assert first_layer.cache_token == "golden-generation"  # noqa: S105
         assert first_layer.credentials is None
         with override_user(bob):
-            assert other.implementation is not first_other
+            assert (
+                other.implementation._implementation is not first_other._implementation
+            )
             assert (
                 cast(
                     LegacyLayer, execution_view.semantic_layer.implementation
                 ).context.principal_id
                 == "2"
             )
-            assert execution_view.implementation is not first
-            assert execution_view.semantic_layer.implementation is not first_layer
-        assert execution_view.implementation is first
-        assert other.implementation is first_other
+            assert (
+                execution_view.implementation._implementation
+                is not first._implementation
+            )
+            assert (
+                cast(
+                    ContextualSemanticLayer,
+                    execution_view.semantic_layer.implementation,
+                )._implementation
+                is not first_layer._implementation
+            )
+        assert execution_view.implementation._implementation is first._implementation
+        assert other.implementation._implementation is first_other._implementation
         execution_view.forget_metadata()
-        assert other.implementation is not first_other
-        assert execution_view.implementation is not first
+        assert other.implementation._implementation is not first_other._implementation
+        assert (
+            execution_view.implementation._implementation is not first._implementation
+        )
 
 
 def test_policy_is_checked_on_warm_binding(
@@ -1139,3 +1210,39 @@ def test_bootstrap_does_not_evaluate_tenant_callable(
     bootstrap_semantic_namespace()
     resolver.assert_not_called()
     assert UUID(app.extensions["semantic_execution_namespace"])
+
+
+def test_personal_binding_passes_typed_credentials_and_private_cache_token(
+    execution_view: SemanticView,
+    mocker: MockerFixture,
+) -> None:
+    """Providers receive host-resolved credentials and a versioned user partition."""
+    from superset_core.semantic_layers.context import ExecutionMethod
+    from superset_core.semantic_layers.oauth2 import OAuth2Credentials
+
+    from superset.semantic_layers.execution import SemanticBindingMemo
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    context = make_execution_context()
+    mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context",
+        return_value=context,
+    )
+    mocker.patch(
+        "superset.semantic_layers.execution.check_execution_allowed",
+        return_value=ExecutionMethod.PERSONAL_OAUTH2,
+    )
+    credentials = OAuth2Credentials(access_token="private")  # noqa: S106
+    mocker.patch(
+        "superset.semantic_layers.oauth2_client.resolve_credentials",
+        return_value=credentials,
+    )
+    provider = mocker.patch.object(LegacyLayer, "from_configuration")
+    layer = execution_view.semantic_layer
+    memo = SemanticBindingMemo()
+    memo.bind(layer)
+    kwargs = provider.call_args.kwargs
+    assert kwargs["credentials"] is credentials
+    assert context.identity_digest in kwargs["cache_token"]
+    assert str(layer.credential_generation) in kwargs["cache_token"]
+    assert "private" not in kwargs["cache_token"]

@@ -74,8 +74,11 @@ class HostProviderTransport(ProviderTransport):
         headers: Mapping[str, str] | None = None,
         params: Mapping[str, Any] | None = None,
         json: Any = None,
+        form: Mapping[str, str] | None = None,
         consume: Callable[[int], None] | None = None,
     ) -> ProviderResponse:
+        if form is not None and json is not None:
+            raise ValueError("Supply either form or JSON, not both")
         # Do not coerce arbitrary objects while handling a URL-bearing failure.
         provider = provider if isinstance(provider, str) else "Provider"
         bound: _Deadline = _Deadline(budget.deadline)
@@ -97,6 +100,7 @@ class HostProviderTransport(ProviderTransport):
                         headers={**(headers or {}), "Accept-Encoding": "identity"},
                         params=params,
                         json=json,
+                        data=form,
                         timeout=bound.remaining(),
                         stream=True,
                         allow_redirects=False,

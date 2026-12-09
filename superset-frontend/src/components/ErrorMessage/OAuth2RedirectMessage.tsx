@@ -153,123 +153,24 @@ const isCrossOriginCallback = (redirectUri?: string): boolean => {
  * message, so instead the query is re-run once the user comes back to this tab
  * after following the authorization link.
  */
-export function OAuth2RedirectMessage({
+function OAuth2RedirectPrompt({
   error,
-  source,
   closable,
-  errorMitigationFunction,
-  oauth2RetryKey,
-}: ErrorMessageComponentProps<OAuth2RedirectExtra>) {
+  onComplete,
+  retryKey,
+}: ErrorMessageComponentProps<OAuth2RedirectExtra> & {
+  onComplete: () => boolean | void;
+  retryKey: string;
+}) {
   const { extra, level } = error;
-
-  // state needed for re-running the SQL Lab query
-  const queries = useSelector<
-    SqlLabRootState,
-    Record<string, QueryResponse & { inLocalStorage?: boolean }>
-  >(state => state.sqlLab.queries);
-  const queryEditors = useSelector<SqlLabRootState, QueryEditor[]>(
-    state => state.sqlLab.queryEditors,
-  );
-  const tabHistory = useSelector<SqlLabRootState, string[]>(
-    state => state.sqlLab.tabHistory,
-  );
-  const qe = queryEditors.find(
-    qe => qe.id === tabHistory[tabHistory.length - 1],
-  );
-  const query = qe?.latestQueryId ? queries[qe.latestQueryId] : null;
-
-  // state needed for triggering the chart in Explore
-  const chartId = useSelector<ExplorePageState, number>(
-    state =>
-      state.explore?.slice?.slice_id ??
-      state.explore?.form_data?.slice_id ??
-      UNSAVED_CHART_ID,
-  );
-
-  // state needed for refreshing dashboard
-  const chartList = useSelector<RootState, string[]>(state =>
-    Object.keys(state.charts),
-  );
-  const dashboardId = useSelector<RootState, number | undefined>(
-    state => state.dashboardInfo?.id,
-  );
-
-  // Scoped callers supply a stable key across loading/error remounts. The
-  // built-in CRUD retry invalidates the same metadata tags for every caller.
-  const retryKey = JSON.stringify([
-    source,
-    oauth2RetryKey ??
-      (source === 'sqllab'
-        ? qe?.id
-        : source === 'explore'
-          ? chartId
-          : source === 'dashboard'
-            ? dashboardId
-            : 'metadata'),
-  ]);
-  const dispatch = useAppDispatch();
   const lastHandledTabIdRef = useRef<string>();
-  // Set when the user follows the authorization link, so the cross-origin
-  // fallback only reacts to a return from that flow.
   const awaitingReturnRef = useRef(false);
   const crossOriginCallback = isCrossOriginCallback(extra.redirect_uri);
-
-  // `chartList` is rebuilt from `Object.keys` on every store update; keeping
-  // the listener state in a ref avoids tearing down/recreating the
-  // BroadcastChannel on each render and the race window that comes with it.
-  const latestStateRef = useRef({
-    source,
-    query,
-    chartId,
-    chartList,
-    dashboardId,
-    errorMitigationFunction,
-  });
-  latestStateRef.current = {
-    source,
-    query,
-    chartId,
-    chartList,
-    dashboardId,
-    errorMitigationFunction,
-  };
-
+  const completionRef = useRef(onComplete);
+  completionRef.current = onComplete;
   useEffect(() => {
-    // Guard against duplicate dispatches across confirmed completion signals.
     let handled = false;
-    // Re-runs the failed operation; returns false if state isn't ready yet.
-    const rerun = (): boolean => {
-      const {
-        source: src,
-        query: q,
-        chartId: cId,
-        chartList: cList,
-        dashboardId: dId,
-        errorMitigationFunction: mitigate,
-      } = latestStateRef.current;
-      if (mitigate) {
-        mitigate();
-      } else if (src === 'sqllab' && q) {
-        dispatch(reRunQuery(q));
-      } else if (src === 'explore') {
-        dispatch(triggerQuery(true, cId));
-      } else if (src === 'dashboard') {
-        dispatch(onRefresh(cList.map(Number), true, 0, dId));
-      } else if (src === 'crud') {
-        dispatch(
-          api.util.invalidateTags([
-            { type: 'Schemas', id: 'LIST' },
-            { type: 'Catalogs', id: 'LIST' },
-            'Tables',
-            'TableMetadatas',
-          ]),
-        );
-      } else {
-        return false;
-      }
-      return true;
-    };
-
+    const rerun = () => completionRef.current() !== false;
     let pending = pendingRetries.get(retryKey);
     const handleOAuthComplete = (tabId?: string) => {
       // The original prompt may still be mounted while a speculative retry is
@@ -393,12 +294,12 @@ export function OAuth2RedirectMessage({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       channel?.close();
     };
-  }, [extra.tab_id, crossOriginCallback, dispatch, retryKey]);
+  }, [extra.tab_id, crossOriginCallback, retryKey]);
 
   const body = (
     <p>
       {t(
-        'This database uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you.',
+        'This data source uses OAuth2 for authentication. Please click the link above to grant Apache Superset permission to access the data. Your personal access token will be stored encrypted and used only for queries run by you.',
       )}
     </p>
   );
@@ -429,4 +330,108 @@ export function OAuth2RedirectMessage({
       closable={closable}
     />
   );
+}
+
+function OAuth2RedirectMessageWithRedux({
+  error,
+  source,
+  closable,
+  errorMitigationFunction,
+  oauth2RetryKey,
+}: ErrorMessageComponentProps<OAuth2RedirectExtra>) {
+  // state needed for re-running the SQL Lab query
+  const queries = useSelector<
+    SqlLabRootState,
+    Record<string, QueryResponse & { inLocalStorage?: boolean }>
+  >(state => state.sqlLab.queries);
+  const queryEditors = useSelector<SqlLabRootState, QueryEditor[]>(
+    state => state.sqlLab.queryEditors,
+  );
+  const tabHistory = useSelector<SqlLabRootState, string[]>(
+    state => state.sqlLab.tabHistory,
+  );
+  const qe = queryEditors.find(
+    qe => qe.id === tabHistory[tabHistory.length - 1],
+  );
+  const query = qe?.latestQueryId ? queries[qe.latestQueryId] : null;
+
+  // state needed for triggering the chart in Explore
+  const chartId = useSelector<ExplorePageState, number>(
+    state =>
+      state.explore?.slice?.slice_id ??
+      state.explore?.form_data?.slice_id ??
+      UNSAVED_CHART_ID,
+  );
+
+  // state needed for refreshing dashboard
+  const chartList = useSelector<RootState, string[]>(state =>
+    Object.keys(state.charts),
+  );
+  const dashboardId = useSelector<RootState, number | undefined>(
+    state => state.dashboardInfo?.id,
+  );
+
+  // Scoped callers supply a stable key across loading/error remounts. The
+  // built-in CRUD retry invalidates the same metadata tags for every caller.
+  const retryKey = JSON.stringify([
+    source,
+    oauth2RetryKey ??
+      (source === 'sqllab'
+        ? qe?.id
+        : source === 'explore'
+          ? chartId
+          : source === 'dashboard'
+            ? dashboardId
+            : 'metadata'),
+  ]);
+  const dispatch = useAppDispatch();
+  const handleComplete = () => {
+    if (errorMitigationFunction) {
+      errorMitigationFunction();
+    } else if (source === 'sqllab' && query) {
+      dispatch(reRunQuery(query));
+    } else if (source === 'explore') {
+      dispatch(triggerQuery(true, chartId));
+    } else if (source === 'dashboard') {
+      dispatch(onRefresh(chartList.map(Number), true, 0, dashboardId));
+    } else if (source === 'crud') {
+      dispatch(
+        api.util.invalidateTags([
+          { type: 'Schemas', id: 'LIST' },
+          { type: 'Catalogs', id: 'LIST' },
+          'Tables',
+          'TableMetadatas',
+        ]),
+      );
+    } else {
+      return false;
+    }
+    return true;
+  };
+  return (
+    <OAuth2RedirectPrompt
+      error={error}
+      closable={closable}
+      onComplete={handleComplete}
+      retryKey={retryKey}
+    />
+  );
+}
+
+export function OAuth2RedirectMessage(
+  props: ErrorMessageComponentProps<OAuth2RedirectExtra>,
+) {
+  if (props.errorMitigationFunction) {
+    return (
+      <OAuth2RedirectPrompt
+        {...props}
+        onComplete={props.errorMitigationFunction}
+        retryKey={JSON.stringify([
+          props.source,
+          props.oauth2RetryKey ?? 'metadata',
+        ])}
+      />
+    );
+  }
+  return <OAuth2RedirectMessageWithRedux {...props} />;
 }

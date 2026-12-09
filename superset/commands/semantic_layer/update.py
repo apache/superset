@@ -21,9 +21,10 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from flask_babel import gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.semantic_layer.exceptions import (
     SemanticLayerForbiddenError,
@@ -46,14 +47,14 @@ from superset.semantic_layers.masking import (
     unmask_configuration_for_update,
 )
 from superset.semantic_layers.models import SemanticLayer, SemanticView
-from superset.semantic_layers.registry import registry
+from superset.semantic_layers.registry import registry, semantic_layer_context
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
 
 
-def _unmask_configuration(
+def unmask_stored_configuration(
     existing_raw_configuration: str | None,
     new_configuration: dict[str, Any],
     layer_type: str,
@@ -145,6 +146,9 @@ class UpdateSemanticLayerCommand(BaseCommand):
     def __init__(self, uuid: str, data: dict[str, Any]):
         self._uuid = uuid
         self._properties = data.copy()
+        self._draft_uuid = self._properties.pop("draft_uuid", None)
+        self._check_generation = "base_generation" in self._properties
+        self._base_generation = self._properties.pop("base_generation", None)
         self._model: SemanticLayer | None = None
 
     @transaction(
@@ -157,6 +161,34 @@ class UpdateSemanticLayerCommand(BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
+        if self._draft_uuid is not None:
+            from superset.semantic_layers.drafts import load_draft
+
+            # Claim the draft before cache invalidation or generation checks
+            # lock its target, matching draft updates and promotion.
+            load_draft(db.session, str(self._draft_uuid), lock=True)
+        if self._check_generation and (
+            "configuration" in self._properties or self._draft_uuid is not None
+        ):
+            from sqlalchemy import select
+
+            from superset.semantic_layers.resource_lock import lock_resource
+
+            # Provider validation must finish before taking the exclusive lock:
+            # it can read credentials in an independently committed transaction.
+            lock_resource(
+                db.session.connection(), SemanticLayer.__table__, self._model.uuid
+            )
+            generation = db.session.scalar(
+                select(SemanticLayer.credential_generation)
+                .where(SemanticLayer.uuid == self._model.uuid)
+                .with_for_update()
+            )
+            if generation != self._base_generation:
+                raise SemanticLayerInvalidError(
+                    _("Connection changed while this dialog was open; reopen it")
+                )
+        self._lock_rename()
         if isinstance(self._properties.get("configuration"), dict):
             self._properties["configuration"] = json.dumps(
                 self._properties["configuration"]
@@ -175,22 +207,58 @@ class UpdateSemanticLayerCommand(BaseCommand):
                 self._properties.pop("configuration")
             else:
                 self._model.clear_metadata_cache()
+        if self._draft_uuid is not None:
+            from superset.semantic_layers.drafts import promote_draft
+
+            try:
+                promote_draft(
+                    str(self._draft_uuid),
+                    self._model,
+                    json.loads(
+                        self._properties.get("configuration", self._model.configuration)
+                    ),
+                    creating=False,
+                )
+            except ValueError:
+                raise SemanticLayerInvalidError(
+                    _("Connection changed while this dialog was open; reopen it")
+                ) from None
         return SemanticLayerDAO.update(self._model, attributes=self._properties)
+
+    def _lock_rename(self) -> None:
+        """Lock layer and view permissions after provider validation finishes."""
+        assert self._model
+        name = self._properties.get("name")
+        if name and name != self._model.name:
+            SemanticLayerDAO.lock_with_views(self._model.uuid)
 
     def validate(self) -> None:
         self._model = _load_modifiable_layer(self._uuid)
 
+        if "configuration" in self._properties or self._draft_uuid is not None:
+            from sqlalchemy.orm import object_session, Session
+
+            from superset.semantic_layers.resource_lock import initialize_generation
+
+            if isinstance(session := object_session(self._model), Session):
+                was_null = self._model.credential_generation is None
+                generation, initialized = initialize_generation(self._model, session)
+                if initialized and self._base_generation is None:
+                    self._base_generation = generation
+                if "configuration" in self._properties and not self._check_generation:
+                    # API clients without a browser baseline resolve placeholders
+                    # against a fresh snapshot, then compare it under the write lock.
+                    if not was_null:
+                        session.refresh(self._model)
+                        generation = self._model.credential_generation
+                    self._base_generation = generation
+                    self._check_generation = True
+
         name = self._properties.get("name")
         if name and not SemanticLayerDAO.validate_update_uniqueness(self._uuid, name):
             raise SemanticLayerInvalidError(f"Name already exists: {name}")
-        if name and name != self._model.name:
-            # A rename rewrites every view's permission. Lock the layer, then
-            # its views, before the flush touches permission rows, so the lock
-            # order matches view writes, layer delete and purge.
-            SemanticLayerDAO.lock_with_views(self._model.uuid)
-
         if isinstance(self._properties.get("configuration"), dict):
-            self._properties["configuration"] = _unmask_configuration(
+            self._properties["configuration"] = unmask_stored_configuration(
                 self._model.configuration,
                 self._properties["configuration"],
                 self._model.type,
@@ -201,7 +269,10 @@ class UpdateSemanticLayerCommand(BaseCommand):
             sl_type: str = self._model.type
             if sl_type not in registry:
                 raise SemanticLayerInvalidError(f"Unknown type: {sl_type}")
-            validate_configuration(registry[sl_type], configuration)
+            with semantic_layer_context(
+                sl_type, str(self._draft_uuid or self._model.uuid)
+            ):
+                validate_configuration(registry[sl_type], configuration)
 
 
 class ClearSemanticLayerCacheCommand(BaseCommand):

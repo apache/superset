@@ -80,12 +80,18 @@ from superset.semantic_layers.exceptions import (
 from superset.semantic_layers.execution import (
     configured_namespace,
     metadata_namespace,
+    personal_cache_identity,
     SemanticBindingMemo,
 )
 from superset.semantic_layers.mapper import get_results
-from superset.semantic_layers.registry import registry
+from superset.semantic_layers.registry import (
+    contextualize_semantic_layer,
+    contextualize_semantic_view,
+    registry,
+    semantic_layer_context,
+)
 from superset.utils import json
-from superset.utils.core import GenericDataType, TIME_COMPARISON
+from superset.utils.core import GenericDataType, get_user_id, TIME_COMPARISON
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
@@ -207,6 +213,9 @@ class SemanticLayer(AuditMixinNullable, Model):
     # migrations as the configuration schema evolves over time.
     configuration_version = Column(Integer, nullable=False, default=1)
     cache_version: Mapped[int] = Column(Integer, nullable=False, server_default="0")
+    credential_generation: Mapped[uuid.UUID | None] = Column(
+        UUIDType(binary=True), nullable=True, default=lambda: uuid.uuid4()
+    )
     cache_timeout = Column(Integer, nullable=True)
 
     # Permission string for FAB's datasource_access PVM mechanism.
@@ -266,7 +275,42 @@ class SemanticLayer(AuditMixinNullable, Model):
     ) -> None:
         from superset import security_manager
 
+        state = sa.inspect(target)
+        config_changed = (
+            state.attrs.configuration.history.has_changes()
+            or state.attrs.type.history.has_changes()
+        )
+        if (
+            config_changed
+            and not state.attrs.credential_generation.history.has_changes()
+        ):
+            from superset.extensions.storage.secret_model import ExtensionSecret
+            from superset.semantic_layers.resource_lock import lock_resource
+
+            lock_resource(connection, SemanticLayer.__table__, target.uuid)
+            target.credential_generation = uuid.uuid4()
+            connection.execute(
+                sa.delete(ExtensionSecret).where(
+                    ExtensionSecret.resource == str(target.uuid)
+                )
+            )
         security_manager.semantic_layer_before_update(mapper, connection, target)
+
+    @staticmethod
+    def before_delete(
+        mapper: Mapper,
+        connection: Connection,
+        target: "SemanticLayer",
+    ) -> None:
+        from superset.extensions.storage.secret_model import ExtensionSecret
+        from superset.semantic_layers.resource_lock import lock_resource
+
+        lock_resource(connection, SemanticLayer.__table__, target.uuid)
+        connection.execute(
+            sa.delete(ExtensionSecret).where(
+                ExtensionSecret.resource == str(target.uuid)
+            )
+        )
 
     @staticmethod
     def after_delete(
@@ -313,7 +357,11 @@ class SemanticLayer(AuditMixinNullable, Model):
     @property
     def implementation(self) -> SemanticLayerABC[Any, SemanticViewABC]:
         """Return the operation's guarded, identity-bound provider layer."""
-        return SemanticBindingMemo.for_layer(self).bind(self)[0]
+        return contextualize_semantic_layer(
+            self.type,
+            SemanticBindingMemo.for_layer(self).bind(self)[0],
+            str(self.uuid) if self.uuid is not None else None,
+        )
 
 
 class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
@@ -425,15 +473,27 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         layer: SemanticLayerABC[Any, Any]
         views: dict[tuple[str, str], SemanticViewABC]
         layer, views = SemanticBindingMemo.for_layer(self.semantic_layer).bind(
-            self.semantic_layer
+            self.semantic_layer, str(self.uuid) if self.uuid is not None else None
         )
         self._capture_metadata_generation()
         configuration: dict[str, Any] = json.loads(self.configuration)
         key: tuple[str, str] = (self.name, json.dumps(configuration, sort_keys=True))
         if key not in views:
-            with provider_code():
+            with (
+                provider_code(),
+                semantic_layer_context(
+                    self.semantic_layer.type,
+                    str(self.semantic_layer.uuid),
+                    str(self.uuid),
+                ),
+            ):
                 views[key] = layer.get_semantic_view(self.name, configuration)
-        return views[key]
+        return contextualize_semantic_view(
+            self.semantic_layer.type,
+            views[key],
+            str(self.semantic_layer.uuid),
+            str(self.uuid),
+        )
 
     # =========================================================================
     # Explorable protocol implementation
@@ -866,6 +926,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         """
         self._capture_metadata_generation()
         assert self._metadata_generation is not None
+        if (identity := personal_cache_identity(self.semantic_layer)) is not None:
+            return f"{self._metadata_generation}:authorization:{identity}"
         return self._metadata_generation
 
     @property
@@ -917,6 +979,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             and not query_obj.get("series_limit_metric")
         ):
             keys.append("semantic-series-rank-first-metric-v1")
+        keys.append(("semantic_layer_user", get_user_id()))
         return keys
 
     @property
@@ -1066,6 +1129,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
 
 sa.event.listen(SemanticLayer, "after_insert", SemanticLayer.after_insert)
 sa.event.listen(SemanticLayer, "before_update", SemanticLayer.before_update)
+sa.event.listen(SemanticLayer, "before_delete", SemanticLayer.before_delete)
 sa.event.listen(SemanticLayer, "after_delete", SemanticLayer.after_delete)
 
 sa.event.listen(SemanticView, "after_insert", SemanticView.after_insert)

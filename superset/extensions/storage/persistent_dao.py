@@ -202,6 +202,18 @@ def _enc_type(user_fk: int | None) -> EncryptedBytesType:
     )
 
 
+def _encrypt_value(value: bytes, user_fk: int | None, dialect: Any) -> bytes:
+    """Encrypt bytes with the persistent store's existing key derivation."""
+    return _enc_type(user_fk).process_bind_param(value, dialect)
+
+
+def _decrypt_value(value: bytes, user_fk: int | None, dialect: Any) -> bytes:
+    """Decrypt bytes with the persistent store's existing key derivation."""
+    decoded = _enc_type(user_fk).process_result_value(value, dialect)
+    assert decoded is not None
+    return decoded
+
+
 def _get_quota() -> int | None:
     """Return the configured per-extension persistent storage quota in bytes.
 

@@ -63,6 +63,7 @@ from superset.semantic_layers.models import (
 )
 from superset.semantic_layers.registry import registry
 from superset.semantic_layers.transport import build_provider_transport
+from tests.unit_tests.semantic_layers.oauth2_fixtures import flow as flow
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,7 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         return {"type": "object"}
 
@@ -196,6 +198,7 @@ class LegacyLayer(SemanticLayer[LegacyConfiguration, LegacyView]):
         *,
         transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
+        credentials: SemanticCredentials | None = None,
     ) -> dict[str, Any]:
         return {"type": "object"}
 
