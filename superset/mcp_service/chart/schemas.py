@@ -6645,6 +6645,60 @@ class GenerateChartRequest(
         return self
 
 
+class DuplicateChartRequest(
+    UnknownFieldCheckMixin,
+    ChartRequestNormalizerMixin,
+    OmittedMeansUnchanged,
+    ChartNameMixin,
+):
+    """Copy a saved chart, optionally applying update-style configuration."""
+
+    model_config = ConfigDict(populate_by_name=True, loc_by_alias=False)
+
+    identifier: int | str = Field(
+        ...,
+        description="Source chart UUID (preferred) or legacy numeric ID; not a title",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+    config: Annotated[
+        ChartConfig | TreemapChartUpdateConfig | None,
+        chart_config_reference_schema(nullable=True),
+    ] = Field(
+        None,
+        description=(
+            f"{CHART_CONFIG_DESCRIPTION} Omit for an exact saved-state copy. "
+            "Overrides merge like update_chart on the same datasource. Mixed "
+            "requires x and complete y/y_secondary arrays, including untouched "
+            "metrics. Use saved_metric=true for dataset metrics. Omit unchanged "
+            "optional controls. Semantic overrides follow update reselection rules."
+        ),
+    )
+    save_chart: bool = Field(
+        False,
+        description="Persist a new standalone chart only when explicitly requested",
+    )
+    generate_preview: bool = Field(
+        True, description="Generate preview output; does not control persistence"
+    )
+    preview_formats: List[Literal["url", "ascii", "vega_lite", "table"]] = Field(
+        default_factory=lambda: ["url"],
+        description=(
+            "Preview representations. URL shows the full chart; Mixed non-URL "
+            "renderers may show only Query A."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_save_or_preview(self) -> "DuplicateChartRequest":
+        """Require output or persistence, as for generate_chart."""
+        if not self.save_chart and not self.generate_preview:
+            raise ValueError(
+                "At least one of 'save_chart' or 'generate_preview' must be True. "
+                "A request with both set to False would be a no-op."
+            )
+        return self
+
+
 class GenerateExploreLinkRequest(
     ChartRequestNormalizerMixin, ChartTargetMixin, FormDataCacheControl
 ):
