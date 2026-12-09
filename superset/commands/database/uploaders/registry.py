@@ -55,8 +55,8 @@ class UploadFormat:
         """Whether this entry was contributed by an extension."""
         return self.extensions_config_key is None
 
-    def metadata(self) -> UploadFormatMetadata:
-        """Describe the format using the active application's suffix policy."""
+    def allowed_extensions(self) -> frozenset[str]:
+        """Intersect the format's supported suffixes with the deployment policy."""
         supported = self.extensions
         if self.extensions_config_key is not None:
             supported = frozenset(
@@ -66,10 +66,14 @@ class UploadFormat:
         allowed = {
             extension.lower() for extension in current_app.config["ALLOWED_EXTENSIONS"]
         }
+        return supported & allowed
+
+    def metadata(self) -> UploadFormatMetadata:
+        """Describe the format using the active application's suffix policy."""
         return {
             "id": self.id,
             "name": self.name,
-            "extensions": sorted(supported & allowed),
+            "extensions": sorted(self.allowed_extensions()),
         }
 
 

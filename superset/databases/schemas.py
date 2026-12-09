@@ -1823,18 +1823,13 @@ class BaseUploadFilePostSchemaMixin(Schema):
 
     @validates_schema
     def validate_file_extension(self, data: dict[str, Any], **kwargs: Any) -> None:
-        """Apply the global suffix policy and the selected extension's suffixes."""
+        """Apply the global suffix policy and the selected format's suffixes."""
         if "type" not in data or "file" not in data:
             return
         file: FileStorage = data["file"]
         format_ = get_upload_format(data["type"])
-        allowed = (
-            format_.metadata()["extensions"]
-            if format_.is_extension
-            else [ext.lower() for ext in current_app.config["ALLOWED_EXTENSIONS"]]
-        )
         suffix = Path(file.filename or "").suffix[1:].lower()
-        if not suffix or suffix not in allowed:
+        if not suffix or suffix not in format_.allowed_extensions():
             raise ValidationError({"file": [_("File extension is not allowed.")]})
 
 

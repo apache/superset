@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 class FileImportSource(TypedDict):
     """A selectable source within an uploaded file."""
 
-    id: str
+    id: str | int
     name: str
 
 
@@ -45,10 +45,10 @@ class ExtensionFileImporter(ABC):
 
     @abstractmethod
     def list_sources(self, file: BinaryIO) -> list[FileImportSource]:
-        """List the file's sources with unique, nonempty IDs."""
+        """List sources with unique IDs after conversion to strings."""
         ...
 
     @abstractmethod
-    def read_source(self, file: BinaryIO, source_id: str) -> DataFrame:
-        """Read a single source. Raise FileImportError for unreadable content."""
+    def read_source(self, file: BinaryIO, source_id: str | int) -> DataFrame:
+        """Read by the original ID. Raise FileImportError on parse failure."""
         ...
