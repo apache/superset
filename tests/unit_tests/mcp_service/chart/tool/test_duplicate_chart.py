@@ -1112,7 +1112,7 @@ async def test_invalid_snapshot_never_rebuilds(
 async def test_cache_owner_and_changed_on_are_not_snapshot_policies(
     snapshot_env: dict[str, Any],
 ) -> None:
-    """Authorized key holders may create repeatedly; changed_on alone is not a change."""
+    """Authorized key holders may save repeatedly; changed_on is not a basis change."""
     env = snapshot_env
     preview = await module.duplicate_chart(
         DuplicateChartRequest(identifier=42), AsyncMock()

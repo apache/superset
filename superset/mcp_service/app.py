@@ -576,24 +576,31 @@ update_chart semantics:
 To copy a saved chart, read get_chart_info first, then use duplicate_chart with
 its identifier (prefer UUID). Omit config for an exact copy. Do not rebuild it
 with generate_chart or update the original.
-For a metric swap, verify replacements on the same dataset. Mixed requires the
-existing x and COMPLETE desired y/y_secondary arrays, including untouched
-metrics in their original order. Dataset saved metrics require
-{{"name":"<exact metric name>","saved_metric":true}}; never reinterpret them as
-SUM(column). Keep untouched adhoc expressions, aggregates, exact labels and label
-provenance; do not invent labels or change label_colors.
-Omit unchanged optional controls to preserve comparisons, time range, filters,
-formats, markers, colors, axes and legend. Leave save_chart=false unless saving
-was explicitly requested. To save, repeat the IDENTICAL preview config with
-save_chart=true and the requested name. If the client asks the user to confirm,
-wait for the execution result. Never claim saved before successful execution or
-while is_unsaved_state=true; show the returned URL.
+For pure metric swaps, verify replacements on the same dataset and use
+replace_metrics on duplicate_chart or update_chart, without config. Each entry
+names the exact old effective metric name/label and a new ColumnRef. Omitted query
+searches both Mixed queries; specify query="A" or "B" when ambiguous. Saved metrics
+require {{"name":"<exact metric name>","saved_metric":true}}, not SUM(column).
+The patch preserves native controls and untouched metric objects, and warns about
+retained sorting/ranking/formatting references; show those warnings. No color remapping.
+A swap PLUS style/date/structural edits still requires a full config; Mixed needs
+existing x and complete desired y/y_secondary arrays, including untouched metrics.
+Omit unchanged optional controls. Mixed y_axis.title/y_axis_secondary.title mean
+left/right axis titles, not Query A/B titles. Grain edits preserve the time binding.
+Leave save_chart=false unless saving was explicitly requested. To save a duplicate
+preview, send identifier + returned form_data_key + save_chart=true, optional
+chart_name, and NO config or replace_metrics. This saves the previewed settings,
+not a retyped configuration. chart_name changes only model metadata; the cached
+Explore URL keeps the preview's original name. Key + save_chart=false replays the
+same preview. Expired keys require a fresh preview, never silent reconstruction.
+If the source changed, the snapshot is saved with a warning; show it. The snapshot
+freezes settings, not live data rows or calendar evaluation of relative ranges.
+Repeated explicit saves can create multiple copies. Wait for execution success
+and saved identity before claiming saved; show the returned URL and warnings.
 Copies are standalone. Semantic overrides follow update_chart validation and
 reselection guidance. Under an active dashboard scope, data previews (non-URL
 preview formats) are refused; Explore URL previews and saves are allowed.
-Explain guidance; never rebuild a lossy copy, invent empty filters or
-bypass scope. Saving re-reads source state, not a frozen preview snapshot.
-New metric labels can produce new series colors; retained labels stay intact.
+Explain guidance; never rebuild a lossy copy, invent empty filters or bypass scope.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 

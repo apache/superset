@@ -132,16 +132,18 @@ async def duplicate_chart(  # noqa: C901
     Use the source UUID or numeric ID. Config merges like update_chart, without
     rebinding the datasource.
 
-    Mixed overrides require x and complete y and y_secondary arrays; saved
-    metrics require saved_metric=true.
+    IMPORTANT: Pure metric swaps use replace_metrics, without config. Specify A/B for
+    ambiguous Mixed selectors. Swap plus style/date/structural changes requires
+    full config, including x and complete y/y_secondary arrays for Mixed.
+    Dataset metrics require saved_metric=true. Copies are standalone.
 
-    Omit config for an exact copy. No dashboards, tags or source ownership
-    are inherited.
-
-    Preview creates no chart. To save, repeat identical config with save_chart=true.
-    Saving re-reads the source, not a frozen preview snapshot. URL is the full
-    Mixed preview; non-URL representations may render Query A only. Direct saves
-    preserve description/cache_timeout; manual Explore Save does not carry them.
+    Preview creates no chart. Save the exact preview with identifier,
+    form_data_key and save_chart=true; optional chart_name changes model metadata
+    only. Do not repeat config or replace_metrics with a key. A key with
+    save_chart=false replays the preview. Expired keys require a fresh preview.
+    Source changes produce a warning, not a different saved configuration.
+    URL is the full Mixed preview; non-URL outputs may show Query A only.
+    Direct and key saves preserve description/cache_timeout; Explore Save does not.
     """
     chart_id: int | None = None
     chart_uuid: str | None = None

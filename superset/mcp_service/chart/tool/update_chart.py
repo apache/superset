@@ -161,11 +161,13 @@ def _validation_error_response(message: str, details: str) -> GenerateChartRespo
 def _missing_config_or_name_error() -> GenerateChartResponse:
     return _validation_error_response(
         message=(
-            "Either 'config', 'add_columns', 'chart_name', or 'dataset_id' must be "
+            "Either 'config', 'replace_metrics', 'add_columns', 'chart_name', "
+            "or 'dataset_id' must be "
             "provided."
         ),
         details=(
-            "Use config for visualization changes, add_columns to append table "
+            "Use config for visualization changes, replace_metrics for pure metric "
+            "swaps, add_columns to append table "
             "columns without replacing existing columns, chart_name for renaming, "
             "or dataset_id to rebind the chart to a different dataset."
         ),
@@ -1189,7 +1191,8 @@ async def update_chart(  # noqa: C901
                 'Wrap as {"request": {...}}. '
                 "generate_preview=True previews; False persists immediately. "
                 "MUST display explore URL. identifier: ID/UUID, NOT chart name. "
-                "Omit config to rename only; add_columns appends table columns."
+                "Omit config to rename only; add_columns appends table columns; "
+                "replace_metrics performs pure metric swaps without other edits."
             )
         ),
     ],

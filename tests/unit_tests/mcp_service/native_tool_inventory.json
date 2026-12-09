@@ -279,13 +279,13 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "compact_description_chars": 286,
-      "description_chars": 729,
+      "compact_description_chars": 179,
+      "description_chars": 1042,
       "entry_bytes": {
-        "structured": 23084,
-        "text_only": 2710
+        "structured": 25534,
+        "text_only": 5160
       },
-      "input_schema_bytes": 1710,
+      "input_schema_bytes": 3845,
       "output_schema_bytes": 20358
     },
     "duplicate_dashboard": {
@@ -1498,10 +1498,10 @@
       "compact_description_chars": 45,
       "description_chars": 2416,
       "entry_bytes": {
-        "structured": 27225,
-        "text_only": 6851
+        "structured": 29202,
+        "text_only": 8828
       },
-      "input_schema_bytes": 4075,
+      "input_schema_bytes": 6052,
       "output_schema_bytes": 20358
     },
     "update_chart_preview": {
@@ -1587,16 +1587,16 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 656459,
-      "text_only": 267337
+      "structured": 660886,
+      "text_only": 271764
     },
     "compact_catalog_bytes": {
-      "structured": 588446,
-      "text_only": 199324
+      "structured": 592448,
+      "text_only": 203326
     },
     "largest_entry": {
       "structured": {
-        "bytes": 27225,
+        "bytes": 29202,
         "name": "update_chart"
       },
       "text_only": {

@@ -257,3 +257,53 @@ def test_update_patch_builders_and_rebind(preview: bool) -> None:
     with pytest.raises(ValueError, match="rebind"):
         build(request.model_copy(update={"dataset_id": 23}), chart)
     assert build(request.model_copy(update={"dataset_id": 22}), chart)
+
+
+@pytest.mark.parametrize("invalid", [None, "new_metric", "retained_column"])
+def test_patch_validation_checks_new_and_retained_roles(
+    app_context: None, invalid: str | None
+) -> None:
+    """Exercise the real dataset/native validators, isolating only DB execution."""
+    from unittest.mock import Mock
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.chart.compile import CompileResult
+    from superset.mcp_service.chart.schemas import TableChartConfig
+    from superset.mcp_service.chart.tool.update_chart import (
+        _validate_metric_patch_against_target,
+    )
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=3,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="sales", type="FLOAT"),
+        ],
+        metrics=[SqlMetric(metric_name="revenue", expression="SUM(sales)")],
+    )
+    metric = "missing" if invalid == "new_metric" else "revenue"
+    config = TableChartConfig(columns=[{"name": metric, "saved_metric": True}])
+    native = {
+        "viz_type": "echarts_timeseries_bar",
+        "x_axis": "missing" if invalid == "retained_column" else "category",
+        "metrics": [metric],
+        "datasource": "3__table",
+    }
+    before = deepcopy(native)
+    chart = Mock(id=42, datasource=dataset, datasource_id=3)
+    with (
+        patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
+        patch(
+            "superset.mcp_service.chart.tool.update_chart._compile_chart",
+            return_value=CompileResult(success=True),
+        ) as compile_chart,
+    ):
+        error = _validate_metric_patch_against_target(
+            config, native, chart, None, "table"
+        )
+    assert (error is not None) is (invalid is not None)
+    assert compile_chart.call_count == (0 if invalid else 1)
+    assert native == before
