@@ -151,14 +151,28 @@ export const formatSkippedValues = (values: unknown[]): string =>
     .map(value => `“${String(value)}”`)
     .join(', ');
 
+// The characters Python's str.strip() removes, which is str.isspace(). JS
+// trim() differs: it also strips U+FEFF, and misses U+001C-U+001F and U+0085.
+const PYTHON_WHITESPACE =
+  '\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
+const PYTHON_TRIM = new RegExp(
+  `^[${PYTHON_WHITESPACE}]+|[${PYTHON_WHITESPACE}]+$`,
+  'g',
+);
+
+/** Trims a view name the way the server does (Python's str.strip()). */
+export const trimName = (name: string): string => name.replace(PYTHON_TRIM, '');
+
 // Approximates Python's str.casefold(), which the server uses for names
 // ("Straße" and "STRASSE" are the same name). Locale-insensitive, folding one
 // character at a time so context rules (final sigma) never apply. The dotless
 // "ı" is kept as is: upper-casing it gives "I", but casefold leaves it alone.
+// Lower-casing the capital "ẞ" gives "ß", which casefold turns into "ss".
 const foldName = (name: string): string =>
-  Array.from(name.trim())
+  Array.from(trimName(name))
     .map(char => (char === 'ı' ? char : char.toUpperCase().toLowerCase()))
-    .join('');
+    .join('')
+    .replace(/ß/g, 'ss');
 
 export const isNameTaken = (
   views: SavedView[],

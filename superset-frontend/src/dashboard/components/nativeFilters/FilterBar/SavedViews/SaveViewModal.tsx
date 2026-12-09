@@ -27,7 +27,7 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import type { SavedView } from './types';
-import { isNameTaken } from './utils';
+import { isNameTaken, trimName } from './utils';
 
 export const VIEW_NAME_MAX_LENGTH = 250;
 
@@ -69,7 +69,7 @@ export default function SaveViewModal({
     }
   }, [show]);
 
-  const trimmed = name.trim();
+  const trimmed = trimName(name);
   const nameError = isNameTaken(views, trimmed)
     ? t('You already have a view with this name.')
     : null;

@@ -24,6 +24,7 @@ import {
   hasChangesFromView,
   isNameTaken,
   summarizeSelections,
+  trimName,
 } from './utils';
 
 const filters = {
@@ -210,4 +211,58 @@ test('isNameTaken keeps dotless i distinct from I like the server', () => {
   expect(isNameTaken([{ ...view({}), name: 'I' }], 'i')).toBe(true);
   expect(isNameTaken([{ ...view({}), name: 'Straße' }], 'STRASSE')).toBe(true);
   expect(isNameTaken([{ ...view({}), name: 'Σ' }], 'ς')).toBe(true);
+});
+
+// Expected results come from the server's rule, evaluated in Python as
+// `a.strip().casefold() == b.strip().casefold()`.
+test.each<[string, string, boolean]>([
+  ['\u1E9E', 'SS', true],
+  ['\u1E9E', '\u00DF', true],
+  ['STRA\u1E9EE', 'Stra\u00DFe', true],
+  ['view', 'view\u0085', true],
+  ['view', 'view\u001C', true],
+  ['view', 'view\u001D', true],
+  ['view', 'view\u001E', true],
+  ['view', 'view\u001F', true],
+  ['\uFEFFview\uFEFF', 'view', false],
+  ['Stra\u00DFe', 'STRASSE', true],
+  ['stra\u00DFe', 'STRASSE', true],
+  ['\u00DF', 'ss', true],
+  ['\u03A3', '\u03C2', true],
+  ['\u03C3', '\u03C2', true],
+  ['\u039F\u0394\u039F\u03A3', '\u03BF\u03B4\u03BF\u03C2', true],
+  ['\u039F\u0394\u039F\u03A3', '\u03BF\u03B4\u03BF\u03C3', true],
+  ['\uFB01', 'fi', true],
+  ['\uFB03', 'ffi', true],
+  ['\uFB01', '\uFB03', false],
+  ['I', '\u0131', false],
+  ['I', 'i', true],
+  ['\u0130', 'i', false],
+  ['\u0130', 'i\u0307', true],
+  ['\u0131', '\u0131', true],
+  ['view', '\u00A0view\u00A0', true],
+  ['view', ' view ', true],
+  ['view', '\u3000view\u2003', true],
+  ['\u00C9t\u00E9', '\u00E9t\u00E9', true],
+  ['view', 'view\u200B', false],
+  ['view', 'view\u200E', false],
+  ['a\u0009b', 'a b', false],
+  ['view', 'view\u2028', true],
+  ['view', 'view\u180E', false],
+])('isNameTaken(%j, %j) matches the server: %s', (a, b, duplicate) => {
+  expect(isNameTaken([{ ...view({}), name: a }], b)).toBe(duplicate);
+  expect(isNameTaken([{ ...view({}), name: b }], a)).toBe(duplicate);
+});
+
+test('trimName strips exactly what Python str.strip() strips', () => {
+  // Python's str.isspace() set, which includes U+001C-U+001F and U+0085.
+  const pythonWhitespace =
+    '\u0009\u000A\u000B\u000C\u000D\u001C\u001D\u001E\u001F\u0020\u0085\u00A0\u1680' +
+    '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A' +
+    '\u2028\u2029\u202F\u205F\u3000';
+  expect(trimName(`${pythonWhitespace}view${pythonWhitespace}`)).toBe('view');
+  // Python does not strip a byte order mark or a zero-width space.
+  expect(trimName('\uFEFFview\uFEFF')).toBe('\uFEFFview\uFEFF');
+  expect(trimName('\u200Bview\u200B')).toBe('\u200Bview\u200B');
+  expect(trimName(' a  b ')).toBe('a  b');
 });

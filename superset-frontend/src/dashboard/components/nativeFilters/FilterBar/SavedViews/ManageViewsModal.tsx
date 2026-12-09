@@ -33,7 +33,7 @@ import {
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import type { SavedView } from './types';
-import { isNameTaken, summarizeSelections } from './utils';
+import { isNameTaken, summarizeSelections, trimName } from './utils';
 import { VIEW_NAME_MAX_LENGTH } from './SaveViewModal';
 
 type ManageViewsModalProps = {
@@ -77,7 +77,7 @@ export default function ManageViewsModal({
 
   const submitRename = async () => {
     if (!renaming) return;
-    const name = renaming.name.trim();
+    const name = trimName(renaming.name);
     if (!name) return;
     if (isNameTaken(views, name, renaming.id)) {
       setError(t('You already have a view with this name.'));

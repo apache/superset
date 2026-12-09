@@ -275,6 +275,28 @@ test('the save dialog refuses a name already in use', async () => {
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
 
+test('the save dialog trims a name like the server before comparing', async () => {
+  renderControl(
+    FilterBarOrientation.Vertical,
+    stateWith({
+      dataMask: {
+        [REGION]: mask(REGION, ['EMEA']),
+        [QUARTER]: mask(QUARTER, ['Q4']),
+      },
+    }),
+  );
+  await userEvent.click(screen.getByText('Save view'));
+  // Python's str.strip() removes U+0085, so the server sees "APAC weekly".
+  await userEvent.type(
+    await screen.findByTestId('saved-view-name-input'),
+    'APAC weekly\u0085',
+  );
+  expect(
+    screen.getByText('You already have a view with this name.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+});
+
 test('on a changed saved view the menu offers update and save as new', async () => {
   const putUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}`;
   fetchMock.put(putUrl, { result: apac });
