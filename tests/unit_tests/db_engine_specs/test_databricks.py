@@ -2627,3 +2627,37 @@ def test_execute_with_cursor_sea_non_auth_poll_failure_skips_oauth2(
 
     dance.assert_not_called()
     assert cursor.results_loaded == ["stmt-1"]
+
+
+def test_databricks_connection_del_swallows_missing_session_attribute_error() -> None:
+    """
+    The patched ``Connection.__del__`` must not raise when ``self.session``
+    was never assigned (e.g. the connection failed before a ``Session`` was
+    even attempted) — that AttributeError, raised from inside __del__, is
+    reported by Python as "unraisable" and gets captured by Sentry's
+    sys.unraisablehook integration as a noisy, misleadingly-attributed error.
+    """
+    from databricks.sql.client import Connection
+
+    conn = Connection.__new__(Connection)
+    assert not hasattr(conn, "session")
+
+    # Must not raise.
+    conn.__del__()
+
+
+def test_databricks_connection_del_still_closes_open_session(
+    mocker: MockerFixture,
+) -> None:
+    """Normal cleanup behavior is preserved when a session was assigned."""
+    from databricks.sql.client import Connection
+
+    conn = Connection.__new__(Connection)
+    session = MagicMock()
+    session.is_open = True
+    conn.session = session
+
+    close_mock = mocker.patch.object(Connection, "_close")
+    conn.__del__()
+
+    close_mock.assert_called_once_with(close_cursors=False)

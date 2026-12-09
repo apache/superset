@@ -78,6 +78,31 @@ except ImportError:
         """Dummy class."""
 
 
+try:
+    from databricks.sql.client import Connection as _DatabricksConnection
+
+    _databricks_connection_del = _DatabricksConnection.__del__
+
+    def _safe_databricks_connection_del(self: _DatabricksConnection) -> None:
+        # databricks-sql-connector's __del__ reads self.session via the
+        # `open` property; `self.session` is only assigned once a Session
+        # object starts being built, so a connection that fails earlier
+        # (e.g. HTTP client setup, before any Session is attempted) is
+        # garbage-collected with no `session` attribute at all. Python
+        # reports exceptions raised in __del__ as "unraisable", which
+        # Sentry's sys.unraisablehook integration captures as a noisy
+        # error with a misleading culprit (whatever request happened to
+        # be running at GC time, often an unrelated test_connection call).
+        try:
+            _databricks_connection_del(self)
+        except AttributeError:
+            pass
+
+    _DatabricksConnection.__del__ = _safe_databricks_connection_del  # type: ignore[method-assign]
+except ImportError:
+    pass
+
+
 class DatabricksStringType(types.TypeDecorator):
     impl = types.String
     cache_ok = True
