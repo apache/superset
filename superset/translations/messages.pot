@@ -15035,9 +15035,6 @@ msgstr ""
 msgid "Superset needs at least one active administrator, and this is the last one."
 msgstr ""
 
-msgid "Supported databases"
-msgstr ""
-
 #, python-format
 msgid "Swap %s"
 msgstr ""
