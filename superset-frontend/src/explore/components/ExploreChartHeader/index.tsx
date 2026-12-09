@@ -20,6 +20,7 @@ import { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import type { Location } from 'history';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   Tooltip,
   Button,
@@ -144,7 +145,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
     { explore?: { can_add?: boolean } },
     boolean
   >(state => state.explore?.can_add ?? false);
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const isVersionPreviewActive = useSelector(selectIsChartVersionPreviewActive);
   const { latestQueryFormData, sliceFormData } = chart;
   const [isPropertiesModalOpen, setIsPropertiesModalOpen] = useState(false);

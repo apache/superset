@@ -23,7 +23,10 @@ from pandas import to_datetime
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
-from superset.utils.pandas_postprocessing.resample import MAX_RESAMPLE_ROWS
+from superset.utils.pandas_postprocessing.resample import (
+    MAX_RESAMPLE_ROWS,
+    normalize_resample_rule,
+)
 from tests.unit_tests.fixtures.dataframes import (
     categories_df,
     timeseries_df,
@@ -579,3 +582,94 @@ def test_resample_linear():
             },
         )
     )
+
+
+# a handful of points spread over a few hours / a few years, so minute, hour,
+# month, quarter and year bins all stay well under MAX_RESAMPLE_ROWS
+_intraday_df = pd.DataFrame(
+    index=pd.to_datetime(
+        ["2019-01-01 00:00", "2019-01-01 00:05", "2019-01-01 01:30", "2019-01-01 03:10"]
+    ),
+    data={"y": [1.0, 2.0, 3.0, 4.0]},
+)
+_multiyear_df = pd.DataFrame(
+    index=pd.to_datetime(["2019-01-15", "2019-03-31", "2020-06-01", "2021-12-31"]),
+    data={"y": [1.0, 2.0, 3.0, 4.0]},
+)
+
+
+@pytest.mark.parametrize(
+    "legacy_rule, modern_rule, df",
+    [
+        # every legacy choice offered by the shared Resample control
+        ("1T", "1min", _intraday_df),
+        ("1H", "1h", _intraday_df),
+        ("1M", "1ME", _multiyear_df),
+        ("1AS", "1YS", _multiyear_df),
+        ("1A", "1YE", _multiyear_df),
+        # other aliases pandas 3 dropped
+        ("1S", "1s", _intraday_df),
+        ("1Y", "1YE", _multiyear_df),
+        ("1Q", "1QE", _multiyear_df),
+        ("1BM", "1BME", _multiyear_df),
+        # multipliers
+        ("15T", "15min", _intraday_df),
+        ("2H", "2h", _intraday_df),
+        ("3M", "3ME", _multiyear_df),
+        # anchored
+        ("2A-DEC", "2YE-DEC", _multiyear_df),
+        ("Q-JAN", "QE-JAN", _multiyear_df),
+        ("AS-JUL", "YS-JUL", _multiyear_df),
+    ],
+)
+def test_resample_accepts_legacy_rules(
+    legacy_rule: str, modern_rule: str, df: pd.DataFrame
+) -> None:
+    """Legacy pandas aliases resample exactly like their pandas 3 names."""
+    post_df = pp.resample(df=df, rule=legacy_rule, method="sum")
+    expected = df.resample(modern_rule).sum()
+    assert not post_df.empty
+    pd.testing.assert_frame_equal(post_df, expected)
+
+
+@pytest.mark.parametrize(
+    "rule, df",
+    # control choices that were never deprecated, plus modern aliases whose
+    # unit contains a legacy alias ("MS", "ME") and must not be rewritten
+    [
+        ("1D", _multiyear_df),
+        ("7D", _multiyear_df),
+        ("1MS", _multiyear_df),
+        ("1ME", _multiyear_df),
+        ("1YS", _multiyear_df),
+        ("1YE-DEC", _multiyear_df),
+        ("1QE", _multiyear_df),
+        ("1W", _multiyear_df),
+        ("1min", _intraday_df),
+        ("1h", _intraday_df),
+        ("1s", _intraday_df),
+    ],
+)
+def test_resample_keeps_modern_rules(rule: str, df: pd.DataFrame) -> None:
+    post_df = pp.resample(df=df, rule=rule, method="sum")
+    pd.testing.assert_frame_equal(post_df, df.resample(rule).sum())
+
+
+@pytest.mark.parametrize(
+    "rule, expected",
+    [
+        ("1T", "1min"),
+        ("1H", "1h"),
+        ("1M", "1ME"),
+        ("1AS", "1YS"),
+        ("1A", "1YE"),
+        ("2A-DEC", "2YE-DEC"),
+        ("SM-15", "SME-15"),
+        ("1MS", "1MS"),
+        ("1ME", "1ME"),
+        ("1min", "1min"),
+        ("1D2h", "1D2h"),
+    ],
+)
+def test_normalize_resample_rule(rule: str, expected: str) -> None:
+    assert normalize_resample_rule(rule) == expected

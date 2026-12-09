@@ -52,6 +52,7 @@ import {
   EncryptedExtraField,
   FileEncryptedExtraFields,
   Filter,
+  ImportError,
   TableTab,
 } from './types';
 
@@ -606,22 +607,38 @@ export const getEncryptedExtraFieldsNeeded = (
           .map((e: string) => {
             const match = e.match(ENCRYPTED_EXTRA_FIELD_REGEX);
             if (!match) return null;
-            const path = match[1];
+            const [, path] = match;
             return { path, label: match[2] || path };
           })
           .filter(Boolean) as EncryptedExtraField[],
       })),
   );
 
+// Key of a failed import's `extra` listing the fields the server does not
+// recognise, beside the per-file keys and `issue_codes`.
+const UNKNOWN_FIELDS_KEY = 'unknown_fields';
+
+const NON_FILE_EXTRA_KEYS = new Set(['issue_codes', UNKNOWN_FIELDS_KEY]);
+
+/**
+ * Lists the fields a failed import does not recognise, as `<file>: <field path>`.
+ */
+export const getUnknownFields = (errors: ImportError[]): string[] =>
+  errors.flatMap(
+    error => (error.extra?.[UNKNOWN_FIELDS_KEY] as string[] | undefined) ?? [],
+  );
+
 export const hasTerminalValidation = (errors: Record<string, any>[]) =>
   errors.some(error => {
-    const noIssuesCodes = Object.entries(error.extra || {}).filter(
-      ([key]) => key !== 'issue_codes',
+    const extra = error.extra || {};
+    const fileErrors = Object.entries(extra).filter(
+      ([key]) => !NON_FILE_EXTRA_KEYS.has(key),
     );
 
-    if (noIssuesCodes.length === 0) return true;
+    // Unknown fields alone are fixable: the user can choose to skip them.
+    if (fileErrors.length === 0) return !(UNKNOWN_FIELDS_KEY in extra);
 
-    return !noIssuesCodes.every(
+    return !fileErrors.every(
       ([, payload]) =>
         isNeedsPassword(payload) ||
         isAlreadyExists(payload) ||

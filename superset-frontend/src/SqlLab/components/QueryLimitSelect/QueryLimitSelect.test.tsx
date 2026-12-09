@@ -109,9 +109,7 @@ test('renders dropdown select', async () => {
     { maxRow: 50000 },
     mockStore(initialState),
   );
-  const dropdown = baseElement.getElementsByClassName(
-    'ant-dropdown-trigger',
-  )[0];
+  const [dropdown] = baseElement.getElementsByClassName('ant-dropdown-trigger');
 
   await userEvent.click(dropdown);
   await waitFor(() => expect(getByRole('menu')).toBeInTheDocument());
@@ -131,9 +129,7 @@ test('renders dropdown select correctly when maxRow is less than 10', async () =
     { maxRow: 5 },
     mockStore(initialState),
   );
-  const dropdown = baseElement.getElementsByClassName(
-    'ant-dropdown-trigger',
-  )[0];
+  const [dropdown] = baseElement.getElementsByClassName('ant-dropdown-trigger');
 
   await userEvent.click(dropdown);
   await waitFor(() => expect(getByRole('menu')).toBeInTheDocument());
@@ -151,9 +147,7 @@ test('renders dropdown select correctly when maxRow is a multiple of 10', async 
     { maxRow: 10000 },
     mockStore(initialState),
   );
-  const dropdown = baseElement.getElementsByClassName(
-    'ant-dropdown-trigger',
-  )[0];
+  const [dropdown] = baseElement.getElementsByClassName('ant-dropdown-trigger');
 
   await userEvent.click(dropdown);
   await waitFor(() => expect(getByRole('menu')).toBeInTheDocument());
@@ -172,9 +166,7 @@ test('dispatches QUERY_EDITOR_SET_QUERY_LIMIT action on dropdown menu click', as
   const store = mockStore(initialState);
   const expectedIndex = 1;
   const { baseElement, getAllByRole, getByRole } = setup({}, store);
-  const dropdown = baseElement.getElementsByClassName(
-    'ant-dropdown-trigger',
-  )[0];
+  const [dropdown] = baseElement.getElementsByClassName('ant-dropdown-trigger');
 
   await userEvent.click(dropdown);
   await waitFor(() => expect(getByRole('menu')).toBeInTheDocument());

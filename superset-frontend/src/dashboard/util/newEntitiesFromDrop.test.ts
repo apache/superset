@@ -44,7 +44,7 @@ test('should return a new Entity of appropriate type, and add it to the drop tar
     } as unknown as DashboardComponentMap,
   });
 
-  const newId = result.a.children[0];
+  const [newId] = result.a.children;
   expect(result.a.children).toHaveLength(1);
   expect(Object.keys(result)).toHaveLength(2);
   expect(result[newId].type).toBe(CHART_TYPE);
@@ -67,8 +67,8 @@ test('should create Tab AND Tabs components if the drag entity is Tabs', () => {
     } as unknown as DashboardComponentMap,
   });
 
-  const newTabsId = result.a.children[0];
-  const newTabId = result[newTabsId].children[0];
+  const [newTabsId] = result.a.children;
+  const [newTabId] = result[newTabsId].children;
 
   expect(result.a.children).toHaveLength(1);
   expect(Object.keys(result)).toHaveLength(3);
@@ -93,8 +93,8 @@ test('should create a Row if the drag entity should be wrapped in a row', () => 
     } as unknown as DashboardComponentMap,
   });
 
-  const newRowId = result.a.children[0];
-  const newChartId = result[newRowId].children[0];
+  const [newRowId] = result.a.children;
+  const [newChartId] = result[newRowId].children;
 
   expect(result.a.children).toHaveLength(1);
   expect(Object.keys(result)).toHaveLength(3);
