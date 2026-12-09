@@ -82,12 +82,14 @@ type ChartSetup = { status: string | null; alert?: string; start?: number };
 function makeState({
   layout = flatLayout,
   activeTabs = [],
+  directPathToChild,
   charts = {},
   hydrated = true,
   names = {},
 }: {
   layout?: DashboardLayout;
   activeTabs?: string[];
+  directPathToChild?: string[];
   charts?: Record<number, ChartSetup>;
   hydrated?: boolean;
   names?: Record<number, string>;
@@ -95,7 +97,7 @@ function makeState({
   return {
     dashboardInfo: { id: hydrated ? 10 : undefined },
     dashboardLayout: { past: [], present: layout, future: [] },
-    dashboardState: { activeTabs },
+    dashboardState: { activeTabs, directPathToChild },
     charts: Object.fromEntries(
       Object.entries(charts).map(([id, { status, alert, start }]) => [
         id,
@@ -359,6 +361,95 @@ test('summarizeLoadState is failed when a filter the dashboard waits on fails', 
   expect(summarizeLoadState(requiredFirst(undefined)).status).toBe('failed');
   // It already has a value, so the dashboard rendered; just skip the filter.
   expect(summarizeLoadState(requiredFirst(['CA'])).status).toBe('ready');
+});
+
+test('summarizeLoadState does not wait for a filter scoped only to hidden charts', () => {
+  // Tab B is open; a filter scoped only to chart 1 (in tab A) is never applied.
+  const loaded = makeState({
+    layout: tabbedLayout,
+    activeTabs: ['TAB-B'],
+    charts: { 2: { status: 'success' } },
+  });
+  const scopedTo = (chartsInScope: number[]) => {
+    const state = withFilter(loaded, ['CA']);
+    Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+      chartsInScope,
+    });
+    return state;
+  };
+  expect(summarizeLoadState(scopedTo([1])).status).toBe('ready');
+  expect(summarizeLoadState(scopedTo([2])).status).toBe('loading');
+});
+
+test('summarizeLoadState is failed when the filter bar is off and a requiredFirst filter has no value', () => {
+  // Nothing will ever pick the first value, so the dashboard never renders.
+  const state = withFilter(
+    makeState({ charts: { 1: { status: 'success' } } }),
+    undefined,
+  );
+  Object.assign(state.nativeFilters.filters['NATIVE_FILTER-1'], {
+    requiredFirst: true,
+    filterType: 'filter_select',
+  });
+  expect(summarizeLoadState({ ...state, filterBarHidden: true }).status).toBe(
+    'failed',
+  );
+});
+
+// Tabs with nested tabs inside tab B. Unlike tabbedLayout, each tab bar lists
+// its tabs in `children`, which the hidden-tab-bar fallback reads.
+//   TAB-A ── chart 1
+//   TAB-B
+//   ├── TAB-B1 ── chart 2
+//   └── TAB-B2 ── chart 3
+const nestedLayout: DashboardLayout = {
+  ...toLayout([
+    item('TAB-A', TAB_TYPE, ['ROOT_ID', 'TABS-1']),
+    item('TAB-B', TAB_TYPE, ['ROOT_ID', 'TABS-1']),
+    item('TAB-B1', TAB_TYPE, ['ROOT_ID', 'TABS-1', 'TAB-B', 'TABS-2']),
+    item('TAB-B2', TAB_TYPE, ['ROOT_ID', 'TABS-1', 'TAB-B', 'TABS-2']),
+    chart(1, ['ROOT_ID', 'TABS-1', 'TAB-A']),
+    chart(2, ['ROOT_ID', 'TABS-1', 'TAB-B', 'TABS-2', 'TAB-B1']),
+    chart(3, ['ROOT_ID', 'TABS-1', 'TAB-B', 'TABS-2', 'TAB-B2']),
+  ]),
+  'TABS-1': {
+    ...item('TABS-1', TABS_TYPE, ['ROOT_ID']),
+    children: ['TAB-A', 'TAB-B'],
+  },
+  'TABS-2': {
+    ...item('TABS-2', TABS_TYPE, ['ROOT_ID', 'TABS-1', 'TAB-B']),
+    children: ['TAB-B1', 'TAB-B2'],
+  },
+};
+
+test('summarizeLoadState uses the first tab when the tab bar is hidden', () => {
+  // hideTab leaves activeTabs empty; the dashboard shows tab A.
+  const state = makeState({
+    layout: nestedLayout,
+    charts: { 1: { status: 'success' }, 2: { status: 'loading' } },
+  });
+  expect(summarizeLoadState(state)).toEqual({
+    status: 'ready',
+    totalCharts: 1,
+    loadedCharts: 1,
+    failedCharts: 0,
+  });
+});
+
+test('summarizeLoadState counts a deep-linked nested tab when the tab bar is hidden', () => {
+  // Only the nested tab bar registers TAB-B2, but TAB-B is open too.
+  const state = makeState({
+    layout: nestedLayout,
+    activeTabs: ['TAB-B2'],
+    directPathToChild: ['ROOT_ID', 'TABS-1', 'TAB-B', 'TABS-2', 'TAB-B2'],
+    charts: { 3: { status: 'loading' } },
+  });
+  expect(summarizeLoadState(state)).toEqual({
+    status: 'loading',
+    totalCharts: 1,
+    loadedCharts: 0,
+    failedCharts: 0,
+  });
 });
 
 test('summarizeLoadState is failed when the dashboard failed to load', () => {

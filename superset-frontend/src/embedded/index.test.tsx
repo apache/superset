@@ -475,6 +475,33 @@ test('refresh during pending authentication does not misattribute size evidence'
   expect(mockGetMeWithRole).toHaveBeenCalledTimes(2);
 });
 
+// The dashboard never mounts when guest authentication fails, so the page
+// reports the failure itself.
+test('reports failed when guest authentication fails, and clears it on a retry', async () => {
+  // 64 = the emitLoadEvents bit of the SDK's uiConfig.
+  window.history.replaceState(null, '', '/?uiConfig=64');
+  mockGetMeWithRole.mockRejectedValue({ status: 401 });
+  require('./index');
+  await flush();
+  sendHandshake();
+
+  mockSwitchboard.handler!({ guestToken: 'token-1' });
+  await flush();
+  expect(mockLoadFailed.current).toBe(true);
+  expect(mockEmit).toHaveBeenCalledWith('observeDashboardLoad', {
+    status: 'failed',
+    totalCharts: 0,
+    loadedCharts: 0,
+    failedCharts: 0,
+  });
+
+  mockGetMeWithRole.mockResolvedValue({ result: { roles: {} } });
+  mockSwitchboard.handler!({ guestToken: 'token-2' });
+  await flush();
+  expect(mockLoadFailed.current).toBe(false);
+  window.history.replaceState(null, '', '/');
+});
+
 // Renders the embedded dashboard page component on its own. The real
 // createRoot is used because react-dom/client is mocked for index.tsx's own
 // bootstrap. React is required after jest.resetModules() so the renderer and

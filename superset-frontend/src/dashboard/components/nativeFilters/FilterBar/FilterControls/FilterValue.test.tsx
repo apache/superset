@@ -510,6 +510,33 @@ test('does not fetch data when inView is false if filter is filter_time even wit
   expect(mockRequestChartData).not.toHaveBeenCalled();
 });
 
+// A filter with a value that is not applied yet (empty extraFormData).
+const withPendingValue = (value: unknown, filterType = 'filter_select') => ({
+  ...createMockFilter({ filterType }),
+  dataMask: {
+    id: 'NATIVE_FILTER-1',
+    filterState: { value },
+    extraFormData: {},
+  },
+});
+
+test('fetches data when inView is false if the filter has a value to apply', () => {
+  mockRequestChartData.mockReturnValue(new Promise(() => {}));
+  renderFilterValue({ filter: withPendingValue(['CA']), inView: false });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+});
+
+test('does not fetch data when inView is false if a range filter was cleared', () => {
+  // [null, null] (e.g. from a cascade clear) has nothing to apply.
+  renderFilterValue({
+    filter: withPendingValue([null, null], 'filter_range'),
+    inView: false,
+  });
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
 test('does not render loading spinner when filter has no data source', () => {
   const filterWithoutDataSource = createMockFilter({
     targets: [{ column: { name: 'country' } }],

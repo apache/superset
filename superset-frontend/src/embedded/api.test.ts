@@ -229,6 +229,21 @@ test('markDashboardLoadFailed tells subscribers once, after the flag is set', ()
   });
 });
 
+test('clearDashboardLoadFailed resets the failure for a retried load', () => {
+  jest.isolateModules(() => {
+    const api = require('./api');
+    mockGetState.mockReturnValue({ dataMask: {} });
+    api.markDashboardLoadFailed();
+    const listener = jest.fn();
+    api.subscribeDashboardLoadFailed(listener);
+
+    api.clearDashboardLoadFailed();
+
+    expect(api.embeddedApi.getDashboardLoadState().status).toBe('loading');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
 test('subscribeDashboardLoadFailed returns an unsubscribe', () => {
   jest.isolateModules(() => {
     const api = require('./api');
