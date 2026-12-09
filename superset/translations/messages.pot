@@ -38,10 +38,6 @@ msgid " across web server processes."
 msgstr ""
 
 #, python-format
-msgid "%(async)s async submitted requests count as misses and have no query_ms."
-msgstr ""
-
-#, python-format
 msgid "%(chart)s: %(count)s miss repeats a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
 msgid_plural "%(chart)s: %(count)s misses repeat a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
 msgstr[0] ""
@@ -86,6 +82,24 @@ msgstr ""
 #, python-format
 msgid "%(count)s async miss is unpriced."
 msgid_plural "%(count)s async misses are unpriced."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s async read back is neither a hit nor a request."
+msgid_plural "%(count)s async read backs are neither hits nor requests."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s async submitted request counts as a miss and has no query_ms."
+msgid_plural "%(count)s async submitted requests count as misses and have no query_ms."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s avoidable miss costs about %(cost)s; without it the hit rate would be %(target)s instead of %(rate)s."
+msgid_plural "%(count)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -349,7 +363,7 @@ msgid "No dashboard refreshes faster than its charts' cache."
 msgstr ""
 
 #, python-format
-msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss, from %(timed)s timed misses on %(charts)s charts) and misses spent %(spent)s. %(avoidable)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s."
+msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss; timed misses: %(timed)s, on %(charts)s charts) and misses spent %(spent)s."
 msgstr ""
 
 #, python-format
@@ -402,7 +416,7 @@ msgid "Show inner box"
 msgstr ""
 
 #, python-format
-msgid "Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests; %(read_backs)s async read backs are neither hits nor requests."
+msgid "Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests."
 msgstr ""
 
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
@@ -412,11 +426,19 @@ msgid "The cached entry should still have been there: check for evictions in the
 msgstr ""
 
 #, python-format
+msgid "The chart inherits %(timeout)s s from its dataset, database or the cache default; applying this sets a chart-level value."
+msgstr ""
+
+#, python-format
 msgid "The read is capped at the newest %(cap)s log ids."
 msgstr ""
 
 #, python-format
 msgid "The read is capped at the newest %(limit)s rows."
+msgstr ""
+
+#, python-format
+msgid "The suggestion is capped at %(cap)s s (max_suggested_timeout)."
 msgstr ""
 
 #, python-format

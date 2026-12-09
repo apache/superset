@@ -296,8 +296,8 @@ hit rate (at least 20 requests), slow misses (p50 and p90 of `query_ms`, p90
 only with at least 10 timed misses), many distinct query payloads per chart, and
 forced refreshes well beyond what the cache timeout needs. The limits above
 (`min_requests`, `low_hit_rate`, `min_misses`, `min_p90_misses`, `slow_p90_ms`,
-`split_ratio`, `min_forces`, `force_factor`, `min_expired_misses` and
-`max_timeout_factor`) are keys of `DOCTOR_THRESHOLDS`.
+`split_ratio`, `min_forces`, `force_factor`, `min_expired_misses`,
+`max_timeout_factor` and `max_suggested_timeout`) are keys of `DOCTOR_THRESHOLDS`.
 
 Misses that repeat within the current timeout (avoidable misses) point to evictions or
 per-user cache keys, which a longer timeout does not fix, so that finding has no action.
@@ -306,12 +306,17 @@ When some repeats came after the cached result had expired, a separate info find
 to the 75th percentile of such gaps, in seconds, between a miss and the write of the same
 query payload before it, rounded up. It appears only with at least `min_expired_misses`
 (default 5) expired repeats, never raises the timeout by more than `max_timeout_factor`
-(default 4) times the current value, and is capped at 86,400 (one day); the message says when
-the cap applied and how many of the expired repeats the suggestion would have served. The
-action carries `current`, the timeout when scanned, so the apply step can refuse if it changed.
-Applying it means viewers can see data
-that old, so it is a choice for the chart's owner, not a fix. There is no action for a chart
-whose cache never expires or is disabled.
+(default 4) times the current value, and is capped at `max_suggested_timeout` (default 3,600,
+one hour); the message says which cap applied and how many of the expired repeats the
+suggestion would have served. Only misses logged after the chart's last change
+(`changed_on`) count, so data from before an applied change does not drive the next
+suggestion. The timeout in effect is resolved as core does: the chart, then its dataset,
+then its database, then the `DATA_CACHE_CONFIG` default. The action's `current` is the
+chart's own `cache_timeout` column, which is empty when the chart inherits, so the apply
+step can refuse if it changed; `effective` is the timeout in force, for display. For an
+inherited timeout the message says so, and applying sets a chart-level value. Applying it
+means viewers can see data that old, so it is a choice for the chart's owner, not a fix.
+There is no action for a chart whose cache never expires or is disabled.
 
 Engine time is `query_ms`, the time Superset spent fetching data, not the time
 the warehouse spent on the query. Requests with `async_submitted` have no
@@ -799,7 +804,8 @@ DOCTOR_THRESHOLDS = {
     # timed misses), distinct query payloads of `split_ratio` of its requests or
     # more, or `min_forces` forced refreshes and `force_factor` times its cache
     # expiries. A cache timeout is suggested from `min_expired_misses` expired
-    # repeats, at most `max_timeout_factor` times the current timeout.
+    # repeats logged after the chart's last change, at most `max_timeout_factor`
+    # times the current timeout and never above `max_suggested_timeout` seconds.
     "min_requests": 20,
     "low_hit_rate": 0.5,
     "min_misses": 5,
@@ -810,6 +816,7 @@ DOCTOR_THRESHOLDS = {
     "force_factor": 3,
     "min_expired_misses": 5,
     "max_timeout_factor": 4,
+    "max_suggested_timeout": 3600,
 }
 ```
 

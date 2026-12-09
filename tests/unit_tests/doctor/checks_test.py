@@ -714,6 +714,7 @@ def test_threshold_config_defaults_match_constants() -> None:
         "force_factor": usage.FORCE_FACTOR,
         "min_expired_misses": usage.MIN_EXPIRED_MISSES,
         "max_timeout_factor": usage.MAX_TIMEOUT_FACTOR,
+        "max_suggested_timeout": usage.MAX_SUGGESTED_TIMEOUT,
     }
 
 

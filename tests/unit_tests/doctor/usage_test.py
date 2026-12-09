@@ -70,8 +70,17 @@ def analyze(mocker: MockerFixture) -> Any:
     """Run the analysis on synthetic rows with a fixed clock."""
     mocker.patch.object(usage, "naive_utcnow", return_value=NOW)
     mocker.patch.object(usage, "event_logger", DBEventLogger())
-    chart_info = mocker.patch.object(
-        usage, "_chart_timeouts", return_value={1: DAY, 2: DAY}
+    # Tests give a timeout in seconds, or a full usage._Timeout.
+    chart_info = mocker.MagicMock(return_value={1: DAY, 2: DAY})
+    mocker.patch.object(
+        usage,
+        "_chart_timeouts",
+        side_effect=lambda ids: {
+            key: value
+            if isinstance(value, usage._Timeout)
+            else usage._Timeout(value, value, None)
+            for key, value in chart_info(ids).items()
+        },
     )
     mocker.patch.object(
         usage,
@@ -279,7 +288,7 @@ def test_cost_numbers(analyze: Any) -> None:
     assert totals["timed_misses"] == 5
     cost = _checks(findings)["usage_cost"]
     assert "saved about 4.0 s of engine time" in cost.message
-    assert "from 5 timed misses on 1 charts" in cost.message
+    assert "timed misses: 5, on 1 charts" in cost.message
     assert "2 avoidable misses cost about 5.0 s" in cost.message
     assert "would be 50% instead of 25%" in cost.message
     json.dumps(summary)
@@ -326,7 +335,44 @@ def test_expired_misses_suggest_the_p75_gap_with_current_in_action(
         "field": "cache_timeout",
         "value": 840,
         "current": 600,
+        "effective": 600,
     }
+
+
+def test_inherited_timeout_is_explained_and_current_is_the_own_column(
+    analyze: Any,
+) -> None:
+    analyze.chart_info.return_value = {1: usage._Timeout(None, 600, None)}
+    findings, _ = analyze(_gap_rows([11, 12, 13, 14, 15]))
+    expired = _checks(findings)["usage_expired_misses"]
+    assert "chart inherits 600 s from its dataset, database" in expired.message
+    assert expired.action["current"] is None
+    assert expired.action["effective"] == 600
+
+
+def test_only_misses_after_the_last_change_count(analyze: Any) -> None:
+    rows = _gap_rows([11, 12, 13, 14, 15])  # newest first, 65 min of gaps
+    analyze.chart_info.return_value = {
+        1: usage._Timeout(600, 600, NOW - timedelta(minutes=20))
+    }
+    findings, summary = analyze(rows)
+    assert "usage_expired_misses" not in _checks(findings)
+    assert summary["charts"][0]["suggested_timeout"] is None
+    analyze.chart_info.return_value = {
+        1: usage._Timeout(600, 600, NOW - timedelta(days=1))
+    }
+    assert "usage_expired_misses" in _checks(analyze(rows)[0])
+
+
+def test_hard_cap_is_named_in_the_message(analyze: Any, mocker: MockerFixture) -> None:
+    mocker.patch.dict(
+        current_app.config, {"DOCTOR_THRESHOLDS": {"max_suggested_timeout": 1000}}
+    )
+    analyze.chart_info.return_value = {1: 600}
+    findings, _ = analyze(_gap_rows([60] * 5))
+    expired = _checks(findings)["usage_expired_misses"]
+    assert expired.action["value"] == 1000
+    assert "capped at 1000 s (max_suggested_timeout)" in expired.message
 
 
 def test_expired_misses_need_a_minimum_count(analyze: Any) -> None:
@@ -364,8 +410,8 @@ def test_suggested_timeout() -> None:
     assert usage._suggested_timeout(chart, -1) is None  # cache disabled
     assert usage._suggested_timeout(usage._Chart(), 600) is None  # no gaps
     long = usage._Chart(misses_seen=[(10 * DAY, 1.0, False)] * 5)
-    assert usage._suggested_timeout(long, 40000) == DAY  # capped at one day
-    assert usage._suggested_timeout(long, DAY) is None
+    assert usage._suggested_timeout(long, 1000) == 3600  # capped at one hour
+    assert usage._suggested_timeout(long, 3600) is None
 
 
 def test_thresholds_come_from_config(analyze: Any, mocker: MockerFixture) -> None:
@@ -455,20 +501,27 @@ def test_read_events_newest_first_within_window(
     assert (len(events), first_id) == (2, 4)  # only ids 4 and 5 are scanned
 
 
-def test_chart_timeouts_resolve_chart_then_dataset_then_default(
+def test_chart_timeouts_resolve_chart_dataset_database_then_default(
     mocker: MockerFixture,
 ) -> None:
     query = mocker.patch.object(usage.db.session, "query")
-    query.return_value.outerjoin.return_value.filter.return_value = [
-        (1, 60, None),
-        (2, None, 120),
-        (3, None, None),
+    changed = NOW - timedelta(days=2)
+    query.return_value.outerjoin.return_value.outerjoin.return_value.filter.return_value = [  # noqa: E501
+        (1, 60, changed, None, 500),
+        (2, None, changed, 120, 500),
+        (3, None, changed, None, None),
+        (4, None, changed, None, 500),
     ]
     mocker.patch.dict(
         current_app.config,
         {"DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": 300}},
     )
-    assert usage._chart_timeouts([1, 2, 3]) == {1: 60, 2: 120, 3: 300}
+    assert usage._chart_timeouts([1, 2, 3, 4]) == {
+        1: usage._Timeout(60, 60, changed),
+        2: usage._Timeout(None, 120, changed),
+        3: usage._Timeout(None, 300, changed),
+        4: usage._Timeout(None, 500, changed),  # inherited from the database
+    }
     # The query must select columns, not the SqlaTable.cache_timeout property.
     assert all(hasattr(arg, "__clause_element__") for arg in query.call_args.args)
 

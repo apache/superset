@@ -1743,8 +1743,9 @@ DOCTOR_THRESHOLDS: dict[str, Any] = {
     # takes `slow_p90_ms` ms or more (from `min_p90_misses` timed misses), its
     # distinct query payloads are `split_ratio` of its requests or more, or it
     # is forced `min_forces` times and `force_factor` times per cache expiry.
-    # A cache timeout is suggested from `min_expired_misses` expired repeats, at
-    # most `max_timeout_factor` times the current timeout.
+    # A cache timeout is suggested from `min_expired_misses` expired repeats
+    # logged after the chart's last change, at most `max_timeout_factor` times
+    # the current timeout and never above `max_suggested_timeout` seconds.
     "min_requests": 20,
     "low_hit_rate": 0.5,
     "min_misses": 5,
@@ -1755,6 +1756,7 @@ DOCTOR_THRESHOLDS: dict[str, Any] = {
     "force_factor": 3,
     "min_expired_misses": 5,
     "max_timeout_factor": 4,
+    "max_suggested_timeout": 3600,
 }
 
 # Cache timeout (in seconds) specifically for native dashboard filter option queries.

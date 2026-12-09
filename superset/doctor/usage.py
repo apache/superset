@@ -49,7 +49,8 @@ from superset.utils.log import DBEventLogger
 OK, INFO, WARN = "ok", "info", "warn"
 
 # Defaults of the DOCTOR_THRESHOLDS keys min_requests, low_hit_rate, min_misses,
-# min_p90_misses, slow_p90_ms, split_ratio, min_forces and force_factor. The log
+# min_p90_misses, slow_p90_ms, split_ratio, min_forces, force_factor,
+# min_expired_misses, max_timeout_factor and max_suggested_timeout. The log
 # scan cap is events.SCAN_CAP.
 MIN_REQUESTS = 20  # requests a chart needs before its hit rate is judged
 LOW_HIT_RATE = 0.5
@@ -59,7 +60,7 @@ SLOW_P90_MS = 5000
 SPLIT_RATIO = 0.5  # distinct query payloads per request
 MIN_FORCES = 10
 FORCE_FACTOR = 3  # forced refreshes per cache expiry in the window
-MAX_SUGGESTED_TIMEOUT = 86400  # seconds; a longer cache timeout is not suggested
+MAX_SUGGESTED_TIMEOUT = 3600  # seconds; a longer cache timeout is not suggested
 MIN_EXPIRED_MISSES = 5  # expired repeats needed before a timeout is suggested
 MAX_TIMEOUT_FACTOR = 4  # a suggestion is at most this times the current timeout
 TOP_CHARTS = 20  # charts reported, costliest first; names are loaded for these only
@@ -88,6 +89,8 @@ class _Chart:
     legacy_hits: int = 0  # hits older than the first marked read back
     legacy_async: int = 0  # async submissions older than the first marked read back
     forced: int = 0
+    # When each miss in misses_seen was logged.
+    miss_times: list[datetime] = field(default_factory=list)
     # One (seconds since the same payload was last written, query_ms, async) per
     # miss; async submissions have no query_ms, forced misses no gap.
     misses_seen: list[tuple[float | None, float | None, bool]] = field(
@@ -173,24 +176,35 @@ def _clean(name: str | None) -> str:
     return "".join(c for c in name or "" if c.isprintable())[:80]
 
 
-def _chart_timeouts(chart_ids: list[int]) -> dict[int, int | None]:
-    """Effective cache timeout of each chart, from two columns per chart."""
+class _Timeout(NamedTuple):
+    """A chart's cache timeout: its own column, the one in effect, last change."""
+
+    own: int | None  # the chart's cache_timeout column; None when it inherits
+    effective: int | None  # chart, dataset, database, then the cache default
+    changed_on: datetime | None
+
+
+def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
+    """Own and effective cache timeout of each chart, in the order core uses."""
     # Imported here: the CLI imports this module before the app is set up.
     from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
     from superset.models.slice import Slice
 
     config = current_app.config
     default = (config.get("DATA_CACHE_CONFIG") or {}).get("CACHE_DEFAULT_TIMEOUT")
     if default is None:
         default = config.get("CACHE_DEFAULT_TIMEOUT")
-    timeouts: dict[int, int | None] = {}
+    timeouts: dict[int, _Timeout] = {}
     for start in range(0, len(chart_ids), ID_CHUNK):
-        for chart_id, chart_timeout, table_timeout in (
+        for chart_id, own, changed_on, table_timeout, database_timeout in (
             db.session.query(
                 Slice.id,
                 Slice.cache_timeout,
+                Slice.changed_on,
                 # SqlaTable.cache_timeout is a property; the column is private
                 SqlaTable._cache_timeout,  # noqa: SLF001
+                Database.cache_timeout,
             )
             .outerjoin(
                 SqlaTable,
@@ -199,10 +213,14 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, int | None]:
                     Slice.datasource_type == "table",
                 ),
             )
+            .outerjoin(Database, SqlaTable.database_id == Database.id)
             .filter(Slice.id.in_(chart_ids[start : start + ID_CHUNK]))
         ):
-            timeout = chart_timeout if chart_timeout is not None else table_timeout
-            timeouts[chart_id] = default if timeout is None else timeout
+            effective = next(
+                (t for t in (own, table_timeout, database_timeout) if t is not None),
+                default,
+            )
+            timeouts[chart_id] = _Timeout(own, effective, changed_on)
     return timeouts
 
 
@@ -267,6 +285,7 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
             is_async = event.kind == "async"
             chart.legacy_async += is_async and legacy
             chart.misses_seen.append((gap, event.ms, is_async))
+            chart.miss_times.append(event.dttm)
         chart.forced += event.forced
         if event.dashboard_id is not None:
             chart.dashboards.add(event.dashboard_id)
@@ -278,34 +297,54 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
     return charts, skipped
 
 
-def _expired_gaps(chart: _Chart, timeout: int | None) -> list[float]:
-    """Gaps since the last write of a repeated query that exceed the timeout."""
+def _expired_gaps(
+    chart: _Chart, timeout: int | None, since: datetime | None = None
+) -> list[float]:
+    """
+    Gaps since the last write of a repeated query that exceed the timeout, for
+    misses logged after ``since`` (the chart's last change) when it is given.
+    """
     if not timeout or timeout < 0:
         return []
-    return [gap for gap, _ms, _async in chart.misses_seen if gap and gap > timeout]
+    gaps = [gap for gap, _ms, _async in chart.misses_seen]
+    if since is not None:
+        # None for the misses logged before the change
+        gaps = [
+            gap if logged > since else None
+            for gap, logged in zip(gaps, chart.miss_times, strict=True)
+        ]
+    return [gap for gap in gaps if gap and gap > timeout]
 
 
-def _suggested_timeout(chart: _Chart, timeout: int | None) -> int | None:
+def _suggested_timeout(
+    chart: _Chart, timeout: int | None, since: datetime | None = None
+) -> int | None:
     """
     A cache timeout, in seconds, that would have served most repeats of a query
     the chart missed after its cached result expired: the 75th percentile of
     those gaps, rounded up, raised by at most ``max_timeout_factor`` times the
-    current timeout per step and never above ``MAX_SUGGESTED_TIMEOUT``. ``None``
+    current timeout per step and never above ``max_suggested_timeout``. Only
+    misses logged after ``since``, the chart's last change, count. ``None``
     with fewer than ``min_expired_misses`` expired misses, when the cap leaves
     no increase, or when the cache never expires or is disabled.
     """
-    gaps = _expired_gaps(chart, timeout)
+    gaps = _expired_gaps(chart, timeout, since)
     if not timeout or len(gaps) < threshold("min_expired_misses", MIN_EXPIRED_MISSES):
         return None
     cap = min(
         timeout * threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
-        MAX_SUGGESTED_TIMEOUT,
+        threshold("max_suggested_timeout", MAX_SUGGESTED_TIMEOUT),
     )
     needed = min(math.ceil(_percentile(gaps, 0.75)), cap)
     return needed if needed > timeout else None
 
 
-def _cost(chart: _Chart, timeout: int | None, min_ttl: int = 0) -> dict[str, Any]:
+def _cost(
+    chart: _Chart,
+    timeout: int | None,
+    min_ttl: int = 0,
+    changed_on: datetime | None = None,
+) -> dict[str, Any]:
     """
     Engine time spent on misses, saved by hits (estimated as hits times the
     chart's median timed miss) and lost to avoidable misses: misses that repeat
@@ -339,7 +378,7 @@ def _cost(chart: _Chart, timeout: int | None, min_ttl: int = 0) -> dict[str, Any
         "target_hit_rate": (chart.effective_hits + len(avoidable)) / chart.requests
         if chart.requests
         else 0.0,
-        "suggested_timeout": _suggested_timeout(chart, timeout),
+        "suggested_timeout": _suggested_timeout(chart, timeout, changed_on),
     }
 
 
@@ -347,11 +386,12 @@ def _chart_findings(  # noqa: C901
     chart_id: int,
     chart: _Chart,
     name: str,
-    timeout: int | None,
+    info: _Timeout,
     cost: dict[str, Any],
     covered: timedelta,
     titles: dict[int, str],
 ) -> list[Result]:
+    timeout = info.effective
     min_requests = threshold("min_requests", MIN_REQUESTS)
     min_misses = threshold("min_misses", MIN_MISSES)
     listed = sorted(chart.dashboards)[:MAX_DASHBOARDS]
@@ -468,7 +508,7 @@ def _chart_findings(  # noqa: C901
 
     suggested = cost["suggested_timeout"]
     if suggested is not None:
-        gaps = _expired_gaps(chart, timeout)
+        gaps = _expired_gaps(chart, timeout, info.changed_on)
         served = sum(1 for gap in gaps if gap <= suggested)
         message = ngettext(
             "%(chart)s: %(total)s miss repeats a query whose cached result "
@@ -487,10 +527,24 @@ def _chart_findings(  # noqa: C901
             suggested=suggested,
         )
         if math.ceil(_percentile(gaps, 0.75)) > suggested:
+            hard_cap = threshold("max_suggested_timeout", MAX_SUGGESTED_TIMEOUT)
+            message += " " + (
+                _(
+                    "The suggestion is capped at %(cap)s s (max_suggested_timeout).",
+                    cap=hard_cap,
+                )
+                if suggested == hard_cap
+                else _(
+                    "The suggestion is capped at %(factor)sx the current "
+                    "timeout; run again after it settles.",
+                    factor=threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
+                )
+            )
+        if info.own is None:
             message += " " + _(
-                "The suggestion is capped at %(factor)sx the current timeout; "
-                "run again after it settles.",
-                factor=threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
+                "The chart inherits %(timeout)s s from its dataset, database or "
+                "the cache default; applying this sets a chart-level value.",
+                timeout=seconds,
             )
         findings.append(
             Result(
@@ -509,7 +563,8 @@ def _chart_findings(  # noqa: C901
                     "object_id": chart_id,
                     "field": "cache_timeout",
                     "value": suggested,
-                    "current": timeout,
+                    "current": info.own,
+                    "effective": timeout,
                 },
             )
         )
@@ -781,16 +836,23 @@ def analyze_usage(  # noqa: C901
         )
     message += " " + _(
         "Skipped %(no_details)s without cache details, %(no_chart)s without a "
-        "saved chart and %(not_data)s non-data requests; %(read_backs)s async "
-        "read backs are neither hits nor requests.",
+        "saved chart and %(not_data)s non-data requests.",
         no_details=skipped["no_details"],
         no_chart=skipped["no_chart"],
         not_data=skipped["not_data"],
-        read_backs=skipped["read_backs"],
     )
-    message += " " + _(
-        "%(async)s async submitted requests count as misses and have no query_ms.",
-        **{"async": sum(c.async_submitted for c in charts.values())},
+    message += " " + ngettext(
+        "%(count)s async read back is neither a hit nor a request.",
+        "%(count)s async read backs are neither hits nor requests.",
+        skipped["read_backs"],
+        count=skipped["read_backs"],
+    )
+    submitted = sum(c.async_submitted for c in charts.values())
+    message += " " + ngettext(
+        "%(count)s async submitted request counts as a miss and has no query_ms.",
+        "%(count)s async submitted requests count as misses and have no query_ms.",
+        submitted,
+        count=submitted,
     )
     findings.append(
         Result(
@@ -801,28 +863,37 @@ def analyze_usage(  # noqa: C901
         )
     )
 
-    # Timeouts are two columns per chart, in chunks; names only for the top ones.
+    # Timeouts are a few columns per chart, in chunks; names only for the top ones.
     found = _chart_timeouts(list(charts)) if charts else {}
-    timeouts = {chart_id: found.get(chart_id) for chart_id in charts}
+    timeouts = {
+        chart_id: found.get(chart_id, _Timeout(None, None, None)) for chart_id in charts
+    }
     min_ttl = current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL") or 0
     costs = {
-        chart_id: _cost(chart, timeouts[chart_id], min_ttl)
+        chart_id: _cost(
+            chart, timeouts[chart_id].effective, min_ttl, timeouts[chart_id].changed_on
+        )
         for chart_id, chart in charts.items()
     }
     totals = _totals(charts, costs)
     if charts:
         message = _(
             "Over %(days)s days, cache hits saved about %(saved)s of engine time "
-            "(estimate: each chart's hits x its median miss, from %(timed)s "
-            "timed misses on %(charts)s charts) and misses spent %(spent)s. "
-            "%(avoidable)s avoidable misses cost about %(cost)s; without them "
-            "the hit rate would be %(target)s instead of %(rate)s.",
+            "(estimate: each chart's hits x its median miss; timed misses: "
+            "%(timed)s, on %(charts)s charts) and misses spent %(spent)s.",
             days=f"{covered.total_seconds() / 86400:.1f}",
             saved=_seconds(totals["saved_ms"]),
             timed=totals["timed_misses"],
             charts=totals["saved_ms_charts"],
             spent=_seconds(totals["spent_ms"]),
-            avoidable=totals["avoidable_misses"],
+        )
+        message += " " + ngettext(
+            "%(count)s avoidable miss costs about %(cost)s; without it the hit "
+            "rate would be %(target)s instead of %(rate)s.",
+            "%(count)s avoidable misses cost about %(cost)s; without them the "
+            "hit rate would be %(target)s instead of %(rate)s.",
+            totals["avoidable_misses"],
+            count=totals["avoidable_misses"],
             cost=_seconds(totals["avoidable_ms"]),
             target=f"{totals['target_hit_rate']:.0%}",
             rate=f"{totals['hit_rate']:.0%}",
@@ -862,7 +933,7 @@ def analyze_usage(  # noqa: C901
     attention = []
     candidates = 0
     for chart_id in top:
-        chart, cost, timeout = charts[chart_id], costs[chart_id], timeouts[chart_id]
+        chart, cost, info = charts[chart_id], costs[chart_id], timeouts[chart_id]
         name = names.get(chart_id, "(deleted)")
         chart_findings = []
         if (
@@ -873,7 +944,7 @@ def analyze_usage(  # noqa: C901
         ):
             candidates += 1
             chart_findings = _chart_findings(
-                chart_id, chart, name, timeout, cost, covered, titles
+                chart_id, chart, name, info, cost, covered, titles
             )
         attention.extend(chart_findings)
         summary["charts"].append(
@@ -892,7 +963,8 @@ def analyze_usage(  # noqa: C901
                 else None,
                 "distinct_payloads": len(chart.payloads),
                 "users": len(chart.users),
-                "cache_timeout": timeout,
+                "cache_timeout": info.effective,
+                "own_cache_timeout": info.own,
                 **{
                     key: round(value, 3 if key == "target_hit_rate" else 1)
                     if isinstance(value, float)
