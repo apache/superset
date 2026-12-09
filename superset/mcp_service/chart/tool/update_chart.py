@@ -340,8 +340,14 @@ def _map_replacement_config(
     saved_plugin: ChartTypePlugin | None = plugin_for_viz_type(
         existing_form_data.get("viz_type")
     )
+    mapping_config = (
+        saved_plugin.prepare_update_mapping(parsed_config)
+        if saved_plugin is not None
+        and saved_plugin.chart_type == parsed_config.chart_type
+        else parsed_config
+    )
     new_form_data: dict[str, Any] = map_config_to_form_data(
-        parsed_config,
+        mapping_config,
         dataset_id=effective_dataset_id,
         include_disabled=(
             saved_plugin is not None

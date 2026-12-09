@@ -449,6 +449,10 @@ class ChartTypePlugin(Protocol):
         """Complete a partial update config from the saved form_data."""
         ...
 
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Separate merge-only instructions from a same-type config's fresh mapping."""
+        ...
+
     def merge_update_form_data(
         self,
         existing_form_data: dict[str, Any],
@@ -692,6 +696,10 @@ class BaseChartPlugin:
         *,
         dataset_rebind: bool,
     ) -> Any:
+        return config
+
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Keep ordinary configs unchanged before mapping a same-type update."""
         return config
 
     def merge_update_form_data(

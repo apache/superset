@@ -3475,6 +3475,19 @@ class MixedTimeseriesChartConfig(BaseChartConfig):
             "including [] or null, overrides Query A during native round trips."
         ),
     )
+    time_range: str | None = Field(
+        None,
+        max_length=1000,
+        description="Update only Query A's existing temporal filter. Requires an "
+        "unambiguous saved binding and independent B filters; not a chart-wide range.",
+    )
+
+    @field_validator("time_range")
+    @classmethod
+    def validate_primary_time_range(cls, value: str | None) -> str | None:
+        """Use the shared time-range parser for primary Mixed updates."""
+        return validate_time_range(value)
+
     time_range_b: str | None = None
     granularity_sqla_b: str | None = None
     time_grain_sqla_b: TimeGrain | None = None

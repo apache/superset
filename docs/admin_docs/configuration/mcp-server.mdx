@@ -2921,6 +2921,17 @@ unless a time control is explicitly changed. Changing chart type uses the existi
 bounded cross-visualization merge, not the same-type fidelity guarantee. New metric
 labels can naturally produce new series colors; no color remapping is invented.
 
+For a same-type saved Mixed chart update or copy, `config.time_range` edits only
+Query A's existing temporal-filter comparator; it is not a chart-wide date range.
+Query B's independent range remains unchanged unless explicitly edited with
+`time_range_b`. The primary edit is refused when the saved query-level range or
+time-column override would defeat it, when B would inherit the change, or when
+no existing A filter can be selected unambiguously. Use Explore for those cases.
+`null` or `"No filter"` clears A's comparator and may fail ordinary Time Comparison
+validation, which requires an enclosed range. Fresh-chart creation does not have
+a saved A filter to edit. Changing only `time_grain` preserves the saved time
+binding and both queries' windows.
+
 Both preview and save require Chart write capability, normal source visibility
 and datasource access; source editorship is not additionally required. Only table
 datasets and semantic views are supported, as for creation. Semantic overrides

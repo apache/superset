@@ -25,6 +25,7 @@ generation that can be used by both generate_chart and generate_explore_link too
 import logging
 import math
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, cast, Dict, TYPE_CHECKING
 
@@ -2742,6 +2743,55 @@ def _retain_axis_time_binding(
             merged.pop(key, None)
 
 
+def _apply_mixed_primary_time_range(
+    existing: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> None:
+    """Edit one existing A comparator only when its effective bounds stay A-only."""
+    if "time_range" not in config.model_fields_set:
+        return
+    from superset.common.form_data_query_context import (
+        retain_mixed_timeseries_secondary_form_data,
+    )
+    from superset.mcp_service.utils.tool_errors import MCPValidationError
+
+    guidance = (
+        "Cannot apply an A-only time_range to this saved binding. "
+        "Use a full configuration in Explore."
+    )
+    # Query-level bounds override every predicate, while an explicit time
+    # column makes the factory remove the axis predicate. Neither can be
+    # repaired by a comparator-only edit.
+    if any(
+        merged.get(key)
+        for key in ("time_range", "since", "until", "granularity", "granularity_sqla")
+    ) or (merged.get("extra_form_data") or {}).get("time_range"):
+        raise MCPValidationError(guidance)
+    temporal = [
+        f for f in existing.get("adhoc_filters", []) or [] if _is_temporal_filter(f)
+    ]
+    subject = existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT) or existing.get("x_axis")
+    matches = [f for f in temporal if f.get("subject") == subject]
+    if not matches and len(temporal) == 1:
+        matches = temporal
+    if len(matches) != 1:
+        raise MCPValidationError(guidance)
+    subject = matches[0]["subject"]
+    filters = deepcopy(merged.get("adhoc_filters") or [])
+    targets = [
+        f for f in filters if _is_temporal_filter(f) and f.get("subject") == subject
+    ]
+    if len(targets) != 1:
+        raise MCPValidationError(guidance)
+    secondary_before = retain_mixed_timeseries_secondary_form_data(merged)
+    targets[0]["comparator"] = config.time_range or NO_TIME_RANGE
+    candidate = {**merged, "adhoc_filters": filters}
+    if retain_mixed_timeseries_secondary_form_data(candidate) != secondary_before:
+        raise MCPValidationError(guidance)
+    merged["adhoc_filters"] = filters
+
+
 def finalize_mixed_timeseries_update_form_data(  # noqa: C901
     existing: Mapping[str, Any],
     mapped: Mapping[str, Any],
@@ -2762,6 +2812,7 @@ def finalize_mixed_timeseries_update_form_data(  # noqa: C901
             if key not in fields_set:
                 merged[key] = None
     _retain_mixed_temporal_filters(existing, mapped, merged, config)
+    _apply_mixed_primary_time_range(existing, merged, config)
     primary_families: tuple[tuple[set[str], set[str]], ...] = (
         ({"group_by"}, {"columns", "series_columns", "series"}),
         (
@@ -2820,7 +2871,7 @@ def _retain_mixed_temporal_filters(  # noqa: C901
             bool(suffix) or config.filters is not None
         )
         range_field = f"time_range{suffix}"
-        range_set = range_field in fields_set
+        range_set = range_field in fields_set and not (not suffix and secondary)
         column_set = column_field in fields_set
         if not replace_filters and not range_set and not column_set:
             continue
@@ -3510,6 +3561,14 @@ def map_mixed_timeseries_config(  # noqa: C901
     dataset_id: int | str | None = None,
 ) -> Dict[str, Any]:
     """Map mixed timeseries chart config to Superset form_data."""
+    if "time_range" in config.model_fields_set:
+        from superset.mcp_service.utils.tool_errors import MCPValidationError
+
+        raise MCPValidationError(
+            "Primary Mixed time_range edits an existing Query A filter only. "
+            "Use duplicate_chart/update_chart on a saved chart "
+            "or configure it in Explore."
+        )
     if not config.y:
         raise ValueError("Mixed timeseries must have at least one primary metric")
     if not config.y_secondary:

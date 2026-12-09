@@ -43,6 +43,7 @@ from superset.mcp_service.common.error_schemas import ChartGenerationError
 class MixedTimeseriesChartPlugin(BaseChartPlugin):
     """Plugin for mixed_timeseries chart type."""
 
+    owns_update_merge = True
     query_role_keys = BaseChartPlugin.query_role_keys
     resizes_saved_preview = True
     chart_type = "mixed_timeseries"
@@ -229,6 +230,34 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         # Query B owns its suffixed filters and ordering, so it is retained
         # before query A's filters are prepared and prepared on its own.
         return retain_mixed_timeseries_secondary_form_data(form_data)
+
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Apply primary range instructions only against the saved predicate."""
+        if "time_range" not in config.model_fields_set:
+            return config
+        mapped_config = config.model_copy(update={"time_range": None})
+        mapped_config.model_fields_set.discard("time_range")
+        return mapped_config
+
+    def merge_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        config: Any,
+        *,
+        dataset_rebind: bool,
+    ) -> dict[str, Any] | None:
+        """Overlay ordinary fields before the comparator-only primary range edit."""
+        from superset.mcp_service.chart.chart_utils import overlay_update_form_data
+
+        if dataset_rebind:
+            return None
+        merged = overlay_update_form_data(
+            existing_form_data, new_form_data, self.prepare_update_mapping(config)
+        )
+        return self.finalize_update_form_data(
+            existing_form_data, new_form_data, merged, config
+        )
 
     def finalize_update_form_data(
         self,
