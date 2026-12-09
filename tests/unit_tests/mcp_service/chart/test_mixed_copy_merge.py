@@ -434,6 +434,9 @@ def test_grain_edit_keeps_saved_time_binding(
     assert result.get("time_grain_sqla") == grain
 
 
+@pytest.mark.parametrize(
+    "column_name", ["order_date", "order date", "order-date", 'order"date']
+)
 @pytest.mark.parametrize("native_axis", [False, True])
 @pytest.mark.parametrize("kind", ["mixed_timeseries", "xy"])
 @pytest.mark.parametrize("grain", ["P1M", "P1D", "P1Y", None])
@@ -444,6 +447,7 @@ def test_grain_edit_executes_built_time_comparisons(
     grain: str | None,
     same_column: bool,
     native_axis: bool,
+    column_name: str,
 ) -> None:
     """Exercise post-factory bounds, SQL, offset joins and percentage output."""
     import sqlite3
@@ -459,23 +463,30 @@ def test_grain_edit_executes_built_time_comparisons(
     from superset.superset_typing import QueryObjectDict
 
     original = mixed_yoy_percentage_form_data()
+    original["x_axis"] = column_name
     if native_axis:
         original["x_axis"] = {
             "expressionType": "SQL",
-            "sqlExpression": "order_date",
+            "sqlExpression": column_name,
             "columnType": "BASE_AXIS",
-            "label": "order_date",
+            "label": column_name,
             "timeGrain": "P1M",
         }
 
+    if native_axis and column_name != "order_date":
+        original["x_axis"]["isColumnReference"] = True
+
     for suffix in ("", "_b"):
+        original[f"adhoc_filters{suffix}"][0]["subject"] = column_name
         original[f"adhoc_filters{suffix}"][0]["comparator"] = "2024-01-01 : 2025-01-01"
-    kwargs = {"temporal_column": "order_date"} if same_column else {}
-    config = mixed_yoy_percentage_config(time_grain=grain, **kwargs)
+    kwargs = {"temporal_column": column_name} if same_column else {}
+    config = mixed_yoy_percentage_config(
+        x={"name": column_name}, time_grain=grain, **kwargs
+    )
     if kind == "xy":
         original["viz_type"] = "echarts_timeseries_line"
         config = XYChartConfig(
-            x={"name": "order_date"},
+            x={"name": column_name},
             y=[{"name": "old_primary", "saved_metric": True}],
             time_grain=grain,
             **kwargs,
@@ -486,13 +497,14 @@ def test_grain_edit_executes_built_time_comparisons(
     ):
         mapped = map_config_to_form_data(config, 22)
     result = merge_form_data_for_update(original, mapped, config)
+    assert "granularity_sqla" not in result
     dataset = SqlaTable(
         id=22,
         table_name="sales_data",
-        main_dttm_col="order_date",
+        main_dttm_col=column_name,
         database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
         columns=[
-            TableColumn(column_name="order_date", type="TIMESTAMP", is_dttm=True),
+            TableColumn(column_name=column_name, type="TIMESTAMP", is_dttm=True),
             TableColumn(column_name="sales", type="FLOAT"),
         ],
         metrics=[
@@ -514,7 +526,10 @@ def test_grain_edit_executes_built_time_comparisons(
         context = QueryContextFactory().create(**payload)
     assert len(context.queries) == (2 if kind == "mixed_timeseries" else 1)
     with sqlite3.connect(":memory:") as connection:
-        connection.execute("CREATE TABLE sales_data (order_date TEXT, sales FLOAT)")
+        quoted_column = '"' + column_name.replace('"', '""') + '"'
+        connection.execute(
+            f"CREATE TABLE sales_data ({quoted_column} TEXT, sales FLOAT)"
+        )
         connection.executemany(
             "INSERT INTO sales_data VALUES (?, ?)",
             [
@@ -536,10 +551,16 @@ def test_grain_edit_executes_built_time_comparisons(
         for query in context.queries:
             assert query.time_offsets == ["1 year ago"]
             assert any(
-                f["op"] == "TEMPORAL_RANGE" and f["val"] == "2024-01-01 : 2025-01-01"
+                f["col"] == column_name
+                and f["op"] == "TEMPORAL_RANGE"
+                and f["val"] == "2024-01-01 : 2025-01-01"
                 for f in query.filter
             )
-            frame = dataset.normalize_df(execute(query.to_dict()).df, query)
+            executed = execute(query.to_dict())
+            assert "2024-01-01" in executed.query
+            assert "2025-01-01" in executed.query
+            assert "WHERE" in executed.query
+            frame = dataset.normalize_df(executed.df, query)
             assert not frame.empty
             with (
                 patch(
@@ -552,6 +573,7 @@ def test_grain_edit_executes_built_time_comparisons(
             output = query.exec_post_processing(compared)
             assert not output.empty
             if kind == "mixed_timeseries" and query is context.queries[1]:
+                assert output["1 year ago"].tolist() == [1.0] * len(output)
                 assert any(
                     rule["operation"] == "compare" for rule in query.post_processing
                 )
@@ -646,3 +668,30 @@ def test_axis_identity_does_not_treat_arbitrary_sql_as_physical() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"isColumnReference": False},
+        {"isColumnReference": "true"},
+        {"columnType": "OTHER"},
+        {"label": "other date"},
+        {"sqlExpression": "DATE(order_date)"},
+    ],
+)
+def test_special_axis_names_require_explicit_matching_physical_reference(
+    change: dict[str, Any],
+) -> None:
+    """The physical-reference marker does not bypass the native shape checks."""
+    from superset.mcp_service.chart.chart_utils import _physical_axis_name
+
+    axis = {
+        "expressionType": "SQL",
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "order date",
+        "label": "order date",
+        "isColumnReference": True,
+    }
+    assert _physical_axis_name(axis) == "order date"
+    assert _physical_axis_name({**axis, **change}) is None

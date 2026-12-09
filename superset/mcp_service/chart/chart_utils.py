@@ -2717,7 +2717,7 @@ def _physical_axis_name(axis: Any) -> str | None:
         if (
             axis.get("columnType") == "BASE_AXIS"
             and isinstance(expression, str)
-            and expression.isidentifier()
+            and (axis.get("isColumnReference") is True or expression.isidentifier())
             and axis.get("label") == expression
         ):
             return expression
