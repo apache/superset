@@ -23,6 +23,7 @@ import {
   act,
   userEvent,
 } from 'spec/helpers/testing-library';
+import { getSelectExtraFormData } from 'src/filters/utils';
 import { Provider } from 'react-redux';
 import { createStore } from 'redux';
 import createMockStore from 'redux-mock-store';
@@ -642,7 +643,10 @@ test('guard: does not wait on an auto-select parent that has nothing pending', a
     {
       filter: guardChildFilter,
       dataMaskSelected: {
-        'NATIVE_FILTER-PARENT': { filterState: {}, extraFormData: {} },
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: null, autoSelectEvaluated: true },
+          extraFormData: {},
+        },
       },
     },
     stateWithAutoSelectParent,
@@ -1256,4 +1260,54 @@ test('preserves an explicitly disabled request timeout', async () => {
       requestParams: expect.objectContaining({ timeout: 0 }),
     }),
   );
+});
+
+test.each([false, true])(
+  'a failed pending auto-select fetch settles so descendants can fetch (required: %s)',
+  async enableEmptyFilter => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue(new TypeError('Failed to fetch'));
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: {
+        ...createMockFilter({
+          controlValues: { autoSelectSingleValue: true, enableEmptyFilter },
+        }),
+        dataMask: { filterState: { autoSelectPending: true } },
+      },
+      onFilterSelectionChange,
+    });
+    await screen.findByText('Network error');
+    expect(onFilterSelectionChange).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: null,
+          autoSelectPending: undefined,
+          autoSelectEvaluated: true,
+        }),
+      }),
+    );
+    expect(onFilterSelectionChange.mock.lastCall[1].extraFormData).toEqual(
+      getSelectExtraFormData('country', null, enableEmptyFilter),
+    );
+  },
+);
+
+test('guard: waits on the initial evaluation of an auto-select parent', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': { filterState: {}, extraFormData: {} },
+      },
+    },
+    stateWithAutoSelectParent,
+  );
+  await act(async () => {});
+  expect(mockRequestChartData).not.toHaveBeenCalled();
 });

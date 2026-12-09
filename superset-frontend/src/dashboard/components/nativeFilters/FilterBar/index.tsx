@@ -386,12 +386,21 @@ const FilterBar: FC<FiltersBarProps> = ({
           !wasAwaitingAutoSelect &&
           !cascadeClearedIdsRef.current.has(filter.id);
 
+        const isAutoSelectEvaluatedOnLoad =
+          autoSelectEnabled &&
+          !!dataMask.filterState?.autoSelectEvaluated &&
+          !appliedDataMask?.filterState?.autoSelectEvaluated &&
+          appliedDataMask?.filterState?.value === undefined &&
+          !wasAwaitingAutoSelect &&
+          !cascadeClearedIdsRef.current.has(filter.id);
+
         // Auto-apply when filter has value but empty extraFormData in applied state
         // This fixes the bug where defaultDataMask.filterState.value exists but extraFormData is empty
         // Only auto-apply if: value matches what's applied AND extraFormData is missing in applied but present in incoming
         const needsAutoApply =
           resolvesAppliedReseed ||
           isAutoSelectedOnLoad ||
+          isAutoSelectEvaluatedOnLoad ||
           (appliedDataMask?.filterState?.value !== undefined &&
             dataMask.filterState?.value !== undefined &&
             isEqual(
@@ -542,15 +551,13 @@ const FilterBar: FC<FiltersBarProps> = ({
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              // An in-scope auto-select child stages undefined and stays
+              // An auto-select child stages undefined and stays
               // pending until its plugin has evaluated the re-scoped options;
               // dependent filters wait for it before fetching their own.
-              const childAwaitsAutoSelect =
-                childInScope &&
-                isAutoSelectSingleValueEnabled(
-                  childFilter?.filterType,
-                  childFilter?.controlValues,
-                );
+              const childAwaitsAutoSelect = isAutoSelectSingleValueEnabled(
+                childFilter?.filterType,
+                childFilter?.controlValues,
+              );
               // A defaultToFirstItem child stages undefined (not null) so the
               // Select plugin's init effect re-seeds the first option of the
               // newly-scoped set: clearing it to null would leave it empty even

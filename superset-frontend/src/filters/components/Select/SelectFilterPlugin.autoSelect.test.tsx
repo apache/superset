@@ -383,6 +383,9 @@ test('after a parent change leaves several options, clears the automatic pick an
   );
   await act(async () => {});
   rerender(
+    <SelectFilterPlugin {...props} filterState={stagedState} isRefreshing />,
+  );
+  rerender(
     <SelectFilterPlugin {...props} filterState={stagedState} data={TWO_REPS} />,
   );
 
@@ -426,6 +429,9 @@ test('after a parent change, a value picked by hand is replaced by the only opti
     />,
   );
   await act(async () => {});
+  rerender(
+    <SelectFilterPlugin {...props} filterState={stagedState} isRefreshing />,
+  );
   rerender(
     <SelectFilterPlugin {...props} filterState={stagedState} data={ONE_REP} />,
   );
@@ -477,4 +483,125 @@ test('a pending state restored from the URL settles on the loaded options', asyn
   expect(
     setDataMask.mock.lastCall[0].filterState.autoSelectPending,
   ).toBeUndefined();
+});
+
+test.each([false, true])(
+  'rapid parent changes wait for a fresh fetch after the latest cascade (first item: %s)',
+  async defaultToFirstItem => {
+    const setDataMask = jest.fn();
+    const props = buildProps({
+      setDataMask,
+      filterState: { value: ['Value A'] },
+      formData: { defaultToFirstItem },
+    });
+    const { rerender } = renderPlugin(props);
+    const pending = {
+      value: undefined,
+      autoSelectPending: !defaultToFirstItem,
+    };
+    rerender(
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        cascadeClearTrigger
+      />,
+    );
+    rerender(
+      <SelectFilterPlugin {...props} filterState={pending} isRefreshing />,
+    );
+    rerender(
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        isRefreshing
+        cascadeClearTrigger
+      />,
+    );
+    rerender(
+      <SelectFilterPlugin {...props} filterState={pending} isRefreshing />,
+    );
+    setDataMask.mockClear();
+    const intermediate = [{ rep: 'Value Y' }];
+    rerender(
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        data={intermediate}
+      />,
+    );
+    await act(async () => {});
+    expect(pickedValues(setDataMask)).not.toContainEqual(['Value Y']);
+    rerender(
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        data={intermediate}
+        isRefreshing
+      />,
+    );
+    rerender(
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        data={[{ rep: 'Value Z' }]}
+      />,
+    );
+    await waitFor(() =>
+      expect(pickedValues(setDataMask)).toContainEqual(['Value Z']),
+    );
+  },
+);
+
+test('blurring a server search never auto-selects the narrowed results', async () => {
+  const setDataMask = jest.fn();
+  const props = buildProps({
+    setDataMask,
+    data: TWO_REPS,
+    formData: { searchAllOptions: true },
+  });
+  const { rerender } = renderPlugin(props);
+  const input = screen.getByRole('combobox');
+  await userEvent.click(input);
+  await userEvent.type(input, 'Value A');
+  act(() => jest.advanceTimersByTime(1000));
+  rerender(<SelectFilterPlugin {...props} data={ONE_REP} />);
+  await userEvent.tab();
+  act(() => jest.advanceTimersByTime(1000));
+  await act(async () => {});
+  expect(
+    setDataMask.mock.calls.some(([mask]) => mask.filterState?.autoSelected),
+  ).toBe(false);
+});
+
+test.each([[ONE_REP], [TWO_REPS], [[]]])(
+  'marks the initial option evaluation complete for %j',
+  async data => {
+    const setDataMask = jest.fn();
+    const props = buildProps({ setDataMask, data });
+    const { rerender } = renderPlugin({ ...props, isRefreshing: true });
+    expect(
+      setDataMask.mock.calls.some(
+        ([mask]) => mask.filterState?.autoSelectEvaluated,
+      ),
+    ).toBe(false);
+    rerender(<SelectFilterPlugin {...props} />);
+    await waitFor(() =>
+      expect(setDataMask).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          filterState: expect.objectContaining({ autoSelectEvaluated: true }),
+        }),
+      ),
+    );
+  },
+);
+
+test('a shared automatic selection does not claim to be the only option when several options load', () => {
+  renderPlugin(
+    buildProps({
+      data: TWO_REPS,
+      filterState: { value: ['Value A'], autoSelected: true },
+    }),
+  );
+  expect(screen.queryByText(AUTO_SELECTED_HINT)).not.toBeInTheDocument();
+  expect(screen.getByText('Value A')).toBeInTheDocument();
 });

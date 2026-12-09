@@ -4520,3 +4520,22 @@ def test_unresolved_empty_parent_evidence_cannot_broaden_descendant_choices(
     )
     assert metadata.query_count == 0
     restricted_parent_query["run"].assert_not_called()
+
+
+@pytest.mark.parametrize("state", [{}, {"autoSelectPending": True}])
+def test_auto_select_parent_without_resolved_state_is_unavailable(
+    native_query: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Discovery must not query a child before an automatic parent settles."""
+    summaries, meta = choices.discover_filter_values(
+        _dashboard(
+            _filter(
+                controlValues={"autoSelectSingleValue": True},
+                defaultDataMask={"filterState": state},
+            ),
+            _filter("country", cascadeParentIds=["region"]),
+        ),
+        _request(filter_value_requests=[{"filter_id": "country"}]),
+    )
+    assert _available(summaries[0]).reason == "parent_unresolved"
+    assert meta.query_count == 0

@@ -2689,6 +2689,7 @@ _TYPE_SPECIFIC_FILTER_FIELDS: dict[str, frozenset[str]] = {
             "column",
             "multi_select",
             "default_to_first_item",
+            "auto_select_single_value",
             "default_value",
             "enable_empty_filter",
             "sort_ascending",
@@ -2805,6 +2806,9 @@ class FilterSelectSpec(BaseNewFilterSpec):
     )
     default_to_first_item: bool = Field(
         False, description="Default the filter to the first item in the list"
+    )
+    auto_select_single_value: bool = Field(
+        False, description="Select the only available value (filter_select only)"
     )
     enable_empty_filter: bool = Field(
         False, description="Require a value before the filter is applied"
@@ -2967,6 +2971,9 @@ class NativeFilterUpdateSpec(BaseModel):
     )
     default_to_first_item: bool | None = Field(
         None, description="Default to first item (filter_select only)"
+    )
+    auto_select_single_value: bool | None = Field(
+        None, description="Select the only available value (filter_select only)"
     )
     enable_empty_filter: bool | None = Field(
         None,

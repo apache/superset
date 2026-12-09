@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 _CONTROL_VALUE_FIELDS: dict[str, str] = {
     "multi_select": "multiSelect",
     "default_to_first_item": "defaultToFirstItem",
+    "auto_select_single_value": "autoSelectSingleValue",
     "enable_empty_filter": "enableEmptyFilter",
     "sort_ascending": "sortAscending",
     "search_all_options": "searchAllOptions",
@@ -312,6 +313,8 @@ def _build_new_filter_config(
             "enableEmptyFilter": spec.enable_empty_filter,
             "searchAllOptions": spec.search_all_options,
         }
+        if "auto_select_single_value" in spec.model_fields_set:
+            control_values["autoSelectSingleValue"] = spec.auto_select_single_value
         if spec.sort_ascending is not None:
             control_values["sortAscending"] = spec.sort_ascending
         config: dict[str, Any] = {
@@ -332,6 +335,9 @@ def _build_new_filter_config(
             config["defaultDataMask"] = _default_data_mask(
                 config, spec.default_value or []
             )
+        if spec.auto_select_single_value and spec.default_value is None:
+            # Leave the selection unset for the option loader to evaluate.
+            config["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
         return config
 
     if isinstance(spec, FilterRangeSpec):

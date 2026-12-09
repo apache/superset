@@ -2954,7 +2954,13 @@ async def test_add_time_and_range_reject_default_value(
 @pytest.mark.parametrize("filter_type", ["filter_timegrain", "filter_timecolumn"])
 @pytest.mark.parametrize(
     "field",
-    ["multi_select", "default_to_first_item", "sort_ascending", "search_all_options"],
+    [
+        "multi_select",
+        "default_to_first_item",
+        "auto_select_single_value",
+        "sort_ascending",
+        "search_all_options",
+    ],
 )
 @pytest.mark.parametrize("value", [False, True])
 async def test_add_dataset_only_filter_rejects_select_flags(
@@ -3642,3 +3648,57 @@ async def test_update_failure_error_text(
     assert data["dashboard_id"] == 1
     if guest:
         assert "re-read the dashboard" not in json.dumps(data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_update_auto_select_single_value(
+    mcp_server: object, enabled: bool
+) -> None:
+    """MCP updates can enable and disable single-option selection."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = not enabled
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": enabled}
+    )
+    assert config["controlValues"]["autoSelectSingleValue"] is enabled
+
+
+@pytest.mark.asyncio
+async def test_update_preserves_auto_select_single_value(mcp_server: object) -> None:
+    """An unrelated partial edit retains an existing single-option control."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = True
+    config = await _update_existing(mcp_server, existing, {"name": "Renamed"})
+    assert config["controlValues"]["autoSelectSingleValue"] is True
+    assert existing["name"] == "Region"
+
+
+@pytest.mark.asyncio
+async def test_add_auto_select_single_value(mcp_server: object) -> None:
+    """New filters can opt in without an explicit selection."""
+    captured: dict[str, Any] = {"current_config": []}
+    with (
+        patch(DAO_FIND_BY_ID, return_value=_mock_dashboard(filters=[])),
+        patch(DATASET_FIND_BY_ID, return_value=_mock_dataset()),
+        patch(COMMAND_PATH, side_effect=_mock_command(captured)),
+    ):
+        data = await _call(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "add": [
+                    {
+                        "filter_type": "filter_select",
+                        "name": "Region",
+                        "dataset_id": 5,
+                        "column": "region",
+                        "auto_select_single_value": True,
+                    }
+                ],
+            },
+        )
+    assert data["error"] is None
+    config = captured["payload"]["modified"][0]
+    assert config["controlValues"]["autoSelectSingleValue"] is True
+    assert "value" not in config["defaultDataMask"]["filterState"]

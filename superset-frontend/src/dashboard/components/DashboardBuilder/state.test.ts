@@ -17,6 +17,17 @@
  * under the License.
  */
 
+import { act, renderHook } from '@testing-library/react';
+import { useSelector } from 'react-redux';
+import { DataMaskStateWithId } from '@superset-ui/core';
+import { useNativeFilters } from './state';
+
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+  useSelector: jest.fn(),
+  useDispatch: () => jest.fn(),
+}));
+
 /**
  * Tests for the requiredFirstFilter logic in useNativeFilters hook.
  *
@@ -278,4 +289,52 @@ test('only requiredFirst:true filters without values block dashboard', () => {
   // Dashboard should NOT show because filter-2 is missing
   const showDashboard = missingInitialFilters.length === 0;
   expect(showDashboard).toBe(false);
+});
+
+test('auto-select holds chart initialization until evaluated with a timeout fallback', () => {
+  jest.useFakeTimers();
+  let dataMask: DataMaskStateWithId = {
+    'NATIVE_FILTER-auto': { id: 'NATIVE_FILTER-auto', filterState: {} },
+  };
+  const state = {
+    dashboardInfo: {
+      dash_edit_perm: false,
+      metadata: {
+        native_filter_configuration: [
+          {
+            id: 'NATIVE_FILTER-auto',
+            name: 'Auto',
+            filterType: 'filter_select',
+            controlValues: { autoSelectSingleValue: true },
+          },
+        ],
+      },
+    },
+    dashboardState: {},
+    nativeFilters: { filters: {} },
+  };
+  (useSelector as jest.Mock).mockImplementation(
+    (selector: (value: object) => unknown) => selector({ ...state, dataMask }),
+  );
+  const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+  expect(result.current.showDashboard).toBe(false);
+  expect(result.current.missingInitialFilters).toEqual(['Auto']);
+  dataMask = {
+    'NATIVE_FILTER-auto': {
+      id: 'NATIVE_FILTER-auto',
+      filterState: { autoSelectEvaluated: true },
+    },
+  };
+  rerender();
+  expect(result.current.showDashboard).toBe(true);
+  unmount();
+  dataMask = {
+    'NATIVE_FILTER-auto': { id: 'NATIVE_FILTER-auto', filterState: {} },
+  };
+  const fallback = renderHook(() => useNativeFilters());
+  expect(fallback.result.current.showDashboard).toBe(false);
+  act(() => jest.advanceTimersByTime(30000));
+  expect(fallback.result.current.showDashboard).toBe(true);
+  fallback.unmount();
+  jest.useRealTimers();
 });

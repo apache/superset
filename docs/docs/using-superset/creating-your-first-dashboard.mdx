@@ -236,14 +236,25 @@ value is selected. The options can be narrowed by a parent filter or by the
 viewer's data access, such as row-level security. A single empty (NULL) value
 is never selected.
 
-- When the dashboard loads, the value is applied like a default value.
+- When the dashboard loads, charts wait for in-scope automatic filters to
+  evaluate their options, then use the selected value without **Apply filters**.
+  A 30-second fallback releases charts if an option loader does not finish.
 - When a parent filter changes, the value is staged with the parent's change
   and applied by **Apply filters**. If the parent's new value leaves more than
-  one option, the automatic selection is cleared.
+  one option, the automatic selection is cleared. A filter on another tab
+  evaluates its new options when that tab is opened. If an option query fails,
+  the pending selection is cleared so dependent filters can continue loading.
 - The filter is highlighted and shows **Selected automatically (only option)**.
   A viewer can clear it, and it stays cleared until a parent filter changes.
+  Shared selections show this hint only if the loaded list still has that sole
+  option. Searching all options never selects a search result automatically.
 - A saved, shared or URL filter state and the filter's default value are never
   replaced.
+
+The MCP `manage_native_filters` tool accepts `auto_select_single_value` on
+select-filter additions and updates. Unrelated updates preserve the setting.
+Filter-value discovery reports `parent_unresolved` until an enabled automatic
+parent without an explicit value has settled.
 
 ### Native filters on semantic views
 

@@ -66,6 +66,7 @@ import {
 } from 'src/dashboard/actions/nativeFilters';
 import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
+import { getSelectExtraFormData } from 'src/filters/utils';
 import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
@@ -350,7 +351,8 @@ const FilterValue: FC<FilterValueProps> = ({
           parentMask?.filterState?.value === undefined &&
           (parentDefaultToFirstItem[pId] ||
             (parentAutoSelect[pId] &&
-              !!parentMask?.filterState?.autoSelectPending))
+              (!!parentMask?.filterState?.autoSelectPending ||
+                !parentMask?.filterState?.autoSelectEvaluated)))
         );
       });
       if (hasDefaultFirstParentPending) {
@@ -490,6 +492,38 @@ const FilterValue: FC<FilterValueProps> = ({
       semantic_selection_version,
     ],
   );
+
+  useEffect(() => {
+    if (
+      error &&
+      isAutoSelectSingleValueEnabled(filter.filterType, filter.controlValues) &&
+      (filter.dataMask?.filterState?.autoSelectPending ||
+        (filter.dataMask?.filterState?.value === undefined &&
+          !filter.dataMask?.filterState?.autoSelectEvaluated))
+    ) {
+      setDataMask({
+        extraFormData: getSelectExtraFormData(
+          groupby ?? '',
+          null,
+          !!filter.controlValues?.enableEmptyFilter,
+        ),
+        filterState: {
+          ...filter.dataMask?.filterState,
+          value: null,
+          autoSelected: undefined,
+          autoSelectPending: undefined,
+          autoSelectEvaluated: true,
+        },
+      });
+    }
+  }, [
+    error,
+    filter.filterType,
+    filter.controlValues,
+    filter.dataMask?.filterState,
+    groupby,
+    setDataMask,
+  ]);
 
   const setFocusedFilter = useCallback(() => {
     if (isCustomization) {

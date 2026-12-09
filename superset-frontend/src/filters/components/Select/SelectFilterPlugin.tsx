@@ -76,6 +76,7 @@ type DataMaskAction =
         excludeFilterValues?: boolean;
         autoSelected?: boolean;
         autoSelectPending?: boolean;
+        autoSelectEvaluated?: boolean;
       };
     };
 
@@ -230,6 +231,14 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // the next ones. Null when the options on hand are already re-scoped.
   const staleOptionsRef = useRef<typeof data | null>(null);
   const hasMountedRef = useRef(false);
+  const wasRefreshingRef = useRef(isRefreshing);
+  const cascadeFetchStartedRef = useRef(true);
+  useEffect(() => {
+    if (isRefreshing && !wasRefreshingRef.current) {
+      cascadeFetchStartedRef.current = true;
+    }
+    wasRefreshingRef.current = isRefreshing;
+  }, [isRefreshing]);
   const [showAutoPickCleared, setShowAutoPickCleared] = useState(false);
   const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
@@ -303,7 +312,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [filterBarOrientation]);
 
   const updateDataMask = useCallback(
-    (values: SelectValue, { autoSelected = false } = {}) => {
+    (
+      values: SelectValue,
+      {
+        autoSelected = false,
+        autoSelectEvaluated = filterState.autoSelectEvaluated,
+      } = {},
+    ) => {
       emptyDefaultRef.current = false;
       const emptyFilter =
         enableEmptyFilter && !inverseSelection && !values?.length;
@@ -334,6 +349,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           // option keeps the same state shape as before.
           autoSelected: autoSelected && values?.length ? true : undefined,
           autoSelectPending: undefined,
+          autoSelectEvaluated,
         },
       });
     },
@@ -435,7 +451,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       : tn('%s option', '%s options', data.length, data.length);
 
   const isAutoSelected =
-    !!filterState.autoSelected && ensureIsArray(filterState.value).length > 0;
+    !!filterState.autoSelected &&
+    !isRefreshing &&
+    !(searchAllOptions && hasSearchedRef.current) &&
+    getSingleOptionValue(data, col)?.[0] === filterState.value?.[0] &&
+    ensureIsArray(filterState.value).length > 0;
 
   // A capped list reads as the whole set, so a value sitting past the row
   // limit looks like a value that does not exist. Each sentence is only added
@@ -630,6 +650,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // `userClearedRef` alone would not survive a reload.
     if (
       !clearAllTrigger &&
+      !awaitingCascadeReseedRef.current &&
       defaultToFirstItem &&
       !userClearedRef.current &&
       Object.keys(formData?.extraFormData || {}).length &&
@@ -669,14 +690,16 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       userClearedRef.current ||
       // Options narrowed by a search are not the filter's option list.
       searchInput ||
-      settledSearch
+      settledSearch ||
+      (searchAllOptions && hasSearchedRef.current)
     ) {
       return;
     }
     const singleValue = getSingleOptionValue(data, col);
-    if (singleValue) {
-      updateDataMask(singleValue, { autoSelected: true });
-    }
+    updateDataMask(singleValue, {
+      autoSelected: !!singleValue,
+      autoSelectEvaluated: true,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isAutoSelectEnabled,
@@ -688,6 +711,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     data,
     col,
     settledSearch,
+    searchAllOptions,
   ]);
 
   // Auto-select after a parent change: once the options re-scoped to the
@@ -704,6 +728,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       !isPending ||
       isRefreshing ||
       cascadeClearTrigger ||
+      !cascadeFetchStartedRef.current ||
       data === staleOptionsRef.current
     ) {
       return;
@@ -717,9 +742,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     }
     const singleValue = getSingleOptionValue(data, col);
     if (singleValue) {
-      updateDataMask(singleValue, { autoSelected: true });
+      updateDataMask(singleValue, {
+        autoSelected: true,
+        autoSelectEvaluated: true,
+      });
     } else {
-      updateDataMask(null);
+      updateDataMask(null, { autoSelectEvaluated: true });
       setShowAutoPickCleared(clearedAutoPickRef.current && data.length > 1);
     }
     clearedAutoPickRef.current = false;
@@ -727,7 +755,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   }, [data, isRefreshing, cascadeClearTrigger, isAutoSelectEnabled]);
 
   useEffect(() => {
-    if (!awaitingCascadeReseedRef.current || isRefreshing) {
+    if (
+      !awaitingCascadeReseedRef.current ||
+      isRefreshing ||
+      cascadeClearTrigger ||
+      !cascadeFetchStartedRef.current
+    ) {
       return;
     }
     if (isAutoSelectEnabled) {
@@ -753,10 +786,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       updateDataMask(null);
       emptyDefaultRef.current = true;
     }
-    // Runs only when the options change, never on the reset itself, so the
-    // options still scoped to the parent's previous value are never used.
+    // A fresh fetch after the latest cascade must finish before re-seeding,
+    // so an in-flight response for an earlier parent is never selected.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, isRefreshing]);
+  }, [data, isRefreshing, cascadeClearTrigger]);
 
   useEffect(() => {
     setDataMask(dataMask);
@@ -833,6 +866,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // dependent filter to reset its visual selection. Same behavior as a
     // global clear-all but scoped to one descendant.
     if (cascadeClearTrigger) {
+      // A response from an earlier parent request may still arrive. Only a
+      // fetch started after this cascade can settle it. On first mount the
+      // loaded options already belong to the new scope.
+      cascadeFetchStartedRef.current = !hasMountedRef.current;
       // A defaultToFirstItem child resolves to the first option of its new
       // scope rather than staying empty: keep the value at undefined so the
       // init effect re-seeds it once the scoped options arrive. An
