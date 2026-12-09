@@ -175,7 +175,7 @@
     "html2canvas": "^1.4.1",
     "immer": "^11.2.14",
     "interweave": "^13.1.1",
-    "jquery": "^4.0.0",
+    "jquery": "^4.1.0",
     "js-levenshtein": "^1.1.6",
     "json-bigint": "^1.0.0",
     "json-stringify-pretty-compact": "^4.0.0",
