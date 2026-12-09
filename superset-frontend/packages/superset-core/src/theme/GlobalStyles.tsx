@@ -30,10 +30,31 @@ import '@fontsource/ibm-plex-mono/600.css';
 
 import { css, useTheme, Global } from '@emotion/react';
 import { useThemeMode } from './utils/themeUtils';
+import { getContrastRatio, MIN_TEXT_CONTRAST } from './utils/contrast';
 
 export const GlobalStyles = () => {
   const theme = useTheme();
   const isDark = useThemeMode();
+
+  // Tooltips and toasts are drawn on the dark colorBgSpotlight surface, where
+  // a link color chosen for the page background can fall below 4.5:1. A link
+  // keeps its theme color there when that reads on the surface. Otherwise it
+  // takes the surface's own text color, unless that scores no better than the
+  // theme color, so a theme with a light spotlight surface keeps its links.
+  // Translucent colors are scored as drawn, over the page.
+  const onSpotlight = (color: string) => {
+    const contrast = (candidate: string) =>
+      getContrastRatio(
+        candidate,
+        theme.colorBgSpotlight,
+        theme.colorBgContainer,
+      );
+    const own = contrast(color);
+    return own >= MIN_TEXT_CONTRAST ||
+      contrast(theme.colorTextLightSolid) <= own
+      ? color
+      : theme.colorTextLightSolid;
+  };
   return (
     <Global
       key={`global-${theme.colorLink}`}
@@ -61,6 +82,25 @@ export const GlobalStyles = () => {
 
         a {
           color: ${theme.colorLink};
+        }
+
+        /* Links on the dark tooltip and toast surfaces. The extra class keeps
+           this above per-site link colors. A tooltip a caller restyles with its
+           own background (antd writes it as an inline style) is a different
+           surface and keeps the page link color. The link is underlined since
+           its color may equal the surrounding text. */
+        .ant-tooltip .ant-tooltip-container:not([style*='background']) a,
+        .toast a {
+          color: ${onSpotlight(theme.colorLink)};
+          text-decoration: underline;
+
+          &:hover {
+            color: ${onSpotlight(theme.colorLinkHover)};
+          }
+
+          &:active {
+            color: ${onSpotlight(theme.colorLinkActive)};
+          }
         }
 
         h1,
