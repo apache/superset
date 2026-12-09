@@ -590,7 +590,7 @@ def test_xy_retains_windows_without_duplicate_rebinding(edit: str) -> None:
     }
     if edit == "column_with_window":
         original["adhoc_filters"].append(destination)
-    changes = (
+    changes: dict[str, Any] = (
         {"filters": []}
         if edit == "filters"
         else {"temporal_column": None if edit == "clear" else "created_at"}

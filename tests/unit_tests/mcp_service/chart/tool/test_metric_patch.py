@@ -128,7 +128,7 @@ async def test_metric_tool_real_validation(
 ) -> None:
     """Both tools accept query-local labels and normalize refs with Table disabled."""
     env = metric_tool_env
-    native = {
+    native: dict[str, Any] = {
         "datasource": "22__table",
         "viz_type": "echarts_timeseries_line",
         "x_axis": "order_date",
