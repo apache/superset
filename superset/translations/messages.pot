@@ -1615,6 +1615,12 @@ msgstr ""
 msgid "Add required control values to save chart"
 msgstr ""
 
+msgid "Add semantic views"
+msgstr ""
+
+msgid "Add semantic views to chart its metrics and dimensions."
+msgstr ""
+
 msgid "Add service credentials"
 msgstr ""
 
@@ -3779,9 +3785,6 @@ msgstr ""
 msgid "Choose a number format"
 msgstr ""
 
-msgid "Choose a semantic layer type to see its setup information."
-msgstr ""
-
 msgid "Choose a source"
 msgstr ""
 
@@ -3923,6 +3926,9 @@ msgid "Clear all data"
 msgstr ""
 
 msgid "Clear all filters"
+msgstr ""
+
+msgid "Clear cached metadata so it is fetched again on next use."
 msgstr ""
 
 msgid "Clear default dark theme"
@@ -4415,10 +4421,6 @@ msgstr ""
 msgid "Configuration"
 msgstr ""
 
-#, python-format
-msgid "Configure %s"
-msgstr ""
-
 msgid "Configure Advanced Time Range "
 msgstr ""
 
@@ -4498,6 +4500,9 @@ msgid "Connect Google Sheets as tables to this database"
 msgstr ""
 
 msgid "Connect a database"
+msgstr ""
+
+msgid "Connect a semantic layer"
 msgstr ""
 
 msgid "Connect database"
@@ -6547,6 +6552,9 @@ msgstr ""
 msgid "Edit role"
 msgstr ""
 
+msgid "Edit semantic layer"
+msgstr ""
+
 msgid "Edit tag"
 msgstr ""
 
@@ -6890,6 +6898,10 @@ msgstr ""
 
 #, python-format
 msgid "Enter your %(dbModelName)s database connection details"
+msgstr ""
+
+#, python-format
+msgid "Enter your %(provider)s connection details"
 msgstr ""
 
 msgid "Enter your current password"
@@ -10335,9 +10347,6 @@ msgstr ""
 msgid "Name of the id column"
 msgstr ""
 
-msgid "Name of the semantic layer"
-msgstr ""
-
 msgid "Name of the source nodes"
 msgstr ""
 
@@ -10394,9 +10403,6 @@ msgid "Network throughput in bytes/s as bits (1000000 => 8Mbps)"
 msgstr ""
 
 msgid "New"
-msgstr ""
-
-msgid "New Semantic Layer"
 msgstr ""
 
 msgid "New chart"
@@ -11207,6 +11213,9 @@ msgid "Options"
 msgstr ""
 
 msgid "Or choose from all databases"
+msgstr ""
+
+msgid "Or choose from all semantic layer types"
 msgstr ""
 
 msgid "Order results by selected columns"
@@ -13603,6 +13612,9 @@ msgstr ""
 msgid "Select a semantic layer"
 msgstr ""
 
+msgid "Select a semantic layer to connect"
+msgstr ""
+
 msgid "Select a semantic layer type"
 msgstr ""
 
@@ -13892,6 +13904,9 @@ msgid "Semantic dimension '%(name)s' has ambiguous variants for grain '%(grain)s
 msgstr ""
 
 msgid "Semantic layer"
+msgstr ""
+
+msgid "Semantic layer connected"
 msgstr ""
 
 msgid "Semantic layer could not be created."
