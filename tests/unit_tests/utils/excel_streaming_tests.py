@@ -16,9 +16,11 @@
 # under the License.
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -561,17 +563,34 @@ def test_rolling_sheets_streams_rather_than_buffering(
     tmp_path: Path, small_sheets: int
 ) -> None:
     """Rows are pulled one at a time, so an uncapped export's memory does not
-    grow with the size of the result."""
+    grow with the size of the result.
+
+    Checking only that the rows were all read passes just as happily against
+    a writer that buffers them with ``list()`` first, so assert each row is on
+    a sheet before the next is pulled."""
     pulled = 0
+    written = 0
+
+    path = str(tmp_path / "out.xlsx")
+
+    class _Counting(StreamingXlsxWriter):
+        def _write_cell(self, worksheet: Any, row: int, col: int, value: Any) -> None:
+            nonlocal written
+            if col == 0:
+                written += 1
+            super()._write_cell(worksheet, row, col, value)
 
     def rows():
         nonlocal pulled
         for n in range(7):
+            # Every row already on a sheet (headers go through write_row, so
+            # they are not counted). A buffering writer would sit at 0 while
+            # this climbed.
+            assert written >= pulled, f"row {n} pulled with {written} written"
             pulled += 1
             yield [n]
 
-    path = str(tmp_path / "out.xlsx")
-    writer = StreamingXlsxWriter(path)
+    writer = _Counting(path)
     try:
         generator = rows()
         assert pulled == 0
@@ -606,3 +625,21 @@ def test_the_workbook_allows_zip64(tmp_path: Path) -> None:
         assert writer._workbook.allow_zip64 is True  # noqa: SLF001
     finally:
         writer.close()
+
+
+def test_discard_releases_the_workbooks_temp_files(tmp_path: Path) -> None:
+    """Abandoning a workbook leaks xlsxwriter's per-worksheet row-data file --
+    it survives garbage collection -- so the timeout path has to let go of it
+    explicitly rather than just dropping the writer."""
+    writer = StreamingXlsxWriter(str(tmp_path / "out.xlsx"))
+    writer.add_rolling_sheets("Data", ["n"], [[n] for n in range(5)])
+    names = [
+        worksheet.row_data_filename  # noqa: SLF001
+        for worksheet in writer._workbook.worksheets()  # noqa: SLF001
+    ]
+    assert names
+    assert all(os.path.exists(name) for name in names)
+
+    writer.discard()
+
+    assert not any(os.path.exists(name) for name in names)
