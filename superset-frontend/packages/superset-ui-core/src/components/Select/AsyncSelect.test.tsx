@@ -2735,3 +2735,31 @@ test('announces the selected label when the value is a labeled value', async () 
     }),
   ).toBeInTheDocument();
 });
+
+test.each([
+  [1, 'Numeric'],
+  ['1', 'String'],
+])(
+  'announces the option whose value has the same type as the value %p',
+  async (value, label) => {
+    const mixedTypeOptions = async () => ({
+      data: [
+        { value: 1, label: 'Numeric' },
+        { value: '1', label: 'String' },
+      ],
+      totalCount: 2,
+    });
+    render(
+      <AsyncSelect
+        ariaLabel="Choice"
+        labelInValue={false}
+        lazyLoading={false}
+        options={mixedTypeOptions}
+        value={value}
+      />,
+    );
+    expect(
+      await screen.findByRole('combobox', { name: `Choice: ${label}` }),
+    ).toBeInTheDocument();
+  },
+);

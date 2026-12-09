@@ -2308,6 +2308,29 @@ test('announces the displayed text when a primitive value is not in the options'
   ).toBeInTheDocument();
 });
 
+test.each([
+  [1, 'Numeric'],
+  ['1', 'String'],
+])(
+  'announces the option whose value has the same type as the value %p',
+  (value, label) => {
+    render(
+      <Select
+        ariaLabel="Choice"
+        labelInValue={false}
+        options={[
+          { value: 1, label: 'Numeric' },
+          { value: '1', label: 'String' },
+        ]}
+        value={value}
+      />,
+    );
+    expect(
+      screen.getByRole('combobox', { name: `Choice: ${label}` }),
+    ).toBeInTheDocument();
+  },
+);
+
 test('uses the name alone as the accessible name when nothing is selected', () => {
   render(<Select {...defaultProps} labelInValue={false} value={undefined} />);
   expect(

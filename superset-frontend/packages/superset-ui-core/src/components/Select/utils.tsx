@@ -146,11 +146,36 @@ export function hasOption(
 }
 
 /**
+ * Finds the leaf option whose value is strictly equal to the given value,
+ * descending into grouped options. Unlike `getOption`, a number never matches
+ * its string form, as in the selection the Select renders.
+ */
+const findOptionByStrictValue = (
+  value: RawValue,
+  options: unknown,
+): CustomLabeledValue | undefined => {
+  for (const option of ensureIsArray(options)) {
+    if (isObject(option)) {
+      if (Array.isArray(option.options)) {
+        const nested = findOptionByStrictValue(value, option.options);
+        if (nested) {
+          return nested;
+        }
+      } else if (option.value === value) {
+        return option as CustomLabeledValue;
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
  * Plain-text label of the selected value of a single-mode Select, used to
  * announce the selection in its accessible name. The label is taken from the
- * value itself when it is a labeled value, otherwise from the matching option
- * (nested options of grouped lists included). Labels that are not plain
- * strings, such as React nodes, are not announced.
+ * value itself when it is a labeled value, otherwise from the option with the
+ * same value (nested options of grouped lists included). A value without a
+ * matching option is shown as itself. Labels that are not plain strings, such
+ * as React nodes, are not announced.
  */
 export function getSelectedLabel(
   value: SelectValue,
@@ -159,12 +184,14 @@ export function getSelectedLabel(
   if (value === undefined || value === null || Array.isArray(value)) {
     return undefined;
   }
-  const selected = isLabeledValue(value) ? value : getOption(value, options);
-  return isLabeledValue(selected) &&
-    typeof selected.label === 'string' &&
-    selected.label !== ''
-    ? selected.label
-    : undefined;
+  let label: unknown;
+  if (isLabeledValue(value)) {
+    ({ label } = value);
+  } else {
+    const option = findOptionByStrictValue(value, options);
+    label = option ? option.label : String(value);
+  }
+  return typeof label === 'string' && label !== '' ? label : undefined;
 }
 
 /**
