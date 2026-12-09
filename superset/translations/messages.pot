@@ -7622,6 +7622,12 @@ msgstr ""
 msgid "File handling is not supported in this browser. Please use a modern browser like Chrome or Edge."
 msgstr ""
 
+msgid "File name"
+msgstr ""
+
+msgid "File name (optional)"
+msgstr ""
+
 msgid "File settings"
 msgstr ""
 

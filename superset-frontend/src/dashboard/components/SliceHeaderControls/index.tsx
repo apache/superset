@@ -313,9 +313,8 @@ const SliceHeaderControls = (
     });
   };
 
-  const getDownloadFilename = () =>
-    downloadFilenameRef.current ||
-    `${props.slice.slice_name.replace(/\s/g, '')}_${extendedDayjs().format('YYYYMMDDHHmmss')}`;
+  // Undefined when the field is blank, so each export keeps its own default name.
+  const getDownloadFilename = () => downloadFilenameRef.current || undefined;
 
   const handleMenuClick = ({
     key,
@@ -471,7 +470,7 @@ const SliceHeaderControls = (
         const sliceSelector = `#chart-id-${props.slice.slice_id}`;
         props.exportPivotExcel?.(
           `${sliceSelector} .pvtTable`,
-          getDownloadFilename(),
+          getDownloadFilename() ?? props.slice.slice_name,
         );
         break;
       }

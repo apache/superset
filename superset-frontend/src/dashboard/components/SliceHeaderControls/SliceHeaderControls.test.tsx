@@ -54,10 +54,6 @@ const mockCachedSupersetGet = cachedSupersetGet as jest.MockedFunction<
   typeof cachedSupersetGet
 >;
 const SLICE_ID = 371;
-const DEFAULT_DOWNLOAD_FILENAME = expect.stringMatching(
-  /^VaccineCandidatesperCountry&Stage_\d{14}$/,
-);
-
 const createProps = (viz_type = VizType.Sunburst) =>
   ({
     addDangerToast: jest.fn(),
@@ -320,7 +316,7 @@ test('Should "export to CSV"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to .CSV'));
   expect(props.exportCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportCSV).toHaveBeenCalledWith(371, DEFAULT_DOWNLOAD_FILENAME);
+  expect(props.exportCSV).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should pass the custom download filename without spaces', async () => {
@@ -343,7 +339,7 @@ test('Should "export to Excel"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to Excel'));
   expect(props.exportXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportXLSX).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Export full CSV is under featureflag', async () => {
@@ -369,7 +365,7 @@ test('Should "export full CSV"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full .CSV'));
   expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportFullCSV).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should "export full CSV" for ag-grid table', async () => {
@@ -383,7 +379,7 @@ test('Should "export full CSV" for ag-grid table', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full .CSV'));
   expect(props.exportFullCSV).toHaveBeenCalledTimes(1);
-  expect(props.exportFullCSV).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props.exportFullCSV).toHaveBeenCalledWith(371, undefined);
 });
 
 test.each([
@@ -404,7 +400,7 @@ test.each([
   await openMenu();
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText(label));
-  expect(props[exportHook]).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props[exportHook]).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should not show export full CSV if report is not table', async () => {
@@ -441,7 +437,7 @@ test('Should "export full Excel"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full Excel'));
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should "export full Excel" for ag-grid table', async () => {
@@ -455,7 +451,7 @@ test('Should "export full Excel" for ag-grid table', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full Excel'));
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, expect.any(String));
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
 });
 
 test('Should not show export full Excel if report is not table', async () => {
@@ -479,7 +475,7 @@ test('Should export to pivoted Excel if report is pivot table', async () => {
   expect(props.exportPivotExcel).toHaveBeenCalledTimes(1);
   expect(props.exportPivotExcel).toHaveBeenCalledWith(
     '#chart-id-371 .pvtTable',
-    DEFAULT_DOWNLOAD_FILENAME,
+    props.slice.slice_name,
   );
 });
 
@@ -1028,7 +1024,7 @@ test('Clicking "Export screenshot (jpeg)" calls downloadAsImage and logEvent', a
     props.slice.slice_name,
     true,
     expect.anything(),
-    { filename: DEFAULT_DOWNLOAD_FILENAME },
+    { filename: undefined },
     props.addWarningToast,
   );
   expect(props.logEvent).toHaveBeenCalledWith(
@@ -1062,7 +1058,7 @@ test('Clicking "Transparent background" calls downloadAsImage with transparent o
     {
       format: 'png',
       backgroundType: 'transparent',
-      filename: DEFAULT_DOWNLOAD_FILENAME,
+      filename: undefined,
     },
     props.addWarningToast,
   );
@@ -1090,7 +1086,7 @@ test('Clicking "Solid background" calls downloadAsImage with solid option and lo
     {
       format: 'png',
       backgroundType: 'solid',
-      filename: DEFAULT_DOWNLOAD_FILENAME,
+      filename: undefined,
     },
     props.addWarningToast,
   );
@@ -1115,7 +1111,7 @@ test('Clicking "Export as PDF" calls downloadAsPdf and logEvent', async () => {
     true,
     props.addWarningToast,
     undefined,
-    DEFAULT_DOWNLOAD_FILENAME,
+    undefined,
   );
   expect(props.logEvent).toHaveBeenCalledWith(
     expect.anything(),
