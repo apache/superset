@@ -240,6 +240,10 @@ msgstr ""
 msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
 msgstr ""
 
+#, python-format
+msgid "Data served from the cache will then be up to %s seconds old."
+msgstr ""
+
 msgid "Density requires numeric values"
 msgstr ""
 

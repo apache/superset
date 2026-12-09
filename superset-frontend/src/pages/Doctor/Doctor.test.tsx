@@ -187,6 +187,11 @@ test('Apply confirms old and new values, then Undo restores', async () => {
       'Change cache_timeout of chart 12 from 60 to 3600. You can undo it from this page.',
     ),
   ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Data served from the cache will then be up to 3600 seconds old.',
+    ),
+  ).toBeInTheDocument();
   const dialog = screen.getByRole('dialog');
   await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }));
 
