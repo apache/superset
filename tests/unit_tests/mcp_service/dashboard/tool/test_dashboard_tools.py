@@ -2624,6 +2624,8 @@ async def test_get_dashboard_info_tab_on_untabbed_dashboard(
     [
         (["TAB-2", "TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=regions/emea"),
         (["TAB-1"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
+        # A stale nested ID does not change the explicitly selected top-level tab.
+        (["TAB-1", "TAB-3"], f"{TAB_DASHBOARD_URL}?active_tabs=overview"),
         # A nested tab whose enclosing tab is not active is not on screen.
         (["TAB-3"], None),
         ("TAB-1", None),

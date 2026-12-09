@@ -313,3 +313,21 @@ def test_nested_id_opens_parent(nested: dict[str, Any]) -> None:
     """A legacy nested-tab ID opens its full ancestor path."""
     resolved = resolve_active_tabs(nested, ["TAB-emea"])
     assert get_active_leaf_tabs(nested, resolved.tab_ids) == ["TAB-emea"]
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        ["TOP-overview", "TAB-emea"],
+        ["TAB-emea", "TOP-overview"],
+        ["overview", "TAB-emea"],
+    ],
+)
+def test_explicit_selection_beats_stale_nested_id_ancestors(
+    nested: dict[str, Any], entries: list[str]
+) -> None:
+    """An off-screen nested ID must not override an explicit container selection."""
+    resolved = resolve_active_tabs(nested, entries)
+    assert "TOP-regions" not in resolved.tab_ids
+    assert "TAB-emea" in resolved.tab_ids
+    assert get_active_leaf_tabs(nested, resolved.tab_ids) == ["TOP-overview"]

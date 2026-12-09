@@ -16,6 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { createStore } from 'redux';
+import undoableLayoutReducer from './undoableDashboardLayout';
 import layoutReducer, {
   recursivelyDeleteChildren,
 } from 'src/dashboard/reducers/dashboardLayout';
@@ -714,7 +716,7 @@ test('new tabs derive their URL names from the title at save time', () => {
   expect(layout['TAB-first'].meta).toEqual({ text: 'Sales', urlName: 'sales' });
 });
 
-test('moving a tab group preserves the destination URL owner and displaced history', () => {
+test('moving a tab group does not claim the destination owner history', () => {
   const node = (
     id: string,
     type: string,
@@ -752,12 +754,67 @@ test('moving a tab group preserves the destination URL owner and displaced histo
   });
   expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
   expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
-  expect(moved['TAB-moved'].meta.previousUrlNames).toEqual([
-    'sales',
-    'revenue',
+  expect(moved['TAB-moved'].meta.previousUrlNames).toEqual(['revenue']);
+  const renamed = testReducer(moved, {
+    type: UPDATE_COMPONENTS,
+    payload: {
+      nextComponents: {
+        'TAB-existing': {
+          ...moved['TAB-existing'],
+          meta: {
+            text: 'Sales',
+            urlName: 'income',
+            previousUrlNames: ['sales'],
+          },
+        },
+      },
+    },
+  });
+  expect(resolveActiveTabs(renamed, ['sales']).tabIds).toEqual([
+    'TAB-existing',
   ]);
   expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual(['TAB-existing']);
   fillTabUrlNames(moved);
   expect(moved['TAB-existing'].meta.urlName).toBe('sales');
   expect(layout['TAB-moved'].meta.urlName).toBe('sales');
+});
+
+test('the real store freezes new tab URL names on save before a later title edit', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout: DashboardLayout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-new']),
+    'TAB-new': node('TAB-new', TAB_TYPE, [], { text: 'Tab' }),
+  };
+  const store = createStore(undoableLayoutReducer, {
+    past: [],
+    present: layout,
+    future: [],
+  });
+  const editTitle = (text: string) =>
+    store.dispatch({
+      type: UPDATE_COMPONENTS,
+      payload: {
+        nextComponents: {
+          'TAB-new': {
+            ...store.getState().present['TAB-new'],
+            meta: {
+              ...store.getState().present['TAB-new'].meta,
+              text,
+            },
+          },
+        },
+      },
+    });
+  editTitle('EMEA');
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().present['TAB-new'].meta.urlName).toBe('emea');
+  editTitle('Europe');
+  expect(getTabUrlNames(store.getState().present)['TAB-new']).toBe('emea');
+  expect(layout['TAB-new'].meta).toEqual({ text: 'Tab' });
 });

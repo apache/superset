@@ -45,7 +45,7 @@ import {
   SAVE_DASHBOARD_FINISHED,
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
-import layoutReducer from 'src/dashboard/reducers/dashboardLayout';
+import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
@@ -1805,16 +1805,16 @@ test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
     const state = {
       ...mockState,
       dashboardLayout: {
-        past: [],
+        past: [] as DashboardLayout[],
         present: positions as DashboardLayout,
-        future: [],
+        future: [] as DashboardLayout[],
       },
     };
     const getState = () => state as unknown as RootState;
     const dispatch = jest.fn(action => {
       if (action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
-        state.dashboardLayout.present = layoutReducer(
-          state.dashboardLayout.present,
+        state.dashboardLayout = undoableLayoutReducer(
+          state.dashboardLayout,
           action,
         );
       }

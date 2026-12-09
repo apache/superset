@@ -287,6 +287,7 @@ export function resolveActiveTabs(
 ): ResolvedActiveTabs {
   const tabIds: string[] = [];
   const unresolved: string[] = [];
+  const directIds = new Set<string>();
   const add = (id: string) => {
     if (!tabIds.includes(id)) {
       tabIds.push(id);
@@ -297,8 +298,8 @@ export function resolveActiveTabs(
       return;
     }
     if (layout[entry]?.type === TAB_TYPE) {
-      const path = getTabPathIds(layout, entry);
-      (path.length ? path : [entry]).forEach(add);
+      directIds.add(entry);
+      add(entry);
       return;
     }
     let scope: string | null = null;
@@ -313,7 +314,31 @@ export function resolveActiveTabs(
       scope = match;
     }
   });
-  return { tabIds, unresolved };
+  // Old permalinks can retain IDs of off-screen nested tabs. Expand a lone
+  // nested ID, but never let an inferred ancestor displace an explicit
+  // selection in the same Tabs component, regardless of entry order.
+  const explicitIds = new Set(tabIds);
+  const blockedAncestors = new Set<string>();
+  Object.values(layout).forEach(node => {
+    const children = Array.isArray(node?.children) ? node.children : [];
+    if (children.some(id => explicitIds.has(id))) {
+      children.forEach(id => {
+        if (!explicitIds.has(id)) {
+          blockedAncestors.add(id);
+        }
+      });
+    }
+  });
+  const expanded = new Set<string>();
+  tabIds.forEach(id => {
+    const path = directIds.has(id) ? getTabPathIds(layout, id) : [];
+    (path.length ? path : [id]).forEach(pathId => {
+      if (pathId === id || !blockedAncestors.has(pathId)) {
+        expanded.add(pathId);
+      }
+    });
+  });
+  return { tabIds: [...expanded], unresolved };
 }
 
 /**
@@ -374,12 +399,11 @@ export function fillTabUrlNames(layout: TabLayout): void {
   Object.entries(names).forEach(([id, name]) => {
     const node = layout[id];
     if (node && node.meta?.urlName !== name) {
-      const stored = getStoredUrlName(node);
       layout[id] = {
         ...node,
-        meta: stored
-          ? withTabUrlName(node.meta, stored, name)
-          : { ...node.meta, urlName: name },
+        // A displaced stored name belongs to another tab in this scope;
+        // recording it as an alias would steal that tab's historical link.
+        meta: { ...node.meta, urlName: name },
       };
     }
   });
@@ -429,7 +453,9 @@ export function preserveTabUrlNamesOnMove(
     if (node && stored) {
       const name = claimName(stored, taken(scopeOf[id]));
       if (name !== stored) {
-        layout[id] = { ...node, meta: withTabUrlName(node.meta, stored, name) };
+        // The destination already owns the displaced name, so do not claim
+        // it in the incoming tab's history.
+        layout[id] = { ...node, meta: { ...node.meta, urlName: name } };
       }
       getPreviousUrlNames(layout[id]).forEach(alias =>
         taken(scopeOf[id]).add(alias),

@@ -222,12 +222,40 @@ test('a nested tab ID activates every enclosing tab', () => {
   expect(getActiveLeafTabs(layout, resolved.tabIds)).toEqual(['TAB-emea']);
 });
 
-test('filling clashing stored names records displaced names in history', () => {
+test('filling clashing stored names does not claim the owner history', () => {
   const layout = makeLayout();
   layout['TAB-sales']!.meta = { text: 'Sales', urlName: 'sales' };
   layout['TAB-sales-dup']!.meta = { text: 'Other', urlName: 'sales' };
   fillTabUrlNames(layout);
   expect(layout['TAB-sales']!.meta?.urlName).toBe('sales');
   expect(layout['TAB-sales-dup']!.meta?.urlName).toBe('sales-2');
-  expect(layout['TAB-sales-dup']!.meta?.previousUrlNames).toEqual(['sales']);
+  expect(layout['TAB-sales-dup']!.meta?.previousUrlNames ?? []).toEqual([]);
+  const renamed = {
+    ...layout,
+    'TAB-sales': {
+      ...layout['TAB-sales'],
+      meta: {
+        text: 'Sales',
+        urlName: 'income',
+        previousUrlNames: ['sales'],
+      },
+    },
+    'TABS-top': {
+      ...layout['TABS-top'],
+      children: ['TAB-sales-dup', 'TAB-sales'],
+    },
+  };
+  expect(resolveActiveTabs(renamed, ['sales']).tabIds).toEqual(['TAB-sales']);
+});
+
+test.each([
+  ['TAB-sales', 'TAB-emea'],
+  ['TAB-emea', 'TAB-sales'],
+  ['sales-overview', 'TAB-emea'],
+])('explicit selections beat stale nested ID ancestors: %j', (...entries) => {
+  const layout = makeLayout();
+  const resolved = resolveActiveTabs(layout, entries);
+  expect(resolved.tabIds).not.toContain('TAB-regions');
+  expect(resolved.tabIds).toContain('TAB-emea');
+  expect(getActiveLeafTabs(layout, resolved.tabIds)).toEqual(['TAB-sales']);
 });

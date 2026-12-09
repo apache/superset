@@ -239,6 +239,36 @@ def _find_in_scope(
     return None
 
 
+def _expand_tab_ids(
+    position: Mapping[str, Any],
+    tree: TabTree,
+    tab_ids: list[str],
+    direct_ids: set[str],
+) -> list[str]:
+    """Add ancestors of direct IDs without overriding explicit tab selections."""
+    # Old permalinks can retain off-screen nested IDs. Inferred ancestors must
+    # not displace explicit selections in the same Tabs component.
+    explicit_ids = set(tab_ids)
+    blocked_ancestors: set[str] = set()
+    for node in position.values():
+        children = node.get("children") if isinstance(node, Mapping) else None
+        if isinstance(children, list) and any(
+            isinstance(child, str) and child in explicit_ids for child in children
+        ):
+            blocked_ancestors.update(
+                child
+                for child in children
+                if isinstance(child, str) and child not in explicit_ids
+            )
+    expanded: dict[str, None] = {}
+    for tab_id in tab_ids:
+        path = get_tab_path_ids(tree, tab_id) if tab_id in direct_ids else []
+        for path_id in path or [tab_id]:
+            if path_id == tab_id or path_id not in blocked_ancestors:
+                expanded[path_id] = None
+    return list(expanded)
+
+
 def resolve_active_tabs(
     position: Mapping[str, Any], entries: Sequence[object]
 ) -> ResolvedActiveTabs:
@@ -250,6 +280,7 @@ def resolve_active_tabs(
     tree = get_tab_tree(position)
     names = get_tab_url_names(position, tree)
     result = ResolvedActiveTabs()
+    direct_ids: set[str] = set()
 
     def add(tab_id: str) -> None:
         if tab_id not in result.tab_ids:
@@ -260,8 +291,8 @@ def resolve_active_tabs(
             continue
         node = position.get(entry)
         if isinstance(node, Mapping) and node.get("type") == TAB_TYPE:
-            for tab_id in get_tab_path_ids(tree, entry) or [entry]:
-                add(tab_id)
+            direct_ids.add(entry)
+            add(entry)
             continue
         scope: str | None = None
         for segment in entry.split(TAB_PATH_SEPARATOR):
@@ -271,6 +302,7 @@ def resolve_active_tabs(
                 break
             add(match)
             scope = match
+    result.tab_ids = _expand_tab_ids(position, tree, result.tab_ids, direct_ids)
     return result
 
 
