@@ -216,7 +216,10 @@ test('Back from the finish step edits the layer just created', async () => {
     { body: string; method: string },
   ];
   expect(request.method).toBe('PUT');
-  expect(JSON.parse(request.body)).toMatchObject({ name: 'Acme prod' });
+  expect(JSON.parse(request.body)).toEqual({
+    name: 'Acme prod',
+    configuration: { account: 'acme' },
+  });
 });
 
 test('editing a semantic layer uses Basic and Advanced tabs like a database', async () => {
@@ -236,4 +239,61 @@ test('editing a semantic layer uses Basic and Advanced tabs like a database', as
   expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   // The footer's Close, beside the modal's own close icon.
   expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
+});
+
+test('Back is disabled while a create is in flight', async () => {
+  let finishCreate!: (value: unknown) => void;
+  fetchMock.removeRoutes();
+  fetchMock.get(TYPES_ENDPOINT, {
+    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+  });
+  fetchMock.post(SCHEMA_ENDPOINT, { result: schema });
+  fetchMock.post(
+    CREATE_ENDPOINT,
+    () =>
+      new Promise(resolve => {
+        finishCreate = resolve;
+      }),
+  );
+  renderModal({ kind: 'semantic_layer' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
+  const connect = await screen.findByRole('button', { name: 'Connect' });
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.click(connect);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(CREATE_ENDPOINT)).toHaveLength(1),
+  );
+  expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+  finishCreate({ result: { uuid: 'layer-1' } });
+  expect(
+    await screen.findByText('Semantic layer connected'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled();
+});
+
+test('a failed save from the Advanced tab shows its error on the Basic tab', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(TYPES_ENDPOINT, {
+    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+  });
+  fetchMock.post(SCHEMA_ENDPOINT, { result: schema });
+  fetchMock.get(LAYER_ENDPOINT, {
+    result: { name: 'Acme', type: 'acme', configuration: { account: 'acme' } },
+  });
+  fetchMock.put(LAYER_ENDPOINT, {
+    status: 422,
+    body: { message: 'Name already exists: Acme' },
+  });
+  renderModal({ semanticLayerUuid: 'layer-1' });
+  fireEvent.click(await screen.findByRole('tab', { name: 'Advanced' }));
+  const save = screen.getByRole('button', { name: 'Save' });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Name already exists: Acme',
+  );
+  expect(screen.getByRole('tab', { name: 'Basic' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });

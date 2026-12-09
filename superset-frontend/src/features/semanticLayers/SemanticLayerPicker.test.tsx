@@ -69,12 +69,23 @@ test('a provider without a short name or logo gets its name and a neutral icon',
 test.each([
   'https://cdn.example.org/acme.svg',
   '//cdn.example.org/acme.svg',
+  '/\\cdn.example.org/acme.svg',
+  // URL parsers drop tabs and newlines, turning these into `//host/...`.
+  '/\t/cdn.example.org/acme.svg',
+  '/\n/cdn.example.org/acme.svg',
   'acme.svg',
-])('a logo that is not a path on this server is ignored: %s', logo_url => {
+])('a logo that is not a path on this server is ignored: %j', logo_url => {
   renderPicker([type({ short_name: 'Acme', logo_url })]);
   expect(logoOf('Acme')?.getAttribute('src')).toMatch(
     new RegExp(`${FALLBACK_LOGO_PATH}$`),
   );
+});
+
+test('an extension logo URL with a version parameter is used', () => {
+  const logo_url =
+    '/api/v1/extensions/example/acme/images/logo.svg?v=1.0.0%2Bb1';
+  renderPicker([type({ short_name: 'Acme', logo_url })]);
+  expect(logoOf('Acme')).toHaveAttribute('src', logo_url);
 });
 
 test("an operator's DB_IMAGES entry for the provider id wins", () => {
@@ -85,6 +96,15 @@ test("an operator's DB_IMAGES entry for the provider id wins", () => {
     type({ short_name: 'Acme', logo_url: '/api/v1/extensions/x/acme.svg' }),
   ]);
   expect(logoOf('Acme')).toHaveAttribute('src', '/static/custom/acme.png');
+});
+
+test('a DB_IMAGES entry for the full provider id wins over its last segment', () => {
+  jest.spyOn(hooks, 'getDatabaseImages').mockReturnValue({
+    acme: '/static/custom/engine.png',
+    'extensions.example.acme.acme': '/static/custom/provider.png',
+  });
+  renderPicker([type({ short_name: 'Acme' })]);
+  expect(logoOf('Acme')).toHaveAttribute('src', '/static/custom/provider.png');
 });
 
 test('providers past the tiles are listed in a searchable select', () => {

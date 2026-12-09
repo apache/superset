@@ -1099,6 +1099,10 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     },
     onFinish: onSemanticLayerConnected,
   });
+  // A failed save is shown on the form, so bring the form into view.
+  useEffect(() => {
+    if (semanticLayer.saveError) setTabKey(TABS_KEYS.BASIC);
+  }, [semanticLayer.saveError]);
 
   const redirectURL = (url: string) => {
     history.push(url);

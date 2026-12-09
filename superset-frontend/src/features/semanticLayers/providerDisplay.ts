@@ -43,16 +43,23 @@ export const providerLabel = (type: SemanticLayerType) =>
   type.short_name?.trim() || type.name;
 
 /**
- * The logo a tile shows. An operator's `DB_IMAGES` entry for the provider id
- * wins, then the logo the provider declares, then a neutral icon. Only paths
- * on this server are used, so a provider can't make the picker load a remote
- * image.
+ * A path on this server made only of plain URL characters. Browsers drop tabs
+ * and newlines while parsing, so anything outside this set could turn a path
+ * into a link to another host.
+ */
+const LOCAL_PATH = /^\/(?![/\\])[\w\-./?=%]*$/;
+
+/**
+ * The logo a tile shows. An operator's `DB_IMAGES` entry for the full provider
+ * id wins, then one for the id's last segment, then the logo the provider
+ * declares, then a neutral icon. Only paths on this server are used, so a
+ * provider can't make the picker load a remote image.
  */
 export function providerLogo(type: SemanticLayerType): string {
-  const override = getDatabaseImages()?.[providerKey(type.id)];
+  const images = getDatabaseImages();
+  const override = images?.[type.id] ?? images?.[providerKey(type.id)];
   if (override) return override;
   const logo = type.logo_url;
-  if (logo && logo.startsWith('/') && !/^[/\\][/\\]/.test(logo))
-    return ensureAppRoot(logo);
+  if (logo && LOCAL_PATH.test(logo)) return ensureAppRoot(logo);
   return assetUrl(FALLBACK_LOGO_PATH);
 }

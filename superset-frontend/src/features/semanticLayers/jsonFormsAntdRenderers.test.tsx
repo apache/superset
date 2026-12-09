@@ -36,9 +36,9 @@ import { renderers, buildUiSchema, sanitizeSchema } from './jsonFormsHelpers';
  * The package has NO antd 6 release — it is pinned onto antd 6 via a
  * package.json override — and it renders forms from runtime schemas, so a
  * breaking antd change in its renderers is invisible to TypeScript. The
- * SemanticLayerModal tests mock <JsonForms /> away, leaving this the only
+ * connect flow tests mock <JsonForms /> away, leaving this the only
  * coverage that the vendor's renderers actually mount against antd 6.
- * Renders exactly the way the modal does (same renderers, cells, and
+ * Renders exactly the way the connect flow does (same renderers, cells, and
  * uischema builder).
  */
 

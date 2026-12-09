@@ -257,7 +257,7 @@ export default function semanticLayerSteps(
         <StyledFooterButton
           key="back"
           buttonStyle="secondary"
-          disabled={loading}
+          disabled={loading || saving}
           onClick={editCreated}
         >
           {t('Back')}
@@ -293,6 +293,8 @@ export default function semanticLayerSteps(
         <StyledFooterButton
           key="back"
           buttonStyle="secondary"
+          // A save in flight finishes on the step it started from.
+          disabled={saving}
           onClick={handleBack}
         >
           {t('Back')}

@@ -183,7 +183,9 @@ export default function useSemanticLayerConnect({
           (type): type is SemanticLayerType =>
             isRecord(type) &&
             typeof type.id === 'string' &&
-            typeof type.name === 'string',
+            typeof type.name === 'string' &&
+            (type.short_name == null || typeof type.short_name === 'string') &&
+            (type.logo_url == null || typeof type.logo_url === 'string'),
         )
       )
         throw new Error('Invalid semantic layer types');
@@ -393,7 +395,10 @@ export default function useSemanticLayerConnect({
   /** Unmounts the form so its queued notifications are rejected. */
   const leaveForm = (next: SemanticLayerStep) => {
     formSessionRef.current += 1;
+    // Cancels any pending schema or layer fetch, which can no longer clear
+    // its own loading state.
     schemaRequestRef.current += 1;
+    setLoading(false);
     setRefreshingSchema(false);
     setStep(next);
     setConfigSchema(null);
@@ -432,11 +437,11 @@ export default function useSemanticLayerConnect({
           onUpdatedRef.current?.();
           return;
         }
+        onUpdatedRef.current?.();
         if (isEditMode) {
           addSuccessToast(t('Semantic layer updated'));
           onHide();
         } else {
-          onUpdatedRef.current?.();
           setCreated({ uuid: layerUuid, name });
           leaveForm('connected');
         }
@@ -484,11 +489,6 @@ export default function useSemanticLayerConnect({
       if (request === saveRequestRef.current) setSaving(false);
     }
   };
-
-  // Edit mode skips the type-picker step. Gating on this prevents the brief
-  // flash of the Create modal's first step while the existing layer is being
-  // fetched.
-  const isTypeStep = step === 'type' && !isEditMode;
 
   const handleSave = () => {
     // Trigger validation UI and submit only from explicit save action.
@@ -614,7 +614,6 @@ export default function useSemanticLayerConnect({
 
   return {
     isEditMode,
-    isTypeStep,
     step,
     created,
     name,
