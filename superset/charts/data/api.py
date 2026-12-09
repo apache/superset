@@ -605,7 +605,15 @@ class ChartDataRestApi(ChartRestApi):
         queued while roles or RLS rules change.
         """
         try:
-            query_context = self._create_query_context_from_form(json_body)
+            query_context = self._create_query_context_from_form(
+                json_body,
+                # A full export streams, so a Tree table's child-level date
+                # filters have to go into the SQL. Left in the ``tree_rows``
+                # fold they would never be applied: the worker runs the query
+                # and no post-processing, so rows outside the child range
+                # would be exported with nothing in the email to say so.
+                expected_rows=app.config["CSV_STREAMING_ROW_THRESHOLD"],
+            )
             ChartDataCommand(query_context).validate()
         except SemanticLayersDisabledError as error:
             return None, self.response(404, message=str(error))
@@ -634,9 +642,20 @@ class ChartDataRestApi(ChartRestApi):
             # export does it in _get_data_response; without it here the file
             # holds rows the chart would not show, and the second query makes
             # the email claim a secondary query was dropped.
+            rows = query_context.queries[0]
+            kept = len(rows.filter)
             resolve_tree_export_parents(query_context)
         except QueryObjectValidationError as error:
             return None, self.response_400(message=error.message)
+        # ``serialize_query`` sends the raw ``cache_values`` query, and
+        # ``QueryObject`` only aliases that dict's filter list when it was
+        # non-empty (``self.filter = filters or []``). So the parent-ID filter
+        # appended above reaches the worker by accident, or not at all: carry
+        # it over explicitly.
+        raw = query_context.cache_values["queries"][0]
+        raw_filters = raw.get("filters") or []
+        if added := [flt for flt in rows.filter[kept:] if flt not in raw_filters]:
+            raw["filters"] = raw_filters + added
         return query_context, None
 
     @staticmethod

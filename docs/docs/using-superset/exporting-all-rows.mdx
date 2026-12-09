@@ -183,11 +183,11 @@ Raise both together for exports that legitimately run longer.
 ## Limitations
 
 - **SQL Lab queries whose cap cannot be removed.** A `PERCENT` or `WITH TIES`
-  clause, a ClickHouse `LIMIT ... BY`, and the Oracle `ROWNUM` filter used on
-  releases without `FETCH FIRST` bound rows with a predicate rather than a
-  clause that can be dropped. Such an export is refused with an explanation
-  instead of silently stopping at the cap. A `LIMIT` you wrote yourself is
-  always kept: only Superset's cap is removed.
+  clause and the Oracle `ROWNUM` filter used on releases without
+  `FETCH FIRST` bound rows with a predicate rather than a clause that can be
+  dropped. Such an export is refused with an explanation instead of silently
+  stopping at the cap. A `LIMIT` you wrote yourself, a ClickHouse
+  `LIMIT ... BY` included, is always kept: only Superset's cap is removed.
 - **Templated SQL Lab queries** are refused when they carry no row limit of
   their own. Superset stores the rendered SQL with its cap already written in,
   and the only unrendered copy is the Jinja you wrote, which may hide a

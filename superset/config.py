@@ -1883,7 +1883,7 @@ EXCEL_EXPORT_QUERY_CONTEXT_BUILDER: (
 # ---------------------------------------------------
 # Only read when the ALLOW_UNCAPPED_DATA_EXPORT feature flag is on. A full
 # export streams every row a chart's or a SQL Lab query's SQL returns --
-# ROW_LIMIT and SQL_MAX_ROW are not applied -- into a CSV file in
+# ROW_LIMIT and SQL_MAX_ROW are not applied -- into a CSV or Excel file in
 # EXPORT_STORAGE, and hands the requester an expiring link to it. It needs
 # both EXPORT_STORAGE (bucket and backend) and a Celery worker; without them
 # the endpoints answer 400 rather than falling back to a request-bound

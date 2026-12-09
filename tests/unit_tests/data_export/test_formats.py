@@ -18,11 +18,13 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 from unittest.mock import patch
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from pytest_mock import MockerFixture
 
@@ -297,3 +299,44 @@ def test_an_excel_export_keeps_numbers_numeric(
     cells = _read_workbook(path)["Sales by region"][1:]
     assert cells == [[-12.5, 1.5], [3.25, 2.5]]
     assert all(isinstance(value, float) for row in cells for value in row)
+
+
+def test_a_failing_row_stream_leaves_no_workbook_temp_files(
+    app_context: None, tmp_path: Path
+) -> None:
+    """Putting back ``try/finally: writer.close()`` leaves every other test in
+    this file and in excel_streaming_tests passing, so pin the behaviour: the
+    failure is raised and nothing is left in the workbook's temp directory."""
+    tmpdirs: list[str] = []
+
+    class _Exploding(_FakeCommand):
+        def run_rows(self) -> Any:
+            def stream() -> Iterator[Sequence[Any]]:
+                yield ["n"]
+                yield [1]
+                raise SoftTimeLimitExceeded()
+
+            return stream
+
+    from superset.utils import excel_streaming as module
+
+    real_init = module.StreamingXlsxWriter.__init__
+
+    def _record(self: Any, path: str) -> None:
+        real_init(self, path)
+        tmpdirs.append(self._tmpdir)  # noqa: SLF001
+
+    with patch.object(module.StreamingXlsxWriter, "__init__", _record):
+        with pytest.raises(SoftTimeLimitExceeded):
+            resolve_format(FORMAT_XLSX).write(
+                _source(_Exploding(["n"], [])), str(tmp_path / "out.xlsx")
+            )
+
+    assert tmpdirs, "the writer was never constructed"
+    # Nothing left in the workbook's own temp directory...
+    assert not any(os.path.exists(d) for d in tmpdirs)
+    # ...and crucially no workbook was written: close() produces the file, so
+    # its absence is what separates discarding from zipping-then-failing. A
+    # try/finally close() here would leave a complete .xlsx of the rows that
+    # made it, after spending the time this path exists to avoid.
+    assert not os.path.exists(str(tmp_path / "out.xlsx"))

@@ -83,6 +83,7 @@ def _write_xlsx(source: FullExportSource, path: str) -> None:
     writer = StreamingXlsxWriter(path)
     try:
         written = writer.add_rolling_sheets(source.label, columns, rows)
+        writer.close()
     except BaseException:
         # Not close(): it zips every row written so far, which on a soft time
         # limit can outlast the gap to the hard one. The worker would be
@@ -91,7 +92,6 @@ def _write_xlsx(source: FullExportSource, path: str) -> None:
         # file itself; this only has to let go of the workbook's own.
         writer.discard()
         raise
-    writer.close()
     if writer.sheet_count > 1:
         logger.info(
             "Full export of %s rows spilled onto %s sheets",

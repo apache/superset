@@ -984,7 +984,7 @@ without the flag it now writes date, datetime and time cells as Excel dates
 This is distinct from `ALLOW_FULL_CSV_EXPORT`, which only lifts a table
 chart's own row limit up to `SQL_MAX_ROW` and still downloads within the
 request. Both can be on at once and neither changes the other's behavior.
-Unflagged exports are unchanged.
+Unflagged exports are otherwise unchanged.
 
 ```python
 FEATURE_FLAGS = {"ALLOW_UNCAPPED_DATA_EXPORT": True}
@@ -1034,11 +1034,11 @@ What an uncapped export does *not* include:
 - **Guest and anonymous sessions.** They have no address to send the link to,
   so the endpoints answer `403`.
 - **SQL Lab queries whose cap cannot be removed.** A `PERCENT`/`WITH TIES`
-  clause, a ClickHouse `LIMIT ... BY`, and the Oracle `ROWNUM` filter used on
-  releases without `FETCH FIRST` are predicates rather than clauses, so the
-  export is refused with an explanation instead of silently truncating. A
-  `LIMIT` the user wrote in their own SQL is kept: only Superset's cap is
-  removed. Multi-statement scripts are refused for the same reason -- running
+  clause and the Oracle `ROWNUM` filter used on releases without
+  `FETCH FIRST` are predicates rather than clauses, so the export is refused
+  with an explanation instead of silently truncating. A `LIMIT` the user wrote
+  in their own SQL is kept, a ClickHouse `LIMIT ... BY` included: only
+  Superset's cap is removed. Multi-statement scripts are refused for the same reason -- running
   only the last statement would drop what the earlier ones set up.
 
 Every finished export writes an audit log entry (`full_data_export`) with the
