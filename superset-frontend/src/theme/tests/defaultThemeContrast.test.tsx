@@ -97,11 +97,11 @@ jest.mock('react/jsx-runtime', () => {
  * Button ring must be recolored on its focus-visible state alone, and the
  * pressed-state tests fail if the shared alias is overridden for Button.
  *
- * Most tests describe the desired state and fail on the current defaults.
- * The `keeps ...`, `does not regress` and `are not overridden` tests pass on the current defaults;
- * they pin behavior a fix must preserve (theme-configured values winning, the
- * border correction of NonTextContrastProvider, the dark theme, the pressed
- * state of filled and text buttons).
+ * Each test states a requirement of the built-in themes. The `keeps ...`,
+ * `does not regress` and `are not overridden` tests pin behavior that must be
+ * preserved (theme-configured values winning, the border correction of
+ * NonTextContrastProvider, the dark theme, the pressed state of filled and text
+ * buttons).
  *
  * The built-in light theme is only guarded on its own surface: the dark theme
  * is a separate THEME_DARK, so a light-theme control placed on a dark container
@@ -116,8 +116,8 @@ jest.mock('react/jsx-runtime', () => {
 const TEXT_CONTRAST = 4.5;
 const FOCUS_INDICATOR_CONTRAST = 3;
 
-// Contrast of the dark theme on `master` before the light-theme change, taken
-// from the real Theme class. A change must not go below these.
+// Contrast the built-in dark theme has with its pinned seeds, taken from the
+// real Theme class. A change must not go below these.
 const DARK_FLOOR = {
   link: 5.18,
   error: 4.47,
@@ -540,7 +540,8 @@ test('Switch focus outline meets 3:1 against the page background', () => {
 // colorPrimaryBorder is the antd alias behind the outline, and also the pressed
 // fill of filled and text buttons. The outline must therefore be recolored on
 // the focus-visible state, not by overriding the alias for Button: these floors
-// are today's pressed-state contrast of the primary label on that fill.
+// are the pressed-state contrast of the primary label on that fill with antd's
+// own alias.
 test.each([
   ['light', 'filled', defaultTheme, 2.08],
   ['light', 'text', defaultTheme, 3.42],
@@ -564,8 +565,8 @@ test.each([
 );
 
 // A component-scoped override of a ring token is only safe while antd reads it
-// in focused styles alone. These pass today and fail if antd starts reading
-// the token for another state.
+// in focused styles alone. These fail if antd starts reading the token for
+// another state.
 test.each([
   ['Switch', <Switch key="s" />, '--ant-color-primary-border', /ant-switch/],
   [
@@ -597,8 +598,7 @@ test.each([
   },
 );
 
-// A theme's own values must keep winning over any default adjustment. These
-// pass on the current defaults and must keep passing after a fix.
+// A theme's own values must keep winning over any default adjustment.
 const OWN_COLOR = '#ff00ff';
 const OWN_COLOR_2 = '#00ff00';
 const sameColor = (actual: string, expected: string) =>
@@ -744,7 +744,7 @@ test.each([
   ['#707070 backgrounds', '#707070', 4.95],
   ['#8c8c8c backgrounds', '#8c8c8c', 3.36],
 ])(
-  "secondary button label keeps today's contrast on configured %s",
+  'secondary button label does not lose contrast on configured %s',
   (_name, background, floor) => {
     // A theme that sets the three secondary backgrounds but not the labels:
     // the default label must not lose contrast against them (white on #707070
@@ -764,7 +764,7 @@ test.each([
 
 // colorPrimaryHover / colorErrorHover also color outlined, text and ghost
 // buttons and their borders, so overriding them to fix a solid hover fill would
-// lower those contrasts. These pass today and pin that the aliases stay antd's.
+// lower those contrasts. These pin that the aliases stay antd's.
 test.each([
   ['light', defaultTheme],
   ['dark', darkTheme],
@@ -1014,8 +1014,8 @@ test('a link on a light spotlight surface is never replaced by something worse',
 });
 
 // The dark theme's tooltip surface is a lighter grey than the light theme's;
-// links there must not get less readable than the 2.83:1 they have on it with
-// the shipped dark seeds.
+// links there must not get less readable than the 2.83:1 the pinned dark seeds
+// give on it.
 test.each(spotlightLinks)(
   '%s link does not regress on the dark theme surface',
   async (_name, open) => {

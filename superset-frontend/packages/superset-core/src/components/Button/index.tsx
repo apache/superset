@@ -75,10 +75,10 @@ import type {
  *
  * Antd derives the fallback backgrounds from colorPrimary, so colorPrimary text
  * on them stays near 3:1 however dark the primary color is. Candidates, in
- * order: colorPrimary (the label color before this rule), colorPrimary mixed 45%
- * toward colorTextBase, colorTextBase. The first of the first two that reaches
- * 4.5:1 is used; otherwise the most contrasting of the three (the earlier one
- * on ties), so the result is never less readable than colorPrimary alone.
+ * order: colorPrimary, colorPrimary mixed 45% toward colorTextBase,
+ * colorTextBase. The first of the first two that reaches 4.5:1 is used;
+ * otherwise the most contrasting of the three (the earlier one on ties), so the
+ * result is never less readable than colorPrimary alone.
  */
 const getReadableLabelColor = (theme: SupersetTheme, background: string) => {
   const candidates = [

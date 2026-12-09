@@ -1390,9 +1390,9 @@ _THEME_DARK_BASE: Theme = {
     **_THEME_DEFAULT_BASE,
     "token": {
         **_THEME_DEFAULT_BASE["token"],
-        # The dark theme keeps the brand colors it shipped with. The default
-        # theme's colors above are darkened for a white background and would
-        # read worse on the dark surfaces.
+        # The dark theme has its own brand colors: the default theme's colors
+        # above are darkened for a white background and would read worse on the
+        # dark surfaces.
         "colorPrimary": "#2893B3",
         "colorLink": "#2893B3",
         "colorError": "#e04355",
