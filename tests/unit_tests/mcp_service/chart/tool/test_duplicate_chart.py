@@ -20,7 +20,7 @@
 import importlib
 from copy import deepcopy
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, PropertyMock
 from uuid import uuid4
 
 import pytest
@@ -959,3 +959,327 @@ async def test_duplicate_invalid_metric_patch_has_no_side_effects(
     assert "duplicate metric label" in response.error.message
     copy_env["create"].assert_not_called()
     copy_env["cache"].assert_not_called()
+
+
+@pytest.fixture
+def snapshot_env(copy_env: dict[str, Any], mocker: MockerFixture) -> dict[str, Any]:
+    """Use the real Explore cache writer/reader and provenance, not a handoff stub."""
+    from cachelib import SimpleCache
+
+    from superset.extensions import cache_manager
+    from superset.mcp_service.commands.create_form_data import MCPCreateFormDataCommand
+
+    snapshot_module = importlib.import_module(
+        "superset.mcp_service.chart.duplicate_snapshot"
+    )
+    cache = SimpleCache()
+    mocker.patch.object(
+        type(cache_manager),
+        "explore_form_data_cache",
+        new_callable=PropertyMock,
+        return_value=cache,
+    )
+    mocker.patch.object(module, "MCPCreateFormDataCommand", MCPCreateFormDataCommand)
+    read_access = mocker.patch("superset.commands.explore.form_data.get.check_access")
+    mocker.patch("superset.commands.explore.form_data.create.check_access")
+    mocker.patch(
+        "superset.commands.explore.form_data.create.get_user_id", return_value=1
+    )
+    mocker.patch.object(
+        snapshot_module.DatasetDAO, "find_by_id", return_value=Mock(id=22)
+    )
+    mocker.patch.object(snapshot_module, "has_dataset_access", return_value=True)
+    validate = mocker.patch.object(
+        module, "_validate_metric_patch_against_target", return_value=None
+    )
+    return {
+        **copy_env,
+        "actual_cache": cache,
+        "read_access": read_access,
+        "snapshot_validation": validate,
+    }
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("rename", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_snapshot_save_and_replay_exact_bytes(
+    snapshot_env: dict[str, Any], save: bool, rename: bool, changed: bool
+) -> None:
+    """Preview settings and metadata stay frozen; only the model name may differ."""
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    assert preview.success, preview.error
+    key = preview.form_data_key
+    state = deepcopy(env["actual_cache"].get(key))
+    assert state["duplicate_preview"]["basis"]["params"] == env["source"].params
+    if changed:
+        env["source"].params = json.dumps(
+            {"viz_type": "table", "metrics": ["new_live_metric"]}
+        )
+        env["source"].slice_name = "Changed source"
+        env["source"].description = "Changed description"
+        env["source"].cache_timeout = 900
+    env["compile"].reset_mock()
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=str(env["source"].uuid),
+            form_data_key=key,
+            save_chart=save,
+            generate_preview=False,
+            chart_name="Saved name" if rename else None,
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    assert response.chart.slice_name == (
+        "Saved name" if rename else preview.chart.slice_name
+    )
+    assert response.chart.description == "Source description"
+    assert response.chart.cache_timeout == 0
+    assert env["actual_cache"].get(key) == state
+    assert (
+        any("source chart changed" in warning for warning in response.warnings)
+        is changed
+    )
+    env["read_access"].assert_called_once()
+    if save:
+        payload = env["create"].call_args.args[0]
+        assert payload["params"] == state["form_data"]
+        assert payload["slice_name"] == response.chart.slice_name
+        assert response.chart.id == 123
+        env["snapshot_validation"].assert_called_once()
+        assert (
+            env["actual_cache"].get(response.form_data_key).get("duplicate_preview")
+            is None
+        )
+    else:
+        env["create"].assert_not_called()
+        env["compile"].assert_not_called()
+        assert response.form_data == json.loads(state["form_data"])
+        assert response.form_data_key == key
+        assert response.explore_url == preview.explore_url
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["expired", "unmarked", "source", "saved", "datasource", "kind", "envelope"],
+)
+async def test_invalid_snapshot_never_rebuilds(
+    snapshot_env: dict[str, Any], bad: str
+) -> None:
+    """Invalid handoffs cannot silently save a newly reconstructed candidate."""
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    key = preview.form_data_key
+    state = env["actual_cache"].get(key)
+    if bad == "expired":
+        env["actual_cache"].delete(key)
+    else:
+        if bad == "unmarked":
+            state.pop("duplicate_preview")
+        elif bad == "source":
+            state["duplicate_preview"]["source_id"] = 900
+        elif bad == "saved":
+            state["chart_id"] = 123
+        elif bad == "datasource":
+            state["datasource_id"] = 900
+        elif bad == "kind":
+            state["duplicate_preview"]["kind"] = "generate-chart"
+        elif bad == "envelope":
+            state.pop("datasource_type")
+        env["actual_cache"].set(key, state)
+    env["compile"].reset_mock()
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            form_data_key=key,
+            save_chart=True,
+            generate_preview=False,
+        ),
+        AsyncMock(),
+    )
+    assert not response.success
+    assert "fresh duplicate preview" in response.error.message
+    env["create"].assert_not_called()
+    env["compile"].assert_not_called()
+
+
+async def test_cache_owner_and_changed_on_are_not_snapshot_policies(
+    snapshot_env: dict[str, Any],
+) -> None:
+    """Authorized key holders may create repeatedly; changed_on alone is not a change."""
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    key = preview.form_data_key
+    state = env["actual_cache"].get(key)
+    state["owner"] = 999
+    env["actual_cache"].set(key, state)
+    env["source"].changed_on = "changed only by an Explore read"
+    for _ in range(2):
+        response = await module.duplicate_chart(
+            DuplicateChartRequest(
+                identifier=42,
+                form_data_key=key,
+                save_chart=True,
+                generate_preview=False,
+            ),
+            AsyncMock(),
+        )
+        assert response.success, response.error
+        assert not any(
+            "source chart changed" in warning for warning in response.warnings
+        )
+    assert env["create"].call_count == 2
+
+
+@pytest.mark.parametrize("save", [False, True])
+def test_key_disallows_config_and_metric_replay(save: bool) -> None:
+    """A key is a snapshot handoff, never another configuration merge."""
+    for changes in (
+        {"config": mixed_yoy_percentage_config()},
+        {
+            "replace_metrics": [
+                {"old": "old", "new": {"name": "new", "saved_metric": True}}
+            ]
+        },
+    ):
+        with pytest.raises(ValidationError, match="fresh duplicate preview"):
+            DuplicateChartRequest(
+                identifier=42, form_data_key="key", save_chart=save, **changes
+            )
+
+
+@pytest.mark.parametrize("denied", ["cache", "source", "dataset", "plugin"])
+async def test_snapshot_rechecks_existing_access_and_creation_contract(
+    snapshot_env: dict[str, Any], mocker: MockerFixture, denied: str
+) -> None:
+    """Key possession cannot bypass resource access or creation enablement."""
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    snapshot_module = importlib.import_module(
+        "superset.mcp_service.chart.duplicate_snapshot"
+    )
+    if denied == "cache":
+        env["read_access"].side_effect = module.MCPValidationError("Access denied")
+    elif denied == "source":
+        env["lookup"].return_value = None
+    elif denied == "dataset":
+        mocker.patch.object(snapshot_module, "has_dataset_access", return_value=False)
+    else:
+        mocker.patch.object(
+            snapshot_module, "get_registry"
+        ).return_value.get.return_value = None
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            form_data_key=preview.form_data_key,
+            save_chart=True,
+            generate_preview=False,
+        ),
+        AsyncMock(),
+    )
+    assert not response.success
+    env["create"].assert_not_called()
+
+
+async def test_snapshot_source_rebind_does_not_rebind_copy(
+    snapshot_env: dict[str, Any],
+) -> None:
+    """The original snapshot target remains authoritative after a source rebind."""
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    env["source"].datasource_id = 900
+    env["source"].viz_type = "table"
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            form_data_key=preview.form_data_key,
+            save_chart=True,
+            generate_preview=False,
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    payload = env["create"].call_args.args[0]
+    assert payload["datasource_id"] == 22
+    assert payload["viz_type"] == "mixed_timeseries"
+    assert response.chart.datasource_id == 22
+    assert any("source chart changed" in warning for warning in response.warnings)
+
+
+async def test_cache_update_drops_duplicate_handoff(
+    snapshot_env: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """Ordinary Explore edits cannot retain a duplicate's server-authored provenance."""
+    from superset.commands.explore.form_data.parameters import CommandParameters
+    from superset.commands.explore.form_data.update import UpdateFormDataCommand
+
+    env = snapshot_env
+    preview = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42), AsyncMock()
+    )
+    mocker.patch("superset.commands.explore.form_data.update.check_access")
+    mocker.patch(
+        "superset.commands.explore.form_data.update.get_user_id", return_value=1
+    )
+    mocker.patch(
+        "superset.commands.explore.form_data.update.session", {"_id": "connection"}
+    )
+    new_key = UpdateFormDataCommand(
+        CommandParameters(
+            key=preview.form_data_key,
+            datasource_id=22,
+            form_data=json.dumps(preview.form_data),
+        )
+    ).run()
+    assert new_key != preview.form_data_key
+    assert "duplicate_preview" not in env["actual_cache"].get(new_key)
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(identifier=42, form_data_key=new_key, save_chart=True),
+        AsyncMock(),
+    )
+    assert not response.success
+    env["create"].assert_not_called()
+
+
+@pytest.mark.parametrize("save", [False, True])
+async def test_metric_patch_cannot_certify_stale_semantic_fields(
+    copy_env: dict[str, Any], mocker: MockerFixture, save: bool
+) -> None:
+    """Replacing one metric does not prove complete reselection of retained fields."""
+    env = copy_env
+    env["source"].datasource_type = "semantic_view"
+    target = Mock(id=22)
+    target.explorable.implementation.selection_identity_version = "v1"
+    target.explorable.columns = []
+    mocker.patch.object(module, "resolve_semantic_view", return_value=target)
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=[
+                {
+                    "query": "B",
+                    "old": "old_secondary",
+                    "new": {"name": "new_secondary", "saved_metric": True},
+                }
+            ],
+            save_chart=save,
+            generate_preview=not save,
+        ),
+        AsyncMock(),
+    )
+    assert not response.success
+    assert response.error.message == "Complete semantic reselection is required"
+    env["create"].assert_not_called()
+    env["cache"].assert_not_called()

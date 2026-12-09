@@ -6711,6 +6711,12 @@ class DuplicateChartRequest(
             "optional controls. Semantic overrides follow update reselection rules."
         ),
     )
+    form_data_key: str | None = Field(
+        None,
+        min_length=1,
+        description="Duplicate preview key to save or replay exactly. No config or "
+        "replace_metrics with a key; chart_name changes model metadata only.",
+    )
     save_chart: bool = Field(
         False,
         description="Persist a new standalone chart only when explicitly requested",
@@ -6729,10 +6735,17 @@ class DuplicateChartRequest(
     @model_validator(mode="after")
     def validate_save_or_preview(self) -> "DuplicateChartRequest":
         """Require output or persistence, as for generate_chart."""
-        if not self.save_chart and not self.generate_preview:
+        if not self.save_chart and not self.generate_preview and not self.form_data_key:
             raise ValueError(
                 "At least one of 'save_chart' or 'generate_preview' must be True. "
                 "A request with both set to False would be a no-op."
+            )
+        if self.form_data_key is not None and (
+            self.config is not None or self.replace_metrics is not None
+        ):
+            raise ValueError(
+                "Use form_data_key without config or replace_metrics; "
+                "make a fresh duplicate preview for changes"
             )
         return self
 
