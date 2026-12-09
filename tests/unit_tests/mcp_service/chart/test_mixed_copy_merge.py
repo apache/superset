@@ -434,11 +434,16 @@ def test_grain_edit_keeps_saved_time_binding(
     assert result.get("time_grain_sqla") == grain
 
 
+@pytest.mark.parametrize("native_axis", [False, True])
 @pytest.mark.parametrize("kind", ["mixed_timeseries", "xy"])
 @pytest.mark.parametrize("grain", ["P1M", "P1D", "P1Y", None])
 @pytest.mark.parametrize("same_column", [False, True])
 def test_grain_edit_executes_built_time_comparisons(
-    app_context: None, kind: str, grain: str | None, same_column: bool
+    app_context: None,
+    kind: str,
+    grain: str | None,
+    same_column: bool,
+    native_axis: bool,
 ) -> None:
     """Exercise post-factory bounds, SQL, offset joins and percentage output."""
     import sqlite3
@@ -454,6 +459,15 @@ def test_grain_edit_executes_built_time_comparisons(
     from superset.superset_typing import QueryObjectDict
 
     original = mixed_yoy_percentage_form_data()
+    if native_axis:
+        original["x_axis"] = {
+            "expressionType": "SQL",
+            "sqlExpression": "order_date",
+            "columnType": "BASE_AXIS",
+            "label": "order_date",
+            "timeGrain": "P1M",
+        }
+
     for suffix in ("", "_b"):
         original[f"adhoc_filters{suffix}"][0]["comparator"] = "2024-01-01 : 2025-01-01"
     kwargs = {"temporal_column": "order_date"} if same_column else {}
@@ -559,3 +573,76 @@ def test_same_temporal_column_is_a_native_binding_noop() -> None:
     assert result["adhoc_filters"] == original["adhoc_filters"]
     assert MCP_DASHBOARD_TIME_FILTER_SUBJECT not in result
     assert "granularity_sqla" not in result
+
+
+@pytest.mark.parametrize("edit", ["filters", "column", "column_with_window", "clear"])
+def test_xy_retains_windows_without_duplicate_rebinding(edit: str) -> None:
+    """Filter-only edits retain dates; a destination's own window wins on rebind."""
+    from superset.mcp_service.chart.schemas import XYChartConfig
+
+    original = mixed_yoy_percentage_form_data()
+    original["viz_type"] = "echarts_timeseries_line"
+    previous = deepcopy(original["adhoc_filters"][0])
+    destination = {
+        **previous,
+        "subject": "created_at",
+        "comparator": "2020-01-01 : 2021-01-01",
+    }
+    if edit == "column_with_window":
+        original["adhoc_filters"].append(destination)
+    changes = (
+        {"filters": []}
+        if edit == "filters"
+        else {"temporal_column": None if edit == "clear" else "created_at"}
+    )
+    config = XYChartConfig(
+        x={"name": "order_date"},
+        y=[{"name": "old_primary", "saved_metric": True}],
+        **changes,
+    )
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    candidate = merge_form_data_for_update(original, mapped, config)
+    temporal = [
+        f for f in candidate["adhoc_filters"] if f.get("operator") == "TEMPORAL_RANGE"
+    ]
+    if edit == "filters":
+        assert temporal == [previous]
+    elif edit == "clear":
+        assert temporal == []
+    elif edit == "column_with_window":
+        assert temporal == [destination]
+    else:
+        assert len(temporal) == 1
+        assert temporal[0]["subject"] == "created_at"
+        assert temporal[0]["comparator"] == previous["comparator"]
+
+
+def test_axis_identity_does_not_treat_arbitrary_sql_as_physical() -> None:
+    """A derived SQL axis is a changed selection even if its label is a column."""
+    from superset.mcp_service.chart.chart_utils import _physical_axis_name
+
+    assert _physical_axis_name({"column_name": "order_date"}) == "order_date"
+    assert (
+        _physical_axis_name(
+            {
+                "columnType": "BASE_AXIS",
+                "sqlExpression": "DATE(order_date)",
+                "label": "order_date",
+            }
+        )
+        is None
+    )
+    assert (
+        _physical_axis_name(
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "order_date",
+                "label": "order_date",
+            }
+        )
+        is None
+    )

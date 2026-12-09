@@ -2706,6 +2706,24 @@ def retain_mixed_timeseries_secondary_update_state(
     return retained
 
 
+def _physical_axis_name(axis: Any) -> str | None:
+    """Resolve saved physical axis references without treating SQL as a column."""
+    if isinstance(axis, str):
+        return axis
+    if isinstance(axis, Mapping):
+        if isinstance(name := axis.get("column_name"), str):
+            return name
+        expression = axis.get("sqlExpression")
+        if (
+            axis.get("columnType") == "BASE_AXIS"
+            and isinstance(expression, str)
+            and expression.isidentifier()
+            and axis.get("label") == expression
+        ):
+            return expression
+    return None
+
+
 def _retain_axis_time_binding(
     existing: Mapping[str, Any],
     merged: Dict[str, Any],
@@ -2716,12 +2734,14 @@ def _retain_axis_time_binding(
     old_subject = (
         existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
         or existing.get("granularity_sqla")
-        or existing.get("x_axis")
+        or _physical_axis_name(existing.get("x_axis"))
     )
     column_changed = "temporal_column" in fields and (
         config.temporal_column is None or config.temporal_column != old_subject
     )
-    axis_changed = config.x is not None and config.x.name != existing.get("x_axis")
+    axis_changed = config.x is not None and config.x.name != _physical_axis_name(
+        existing.get("x_axis")
+    )
     keys: list[str] = []
     if not column_changed and not axis_changed:
         keys.extend(
@@ -2884,8 +2904,16 @@ def _retain_mixed_temporal_filters(  # noqa: C901
         old_subject = (
             existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
             or existing.get(f"granularity_sqla{suffix}")
-            or existing.get("x_axis")
+            or _physical_axis_name(existing.get("x_axis"))
         )
+        if (
+            column
+            and column != old_subject
+            and any(f.get("subject") == column for f in temporal)
+        ):
+            # The destination already owns a window. Retire the old binding
+            # rather than moving a second, silently narrowing predicate onto it.
+            temporal = [f for f in temporal if f.get("subject") != old_subject]
         for index, filter_ in enumerate(temporal):
             if (
                 column
