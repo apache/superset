@@ -734,6 +734,9 @@ DOCTOR_THRESHOLDS = {
     "force_refresh_min_seconds": 60,
     # Newest `logs` row ids read when chart data requests are analyzed.
     "scan_cap": 200_000,
+    # Requests with a known hit or miss needed in each window before the
+    # Doctor page compares a chart's hit rate before and after a change.
+    "measure_min_samples": 30,
 }
 ```
 
@@ -767,11 +770,12 @@ run the checks that write, and some checks read the metadata database:
 Both answer 404 while `DOCTOR_UI` is off, and 422 when an entry of `DOCTOR_EXTRA_CHECKS` cannot be
 loaded. The export runs the checks again, so it can differ from what the page showed. The `superset doctor` command works without the flag.
 
-### Applying and undoing a cache change
+### Applying, undoing and measuring a cache change
 
 With the `DOCTOR_UI` feature flag on, `/api/v1/doctor/actions/` lets an admin change the
-`cache_timeout` of one chart and undo the change. Datasets are a later step. Apply and undo need
-`can_write` on `Doctor`; recent needs `can_read` on `Doctor`, like the findings. Only the Admin role has these permissions by default. If
+`cache_timeout` of one chart, undo the change, and compare cache behavior before and after it.
+Datasets are a later step. Apply and undo need `can_write` on `Doctor`; measure and recent need
+`can_read` on `Doctor`, like the findings. Only the Admin role has these permissions by default. If
 you grant `can_write` on `Doctor` to a non-admin role, that user still goes through the ownership
 checks of the update and restore commands, so they can only change charts they own.
 
@@ -785,7 +789,7 @@ checks of the update and restore commands, so they can only change charts they o
   the same update command as an edit in the UI, so ownership checks, version history and the
   activity feed apply. It is refused when version history capture (`ENABLE_VERSIONING_CAPTURE`) is
   off, because the change could not be undone. The response is a record of the change, with
-  `log_id`, the newest `logs` row id at apply time. When another edit was
+  `log_id`, the newest `logs` row id at apply time, which measure reads from. When another edit was
   saved between the read before the update and the update, the record has `concurrent_edit: true`
   and a `warning`; the change is applied on top of that edit and undo keeps it. When the update
   recorded no new version, the change is still saved, so the response is a success with empty
@@ -798,8 +802,38 @@ checks of the update and restore commands, so they can only change charts they o
   version and that version changed only the suggested field. The response has the restored `value`
   and a `warning`, set when an edit saved while the restore ran was reverted too; the restore is
   saved either way, so it is a success and is logged for `GET /recent`.
+- `GET /measure?object_type=chart&object_id=…&since=…&log_id=…` reads `ChartDataRestApi.data`
+  events from the `logs` table through `superset.doctor.events`. `since` is the apply time and
+  `log_id` the record's `log_id`. It compares the time from `since` to now (after) with the window
+  of the same length directly before `since` (before). The before window is read from `log_id` back
+  and the after window from `log_id` on, each over at most `DOCTOR_THRESHOLDS["scan_cap"]` log ids
+  (200,000 by default), so both are found on a busy instance. The windows are adjacent, not the same
+  hours of another week, so a difference in time of day or day of week between them can show as a
+  change; the result's `notes` and the page say so.
+  For each window it reports the requests, cache hits, misses and unknowns, the hit rate, and the
+  median `query_ms` of misses with its sample size. `query_ms` is the time Superset spent fetching
+  data, not warehouse time. Each request counts once: a hit when every query was served from the
+  cache, a miss when any query ran. An async request queued for a worker is a miss whose time is
+  unknown, so it adds no `query_ms` sample. The client's read-back of an async result is neither a
+  hit nor a miss: it is reported as `read_backs` and left out of the requests. Rows from before
+  the per-query fields (`query_ms`, `cache_age_s`) fall back to `is_cached`, and a row that cannot
+  tell is an unknown.
+  With enough data, `change.hit_rate` has the hit rate before and after, the difference in
+  percentage points, and a 95% interval for it from the normal approximation for two proportions.
+  `evidence` is false, and the page says there is not enough evidence of a change, when the
+  interval includes 0. `since` can be at most 30 days ago. The result is `not_enough_data`, with no
+  change reported, when either window has fewer than `DOCTOR_THRESHOLDS["measure_min_samples"]`
+  (30 by default) requests with a known hit or miss. It is also `not_enough_data` when either
+  window reaches the 50,000-row limit or reaches past the scanned log ids, or when the `logs` table
+  has no events, for example because it was pruned or a custom `EVENT_LOGGER` is in use.
+  The result also has the chart's `cache_timeout` and `max_age_s`, the most seconds old data
+  served from the cache can be: a cached result expires after its timeout, so a positive
+  `cache_timeout` bounds the age by construction. With `GLOBAL_ASYNC_QUERIES` on, an async query's
+  timeout is raised to `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL`, so the bound is the larger of the two.
+  `max_age_s` is null when `cache_timeout` is not set, 0 or -1, which set no bound of their own. The
+  page shows this line with the measurement.
 - `GET /recent` lists the changes applied in the last 30 days and not undone, newest first, one per
-  chart and field, so the page keeps **Undo** after a reload. It is rebuilt from the
+  chart and field, so the page keeps **Undo** and **Measure** after a reload. It is rebuilt from the
   records apply and undo add to their `logs` rows, reading at most the 100 newest apply and undo
   rows of the last 30 days by time, not only the newest log ids, so they are found on a busy
   instance. Each record is checked against the chart's version history as undo checks it. A change
@@ -814,7 +848,9 @@ values; when the chart has no own value, the old value shows as the one it inher
 between. When the finding reports the own value the check saw (`current`, null allowed), it is sent
 as `expected`, so the change is also refused if the value changed after the checks ran. Applied
 changes are listed in their own **Applied changes** block, with **Undo**, which sends the record to
-`POST /undo`. A warning from apply or undo is shown on the page. On load the page reads `GET /recent`. Errors, such as a refused apply or
+`POST /undo`, and **Measure**, which calls `GET /measure` and shows the before and after counts, the
+hit rate change with its interval, or why there is not enough data yet. A warning from apply or
+undo is shown on the page. On load the page reads `GET /recent`. Errors, such as a refused apply or
 undo, show as toasts.
 
 :::resources

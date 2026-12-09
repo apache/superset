@@ -74,8 +74,35 @@ type AppliedChange = {
   concurrent_edit?: boolean;
   // Set when the change was saved but needs a look.
   warning?: string;
-  // The newest event log id at apply time.
+  // The newest event log id at apply time, which measure reads from.
   log_id?: number;
+};
+
+type MeasureWindow = {
+  hits: number;
+  misses: number;
+  miss_query_ms_p50: number | null;
+};
+
+type Measurement = {
+  status: 'ok' | 'not_enough_data';
+  reason?: string;
+  cache_timeout?: number | null;
+  // The most seconds old cached data can be, given the cache_timeout; null
+  // when the cache_timeout sets no bound of its own.
+  max_age_s?: number | null;
+  before?: MeasureWindow;
+  after?: MeasureWindow;
+  change?: {
+    // Hit rates, the difference in points and its 95% interval.
+    hit_rate: {
+      before: number;
+      after: number;
+      points: number;
+      points_ci95: [number, number];
+      evidence: boolean;
+    };
+  };
 };
 
 const STATUS_LABEL: Record<DoctorResult['status'], LabelType> = {
@@ -128,12 +155,26 @@ const showFrom = (current: number | null, effective?: number | null) =>
     ? t('inherited %s s', effective)
     : showValue(current);
 
+const percent = (rate: number) => `${(rate * 100).toFixed(1)}%`;
+const signed = (points: number) => `${points > 0 ? '+' : ''}${points}`;
+
 const actionKey = ({
   object_type,
   object_id,
   field,
 }: Pick<DoctorAction, 'object_type' | 'object_id' | 'field'>) =>
   `${object_type}-${object_id}-${field}`;
+
+const describeWindow = (label: string, window: MeasureWindow) =>
+  t(
+    '%s: %s hits, %s misses, median miss time %s',
+    label,
+    window.hits,
+    window.misses,
+    window.miss_query_ms_p50 === null
+      ? t('unknown')
+      : t('%s ms', window.miss_query_ms_p50),
+  );
 
 function ApplyAction({
   action,
@@ -227,6 +268,7 @@ function AppliedAction({
   onRecord: (key: string, record?: AppliedChange) => void;
 }) {
   const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
+  const [measurement, setMeasurement] = useState<Measurement | null>(null);
   const { suggestion } = record;
   const fail =
     (describe: (error: string) => string) => async (response: Response) => {
@@ -252,6 +294,22 @@ function AppliedAction({
       })
       .catch(fail(error => t('Could not undo the change: %s', error)));
 
+  const measure = () => {
+    // applied_at is naive UTC; send it as is so no local offset is added.
+    const params = new URLSearchParams({
+      object_type: suggestion.object_type,
+      object_id: String(suggestion.object_id),
+      since: record.applied_at,
+      log_id: String(record.log_id ?? 0),
+    });
+    SupersetClient.get({
+      endpoint: `/api/v1/doctor/actions/measure?${params}`,
+    })
+      .then(({ json }) => setMeasurement(json.result))
+      .catch(fail(error => t('Could not measure the change: %s', error)));
+  };
+
+  const hitRate = measurement?.change?.hit_rate;
   return (
     <>
       <div className="doctor-action">
@@ -271,11 +329,71 @@ function AppliedAction({
             {t('Undo')}
           </Button>
         )}
+        <Button buttonSize="small" buttonStyle="secondary" onClick={measure}>
+          {t('Measure')}
+        </Button>
       </div>
       {record.warning && (
         <Typography.Paragraph className="doctor-fix" type="warning">
           {record.warning}
         </Typography.Paragraph>
+      )}
+      {measurement && (
+        <div className="doctor-fix">
+          {measurement.cache_timeout !== undefined && (
+            <Typography.Paragraph type="secondary">
+              {measurement.max_age_s
+                ? t(
+                    'Data served from the cache is at most %s seconds old, by construction of cache_timeout %s.',
+                    measurement.max_age_s,
+                    measurement.cache_timeout,
+                  )
+                : t(
+                    'cache_timeout is %s, so it sets no bound of its own on the age of data served from the cache.',
+                    showValue(measurement.cache_timeout),
+                  )}
+            </Typography.Paragraph>
+          )}
+          {measurement.before && (
+            <Typography.Paragraph type="secondary">
+              {t(
+                'Before and after are adjacent windows of the same length, so a difference in time of day or day of week between them can show as a change.',
+              )}
+            </Typography.Paragraph>
+          )}
+          {measurement.before && (
+            <Typography.Paragraph type="secondary">
+              {describeWindow(t('Before'), measurement.before)}
+            </Typography.Paragraph>
+          )}
+          {measurement.after && (
+            <Typography.Paragraph type="secondary">
+              {describeWindow(t('After'), measurement.after)}
+            </Typography.Paragraph>
+          )}
+          {hitRate && (
+            <Typography.Paragraph>
+              {t(
+                'Hit rate %s before, %s after: %s points, with a 95 percent interval of %s to %s points.',
+                percent(hitRate.before),
+                percent(hitRate.after),
+                signed(hitRate.points),
+                signed(hitRate.points_ci95[0]),
+                signed(hitRate.points_ci95[1]),
+              )}{' '}
+              {hitRate.evidence
+                ? t('The interval leaves out 0, so the hit rate changed.')
+                : t(
+                    'Not enough evidence of a change: the interval includes 0.',
+                  )}
+            </Typography.Paragraph>
+          )}
+          {measurement.status === 'not_enough_data' && (
+            <Typography.Paragraph type="secondary">
+              {t('Not enough data: %s', measurement.reason ?? '')}
+            </Typography.Paragraph>
+          )}
+        </div>
       )}
     </>
   );

@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-Apply and undo a suggested per-object cache setting.
+Apply, undo and measure a suggested per-object cache setting.
 
 A change goes through the object's normal update command, so ownership checks,
 version history and the activity feed apply as for an edit in the UI. Undo is a
@@ -26,17 +26,22 @@ API adds it to the apply's event log row, from which ``recent`` lists it again.
 
 from __future__ import annotations
 
+import math
+import statistics
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from flask_babel import gettext as _
 
+from superset import is_feature_enabled
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
 from superset.daos.chart import ChartDAO
-from superset.doctor.events import _record, scan_range
+from superset.doctor.checks import threshold
+from superset.doctor.events import _record, ACTION, parse_event, SCAN_CAP, scan_range
 from superset.extensions import db, event_logger
 from superset.models.core import Log
 from superset.models.slice import Slice
@@ -52,6 +57,13 @@ OBJECTS: dict[str, tuple[Any, Any, Any, Any]] = {
 }
 FIELDS = {"cache_timeout"}
 
+# Rows read per window; a window that reaches it is reported as truncated.
+ROW_LIMIT = 50_000
+# Longest span from ``since`` to now measured.
+MAX_WINDOW = timedelta(days=30)
+# Default of DOCTOR_THRESHOLDS["measure_min_samples"]: requests with a known
+# hit or miss needed in each window to compare them.
+MIN_SAMPLES = 30
 # Event log actions of the apply and undo endpoints, read by ``recent``.
 APPLY_ACTION = "DoctorActionsRestApi.apply"
 UNDO_ACTION = "DoctorActionsRestApi.undo"
@@ -96,7 +108,8 @@ class AppliedChange:
     concurrent_edit: bool = False
     # Set when the change was saved but something about it needs a look.
     warning: str = ""
-    # The newest event log id when the change was applied.
+    # The newest event log id when the change was applied; measure reads the
+    # window before the change from here back.
     log_id: int = 0
 
 
@@ -389,3 +402,202 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
         if _undoable(change):
             changes.append(asdict(change))
     return {"changes": changes, "notes": notes}
+
+
+def _window(
+    slice_ids: list[int], start: datetime, end: datetime, ids: range, cut: bool
+) -> dict[str, Any]:
+    """
+    Chart data events of ``slice_ids`` in ``[start, end)`` among log ``ids``.
+    ``cut`` is whether the scan cap shortened ``ids``, so a window whose rows do
+    not reach back to ``start`` may be partly missing.
+    """
+    rows = (
+        db.session.query(Log.id, Log.dttm, Log.slice_id, Log.dashboard_id, Log.json)
+        .filter(
+            Log.action == ACTION,
+            Log.slice_id.in_(slice_ids),
+            Log.dttm >= start,
+            Log.dttm < end,
+            Log.id >= ids.start,
+            Log.id < ids.stop,
+        )
+        .order_by(Log.dttm.desc())
+        .limit(ROW_LIMIT)
+        .all()
+        if slice_ids and ids
+        else []
+    )
+    hits = misses = unknown = read_backs = 0
+    times: list[float] = []
+    for event in map(parse_event, rows):
+        if event.async_read_back:
+            # Reads back a result an async task cached: neither a hit nor a miss.
+            read_backs += 1
+        elif event.is_cached is None:
+            unknown += 1
+        elif event.is_cached:
+            hits += 1
+        else:
+            misses += 1
+            # None for an async submission: the queries ran in a worker.
+            if event.query_ms is not None:
+                times.append(event.query_ms)
+    known = hits + misses
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        # The span the rows found actually cover.
+        "covered_start": rows[-1].dttm.isoformat() if rows else None,
+        "covered_end": rows[0].dttm.isoformat() if rows else None,
+        "truncated": len(rows) >= ROW_LIMIT,
+        "scan_capped": cut and (not rows or rows[-1].dttm > start),
+        "requests": len(rows) - read_backs,
+        "read_backs": read_backs,
+        "hits": hits,
+        "misses": misses,
+        "unknown": unknown,
+        "hit_rate": round(hits / known, 4) if known else None,
+        "miss_query_ms_p50": round(statistics.median(times), 2) if times else None,
+        "miss_query_ms_samples": len(times),
+    }
+
+
+def _max_age(timeout: Any) -> tuple[int | None, list[str]]:
+    """
+    The most seconds old data served from the cache can be under a
+    cache_timeout, since a cached result expires after it, and a note saying
+    so. An async query's timeout is raised to GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL.
+    None falls back to another timeout, and 0 or -1 set no bound of their own.
+    """
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        return None, []
+    max_age_s = timeout
+    if is_feature_enabled("GLOBAL_ASYNC_QUERIES"):
+        max_age_s = max(
+            timeout, current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL", 0)
+        )
+    return max_age_s, [
+        f"Data served from the cache is at most {max_age_s} seconds old, by "
+        f"construction of cache_timeout {timeout}."
+    ]
+
+
+def _hit_rate_change(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """
+    The hit rate difference after minus before, in percentage points, with a
+    95% interval from the normal approximation for two proportions. There is
+    evidence of a change only when the interval leaves out 0.
+    """
+    n1, n2 = before["hits"] + before["misses"], after["hits"] + after["misses"]
+    p1, p2 = before["hits"] / n1, after["hits"] / n2
+    diff = p2 - p1
+    margin = 1.96 * math.sqrt(p1 * (1 - p1) / n1 + p2 * (1 - p2) / n2)
+    return {
+        "before": round(p1, 4),
+        "after": round(p2, 4),
+        "points": round(100 * diff, 1),
+        "points_ci95": [
+            round(100 * (diff - margin), 1),
+            round(100 * (diff + margin), 1),
+        ],
+        "evidence": diff - margin > 0 or diff + margin < 0,
+    }
+
+
+def measure(
+    object_type: str,
+    object_id: int,
+    since: datetime,
+    log_id: int,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Compare a chart's data events after ``since`` with the window of the same
+    length directly before it, from the event log. ``log_id`` is the newest log
+    id when the change was applied: the before window is read from it back and
+    the after window from it on, each over at most ``scan_cap`` ids, so both
+    are found on a busy instance. Read-only.
+    """
+    _model, dao, _update, _restore = _target(object_type, "cache_timeout")
+    obj = _find(dao, object_type, object_id)
+    if since.tzinfo is not None:
+        since = since.astimezone(timezone.utc).replace(tzinfo=None)
+    now = now or naive_utcnow()
+    min_samples = threshold("measure_min_samples", MIN_SAMPLES)
+    notes = [
+        "query_ms is the time Superset spent fetching data, not warehouse time.",
+        "Before and after are adjacent windows of the same length, so a "
+        "difference in time of day or day of week between them can show as a "
+        "change.",
+    ]
+    if not isinstance(event_logger, DBEventLogger):
+        notes.append(
+            "A custom EVENT_LOGGER is in use; the logs table may not have chart "
+            "data events."
+        )
+    max_age_s, age_notes = _max_age(obj.cache_timeout)
+    notes += age_notes
+    result: dict[str, Any] = {
+        "object_type": object_type,
+        "object_id": object_id,
+        "cache_timeout": obj.cache_timeout,
+        "max_age_s": max_age_s,
+        "min_samples": min_samples,
+        "notes": notes,
+    }
+    if now - since > MAX_WINDOW:
+        raise ActionError(_("since is more than %(d)s days ago.", d=MAX_WINDOW.days))
+    if since >= now:
+        return {**result, "status": "not_enough_data", "reason": "since is not past"}
+
+    cap = threshold("scan_cap", SCAN_CAP)
+    newest = scan_range()
+    # Clamped to the ids that exist, since the caller sends it.
+    anchor = min(max(log_id, 0), newest.stop - 1 if newest else 0)
+    before = _window(
+        [obj.id],
+        since - (now - since),
+        since,
+        range(max(anchor - cap, 0) + 1, anchor + 1),
+        cut=anchor > cap,
+    )
+    after = _window(
+        [obj.id],
+        since,
+        now,
+        range(max(newest.start, anchor + 1), newest.stop),
+        cut=newest.start > anchor + 1,
+    )
+    result.update(before=before, after=after)
+
+    if before["truncated"] or after["truncated"]:
+        reason = f"A window has more than {ROW_LIMIT} log rows; use a shorter one."
+    elif before["scan_capped"] or after["scan_capped"]:
+        reason = (
+            f"Only {cap} log ids are read on each side of the change, and a "
+            "window reaches past them; use a shorter one."
+        )
+    elif not before["requests"] and not after["requests"]:
+        reason = "No chart data events; the logs table may be empty or pruned."
+    elif min(w["hits"] + w["misses"] for w in (before, after)) < min_samples:
+        reason = f"Fewer than {min_samples} requests with a known hit or miss."
+    else:
+        before_ms, after_ms = before["miss_query_ms_p50"], after["miss_query_ms_p50"]
+        return {
+            **result,
+            "status": "ok",
+            "change": {
+                "hit_rate": _hit_rate_change(before, after),
+                "miss_query_ms_p50": None
+                if before_ms is None or after_ms is None
+                else round(after_ms - before_ms, 2),
+                "requests": after["requests"] - before["requests"],
+                # The counts behind the change, so it is never read without them.
+                "samples": {
+                    "before": before["hits"] + before["misses"],
+                    "after": after["hits"] + after["misses"],
+                },
+            },
+        }
+    return {**result, "status": "not_enough_data", "reason": reason}

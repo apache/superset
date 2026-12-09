@@ -699,11 +699,12 @@ def test_auto_refresh_force_mode_reads_threshold(
 
 def test_threshold_config_defaults_match_constants() -> None:
     from superset import config
-    from superset.doctor import events
+    from superset.doctor import actions, events
 
     assert config.DOCTOR_THRESHOLDS == {
         "force_refresh_min_seconds": auto_refresh.FORCE_REFRESH_MIN_SECONDS,
         "scan_cap": events.SCAN_CAP,
+        "measure_min_samples": actions.MIN_SAMPLES,
     }
 
 
