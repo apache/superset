@@ -927,10 +927,11 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
     def user_cache_partition() -> tuple[str, str | None] | None:
         """Partition cached results by user when ``CACHE_QUERY_BY_USER`` is on.
 
-        Shared by the chart-data result cache and the column-values cache so
-        both apply the same rule. Semantic views have no ``database``, so the
-        per-user key that ``add_impersonation_cache_key_if_needed`` adds for
-        datasets is never applied to them. The server-authenticated principal
+        Shared by the chart-data result cache, the column-values cache and
+        ``GLOBAL``-scope containment so all three apply the same rule.
+        Semantic views have no ``database``, so the per-user key that
+        ``add_impersonation_cache_key_if_needed`` adds for datasets is never
+        applied to them. The server-authenticated principal
         stands in for it, as the username does for datasets. The identity
         digest is not used: it rotates with ``SECRET_KEY``, which must not
         change semantic result identity, so web and worker processes would
@@ -943,6 +944,10 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         unpartitioned keys written while the flag was off, so enabling the
         flag does not let guests read entries that logged-in users cached
         before it. Principal IDs are numeric, so the marker cannot collide.
+
+        Anonymous and public-role requests have no principal, so they all
+        share the ``("semantic-user", None)`` partition, which stays distinct
+        from every member and guest partition.
         """
         if not feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
             return None

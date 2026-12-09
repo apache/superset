@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Mapping
 from unittest.mock import MagicMock, PropertyMock
 
 import pytest
@@ -31,6 +32,7 @@ from superset_core.semantic_layers.layer import (
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.semantic_layers.cache_host import (
     _execution_context,
+    _scope_material,
     build_cache_configuration,
 )
 from superset.semantic_layers.cache_identity import SemanticCacheIdentityFactory
@@ -243,6 +245,53 @@ def test_global_scope_yields_to_row_level_security(mocker: MockerFixture) -> Non
     )
 
     assert build_cache_configuration(datasource) is None
+
+
+@pytest.mark.parametrize("cache_by_user", [False, True])
+def test_global_scope_follows_cache_query_by_user(
+    app: Flask,
+    mocker: MockerFixture,
+    cache_by_user: bool,
+) -> None:
+    """``CACHE_QUERY_BY_USER`` means nothing cached is shared between users,
+    so global scope material is partitioned like the result cache; with the
+    flag off it stays exactly ``{"scope": "global"}``."""
+    from superset.extensions import feature_flag_manager
+
+    mocker.patch.object(
+        feature_flag_manager,
+        "is_feature_enabled",
+        side_effect=lambda feature: (
+            cache_by_user if feature == "CACHE_QUERY_BY_USER" else False
+        ),
+    )
+    mocker.patch(
+        "superset.semantic_layers.execution.security_manager.get_user_roles",
+        return_value=[MagicMock(id=2)],
+    )
+    datasource: MagicMock = _datasource()
+    layer: MagicMock = datasource.semantic_layer.implementation
+
+    def material_for(user: MagicMock) -> Mapping[str, object] | None:
+        with app.test_request_context():
+            g.user = user
+            return _scope_material(datasource, layer)
+
+    alice: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
+    bob: MagicMock = MagicMock(id=8, is_anonymous=False, is_guest_user=False)
+
+    if cache_by_user:
+        assert material_for(alice) == {
+            "scope": "global",
+            "user": ("semantic-user", "7"),
+        }
+        assert material_for(bob) == {
+            "scope": "global",
+            "user": ("semantic-user", "8"),
+        }
+    else:
+        assert material_for(alice) == {"scope": "global"}
+        assert material_for(bob) == {"scope": "global"}
 
 
 def test_secret_like_identity_material_bypasses_containment(

@@ -110,7 +110,8 @@ not share cached results. Embedded guests share one fixed guest partition,
 because semantic views refuse guest row rules; it keeps them apart from entries
 cached while the flag was off. The key uses the principal, not the
 execution-context `identity_digest`, so `SECRET_KEY` rotation leaves result
-identity unchanged. Value-suggestion keys are partitioned the same way;
+identity unchanged. Value-suggestion keys are partitioned the same way, and so
+is a semantic-layer containment cache whose provider declares `GLOBAL` scope;
 compatibility keys are not.
 
 Old entries expire normally. A page reload clears browser structure promises and
