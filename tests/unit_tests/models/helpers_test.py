@@ -4069,7 +4069,7 @@ def test_series_limit_others_keeps_outer_order_limit_offset(
     # carry the user-facing ordering, row limit and offset
     outer = sql.rstrip()
     assert outer.endswith("LIMIT 100 OFFSET 5"), sql
-    assert "ORDER BY count DESC" in outer[outer.index("GROUP BY") :]
+    assert "ORDER BY count DESC" in outer[outer.rindex("GROUP BY") :]
 
 
 def test_series_limit_others_orderby_series_calculated_column(
@@ -4098,8 +4098,67 @@ def test_series_limit_others_orderby_series_calculated_column(
     )
     sql = _compile(database, sqla_query)
 
-    # the outer ORDER BY is the last one in the rendered statement
-    outer_order_by = sql[sql.rindex("ORDER BY") :]
+    # the outer ORDER BY follows the outer GROUP BY, the last one in the
+    # rendered statement; without one the ranking subquery's ORDER BY would
+    # satisfy the assertions below vacuously
+    after_group_by = sql[sql.rindex("GROUP BY") :]
+    assert "ORDER BY" in after_group_by, f"missing outer ORDER BY. SQL: {sql}"
+    outer_order_by = after_group_by[after_group_by.index("ORDER BY") :]
+    assert f"ORDER BY ({CALC_EXPR})" not in outer_order_by, (
+        f"ORDER BY must not render the bare calculated-column expression. SQL: {sql}"
+    )
+    assert "CASE" in outer_order_by or "is_ca_or_ny" in outer_order_by, (
+        f"ORDER BY should reference the grouped CASE or its alias. SQL: {sql}"
+    )
+
+
+def test_series_limit_others_prequery_path_keeps_outer_order_limit_offset(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Engines without join/subquery support (Pinot, Elasticsearch) rebuild the
+    Others-grouped query on the prequery path instead of the join/subquery
+    one. That rebuild must still carry the user-facing ORDER BY, LIMIT and
+    OFFSET (#46819), and the series-column ORDER BY must reference the
+    grouped CASE expression rather than the calculated column's own.
+    """
+    import pandas as pd
+
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "allows_joins", False)
+    mocker.patch.object(table.db_engine_spec, "allows_subqueries", False)
+
+    # the probe query's execution is out of scope here; one top group is
+    # enough to drive the rebuild
+    probe = MagicMock()
+    probe.query = "prequery"
+    probe.df = pd.DataFrame({"is_ca_or_ny": [1], "count": [3]})
+    query_mock = mocker.patch.object(table, "query", return_value=probe)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["is_ca_or_ny"],
+        series_limit=10,
+        group_others_when_limit_reached=True,
+        orderby=[("is_ca_or_ny", True)],
+        row_limit=100,
+        row_offset=5,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    # without the engine limitations the join/subquery path renders instead
+    # and this probe never runs, so the assertions below would pass vacuously
+    query_mock.assert_called_once()
+
+    outer = sql.rstrip()
+    assert outer.endswith("LIMIT 100 OFFSET 5"), sql
+    after_group_by = sql[sql.rindex("GROUP BY") :]
+    assert "ORDER BY" in after_group_by, f"missing outer ORDER BY. SQL: {sql}"
+    outer_order_by = after_group_by[after_group_by.index("ORDER BY") :]
     assert f"ORDER BY ({CALC_EXPR})" not in outer_order_by, (
         f"ORDER BY must not render the bare calculated-column expression. SQL: {sql}"
     )
