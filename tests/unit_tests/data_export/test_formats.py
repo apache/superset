@@ -340,3 +340,32 @@ def test_a_failing_row_stream_leaves_no_workbook_temp_files(
     # try/finally close() here would leave a complete .xlsx of the rows that
     # made it, after spending the time this path exists to avoid.
     assert not os.path.exists(str(tmp_path / "out.xlsx"))
+
+
+def test_a_failure_inside_close_also_discards(
+    app_context: None, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """close() is the expensive step and the one a soft time limit or a full
+    disk is most likely to land in, so it has to sit inside the try: moved
+    after it, the workbook's temp directory survives the failure."""
+    from superset.utils import excel_streaming as module
+
+    tmpdirs: list[str] = []
+    real_init = module.StreamingXlsxWriter.__init__
+
+    def _record(self: Any, path: str) -> None:
+        real_init(self, path)
+        tmpdirs.append(self._tmpdir)  # noqa: SLF001
+
+    mocker.patch.object(module.StreamingXlsxWriter, "__init__", _record)
+    mocker.patch.object(
+        module.StreamingXlsxWriter, "close", side_effect=OSError("no space left")
+    )
+
+    with pytest.raises(OSError, match="no space left"):
+        resolve_format(FORMAT_XLSX).write(
+            _source(_FakeCommand(["n"], [[1], [2]])), str(tmp_path / "out.xlsx")
+        )
+
+    assert tmpdirs, "the writer was never constructed"
+    assert not any(os.path.exists(d) for d in tmpdirs)

@@ -506,3 +506,23 @@ def test_a_successful_export_is_logged_against_the_user_who_asked(
     _run()
 
     assert seen == [7]
+
+
+def test_the_export_runs_inside_a_request_context(
+    worker: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """A worker has no originating request, and one is needed to build the
+    OAuth2 redirect URI: without it a per-user OAuth2 connection falls back to
+    the connection's stored credential rather than the requester's token."""
+    from flask import has_request_context
+
+    seen: list[bool] = []
+    source = worker["source"]
+    mocker.patch(
+        f"{MODULE}.resolve_source",
+        side_effect=lambda *a, **k: (seen.append(has_request_context()), source)[1],
+    )
+
+    _run()
+
+    assert seen == [True]

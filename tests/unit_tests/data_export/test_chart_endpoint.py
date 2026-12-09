@@ -548,3 +548,59 @@ def test_a_semantic_view_chart_is_refused_rather_than_queued(
     assert response.status_code == 400
     assert "semantic view" in json.loads(response.data)["message"]
     queued.assert_not_called()
+
+
+def test_a_tree_export_queues_the_parent_filter_it_resolved(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """``serialize_query`` sends the raw ``cache_values`` query, and
+    ``QueryObject`` aliases that dict's filter list only when it was already
+    non-empty, so a Tree export with no filters of its own would queue the
+    rows query without the parent-ID constraint."""
+    parent_filter = {"col": "id", "op": "IN", "val": [1, 2]}
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    rows = _only_query()
+    rows.row_limit = current_app.config["SQL_MAX_ROW"]
+    # The case that breaks: a fresh list, not the raw dict's.
+    rows.filter = []
+    context.queries = [rows]
+    context.cache_values = {"queries": [{"columns": ["a"]}]}
+
+    mocker.patch(
+        f"{MODULE}.resolve_tree_export_parents",
+        side_effect=lambda ctx: ctx.queries[0].filter.append(parent_filter),
+    )
+    mocker.patch(
+        f"{MODULE}.serialize_query",
+        side_effect=lambda ctx, index: {
+            "datasource": QUERY_CONTEXT["datasource"],
+            "query": ctx.cache_values["queries"][index],
+            "form_data": None,
+            "result_type": "full",
+            "result_format": "csv",
+            "force": False,
+            "custom_cache_timeout": None,
+        },
+    )
+
+    _post(client, TREE_CONTEXT)
+
+    assert _queued_query(queued)["query"]["filters"] == [parent_filter]
+
+
+def test_a_full_export_asks_for_the_streaming_tree_query(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """A Tree query moves its child-level date filters into the SQL only for a
+    streaming export. Left in the ``tree_rows`` fold they are never applied:
+    the worker runs the query and no post-processing."""
+    _post(client, TREE_CONTEXT)
+
+    _, kwargs = ChartDataRestApi._create_query_context_from_form.call_args  # noqa: SLF001
+    assert kwargs["expected_rows"] == current_app.config["CSV_STREAMING_ROW_THRESHOLD"]
