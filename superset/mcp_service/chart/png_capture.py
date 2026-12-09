@@ -325,6 +325,17 @@ class TrackedBrowserManager(_PlaywrightBrowserManager):
         super().__init__()
         self._handle = handle
 
+    def _start_playwright(self) -> Any:
+        """Register the driver before Chromium launch can block on it."""
+        me = psutil.Process()
+        before = {child.pid for child in me.children()}
+        try:
+            return super()._start_playwright()
+        finally:
+            self._handle.register(
+                [child for child in me.children() if child.pid not in before]
+            )
+
     def _launch(self, browser_args: list[str]) -> Any:
         return super().get_browser(browser_args)
 

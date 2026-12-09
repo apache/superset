@@ -3186,3 +3186,18 @@ class TestEmptyTabReportCapture:
 
         predicates = [call.args[0] for call in page.wait_for_function.call_args_list]
         assert CHART_HOLDERS_MOUNTED_JS not in predicates
+
+
+def test_browser_manager_starts_and_reuses_driver() -> None:
+    """The default lifecycle hook preserves shared-browser startup and cleanup."""
+    manager = _PlaywrightBrowserManager()
+    with patch("superset.utils.webdriver.sync_playwright") as factory:
+        playwright = factory.return_value.start.return_value
+        browser = playwright.chromium.launch.return_value
+        assert manager.get_browser(["--example"]) is browser
+        assert manager.get_browser(["--example"]) is browser
+        factory.return_value.start.assert_called_once_with()
+        playwright.chromium.launch.assert_called_once_with(args=["--example"])
+        manager._cleanup()
+        browser.close.assert_called_once_with()
+        playwright.stop.assert_called_once_with()

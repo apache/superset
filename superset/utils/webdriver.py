@@ -153,6 +153,10 @@ class _PlaywrightBrowserManager:
         """Lock to hold around any use of the browser or of Playwright."""
         return self._lock
 
+    def _start_playwright(self) -> Any:
+        """Start the driver before launching a browser, allowing lifecycle hooks."""
+        return sync_playwright().start()
+
     def get_browser(self, browser_args: list[str]) -> Any:
         """Return a reusable browser, creating one if needed."""
         with self._lock:
@@ -169,7 +173,7 @@ class _PlaywrightBrowserManager:
                     self._playwright = None
             from greenlet import getcurrent
 
-            self._playwright = sync_playwright().start()
+            self._playwright = self._start_playwright()
             self._owner = getcurrent()
             self._browser = self._playwright.chromium.launch(args=browser_args)
             return self._browser

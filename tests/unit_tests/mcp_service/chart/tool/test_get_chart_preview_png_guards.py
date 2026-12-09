@@ -185,8 +185,8 @@ async def test_kill_switch_is_checked_before_everything_else(
 
 
 @pytest.mark.asyncio
-async def test_kill_switch_tool_call_returns_disabled(app_context: None) -> None:
-    """The public get_chart_preview path reports Disabled for format=png."""
+async def test_disabled_error_lists_alternative_formats(app_context: None) -> None:
+    """A disabled PNG renderer suggests other preview formats."""
     g.user = SimpleNamespace(id=11)
     result = await module._generate_png_preview(104, request())
     assert result.error_type == "Disabled"
@@ -495,3 +495,51 @@ async def test_png_looks_up_the_caller_with_a_supported_security_manager_api(
         result = await module._generate_png_preview(104, request())
     assert result.width == 80
     yield_manager[0].get_user_by_id.assert_called_once_with(11)
+
+
+@pytest.mark.asyncio
+async def test_timeout_kills_driver_while_chromium_launch_is_blocked(
+    png_preview_enabled: Any,
+) -> None:
+    """Track the driver before launch returns, not after the capture has hung."""
+    g.user = SimpleNamespace(id=11)
+    processes: list[subprocess.Popen[bytes]] = []
+    playwright = MagicMock()
+
+    def start() -> Any:
+        process = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", "import time; time.sleep(120)"]
+        )
+        processes.append(process)
+        return playwright
+
+    def launch(**kwargs: Any) -> None:
+        processes[0].wait()
+        raise RuntimeError("browser launch interrupted")
+
+    def capture(manager: Any) -> bytes | None:
+        manager.get_browser([])
+        return None
+
+    playwright.chromium.launch.side_effect = launch
+    try:
+        with (
+            patch.dict(
+                png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 0.5}
+            ),
+            patch("superset.utils.webdriver.sync_playwright") as sync,
+            capture_environment(
+                capture, browser_manager=png_capture.TrackedBrowserManager
+            ),
+        ):
+            sync.return_value.start.side_effect = start
+            result = await module._generate_png_preview(104, request())
+            assert result.error_type == "Timeout"
+            assert processes
+            assert processes[0].poll() is not None
+            await wait_until(lambda: png_capture.admission._active == 0)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=5)
