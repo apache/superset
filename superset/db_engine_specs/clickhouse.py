@@ -46,6 +46,7 @@ from superset.db_engine_specs.base import (
 )
 from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.extensions import cache_manager
 from superset.superset_typing import ResultSetColumnType
 from superset.utils.core import GenericDataType, get_query_log_comment
@@ -489,6 +490,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
     # What ``pandas.api.types.infer_dtype`` reports for an object column that
     # holds date or datetime values.
     _DATE_LIKE_INFERRED_TYPES = frozenset({"datetime", "datetime64", "date"})
+    _INTEGER_TYPE = re.compile(r"^U?Int\d+$")
 
     sqlalchemy_uri_placeholder = (
         "clickhousedb://user:password@host[:port][/dbname][?secure=value&=value...]"
@@ -758,7 +760,11 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             inner = "Bool"
         elif pd.api.types.is_unsigned_integer_dtype(dtype):
             # e.g. 9223372036854775808 is read as uint64 and overflows Int64.
-            inner = "UInt64"
+            # Not stored as UInt64: this module sets UInt64's read format to
+            # "signed", so anything above 2**63 - 1 would read back negative.
+            # Decimal(20, 0) holds every uint64 exactly and reads back as a
+            # number.
+            inner = "Decimal(20, 0)"
         elif pd.api.types.is_integer_dtype(dtype):
             inner = "Int64"
         elif pd.api.types.is_float_dtype(dtype):
@@ -793,6 +799,17 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             else:
                 return inner
 
+    @staticmethod
+    def _quote_identifier(identifier: Any) -> str:
+        """Quote a table, schema or column name for ClickHouse DDL.
+
+        Inside backticks ClickHouse treats ``\\`` as an escape character as
+        well as the backtick itself, so both are escaped; this matches the
+        driver's own ``quote_identifier``.
+        """
+        escaped = str(identifier).replace("\\", "\\\\").replace("`", "\\`")
+        return f"`{escaped}`"
+
     @classmethod
     def _coerce_to_declared_types(cls, df: Any, column_types: dict[str, str]) -> Any:
         """Make columns hold what the table's column types say they hold.
@@ -821,6 +838,12 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
           that already hold date/datetime objects are converted, so text is
           never reparsed as a date.
 
+        One mismatch can't be fixed by converting values: a float column going
+        into an integer column. The driver rounds the values, so ``1.5`` would
+        quietly be stored as ``2``. If any value has a fractional part the
+        upload is rejected instead; whole floats like ``1.0``, which a column
+        with gaps produces, go through.
+
         ``column_types`` maps column names to ClickHouse type names: the DDL
         this spec emits when it creates a table, or the server's own schema
         when appending to an existing one. Either way the types are honoured,
@@ -837,6 +860,24 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             if name not in df.columns:
                 continue
             inner = cls._unwrap_clickhouse_type(ch_type)
+            if cls._INTEGER_TYPE.match(inner) and pd.api.types.is_float_dtype(
+                df[name].dtype
+            ):
+                values = df[name].dropna()
+                # inf % 1 is NaN, so infinities are caught here too.
+                fractional = values[values % 1 != 0]
+                if not fractional.empty:
+                    raise SupersetException(
+                        __(
+                            "Column %(column)s has values with a fractional "
+                            "part, such as %(value)s, but the table stores it "
+                            "as %(type)s. They would be rounded, so nothing "
+                            "was uploaded.",
+                            column=name,
+                            value=fractional.iloc[0],
+                            type=ch_type,
+                        )
+                    )
             if inner == "String" or pd.api.types.is_object_dtype(df[name].dtype):
                 columns[name] = inner
         if not columns:
@@ -895,9 +936,22 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             # gets inserted. Preserve the uploader's requested index_label.
             df = df.reset_index(names=to_sql_kwargs.get("index_label"))
 
-        def _quote(identifier: str) -> str:
-            return "`" + str(identifier).replace("`", "``") + "`"
+        # A spreadsheet header like 2024 arrives as an int label. The DDL
+        # writes it out as text, but insert_df looks columns up by the label
+        # itself, so it has to be text in the frame as well.
+        names = [str(name) for name in df.columns]
+        if len(set(names)) != len(names):
+            duplicates = sorted({name for name in names if names.count(name) > 1})
+            raise SupersetException(
+                __(
+                    "Column names must be unique, but these appear more than "
+                    "once: %(names)s",
+                    names=", ".join(duplicates),
+                )
+            )
+        df = df.set_axis(names, axis="columns")
 
+        _quote = cls._quote_identifier
         qualified = _quote(table.table)
         if table.schema:
             qualified = f"{_quote(table.schema)}.{qualified}"
@@ -994,10 +1048,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         the swap the staging name holds the *old* table, which is what gets
         dropped.
         """
-
-        def _quote(identifier: str) -> str:
-            return "`" + str(identifier).replace("`", "``") + "`"
-
+        _quote = cls._quote_identifier
         staging = _quote(f"{table.table}__superset_staging_{uuid4().hex[:8]}")
         if table.schema:
             staging = f"{_quote(table.schema)}.{staging}"
@@ -1007,8 +1058,8 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             "ENGINE = MergeTree ORDER BY tuple()"
         )
         # While this holds, the staging table is a disposable copy and cleaning
-        # it up on failure is safe. It stops holding the moment the target has
-        # been dropped on the fallback path below.
+        # it up on failure is safe. It stops holding once the fallback path
+        # below starts dropping the target.
         staging_is_disposable = True
         try:
             cls._insert_df(client, staging, df)
@@ -1026,21 +1077,25 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
                 # unavailable and multi-entity RENAME is documented as
                 # non-atomic, so fall back to the narrowest window there is:
                 # the rows are already loaded and only the swap remains.
-                client.command(f"DROP TABLE {qualified}")
+                # Flipped before the DROP is sent, not after: if the table is
+                # dropped but the response never arrives, the command raises
+                # and staging may already hold the only copy of the data.
                 staging_is_disposable = False
+                client.command(f"DROP TABLE {qualified}")
                 client.command(f"RENAME TABLE {staging} TO {qualified}")
                 swap_leaves_old_data_in_staging = False
         except Exception:
             if staging_is_disposable:
                 cls._drop_quietly(client, staging, "staging")
             else:
-                # The target has been dropped, so the staging table holds the
-                # only copy of the data. It is kept, and without a pointer to
-                # its randomly suffixed name nobody would know where to look.
+                # The target may have been dropped, in which case the staging
+                # table holds the only copy of the data. It is kept, and
+                # without a pointer to its randomly suffixed name nobody would
+                # know where to look.
                 logger.error(
-                    "Replacing the ClickHouse table %s failed after it was "
-                    "dropped. The uploaded rows are kept in %s; rename it to "
-                    "%s to recover them.",
+                    "Replacing the ClickHouse table %s failed while it was "
+                    "being dropped or after. The uploaded rows are kept in %s; "
+                    "if %s is gone, rename it to recover them.",
                     qualified,
                     staging,
                     qualified,

@@ -39,6 +39,7 @@ from sqlalchemy.types import (
 from urllib3.connection import HTTPConnection
 from urllib3.exceptions import NewConnectionError
 
+from superset.exceptions import SupersetException
 from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import GenericDataType
@@ -1496,7 +1497,7 @@ def test_connect_get_columns_accepts_a_connection_bound_inspector(
         (pd.Series([1, 2]), "Nullable(Int64)"),
         (pd.Series([-1, 2], dtype="int32"), "Nullable(Int64)"),
         # 9223372036854775808 overflows Int64 and is read back as uint64.
-        (pd.Series([9223372036854775808], dtype="uint64"), "Nullable(UInt64)"),
+        (pd.Series([9223372036854775808], dtype="uint64"), "Nullable(Decimal(20, 0))"),
         (pd.Series([1.5, 2.5]), "Nullable(Float64)"),
         # Integers with a missing value are float64 in pandas.
         (pd.Series([1, np.nan]), "Nullable(Float64)"),
@@ -1556,7 +1557,7 @@ class FakeClickHouseClient:
         r"^CREATE TABLE (?P<name>.+?) \((?P<columns>.*)\) "
         r"ENGINE = MergeTree ORDER BY tuple\(\)$"
     )
-    _COLUMN = re.compile(r"^`(?P<name>(?:[^`]|``)*)` (?P<type>.+)$")
+    _COLUMN = re.compile(r"^`(?P<name>(?:[^`\\]|\\.)*)` (?P<type>.+)$")
     _DROP = re.compile(r"^DROP TABLE (?:IF EXISTS )?(?P<name>.+)$")
     _EXISTS = re.compile(r"^EXISTS TABLE (?P<name>.+)$")
     _EXCHANGE = re.compile(r"^EXCHANGE TABLES (?P<left>.+) AND (?P<right>.+)$")
@@ -1581,6 +1582,9 @@ class FakeClickHouseClient:
         # Failures to simulate.
         self.insert_error: Optional[Exception] = None
         self.exchange_error: Optional[Exception] = None
+        # Off for tests that assert what reaches the driver, not how the
+        # driver would react to it.
+        self.check_types = True
 
     @property
     def exists(self) -> bool:
@@ -1641,7 +1645,8 @@ class FakeClickHouseClient:
     ) -> None:
         if self.insert_error:
             raise self.insert_error
-        self._check_against_schema(table, df)
+        if self.check_types:
+            self._check_against_schema(table, df)
         self.inserts.append((table, df, database))
         self.tables[table] = df
 
@@ -1651,7 +1656,8 @@ class FakeClickHouseClient:
         for column in re.split(r", (?=`)", columns_ddl):
             match = cls._COLUMN.match(column)
             assert match, f"unparseable column definition: {column}"
-            columns[match.group("name").replace("``", "`")] = match.group("type")
+            name = re.sub(r"\\(.)", r"\1", match.group("name"))
+            columns[name] = match.group("type")
         return columns
 
     def _check_against_schema(self, table: str, df: pd.DataFrame) -> None:
@@ -1957,12 +1963,14 @@ def test_connect_df_to_sql_append_does_not_reparse_text_as_dates(
     """
     upload_mocks.client.exists = True
     upload_mocks.client.schemas["`t`"] = {"d": "Nullable(DateTime64(6))"}
+    upload_mocks.client.check_types = False
     df = pd.DataFrame({"d": ["01/02/2021", None]})
 
-    with pytest.raises(AttributeError, match="timestamp"):
-        upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
+    upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
 
-    assert upload_mocks.client.inserts == []
+    [(_, inserted, _)] = upload_mocks.client.inserts
+    pd.testing.assert_series_equal(inserted["d"], df["d"])
+    assert inserted["d"].isna().tolist() == [False, True]
 
 
 def test_connect_df_to_sql_append_leaves_other_columns_alone(
@@ -1980,6 +1988,42 @@ def test_connect_df_to_sql_append_leaves_other_columns_alone(
     upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
 
     pd.testing.assert_frame_equal(upload_mocks.client.inserts[0][1], df)
+
+
+@pytest.mark.parametrize("ch_type", ["Nullable(Int64)", "UInt8", "Int32"])
+def test_connect_df_to_sql_append_rejects_fractions_into_integer_columns(
+    upload_mocks: Any, ch_type: str
+) -> None:
+    """
+    The driver rounds floats going into an integer column, so ``1.5`` would be
+    stored as ``2`` and the upload would report success. It's rejected instead,
+    before anything is inserted.
+    """
+    upload_mocks.client.exists = True
+    upload_mocks.client.schemas["`t`"] = {"n": ch_type}
+    df = pd.DataFrame({"n": [1.0, 1.5, None]})
+
+    with pytest.raises(SupersetException, match="1.5"):
+        upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
+
+    assert upload_mocks.client.inserts == []
+
+
+def test_connect_df_to_sql_append_accepts_whole_floats_into_integer_columns(
+    upload_mocks: Any,
+) -> None:
+    """
+    An integer column with gaps comes out of pandas as floats. Whole values
+    lose nothing, so they go through for the driver to convert.
+    """
+    upload_mocks.client.exists = True
+    upload_mocks.client.schemas["`t`"] = {"n": "Nullable(Int64)"}
+    df = pd.DataFrame({"n": [1.0, None, -3.0]})
+
+    upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "append"})
+
+    [(_, inserted, _)] = upload_mocks.client.inserts
+    pd.testing.assert_frame_equal(inserted, df)
 
 
 @pytest.mark.parametrize(
@@ -2003,20 +2047,67 @@ def test_unwrap_clickhouse_type(ch_type: str, expected: str) -> None:
 
 def test_connect_df_to_sql_escapes_identifiers(upload_mocks: Any) -> None:
     """
-    Backticks in table and column names are doubled, so an identifier cannot
-    terminate its own quoting and inject SQL into the DDL.
+    Backticks and backslashes in table and column names are escaped, so an
+    identifier cannot terminate its own quoting and inject SQL into the DDL.
+    ClickHouse reads ``\\`` as an escape inside backticks, so a name ending in
+    a backslash would otherwise swallow its closing quote.
     """
-    df = pd.DataFrame({"a`b": [1]})
+    df = pd.DataFrame({"a`b": [1], "c:\\": [2]})
 
     upload_mocks.spec.df_to_sql(
-        Mock(), Table("t`) ENGINE = Log --"), df, {"if_exists": "fail"}
+        Mock(), Table("t`) ENGINE = Log --\\"), df, {"if_exists": "fail"}
     )
 
     create = upload_mocks.client.create_statement
     assert create == (
-        "CREATE TABLE `t``) ENGINE = Log --` (`a``b` Nullable(Int64)) "
+        "CREATE TABLE `t\\`) ENGINE = Log --\\\\` "
+        "(`a\\`b` Nullable(Int64), `c:\\\\` Nullable(Int64)) "
         "ENGINE = MergeTree ORDER BY tuple()"
     )
+    # Read back, the names are the ones the user gave.
+    [schema] = upload_mocks.client.schemas.values()
+    assert list(schema) == ["a`b", "c:\\"]
+
+
+@pytest.mark.parametrize("name", ["plain", "a`b", "ends\\", "\\`", "x\\\\y"])
+def test_connect_quote_identifier_matches_the_driver(name: str) -> None:
+    """Identifiers are quoted the same way clickhouse-connect quotes them."""
+    binding = pytest.importorskip("clickhouse_connect.driver.binding")
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    assert ClickHouseConnectEngineSpec._quote_identifier(
+        name
+    ) == binding.quote_identifier(name)
+
+
+def test_connect_df_to_sql_stringifies_column_labels(upload_mocks: Any) -> None:
+    """
+    A spreadsheet header like ``2024`` arrives as an int label. The DDL writes
+    it as text, so the frame handed to the driver has to use the same text, or
+    the driver can't find the column.
+    """
+    df = pd.DataFrame({2024: [1], "region": ["EU"]})
+
+    upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "fail"})
+
+    assert list(upload_mocks.client.schemas["`t`"]) == ["2024", "region"]
+    [(_, inserted, _)] = upload_mocks.client.inserts
+    assert list(inserted.columns) == ["2024", "region"]
+    # The caller's frame keeps its labels.
+    assert list(df.columns) == [2024, "region"]
+
+
+def test_connect_df_to_sql_rejects_labels_that_collide_as_text(
+    upload_mocks: Any,
+) -> None:
+    """``2024`` and ``"2024"`` would be the same column, so nothing is created."""
+    df = pd.DataFrame([[1, 2]], columns=[2024, "2024"])
+
+    with pytest.raises(SupersetException, match="2024"):
+        upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "fail"})
+
+    assert upload_mocks.client.commands_of("CREATE TABLE") == []
+    assert upload_mocks.client.inserts == []
 
 
 def test_connect_df_to_sql_fail_when_exists(upload_mocks: Any) -> None:
@@ -2155,6 +2246,39 @@ def test_connect_df_to_sql_replace_keeps_the_loaded_rows_if_the_rename_fails(
     df = pd.DataFrame({"a": [1]})
 
     with pytest.raises(RuntimeError, match="server went away"):
+        upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "replace"})
+
+    assert "`t`" not in client.tables
+    [staging] = client.staging_tables()
+    pd.testing.assert_frame_equal(client.tables[staging], df)
+    [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert staging in record.getMessage()
+
+
+def test_connect_df_to_sql_replace_keeps_the_loaded_rows_if_the_drop_reply_is_lost(
+    upload_mocks: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """
+    On the legacy fallback the DROP can go through on the server and still raise
+    on the client, e.g. when the connection drops before the reply arrives. The
+    staging table may then hold the only copy of the data, so it has to be kept
+    rather than cleaned up with the error.
+    """
+    client = upload_mocks.client
+    client.exists = True
+    client.exchange_error = RuntimeError("Code: 48. NOT_IMPLEMENTED")
+    real_command = client.command
+
+    def drop_then_fail(sql: str) -> Any:
+        result = real_command(sql)
+        if sql == "DROP TABLE `t`":
+            raise RuntimeError("connection reset")
+        return result
+
+    client.command = drop_then_fail
+    df = pd.DataFrame({"a": [1]})
+
+    with pytest.raises(RuntimeError, match="connection reset"):
         upload_mocks.spec.df_to_sql(Mock(), Table("t"), df, {"if_exists": "replace"})
 
     assert "`t`" not in client.tables
