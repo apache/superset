@@ -16,6 +16,7 @@
 # under the License.
 """Unit tests for Superset"""
 
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -421,7 +422,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 }
             )
 
-    def _drill_by_query_context(self, queries):
+    def _drill_by_query_context(self, queries: list[Mock]) -> Mock:
         """A Drill By request from the "Girls" table chart, grouped by gender."""
         return Mock(
             datasource=self.datasource,
@@ -436,13 +437,13 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             result_type="full",
         )
 
-    def test_raise_for_access__drill_by_modal_request(self):
+    def test_raise_for_access__drill_by_modal_request(self) -> None:
         """
         Drill By: the query the Drill By modal sends for a table chart (the
         drilled column plus the chart's own metrics) is accepted.
         """
         g.user = self.authorized_guest
-        metrics = self.chart.params_dict["metrics"]
+        metrics: list[Any] = self.chart.params_dict["metrics"]
         security_manager.raise_for_access(
             query_context=self._drill_by_query_context(
                 [
@@ -460,25 +461,25 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             )
         )
 
-    def test_raise_for_access__drill_by_query_not_built_from_chart(self):
+    def test_raise_for_access__drill_by_query_not_built_from_chart(self) -> None:
         """
         Drill By is denied when the executed query is not the source chart's
         query regrouped by drillable dimensions: an adhoc column, an ungrouped
         query, or a metric the chart does not have.
         """
         g.user = self.authorized_guest
-        metrics = self.chart.params_dict["metrics"]
-        adhoc_column = {
+        metrics: list[Any] = self.chart.params_dict["metrics"]
+        adhoc_column: dict[str, Any] = {
             "label": "x",
             "sqlExpression": "UPPER(name)",
             "expressionType": "SQL",
         }
-        other_metric = {
+        other_metric: dict[str, Any] = {
             "expressionType": "SQL",
             "sqlExpression": "MAX(num)",
             "label": "m",
         }
-        cases = {
+        cases: dict[str, dict[str, Any]] = {
             "adhoc column": {"columns": ["gender", adhoc_column], "metrics": metrics},
             "ungrouped query": {"columns": ["gender"], "metrics": None},
             "metric not on chart": {"columns": ["gender"], "metrics": [other_metric]},
@@ -489,7 +490,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
             },
         }
         for name, fields in cases.items():
-            query = Mock(
+            query: Mock = Mock(
                 orderby=[],
                 is_timeseries=False,
                 granularity=None,

@@ -1282,16 +1282,20 @@ def _drill_by_query_modified(query_context: "QueryContext") -> bool:
     from superset import db
     from superset.models.slice import Slice
 
-    chart_id = _drill_by_source_chart_id(query_context.form_data or {})
+    chart_id: Any = _drill_by_source_chart_id(query_context.form_data or {})
     if chart_id is None:
         return False
 
-    source_chart = db.session.query(Slice).filter(Slice.id == chart_id).one_or_none()
+    source_chart: Optional[Slice] = (
+        db.session.query(Slice).filter(Slice.id == chart_id).one_or_none()
+    )
     if source_chart is None:
         logger.warning("Guest Drill By request rejected: source chart not found")
         return True
 
-    source_values = _drill_by_source_values(source_chart)
+    source_values: Optional[tuple[set[str], set[str]]] = _drill_by_source_values(
+        source_chart
+    )
     reason: Optional[str] = None
     if source_values is None:
         reason = "stored query_context of the source chart is not readable"
@@ -1321,13 +1325,13 @@ def _drill_by_source_values(
     carries in its params and stored query context, or ``None`` when the
     stored query context cannot be read (see ``_stored_guest_queries``).
     """
-    stored_queries = _stored_guest_queries(source_chart)
+    stored_queries: Optional[list[dict[str, Any]]] = _stored_guest_queries(source_chart)
     if stored_queries is None:
         return None
 
-    params = source_chart.params_dict
-    columns = _stored_param_values(params, _STORED_COLUMN_PARAMS)
-    metrics = _stored_param_values(params, _STORED_METRIC_PARAMS)
+    params: dict[str, Any] = source_chart.params_dict
+    columns: set[str] = _stored_param_values(params, _STORED_COLUMN_PARAMS)
+    metrics: set[str] = _stored_param_values(params, _STORED_METRIC_PARAMS)
     for stored_query in stored_queries:
         for key in ("columns", "groupby"):
             columns.update(
@@ -1356,12 +1360,12 @@ def _drill_by_query_rejection(
     chart's columns, drillable dimensions of ``datasource``, or the query's own
     metrics and columns.
     """
-    metrics = getattr(query, "metrics", None)
+    metrics: Any = getattr(query, "metrics", None)
     if metrics is None:
         # An ungrouped query: the modal always sends a metric list, which is
         # empty only for a table grouping by dimensions alone.
         return "query is not grouped"
-    requested_metrics = list(_ensure_list(metrics))
+    requested_metrics: list[Any] = list(_ensure_list(metrics))
     for key in ("series_limit_metric", "timeseries_limit_metric"):
         requested_metrics.extend(_metric_control_values(getattr(query, key, None)))
     if any(
@@ -1370,18 +1374,19 @@ def _drill_by_query_rejection(
     ):
         return "metric is not on the source chart"
 
-    columns = list(_ensure_list(getattr(query, "columns", None)))
+    columns: list[Any] = list(_ensure_list(getattr(query, "columns", None)))
+    granularity: Any
     if getattr(query, "is_timeseries", False) and (
         granularity := getattr(query, "granularity", None)
     ):
         # A timeseries query selects and groups by its granularity column.
         columns.append(granularity)
 
-    column_names = _drill_by_member_names(columns, allowed_columns)
+    column_names: Optional[list[str]] = _drill_by_member_names(columns, allowed_columns)
     if column_names is None:
         return "column is neither on the source chart nor drillable"
 
-    orderby_terms = _orderby_terms(getattr(query, "orderby", None))
+    orderby_terms: Optional[list[Any]] = _orderby_terms(getattr(query, "orderby", None))
     if orderby_terms is None:
         return "order-by is malformed"
     # Sorting by one of the query's own metrics or columns (by value or label)
@@ -1389,14 +1394,17 @@ def _drill_by_query_rejection(
     # of ``metrics`` and ``columns`` resolve as such when the query is built.
     # A ``BASE_AXIS`` column reference was checked by the column it references,
     # so its label is that column's name, not the label the request gives it.
-    own_columns = [_denormalize_base_axis_column(column) for column in columns]
-    query_labels = {
+    own_columns: list[Any] = [
+        _denormalize_base_axis_column(column) for column in columns
+    ]
+    label: Optional[str]
+    query_labels: set[str] = {
         label
         for is_metric, values in ((True, _ensure_list(metrics)), (False, own_columns))
         for value in values
         if (label := _get_form_data_item_label(value, is_metric=is_metric))
     }
-    orderby_names = _drill_by_member_names(
+    orderby_names: Optional[list[str]] = _drill_by_member_names(
         [
             term
             for term in orderby_terms
@@ -1408,7 +1416,7 @@ def _drill_by_query_rejection(
     if orderby_names is None:
         return "order-by term is neither on the source chart nor drillable"
 
-    drilled_columns = column_names + orderby_names
+    drilled_columns: list[str] = column_names + orderby_names
     if drilled_columns and not datasource.has_drill_by_columns(drilled_columns):
         return "column is neither on the source chart nor drillable"
     return None
@@ -1423,6 +1431,7 @@ def _drill_by_member_names(
     a term is neither on the source chart nor a plain column reference.
     """
     names: list[str] = []
+    name: Optional[str]
     for term in terms:
         if _payload_value_identity(term, is_metric=False) in allowed_columns:
             continue
