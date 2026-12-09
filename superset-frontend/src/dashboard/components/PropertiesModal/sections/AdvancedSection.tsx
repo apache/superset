@@ -72,7 +72,9 @@ const AdvancedSection = ({
       label={t('Custom time presets')}
       testId="dashboard-custom-time-presets"
       helperText={t(
-        'Enter custom relative time ranges (e.g., "Last 5 minutes", "Last 2 hours")',
+        'Enter custom relative time ranges (e.g., "Last 5 minutes", "Last 2 hours"). ' +
+          'The number can be up to 4 digits (1 to 9999), and the range cannot ' +
+          'reach before year 1.',
       )}
       error={customTimePresetsError}
     >

@@ -272,9 +272,13 @@ class DashboardJSONMetadataSchema(Schema):
                 raise ValidationError(
                     f"Invalid time range preset '{preset}': {e}"
                 ) from e
+            # A preset that matches the format can only fail to resolve by
+            # reaching back past the earliest representable date, e.g.
+            # "Last 9999 years" or "Last 9999 quarters".
             if since is None or until is None or since >= until:
                 raise ValidationError(
-                    f"Time range preset '{preset}' does not resolve to a valid range."
+                    f"Time range preset '{preset}' reaches before year 1. "
+                    "Use a smaller number or a smaller unit."
                 )
 
     # used for v0 import/export

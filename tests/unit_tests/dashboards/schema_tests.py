@@ -349,3 +349,62 @@ def test_json_metadata_rejects_invalid_custom_time_presets(
         schema_cls().load({"dashboard_title": "test", "json_metadata": json_metadata})
     assert "json_metadata" in exc_info.value.messages
     assert "custom_time_presets" in str(exc_info.value.messages["json_metadata"])
+
+
+def test_custom_time_presets_rejects_duplicate_preset() -> None:
+    """A preset listed twice is rejected, naming the duplicate."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": ["Last 5 minutes", "Last 5 minutes"]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        "Duplicate time range preset 'Last 5 minutes'."
+    ]
+
+
+def test_custom_time_presets_accepts_fifty_distinct_presets() -> None:
+    """Exactly 50 distinct presets is the largest accepted list."""
+    presets = [f"Last {n} minutes" for n in range(1, 51)]
+    schema = DashboardJSONMetadataSchema()
+    result = schema.load({"custom_time_presets": presets})
+    assert result["custom_time_presets"] == presets
+
+
+def test_custom_time_presets_rejects_more_than_fifty_presets() -> None:
+    """51 distinct, individually valid presets exceed the list limit."""
+    presets = [f"Last {n} minutes" for n in range(1, 52)]
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": presets})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        "Longer than maximum length 50."
+    ]
+
+
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "Last 10000 seconds",  # one past the 4-digit cap
+        "Last 100000000000000000000 months",  # used to 500 in the date parser
+    ],
+)
+def test_custom_time_presets_rejects_over_cap_count(preset: str) -> None:
+    """Counts above 4 digits fail the format check instead of the date parser."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [preset]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        f"Invalid time range preset '{preset}'. "
+        'Use the format "Last <number> <unit>", e.g. "Last 5 minutes".'
+    ]
+
+
+@pytest.mark.parametrize("preset", ["Last 9999 years", "Last 9999 quarters"])
+def test_custom_time_presets_rejects_range_before_year_one(preset: str) -> None:
+    """A preset within the 4-digit cap that reaches before year 1 says so."""
+    schema = DashboardJSONMetadataSchema()
+    with pytest.raises(ValidationError) as exc_info:
+        schema.load({"custom_time_presets": [preset]})
+    assert exc_info.value.messages["custom_time_presets"] == [
+        f"Time range preset '{preset}' reaches before year 1. "
+        "Use a smaller number or a smaller unit."
+    ]

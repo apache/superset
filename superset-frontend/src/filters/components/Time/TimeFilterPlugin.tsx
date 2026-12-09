@@ -23,6 +23,7 @@ import DateFilterControl from 'src/explore/components/controls/DateFilterControl
 import { PluginFilterTimeProps } from './types';
 import { FilterPluginStyle } from '../common';
 import { useSelector } from 'react-redux';
+import { RootState } from 'src/dashboard/types';
 
 const TimeFilterStyles = styled(FilterPluginStyle)`
   display: flex;
@@ -89,10 +90,9 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   );
   const DateFilterComponent = DateFilterControlExtension ?? DateFilterControl;
 
-  const customTimePresets = useSelector<
-    { dashboardInfo?: { metadata?: { custom_time_presets?: string[] } } },
-    string[] | undefined
-  >(state => state.dashboardInfo?.metadata?.custom_time_presets);
+  const customTimePresets = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  );
 
   const handleTimeRangeChange = useCallback(
     (timeRange?: string): void => {

@@ -74,6 +74,10 @@ import {
   AdvancedSection,
 } from './sections';
 
+// Must match Length(max=50) on custom_time_presets in
+// superset/dashboards/schemas.py.
+const MAX_CUSTOM_TIME_PRESETS = 50;
+
 type PropertiesModalProps = {
   dashboardId: number;
   dashboardTitle?: string;
@@ -655,17 +659,22 @@ const PropertiesModal = ({
     getJsonMetadata()?.label_colors || {},
   ).length;
 
-  // Regex check for custom time presets
+  // Regex check for custom time presets. Mirrors CUSTOM_TIME_PRESET_REGEX in
+  // superset/dashboards/schemas.py, so the modal rejects whatever the save
+  // would.
   const invalidCustomPresets = useMemo(
     () =>
       customTimePresets.filter(
         p =>
-          !/^Last\s+[1-9]\d*\s+(second|minute|hour|day|week|month|quarter|year)s?$/.test(
+          !/^Last [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$/.test(
             p,
           ),
       ),
     [customTimePresets],
   );
+  // Mirrors the Length(max=50) on custom_time_presets in the backend schema.
+  const tooManyCustomPresets =
+    customTimePresets.length > MAX_CUSTOM_TIME_PRESETS;
 
   // Relay error message for custom time presets
   const customTimePresetsError = invalidCustomPresets.length
@@ -673,7 +682,13 @@ const PropertiesModal = ({
         'Invalid time preset: %s. Use the format "Last <number> <unit>", e.g. "Last 5 minutes".',
         invalidCustomPresets.join('. '),
       )
-    : undefined;
+    : tooManyCustomPresets
+      ? t(
+          'Too many time presets: %s. A dashboard can have at most %s.',
+          customTimePresets.length,
+          MAX_CUSTOM_TIME_PRESETS,
+        )
+      : undefined;
 
   // Validation setup
   const modalSections = useMemo(
@@ -736,6 +751,9 @@ const PropertiesModal = ({
           if (invalidCustomPresets.length > 0) {
             errors.push(t('Invalid custom time preset'));
           }
+          if (tooManyCustomPresets) {
+            errors.push(t('Too many custom time presets'));
+          }
           return errors;
         },
       },
@@ -744,6 +762,7 @@ const PropertiesModal = ({
       form,
       jsonAnnotations,
       invalidCustomPresets,
+      tooManyCustomPresets,
       refreshFrequency,
       dashboardInfo,
     ],

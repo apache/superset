@@ -53,11 +53,13 @@ jest.mock('./sections/AdvancedSection', () => ({
     jsonMetadata,
     onJsonMetadataChange,
     customTimePresets,
+    onCustomTimePresetsChange,
     customTimePresetsError,
   }: {
     jsonMetadata: string;
     onJsonMetadataChange: (value: string) => void;
     customTimePresets?: string[];
+    onCustomTimePresetsChange: (value: string[]) => void;
     customTimePresetsError?: string;
   }) => (
     <div>
@@ -67,6 +69,13 @@ jest.mock('./sections/AdvancedSection', () => ({
           <li key={preset}>{preset}</li>
         ))}
       </ul>
+      <button
+        type="button"
+        data-test="mock-clear-custom-time-presets"
+        onClick={() => onCustomTimePresetsChange([])}
+      >
+        Clear presets
+      </button>
       {customTimePresetsError && (
         <div data-test="mock-custom-time-presets-error">
           {customTimePresetsError}
@@ -628,6 +637,128 @@ test('displays validation error when customTimePresetsError exists', async () =>
   );
   // Only the invalid entry is reported
   expect(error).not.toHaveTextContent('Invalid time preset: Last 5 minutes');
+});
+
+test('displays validation error when there are more than 50 custom time presets', async () => {
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: mockedJsonMetadata,
+        metadata: JSON.parse(mockedJsonMetadata),
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+
+  // 51 presets that are each valid on their own
+  const presets = Array.from({ length: 51 }, (_, i) => `Last ${i + 1} minutes`);
+  fireEvent.change(await screen.findByTestId('mock-json-editor'), {
+    target: { value: JSON.stringify({ custom_time_presets: presets }) },
+  });
+
+  const error = await screen.findByTestId('mock-custom-time-presets-error');
+  expect(error).toHaveTextContent(
+    'Too many time presets: 51. A dashboard can have at most 50.',
+  );
+});
+
+const mockSuccessfulPut = () => {
+  const put = jest.spyOn(SupersetCore.SupersetClient, 'put');
+  put.mockResolvedValue({
+    json: {
+      result: {
+        dashboard_title: 'dashboard_title',
+        slug: 'slug',
+        json_metadata: 'json_metadata',
+        editors: 'editors',
+      },
+    },
+  } as any);
+  return put;
+};
+
+const getPutJsonMetadata = (put: jest.SpyInstance) => {
+  expect(put).toHaveBeenCalledTimes(1);
+  const body = JSON.parse(put.mock.calls[0][0].body);
+  return JSON.parse(body.json_metadata);
+};
+
+test('saves an empty custom_time_presets list after the presets are cleared', async () => {
+  const put = mockSuccessfulPut();
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  const metadataWithPresets = {
+    ...JSON.parse(mockedJsonMetadata),
+    custom_time_presets: ['Last 5 minutes', 'Last 2 hours'],
+  };
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: JSON.stringify(metadataWithPresets),
+        metadata: metadataWithPresets,
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  const advancedHeader = screen
+    .getByText('Advanced settings')
+    .closest('.ant-collapse-header');
+  await userEvent.click(advancedHeader!);
+  const presetList = await screen.findByTestId('mock-custom-time-presets');
+  expect(presetList.querySelectorAll('li')).toHaveLength(2);
+
+  await userEvent.click(screen.getByTestId('mock-clear-custom-time-presets'));
+  expect(presetList.querySelectorAll('li')).toHaveLength(0);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+  // The cleared list is sent explicitly so the saved presets are removed,
+  // rather than the key being dropped and the old presets kept.
+  expect(getPutJsonMetadata(put).custom_time_presets).toEqual([]);
+});
+
+test('saves an empty custom_time_presets list for a dashboard that never had presets', async () => {
+  const put = mockSuccessfulPut();
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  const props = createProps();
+  const metadata = JSON.parse(mockedJsonMetadata);
+  expect(metadata).not.toHaveProperty('custom_time_presets');
+  render(
+    <PropertiesModal
+      {...props}
+      dashboardInfo={{
+        ...dashboardInfo,
+        json_metadata: mockedJsonMetadata,
+        metadata,
+      }}
+    />,
+    { useRedux: true },
+  );
+  await screen.findByTestId('dashboard-edit-properties-form');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+  expect(getPutJsonMetadata(put).custom_time_presets).toEqual([]);
 });
 
 test('preserves certification fields on save without opening Certification section', async () => {
