@@ -14,20 +14,24 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Join the log-index and MySQL text-width migration heads.
+"""Merge migration heads.
 
-Revision ID: fd0d54dba6df
+Revision ID: 13b4f8cd7ce7
 Revises: c74a534819bf, 8e42487476ee
-Create Date: 2026-12-08 18:36:00.000000
+Create Date: 2026-12-08 19:20:00.000000
+
 """
 
-revision = "fd0d54dba6df"
+# revision identifiers, used by Alembic.
+revision = "13b4f8cd7ce7"
 down_revision = ("c74a534819bf", "8e42487476ee")
 
 
 def upgrade() -> None:
-    """Join the existing migration branches without changing the schema."""
+    """Join both migration branches without changing the schema."""
+    pass
 
 
 def downgrade() -> None:
-    """Restore the two parent heads without changing the schema."""
+    """Restore both parent heads without changing the schema."""
+    pass
