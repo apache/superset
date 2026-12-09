@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import builtins
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -151,6 +150,7 @@ from superset.superset_typing import (
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
+from superset.utils.jinja_blocks import strip_jinja_blocks
 from superset.utils.sqlalchemy_events import (
     DeleteListenerDeclaration,
     DeleteListenerEffect,
@@ -1352,12 +1352,6 @@ class AnnotationDatasource(BaseDatasource):
         raise NotImplementedError()
 
 
-_JINJA_BLOCK_RE = re.compile(
-    r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}",
-    re.DOTALL,
-)
-
-
 def validate_stored_expression(
     database: Database,
     catalog: str | None,
@@ -1382,7 +1376,7 @@ def validate_stored_expression(
     """
     if not expression:
         return
-    skeleton = _JINJA_BLOCK_RE.sub(" NULL ", expression)
+    skeleton = strip_jinja_blocks(expression, " NULL ")
     contains_jinja = skeleton != expression
     engine = database.backend
     wrapped = f"SELECT {skeleton}"
