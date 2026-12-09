@@ -3269,6 +3269,8 @@ class SqlaTable(
             m.metric_name: m.expression for m in self.metrics
         }
 
+        templated_column_lookup: list[str] = []
+
         def column_expression(column_: Any) -> Any:
             """The templatable expression behind an adhoc or calculated column."""
             if utils.is_adhoc_column(column_):
@@ -3278,6 +3280,11 @@ class SqlaTable(
                 # column's expression instead of this string. The frontend
                 # builds that shape for an ``x_axis`` column reference.
                 expression = column_["sqlExpression"] or ""
+                if _has_jinja_markers(expression):
+                    # The lookup runs on the rendered expression, so a template
+                    # can resolve to any calculated column and render its
+                    # expression in place of this string.
+                    templated_column_lookup.append(expression)
                 return calculated_columns.get(expression.strip(), expression)
             if isinstance(column_, str):
                 return calculated_columns.get(column_)
@@ -3384,6 +3391,8 @@ class SqlaTable(
                     and (expression := calculated_columns.get(self.main_dttm_col))
                 ):
                     templatable_statements.append(expression)
+        if templated_column_lookup:
+            templatable_statements += list(calculated_columns.values())
         if self.is_rls_supported:
             templatable_statements += [
                 f.clause for f in security_manager.get_rls_filters(self)

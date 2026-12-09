@@ -2873,6 +2873,51 @@ def test_has_extra_cache_key_calls_scans_guest_token_rls(
     assert table.has_extra_cache_key_calls(query_obj) is False
 
 
+def test_has_extra_cache_key_calls_scans_columns_a_templated_adhoc_column_can_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An adhoc column is looked up against the dataset's columns after rendering,
+    so ``{{ 'calc' }}`` renders the calculated column ``calc``. A macro in that
+    column's expression must still trigger extra cache key extraction.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="'{{ current_username() }}'",
+            ),
+        ],
+    )
+
+    def query_obj(sql_expression: str) -> QueryObjectDict:
+        return {
+            "metrics": [],
+            "columns": [
+                {  # type: ignore[list-item]
+                    "label": "ac",
+                    "sqlExpression": sql_expression,
+                    "expressionType": "SQL",
+                }
+            ],
+            "extras": {},
+        }
+
+    assert table.has_extra_cache_key_calls(query_obj("{{ 'calc' }}")) is True
+    assert table.has_extra_cache_key_calls(query_obj("other_col")) is False
+
+
 def test_dttm_cols_excludes_column_after_temporal_flag_removed(
     session: Session,
 ) -> None:
