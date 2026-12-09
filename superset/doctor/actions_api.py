@@ -41,6 +41,7 @@ from superset.doctor.actions import (
     measure,
     NOT_GIVEN,
     OBJECTS,
+    recent,
     StaleError,
     Suggestion,
     undo,
@@ -102,7 +103,12 @@ class DoctorActionsRestApi(BaseSupersetApi):
     route_base = "/api/v1/doctor/actions"
     resource_name = "doctor_actions"
     class_permission_name = "Doctor"
-    method_permission_name = {"apply": "write", "undo": "write", "measure": "read"}
+    method_permission_name = {
+        "apply": "write",
+        "undo": "write",
+        "recent": "write",
+        "measure": "read",
+    }
     allow_browser_login = True
     openapi_spec_tag = "Doctor"
     openapi_spec_component_schemas = (
@@ -135,8 +141,9 @@ class DoctorActionsRestApi(BaseSupersetApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.apply",
         log_to_statsd=False,
+        allow_extra_payload=True,
     )
-    def apply(self) -> Response:
+    def apply(self, *, add_extra_log_payload: Callable[..., None]) -> Response:
         """Apply a suggested setting through the object's update command.
         ---
         post:
@@ -171,7 +178,10 @@ class DoctorActionsRestApi(BaseSupersetApi):
         def run() -> dict[str, Any]:
             data = ApplySchema().load(request.json)
             expected = data.pop("expected", NOT_GIVEN)
-            return asdict(apply_suggestion(Suggestion(**data), expected))
+            record = asdict(apply_suggestion(Suggestion(**data), expected))
+            # Kept in the event log so recent can list the change after a reload.
+            add_extra_log_payload(applied=record)
+            return record
 
         return self._run(run)
 
@@ -183,8 +193,9 @@ class DoctorActionsRestApi(BaseSupersetApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.undo",
         log_to_statsd=False,
+        allow_extra_payload=True,
     )
-    def undo(self) -> Response:
+    def undo(self, *, add_extra_log_payload: Callable[..., None]) -> Response:
         """Restore the version from before an applied change.
         ---
         post:
@@ -209,11 +220,46 @@ class DoctorActionsRestApi(BaseSupersetApi):
             422:
               $ref: '#/components/responses/422'
         """
-        return self._run(
-            lambda: {
-                "value": undo(_applied_change(AppliedChangeSchema().load(request.json)))
-            }
-        )
+
+        def run() -> dict[str, Any]:
+            record = _applied_change(AppliedChangeSchema().load(request.json))
+            value = undo(record)
+            # Marks the change undone for recent.
+            add_extra_log_payload(undone=record.applied_version_uuid)
+            return {"value": value}
+
+        return self._run(run)
+
+    @expose("/recent", methods=("GET",))
+    @protect()
+    @safe
+    @validate_feature_flags(["DOCTOR_UI"])
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.recent",
+        log_to_statsd=False,
+    )
+    def recent(self) -> Response:
+        """List changes applied in the last 30 days and not undone.
+        ---
+        get:
+          summary: List recent doctor changes that can still be undone or measured
+          description: >-
+            Rebuilt from the event log rows of apply and undo and checked
+            against each object's version history. Reads at most 100 of the
+            newest apply and undo events; a custom EVENT_LOGGER that does not
+            write to the logs table leaves it empty.
+          responses:
+            200:
+              description: >-
+                `changes`, a list of AppliedChangeSchema records, newest first,
+                and `notes` on what was not read
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+        """
+        return self._run(recent)
 
     @expose("/measure", methods=("GET",))
     @protect()

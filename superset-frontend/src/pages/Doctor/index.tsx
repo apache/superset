@@ -129,7 +129,11 @@ const Content = styled.div`
 const showValue = (value: number | null) =>
   value === null ? t('not set') : String(value);
 
-const actionKey = ({ object_type, object_id, field }: DoctorAction) =>
+const actionKey = ({
+  object_type,
+  object_id,
+  field,
+}: Pick<DoctorAction, 'object_type' | 'object_id' | 'field'>) =>
   `${object_type}-${object_id}-${field}`;
 
 const describeWindow = (label: string, window: MeasureWindow) =>
@@ -335,7 +339,7 @@ function Doctor() {
   const [results, setResults] = useState<DoctorResult[] | null>(null);
   const [generatedAt, setGeneratedAt] = useState('');
   // Applied changes by object and field, kept here so Refresh does not drop
-  // them. Not persisted: reloading the page forgets them.
+  // them, and loaded from the server on mount so a reload keeps them too.
   const [records, setRecords] = useState<Record<string, AppliedChange>>({});
   const setRecord = useCallback((key: string, record?: AppliedChange) => {
     setRecords(current => {
@@ -364,6 +368,37 @@ function Doctor() {
   }, [addDangerToast]);
 
   useEffect(load, [load]);
+
+  useEffect(() => {
+    SupersetClient.get({ endpoint: '/api/v1/doctor/actions/recent' })
+      .then(({ json }) => {
+        const changes: AppliedChange[] = json.result.changes;
+        // A change applied on this page before the response arrives wins.
+        setRecords(current => ({
+          ...Object.fromEntries(
+            changes.map(change => [actionKey(change.suggestion), change]),
+          ),
+          ...current,
+        }));
+      })
+      .catch(async response => {
+        const { error } = await getClientErrorObject(response);
+        addDangerToast(
+          t('Could not load the recently applied changes: %s', String(error)),
+        );
+      });
+  }, [addDangerToast]);
+
+  // Applied changes whose finding is not in the results, for example because
+  // the change fixed it, are listed on their own so they keep Undo and Measure.
+  const otherRecords = useMemo(() => {
+    const shown = new Set(
+      (results ?? []).flatMap(result =>
+        result.action ? [actionKey(result.action)] : [],
+      ),
+    );
+    return Object.entries(records).filter(([key]) => !shown.has(key));
+  }, [results, records]);
 
   const areas = useMemo(() => {
     const grouped = new Map<string, DoctorResult[]>();
@@ -443,6 +478,23 @@ function Doctor() {
                 ))}
               </Card>
             ))}
+            {otherRecords.length > 0 && (
+              <Card title={t('Applied changes')}>
+                {otherRecords.map(([key, record]) => (
+                  <ResultAction
+                    key={key}
+                    action={{
+                      object_type: record.suggestion.object_type,
+                      object_id: record.suggestion.object_id,
+                      field: record.suggestion.field,
+                      value: record.suggestion.proposed,
+                    }}
+                    record={record}
+                    onRecord={setRecord}
+                  />
+                ))}
+              </Card>
+            )}
           </>
         )}
       </Content>

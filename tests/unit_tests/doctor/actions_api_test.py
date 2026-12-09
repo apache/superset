@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from dataclasses import asdict
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -25,6 +26,7 @@ from pytest_mock import MockerFixture
 
 from superset import security_manager
 from superset.doctor.actions import AppliedChange, NOT_GIVEN, StaleError, Suggestion
+from superset.extensions import event_logger
 from superset.security.manager import SupersetSecurityManager
 
 URL = "/api/v1/doctor/actions"
@@ -183,3 +185,44 @@ def test_measure(
     kwargs = measure.call_args.kwargs
     assert (kwargs["object_type"], kwargs["object_id"]) == ("dataset", 3)
     assert kwargs["since"].tzinfo is not None
+
+
+def test_apply_and_undo_log_the_record_for_recent(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    record = AppliedChange(
+        Suggestion(**SUGGESTION), str(uuid4()), str(uuid4()), str(uuid4()), "t"
+    )
+    mocker.patch("superset.doctor.actions_api.apply_suggestion", return_value=record)
+    mocker.patch("superset.doctor.actions_api.undo", return_value=None)
+    log = mocker.patch.object(event_logger, "log_with_context")
+
+    client.post(f"{URL}/apply", json=SUGGESTION)
+    assert log.call_args.kwargs["applied"] == asdict(record)
+
+    client.post(f"{URL}/undo", json=asdict(record))
+    assert log.call_args.kwargs["undone"] == record.applied_version_uuid
+
+
+def test_refused_apply_logs_no_record(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "superset.doctor.actions_api.apply_suggestion",
+        side_effect=StaleError("changed"),
+    )
+    log = mocker.patch.object(event_logger, "log_with_context")
+    client.post(f"{URL}/apply", json=SUGGESTION)
+    assert "applied" not in log.call_args.kwargs
+
+
+def test_recent(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "superset.doctor.actions_api.recent",
+        return_value={"changes": [], "notes": []},
+    )
+    response = client.get(f"{URL}/recent")
+    assert response.status_code == 200
+    assert response.json["result"] == {"changes": [], "notes": []}

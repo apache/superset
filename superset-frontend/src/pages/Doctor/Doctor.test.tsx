@@ -37,6 +37,9 @@ jest.mock('src/components/MessageToasts/withToasts', () => ({
 }));
 
 const doctorEndpoint = 'glob:*/api/v1/doctor/';
+const recentEndpoint = 'glob:*/api/v1/doctor/actions/recent';
+const mockRecent = (changes: unknown[] = []) =>
+  fetchMock.get(recentEndpoint, { result: { changes, notes: [] } });
 
 const renderDoctor = () =>
   render(
@@ -48,6 +51,7 @@ const renderDoctor = () =>
 
 beforeEach(() => {
   fetchMock.removeRoutes().clearHistory();
+  mockRecent();
   fetchMock.get(doctorEndpoint, {
     generated_at: '2026-12-09T00:00:00+00:00',
     results: [
@@ -143,6 +147,7 @@ const record = {
 
 const mockActionResult = (extra: Record<string, unknown> = {}) => {
   fetchMock.removeRoutes();
+  mockRecent();
   fetchMock.get(doctorEndpoint, {
     generated_at: '2026-12-09T00:00:00+00:00',
     results: [
@@ -302,6 +307,36 @@ test('Apply shows a concurrent edit as a warning', async () => {
       'Another edit was saved while this change was applied.',
     ),
   ).toBeInTheDocument();
+});
+
+test('changes applied before a reload keep Undo and Measure', async () => {
+  // The finding is gone after the change, so the record is listed on its own.
+  fetchMock.removeRoutes();
+  mockRecent([record]);
+  fetchMock.get(doctorEndpoint, {
+    generated_at: '2026-12-09T00:00:00+00:00',
+    results: [],
+  });
+  fetchMock.post('glob:*/api/v1/doctor/actions/undo', {
+    result: { value: 60 },
+  });
+  renderDoctor();
+
+  expect(await screen.findByText('Applied changes')).toBeInTheDocument();
+  expect(
+    screen.getByText(/Applied: chart 12 cache_timeout from 60 to 3600/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Measure' })).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+
+  await waitFor(() =>
+    expect(screen.queryByText('Applied changes')).not.toBeInTheDocument(),
+  );
+  const undoCall = fetchMock.callHistory.lastCall(
+    'glob:*/api/v1/doctor/actions/undo',
+  );
+  expect(JSON.parse(undoCall?.options.body as string)).toEqual(record);
 });
 
 test('a refused apply shows the server message in a toast', async () => {

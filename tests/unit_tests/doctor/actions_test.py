@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +39,7 @@ from superset.doctor.actions import (
     AppliedChange,
     apply_suggestion,
     measure,
+    recent,
     StaleError,
     Suggestion,
     undo,
@@ -439,6 +440,70 @@ def test_measure_counts_async_submissions_as_misses_with_unknown_time(
     assert (after["hits"], after["misses"]) == (0, 5)
     assert after["miss_query_ms_samples"] == 2
     assert after["miss_query_ms_p50"] == 50.0
+
+
+# ---- recent ----------------------------------------------------------------
+
+# The request body a refused apply logs, with no applied record.
+SUGGESTION_FIELDS = {"object_type": "chart", "object_id": 1, "proposed": 3600}
+
+
+def add_action(
+    session: Session, action: str, at: datetime = NOW, **fields: Any
+) -> None:
+    session.add(Log(action=action, dttm=at, json=json.dumps(fields)))
+    session.flush()
+
+
+@pytest.fixture
+def applied(logs: Session, mocker: MockerFixture) -> Session:
+    mocker.patch.object(
+        actions,
+        "list_versions",
+        return_value=history((BASELINE, []), (APPLIED, FIELD_CHANGE)),
+    )
+    return logs
+
+
+def test_recent_lists_an_applied_change(applied: Session) -> None:
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert recent(now=NOW)["changes"] == [asdict(record())]
+
+
+def test_recent_leaves_out_undone_refused_and_old_changes(applied: Session) -> None:
+    add_action(applied, actions.APPLY_ACTION, **SUGGESTION_FIELDS)  # refused
+    add_action(
+        applied,
+        actions.APPLY_ACTION,
+        NOW - timedelta(days=31),
+        applied=asdict(record()),
+    )
+    assert recent(now=NOW)["changes"] == []
+
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    add_action(applied, actions.UNDO_ACTION, undone=str(APPLIED))
+    assert recent(now=NOW)["changes"] == []
+
+
+def test_recent_keeps_only_the_newest_change_per_object(applied: Session) -> None:
+    older = replace(record(), applied_version_uuid=str(uuid4()))
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(older))
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert recent(now=NOW)["changes"] == [asdict(record())]
+
+
+def test_recent_leaves_out_a_change_not_in_the_version_history(
+    applied: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "list_versions", return_value=history((OLDER, [])))
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert recent(now=NOW)["changes"] == []
+
+
+def test_recent_reports_a_capped_read(applied: Session, mocker: MockerFixture) -> None:
+    mocker.patch.object(actions, "RECENT_LIMIT", 1)
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert "newest 1 apply" in recent(now=NOW)["notes"][0]
 
 
 # ---- round trip on real version history -------------------------------------

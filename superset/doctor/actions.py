@@ -19,16 +19,16 @@ Apply, undo and measure a suggested per-object cache setting.
 
 A change goes through the object's normal update command, so ownership checks,
 version history and the activity feed apply as for an edit in the UI. Undo is a
-version restore to the version just before the change. Nothing is stored here:
-the caller keeps the record ``apply_suggestion`` returns and passes it back to
-``undo``.
+version restore to the version just before the change. No table is added: the
+caller passes the record ``apply_suggestion`` returns back to ``undo``, and the
+API adds it to the apply's event log row, from which ``recent`` lists it again.
 """
 
 from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -42,7 +42,7 @@ from superset.commands.dataset.update import UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.chart import ChartDAO
 from superset.daos.dataset import DatasetDAO
-from superset.doctor.events import ACTION, parse_event, scan_range
+from superset.doctor.events import _record, ACTION, parse_event, scan_range
 from superset.extensions import db, event_logger
 from superset.models.core import Log
 from superset.models.slice import Slice
@@ -70,6 +70,11 @@ MAX_WINDOW = timedelta(days=30)
 MAX_CHARTS = 500
 # Requests with a known hit or miss needed in each window to compare them.
 MIN_SAMPLES = 30
+# Event log actions of the apply and undo endpoints, read by ``recent``.
+APPLY_ACTION = "DoctorActionsRestApi.apply"
+UNDO_ACTION = "DoctorActionsRestApi.undo"
+RECENT_WINDOW = timedelta(days=30)
+RECENT_LIMIT = 100
 # Default of ``apply_suggestion``'s ``expected``: None is a value (not set).
 NOT_GIVEN: Any = object()
 
@@ -298,6 +303,77 @@ def undo(record: AppliedChange) -> Any:
             )
         )
     return getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field)
+
+
+def recent(now: datetime | None = None) -> dict[str, Any]:
+    """
+    Changes applied from the Doctor page in the last 30 days and not undone
+    from it, newest first, one per object and field. Rebuilt from the records
+    the apply and undo endpoints add to their event log rows, and each checked
+    against the object's version history as undo checks it, so a record that
+    no longer matches is left out. Reads at most ``RECENT_LIMIT`` rows among
+    the newest log ids.
+    """
+    now = now or naive_utcnow()
+    ids = scan_range()
+    rows = (
+        db.session.query(Log.action, Log.json)
+        .filter(
+            Log.action.in_((APPLY_ACTION, UNDO_ACTION)),
+            Log.dttm >= now - RECENT_WINDOW,
+            Log.id >= ids.start,
+            Log.id < ids.stop,
+        )
+        .order_by(Log.id.desc())
+        .limit(RECENT_LIMIT)
+        .all()
+        if ids
+        else []
+    )
+    notes = []
+    if len(rows) >= RECENT_LIMIT:
+        notes.append(f"Only the newest {RECENT_LIMIT} apply and undo events were read.")
+    if not isinstance(event_logger, DBEventLogger):
+        notes.append(
+            "A custom EVENT_LOGGER is in use; changes it did not write to the "
+            "logs table are not listed."
+        )
+    undone: set[str] = set()
+    seen: set[tuple[str, int, str]] = set()
+    changes = []
+    # Newest first, so an undo is read before the apply it undid.
+    for action, raw in rows:
+        payload = _record(raw)
+        if action == UNDO_ACTION:
+            undone.add(str(payload.get("undone")))
+            continue
+        try:
+            data = payload["applied"]
+            change = AppliedChange(
+                **{**data, "suggestion": Suggestion(**data["suggestion"])}
+            )
+        except (KeyError, TypeError):
+            continue  # a refused apply, or a row from before records were logged
+        suggestion = change.suggestion
+        key = (suggestion.object_type, suggestion.object_id, suggestion.field)
+        # Only the newest apply per object and field can still be undone.
+        if key in seen:
+            continue
+        seen.add(key)
+        if change.applied_version_uuid in undone:
+            continue
+        try:
+            model, dao, _update, _restore = _target(
+                suggestion.object_type, suggestion.field
+            )
+            obj = _find(dao, suggestion.object_type, suggestion.object_id)
+            if str(obj.uuid) != change.object_uuid:
+                continue
+            _check_pair(model, obj, change)
+        except ActionError:
+            continue
+        changes.append(asdict(change))
+    return {"changes": changes, "notes": notes}
 
 
 def _window(
