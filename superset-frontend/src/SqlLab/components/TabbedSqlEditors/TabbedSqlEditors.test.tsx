@@ -372,7 +372,7 @@ test('new tab button opens the dropdown on keyboard activation', async () => {
 
   setup(undefined, initialState);
 
-  const addButton = screen.getAllByLabelText('Add tab')[0];
+  const [addButton] = screen.getAllByLabelText('Add tab');
   addButton.focus();
   // Enter on a focused native button synthesizes a click, which the
   // capture-phase listener intercepts just like a mouse click.

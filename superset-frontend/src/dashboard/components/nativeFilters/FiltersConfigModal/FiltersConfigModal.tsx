@@ -515,14 +515,14 @@ function FiltersConfigModal({
 
   const handleSetErroredFilters = useCallback(
     (updater: (filters: string[]) => string[]) => {
-      filterState.setErroredIds(updater(filterState.erroredIds));
+      filterState.setErroredIds(updater);
     },
     [filterState],
   );
 
   const handleSetErroredCustomizations = useCallback(
     (updater: (filters: string[]) => string[]) => {
-      customizationState.setErroredIds(updater(customizationState.erroredIds));
+      customizationState.setErroredIds(updater);
     },
     [customizationState],
   );

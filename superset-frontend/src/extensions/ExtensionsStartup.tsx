@@ -28,6 +28,7 @@ import { t } from '@apache-superset/core/translation';
 import {
   authentication,
   canvas,
+  charts,
   chat,
   core,
   commands,
@@ -39,6 +40,7 @@ import {
   navigation,
   useNavigationTracker,
   sqlLab,
+  theme,
   views,
 } from 'src/core';
 import { useSelector, useDispatch } from 'react-redux';
@@ -67,6 +69,7 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       ...supersetCore,
       authentication,
       canvas,
+      charts,
       chat,
       core,
       commands,
@@ -77,6 +80,7 @@ const ExtensionsStartup: React.FC<{ children?: React.ReactNode }> = ({
       menus,
       navigation,
       sqlLab,
+      theme,
       views,
     };
 
