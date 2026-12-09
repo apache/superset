@@ -30,7 +30,7 @@ from superset.extensions import event_logger
 from superset.security.manager import SupersetSecurityManager
 
 URL = "/api/v1/doctor/actions"
-SUGGESTION = {
+SUGGESTION: dict[str, Any] = {
     "object_type": "chart",
     "object_id": 1,
     "field": "cache_timeout",

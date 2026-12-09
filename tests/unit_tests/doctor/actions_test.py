@@ -163,11 +163,12 @@ def test_apply_reads_live_version_before_and_after_update(
 ) -> None:
     calls: list[str] = []
     target.update.return_value.run.side_effect = lambda: calls.append("update")
-    mocker.patch.object(
-        actions,
-        "current_live_version_uuid",
-        side_effect=lambda *a: calls.append("version") or APPLIED,
-    )
+
+    def live_version(*args: Any) -> UUID:
+        calls.append("version")
+        return APPLIED
+
+    mocker.patch.object(actions, "current_live_version_uuid", side_effect=live_version)
     with pytest.raises(ActionError, match="no new version was recorded"):
         apply_suggestion(suggestion())
     assert calls == ["version", "update", "version"]
