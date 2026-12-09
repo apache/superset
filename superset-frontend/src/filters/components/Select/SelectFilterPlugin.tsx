@@ -702,6 +702,12 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   useEffect(() => {
     if (cascadeReinitPending) {
       resetSearchState();
+      // A cascade re-initializes the filter, so a clear from before this round
+      // does not stand in the way of the default it resolves to. Scoped to the
+      // round starting, which is what makes a clear during the round -- while
+      // the options reload -- distinguishable from the empty value the cascade
+      // staged itself.
+      userClearedRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cascadeReinitPending]);
@@ -713,17 +719,16 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     if (!cascadeReinitTrigger) {
       return;
     }
-    if (filterState.value != null) {
-      // The control stays usable while its options reload, so a value picked
-      // in that window is the answer and there is nothing left to resolve. An
-      // empty value is not one: that is this cascade's own staging.
+    if (filterState.value != null || userClearedRef.current) {
+      // The control stays usable while its options reload, so what the user
+      // did in that window is the answer and there is nothing left to resolve
+      // -- a value they picked, or a clear of theirs. An empty value on its
+      // own is not one of those: that is the cascade's own staging, which is
+      // why the clear is told apart by the flag set when they ask for it.
       onCascadeReinitComplete?.(formData.nativeFilterId);
       return;
     }
     clearFilterState();
-    // A cascade re-initializes the filter, so an earlier manual clear does not
-    // stand in the way of the default it resolves to.
-    userClearedRef.current = false;
     const resolved = defaultToFirstItem
       ? data[0]
         ? (groupby.map(col => data[0][col]) as string[])

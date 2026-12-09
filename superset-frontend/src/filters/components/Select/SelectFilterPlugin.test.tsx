@@ -2298,6 +2298,104 @@ test('re-initialization leaves a value settled while the options were loading al
   );
 });
 
+const clearTheSelect = async () => {
+  const clear = document.querySelector('.ant-select-clear') as HTMLElement;
+  expect(clear).not.toBeNull();
+  await act(async () => {
+    await userEvent.click(clear);
+  });
+};
+
+test('re-initialization honours a clear the user made while the options were loading', async () => {
+  // Clearing is an answer, like picking. The value it leaves behind looks like
+  // the empty one the cascade staged, so the two are told apart by the filter
+  // having been asked to clear rather than by what it now holds.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+
+  // The round starts: the cascade empties the control, and its options are
+  // still loading.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      cascadeReinitPending={1}
+    />,
+  );
+
+  // In that window the user picks a value and then clears it again, which is
+  // the only way to reach a cleared control the cascade did not empty itself.
+  const [combobox] = screen.getAllByRole('combobox');
+  await act(async () => {
+    await userEvent.click(combobox);
+  });
+  await act(async () => {
+    await userEvent.click(await screen.findByTitle('boy'));
+  });
+  await clearTheSelect();
+  setDataMaskMock.mockClear();
+
+  // The re-scoped options arrive and do offer the default.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
+  await act(async () => {});
+
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['girl'] }),
+    }),
+  );
+});
+
+test('re-initialization overrides a clear the user made before the round started', async () => {
+  // A clear from an earlier scope says nothing about this one, so the default
+  // still comes back.
+  const setDataMaskMock = jest.fn();
+  const props = cascadeDefaultProps(setDataMaskMock);
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+
+  await clearTheSelect();
+  setDataMaskMock.mockClear();
+
+  // Only now does the parent change, and its options arrive offering the
+  // default.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: null }}
+      formData={{ ...props.formData, groupby: ['gender'] }}
+      data={[{ gender: 'girl' }, { gender: 'other' }]}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+});
+
 test('re-initialization reports back so the filter bar can drop the latch', async () => {
   const setDataMaskMock = jest.fn();
   const onCascadeReinitComplete = jest.fn();
