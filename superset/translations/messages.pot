@@ -71,6 +71,10 @@ msgstr ""
 msgid "Show inner box"
 msgstr ""
 
+#, python-format
+msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
 msgid "Violin"
 msgstr ""
 
