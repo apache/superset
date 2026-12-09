@@ -364,6 +364,29 @@ def test_only_misses_after_the_last_change_count(analyze: Any) -> None:
     assert "usage_expired_misses" in _checks(analyze(rows)[0])
 
 
+@pytest.mark.parametrize("hours", [9, -5])
+def test_changed_on_is_converted_to_the_log_clock(
+    mocker: MockerFixture, hours: int
+) -> None:
+    # Local time is UTC+hours, so UTC minus local is -hours.
+    mocker.patch.object(usage, "_utc_offset", return_value=-timedelta(hours=hours))
+    changed_utc = NOW - timedelta(hours=1)
+    changed_local = changed_utc + timedelta(hours=hours)
+    converted = usage._to_log_clock(changed_local)
+    assert converted == changed_utc
+    assert changed_utc + timedelta(minutes=1) > converted
+    assert not changed_utc - timedelta(minutes=1) > converted
+    assert usage._to_log_clock(None) is None
+
+
+def test_utc_offset_is_whole_minutes(mocker: MockerFixture) -> None:
+    mocker.patch.object(usage, "naive_utcnow", return_value=datetime(2026, 1, 1, 3))
+    mocker.patch.object(usage, "datetime", wraps=datetime).now.return_value = datetime(
+        2026, 1, 1, 12, 0, 20
+    )
+    assert usage._utc_offset() == -timedelta(hours=9)
+
+
 def test_hard_cap_is_named_in_the_message(analyze: Any, mocker: MockerFixture) -> None:
     mocker.patch.dict(
         current_app.config, {"DOCTOR_THRESHOLDS": {"max_suggested_timeout": 1000}}
@@ -505,6 +528,7 @@ def test_chart_timeouts_resolve_chart_dataset_database_then_default(
     mocker: MockerFixture,
 ) -> None:
     query = mocker.patch.object(usage.db.session, "query")
+    mocker.patch.object(usage, "_utc_offset", return_value=timedelta(0))
     changed = NOW - timedelta(days=2)
     query.return_value.outerjoin.return_value.outerjoin.return_value.filter.return_value = [  # noqa: E501
         (1, 60, changed, None, 500),

@@ -220,7 +220,7 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
                 (t for t in (own, table_timeout, database_timeout) if t is not None),
                 default,
             )
-            timeouts[chart_id] = _Timeout(own, effective, changed_on)
+            timeouts[chart_id] = _Timeout(own, effective, _to_log_clock(changed_on))
     return timeouts
 
 
@@ -295,6 +295,21 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
             chart.with_payload += 1
             chart.payloads.add(event.payload)
     return charts, skipped
+
+
+def _utc_offset() -> timedelta:
+    """UTC minus this process's local time, rounded to whole minutes."""
+    delta = naive_utcnow() - datetime.now()  # noqa: DTZ005
+    return timedelta(minutes=round(delta.total_seconds() / 60))
+
+
+def _to_log_clock(changed_on: datetime | None) -> datetime | None:
+    """
+    ``Slice.changed_on`` is written with local time (``datetime.now``) while
+    ``Log.dttm`` uses naive UTC, so convert it to the log clock before comparing
+    them, using the offset of this process.
+    """
+    return None if changed_on is None else changed_on + _utc_offset()
 
 
 def _expired_gaps(
