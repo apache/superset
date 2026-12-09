@@ -3266,11 +3266,15 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
     statements = table.get_templatable_statements(query_obj)  # type: ignore[arg-type]
     assert rendered
     # Some snippets are validated wrapped in ``SELECT ...`` first, so match by
-    # containment rather than equality.
+    # containment rather than equality. An empty statement is contained in any
+    # string, so it would let every rendered snippet pass.
+    assert all(statements)
     assert [
         sql for sql in rendered if not any(stmt in sql for stmt in statements)
     ] == []
-    # Every kind of snippet in the query was rendered, so the check is not vacuous.
+    # Every kind of snippet in the query was rendered and is listed as its own
+    # statement, so the check is not vacuous and no snippet passes only through
+    # another statement that happens to contain it.
     for snippet in (
         "SELECT * FROM base",
         "fv = 1",
@@ -3286,3 +3290,4 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
         "rls_col = 1",
     ):
         assert any(snippet in sql for sql in rendered), snippet
+        assert snippet in statements, snippet

@@ -776,7 +776,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         # SQL_QUERY_MUTATOR also sees the original order; one that reads it is
         # not supported here.
         def literal_kind(value: Any) -> tuple[type, bool | None]:
-            return type(value), value.isascii() if isinstance(value, str) else None
+            return type(value), (value.isascii() if isinstance(value, str) else None)
 
         set_ops = {FilterOperator.IN, FilterOperator.NOT_IN}
         normalized_filter: list[Any] = []
