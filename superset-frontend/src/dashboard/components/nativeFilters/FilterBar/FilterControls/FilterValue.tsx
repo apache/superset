@@ -221,7 +221,14 @@ const FilterValue: FC<FilterValueProps> = ({
     !isCustomization &&
     pendingValue !== undefined &&
     pendingValue !== null &&
-    !(Array.isArray(pendingValue) && pendingValue.length === 0) &&
+    !(
+      Array.isArray(pendingValue) &&
+      (pendingValue.length === 0 ||
+        // [null, null] is a cleared range (e.g. staged by a cascade clear):
+        // there is nothing to apply.
+        (filter.filterType === 'filter_range' &&
+          pendingValue.every(item => item === null)))
+    ) &&
     Object.keys(filter.dataMask?.extraFormData ?? {}).length === 0;
   const loadsWhenHidden = isRequiredFirst || hasUnappliedValue;
   const [inViewFirstTime, setInViewFirstTime] = useState(

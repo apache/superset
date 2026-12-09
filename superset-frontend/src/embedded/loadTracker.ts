@@ -25,8 +25,11 @@ import type {
   LayoutItem,
   RootState,
 } from 'src/dashboard/types';
-import { CHART_TYPE, TAB_TYPE } from 'src/dashboard/util/componentTypes';
-import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
+import {
+  CHART_TYPE,
+  TAB_TYPE,
+  TABS_TYPE,
+} from 'src/dashboard/util/componentTypes';
 
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
@@ -141,19 +144,22 @@ export function getVisibleChartIds(
 }
 
 /**
- * The open tabs. `activeTabs` is filled in by the Tabs component, which is
- * not rendered when the tab bar is hidden (`hideTab`, report mode); the
- * dashboard then shows the tab on the deep-link path, or the first tab, so
- * use the same when `activeTabs` is empty.
+ * The open tabs. `activeTabs` is filled in by each Tabs component as it
+ * mounts, and not at all for a tab bar that is hidden (`hideTab`, report
+ * mode). For each tab bar with no open tab in `activeTabs`, use the tab the
+ * dashboard shows: the one on the deep-link path, else the first.
  */
 function getOpenTabs(state: LoadTrackerInput): string[] {
-  const activeTabs = state.dashboardState?.activeTabs ?? [];
-  if (activeTabs.length) return activeTabs;
   const layout = state.dashboardLayout?.present ?? {};
-  const pathTabs = (state.dashboardState?.directPathToChild ?? []).filter(
-    id => layout[id]?.type === TAB_TYPE,
-  );
-  return pathTabs.length ? pathTabs : getDefaultActiveTabs(layout);
+  const activeTabs = state.dashboardState?.activeTabs ?? [];
+  const active = new Set(activeTabs);
+  const onPath = new Set(state.dashboardState?.directPathToChild ?? []);
+  const fallbacks = Object.values(layout).flatMap(item => {
+    const tabIds = item?.type === TABS_TYPE ? (item.children ?? []) : [];
+    if (!tabIds.length || tabIds.some(id => active.has(id))) return [];
+    return [tabIds.find(id => onPath.has(id)) ?? tabIds[0]];
+  });
+  return [...activeTabs, ...fallbacks];
 }
 
 /**
