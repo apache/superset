@@ -329,6 +329,7 @@ def test_migrate_query_scopes_the_rebind_to_the_caller(
         (TabStateView, "delete"),
         (TabStateView, "activate"),
         (TabStateView, "put"),
+        (TabStateView, "get"),
         (TabStateView, "migrate_query"),
         (TabStateView, "delete_query"),
         (TableSchemaView, "post"),
@@ -371,7 +372,7 @@ def test_unexpected_errors_are_logged_not_returned(
     form: dict[str, str] = {}
     if view_cls is TabStateView and method_name == "post":
         form = {"queryEditor": json.dumps({"name": "t", "dbId": 1})}
-    elif view_cls is TabStateView and method_name in {"delete", "activate"}:
+    elif view_cls is TabStateView and method_name in {"delete", "activate", "get"}:
         args = [tab_state.id]
     elif view_cls is TabStateView and method_name == "put":
         args = [tab_state.id]
@@ -401,18 +402,27 @@ def test_unexpected_errors_are_logged_not_returned(
         form = {"expanded": "true"}
 
     mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
-    mocker.patch.object(
-        db.session,
-        "commit",
-        side_effect=RuntimeError(
-            "could not connect to server 10.0.0.5:5432, database secret_prod"
-        ),
-    )
+    if view_cls is TabStateView and method_name == "get":
+        mocker.patch(
+            "superset.views.sql_lab.views._get_tab_user_id",
+            side_effect=RuntimeError(
+                "could not connect to server 10.0.0.5:5432, database secret_prod"
+            ),
+        )
+    else:
+        mocker.patch.object(
+            db.session,
+            "commit",
+            side_effect=RuntimeError(
+                "could not connect to server 10.0.0.5:5432, database secret_prod"
+            ),
+        )
     logger = mocker.patch("superset.views.sql_lab.views.logger")
 
     view = view_cls()
     method = getattr(view_cls, method_name)
-    with current_app.test_request_context(method="POST", data=form):
+    http_method = "GET" if method_name == "get" else "POST"
+    with current_app.test_request_context(method=http_method, data=form):
         response = method.__wrapped__(view, *args)
 
     assert response.status_code == 400

@@ -139,18 +139,22 @@ class TabStateView(BaseSupersetView):
     @has_access_api
     @expose("/<int:tab_state_id>", methods=("GET",))
     def get(self, tab_state_id: int) -> FlaskResponse:
-        tab_user_id = _get_tab_user_id(tab_state_id)
-        if tab_user_id is None:
-            return Response(status=404)
-        if tab_user_id != get_user_id():
-            return Response(status=403)
+        try:
+            tab_user_id = _get_tab_user_id(tab_state_id)
+            if tab_user_id is None:
+                return Response(status=404)
+            if tab_user_id != get_user_id():
+                return Response(status=403)
 
-        tab_state = db.session.query(TabState).filter_by(id=tab_state_id).first()
-        if tab_state is None:
-            return Response(status=404)
-        return json_success(
-            json.dumps(tab_state.to_dict(), default=json.json_iso_dttm_ser)
-        )
+            tab_state = db.session.query(TabState).filter_by(id=tab_state_id).first()
+            if tab_state is None:
+                return Response(status=404)
+            return json_success(
+                json.dumps(tab_state.to_dict(), default=json.json_iso_dttm_ser)
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Unexpected error in %s", request.endpoint)
+            return json_error_response(UNEXPECTED_ERROR_MESSAGE, 400)
 
     @has_access_api
     @expose("<int:tab_state_id>/activate", methods=("POST",))
