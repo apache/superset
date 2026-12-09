@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-06 19:59-0500\n"
+"POT-Creation-Date: 2026-12-09 00:03-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4938,9 +4938,6 @@ msgstr ""
 msgid "Custom SQL fields cannot contain sub-queries."
 msgstr ""
 
-msgid "Custom Time Presets"
-msgstr ""
-
 msgid "Custom color palettes"
 msgstr ""
 
@@ -6805,7 +6802,7 @@ msgstr ""
 msgid "Enter alert name"
 msgstr ""
 
-msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\")"
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -17474,6 +17471,9 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 
@@ -17485,6 +17485,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
