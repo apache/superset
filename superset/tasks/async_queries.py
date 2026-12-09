@@ -28,6 +28,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import gettext as _
 from superset_core.tasks.types import TaskOptions, TaskScope
 
+from superset.common.chart_data_timing import to_ms
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_serialization import (
     load_serialized_query,
@@ -462,7 +463,10 @@ def _capture_query_cancellation(query_context: "QueryContext") -> Iterator[None]
 
 
 def _log_async_query_event(
-    query_context: "QueryContext", result: "QueryAcquisitionResult"
+    query_context: "QueryContext",
+    result: "QueryAcquisitionResult",
+    query_index: int | None = None,
+    is_totals_prerequisite: bool = False,
 ) -> None:
     """Record async miss latency in the event log (the 202 request row has none).
 
@@ -473,17 +477,19 @@ def _log_async_query_event(
         query_ns = result.timing.data_acquisition_ns
         if query_ns is None or result.payload.get("status") == QueryStatus.FAILED:
             return
-        slice_ = getattr(query_context, "slice_", None)
+        slice_ = query_context.slice_
+        query_ms = cast(float, to_ms(query_ns))
         event_logger.log_with_context(
             action="async_chart_query",
-            duration=timedelta(milliseconds=query_ns / 1_000_000),
+            duration=timedelta(milliseconds=query_ms),
             log_to_statsd=False,
             include_request_data=False,
             job_id=str(get_context().task_uuid),
-            slice_id=getattr(slice_, "id", None),
+            slice_id=slice_.id if slice_ else None,
             dashboard_id=get_query_log_context().get("dashboard_id"),
-            is_cached=False,
-            query_ms=round(query_ns / 1_000_000, 2),
+            query_index=query_index,
+            is_totals_prerequisite=is_totals_prerequisite,
+            query_ms=query_ms,
             cache_key=result.payload.get(CACHE_KEY_PAYLOAD_KEY),
         )
     except Exception:  # pylint: disable=broad-except
@@ -502,6 +508,7 @@ def execute_chart_query(
     requires_totals: bool = False,
     is_totals_prerequisite: bool = False,
     query_log_context: dict[str, Any] | None = None,
+    query_index: int | None = None,
 ) -> None:
     """Execute a single chart-data query and cache it under its query_cache_key.
 
@@ -582,7 +589,9 @@ def execute_chart_query(
             get_context().update_task(
                 payload={CACHE_KEY_PAYLOAD_KEY: cache_key}, immediate=True
             )
-        _log_async_query_event(query_context, result)
+        _log_async_query_event(
+            query_context, result, query_index, is_totals_prerequisite
+        )
 
 
 def _query_task_cache_key(query_context: "QueryContext", index: int) -> str | None:
@@ -699,6 +708,7 @@ def submit_chart_data_query_tasks(
             _needs_prerequisite_totals(index),
             **({"is_totals_prerequisite": True} if is_totals_prerequisite else {}),
             **({"query_log_context": query_log_context} if query_log_context else {}),
+            query_index=index,
             options=TaskOptions(
                 task_key=task_key,
                 task_name=_task_name(index),

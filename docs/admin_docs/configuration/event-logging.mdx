@@ -139,12 +139,25 @@ With `GLOBAL_ASYNC_QUERIES`, the request that returns 202 has no query time. The
 worker that runs the query also writes an event with action `async_chart_query`
 to the configured `EVENT_LOGGER`, with `job_id` (the task UUID), `slice_id`
 (when the query belongs to a saved chart), `dashboard_id` (when known),
-`is_cached` (always `false`), `query_ms` and `cache_key`; `duration_ms` carries
-the same time. It is written only when the worker actually fetched data (a cache
-miss) and the query did not fail. It does not add a StatsD counter. The fields
-are in the `records` argument passed to the logger's `log` method; the default
-database logger stores them in the `json` column of the `logs` table.
+`query_index` (the query's position in the chart request, starting at 0),
+`is_totals_prerequisite` (whether this is the totals query that contribution
+queries depend on), `query_ms` and `cache_key`; `duration_ms` is the same time
+truncated to whole milliseconds. It is written only when the worker actually
+fetched data (a cache miss) and the query did not fail. It does not add a StatsD
+counter. The fields are in the `records` argument passed to the logger's `log`
+method; the default database logger stores them in the `json` column of the
+`logs` table.
+
+There is one row per query, so a chart with several queries (for example a
+contribution query and its totals query) writes several rows with the same
+`slice_id` and `dashboard_id`; use `query_index` to tell them apart. A task shared
+by several requests is logged once, under the user and dashboard of the request
+that started it; users who join a task already in flight get no row.
 
 `query_ms` is Superset's wall-clock fetch time (connection, execution, fetch and
 DataFrame build), not pure warehouse time: queueing, network and Superset-side
-processing are included.
+processing are included. It also covers column validation and annotation-layer
+data fetched in the same timed window, which can include other charts' queries.
+
+The event is written before the task's SUCCESS transition, so a slow metastore or
+custom `EVENT_LOGGER` adds to async latency (one insert per logged query).
