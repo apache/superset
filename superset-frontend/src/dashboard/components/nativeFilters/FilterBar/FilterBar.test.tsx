@@ -2658,7 +2658,7 @@ test('a parent change leaves a dependent child empty when its default is no long
   });
   expect(
     await screen.findByText(
-      'These filters need a value before the changes can be applied: City',
+      'This filter needs a value before the changes can be applied: City',
     ),
   ).toBeInTheDocument();
 
@@ -2679,6 +2679,13 @@ test.each([
   {
     name: 'settles a dependent Range child empty when the re-scoped domain excludes its default',
     domain: { min: 0, max: 10 },
+    expected: [null, null],
+  },
+  {
+    // Null aggregates: the parent's new value scopes no rows at all, so there
+    // is no domain to judge the default against and it must not come back.
+    name: 'settles a dependent Range child empty when the re-scoped domain is empty',
+    domain: { min: null, max: null },
     expected: [null, null],
   },
 ])('changing a parent filter value $name', async ({ domain, expected }) => {

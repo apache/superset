@@ -703,6 +703,22 @@ test('semantic range rejects reversed bounds and recovers when corrected', () =>
   );
 });
 
+test('a semantic range reports a re-initialization back even though it has no domain to resolve against', () => {
+  // Its bounds are author-configured, so there is no re-scoped domain to judge
+  // a default against and this branch returns early. It still has to hand the
+  // latch back, or the filter bar holds it forever and the next parent change
+  // never reaches this filter.
+  const onCascadeReinitComplete = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...semanticRangeProps()}
+      cascadeReinitTrigger
+      onCascadeReinitComplete={onCascadeReinitComplete}
+    />,
+  );
+  expect(onCascadeReinitComplete).toHaveBeenCalled();
+});
+
 test('semantic range validates required empty saved state without discovered bounds', () => {
   const props = semanticRangeProps();
   const setDataMask = jest.fn();

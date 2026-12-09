@@ -337,6 +337,38 @@ test('getApplyState names a required filter that is carrying a validation error'
   expect(missingRequiredFilters.map(f => f.name)).toEqual(['Channel']);
 });
 
+test('getApplyState names a required Range filter staged empty', () => {
+  // A range filter spells its empty state [null, null], and that is what a
+  // cascade stages into one. Reading the pair as a selection would leave Apply
+  // disabled with nothing named to explain it.
+  const filter = createFilter('filter-1', {
+    enableEmptyFilter: true,
+    name: 'Age',
+  });
+  const dataMaskSelected: DataMaskStateWithId = {
+    [filter.id]: createDataMaskEntry(filter.id, {
+      value: [null, null],
+      validateStatus: 'error',
+    }),
+  };
+  const dataMaskApplied: DataMaskStateWithId = {
+    [filter.id]: {
+      id: filter.id,
+      filterState: { value: [20, 60] },
+      extraFormData: { filters: [{ col: 'age', op: '>=', val: 20 }] },
+    },
+  };
+
+  const { isDisabled, missingRequiredFilters } = getApplyState(
+    dataMaskSelected,
+    dataMaskApplied,
+    [filter],
+    [filter],
+  );
+  expect(isDisabled).toBe(true);
+  expect(missingRequiredFilters.map(f => f.name)).toEqual(['Age']);
+});
+
 test('getApplyState names no blockers when nothing changed', () => {
   // Apply is disabled because there is nothing to apply, which needs no
   // explanation of its own.

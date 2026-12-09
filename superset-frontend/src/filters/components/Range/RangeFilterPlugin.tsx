@@ -367,6 +367,14 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
   );
 
   useEffect(() => {
+    // Report back before anything else. The two branches below return early --
+    // a semantic range and a non-numeric column -- and a latch nobody drops is
+    // one that never fires again, so the next parent change would leave this
+    // filter untouched.
+    if (cascadeReinitTrigger) {
+      onCascadeReinitComplete?.(formData.nativeFilterId ?? '');
+    }
+
     if (nonNumericColumn) {
       return;
     }
@@ -398,15 +406,21 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
     // handed over once min/max belong to the parent's new value, so they can
     // be taken at face value here.
     if (cascadeReinitTrigger) {
-      onCascadeReinitComplete?.(formData.nativeFilterId ?? '');
       // The control stays usable while its domain reloads, so a range picked
       // in that window is the answer and the branches below handle it. An
       // empty range is not one: that is this cascade's own staging.
       const settledMeanwhile =
         filterState.value != null &&
         !isEqualArray(filterState.value, [null, null]);
+      // A default can only be judged against a domain that is known. Null
+      // min/max aggregates mean the parent's new value scopes no rows at all,
+      // and `validateRange` skips every bound check when they are undefined --
+      // so without this the default would come back as "still valid" into an
+      // empty domain, where a dependent Select settles empty.
+      const hasKnownDomain = min !== undefined && max !== undefined;
       const defaultIsStillValid =
         !!defaultValue &&
+        hasKnownDomain &&
         validateRange(
           defaultValue,
           min,

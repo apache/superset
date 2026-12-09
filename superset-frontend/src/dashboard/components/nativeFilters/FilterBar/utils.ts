@@ -97,7 +97,7 @@ export const getMissingRequiredFilters = (
     const appliedState = dataMaskApplied?.[filter?.id]?.filterState;
 
     // If filter has value in selected state, it's not missing
-    if (selectedState?.value !== null && selectedState?.value !== undefined) {
+    if (!isEmptyFilterValue(selectedState?.value)) {
       return false;
     }
 
@@ -105,7 +105,7 @@ export const getMissingRequiredFilters = (
     // check if it was auto-applied and has value in applied state
     // This handles the case where auto-applied filters haven't synced to selected yet
     if (!selectedDataMask) {
-      if (appliedState?.value !== null && appliedState?.value !== undefined) {
+      if (!isEmptyFilterValue(appliedState?.value)) {
         return false; // Not missing, it's auto-applied
       }
     }
@@ -172,9 +172,9 @@ export const getApplyState = (
     ? allFilters
     : filtersInScope;
 
-  // Check if any required filter is missing a value. A filter already carrying
-  // a validation error counts: the error is drawn on the control, which may be
-  // folded away under "More filters", so Apply is the only place left to say so.
+  // Check if any required filter is missing a value. The error that comes with
+  // it is drawn on the control, which may be folded away under "More filters",
+  // so Apply is the only place left to say which filter it belongs to.
   const missingRequiredFilters = dataEqual
     ? []
     : getMissingRequiredFilters(

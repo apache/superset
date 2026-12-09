@@ -17,7 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import {
   DataMaskState,
   DataMaskStateWithId,
@@ -174,8 +174,10 @@ const ActionButtons = ({
   const applyButton =
     isApplyDisabled && missingRequiredFilterNames.length ? (
       <Tooltip
-        title={t(
+        title={tn(
+          'This filter needs a value before the changes can be applied: %s',
           'These filters need a value before the changes can be applied: %s',
+          missingRequiredFilterNames.length,
           missingRequiredFilterNames.join(', '),
         )}
       >
