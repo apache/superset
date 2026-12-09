@@ -301,13 +301,16 @@ def _redact_json_text(value: Any, depth: int) -> Any:
     """
     Redact a field that holds a JSON object or the text of one.
 
-    An object keeps its shape. Text is parsed and redacted like ``extra``, and text
-    that does not parse to an object (an edit in progress, say) is masked whole.
+    An object keeps its shape and is redacted by key. Text is parsed and redacted
+    like ``extra``. Text that does not parse to an object (an edit in progress, say)
+    and a native list or tuple, which have no key to redact by, are masked whole.
     """
     if value in _EMPTY_VALUES:
         return value
-    if isinstance(value, (dict, list, tuple)):
+    if isinstance(value, dict):
         return _redact_value(value, depth)
+    if isinstance(value, (list, tuple)):
+        return REDACTION_MASK if value else value
     return _redact_json_string(value, all_leaves=False, depth=depth)
 
 

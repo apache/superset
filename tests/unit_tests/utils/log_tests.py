@@ -2117,3 +2117,128 @@ def test_redact_request_payload_redacts_the_events_field() -> None:
     empty_values: tuple[Any, ...] = ("", None, [], {})
     for empty in empty_values:
         assert redact({"events": empty}) == {"events": empty}
+
+
+_JSON_TEXT_FIELD_NAMES = [
+    "templateParams",
+    "template_params",
+    "engine_params",
+    "metadata_params",
+]
+
+
+@pytest.mark.parametrize(
+    "route,body",
+    [
+        pytest.param(
+            "/api/v1/sqllab/execute/",
+            {"database_id": 1, "sql": "SELECT 1", "templateParams": [_MARKER]},
+            id="templateParams",
+        ),
+        pytest.param(
+            "/api/v1/sqllab/format_sql/",
+            {"sql": "SELECT 1", "template_params": [_MARKER, "x"]},
+            id="template_params",
+        ),
+        pytest.param(
+            "/api/v1/database/",
+            {"engine": "postgresql", "extra": json.dumps({"engine_params": [_MARKER]})},
+            id="engine_params_in_extra_text",
+        ),
+        pytest.param(
+            "/api/v1/database/",
+            {"engine": "postgresql", "extra": {"metadata_params": [_MARKER, "x"]}},
+            id="metadata_params_in_extra_object",
+        ),
+    ],
+)
+def test_log_with_context_masks_a_native_list_in_json_text_fields(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    route: str,
+    body: dict[str, Any],
+) -> None:
+    """A native list holds no key to redact by, so it is masked whole, as text that
+    does not parse to an object is."""
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, route, json_body=body
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+
+
+@pytest.mark.parametrize("field", _JSON_TEXT_FIELD_NAMES)
+def test_log_with_context_masks_a_native_tuple_in_json_text_fields(
+    app_context: None, mocker: MockerFixture, field: str
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class CapturingEventLogger(AbstractEventLogger):
+        def log(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+    overrides: dict[str, Any] = {field: (_MARKER, "x")}
+    saved = _capture_rows(mocker)
+    for logger_class in (CapturingEventLogger, DBEventLogger):
+        with current_app.test_request_context("/api/v1/probe/", method="POST"):
+            logger_class().log_with_context(
+                action="probe", log_to_statsd=False, **overrides
+            )
+    assert _MARKER not in json.dumps(seen, default=str)
+    assert _MARKER not in _persisted(saved)
+
+
+@pytest.mark.parametrize("field", _JSON_TEXT_FIELD_NAMES)
+def test_redact_request_payload_masks_a_native_list_or_tuple_in_json_text_fields(
+    field: str,
+) -> None:
+    redact = log_module.redact_request_payload
+    for container in ([_MARKER], (_MARKER,), [_MARKER, {"password": "x"}], ["a", "b"]):
+        assert redact({field: container}) == {field: _M}
+    # a list inside the object of another field is a different case, and an empty
+    # container holds nothing to hide
+    empty_values: tuple[Any, ...] = ([], ())
+    for empty in empty_values:
+        assert redact({field: empty}) == {field: empty}
+
+
+@pytest.mark.parametrize(
+    "route,body,kept",
+    [
+        pytest.param(
+            "/api/v1/sqllab/execute/",
+            {
+                "database_id": 1,
+                "sql": "SELECT 1",
+                "templateParams": {"password": _MARKER, "region": "eu"},
+            },
+            "region",
+            id="templateParams",
+        ),
+        pytest.param(
+            "/api/v1/database/",
+            {
+                "engine": "postgresql",
+                "extra": {
+                    "engine_params": {"connect_args": {"password": _MARKER}},
+                    "metadata_params": {"api_key": _MARKER, "schema": "public"},
+                },
+            },
+            "schema",
+            id="engine_and_metadata_params",
+        ),
+    ],
+)
+def test_log_with_context_keeps_key_based_redaction_for_a_dict_in_json_text_fields(
+    app_context: None,
+    mocker: MockerFixture,
+    route: str,
+    body: dict[str, Any],
+    kept: str,
+) -> None:
+    """A dict still keeps its ordinary keys, and masks a value under a sensitive key."""
+    received, persisted = _logged_outputs(mocker, route, json_body=body)
+    for output in (received, persisted):
+        assert _MARKER not in output
+        assert kept in output
