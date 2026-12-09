@@ -118,6 +118,28 @@ export const getIntervalBoundsAndColors = (
   });
 };
 
+const CENTER_Y_PERCENT = 55;
+
+const getMaxDownwardFactor = (startAngle: number, endAngle: number): number => {
+  const start = Number(startAngle);
+  const end = Number(endAngle);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return 1;
+  }
+  // ECharts Gauge sweeps clockwise by default from startAngle down to effectiveEnd.
+  const effectiveEnd = end <= start ? end : end - 360;
+  const crossesBottom =
+    Math.ceil((effectiveEnd - 270) / 360) <= Math.floor((start - 270) / 360);
+  if (crossesBottom) {
+    return 1;
+  }
+  return Math.max(
+    0,
+    -Math.sin((start * Math.PI) / 180),
+    -Math.sin((end * Math.PI) / 180),
+  );
+};
+
 const calculateAxisLineWidth = (
   data: DataRecord[],
   fontSize: number,
@@ -405,7 +427,13 @@ export default function transformProps(
     } else if (showAxisTick) {
       outerMargin += axisTickLength;
     }
-    radius = Math.max(0, halfMinDimension - outerMargin);
+    const bottomClearance = height * ((100 - CENTER_Y_PERCENT) / 100);
+    const maxDownwardFactor = getMaxDownwardFactor(startAngle, endAngle);
+    const availableRadius =
+      maxDownwardFactor > 0
+        ? Math.min(halfMinDimension, bottomClearance / maxDownwardFactor)
+        : halfMinDimension;
+    radius = Math.max(0, availableRadius - outerMargin);
   }
 
   const series: GaugeSeriesOption[] = [
@@ -426,7 +454,7 @@ export default function transformProps(
       detail,
       tooltip,
       radius,
-      center: ['50%', '55%'],
+      center: ['50%', `${CENTER_Y_PERCENT}%`],
       data: transformedData,
     },
   ];

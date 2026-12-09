@@ -14243,6 +14243,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show axis labels"
+msgstr ""
+
 msgid "Show axis line ticks"
 msgstr ""
 
@@ -18875,6 +18878,9 @@ msgid "Whether to populate autocomplete filters options"
 msgstr ""
 
 msgid "Whether to show as Nightingale chart."
+msgstr ""
+
+msgid "Whether to show axis labels on the gauge"
 msgstr ""
 
 msgid "Whether to show extra controls or not. Extra controls include things like making multiBar charts stacked or side by side."

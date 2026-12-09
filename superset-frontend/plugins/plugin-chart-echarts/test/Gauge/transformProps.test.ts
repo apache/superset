@@ -1022,24 +1022,30 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
   });
 
   test('expands radius with minimal ticksFromLine margin when showAxisLabel, showSplitLine, and showAxisTick are false, preserving center, detail, and title', () => {
-    const labeledSeries = getGaugeSeries({
-      showAxisLabel: true,
-      groupby: ['year'],
-    }, {
-      queriesData: [
-        { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
-      ],
-    });
-    const hiddenSeries = getGaugeSeries({
-      showAxisLabel: false,
-      showSplitLine: false,
-      showAxisTick: false,
-      groupby: ['year'],
-    }, {
-      queriesData: [
-        { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
-      ],
-    });
+    const labeledSeries = getGaugeSeries(
+      {
+        showAxisLabel: true,
+        groupby: ['year'],
+      },
+      {
+        queriesData: [
+          { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
+        ],
+      },
+    );
+    const hiddenSeries = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+        groupby: ['year'],
+      },
+      {
+        queriesData: [
+          { colnames: ['year', 'count'], data: [{ year: 2024, count: 50 }] },
+        ],
+      },
+    );
 
     expect(hiddenSeries.radius).toBe(halfMinDimension - OFFSETS.ticksFromLine);
     expect(hiddenSeries.radius).toBeGreaterThan(labeledSeries.radius);
@@ -1138,6 +1144,74 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
     );
 
     expect(series.radius).toBe(portraitWidth / 2 - OFFSETS.ticksFromLine);
+  });
+
+  test('caps radius to bottom edge when arc crosses the bottom (270 to -90) with showAxisLabel false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 270,
+      endAngle: -90,
+    });
+
+    expect(series.radius).toBe(260);
+    expect(0.55 * defaultHeight + series.radius + OFFSETS.ticksFromLine).toBe(
+      defaultHeight,
+    );
+  });
+
+  test('caps radius to bottom edge with splitLine margin when arc crosses the bottom (270 to -90)', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: true,
+      showAxisTick: false,
+      startAngle: 270,
+      endAngle: -90,
+    });
+
+    expect(series.radius).toBe(270 - (splitLineLength + OFFSETS.ticksFromLine));
+    expect(series.radius).toBe(246);
+  });
+
+  test('caps radius proportionally when arc approaches the bottom (260 to -80) with showAxisLabel false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 260,
+      endAngle: -80,
+    });
+
+    const bottomY =
+      0.55 * defaultHeight +
+      (series.radius + OFFSETS.ticksFromLine) * Math.sin((80 * Math.PI) / 180);
+    expect(bottomY).toBeLessThanOrEqual(defaultHeight);
+    expect(bottomY).toBeCloseTo(defaultHeight, 5);
+  });
+
+  test('keeps full radius for top semicircle (180 to 0) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 180,
+      endAngle: 0,
+    });
+
+    expect(series.radius).toBe(290);
+  });
+
+  test('keeps full radius for default arc (225 to -45) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 225,
+      endAngle: -45,
+    });
+
+    expect(series.radius).toBe(290);
   });
 });
 
