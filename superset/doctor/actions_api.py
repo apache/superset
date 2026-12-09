@@ -39,6 +39,7 @@ from superset.doctor.actions import (
     apply_suggestion,
     FIELDS,
     measure,
+    NOT_GIVEN,
     OBJECTS,
     StaleError,
     Suggestion,
@@ -60,6 +61,12 @@ class SuggestionSchema(Schema):
     proposed = fields.Integer(required=True, allow_none=True, strict=True)
     reason = fields.String(load_default="")
     finding_id = fields.String(load_default="")
+
+
+class ApplySchema(SuggestionSchema):
+    # The value the check saw when it ran, from the finding's action. Optional;
+    # if given, the change is refused with 409 when the stored value differs.
+    expected = fields.Integer(allow_none=True, strict=True)
 
 
 class AppliedChangeSchema(Schema):
@@ -93,7 +100,11 @@ class DoctorActionsRestApi(BaseSupersetApi):
     method_permission_name = {"apply": "write", "undo": "write", "measure": "read"}
     allow_browser_login = True
     openapi_spec_tag = "Doctor"
-    openapi_spec_component_schemas = (SuggestionSchema, AppliedChangeSchema)
+    openapi_spec_component_schemas = (
+        SuggestionSchema,
+        ApplySchema,
+        AppliedChangeSchema,
+    )
 
     def _run(self, action: Callable[[], Any]) -> Response:
         try:
@@ -130,7 +141,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
             content:
               application/json:
                 schema:
-                  $ref: '#/components/schemas/SuggestionSchema'
+                  $ref: '#/components/schemas/ApplySchema'
           responses:
             200:
               description: The applied change, to pass to undo
@@ -145,15 +156,19 @@ class DoctorActionsRestApi(BaseSupersetApi):
             404:
               $ref: '#/components/responses/404'
             409:
-              description: The value changed since the suggestion was made
+              description: >-
+                The stored value is not `expected` (it changed since the check
+                ran) or not `current` (it changed since the confirmation)
             422:
               $ref: '#/components/responses/422'
         """
-        return self._run(
-            lambda: asdict(
-                apply_suggestion(Suggestion(**SuggestionSchema().load(request.json)))
-            )
-        )
+
+        def run() -> dict[str, Any]:
+            data = ApplySchema().load(request.json)
+            expected = data.pop("expected", NOT_GIVEN)
+            return asdict(apply_suggestion(Suggestion(**data), expected))
+
+        return self._run(run)
 
     @expose("/undo", methods=("POST",))
     @protect()

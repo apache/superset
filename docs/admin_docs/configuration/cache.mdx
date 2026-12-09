@@ -768,8 +768,9 @@ to measure. Only the Admin role has these permissions by default. If you grant `
 restore commands, so they can only change objects they own.
 
 - `POST /apply` takes `object_type` (`chart` or `dataset`), `object_id`, `field`
-  (`cache_timeout`), `current` and `proposed`. It is refused with 409 when the stored value is no
-  longer `current`. The change goes through the same update command as an edit in the UI, so
+  (`cache_timeout`), `current` and `proposed`, and optionally `expected`, the value the check saw
+  when it ran. It is refused with 409 when the stored value is no longer `current`, or, when
+  `expected` is given, no longer `expected`. The change goes through the same update command as an edit in the UI, so
   ownership checks, version history and the activity feed apply. It is refused when version history
   capture (`ENABLE_VERSIONING_CAPTURE`) is off, because the change could not be undone. The response
   is a record of the change. Superset does not store it, so keep it to undo the change.
@@ -802,7 +803,8 @@ restore commands, so they can only change objects they own.
 On the Doctor page, a finding that carries a suggested change has an **Apply** button. It reads
 the object's current value and opens a confirmation that names the object, the field and the old
 and new values; confirming calls `POST /apply` with them, so the change is refused if the value
-changed in between. After the change, the finding shows the applied record with **Undo**, which
+changed in between. When the finding reports the value the check saw, it is sent as `expected`, so
+the change is also refused if the value changed after the checks ran. After the change, the finding shows the applied record with **Undo**, which
 sends the record to `POST /undo`, and **Measure**, which calls `GET /measure` with the apply time
 as `since` and shows the before and after hits, misses and median miss time, or why there is not
 enough data yet. The page keeps the record only while it is open: reloading it forgets the record,

@@ -24,7 +24,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from superset import security_manager
-from superset.doctor.actions import AppliedChange, StaleError, Suggestion
+from superset.doctor.actions import AppliedChange, NOT_GIVEN, StaleError, Suggestion
 from superset.security.manager import SupersetSecurityManager
 
 URL = "/api/v1/doctor/actions"
@@ -92,10 +92,31 @@ def test_apply(
     response = client.post(f"{URL}/apply", json=SUGGESTION)
 
     assert response.status_code == 200
-    assert apply.call_args.args[0] == Suggestion(**SUGGESTION)
+    assert apply.call_args.args == (Suggestion(**SUGGESTION), NOT_GIVEN)
     assert response.json["result"]["restore_version_uuid"] == (
         record.restore_version_uuid
     )
+
+
+@pytest.mark.parametrize("expected", [None, 60])
+def test_apply_passes_expected(
+    client: Any,
+    full_api_access: None,
+    flag_on: None,
+    mocker: MockerFixture,
+    expected: int | None,
+) -> None:
+    record = AppliedChange(
+        Suggestion(**SUGGESTION), str(uuid4()), str(uuid4()), str(uuid4()), "t"
+    )
+    apply = mocker.patch(
+        "superset.doctor.actions_api.apply_suggestion", return_value=record
+    )
+
+    response = client.post(f"{URL}/apply", json={**SUGGESTION, "expected": expected})
+
+    assert response.status_code == 200
+    assert apply.call_args.args == (Suggestion(**SUGGESTION), expected)
 
 
 def test_apply_rejects_bad_payload(

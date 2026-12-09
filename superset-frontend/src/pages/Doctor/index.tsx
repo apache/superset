@@ -48,6 +48,8 @@ export type DoctorAction = {
   object_id: number;
   field: string;
   value: number | null;
+  // The value the check saw when it ran, when the check reports it.
+  current?: number | null;
 };
 
 type Suggestion = {
@@ -156,9 +158,11 @@ function ResultAction({
       addDangerToast(describe(String(error)));
     };
 
-  // The suggestion carries the value shown in the confirmation, so the server
-  // refuses the change if the object was edited since. The chart API returns
-  // cache_timeout as a string, the dataset API as a number.
+  // The suggestion carries the value shown in the confirmation, read here at
+  // click time, so the server refuses the change if the object is edited
+  // before it is confirmed. The value the check saw is sent as expected (see
+  // apply), so an edit between the check and the click is refused too. The
+  // chart API returns cache_timeout as a string, the dataset API as a number.
   const confirm = () =>
     SupersetClient.get({
       endpoint: `/api/v1/${action.object_type}/${action.object_id}`,
@@ -182,7 +186,11 @@ function ResultAction({
     setPending(null);
     SupersetClient.post({
       endpoint: '/api/v1/doctor/actions/apply',
-      jsonPayload: suggestion,
+      // null and 0 are values, so only a missing current is left out.
+      jsonPayload:
+        action.current === undefined
+          ? suggestion
+          : { ...suggestion, expected: action.current },
     })
       .then(({ json }) => {
         setMeasurement(null);

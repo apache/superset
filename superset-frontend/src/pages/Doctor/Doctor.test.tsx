@@ -141,7 +141,7 @@ const record = {
   applied_at: '2026-12-09T01:02:03',
 };
 
-const mockActionResult = () => {
+const mockActionResult = (extra: Record<string, unknown> = {}) => {
   fetchMock.removeRoutes();
   fetchMock.get(doctorEndpoint, {
     generated_at: '2026-12-09T00:00:00+00:00',
@@ -153,7 +153,7 @@ const mockActionResult = () => {
         details: [],
         check: 'chart-cache',
         area: 'Cache',
-        action,
+        action: { ...action, ...extra },
       },
     ],
   });
@@ -251,6 +251,32 @@ test('Measure shows before and after counts or not enough data', async () => {
   )?.url;
   expect(url).toContain('since=2026-12-09T01%3A02%3A03');
   expect(url).toContain('object_type=chart');
+});
+
+test('Apply sends the value the check saw as expected', async () => {
+  mockActionResult({ current: null });
+  fetchMock.post('glob:*/api/v1/doctor/actions/apply', { result: record });
+  renderDoctor();
+  await screen.findByText('Chart 12 misses its cache.');
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  await userEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Apply',
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.lastCall('glob:*/api/v1/doctor/actions/apply'),
+    ).toBeTruthy(),
+  );
+  const applyCall = fetchMock.callHistory.lastCall(
+    'glob:*/api/v1/doctor/actions/apply',
+  );
+  expect(JSON.parse(applyCall?.options.body as string)).toMatchObject({
+    current: 60,
+    expected: null,
+  });
 });
 
 test('a refused apply shows the server message in a toast', async () => {

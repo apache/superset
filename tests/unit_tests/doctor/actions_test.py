@@ -103,6 +103,21 @@ def test_apply_refuses_stale_value(target: SimpleNamespace) -> None:
     target.update.assert_not_called()
 
 
+def test_apply_refuses_a_value_changed_since_the_check(
+    target: SimpleNamespace,
+) -> None:
+    # The confirmation read 60 at click time, but the check saw None.
+    target.obj.cache_timeout = 60
+    with pytest.raises(StaleError, match="changed since the check ran: now 60"):
+        apply_suggestion(suggestion(current=60), expected=None)
+    target.update.assert_not_called()
+
+
+def test_apply_accepts_the_expected_value(target: SimpleNamespace) -> None:
+    apply_suggestion(suggestion(current=None), expected=None)
+    target.update.assert_called_once()
+
+
 def test_apply_refuses_no_op_change(target: SimpleNamespace) -> None:
     with pytest.raises(ActionError, match="nothing to do"):
         apply_suggestion(suggestion(current=None, proposed=None))

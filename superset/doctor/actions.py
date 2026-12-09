@@ -70,6 +70,8 @@ MAX_WINDOW = timedelta(days=30)
 MAX_CHARTS = 500
 # Requests with a known hit or miss needed in each window to compare them.
 MIN_SAMPLES = 30
+# Default of ``apply_suggestion``'s ``expected``: None is a value (not set).
+NOT_GIVEN: Any = object()
 
 
 class ActionError(Exception):
@@ -132,8 +134,14 @@ def _validate_timeout(value: Any) -> None:
         raise ActionError(_("cache_timeout must be null or an integer >= -1"))
 
 
-def apply_suggestion(suggestion: Suggestion) -> AppliedChange:
-    """Apply a suggestion through the object's update command."""
+def apply_suggestion(
+    suggestion: Suggestion, expected: Any = NOT_GIVEN
+) -> AppliedChange:
+    """
+    Apply a suggestion through the object's update command. ``expected`` is
+    the value the check saw when it ran; if given, the change is refused when
+    the stored value is no longer that value.
+    """
     model, dao, update_command, _restore = _target(
         suggestion.object_type, suggestion.field
     )
@@ -146,6 +154,16 @@ def apply_suggestion(suggestion: Suggestion) -> AppliedChange:
             )
         )
     obj = _find(dao, suggestion.object_type, suggestion.object_id)
+    if expected is not NOT_GIVEN and getattr(obj, suggestion.field) != expected:
+        raise StaleError(
+            _(
+                "%(field)s changed since the check ran: now %(now)r, was "
+                "%(was)r. Not applied; run the checks again.",
+                field=suggestion.field,
+                now=getattr(obj, suggestion.field),
+                was=expected,
+            )
+        )
     if getattr(obj, suggestion.field) != suggestion.current:
         raise StaleError(
             _(
