@@ -28,6 +28,7 @@ from typing import Any, Callable, TYPE_CHECKING, TypeVar
 from sqlalchemy.orm import scoped_session
 
 from superset.extensions.context import get_current_extension_context
+from superset.extensions.permissions import register_extension_resource
 
 if TYPE_CHECKING:
     from superset_core.common.models import Database
@@ -228,9 +229,50 @@ def inject_rest_api_implementations() -> None:
                 "context": context,
             }
 
+            if context is not None:
+                # Record the resource so role sync keeps its permissions off
+                # stock Gamma and Alpha. `_is_gamma_pvm` is a denylist, so
+                # anything the host does not recognise -- which is every
+                # extension resource -- would otherwise be granted to them on
+                # the next `superset init`, and a page gated on one of these
+                # permissions would quietly stop being gated.
+                #
+                # Done here because this is where the host knows the
+                # registration came from an extension, and it covers every
+                # extension permission rather than only the ones a page
+                # happens to name.
+                #
+                # Written *before* Flask-AppBuilder publishes the permission.
+                # `add_permission_view_menu` commits each PVM as it creates
+                # it, so recording afterwards leaves a window where another
+                # process's `superset init` sees the permission while the
+                # record is still absent -- and role sync persists what it
+                # grants, so a record arriving later does not take those
+                # grants back until the next init. Recording first means a
+                # reader sees either neither or the record first, and a
+                # record naming a resource that never got published costs
+                # nothing: role sync only consults it for permissions that
+                # exist.
+                #
+                # The name is the one FAB resolves to. `class_permission_name`
+                # is a class attribute, defaulted in `BaseApi.__init__` to
+                # `class_permission_name or self.__class__.__name__`, so it
+                # can be read off the class before instantiation.
+                register_extension_resource(
+                    getattr(api_class, "class_permission_name", None)
+                    or api_class.__name__
+                )
+
             # Register with Flask-AppBuilder immediately
             view = appbuilder.add_api(api_class)
             appbuilder._add_permission(view, True)
+
+            if context is not None:
+                # Belt and braces: if FAB ever resolves the name differently
+                # from the line above, record what it actually used too,
+                # rather than silently leaving that resource unrecognised.
+                resolved = view.class_permission_name or type(view).__name__
+                register_extension_resource(resolved)
 
             return api_class
 

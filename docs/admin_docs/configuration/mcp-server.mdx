@@ -1519,12 +1519,29 @@ because they may be intentional content.
 
 ### Error Sanitization
 
+MCP tool errors preserve actionable Superset validation and command messages for
+signed-in users, including when `EMBEDDED_SUPERSET` is enabled. Embedded guests
+receive sanitized errors under the same rules as the chart-data API. The error
+middleware uses the principal resolved by the tool worker even after its Flask
+context closes. If no principal was resolved, it falls back to the request's
+sanitization check and redacts details when the principal cannot be determined.
+
+When dashboard-scoped SQL cannot resolve its default catalog or schema, the
+tool refuses the query with a fixed message and logs the exception server-side.
+Driver hostnames, SQL statements, and parameters are not included in that refusal.
+
 The `GlobalErrorHandlerMiddleware` automatically redacts sensitive information from all error messages before they reach the LLM client. The following are replaced with generic messages:
 
 - **Database connection strings** — replaced with a generic connection error message
 - **API keys and tokens** — redacted from error traces
 - **File system paths** — stripped to prevent information disclosure
 - **IP addresses** — removed from error context
+
+For signed-in callers, `get_chart_sql` preserves normalized schema-validation
+messages for malformed form data, and `query_dataset` preserves host-written
+time-range guidance. Embedded guests receive redacted messages in both tool
+results and notifications. Invalid chart form data is logged as a warning
+without a traceback.
 
 This ensures that a misconfigured database connection or an unexpected exception never leaks credentials or internal topology to the LLM or its users. All regex patterns used for redaction are bounded to prevent ReDoS attacks.
 
@@ -1932,6 +1949,65 @@ boundaries are not labeled UTC: dataset timezone or legacy hour-offset settings
 can adjust the SQL comparisons. Use the applied filters and datasource settings
 as well when explaining such queries. `query_dataset.applied_filters` retains the
 original expressions so callers can compare the requested and resolved ranges.
+
+### Verifying filters and completeness
+
+`query_dataset` accepts at most one `TEMPORAL_RANGE` per column. Supplying
+multiple ranges for the same column, including a filter together with
+`time_range`, returns `ValidationError` before executing the query in both
+strict and non-strict modes. When `time_range` is set, an additional
+`TEMPORAL_RANGE` filter on any other column is also refused: the query engine
+can substitute that range for the primary bounds. Use one temporal range and
+explicit comparison filters for additional column constraints.
+
+`query_dataset` reports what the query engine did, not only what was requested:
+
+- `filter_status` lists every filter in `applied_filters` (including the
+  `TEMPORAL_RANGE` filter built from `time_range`) with a `status`:
+  `applied` when the engine reported it in the generated query, `rejected` when
+  the engine dropped it (`reason` is the engine's reason, for example
+  `not_in_datasource`), and `unresolved` when the engine did not confirm it or a
+  virtual dataset's Jinja template consumed it. A template can use a filter
+  value in any way, so a template-consumed filter is never reported as applied.
+  This also applies to primary time bounds when a template consumes another
+  filter on the time column: removing that column can remove both predicates.
+  `applied_filters` keeps listing the requested filters and is not proof that
+  they were enforced.
+- If `time_column` is not a datetime column, the engine uses the dataset's
+  main datetime column instead. The tool names that fallback in `warnings`
+  and reports the effective column in `applied_filters` and `filter_status`.
+  The engine uses a configured main column even when it is not marked as
+  datetime. With no main datetime column, the range is rejected.
+- If the dataset enables `always_filter_main_dttm` and a different datetime
+  column is selected, `warnings` also names the additional main-column time
+  bounds. If a template consumes the main column, the warning reports that
+  application of those additional bounds is unresolved.
+- Set `strict_filters: true` for reporting: the tool then returns a
+  `FilterNotApplied` error instead of rows when any filter is not `applied`.
+  Without it, rows are returned and every such filter is also listed in
+  `warnings`. Strict mode can block a templated virtual dataset that does apply
+  the filter, because the engine does not report how a template used it.
+- `truncated` is `true` when more rows matched than `row_limit` and only the
+  first `row_limit` rows are returned, `false` when every matching row is
+  returned, and `null` when the server's `SQL_MAX_ROW` cap or the response
+  validator's row cap left no room to check.
+  The tool asks the engine for one row more than `row_limit` to tell these apart.
+  `row_limit` in the response is the limit the query ran with; it is lower than
+  the request when `SQL_MAX_ROW` capped it. `total_rows` equals `row_count` when
+  `truncated` is `false` and is `null` otherwise. The response-size guard can
+  also drop rows after query execution: it sets `truncated: true`, clears
+  `total_rows` to `null`, and updates `summary` and `warnings` to identify the
+  truncation and returned row count. `row_limit` still describes the query limit,
+  not the smaller response-size allowance. The guard measures truncation metadata
+  as part of the size budget; when only metadata fits, it can return zero rows
+  with explicit truncation rather than a response-size error. Detailed row-limit
+  advice is in `_truncation_notes`, not repeated in `warnings`.
+
+Tool calls that fail return an error schema with an `error_type`. When response
+caching is enabled, these failed results are never cached, so a transient
+failure such as a warehouse timeout is not replayed after it clears. Dashboard
+results where every chart reports an error are also excluded from caching,
+unless every error is `NoData` (the chart's query ran and matched no rows).
 
 ### Overriding a saved chart's time grain
 
@@ -2762,3 +2838,90 @@ Blank saved-query labels and explicit blank dashboard renames return
 titles. Omit an update field to retain the existing value.
 Chart creation and updates reject names reduced entirely to disallowed content;
 partial sanitization returns a warning alongside the normalized name.
+
+### Copying saved charts without rebuilding their settings
+
+Use `get_chart_info` to inspect a source chart, then `duplicate_chart`. Unlike
+reconstructing a chart with `generate_chart`, copying starts from its saved native
+settings, including controls not represented in the simplified chart config.
+It does not include unsaved Explore edits or transient dashboard overlays.
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "chart_name": "Copy of revenue"
+  }
+}
+```
+
+By default this creates an **unsaved, standalone Explore preview**, not a database
+chart. Its URL contains a form-data cache key, never the source chart ID. Saving
+that preview in Explore creates a new chart, rather than editing the source.
+To save directly, repeat the same request with `save_chart: true`. The copy has a
+fresh ID/UUID and ordinary creation ownership/sharing defaults. It inherits no
+source dashboard attachments, tags, certification or external-management state.
+
+Optional `config` overrides use the same merge and validation rules as
+`update_chart`. There is no datasource rebinding or dashboard placement input;
+unknown top-level fields are rejected. For a Mixed chart metric swap, provide the
+existing `x` and the **complete desired** primary and secondary metric lists:
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "config": {
+      "chart_type": "mixed_timeseries",
+      "x": { "name": "order_date" },
+      "y": [
+        { "name": "new_revenue", "saved_metric": true },
+        { "name": "sales", "aggregate": "SUM", "label": "SUM(sales)", "has_custom_label": false }
+      ],
+      "y_secondary": [{ "name": "new_margin", "saved_metric": true }]
+    }
+  }
+}
+```
+
+Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
+expressions, aggregates, labels and label provenance. Omit unchanged optional
+controls to retain comparisons (including YoY and percentage comparison), custom
+time ranges, filters and formatting. A supplied grouping or predicate replaces
+its whole role family, including legacy aliases; an explicit empty list clears
+that role. For Mixed charts, native `adhoc_filters_b` replaces all Query B filters,
+including temporal predicates; `[]` or `null` clears them without changing Query A.
+Simplified `filters`/`filters_secondary` edits preserve saved temporal predicates
+unless a time control is explicitly changed. Changing chart type uses the existing
+bounded cross-visualization merge, not the same-type fidelity guarantee. New metric
+labels can naturally produce new series colors; no color remapping is invented.
+
+Both preview and save require Chart write capability, normal source visibility
+and datasource access; source editorship is not additionally required. Only table
+datasets and semantic views are supported, as for creation. Semantic overrides
+use the existing validation/reselection rules. The resulting chart type must be
+enabled, even for an exact copy of a disabled source type. Under an active
+dashboard scope, data previews (non-URL preview formats) are refused; Explore URL
+previews and saves are allowed. Follow the returned guidance rather than
+rebuilding a lossy copy or bypassing scope.
+
+Limitations:
+
+- Save re-reads the source. Repeat the **identical preview config**, but do not
+  assume source settings are frozen between preview and save. Client approval
+  authorizes arguments, not a source revision.
+- `generate_preview` controls output, not persistence. `save_chart` alone decides
+  whether to insert a new chart. Both flags cannot be false.
+- URL is the full Mixed preview. Existing `ascii`, `table` and `vega_lite`
+  representations may show Query A only; rendering failures are reported in
+  `preview_errors` without undoing a successful save.
+- Direct save preserves `description` and `cache_timeout`, including zero/null.
+  Manual preview → Explore Save does not carry these model-only fields.
+- Saved query contexts are regenerated from final settings and bound to the new
+  chart, never copied from the source. Proven semantic selection versions travel
+  with every query. If a context cannot be derived reliably, the copy preserves
+  its settings but returns a warning and no `api_endpoints.data`. Re-save it in
+  Explore before using saved-data/report/CSV paths that require stored context.
+
+Copies require an enabled MCP chart plugin, just like chart creation. Native chart
+types without an MCP plugin cannot be copied, even when `config` is omitted.

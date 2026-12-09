@@ -24,7 +24,7 @@ runs:
         INPUT_PYTHON_VERSION: ${{ inputs.python-version }}
       run: |
         if [ "$INPUT_PYTHON_VERSION" = "current" ]; then
-          RESOLVED_VERSION="3.11"
+          RESOLVED_VERSION="3.12"
         elif [ "$INPUT_PYTHON_VERSION" = "next" ]; then
           # tracks the next Python minor we're evaluating for support; exercised
           # by the nightly canary (python-nightly-canary.yml), not PR/push CI
@@ -46,6 +46,11 @@ runs:
       with:
         python-version: ${{ steps.set-python-version.outputs.python-version }}
         enable-cache: true
+        # Pull requests restore the cache but don't save it: a PR's cache is
+        # scoped to that PR, so each one stored its own ~400 MB copy and
+        # pushed shared caches out of the repository's cache quota. Pushes
+        # to master save it, and every PR can read that one.
+        save-cache: ${{ github.event_name != 'pull_request' }}
     - name: Update apt package lists
       # cache-apt-pkgs-action assumes a fresh `apt-cache` index (true on GitHub-hosted
       # runners, not on all self-hosted/custom runner images), so refresh it explicitly

@@ -574,7 +574,9 @@ def _normalize_column(column: str | AdhocColumn, dimension_names: set[str]) -> s
             return sql_expr
 
     raise SemanticQueryInputError(
-        "Adhoc dimensions are not supported in Semantic Views."
+        "Adhoc dimensions are not supported in Semantic Views. Choose a "
+        "dimension defined in the semantic view, or use a dataset for custom "
+        "SQL columns."
     )
 
 
@@ -1358,11 +1360,12 @@ def _get_group_limit_from_query_object(
         ranking_dimensions[dim_id] for dim_id in query_object.series_columns
     ]
     top = query_object.series_limit
-    metric = (
-        all_metrics[query_object.series_limit_metric]
-        if query_object.series_limit_metric
-        else None
+    # Like datasets, rank by the first chart metric when no "Sort by" metric is
+    # set; only a query with no metrics leaves the ranking to the provider.
+    rank_metric_name: str | None = query_object.series_limit_metric or next(
+        iter(query_object.metrics or []), None
     )
+    metric = all_metrics[rank_metric_name] if rank_metric_name else None
     direction = OrderDirection.DESC if query_object.order_desc else OrderDirection.ASC
     group_others = query_object.group_others_when_limit_reached
 
@@ -1632,7 +1635,9 @@ def _validate_metrics(
 
     if any(not isinstance(metric, str) for metric in (query_object.metrics or [])):
         raise SemanticQueryInputError(
-            "Adhoc metrics are not supported in Semantic Views."
+            "Adhoc metrics are not supported in Semantic Views. Choose a metric "
+            "defined in the semantic view, or use a dataset for custom SQL "
+            "metrics."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
@@ -1830,7 +1835,8 @@ def _validate_group_limit(
 
     if any(not isinstance(col, str) for col in query_object.series_columns):
         raise SemanticQueryInputError(
-            "Adhoc dimensions are not supported in series columns."
+            "Adhoc dimensions are not supported in series columns. Choose a "
+            "dimension defined in the semantic view."
         )
 
     metric_names: set[str] = {metric.name for metric in metadata.metrics}
