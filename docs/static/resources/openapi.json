@@ -30017,6 +30017,9 @@
           },
           "403": {
             "$ref": "#/components/responses/403"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           }
         },
         "security": [
@@ -30061,6 +30064,9 @@
           },
           "403": {
             "$ref": "#/components/responses/403"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
           }
         },
         "security": [

@@ -153,11 +153,23 @@ msgstr ""
 msgid "Check the backend's connection settings and that it is shared by all web servers and workers."
 msgstr ""
 
+#, python-format
+msgid "Checked at %s. Some checks read the metadata database."
+msgstr ""
+
 msgid "Clear the timeout to inherit the default unless caching must be off."
 msgstr ""
 
 #, python-format
+msgid "Could not export the report: %s"
+msgstr ""
+
+#, python-format
 msgid "Could not parse Celery %(label)s %(url)s."
+msgstr ""
+
+#, python-format
+msgid "Could not run the checks: %s"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -169,13 +181,27 @@ msgstr ""
 msgid "Density requires numeric values"
 msgstr ""
 
+#, python-format
+msgid "Details (%s)"
+msgstr ""
+
 msgid "Distribution style"
+msgstr ""
+
+msgid "Doctor"
 msgstr ""
 
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
+msgid "Export for review"
+msgstr ""
+
 msgid "Fetch mode with NullCache: refreshes always query."
+msgstr ""
+
+#, python-format
+msgid "Fix: %s"
 msgstr ""
 
 msgid "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG uses NullCache: async is refused and chart requests run synchronously."
@@ -231,6 +257,9 @@ msgstr ""
 
 #, python-format
 msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
+msgstr ""
+
+msgid "Refresh"
 msgstr ""
 
 msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
@@ -20211,6 +20240,9 @@ msgstr ""
 msgid "extra.nativeFilters could not be validated: dashboard metadata is not valid JSON"
 msgstr ""
 
+msgid "fail"
+msgstr ""
+
 msgid "failed"
 msgstr ""
 
@@ -20272,6 +20304,9 @@ msgid "in"
 msgstr ""
 
 msgid "in order to run this operation."
+msgstr ""
+
+msgid "info"
 msgstr ""
 
 msgid "invalid email"
@@ -20442,6 +20477,9 @@ msgid "of"
 msgstr ""
 
 msgid "offline"
+msgstr ""
+
+msgid "ok"
 msgstr ""
 
 msgid "on"
@@ -20756,6 +20794,9 @@ msgid "view instructions"
 msgstr ""
 
 msgid "viz type"
+msgstr ""
+
+msgid "warn"
 msgstr ""
 
 msgid "was created"

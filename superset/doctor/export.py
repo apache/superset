@@ -96,7 +96,7 @@ def _engines() -> dict[str, int] | str:
     try:
         uris = db.session.query(Database.sqlalchemy_uri).all()
     except Exception:  # pylint: disable=broad-except
-        db.session.rollback()
+        db.session.rollback()  # pylint: disable=consider-using-transaction
         return "unavailable"
     engines = Counter(uri.split(":", 1)[0].split("+")[0] for (uri,) in uris)
     return dict(sorted(engines.items()))
