@@ -17,8 +17,17 @@
  * under the License.
  */
 import { isFeatureEnabled } from '@superset-ui/core';
-import { versionSessionLogMiddleware } from './sessionLogMiddleware';
 import {
+  applyMiddleware,
+  combineReducers,
+  legacy_createStore as createStore,
+  type Reducer,
+} from 'redux';
+import explore from 'src/explore/reducers/exploreReducer';
+import { setControlValue } from 'src/explore/actions/exploreActions';
+import { versionSessionLogMiddleware } from './sessionLogMiddleware';
+import versionHistory, {
+  selectVersionSessionLog,
   APPEND_VERSION_SESSION_LOG,
   CLEAR_VERSION_SESSION_LOG,
   INVALIDATE_CHART_NORMALIZATION_CONTROLS,
@@ -65,7 +74,7 @@ test('logs a session entry with the control label on SET_FIELD_VALUE', () => {
     {
       ...store.getState(),
       explore: {
-        controls: { metrics: { label: 'Metrics' } },
+        controls: { metrics: { label: 'Metrics', value: ['count'] } },
         form_data: { metrics: ['count'] },
       },
     },
@@ -348,4 +357,78 @@ test('chart-triggered control writes skip no-ops but record real changes', async
   expect(store.dispatch).toHaveBeenCalledWith(
     expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
   );
+});
+
+test.each([
+  {
+    label: 'clearing a control holding its default',
+    before: 10,
+    formData: {},
+    value: '',
+    expected: 1,
+  },
+  {
+    label: 're-picking after Back/Forward',
+    before: 100,
+    formData: { row_limit: 500 },
+    value: 500,
+    expected: 1,
+  },
+  {
+    label: 'echoing a default absent from form data',
+    before: 10,
+    formData: {},
+    value: 10,
+    expected: 0,
+  },
+  {
+    label: 'resolving an undefined write to the same default',
+    before: 10,
+    formData: {},
+    value: undefined,
+    expected: 0,
+  },
+])(
+  '$label uses reducer-resolved control values',
+  ({ before, formData, value, expected }) => {
+    const reducer = combineReducers({ explore, versionHistory }) as Reducer;
+    const store = createStore(
+      reducer,
+      {
+        explore: {
+          form_data: { viz_type: 'table', ...formData },
+          controls: { row_limit: { value: before, default: 10 } },
+        },
+      },
+      applyMiddleware(versionSessionLogMiddleware),
+    );
+    store.dispatch(setControlValue('row_limit', value));
+    expect(selectVersionSessionLog(store.getState())).toHaveLength(expected);
+  },
+);
+
+test('logs a reducer-derived sibling change with unchanged form data', () => {
+  const reducer = combineReducers({ explore, versionHistory }) as Reducer;
+  const store = createStore(
+    reducer,
+    {
+      explore: {
+        form_data: {
+          viz_type: 'table',
+          row_limit: 100,
+          time_format: 'smart_date',
+        },
+        controls: {
+          row_limit: { value: 100, rerender: ['time_format'] },
+          time_format: {
+            value: '',
+            mapStateToProps: () => ({ value: 'smart_date' }),
+          },
+        },
+      },
+    },
+    applyMiddleware(versionSessionLogMiddleware),
+  );
+  store.dispatch(setControlValue('row_limit', 100));
+  expect(selectVersionSessionLog(store.getState())).toHaveLength(1);
 });
