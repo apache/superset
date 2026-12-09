@@ -803,6 +803,13 @@ restore commands, so they can only change objects they own.
   `not_enough_data` when either window reaches the 50,000-row limit or starts before the scanned
   log ids, or when the `logs` table has no events, for example because it was pruned or a custom
   `EVENT_LOGGER` is in use.
+  The result also has the object's `cache_timeout` and `max_age_s`, the most seconds old data
+  served from the cache can be: a cached result expires after its timeout, so a positive
+  `cache_timeout` bounds the age by construction. With `GLOBAL_ASYNC_QUERIES` on, an async query's
+  timeout is raised to `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL`, so the bound is the larger of the two.
+  `max_age_s` is null when `cache_timeout` is not set, 0 or -1, which set no bound of their own. For
+  a dataset, charts with their own `cache_timeout` use theirs. The page shows this line with the
+  measurement.
 
 - `GET /recent` lists the changes applied in the last 30 days and not undone, newest first, one per
   object and field, so the page keeps **Undo** and **Measure** after a reload. It needs `can_write`

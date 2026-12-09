@@ -81,6 +81,10 @@ type MeasureWindow = {
 type Measurement = {
   status: 'ok' | 'not_enough_data';
   reason?: string;
+  cache_timeout?: number | null;
+  // The most seconds old cached data can be, given the cache_timeout; null
+  // when the cache_timeout sets no bound of its own.
+  max_age_s?: number | null;
   before?: MeasureWindow;
   after?: MeasureWindow;
 };
@@ -275,6 +279,22 @@ function ResultAction({
       )}
       {measurement && (
         <div className="doctor-fix">
+          {measurement.cache_timeout !== undefined && (
+            <Typography.Paragraph type="secondary">
+              {measurement.max_age_s
+                ? t(
+                    'Data served from the cache is at most %s seconds old, by construction of cache_timeout %s.',
+                    measurement.max_age_s,
+                    measurement.cache_timeout,
+                  )
+                : t(
+                    'cache_timeout is %s, so it sets no bound of its own on the age of data served from the cache.',
+                    showValue(measurement.cache_timeout),
+                  )}
+              {action.object_type === 'dataset' &&
+                ` ${t('Charts with their own cache_timeout use theirs.')}`}
+            </Typography.Paragraph>
+          )}
           {measurement.before && (
             <Typography.Paragraph type="secondary">
               {describeWindow(t('Before'), measurement.before)}

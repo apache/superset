@@ -33,8 +33,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from flask_babel import gettext as _
 
+from superset import is_feature_enabled
 from superset.commands.chart.restore_version import RestoreChartVersionCommand
 from superset.commands.chart.update import UpdateChartCommand
 from superset.commands.dataset.restore_version import RestoreDatasetVersionCommand
@@ -450,6 +452,29 @@ def _dataset_chart_ids(dataset: Any) -> list[int]:
     return ids
 
 
+def _max_age(object_type: str, timeout: Any) -> tuple[int | None, list[str]]:
+    """
+    The most seconds old data served from the cache can be under a
+    cache_timeout, since a cached result expires after it, and a note saying
+    so. An async query's timeout is raised to GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL.
+    None falls back to another timeout, and 0 or -1 set no bound of their own.
+    """
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        return None, []
+    max_age_s = timeout
+    if is_feature_enabled("GLOBAL_ASYNC_QUERIES"):
+        max_age_s = max(
+            timeout, current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL", 0)
+        )
+    note = (
+        f"Data served from the cache is at most {max_age_s} seconds old, by "
+        f"construction of cache_timeout {timeout}."
+    )
+    if object_type == "dataset":
+        note += " Charts with their own cache_timeout use theirs."
+    return max_age_s, [note]
+
+
 def measure(
     object_type: str,
     object_id: int,
@@ -480,9 +505,13 @@ def measure(
             f"Counts chart data requests of the dataset's {len(slice_ids)} saved "
             "charts; unsaved Explore queries are not counted."
         )
+    max_age_s, age_notes = _max_age(object_type, obj.cache_timeout)
+    notes += age_notes
     result: dict[str, Any] = {
         "object_type": object_type,
         "object_id": object_id,
+        "cache_timeout": obj.cache_timeout,
+        "max_age_s": max_age_s,
         "min_samples": MIN_SAMPLES,
         "notes": notes,
     }

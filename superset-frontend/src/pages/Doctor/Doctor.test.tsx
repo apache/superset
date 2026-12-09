@@ -223,6 +223,8 @@ test('Measure shows before and after counts or not enough data', async () => {
     result: {
       status: 'not_enough_data',
       reason: 'Fewer than 30 requests with a known hit or miss.',
+      cache_timeout: 3600,
+      max_age_s: 3600,
       before: { hits: 4, misses: 6, miss_query_ms_p50: 210 },
       after: { hits: 9, misses: 1, miss_query_ms_p50: null },
     },
@@ -249,6 +251,11 @@ test('Measure shows before and after counts or not enough data', async () => {
   expect(
     screen.getByText(
       'Not enough data: Fewer than 30 requests with a known hit or miss.',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Data served from the cache is at most 3600 seconds old, by construction of cache_timeout 3600.',
     ),
   ).toBeInTheDocument();
   const url = fetchMock.callHistory.lastCall(

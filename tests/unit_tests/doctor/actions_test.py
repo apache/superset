@@ -566,3 +566,25 @@ def test_apply_and_undo_round_trip(
         # The restore is a new version, so undoing twice is refused.
         with pytest.raises(StaleError):
             undo(applied)
+
+
+@pytest.mark.parametrize(
+    ("timeout", "async_on", "max_age_s"),
+    [(600, False, 600), (60, True, 300), (None, False, None), (-1, False, None)],
+)
+def test_measure_states_the_age_bound_of_the_cache_timeout(
+    logs: Session,
+    target: SimpleNamespace,
+    mocker: MockerFixture,
+    timeout: int | None,
+    async_on: bool,
+    max_age_s: int | None,
+) -> None:
+    target.obj.cache_timeout = timeout
+    mocker.patch.object(actions, "is_feature_enabled", return_value=async_on)
+    mocker.patch.dict(current_app.config, {"GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL": 300})
+
+    result = measure("chart", 1, SINCE, now=NOW)
+
+    assert (result["cache_timeout"], result["max_age_s"]) == (timeout, max_age_s)
+    assert any("at most" in note for note in result["notes"]) is bool(max_age_s)
