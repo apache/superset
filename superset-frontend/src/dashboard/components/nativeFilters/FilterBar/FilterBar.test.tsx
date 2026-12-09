@@ -4375,3 +4375,83 @@ test('a search the user ran does not decide whether a dependent default survives
     ).toEqual(['London']);
   });
 });
+
+test('re-applies the first value of a requiredFirst filter after its applied value is reset', async () => {
+  // Re-hydrating the dashboard (e.g. previewing or restoring a version) resets
+  // the applied value of every native filter. A requiredFirst filter must
+  // select and apply its first value again, otherwise the dashboard stays
+  // blocked on "Unable to load dashboard".
+  // Drop chart/data routes left by earlier tests so this response wins.
+  fetchMock.removeRoutes();
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [
+        {
+          data: [{ report_date: '2026-12-08' }, { report_date: '2026-12-07' }],
+          colnames: ['report_date'],
+          coltypes: [1],
+        },
+      ],
+    },
+    { name: 'required-first-reset-chart-data' },
+  );
+  const id = 'NATIVE_FILTER-required-first-reset';
+  const filter = createFilter({
+    id,
+    filterType: 'filter_select',
+    name: 'Report Date',
+    chartsInScope: [18],
+    targets: [{ datasetId: 7, column: { name: 'report_date' } }],
+    controlValues: {
+      enableEmptyFilter: true,
+      defaultToFirstItem: true,
+      multiSelect: false,
+    },
+    defaultDataMask: { filterState: {}, extraFormData: {} },
+    requiredFirst: true,
+  });
+  const state = createStateWithFilter(
+    filter,
+    createDataMask(id, undefined, {}),
+    {
+      filterBarOrientation: FilterBarOrientation.Vertical,
+    },
+  );
+  const store: Store = createStore(state, reducerIndex);
+  const appliedValue = () =>
+    (store.getState() as unknown as Pick<RootState, 'dataMask'>).dataMask[id]
+      ?.filterState?.value;
+
+  render(
+    <FilterBar
+      orientation={FilterBarOrientation.Vertical}
+      verticalConfig={{
+        width: 280,
+        height: 400,
+        offset: 0,
+        ...createOpenedBarProps(),
+      }}
+    />,
+    { store, useDnd: true, useRedux: true, useRouter: true },
+  );
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+
+  act(() => {
+    store.dispatch(
+      dataMaskActions.updateDataMask(id, {
+        filterState: { value: undefined },
+        extraFormData: {},
+      }),
+    );
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});

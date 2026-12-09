@@ -400,10 +400,17 @@ const FilterBar: FC<FiltersBarProps> = ({
             dataMask.extraFormData &&
             Object.keys(dataMask.extraFormData).length > 0);
 
+        // A requiredFirst filter whose applied value was reset after
+        // initialization (e.g. by the dashboard being re-hydrated) blocks the
+        // dashboard until it is applied again, so it is re-applied right away.
+        const isRequiredFirstUnapplied =
+          appliedDataMask?.filterState?.value === undefined;
+
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
           dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
+          (((isFirstTimeInitialization || isRequiredFirstUnapplied) &&
+            isRequiredFirst(filter)) ||
             needsAutoApply);
 
         if (shouldDispatch) {
