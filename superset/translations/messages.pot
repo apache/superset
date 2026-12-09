@@ -34,6 +34,167 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid " across web server processes."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(count)s miss repeats a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
+msgid_plural "%(chart)s: %(count)s misses repeat a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(forced)s forced refresh in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgid_plural "%(chart)s: %(forced)s forced refreshes in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(payloads)s distinct query payload in %(requests)s requests, so the cache is split across many entries."
+msgid_plural "%(chart)s: %(payloads)s distinct query payloads in %(requests)s requests, so the cache is split across many entries."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(total)s miss repeats a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old."
+msgid_plural "%(chart)s: %(total)s misses repeat a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: cache hit rate %(rate)s over %(requests)s requests (%(hits)s hits, %(misses)s misses, %(async)s async submitted, %(forced)s forced)."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s time."
+msgid_plural "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s times."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: misses take p50 %(p50)s ms, p90 %(p90)s ms over %(count)s misses (Superset fetch time, not warehouse time); %(async)s async requests excluded, as they have no query_ms."
+msgstr ""
+
+#, python-format
+msgid "%(coordination)s uses %(kind)s, so whether a cache server's eviction can drop its locks is not checked."
+msgstr ""
+
+#, python-format
+msgid "%(count)s async miss is unpriced."
+msgid_plural "%(count)s async misses are unpriced."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s async read back is neither a hit nor a request."
+msgid_plural "%(count)s async read backs are neither hits nor requests."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s async submitted request counts as a miss and has no query_ms."
+msgid_plural "%(count)s async submitted requests count as misses and have no query_ms."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s avoidable miss costs about %(cost)s."
+msgid_plural "%(count)s avoidable misses cost about %(cost)s."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(count)s use SupersetMetastoreCache, but prune_key_value is not scheduled, so expired entries stay in the key_value table%(rows)s."
+msgstr ""
+
+#, python-format
+msgid "%(count)s with auto refresh shorter than the cache timeout of their charts. Refreshes redraw the cached result until it expires."
+msgstr ""
+
+#, python-format
+msgid "%(count)s with auto refresh under %(seconds)s seconds in force mode. Each refresh bypasses the cache for every open viewer."
+msgstr ""
+
+#, python-format
+msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
+msgstr ""
+
+#, python-format
+msgid "%(dashboards)s, and %(count)s more"
+msgstr ""
+
+#, python-format
+msgid "%(name)s (chart %(id)s)"
+msgstr ""
+
+#, python-format
+msgid "%(name)s has an empty key prefix on Redis %(server)s db %(db)s, which also holds the Celery %(labels)s. If anything calls clear() on this cache (a shell, a script or an extension), it runs FLUSHDB and also drops %(data)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses %(kind)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses %(kind)s. %(broken)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses NullCache."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses SimpleCache, a per-process cache: each worker has its own copy, so cache hits are split across workers."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: %(kind)s is not inspected."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: INFO memory reply not recognized."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: Redis has no maxmemory limit (using %(used)s). It grows until the host runs out of memory."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: a test key written to the cache could not be read back."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: could not read INFO memory: %(error)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s) on a server that also holds %(others)s, which eviction can remove."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s), shared with %(others)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s)."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is noeviction (%(usage)s). Cache writes fail when Redis is full."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: no Redis client to inspect."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: write, read or delete failed: %(error)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s: wrote, read and deleted a test key."
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -43,7 +204,17 @@ msgstr ""
 msgid "2 (smoother)"
 msgstr ""
 
+msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
+msgstr ""
+
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
+#, python-format
+msgid "Analyze the %(action)s events in your logger's sink."
+msgstr ""
+
+msgid "Async misses are priced at the median."
 msgstr ""
 
 msgid "Box"
@@ -58,7 +229,28 @@ msgstr ""
 msgid "Cached %s, no expiry set"
 msgstr ""
 
+#, python-format
+msgid "Chart %(id)s"
+msgstr ""
+
+#, python-format
+msgid "Check could not run: %(reason)s"
+msgstr ""
+
+msgid "Check the backend's connection settings and that it is shared by all web servers and workers."
+msgstr ""
+
+msgid "Clear the timeout to inherit the default unless caching must be off."
+msgstr ""
+
+#, python-format
+msgid "Could not parse Celery %(label)s %(url)s."
+msgstr ""
+
 msgid "Curve smoothness"
+msgstr ""
+
+msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
 msgstr ""
 
 msgid "Density requires numeric values"
@@ -77,14 +269,206 @@ msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of
 msgstr ""
 
 #, python-format
+msgid "EVENT_LOGGER is %(logger)s, not DBEventLogger, so chart data events may not reach the logs table and these findings may be incomplete."
+msgstr ""
+
+msgid "Each distinct set of filters is cached separately. Look for filters with many values or relative time ranges that change per request, and give the dashboard default filters that viewers share."
+msgstr ""
+
+msgid "Engine time is Superset fetch time, not warehouse time."
+msgstr ""
+
+msgid "Fetch mode with NullCache: refreshes always query."
+msgstr ""
+
+msgid "Find what passes force=true (a report, a script or users clicking Force refresh) and stop it, or set cache_timeout to how often the data changes so normal reads stay fresh."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG uses NullCache: async is refused and chart requests run synchronously."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is off."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is on but DATA_CACHE_CONFIG uses SimpleCache, which lives in one process. Workers write results that web servers cannot read."
+msgstr ""
+
+#, python-format
+msgid "GLOBAL_ASYNC_QUERIES is on with %(kind)s."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and workers must share its CACHE_DIR."
+msgstr ""
+
+#, python-format
+msgid "Hits saved about %(saved)s of engine time (estimate: %(hits)s hits x median miss %(median)s ms from %(misses)s timed misses); misses spent %(spent)s."
+msgstr ""
+
+#, python-format
+msgid "If data up to %(suggested)s s old is fine for this chart, raise its cache_timeout to %(suggested)s s. Otherwise keep it and warm the cache instead."
+msgstr ""
+
+#, python-format
+msgid "Keep at least %(days)s days of logs to analyze cache usage."
+msgstr ""
+
+msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
+msgstr ""
+
+msgid "Most misses are forced refreshes; see the forced refresh finding."
+msgstr ""
+
+msgid "Mount the same volume on every web server and worker, or use RedisCache."
+msgstr ""
+
+msgid "Move the caches to their own Redis instance, and keep coordination on a separate one."
+msgstr ""
+
+msgid "Move the caches to their own Redis instance, or use a volatile-* policy."
+msgstr ""
+
+#, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+#, python-format
+msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, no charts were viewed, or they are older than the newest %(cap)s log ids."
+msgstr ""
+
+#, python-format
+msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, or no charts were viewed."
+msgstr ""
+
+msgid "No Redis cache backend to inspect."
+msgstr ""
+
+msgid "No cache shares Celery's Redis keys."
+msgstr ""
+
+msgid "No cache uses SupersetMetastoreCache."
+msgstr ""
+
+#, python-format
+msgid "No chart needs attention among %(candidates)s of the %(top)s costliest charts with enough requests."
+msgstr ""
+
+msgid "No chart, dataset or database sets 0 or -1."
+msgstr ""
+
+#, python-format
+msgid "No dashboard auto-refreshes more often than every %(seconds)s seconds in force mode."
+msgstr ""
+
+msgid "No dashboard refreshes faster than its charts' cache."
+msgstr ""
+
+#, python-format
+msgid "Only the %(count)s request since the chart last changed at %(time)s UTC is classified."
+msgid_plural "Only the %(count)s requests since the chart last changed at %(time)s UTC are classified."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "Over %(days)s days and all %(requests)s requests in the window, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss; timed misses: %(timed)s, on %(charts)s charts) and misses spent %(spent)s."
+msgstr ""
+
+#, python-format
+msgid "Raise cache_timeout and %(warm)s so viewers do not wait on the query; if the query itself is slow, filter or pre-aggregate the dataset."
+msgstr ""
+
+#, python-format
+msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
+msgstr ""
+
+#, python-format
+msgid "Raise the chart or dataset cache_timeout above the usual gap between views, or %(warm)s."
+msgstr ""
+
+msgid "Raise the row limit to cover the whole window."
+msgstr ""
+
+#, python-format
+msgid "Read %(count)s %(action)s event from %(start)s to %(end)s UTC (%(covered)s of %(days)s days; %(scanned)s)."
+msgid_plural "Read %(count)s %(action)s events from %(start)s to %(end)s UTC (%(covered)s of %(days)s days; %(scanned)s)."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
+msgstr ""
+
+msgid "STORE_CACHE_KEYS_IN_METADATA_DB is off."
+msgstr ""
+
+#, python-format
+msgid "STORE_CACHE_KEYS_IN_METADATA_DB is on. cache_keys rows are only removed by the cache invalidation API%(rows)s."
+msgstr ""
+
+msgid "Set DATA_CACHE_CONFIG to a shared backend such as RedisCache."
+msgstr ""
+
+msgid "Set a finite timeout unless the data never changes."
+msgstr ""
+
+msgid "Set a key prefix, or move the cache to its own Redis database."
+msgstr ""
+
+msgid "Set cache_timeout on the chart or its dataset to a positive number of seconds."
+msgstr ""
+
+msgid "Set maxmemory and an eviction policy."
 msgstr ""
 
 msgid "Show inner box"
 msgstr ""
 
 #, python-format
+msgid "Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests."
+msgstr ""
+
+msgid "Skipped. Run with --write (CLI) or write=True to run this check."
+msgstr ""
+
+msgid "The cached entry should still have been there: check for evictions in the cache backend (memory limit, or CACHE_THRESHOLD for SimpleCache and FileSystemCache) and per-user cache keys (Jinja user macros, row level security, impersonation). The same query payload stands in for the same cache key, so per-user keys can make some of these unavoidable."
+msgstr ""
+
+#, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+#, python-format
+msgid "The chart inherits %(timeout)s s from its dataset, database or the cache default; applying this sets a chart-level value."
+msgstr ""
+
+#, python-format
+msgid "The read is capped at the newest %(cap)s log ids."
+msgstr ""
+
+#, python-format
+msgid "The read is capped at the newest %(limit)s rows."
+msgstr ""
+
+#, python-format
+msgid "The suggestion is capped at %(cap)s s (max_suggested_timeout)."
+msgstr ""
+
+#, python-format
+msgid "The suggestion is capped at %(factor)sx the current timeout; run again after it settles."
+msgstr ""
+
+#, python-format
+msgid "Too few timed misses (%(count)s, need %(need)s) to estimate the engine time the cache saved."
+msgstr ""
+
+msgid "Turn it off unless you invalidate caches by datasource, or prune the cache_keys table yourself."
+msgstr ""
+
+msgid "Use a shared backend such as RedisCache."
+msgstr ""
+
+msgid "Use an evicting policy such as allkeys-lru."
+msgstr ""
+
+msgid "Users send the same queries but still miss, so the cache key is likely per user: a Jinja macro such as {{ current_username() }} or {{ current_user_id() }} in the dataset SQL, row level security or impersonation. Remove the per-user macro if the data is the same for everyone."
 msgstr ""
 
 msgid "Violin"
@@ -180,6 +564,10 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
+msgstr ""
+
+#, python-format
+msgid "Without them the hit rate would be %(target)s instead of %(rate)s."
 msgstr ""
 
 #, python-format
@@ -19677,6 +20065,10 @@ msgid "ancestor"
 msgstr ""
 
 #, python-format
+msgid "and %(count)s more"
+msgstr ""
+
+#, python-format
 msgid "and %s more"
 msgstr ""
 
@@ -19752,6 +20144,9 @@ msgstr ""
 msgid "by using"
 msgstr ""
 
+msgid "bypasses the cache, so every load queries the database"
+msgstr ""
+
 #, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
@@ -19775,6 +20170,10 @@ msgid "change"
 msgstr ""
 
 msgid "chart"
+msgstr ""
+
+#, python-format
+msgid "chart: %(name)s"
 msgstr ""
 
 msgid "charts"
@@ -19846,6 +20245,10 @@ msgid "dashboard"
 msgstr ""
 
 msgid "dashboards"
+msgstr ""
+
+#, python-format
+msgid "dashboards: %(dashboards)s"
 msgstr ""
 
 msgid "data connection"
@@ -20217,6 +20620,10 @@ msgstr ""
 msgid "log"
 msgstr ""
 
+#, python-format
+msgid "log ids %(first)s-%(last)s"
+msgstr ""
+
 msgid "lower percentile must be greater than 0 and less than 100. Must be lower than upper percentile."
 msgstr ""
 
@@ -20299,11 +20706,17 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "never expires"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr ""
 
 #, python-format
 msgid "no SQL validator is configured for %(engine_spec)s"
+msgstr ""
+
+msgid "none"
 msgstr ""
 
 msgid "not containing"
@@ -20387,6 +20800,9 @@ msgid "previous calendar year"
 msgstr ""
 
 msgid "provide authorization"
+msgstr ""
+
+msgid "prune_key_value is scheduled."
 msgstr ""
 
 msgid "quarter"
@@ -20559,6 +20975,9 @@ msgstr ""
 msgid "textarea"
 msgstr ""
 
+msgid "the Celery broker"
+msgstr ""
+
 msgid "the Handlebars chart documentation"
 msgstr ""
 
@@ -20627,6 +21046,9 @@ msgid "view instructions"
 msgstr ""
 
 msgid "viz type"
+msgstr ""
+
+msgid "warm it with the cache-warmup task (top_n_dashboards or dashboard_tags strategy in superset/tasks/cache.py)"
 msgstr ""
 
 msgid "was created"
