@@ -35,6 +35,7 @@ import type {
 import {
   getDataMaskForView,
   getNativeFilterSelections,
+  hasChangesFromView,
 } from '../components/nativeFilters/FilterBar/SavedViews/utils';
 import {
   DEFAULT_VIEW_BANNER_DISMISSED,
@@ -83,9 +84,8 @@ export async function fetchResolvedSavedView(
 }
 
 /**
- * The user's default view of a dashboard with its selections resolved, or
- * null when there is none. The list is returned too, so it isn't fetched
- * twice while the dashboard loads.
+ * Read the user's stored default without waiting for datasource validation.
+ * Return the list too so the picker can reuse it during dashboard loading.
  */
 export async function fetchDefaultSavedView(
   dashboardId: number,
@@ -93,14 +93,14 @@ export async function fetchDefaultSavedView(
 ): Promise<{
   views: SavedView[];
   maxCount: number;
-  resolved: ResolvedSavedView | null;
+  defaultView: SavedView | null;
 }> {
   const { views, maxCount } = await fetchSavedViews(dashboardId, signal);
-  const defaultView = views.find(view => view.is_default);
-  const resolved = defaultView
-    ? await fetchResolvedSavedView(dashboardId, defaultView.id, signal)
-    : null;
-  return { views, maxCount, resolved };
+  return {
+    views,
+    maxCount,
+    defaultView: views.find(view => view.is_default) ?? null,
+  };
 }
 
 export const savedViewsLoaded = (
@@ -219,6 +219,43 @@ export const applySavedView =
     dispatch(savedViewActivated(dashboardId, resolved));
     dispatch(logViewApplied(dashboardId, resolved, 'picker'));
     return resolved;
+  };
+
+/** Validate the opening default without blocking hydration or replacing a later choice. */
+export const checkDefaultSavedView =
+  (dashboardId: number, viewId: string, signal: AbortSignal): SavedViewsThunk =>
+  async (dispatch, getState) => {
+    const initial = getState().dashboardSavedViews;
+    const resolved = await fetchResolvedSavedView(dashboardId, viewId, signal);
+    const state = getState();
+    const current = state.dashboardSavedViews;
+    if (
+      signal.aborted ||
+      state.dashboardInfo.id !== dashboardId ||
+      current?.activeViewId !== viewId ||
+      current.applyRequestId !== initial?.applyRequestId ||
+      current.activeSelections !== initial?.activeSelections ||
+      hasChangesFromView(
+        state.nativeFilters.filters,
+        state.dataMask,
+        current.activeSelections,
+      )
+    )
+      return;
+    if (resolved.skipped.length) {
+      dispatch(applySelections(resolved.data_mask));
+      dispatch(
+        savedViewActivated(dashboardId, resolved, current.openedWithDefault),
+      );
+      dispatch(
+        logEvent(LOG_ACTIONS_DASHBOARD_VIEW_PARTIAL_APPLY, {
+          dashboard_id: dashboardId,
+          view_id: viewId,
+          apply_source: 'default_on_load',
+          skipped_count: resolved.skipped.length,
+        }),
+      );
+    }
   };
 
 export const applyDashboardDefault =

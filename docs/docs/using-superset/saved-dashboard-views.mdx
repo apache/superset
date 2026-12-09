@@ -34,6 +34,11 @@ your own permissions and row level security each time a view is applied.
 | A shared filter link (permalink) or a URL with filter state | Exactly what the link holds; your default is not applied |
 | A report, alert or thumbnail | The report's own settings, never a personal view |
 
+A plain dashboard opens with the stored default selections as soon as the
+view list loads. Datasource validation runs in the background; a warning may
+appear afterward if selections are skipped. A later filter change or view
+choice is never replaced by this background check.
+
 ## When the dashboard changes
 
 Filters are matched by their internal ID, so renaming a filter keeps your view
@@ -46,7 +51,8 @@ substituted for the missing values.
 :::note
 
 Saved views are gated by the `DASHBOARD_SAVED_VIEWS` feature flag. They are
-not available to anonymous users or on embedded dashboards, are removed with
+shown only to users with both `can_read` and `can_write` on
+`DashboardSavedViewRestApi`. They are not available to anonymous users or on embedded dashboards, are removed with
 their dashboard or user, and are not part of dashboard export and import. A
 user can keep up to `DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default) views
 per dashboard.

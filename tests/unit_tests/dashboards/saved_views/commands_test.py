@@ -643,3 +643,108 @@ def test_resolve_preserves_unsupported_column_types(
     assert resolved.skipped == []
     assert resolved.data_mask[FILTER_REGION]["filterState"]["value"] == ["tag"]
     read_values.assert_not_called()
+
+
+@pytest.mark.parametrize("search", [False, True])
+def test_resolve_refreshes_cached_missing_values(
+    dashboard: Any, as_user: Any, mocker: MockerFixture, search: bool
+) -> None:
+    """A stale option page or narrowed search cannot prove a value missing."""
+    from superset.commands.dashboard.saved_view.resolve import resolve_view
+
+    values = ["NEW", "GONE"] if not search else ["NEW"]
+    view = _create(
+        "Selection", {FILTER_REGION: _select_mask(FILTER_REGION, "region", values)}
+    )
+    reader = _mock_column_values(
+        mocker, {"region": ["APAC"]}, limit=1 if search else 1000
+    )
+
+    def read_values(
+        _dataset: Any, *, search: str | None, force: bool = False, **kwargs: Any
+    ) -> tuple[list[str], bool]:
+        if search is not None:
+            return (["NEW"] if force else [], not force)
+        if force:
+            return (
+                ["APAC"]
+                if search is None and kwargs["limit"] == 1
+                else ["APAC", "NEW"],
+                False,
+            )
+        return ["APAC"], True
+
+    reader.side_effect = read_values
+    result = resolve_view(dashboard, view)
+    assert result.data_mask[FILTER_REGION]["filterState"]["value"] == ["NEW"]
+    assert [entry["values"] for entry in result.skipped] == (
+        [] if search else [["GONE"]]
+    )
+    assert any(call.kwargs.get("force") for call in reader.call_args_list)
+
+
+@pytest.mark.parametrize("duplicate", ["Été", "ÉTé"])
+def test_duplicate_non_ascii_name_uses_database_folding(
+    dashboard: Any, as_user: Any, duplicate: str
+) -> None:
+    """Both operands must use the database's case-folding rules."""
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewInvalidError,
+    )
+
+    _create("Été", {})
+    with pytest.raises(DashboardSavedViewInvalidError) as excinfo:
+        _create(duplicate, {})
+    assert "already have a view" in str(excinfo.value.normalized_messages())
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_data_mask_validation_is_translated(
+    dashboard: Any, mocker: MockerFixture, oversized: bool
+) -> None:
+    """Validation messages are passed through the translation function."""
+    from superset.commands.dashboard.saved_view.base import build_view_state
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewDataMaskValidationError,
+    )
+
+    translate = mocker.patch(
+        f"{BASE}._", create=True, side_effect=lambda message: f"translated: {message}"
+    )
+    mask = (
+        {FILTER_REGION: {"filterState": {"value": "x" * 600000}}} if oversized else []
+    )
+    with pytest.raises(DashboardSavedViewDataMaskValidationError, match="translated:"):
+        build_view_state(dashboard, mask)
+    translate.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "schema_name", ["DashboardSavedViewPostSchema", "DashboardSavedViewPutSchema"]
+)
+def test_blank_name_validation_is_lazy_translated(schema_name: str) -> None:
+    """Schema validation messages resolve in the request's locale."""
+    from flask_babel import LazyString
+
+    from superset.dashboards.saved_views import schemas
+
+    schema = getattr(schemas, schema_name)()
+    assert isinstance(schema.fields["name"].validators[1].error, LazyString)
+
+
+@pytest.mark.parametrize("cache_hit", [False, True])
+def test_resolve_does_not_refresh_present_values(
+    dashboard: Any, as_user: Any, mocker: MockerFixture, cache_hit: bool
+) -> None:
+    """An option already present needs no extra datasource query."""
+    from superset.commands.dashboard.saved_view.resolve import resolve_view
+
+    view = _create(
+        "Selection", {FILTER_REGION: _select_mask(FILTER_REGION, "region", ["APAC"])}
+    )
+    reader = _mock_column_values(mocker, {"region": ["APAC"]})
+    reader.return_value = (["APAC"], cache_hit)
+    result = resolve_view(dashboard, view)
+    assert result.skipped == []
+    reader.assert_called_once()
+    assert not reader.call_args.kwargs.get("force")

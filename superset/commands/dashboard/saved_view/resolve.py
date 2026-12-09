@@ -129,10 +129,35 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
             return None
         return dataset, column_name
 
-    def _missing_values(self, conf: dict[str, Any], values: list[Any]) -> list[Any]:
+    @staticmethod
+    def _read_values(
+        dataset: SqlaTable,
+        column_name: str,
+        limit: int,
+        search: str | None,
+        expected: list[Any],
+    ) -> tuple[list[Any], bool]:
+        """Refresh cached absence once before treating an option as missing."""
         # pylint: disable=import-outside-toplevel
         from superset.datasource.api import get_cached_column_values
 
+        for force in (False, True):
+            found, cache_hit = get_cached_column_values(
+                dataset,
+                column_name=column_name,
+                limit=limit,
+                denormalize_column=not dataset.normalize_columns,
+                search=search,
+                force=force,
+            )
+            complete = len(found) < limit
+            if not (
+                cache_hit and complete and any(value not in found for value in expected)
+            ):
+                break
+        return found, complete
+
+    def _missing_values(self, conf: dict[str, Any], values: list[Any]) -> list[Any]:
         candidates = [
             value
             for value in values
@@ -145,17 +170,9 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
         if limit <= 0:
             return []
 
-        def read(search: str | None) -> tuple[list[Any], bool]:
-            found, _ = get_cached_column_values(
-                dataset,
-                column_name=column_name,
-                limit=limit,
-                denormalize_column=not dataset.normalize_columns,
-                search=search,
-            )
-            return found, len(found) < limit
-
-        existing, complete = read(None)
+        existing, complete = self._read_values(
+            dataset, column_name, limit, None, candidates
+        )
         missing: list[Any] = []
         for value in dict.fromkeys(candidates):
             if value in existing:
@@ -170,7 +187,9 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
             if not term or self._searches >= MAX_VALUE_SEARCHES:
                 continue
             self._searches += 1
-            found, found_complete = read(term)
+            found, found_complete = self._read_values(
+                dataset, column_name, limit, term, [value]
+            )
             if value not in found and found_complete:
                 missing.append(value)
         return missing

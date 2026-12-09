@@ -105,7 +105,7 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         query = db.session.query(DashboardSavedView.id).filter(
             DashboardSavedView.dashboard_id == dashboard_id,
             DashboardSavedView.user_id == user_id,
-            func.lower(DashboardSavedView.name) == name.lower(),
+            func.lower(DashboardSavedView.name) == func.lower(name),
         )
         if exclude_id is not None:
             query = query.filter(DashboardSavedView.id != exclude_id)

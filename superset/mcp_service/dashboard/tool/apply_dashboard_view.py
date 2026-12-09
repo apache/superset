@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["core"],
-    class_permission_name="Dashboard",
+    class_permission_name="DashboardSavedViewRestApi",
     method_permission_name="read",  # per-user state only
     annotations=ToolAnnotations(
         title="Apply a dashboard view",

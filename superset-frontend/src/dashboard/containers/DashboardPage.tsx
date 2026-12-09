@@ -67,10 +67,12 @@ import {
 } from 'src/dashboard/util/constants';
 import {
   fetchDefaultSavedView,
+  checkDefaultSavedView,
   logViewApplied,
   savedViewActivated,
   savedViewsLoaded,
 } from 'src/dashboard/actions/savedViews';
+import { useSavedViewsAvailable } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/useSavedViews';
 import type { ResolvedSavedView } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/types';
 import { isCurrentUserBot } from 'src/utils/isBot';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
@@ -115,9 +117,7 @@ import SyncDashboardState, {
 import { AutoRefreshProvider } from '../contexts/AutoRefreshContext';
 import {
   DataMaskStateWithId,
-  FeatureFlag,
   Filter,
-  isFeatureEnabled,
   PartialFilters,
   SupersetApiError,
 } from '@superset-ui/core';
@@ -305,6 +305,7 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const userId = useSelector<RootState, number | undefined>(
     state => state.user?.userId,
   );
+  const savedViewsAvailable = useSavedViewsAvailable();
   const isVersionPreviewActive = useSelector(
     selectIsDashboardVersionPreviewActive,
   );
@@ -447,22 +448,27 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
       if (
         !opensWithLinkFilters &&
         userId != null &&
-        isFeatureEnabled(FeatureFlag.DashboardSavedViews) &&
+        savedViewsAvailable &&
         !isEmbedded() &&
         !isCurrentUserBot() &&
         Number(getUrlParam(URL_PARAMS.standalone)) !==
           DashboardStandaloneMode.Report
       ) {
         try {
-          const { views, maxCount, resolved } = await fetchDefaultSavedView(
-            id,
-            controller.signal,
-          );
+          const {
+            views,
+            maxCount,
+            defaultView: storedDefault,
+          } = await fetchDefaultSavedView(id, controller.signal);
           if (cancelled) return null;
           dispatch(savedViewsLoaded(id, views, maxCount));
-          if (resolved) {
-            defaultView = resolved;
-            dataMask = resolved.data_mask as DataMaskStateWithId;
+          if (storedDefault) {
+            defaultView = {
+              view: storedDefault,
+              data_mask: storedDefault.data_mask,
+              skipped: [],
+            };
+            dataMask = storedDefault.data_mask as DataMaskStateWithId;
           }
         } catch {
           // The dashboard opens without the default view rather than failing.
@@ -550,6 +556,11 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         if (defaultView) {
           dispatch(savedViewActivated(id, defaultView, true));
           dispatch(logViewApplied(id, defaultView, 'default_on_load'));
+          dispatch(
+            checkDefaultSavedView(id, defaultView.view.id, controller.signal),
+          ).catch(() => {
+            // Keep the stored selections if datasource validation is unavailable.
+          });
         }
       }
       return null;

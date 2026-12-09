@@ -1505,7 +1505,15 @@ const mockSavedViewsApi = (views = [defaultSavedView]) =>
 const renderSignedIn = (
   store = createStore(
     {
-      user: { userId: 1 },
+      user: {
+        userId: 1,
+        roles: {
+          Viewer: [
+            ['can_read', 'DashboardSavedViewRestApi'],
+            ['can_write', 'DashboardSavedViewRestApi'],
+          ],
+        },
+      },
       dashboardInfo: { id: 1, metadata: {} },
       dashboardState: { sliceIds: [] },
       nativeFilters: { filters: {} },
@@ -1618,5 +1626,46 @@ test('the dashboard still opens when the saved views cannot be loaded', async ()
       expect.objectContaining({ dataMask: {} }),
     );
   });
+  window.featureFlags = {};
+});
+
+test('hydrates the stored default before resolution finishes and reports skipped selections later', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  let finishResolution: (value: unknown) => void = () => {};
+  const resolution = new Promise(resolve => {
+    finishResolution = resolve;
+  });
+  jest.spyOn(SupersetClient, 'get').mockImplementation((async ({
+    endpoint,
+  }: {
+    endpoint: string;
+  }) => {
+    if (endpoint.endsWith('/resolved')) return resolution;
+    return { json: { result: [defaultSavedView], max_count: 25 } };
+  }) as unknown as typeof SupersetClient.get);
+  const store = renderSignedIn();
+  await waitFor(() =>
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: savedViewMask }),
+    ),
+  );
+  const skipped = [
+    {
+      filter_id: 'NATIVE_FILTER-region',
+      filter_name: 'Region',
+      reason: 'values_missing',
+      values: ['APAC'],
+    },
+  ];
+  finishResolution({
+    json: { result: { view: defaultSavedView, data_mask: {}, skipped } },
+  });
+  await waitFor(() =>
+    expect(
+      (store.getState() as unknown as RootState).dashboardSavedViews
+        ?.partialApply?.skipped,
+    ).toEqual(skipped),
+  );
+  expect(hydrateDashboard).toHaveBeenCalledTimes(1);
   window.featureFlags = {};
 });

@@ -10332,6 +10332,9 @@ msgstr ""
 msgid "Name a group of items at this level."
 msgstr ""
 
+msgid "Name cannot be blank."
+msgstr ""
+
 msgid "Name cannot consist of whitespace only."
 msgstr ""
 
@@ -15665,6 +15668,9 @@ msgstr ""
 msgid "The dashboard you are looking for may have been deleted or moved."
 msgstr ""
 
+msgid "The data mask must be an object keyed by filter ID."
+msgstr ""
+
 msgid "The data source seems to have been deleted"
 msgstr ""
 
@@ -15805,6 +15811,9 @@ msgid "The extent of the map on application start. FIT DATA automatically sets t
 msgstr ""
 
 msgid "The feature property to use for point labels"
+msgstr ""
+
+msgid "The filter selections are too large to save as a view."
 msgstr ""
 
 msgid "The filters from the link you opened could not be loaded, so this link shares the default view."

@@ -51,8 +51,8 @@ PERMALINK_REJECTED = (
 
 @tool(
     tags=["mutate"],
-    class_permission_name="Dashboard",
-    method_permission_name="read",  # a personal view, not a dashboard change
+    class_permission_name="DashboardSavedViewRestApi",
+    method_permission_name="write",
     annotations=ToolAnnotations(
         title="Save a dashboard view",
         readOnlyHint=False,

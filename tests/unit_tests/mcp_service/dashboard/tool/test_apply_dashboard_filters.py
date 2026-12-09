@@ -4380,8 +4380,8 @@ async def test_cached_values_are_not_shared_across_different_rls(
     ]
     for data in (results[1], results[3]):
         assert "Available values: 'APAC' (1 in total)." in data["error"]
-    # One query per distinct RLS scope ([], restricted, other); repeats hit.
-    assert dataset.values_for_column.call_count == 3
+    # One query per RLS scope, plus a refresh before repeating a cached denial.
+    assert dataset.values_for_column.call_count == 4
     assert len(data_cache.entries) == 3
 
 
@@ -4721,3 +4721,23 @@ async def test_unexpected_error_text_is_not_sent_to_client(
         "Unexpected error applying dashboard filters" in note for note in notifications
     )
     assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("narrowed", [False, True])
+async def test_stale_cached_absence_is_refreshed_before_rejecting_selection(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool
+) -> None:
+    """A newly inserted option is not rejected because of a stale cached page."""
+    dataset = _mock_values_dataset(["APAC", "NEW"])
+    captured: dict[str, Any] = {}
+    with patch.dict(
+        current_app.config, FILTER_SELECT_ROW_LIMIT=1 if narrowed else 1000
+    ):
+        data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="NEW"), [], timeout=300)
+        data = await _apply_region(mcp_server, ["NEW"], dataset, captured)
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == ["NEW"]
+    assert dataset.values_for_column.call_count == 1

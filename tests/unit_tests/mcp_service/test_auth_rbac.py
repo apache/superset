@@ -770,3 +770,59 @@ def test_duplicate_chart_uses_creation_write_capability(
         with patch("superset.mcp_service.auth.security_manager", sm):
             assert check_tool_permission(func) is allowed
             sm.can_access.assert_called_with("can_write", "Chart")
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "method"),
+    [
+        ("save_dashboard_view", "write"),
+        ("set_dashboard_default_view", "write"),
+        ("list_dashboard_views", "read"),
+        ("apply_dashboard_view", "read"),
+    ],
+)
+def test_saved_view_tools_require_rest_permission(
+    app_context, tool_name: str, method: str
+) -> None:
+    """A custom role with Dashboard read alone cannot access personal views."""
+    from importlib import import_module
+
+    tool = getattr(
+        import_module(f"superset.mcp_service.dashboard.tool.{tool_name}"), tool_name
+    )
+    g.user = MagicMock(username="viewer")
+    with patch(
+        "superset.mcp_service.auth.security_manager", new=MagicMock()
+    ) as manager:
+        manager.can_access.side_effect = (
+            lambda permission, resource: resource == "Dashboard"
+        )
+        with patch("superset.mcp_service.auth._get_token_scopes", return_value=None):
+            assert check_tool_permission(tool) is False
+        manager.can_access.side_effect = None
+        manager.can_access.return_value = True
+        with patch(
+            "superset.mcp_service.auth._get_token_scopes",
+            return_value={"superset:read"},
+        ):
+            assert check_tool_permission(tool) is (method == "read")
+        with patch(
+            "superset.mcp_service.auth._get_token_scopes",
+            return_value={f"superset:dashboard:{method}"},
+        ):
+            assert check_tool_permission(tool) is True
+        assert getattr(tool, CLASS_PERMISSION_ATTR) == "DashboardSavedViewRestApi"
+        assert getattr(tool, METHOD_PERMISSION_ATTR, "read") == method
+    assert (
+        _required_resource_scope("DashboardSavedViewRestApi", method)
+        == f"superset:dashboard:{method}"
+    )
+
+
+@pytest.mark.parametrize("method", ["read", "write"])
+def test_saved_view_resource_scope_matches_dashboard(method: str) -> None:
+    """Personal dashboard views share dashboard scopes without sharing RBAC."""
+    assert (
+        _required_resource_scope("DashboardSavedViewRestApi", method)
+        == f"superset:dashboard:{method}"
+    )

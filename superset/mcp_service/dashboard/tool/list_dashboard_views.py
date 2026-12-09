@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["discovery"],
-    class_permission_name="Dashboard",
+    class_permission_name="DashboardSavedViewRestApi",
     annotations=ToolAnnotations(
         title="List my dashboard views",
         readOnlyHint=True,

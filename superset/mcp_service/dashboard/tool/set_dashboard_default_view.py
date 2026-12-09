@@ -45,8 +45,8 @@ logger = logging.getLogger(__name__)
 
 @tool(
     tags=["mutate"],
-    class_permission_name="Dashboard",
-    method_permission_name="read",  # a personal setting, not a dashboard change
+    class_permission_name="DashboardSavedViewRestApi",
+    method_permission_name="write",  # a personal setting, not a dashboard change
     annotations=ToolAnnotations(
         title="Set my default dashboard view",
         readOnlyHint=False,

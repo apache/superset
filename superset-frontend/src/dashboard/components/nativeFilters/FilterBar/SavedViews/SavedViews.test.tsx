@@ -85,7 +85,15 @@ const stateWith = ({
   dataMask?: Record<string, unknown>;
   savedViews?: Record<string, unknown>;
 } = {}) => ({
-  user: { userId: 1 },
+  user: {
+    userId: 1,
+    roles: {
+      Viewer: [
+        ['can_read', 'DashboardSavedViewRestApi'],
+        ['can_write', 'DashboardSavedViewRestApi'],
+      ],
+    },
+  },
   dashboardInfo: { id: DASHBOARD_ID },
   dashboardLayout: {
     present: { [DASHBOARD_HEADER_ID]: { meta: { text: 'Sales Pipeline' } } },
@@ -456,3 +464,28 @@ test('a partially applied view is not marked as changed', async () => {
   );
   expect(screen.queryByTestId('saved-views-changed')).not.toBeInTheDocument();
 });
+
+test.each(['can_read', 'can_write'])(
+  'is hidden without the saved-view %s permission',
+  missing => {
+    render(<SavedViewsControl orientation={FilterBarOrientation.Vertical} />, {
+      useRedux: true,
+      initialState: {
+        ...stateWith(),
+        user: {
+          userId: 1,
+          roles: {
+            Viewer: [
+              ['can_read', 'Dashboard'],
+              ...['can_read', 'can_write']
+                .filter(permission => permission !== missing)
+                .map(permission => [permission, 'DashboardSavedViewRestApi']),
+            ],
+          },
+        },
+      },
+    });
+    expect(screen.queryByTestId('saved-views-trigger')).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls()).toHaveLength(0);
+  },
+);

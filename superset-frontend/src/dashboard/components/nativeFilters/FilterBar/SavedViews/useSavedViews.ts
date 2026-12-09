@@ -26,6 +26,7 @@ import {
   type DataMaskStateWithId,
   type Filters,
 } from '@superset-ui/core';
+import { findPermission } from 'src/utils/findPermission';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import { DASHBOARD_HEADER_ID } from 'src/dashboard/util/constants';
 import { loadSavedViews } from 'src/dashboard/actions/savedViews';
@@ -41,12 +42,12 @@ export type SavedViewsDispatch = ThunkDispatch<RootState, unknown, AnyAction>;
  * anonymous visitors and embedded (guest token) dashboards.
  */
 export function useSavedViewsAvailable(): boolean {
-  const userId = useSelector<RootState, number | undefined>(
-    state => state.user?.userId,
-  );
+  const user = useSelector((state: RootState) => state.user);
   return (
     isFeatureEnabled(FeatureFlag.DashboardSavedViews) &&
-    userId != null &&
+    user?.userId != null &&
+    findPermission('can_read', 'DashboardSavedViewRestApi', user.roles) &&
+    findPermission('can_write', 'DashboardSavedViewRestApi', user.roles) &&
     !isEmbedded()
   );
 }

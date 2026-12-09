@@ -22,6 +22,7 @@ import logging
 from typing import Any
 
 from flask import current_app, g
+from flask_babel import gettext as _
 
 from superset import is_feature_enabled, security_manager
 from superset.commands.dashboard.saved_view.exceptions import (
@@ -117,7 +118,7 @@ def build_view_state(dashboard: Dashboard, data_mask: Any) -> DashboardSavedView
     """
     if not isinstance(data_mask, dict):
         raise DashboardSavedViewDataMaskValidationError(
-            "The data mask must be an object keyed by filter ID."
+            _("The data mask must be an object keyed by filter ID.")
         )
     configs = native_filter_configs(dashboard)
     kept: dict[str, dict[str, Any]] = {}
@@ -134,7 +135,7 @@ def build_view_state(dashboard: Dashboard, data_mask: Any) -> DashboardSavedView
     state: DashboardSavedViewState = {"dataMask": kept, "filterNames": names}
     if len(json.dumps(state).encode("utf-8")) > MAX_STATE_BYTES:
         raise DashboardSavedViewDataMaskValidationError(
-            "The filter selections are too large to save as a view."
+            _("The filter selections are too large to save as a view.")
         )
     return state
 

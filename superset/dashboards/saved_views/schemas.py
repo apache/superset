@@ -16,6 +16,7 @@
 # under the License.
 from typing import Any
 
+from flask_babel import lazy_gettext as _
 from marshmallow import fields, Schema, validate
 
 from superset.commands.dashboard.saved_view.resolve import (
@@ -39,7 +40,7 @@ class DashboardSavedViewPostSchema(Schema):
         required=True,
         validate=[
             validate.Length(1, NAME_MAX_LENGTH),
-            validate.Regexp(r"\S", error="Name cannot be blank."),
+            validate.Regexp(r"\S", error=_("Name cannot be blank.")),
         ],
         metadata={"description": name_field_description},
     )
@@ -58,7 +59,7 @@ class DashboardSavedViewPutSchema(Schema):
     name = fields.String(
         validate=[
             validate.Length(1, NAME_MAX_LENGTH),
-            validate.Regexp(r"\S", error="Name cannot be blank."),
+            validate.Regexp(r"\S", error=_("Name cannot be blank.")),
         ],
         metadata={"description": name_field_description},
     )

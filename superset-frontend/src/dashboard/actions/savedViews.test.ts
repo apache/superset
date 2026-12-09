@@ -25,6 +25,8 @@ import savedViewsReducer, {
 import type { RootState } from '../types';
 import {
   applySavedView,
+  checkDefaultSavedView,
+  savedViewActivated,
   applyDashboardDefault,
   loadSavedViews,
   createSavedView,
@@ -191,3 +193,42 @@ test('a list requested before a save cannot erase the newly saved view', async (
   ]);
   expect(getState().dashboardSavedViews?.activeViewId).toBe('new');
 });
+
+test.each(['dashboard default', 'another view', 'navigation', 'abort'])(
+  'background default validation cannot override %s',
+  async choice => {
+    const request = deferred();
+    jest.spyOn(SupersetClient, 'get').mockReturnValueOnce(request.promise);
+    const { dispatch, actions, navigate } = harness();
+    const initial = resolved('first');
+    dispatch(savedViewActivated(7, initial, true));
+    const controller = new AbortController();
+    const pending = dispatch(
+      checkDefaultSavedView(7, 'first', controller.signal),
+    );
+    if (choice === 'dashboard default')
+      await dispatch(applyDashboardDefault(7));
+    if (choice === 'another view')
+      dispatch(savedViewActivated(7, resolved('second')));
+    if (choice === 'navigation') navigate();
+    if (choice === 'abort') controller.abort();
+    const count = actions.length;
+    request.complete({
+      json: {
+        result: {
+          ...initial,
+          skipped: [
+            {
+              filter_id: 'gone',
+              filter_name: 'Removed',
+              reason: 'filter_removed',
+              values: [],
+            },
+          ],
+        },
+      },
+    });
+    await pending;
+    expect(actions).toHaveLength(count);
+  },
+);
