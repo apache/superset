@@ -228,14 +228,35 @@ const cssVar = (root: HTMLElement, name: string) =>
 const shadowColor = (shadow: string) =>
   shadow.match(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})/)?.[1] ?? '';
 
+// A style rule together with the style queries it is nested in, which decide
+// per element whether it applies.
+type ConditionalRule = { rule: CSSStyleRule; queries: string[] };
+
+// The `style(--custom-property: value)` query of a @container rule, if that is
+// what it is; other grouping rules (@media, size queries) are flattened as they
+// are, so they keep applying unconditionally.
+const styleQueryOf = (rule: CSSRule) =>
+  rule.cssText
+    .slice(0, rule.cssText.indexOf('{'))
+    .trim()
+    .match(/^@container\s+(style\(.+\))$/)?.[1] ?? '';
+
 // Every style rule of the document, in cascade order, including the ones
 // nested in grouping rules such as @media.
-const collectStyleRules = (rules: CSSRule[]): CSSStyleRule[] =>
-  rules.flatMap(rule =>
-    (rule as CSSStyleRule).selectorText === undefined
-      ? collectStyleRules(Array.from((rule as CSSGroupingRule).cssRules ?? []))
-      : [rule as CSSStyleRule],
-  );
+const collectStyleRules = (
+  rules: CSSRule[],
+  queries: string[] = [],
+): ConditionalRule[] =>
+  rules.flatMap(rule => {
+    if ((rule as CSSStyleRule).selectorText !== undefined) {
+      return [{ rule: rule as CSSStyleRule, queries }];
+    }
+    const query = styleQueryOf(rule);
+    return collectStyleRules(
+      Array.from((rule as CSSGroupingRule).cssRules ?? []),
+      query ? [...queries, query] : queries,
+    );
+  });
 const styleRules = () =>
   collectStyleRules(
     Array.from(document.styleSheets).flatMap(sheet =>
@@ -247,8 +268,8 @@ const styleRules = () =>
 // matches `selectorPattern`.
 const ruleDeclaration = (selectorPattern: RegExp, property: string) =>
   styleRules()
-    .filter(rule => selectorPattern.test(rule.selectorText ?? ''))
-    .map(rule => rule.style.getPropertyValue(property))
+    .filter(({ rule }) => selectorPattern.test(rule.selectorText ?? ''))
+    .map(({ rule }) => rule.style.getPropertyValue(property))
     .find(Boolean) ?? '';
 
 // A CSS variable's value on `root` or the nearest ancestor that declares it.
@@ -282,6 +303,18 @@ const resolveValue = (root: HTMLElement, value: string, depth = 0): string => {
 
 const resolveCssVar = (root: HTMLElement, name: string) =>
   resolveValue(root, `var(${name})`);
+
+// Whether a `style(--custom-property: value)` query holds for an element. An
+// unnamed style query asks the element's parent (every element is a style
+// container), and a custom property is inherited, so this is the value of the
+// nearest ancestor that declares it.
+const styleQueryHolds = (element: HTMLElement, query: string) => {
+  const asked = query.match(/^style\(\s*(--[\w-]+)\s*:\s*([^)]+?)\s*\)$/);
+  const container = element.parentElement;
+  return (
+    !!asked && !!container && lookupCssVar(container, asked[1]) === asked[2]
+  );
+};
 
 const splitSelectors = (selectorText: string) =>
   selectorText.split(/,(?![^(]*\))/).map(selector => selector.trim());
@@ -357,9 +390,9 @@ const cascadedValue = (
   property: CascadeProperty,
   states: string[] = [],
 ): string => {
-  const candidates = styleRules().flatMap((rule, order) => {
+  const candidates = styleRules().flatMap(({ rule, queries }, order) => {
     const declared = declaredValue(rule.style, property);
-    if (!declared) {
+    if (!declared || !queries.every(query => styleQueryHolds(root, query))) {
       return [];
     }
     const important = ['', '-color', '-line'].some(
@@ -412,8 +445,8 @@ const focusOutlineColor = (root: HTMLElement) =>
 // Selectors of the style rules that read the CSS variable `name`.
 const variableReaders = (name: string) =>
   styleRules()
-    .filter(rule => rule.cssText.includes(`var(${name})`))
-    .flatMap(rule => splitSelectors(rule.selectorText ?? ''));
+    .filter(({ rule }) => rule.cssText.includes(`var(${name})`))
+    .flatMap(({ rule }) => splitSelectors(rule.selectorText ?? ''));
 
 const ringElements: [string, ReactElement, string][] = [
   ['Input', <Input key="input" />, '--ant-input-active-shadow'],
@@ -1766,4 +1799,196 @@ test('re-rendering the theme provider leaves the antd configuration untouched', 
   rerender(app());
   rerender(app());
   expect(renders).toBe(1);
+});
+
+// A caller can portal popups next to their trigger instead of to the document
+// body, which puts a tooltip rendered inside another tooltip's content inside
+// the outer tooltip's own DOM. A tooltip's links belong to the theme that owns
+// that tooltip, so the correction has to stop at the tooltip root nearest to
+// the anchor however the roots nest in the DOM.
+const localPopupContainer = (node: HTMLElement) =>
+  node.parentElement as HTMLElement;
+
+// What a level's link ends up with: the colors of the theme that owns its
+// tooltip, or the page link color (a Tooltip palette, or a tooltip no Superset
+// theme owns).
+type LinkOwner = 'corrected' | 'page';
+
+// One open Tooltip per theme, each rendered inside the previous tooltip's own
+// content next to a link of its own, with the popups portalled locally.
+const renderTooltipInTooltip = async (themes: Theme[]) => {
+  const level = (index: number): ReactElement => {
+    const Provider = themes[index].SupersetThemeProvider;
+    const deeper = index + 1 < themes.length ? level(index + 1) : null;
+    return (
+      <Provider>
+        <Tooltip
+          open
+          placement="right"
+          title={
+            <>
+              <a href="#docs">{`${LINK_TEXT} ${index}`}</a>
+              {deeper}
+            </>
+          }
+        >
+          <span>{`trigger ${index}`}</span>
+        </Tooltip>
+      </Provider>
+    );
+  };
+  render(
+    <ConfigProvider getPopupContainer={localPopupContainer}>
+      {level(0)}
+    </ConfigProvider>,
+  );
+  return Promise.all(
+    themes.map((_, index) => screen.findByText(`${LINK_TEXT} ${index}`)),
+  );
+};
+
+const expectLinkOwner = (theme: Theme, link: HTMLElement, owner: LinkOwner) => {
+  if (owner === 'corrected') {
+    expect(linkOnSurface(theme, link)).toBeGreaterThanOrEqual(LINK_CONTRAST);
+    expect(linkOnSurface(theme, link, [':hover'])).toBeGreaterThanOrEqual(
+      LINK_CONTRAST,
+    );
+  } else {
+    expect(sameColor(cascadedValue(link, 'color'), theme.theme.colorLink)).toBe(
+      true,
+    );
+    expect(linkOnSurface(theme, link)).toBeGreaterThanOrEqual(LINK_CONTRAST);
+  }
+};
+
+// A theme nested under one with a Tooltip palette inherits that palette, so it
+// keeps the page link color as well (the standalone nesting cases pin this).
+const LOCAL_PORTAL: [string, Theme[], LinkOwner[]][] = [
+  [
+    'default inside default',
+    [defaultTheme, buildTheme(lightSeeds)],
+    ['corrected', 'corrected'],
+  ],
+  [
+    'a Tooltip palette inside a default theme',
+    [defaultTheme, configuredLight],
+    ['corrected', 'page'],
+  ],
+  [
+    'a dark theme inside a light one',
+    [defaultTheme, darkTheme],
+    ['corrected', 'corrected'],
+  ],
+  [
+    'a default theme inside a Tooltip palette',
+    [configuredLight, buildTheme(lightSeeds)],
+    ['page', 'page'],
+  ],
+  [
+    'a Tooltip palette between two default themes',
+    [defaultTheme, configuredLight, buildTheme(lightSeeds)],
+    ['corrected', 'page', 'page'],
+  ],
+];
+
+test.each(LOCAL_PORTAL)(
+  'tooltip links follow their own theme in a locally portalled popup: %s',
+  async (_name, themes, owners) => {
+    const links = await renderTooltipInTooltip([...themes]);
+    links.forEach((link, index) =>
+      expectLinkOwner(themes[index], link, owners[index]),
+    );
+  },
+);
+
+// A caller can give antd its own Tooltip configuration below the theme
+// provider, which replaces the provider's: such tooltips are owned by no
+// theme and keep the page link color, inside another tooltip as well.
+test('a tooltip no theme owns keeps the page link color inside a corrected one', async () => {
+  const Provider = defaultTheme.SupersetThemeProvider;
+  render(
+    <ConfigProvider getPopupContainer={localPopupContainer}>
+      <Provider>
+        <Tooltip
+          open
+          placement="right"
+          title={
+            <ConfigProvider tooltip={{ className: CALLER_TOOLTIP_CLASS }}>
+              <Tooltip open placement="right" title={docsLink}>
+                <span>inner trigger</span>
+              </Tooltip>
+            </ConfigProvider>
+          }
+        >
+          <span>outer trigger</span>
+        </Tooltip>
+      </Provider>
+    </ConfigProvider>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(sameColor(cascadedValue(link, 'color'), tokens.colorLink)).toBe(true);
+});
+
+// Three roots deep, with the middle one owned by no theme: the innermost
+// tooltip is the theme provider's again and keeps its correction.
+test('a corrected tooltip inside a tooltip no theme owns keeps its correction', async () => {
+  const Outer = defaultTheme.SupersetThemeProvider;
+  const Inner = buildTheme(lightSeeds).SupersetThemeProvider;
+  render(
+    <ConfigProvider getPopupContainer={localPopupContainer}>
+      <Outer>
+        <Tooltip
+          open
+          placement="right"
+          title={
+            <ConfigProvider tooltip={{ className: CALLER_TOOLTIP_CLASS }}>
+              <Tooltip
+                open
+                placement="right"
+                title={
+                  <Inner>
+                    <Tooltip open placement="right" title={docsLink}>
+                      <span>innermost trigger</span>
+                    </Tooltip>
+                  </Inner>
+                }
+              >
+                <span>middle trigger</span>
+              </Tooltip>
+            </ConfigProvider>
+          }
+        >
+          <span>outer trigger</span>
+        </Tooltip>
+      </Outer>
+    </ConfigProvider>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(linkOnSurface(defaultTheme, link)).toBeGreaterThanOrEqual(
+    LINK_CONTRAST,
+  );
+});
+
+// A palette given to a nested theme while it is mounted moves that tooltip's
+// links to the page color and leaves the tooltip around it corrected.
+test('an in-place palette update inside a locally portalled popup moves one level', async () => {
+  const inner = buildTheme(lightSeeds);
+  const [outerLink, innerLink] = await renderTooltipInTooltip([
+    defaultTheme,
+    inner,
+  ]);
+  expect(sameColor(cascadedValue(innerLink, 'color'), '#ffffff')).toBe(true);
+
+  act(() => {
+    inner.setConfig({
+      token: lightSeeds,
+      components: { Tooltip: TOOLTIP_PALETTE.light },
+      algorithm: 'default',
+    } as never);
+  });
+
+  expect(
+    sameColor(cascadedValue(innerLink, 'color'), inner.theme.colorLink),
+  ).toBe(true);
+  expect(sameColor(cascadedValue(outerLink, 'color'), '#ffffff')).toBe(true);
 });
