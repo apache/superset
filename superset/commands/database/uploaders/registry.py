@@ -16,23 +16,18 @@
 # under the License.
 """Catalog and reader resolution for database file uploads."""
 
-import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, TypedDict
 
 from flask import current_app
 from marshmallow import ValidationError
-from superset_core.extensions.file_importers import ExtensionFileImporter
 
 from superset.commands.database.uploaders.base import BaseDataReader, UploadFileType
 from superset.commands.database.uploaders.columnar_reader import ColumnarReader
 from superset.commands.database.uploaders.csv_reader import CSVReader
 from superset.commands.database.uploaders.excel_reader import ExcelReader
-from superset.commands.database.uploaders.extension_reader import ExtensionDataReader
 from superset.extensions import feature_flag_manager
-from superset.extensions.context import ConcreteExtensionContext
 
 _EXTENSION_FORMATS_KEY = "file_importer_formats"
 
@@ -95,44 +90,14 @@ _UPLOAD_FORMATS: dict[str, UploadFormat] = {
 }
 
 
-def register_extension_file_importers(
-    importers: Sequence[ExtensionFileImporter], context: ConcreteExtensionContext
-) -> None:
-    """Register an entrypoint's importers together for the active app."""
+def register_extension_upload_formats(formats: dict[str, UploadFormat]) -> None:
+    """Add a bundle's namespaced upload formats to the active app."""
     registered: dict[str, UploadFormat] = current_app.extensions.setdefault(
         _EXTENSION_FORMATS_KEY, {}
     )
-    pending: dict[str, UploadFormat] = {}
-    for importer in importers:
-        if not isinstance(importer, ExtensionFileImporter):
-            raise TypeError("Expected an ExtensionFileImporter instance.")
-        if not re.fullmatch(r"[a-z][a-z0-9_.-]*", importer.id):
-            raise ValueError(f"Invalid file importer ID: {importer.id!r}")
-        if (
-            importer.id in _UPLOAD_FORMATS
-            or importer.id in registered
-            or importer.id in pending
-        ):
-            raise ValueError(f"Duplicate file importer ID: {importer.id!r}")
-        suffixes = frozenset(suffix.lower() for suffix in importer.extensions)
-        if (
-            not importer.name.strip()
-            or not suffixes
-            or any(
-                not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", suffix) for suffix in suffixes
-            )
-        ):
-            raise ValueError(
-                f"Invalid name or suffixes for file importer {importer.id!r}"
-            )
-        pending[importer.id] = UploadFormat(
-            importer.id,
-            importer.name,
-            None,
-            partial(ExtensionDataReader, importer=importer, context=context),
-            suffixes,
-        )
-    registered.update(pending)
+    if duplicates := formats.keys() & registered.keys():
+        raise ValueError(f"Duplicate file importer IDs: {sorted(duplicates)}")
+    registered.update(formats)
 
 
 def _get_extension_formats() -> dict[str, UploadFormat]:
