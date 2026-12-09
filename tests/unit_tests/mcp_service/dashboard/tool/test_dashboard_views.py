@@ -425,3 +425,16 @@ def test_chart_filters_ignore_unknown_filters_and_charts() -> None:
         },
         {**configs, REGION: {**configs[REGION], "chartsInScope": [10, 99]}},
     ) == {"10": {"filters": [{"col": "region", "op": "IN", "val": ["APAC"]}]}}
+
+
+@pytest.mark.parametrize("wanted", ["été", "ÉTÉ", " Été "])
+def test_find_view_matches_names_under_unicode_case_folding(wanted: str) -> None:
+    """Looking a view up by name uses the same folding as the duplicate check."""
+    from superset.mcp_service.dashboard.saved_views import find_view
+
+    with patch(
+        f"{HELPERS}.ListDashboardSavedViewsCommand",
+        _list_command([_view(name="Straße"), _view(uuid=OTHER_UUID, name="Été")]),
+    ):
+        assert find_view(3, None, wanted)[1].uuid == OTHER_UUID
+        assert find_view(3, None, "STRASSE")[1].uuid == VIEW_UUID

@@ -143,10 +143,11 @@ def find_view(
             wanted_uuid = UUID(view_id)
         except ValueError as ex:
             raise DashboardSavedViewNotFoundError(view_id) from ex
+    wanted_name = view_name.strip().casefold() if view_name else None
     for view in views:
         if wanted_uuid is not None and view.uuid == wanted_uuid:
             return dashboard, view
-        if view_name and view.name.strip().lower() == view_name.strip().lower():
+        if wanted_name and view.name.strip().casefold() == wanted_name:
             return dashboard, view
     raise DashboardSavedViewNotFoundError(view_id or view_name)
 

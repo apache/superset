@@ -191,3 +191,13 @@ test('isNameTaken ignores case, spacing and the view being renamed', () => {
   expect(isNameTaken(views, 'APAC weekly', 'view-1')).toBe(false);
   expect(isNameTaken(views, 'EMEA')).toBe(false);
 });
+
+test('isNameTaken folds non-ASCII case like the server', () => {
+  const views = [
+    { ...view({}), name: 'Straße' },
+    { ...view({}), id: 'view-2', name: 'Été' },
+  ];
+  expect(isNameTaken(views, 'été')).toBe(true);
+  expect(isNameTaken(views, 'STRASSE')).toBe(true);
+  expect(isNameTaken(views, 'STRASSE', 'view-1')).toBe(false);
+});

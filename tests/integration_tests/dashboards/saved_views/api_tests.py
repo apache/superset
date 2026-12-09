@@ -157,6 +157,22 @@ def test_saved_view_validation(dashboard: Dashboard, test_client, login_as) -> N
 
 
 @with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
+def test_saved_view_names_fold_non_ascii_case(
+    dashboard: Dashboard, test_client, login_as
+) -> None:
+    """Names differing only in non-ASCII case collide on every database."""
+    login_as("alpha")
+    resp = test_client.post(_url(dashboard), json={"name": "Été", "data_mask": {}})
+    assert resp.status_code == 201
+    for duplicate in ("Été", "été", "ÉTÉ"):
+        resp = test_client.post(
+            _url(dashboard), json={"name": duplicate, "data_mask": {}}
+        )
+        assert resp.status_code == 422
+        assert "name" in resp.json["message"]
+
+
+@with_feature_flags(DASHBOARD_SAVED_VIEWS=True)
 def test_saved_views_unknown_dashboard(test_client, login_as) -> None:
     login_as("alpha")
     assert test_client.get("api/v1/dashboard/9999999/saved_views/").status_code == 404

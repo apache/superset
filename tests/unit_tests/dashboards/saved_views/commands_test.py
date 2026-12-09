@@ -683,19 +683,38 @@ def test_resolve_refreshes_cached_missing_values(
     assert any(call.kwargs.get("force") for call in reader.call_args_list)
 
 
-@pytest.mark.parametrize("duplicate", ["Été", "ÉTé"])
-def test_duplicate_non_ascii_name_uses_database_folding(
+@pytest.mark.parametrize("duplicate", ["Été", "ÉTé", "été", "ÉTÉ", "STRASSE"])
+def test_duplicate_non_ascii_name_is_case_insensitive(
     dashboard: Any, as_user: Any, duplicate: str
 ) -> None:
-    """Both operands must use the database's case-folding rules."""
+    """Names collide under Unicode case folding, whatever the database's lower()."""
     from superset.commands.dashboard.saved_view.exceptions import (
         DashboardSavedViewInvalidError,
     )
 
-    _create("Été", {})
+    _create("Straße" if duplicate == "STRASSE" else "Été", {})
     with pytest.raises(DashboardSavedViewInvalidError) as excinfo:
         _create(duplicate, {})
     assert "already have a view" in str(excinfo.value.normalized_messages())
+
+
+def test_rename_to_case_folded_non_ascii_name_is_rejected(
+    dashboard: Any, as_user: Any
+) -> None:
+    """Renames use the same Unicode-aware comparison, excluding the view itself."""
+    from superset.commands.dashboard.saved_view.exceptions import (
+        DashboardSavedViewInvalidError,
+    )
+    from superset.commands.dashboard.saved_view.update import (
+        UpdateDashboardSavedViewCommand,
+    )
+
+    _create("Été", {})
+    other = _create("Autre", {})
+    with pytest.raises(DashboardSavedViewInvalidError):
+        UpdateDashboardSavedViewCommand(100, other.uuid, {"name": "été"}).run()
+    renamed = UpdateDashboardSavedViewCommand(100, other.uuid, {"name": "AUTRE"}).run()
+    assert renamed.name == "AUTRE"
 
 
 @pytest.mark.parametrize("oversized", [False, True])

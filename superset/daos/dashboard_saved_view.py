@@ -101,15 +101,22 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         name: str,
         exclude_id: int | None = None,
     ) -> bool:
-        """Whether the user has another view with this name, ignoring case."""
-        query = db.session.query(DashboardSavedView.id).filter(
+        """Whether the user has another view with this name, ignoring case.
+
+        Compare in Python: SQL ``lower()`` folds only ASCII on some databases
+        (SQLite, or a C collation), so "Été" and "été" would not match there.
+        The per-user collection is bounded, so reading its names is cheap.
+        """
+        query = db.session.query(DashboardSavedView.name).filter(
             DashboardSavedView.dashboard_id == dashboard_id,
             DashboardSavedView.user_id == user_id,
-            func.lower(DashboardSavedView.name) == func.lower(name),
         )
         if exclude_id is not None:
             query = query.filter(DashboardSavedView.id != exclude_id)
-        return query.with_for_update().first() is not None
+        folded = name.casefold()
+        return any(
+            existing.casefold() == folded for (existing,) in query.with_for_update()
+        )
 
     @staticmethod
     def clear_default(

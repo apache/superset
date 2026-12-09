@@ -151,14 +151,18 @@ export const formatSkippedValues = (values: unknown[]): string =>
     .map(value => `“${String(value)}”`)
     .join(', ');
 
+// Approximates Python's str.casefold(), which the server uses for names
+// ("Straße" and "STRASSE" are the same name).
+const foldName = (name: string): string =>
+  name.trim().toUpperCase().toLowerCase();
+
 export const isNameTaken = (
   views: SavedView[],
   name: string,
   exceptViewId?: string,
 ): boolean => {
-  const normalized = name.trim().toLowerCase();
+  const normalized = foldName(name);
   return views.some(
-    view =>
-      view.id !== exceptViewId && view.name.trim().toLowerCase() === normalized,
+    view => view.id !== exceptViewId && foldName(view.name) === normalized,
   );
 };
