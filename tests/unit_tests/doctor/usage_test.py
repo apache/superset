@@ -294,6 +294,23 @@ def test_cost_numbers(analyze: Any) -> None:
     json.dumps(summary)
 
 
+def test_totals_line_omits_empty_avoidable_clauses(analyze: Any) -> None:
+    # No avoidable misses: no clause about them, no "would be" sentence.
+    message = _checks(analyze([_hit(minutes_ago=i + 1) for i in range(30)])[0])[
+        "usage_cost"
+    ].message
+    assert "avoidable" not in message
+    assert "would be" not in message
+
+    # One avoidable miss that rounds to the same hit rate: the cost stays, the
+    # "would be X% instead of X%" sentence goes.
+    rows = [_miss(minutes_ago=100), _miss(minutes_ago=90)]
+    rows += [_hit(minutes_ago=50) for _ in range(600)]
+    message = _checks(analyze(rows)[0])["usage_cost"].message
+    assert "1 avoidable miss costs about" in message
+    assert "would be" not in message
+
+
 def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
     rows = [_miss(ms=2000.0, minutes_ago=100 + i) for i in range(30)]
     findings, _ = analyze(rows)
@@ -390,6 +407,13 @@ def test_misses_before_the_last_change_are_not_classified(analyze: Any) -> None:
         expired.message
     )
     assert "Only the 35 requests since the chart last changed at" in expired.message
+    # The 36 requests before the change are not judged: the low hit rate WARN
+    # covers the 35 since, says so, and the whole-window totals line says "all".
+    hit_rate = checks["usage_hit_rate"]
+    assert "over 35 requests (0 hits, 35 misses" in hit_rate.message
+    assert "Only the 35 requests since the chart last changed at" in hit_rate.message
+    assert "71 requests" not in hit_rate.message
+    assert "all 71 requests in the window" in checks["usage_cost"].message
 
     # No events after the change: nothing to classify at all.
     analyze.chart_info.return_value = {

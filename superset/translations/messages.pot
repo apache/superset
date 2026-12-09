@@ -98,8 +98,8 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
-msgid "%(count)s avoidable miss costs about %(cost)s; without it the hit rate would be %(target)s instead of %(rate)s."
-msgid_plural "%(count)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s."
+msgid "%(count)s avoidable miss costs about %(cost)s."
+msgid_plural "%(count)s avoidable misses cost about %(cost)s."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -369,7 +369,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
-msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss; timed misses: %(timed)s, on %(charts)s charts) and misses spent %(spent)s."
+msgid "Over %(days)s days and all %(requests)s requests in the window, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss; timed misses: %(timed)s, on %(charts)s charts) and misses spent %(spent)s."
 msgstr ""
 
 #, python-format
@@ -560,6 +560,10 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
+msgstr ""
+
+#, python-format
+msgid "Without them the hit rate would be %(target)s instead of %(rate)s."
 msgstr ""
 
 #, python-format

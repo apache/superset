@@ -90,6 +90,7 @@ class _Chart:
     legacy_async: int = 0  # async submissions older than the first marked read back
     forced: int = 0
     hit_times: list[datetime] = field(default_factory=list)
+    forced_times: list[datetime] = field(default_factory=list)
     # When each miss in misses_seen was logged.
     miss_times: list[datetime] = field(default_factory=list)
     # One (seconds since the same payload was last written, query_ms, async) per
@@ -289,6 +290,8 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
             chart.misses_seen.append((gap, event.ms, is_async))
             chart.miss_times.append(event.dttm)
         chart.forced += event.forced
+        if event.forced:
+            chart.forced_times.append(event.dttm)
         if event.dashboard_id is not None:
             chart.dashboards.add(event.dashboard_id)
         if event.user_id is not None:
@@ -390,6 +393,12 @@ def _cost(
     avoidable: list[float | None] = []
     scoped, scoped_hits = _since_change(chart, changed_on)
     requests = chart.requests if changed_on is None else scoped_hits + len(scoped)
+    scoped_async = sum(1 for _gap, _ms, is_async in scoped if is_async)
+    scoped_forced = (
+        chart.forced
+        if changed_on is None
+        else sum(1 for logged in chart.forced_times if logged > changed_on)
+    )
     for gap, ms, is_async in [] if disabled else scoped:
         # A timeout of None or 0 never expires. Async results live at least
         # GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL.
@@ -411,6 +420,10 @@ def _cost(
         "unpriced_async": unpriced,
         "scoped_hit_rate": scoped_hits / requests if requests else 0.0,
         "scoped_requests": requests,
+        "scoped_hits": scoped_hits,
+        "scoped_misses": len(scoped) - scoped_async,
+        "scoped_async": scoped_async,
+        "scoped_forced": scoped_forced,
         "target_hit_rate": (scoped_hits + len(avoidable)) / requests
         if requests
         else 0.0,
@@ -617,10 +630,12 @@ def _chart_findings(  # noqa: C901
             )
         )
 
-    if chart.requests >= min_requests and chart.hit_rate < threshold(
+    # Like the avoidable and expired findings, judge only the requests since the
+    # chart last changed: earlier ones ran under a timeout no longer in force.
+    if cost["scoped_requests"] >= min_requests and cost["scoped_hit_rate"] < threshold(
         "low_hit_rate", LOW_HIT_RATE
     ):
-        if chart.forced * 2 >= len(chart.misses_seen):
+        if cost["scoped_forced"] * 2 >= cost["scoped_misses"] + cost["scoped_async"]:
             fix = _("Most misses are forced refreshes; see the forced refresh finding.")
         elif len(chart.users) >= 5 and chart.with_payload and len(chart.payloads) <= 2:
             fix = _(
@@ -644,15 +659,16 @@ def _chart_findings(  # noqa: C901
                     "(%(hits)s hits, %(misses)s misses, %(async)s async submitted, "
                     "%(forced)s forced).",
                     chart=label,
-                    rate=f"{chart.hit_rate:.0%}",
-                    requests=chart.requests,
-                    hits=chart.effective_hits,
-                    misses=chart.misses,
-                    forced=chart.forced,
-                    **{"async": chart.async_submitted},
+                    rate=f"{cost['scoped_hit_rate']:.0%}",
+                    requests=cost["scoped_requests"],
+                    hits=cost["scoped_hits"],
+                    misses=cost["scoped_misses"],
+                    forced=cost["scoped_forced"],
+                    **{"async": cost["scoped_async"]},
                 )
                 + " "
-                + engine,
+                + engine
+                + classified,
                 fix,
                 details,
                 check="usage_hit_rate",
@@ -926,26 +942,34 @@ def analyze_usage(  # noqa: C901
     totals = _totals(charts, costs)
     if charts:
         message = _(
-            "Over %(days)s days, cache hits saved about %(saved)s of engine time "
-            "(estimate: each chart's hits x its median miss; timed misses: "
-            "%(timed)s, on %(charts)s charts) and misses spent %(spent)s.",
+            "Over %(days)s days and all %(requests)s requests in the window, cache "
+            "hits saved about %(saved)s of engine time (estimate: each chart's "
+            "hits x its median miss; timed misses: %(timed)s, on %(charts)s "
+            "charts) and misses spent %(spent)s.",
             days=f"{covered.total_seconds() / 86400:.1f}",
+            requests=totals["requests"],
             saved=_seconds(totals["saved_ms"]),
             timed=totals["timed_misses"],
             charts=totals["saved_ms_charts"],
             spent=_seconds(totals["spent_ms"]),
         )
-        message += " " + ngettext(
-            "%(count)s avoidable miss costs about %(cost)s; without it the hit "
-            "rate would be %(target)s instead of %(rate)s.",
-            "%(count)s avoidable misses cost about %(cost)s; without them the "
-            "hit rate would be %(target)s instead of %(rate)s.",
-            totals["avoidable_misses"],
-            count=totals["avoidable_misses"],
-            cost=_seconds(totals["avoidable_ms"]),
-            target=f"{totals['target_hit_rate']:.0%}",
-            rate=f"{totals['hit_rate']:.0%}",
-        )
+        if totals["avoidable_misses"]:
+            message += " " + ngettext(
+                "%(count)s avoidable miss costs about %(cost)s.",
+                "%(count)s avoidable misses cost about %(cost)s.",
+                totals["avoidable_misses"],
+                count=totals["avoidable_misses"],
+                cost=_seconds(totals["avoidable_ms"]),
+            )
+            target = f"{totals['target_hit_rate']:.0%}"
+            rate = f"{totals['hit_rate']:.0%}"
+            if target != rate:
+                message += " " + _(
+                    "Without them the hit rate would be %(target)s instead of "
+                    "%(rate)s.",
+                    target=target,
+                    rate=rate,
+                )
         if totals["unpriced_async"]:
             message += " " + ngettext(
                 "%(count)s async miss is unpriced.",

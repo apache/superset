@@ -302,9 +302,13 @@ forced refreshes well beyond what the cache timeout needs. The limits above
 Avoidable and expired misses, and the hit rate estimate in the avoidable finding, are
 classified only from events logged after the chart's last change (`changed_on`), because
 an older event ran under a timeout that is no longer the one in force. Earlier events still
-count in the per-chart hit rate and the totals line. A chart with no events after its last
-change gets neither finding, and when earlier events were left out the message says how
-many requests were classified and since when.
+count in the totals line, which covers every request in the window and says so. The low
+hit rate finding is judged like the others, from the requests since the change, and needs
+at least `min_requests` of them. A chart with no events after its last change gets none of
+these findings, and when earlier events were left out the message says how many requests
+were classified and since when. The totals line leaves out the avoidable miss sentence
+when there are none, and the "hit rate would be" sentence when it would not change the
+rounded rate.
 
 Misses that repeat within the current timeout (avoidable misses) point to evictions or
 per-user cache keys, which a longer timeout does not fix, so that finding has no action.
