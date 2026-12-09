@@ -104,6 +104,18 @@ test('renders theme selection when themes are available', () => {
   expect(screen.getByTestId('dashboard-theme-select')).toBeInTheDocument();
 });
 
+test('names the theme select and announces the selected theme', () => {
+  render(<StylingSection {...defaultProps} selectedThemeId={1} />);
+  expect(
+    screen.getByRole('combobox', { name: 'Theme: Dark Theme' }),
+  ).toBeInTheDocument();
+});
+
+test('names the theme select when no theme is selected', () => {
+  render(<StylingSection {...defaultProps} />);
+  expect(screen.getByRole('combobox', { name: 'Theme' })).toBeInTheDocument();
+});
+
 test('does not render theme selection when no themes available', () => {
   render(<StylingSection {...defaultProps} themes={[]} />);
   expect(screen.queryByTestId('dashboard-theme-field')).not.toBeInTheDocument();

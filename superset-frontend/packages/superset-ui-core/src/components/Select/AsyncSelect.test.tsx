@@ -2710,3 +2710,28 @@ test('AsyncSelect border uses colorTextTertiary for non-text contrast', async ()
     supersetTheme.colorTextTertiary,
   );
 });
+
+test('announces the selected label when the value is a primitive', async () => {
+  render(
+    <AsyncSelect
+      {...defaultProps}
+      labelInValue={false}
+      options={OPTIONS}
+      value={OPTIONS[0].value}
+    />,
+  );
+  expect(
+    await screen.findByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('announces the selected label when the value is a labeled value', async () => {
+  render(<AsyncSelect {...defaultProps} value={OPTIONS[0]} />);
+  expect(
+    await screen.findByRole('combobox', {
+      name: `${ARIA_LABEL}: ${OPTIONS[0].label}`,
+    }),
+  ).toBeInTheDocument();
+});
