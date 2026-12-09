@@ -753,6 +753,30 @@ def test_last_evaluated_sha_counts_an_in_progress_run(
     [
         HTTPError("http://api", 403, "Forbidden", {}, None),  # type: ignore
         {"message": "Not Found"},
+    ],
+)
+def test_last_evaluated_sha_checks_everything_when_runs_api_fails(
+    monkeypatch: pytest.MonkeyPatch, result: object
+) -> None:
+    """Without the run list, a replaced push could be skipped for good, so the
+    run checks everything rather than diffing from `before`."""
+    _run_env(monkeypatch)
+    api_mock = mock.MagicMock()
+    if isinstance(result, Exception):
+        api_mock.side_effect = result
+    else:
+        api_mock.return_value = result
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", api_mock)
+
+    assert (
+        change_detector.last_evaluated_sha("apache/superset", "this", "prev")
+        == change_detector.EVALUATE_ALL
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
         {"workflow_runs": []},
         # Only this run and newer ones: there is nothing earlier to cover.
         {"workflow_runs": [{"id": 501, "head_sha": "x", "conclusion": None}]},

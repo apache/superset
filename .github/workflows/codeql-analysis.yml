@@ -61,9 +61,11 @@ jobs:
   analyze:
     name: Analyze
     needs: changes
-    # Skip on PRs that touch neither code group (e.g. docs-only) so the
-    # analysis runners don't spin up. push/schedule runs always proceed:
-    # the change-detector returns "all changed" for non-PR events.
+    # Skip runs that touch neither code group (e.g. docs-only) so the
+    # analysis runners don't spin up. Scheduled runs always proceed: the
+    # change-detector returns "all changed" for them. Push runs are diffed
+    # from the last run that covered the branch, so they span any pushes
+    # whose queued runs were replaced.
     # Skipped entirely where code scanning is unavailable, since the upload
     # is this job's only product.
     if: >-

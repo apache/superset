@@ -382,11 +382,20 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
 
     Walks this workflow's push runs on the branch, newest first, and returns
     the head of the first earlier run that was not cancelled (it ran, or is
-    running, against everything up to its head). Returns `EVALUATE_ALL` when
-    every earlier run listed was cancelled: the last run that covered
-    anything is out of reach, so diffing from `before_sha` would skip the
-    replaced pushes. Falls back to `before_sha` when there are no earlier runs
-    or the API cannot answer, which is the diff a run gets without collapsing.
+    running, against everything up to its head). "Not cancelled" is taken as
+    "evaluated": a run that failed before its suites ran (a checkout or runner
+    failure) still counts as covering its head. It shows as failed on the
+    branch, and re-running it recomputes the base.
+
+    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    when the API cannot answer: either way the last run that covered anything
+    is out of reach, so diffing from `before_sha` could skip the replaced
+    pushes for good. Falls back to `before_sha` only when there are no
+    earlier runs, which is the diff a run gets without collapsing.
+
+    Re-running an old push run keeps its `push` event and ref, so it joins
+    the branch's concurrency group and can replace the newest pending run;
+    the tip then waits for the next push.
     """
     workflow_ref = os.getenv("GITHUB_WORKFLOW_REF", "")
     branch = os.getenv("GITHUB_REF_NAME", "")
@@ -401,8 +410,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     try:
         runs = fetch_files_github_api(url)["workflow_runs"]
     except (HTTPError, URLError, KeyError, TypeError, ValueError) as err:
-        print(f"Could not list earlier runs ({err}); diffing from {before_sha}")
-        return before_sha
+        print(f"Could not list earlier runs ({err}); checking everything")
+        return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
         if run.get("conclusion") == "cancelled":
