@@ -16,9 +16,10 @@
 # under the License.
 from __future__ import annotations
 
+import inspect
 from typing import Any, TYPE_CHECKING
 
-from flask import request
+from flask import current_app, request
 from flask_appbuilder import expose
 from flask_appbuilder.api import rison as parse_rison
 from flask_appbuilder.security.decorators import has_access_api
@@ -31,6 +32,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.daos.chart import ChartDAO
+from superset.daos.datasource import DatasourceDAO
 from superset.exceptions import QueryObjectValidationError
 from superset.legacy import update_time_range
 from superset.superset_typing import FlaskResponse
@@ -70,15 +72,20 @@ class Api(BaseSupersetView):
 
         raises SupersetSecurityException: If the user cannot access the resource
         """
+        raw_query_context = request.form.get("query_context")
+        if raw_query_context is None:
+            raise QueryObjectValidationError(_("query_context is required"))
         try:
-            query_context_params = json.loads(request.form["query_context"])
+            query_context_params = json.loads(raw_query_context)
         except ValueError as ex:
             raise QueryObjectValidationError(
                 _("query_context must be valid JSON")
             ) from ex
         if not isinstance(query_context_params, dict):
             raise QueryObjectValidationError(_("query_context must be a JSON object"))
-        query_context = self.get_query_context_factory().create(**query_context_params)
+        factory = self.get_query_context_factory()
+        self._validate_query_context_shape(factory, query_context_params)
+        query_context = factory.create(**query_context_params)
         query_context.raise_for_access()
         result = query_context.get_payload()
         payload_json = result["queries"]
@@ -129,6 +136,8 @@ class Api(BaseSupersetView):
             rv = []
             for time_range in time_ranges:
                 since, until = get_since_until(
+                    relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
+                    relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
                     time_range=time_range["timeRange"],
                     time_shift=time_range.get("shift"),
                 )
@@ -144,6 +153,68 @@ class Api(BaseSupersetView):
         except (ValueError, TimeRangeParseFailError, TimeRangeAmbiguousError) as error:
             error_msg = {"message": _("Unexpected time range: %(error)s", error=error)}
             return self.json_response(error_msg, 400)
+
+    @staticmethod
+    def _validate_query_context_shape(
+        factory: QueryContextFactory, params: dict[str, Any]
+    ) -> None:
+        """
+        Reject a ``query_context`` that cannot be passed to ``factory.create``.
+
+        Binding the keys against the factory signature and checking the types of
+        the required members turns user-fixable input errors into a 400 without
+        guarding the ``create`` call itself, so internal errors still surface.
+        """
+        signature = inspect.signature(factory.create)
+        try:
+            signature.bind(**params)
+        except TypeError as ex:
+            unexpected = sorted(set(params) - set(signature.parameters))
+            missing = sorted(
+                name
+                for name, parameter in signature.parameters.items()
+                if parameter.default is inspect.Parameter.empty and name not in params
+            )
+            details = []
+            if unexpected:
+                details.append(f"unexpected keys: {', '.join(unexpected)}")
+            if missing:
+                details.append(f"missing keys: {', '.join(missing)}")
+            raise QueryObjectValidationError(
+                _("query_context is invalid: %(details)s", details="; ".join(details))
+            ) from ex
+
+        datasource = params["datasource"]
+        if (
+            not isinstance(datasource, dict)
+            or "id" not in datasource
+            or not isinstance(datasource.get("type"), str)
+            or datasource["type"] not in DatasourceDAO.sources
+        ):
+            raise QueryObjectValidationError(
+                _(
+                    "query_context is invalid: %(details)s",
+                    details="datasource must be an object with an id and a valid type",
+                )
+            )
+        form_data = params.get("form_data")
+        if form_data is not None and not isinstance(form_data, dict):
+            raise QueryObjectValidationError(
+                _(
+                    "query_context is invalid: %(details)s",
+                    details="form_data must be an object",
+                )
+            )
+        queries = params["queries"]
+        if not isinstance(queries, list) or not all(
+            isinstance(query, dict) for query in queries
+        ):
+            raise QueryObjectValidationError(
+                _(
+                    "query_context is invalid: %(details)s",
+                    details="queries must be a list of objects",
+                )
+            )
 
     def get_query_context_factory(self) -> QueryContextFactory:
         if self.query_context_factory is None:

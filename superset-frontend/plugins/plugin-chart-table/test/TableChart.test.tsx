@@ -1210,7 +1210,7 @@ describe('plugin-chart-table', () => {
           <TableChart {...transformProps(testData.basic)} sticky={false} />,
         );
 
-        const firstDataRow = screen.getAllByRole('rowgroup')[1];
+        const [, firstDataRow] = screen.getAllByRole('rowgroup');
         const cells = firstDataRow.querySelectorAll('td');
         expect(cells).toHaveLength(12);
         // Date is rendered as ISO string format
@@ -1235,7 +1235,7 @@ describe('plugin-chart-table', () => {
           '1',
         );
 
-        const firstDataRow = screen.getAllByRole('rowgroup')[1];
+        const [, firstDataRow] = screen.getAllByRole('rowgroup');
         const cells = firstDataRow.querySelectorAll('td');
         expect(cells[0]).toHaveTextContent('Michael');
         expect(cells[2]).toHaveTextContent('12.346%');
@@ -1569,7 +1569,7 @@ describe('plugin-chart-table', () => {
         expect(headerRows.length).toBe(2);
 
         // Get group headers from the first row (th elements with colSpan > 1 or group headers)
-        const groupHeaderRow = headerRows[0];
+        const [groupHeaderRow] = headerRows;
         const groupHeaders = groupHeaderRow.querySelectorAll('th');
 
         // Extract group header text content (filter out empty placeholder headers)
@@ -1802,7 +1802,7 @@ describe('plugin-chart-table', () => {
 
         // Row 2 should have a cell bar in value4 column (value: 100)
         const row2Cells = rows[1].querySelectorAll('td');
-        const value4Cell = row2Cells[4]; // 5th column (0-indexed)
+        const [, , , , value4Cell] = row2Cells; // 5th column (0-indexed)
         const value4Bar = value4Cell.querySelector('div.cell-bar');
         expect(value4Bar).toBeTruthy();
       });
@@ -1832,6 +1832,87 @@ describe('plugin-chart-table', () => {
         );
 
         expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+      });
+
+      test('render color with two conditions joined by AND', () => {
+        render(
+          ProviderWrapper({
+            children: (
+              <TableChart
+                {...transformProps({
+                  ...testData.advanced,
+                  rawFormData: {
+                    ...testData.advanced.rawFormData,
+                    conditional_formatting: [
+                      {
+                        colorScheme: '#ACE1C4',
+                        column: 'name',
+                        operator: 'begins with',
+                        targetValue: 'M',
+                        additionalCondition: {
+                          column: 'sum__num',
+                          operator: '>',
+                          targetValue: 100000,
+                        },
+                      },
+                    ],
+                  },
+                })}
+              />
+            ),
+          }),
+        );
+
+        expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Maria')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+        expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgba(0, 0, 0, 0)',
+        );
+      });
+
+      test('render color with two conditions joined by OR', () => {
+        render(
+          ProviderWrapper({
+            children: (
+              <TableChart
+                {...transformProps({
+                  ...testData.advanced,
+                  rawFormData: {
+                    ...testData.advanced.rawFormData,
+                    conditional_formatting: [
+                      {
+                        colorScheme: '#ACE1C4',
+                        column: 'name',
+                        operator: 'begins with',
+                        targetValue: 'J',
+                        conditionJoin: 'OR',
+                        additionalCondition: {
+                          column: 'sum__num',
+                          operator: '<',
+                          targetValue: 20000,
+                        },
+                      },
+                    ],
+                  },
+                })}
+              />
+            ),
+          }),
+        );
+
+        expect(getComputedStyle(screen.getByText('Joe')).background).toBe(
+          'rgb(172, 225, 196)',
+        );
+        expect(getComputedStyle(screen.getByText('Maria')).background).toBe(
           'rgb(172, 225, 196)',
         );
         expect(getComputedStyle(screen.getByText('Michael')).background).toBe(
@@ -2563,7 +2644,7 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        const firstCallArg = crossFilterCall![0];
+        const [firstCallArg] = crossFilterCall!;
         // Should set the filter
         expect(firstCallArg.filterState.filters).toEqual({
           name: ['Michael'],
@@ -2606,17 +2687,27 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState !== undefined,
         );
         expect(clearCall).toBeDefined();
-        const secondCallArg = clearCall![0];
+        const [secondCallArg] = clearCall!;
         // Should clear the filter
         expect(secondCallArg.filterState.filters).toBeNull();
         expect(secondCallArg.extraFormData.filters).toEqual([]);
       });
 
-      test('clicking a temporal numeric-string cell emits numeric cross-filter values', () => {
+      const clickTemporalNumericStringCell = (queryMode: QueryMode) => {
         const setDataMask = jest.fn<void, [DataMask]>();
         const timestamp = 1777248000000;
         const props = transformProps({
           ...testData.basic,
+          rawFormData: {
+            ...testData.basic.rawFormData,
+            query_mode: queryMode,
+            all_columns:
+              queryMode === QueryMode.Raw ? ['install_date'] : undefined,
+            groupby:
+              queryMode === QueryMode.Aggregate ? ['install_date'] : undefined,
+            time_grain_sqla: TimeGranularity.MONTH,
+            temporal_columns_lookup: { install_date: true },
+          },
           hooks: { setDataMask },
           emitCrossFilters: true,
         });
@@ -2651,11 +2742,26 @@ describe('plugin-chart-table', () => {
           call => call[0].filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        expect(crossFilterCall?.[0].extraFormData?.filters).toEqual([
+        return crossFilterCall?.[0].extraFormData?.filters;
+      };
+
+      test('includes grain for an aggregated physical temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Aggregate)).toEqual([
           {
             col: 'install_date',
             op: 'IN',
-            val: [timestamp],
+            val: [1777248000000],
+            grain: TimeGranularity.MONTH,
+          },
+        ]);
+      });
+
+      test('omits grain for a raw temporal column', () => {
+        expect(clickTemporalNumericStringCell(QueryMode.Raw)).toEqual([
+          {
+            col: 'install_date',
+            op: 'IN',
+            val: [1777248000000],
           },
         ]);
       });
@@ -2692,7 +2798,7 @@ describe('plugin-chart-table', () => {
           (call: any[]) => call[0]?.filterState?.filters,
         );
         expect(crossFilterCall).toBeDefined();
-        const firstCallArg = crossFilterCall![0];
+        const [firstCallArg] = crossFilterCall!;
 
         // Now re-render with the filters from the first click
         // This simulates what happens via Redux in the real app
@@ -2806,7 +2912,7 @@ describe('plugin-chart-table', () => {
           metrics: ['sum__num'],
         };
 
-        const { data } = testData.basic.queriesData[0];
+        const [{ data }] = testData.basic.queriesData;
         const totalBeforeFilter = data.reduce(
           (sum, row) => sum + Number(row.sum__num || 0),
           0,
@@ -3438,8 +3544,8 @@ describe('plugin-chart-table', () => {
       fireEvent.click(cell);
 
       expect(setDataMask).toHaveBeenCalled();
-      const lastCall =
-        setDataMask.mock.calls[setDataMask.mock.calls.length - 1][0];
+      const [lastCall] =
+        setDataMask.mock.calls[setDataMask.mock.calls.length - 1];
       const { filters } = lastCall.extraFormData;
       expect(filters).toHaveLength(1);
       // Should emit the original column name, not the label
@@ -3924,51 +4030,83 @@ describe('Drill-to-Detail Temporal Range Logic', () => {
     });
     render(<TableChart {...props} sticky={false} />);
 
-    const tbody = screen.getAllByRole('rowgroup')[1];
+    const [, tbody] = screen.getAllByRole('rowgroup');
     fireEvent.contextMenu(tbody.querySelectorAll('td')[0]);
 
-    const [, , { drillToDetail }] = onContextMenu.mock.calls[0];
-    return drillToDetail.find((f: any) => f.col === '__timestamp');
+    const [[, , { drillToDetail, drillBy }]] = onContextMenu.mock.calls;
+    return {
+      drillToDetail: drillToDetail.find((f: any) => f.col === '__timestamp'),
+      drillBy: drillBy.filters.find((f: any) => f.col === '__timestamp'),
+    };
   };
 
   test('uses TEMPORAL_RANGE for monthly grain', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+    );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toContain(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toContain(
       '2020-01-01T12:34:56.000Z : 2020-02-01T00:00:00.000Z',
     );
   });
 
+  test('includes the selected grain in temporal drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(TimeGranularity.MONTH);
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({
+        col: '__timestamp',
+        op: '==',
+        grain: TimeGranularity.MONTH,
+      }),
+    );
+  });
+
   test('uses the full bucket for week ending sunday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SUNDAY,
       '2020-01-05T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-30T00:00:00.000Z : 2020-01-06T00:00:00.000Z',
     );
   });
 
   test('uses the full bucket for week ending saturday grain', () => {
-    const filter = renderChartAndOpenContextMenu(
+    const { drillToDetail } = renderChartAndOpenContextMenu(
       TimeGranularity.WEEK_ENDING_SATURDAY,
       '2020-01-04T00:00:00',
     );
 
-    expect(filter.op).toBe('TEMPORAL_RANGE');
-    expect(filter.val).toBe(
+    expect(drillToDetail.op).toBe('TEMPORAL_RANGE');
+    expect(drillToDetail.val).toBe(
       '2019-12-29T00:00:00.000Z : 2020-01-05T00:00:00.000Z',
     );
   });
 
   test('correctly handles NULL values by emitting IS NULL instead of 1970 timestamp', () => {
-    const filter = renderChartAndOpenContextMenu(TimeGranularity.MONTH, null);
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
 
-    expect(filter.op).toBe('IS NULL');
-    expect(filter.val).toBeNull();
+    expect(drillToDetail.op).toBe('IS NULL');
+    expect(drillToDetail.val).toBeNull();
+  });
+
+  test('does not attach grain to null drill-by filters', () => {
+    const { drillBy } = renderChartAndOpenContextMenu(
+      TimeGranularity.MONTH,
+      null,
+    );
+
+    expect(drillBy).toEqual(
+      expect.objectContaining({ col: '__timestamp', op: 'IS NULL' }),
+    );
+    expect(drillBy).not.toHaveProperty('grain');
   });
 });
 

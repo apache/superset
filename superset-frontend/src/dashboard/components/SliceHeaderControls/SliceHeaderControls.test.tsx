@@ -371,6 +371,27 @@ test('Should "export full CSV" for ag-grid table', async () => {
   expect(props.exportFullCSV).toHaveBeenCalledWith(371);
 });
 
+test.each([
+  ['Export to full .CSV', 'exportFullCSV'],
+  ['Export to full Excel', 'exportFullXLSX'],
+] as const)('Tree mode offers %s with children', async (label, exportHook) => {
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = createProps(VizType.TableAgGrid);
+  props.formData = {
+    ...props.formData,
+    viz_type: VizType.TableAgGrid,
+    query_mode: 'tree',
+  };
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(await screen.findByText(label));
+  expect(props[exportHook]).toHaveBeenCalledWith(371);
+});
+
 test('Should not show export full CSV if report is not table', async () => {
   (global as any).featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
@@ -1111,6 +1132,99 @@ test('Should show single cached query tooltip with timestamp', async () => {
   expect(await screen.findByText(/Cached/)).toBeInTheDocument();
 });
 
+test('Should show when a cached query expires', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  // 5 minutes already elapsed, so 2 hours remain.
+  props.cacheTimeout = [2 * 3600 + 5 * 60];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, expires in 2 hours'),
+  ).toBeInTheDocument();
+});
+
+test('Should say no expiry is set when the cache timeout is 0', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+  props.cacheTimeout = [0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText('Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test('Should show the expiry per query when queries differ', async () => {
+  const props = createProps(VizType.Table);
+  props.isCached = [true, true];
+  props.cachedDttm = [
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+  ];
+  props.cacheTimeout = [2 * 3600 + 5 * 60, 0];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(
+    await screen.findByText(
+      'Query 1: Cached 5 minutes ago, expires in 2 hours',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('Query 2: Cached 5 minutes ago, no expiry set'),
+  ).toBeInTheDocument();
+});
+
+test.each([
+  ['unknown', [null]],
+  ['not passed', undefined],
+])(
+  'Should not show an expiry when the cache timeout is %s',
+  async (_case, cacheTimeout) => {
+    const props = createProps();
+    props.isCached = [true];
+    props.cachedDttm = [new Date(Date.now() - 5 * 60 * 1000).toISOString()];
+    props.cacheTimeout = cacheTimeout;
+    props.updatedDttm = null;
+
+    renderWrapper(props);
+    await openMenu();
+
+    await userEvent.hover(screen.getByText('Force refresh'));
+    expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+    expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+  },
+);
+
+test('Should not show an expiry once the cached result has already expired', async () => {
+  const props = createProps();
+  props.isCached = [true];
+  props.cachedDttm = [new Date(Date.now() - 2 * 3600 * 1000).toISOString()];
+  props.cacheTimeout = [3600];
+  props.updatedDttm = null;
+
+  renderWrapper(props);
+  await openMenu();
+
+  await userEvent.hover(screen.getByText('Force refresh'));
+  expect(await screen.findByText(/Cached/)).toBeInTheDocument();
+  expect(screen.queryByText(/expires/)).not.toBeInTheDocument();
+});
+
 test('Should show multiple per-query tooltips when all queries are fetched', async () => {
   const cachedDttm1 = '';
   const cachedDttm2 = '';
@@ -1201,6 +1315,34 @@ test('A Big Number chart offers image exports only, without CSV, Excel or PDF', 
   expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
   expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
   expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+});
+
+test('Exit fullscreen is a named button that works from the keyboard', async () => {
+  const props = { ...createProps(), isFullSize: true };
+  renderWrapper(props);
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  exitButton.focus();
+  expect(exitButton).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(props.handleToggleFullSize).toHaveBeenCalledTimes(1);
+});
+
+test('Download menu icons do not add to the menu item names', async () => {
+  renderWrapper(createProps());
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  expect(
+    await screen.findByRole('menuitem', { name: 'Export to .CSV' }),
+  ).toBeInTheDocument();
+});
+
+test('Exit fullscreen keeps the bare icon footprint and leaves More Options in place', () => {
+  renderWrapper({ ...createProps(), isFullSize: true });
+  const exitButton = screen.getByRole('button', { name: 'Exit fullscreen' });
+  expect(exitButton).toHaveStyle({ padding: '0px', color: 'inherit' });
+  // Superset's Button adds a left margin to a .superset-button that follows
+  // another one, which would push the More Options trigger to the right.
+  expect(exitButton).not.toHaveClass('superset-button');
 });
 
 test('menu strings the viewer reads use the displayed name', async () => {

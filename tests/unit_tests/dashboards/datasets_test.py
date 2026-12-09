@@ -42,7 +42,12 @@ from superset.dashboards.api import (
 from superset.dashboards.schemas import DashboardDatasetSchema
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
-from superset.models.dashboard import Dashboard, saved_chart_display_labels
+from superset.models.dashboard import (
+    _saved_semantic_member_references,
+    _semantic_view_display_labels,
+    Dashboard,
+    saved_chart_display_labels,
+)
 from superset.models.embedded_dashboard import EmbeddedDashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import (
@@ -1915,6 +1920,82 @@ def test_chart_display_labels_exclude_hidden_table_controls(
     }
 
 
+@pytest.mark.parametrize(
+    "query_mode, expected",
+    [
+        ("aggregate", {"region": "Region", "revenue": "Revenue"}),
+        ("raw", {"metro": "Metro area"}),
+    ],
+)
+def test_table_v2_display_labels_ignore_retained_tree_mirrors(
+    query_mode: str, expected: dict[str, str]
+) -> None:
+    """dormant Tree settings do not change Aggregate/Raw display labels."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode=query_mode,
+        all_columns=["metro"],
+        groupby=["region"],
+        metrics=["revenue"],
+        tree_columns=["cost_center"],
+        tree_metrics=["margin"],
+        tree_orderby=[["cost_center", True]],
+    )
+    chart.viz_type = "ag-grid-table"
+    assert saved_chart_display_labels(table, chart) == expected
+
+
+def test_tree_mode_display_labels_use_all_level_mirrors() -> None:
+    """child display labels come from Tree mirrors, not dormant controls."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode="tree",
+        tree_columns=["region", "metro"],
+        groupby=["cost_center"],
+        all_columns=["cost_center"],
+        metrics=["revenue"],
+    )
+    chart.viz_type = "ag-grid-table"
+    assert saved_chart_display_labels(table, chart) == {
+        "region": "Region",
+        "metro": "Metro area",
+    }
+    assert (
+        table._active_display_form_data({"query_mode": "tree"}, "ag-grid-table") == {}
+    )
+
+
+@pytest.mark.parametrize("query_context_present", [False, True])
+def test_data_for_slices_includes_tree_child_column_labels(
+    query_context_present: bool,
+) -> None:
+    """Include child columns that the parent page query does not select."""
+    table = _labelled_table()
+    chart = _chart(
+        11,
+        table,
+        query_mode="tree",
+        levels=[{"columns": ["region"]}, {"columns": ["metro"]}],
+        tree_columns=["region", "metro"],
+    )
+    chart.viz_type = "ag-grid-table"
+    if query_context_present:
+        chart.query_context = json.dumps({"queries": [{"columns": ["region"]}]})
+
+    data = table.data_for_slices([chart])
+
+    assert data["verbose_map"] == {
+        "__timestamp": "Time",
+        "region": "Region",
+        "metro": "Metro area",
+    }
+    assert {column["column_name"] for column in data["columns"]} == {"region", "metro"}
+
+
 @pytest.mark.parametrize("model_viz_type", [None, "tree_chart", "table"])
 def test_chart_display_labels_share_saved_viz_type_resolution(
     model_viz_type: str | None,
@@ -1967,3 +2048,327 @@ def test_chart_display_labels_include_explicit_tooltip_columns() -> None:
         "region": "Region",
         "metro": "Metro area",
     }
+
+
+def _semantic_chart(chart_id: int, view: SemanticView, **params: Any) -> Slice:
+    """A saved member chart on the semantic ``view``."""
+    chart: Slice = Slice(
+        id=chart_id,
+        slice_name=f"Chart {chart_id}",
+        datasource_id=view.id,
+        datasource_type="semantic_view",
+        viz_type="table",
+        params=json.dumps(params),
+    )
+    chart.semantic_view = view
+    return chart
+
+
+def test_dashboard_datasets_guest_gets_semantic_labels_for_saved_members(
+    client: Any, full_api_access: None, semantic_view: SemanticView
+) -> None:
+    """A guest sees labels for the members its charts save, and nothing else."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        call: _DatasetsCall = _get_datasets(client, dashboard)
+
+    assert call.response.status_code == 200
+    [dataset] = call.response.json["result"]
+    assert dataset["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+    assert dataset["uid"] == f"{semantic_view.id}__semantic_view"
+    for key in (*DASHBOARD_DATASET_INACCESSIBLE_FIELDS, *GUEST_REDACTED_FIELDS):
+        assert key not in dataset
+    body: str = call.response.get_data(as_text=True)
+    # Unselected members, provider identity and layer names never leak.
+    for hidden in (
+        "Order date",
+        "order_date",
+        "Order count",
+        "order_count",
+        "SUM(orders.amount)",
+        "Date of the order",
+        # Selected members' definitions, descriptions and formats stay hidden.
+        "products.category",
+        "Product category",
+        "$,.2f",
+    ):
+        assert hidden not in body
+    assert "semantic_view_uid_123" not in body
+    assert "Test Layer" not in body
+
+
+def test_dashboard_datasets_guest_semantic_labels_ignore_query_context_members(
+    semantic_view: SemanticView,
+) -> None:
+    """A member only the stored query context names gets no label."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.query_context = json.dumps(
+        {
+            "queries": [
+                {
+                    "columns": ["category", "order_date"],
+                    "metrics": ["revenue", "order_count"],
+                }
+            ]
+        }
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+@pytest.mark.parametrize(
+    "token_dashboard, allowlist",
+    [
+        pytest.param(DASHBOARD_UUID, [1], id="dataset-allowlist"),
+        pytest.param(OTHER_DASHBOARD_UUID, None, id="other-dashboard-token"),
+    ],
+)
+def test_dashboard_datasets_guest_without_view_grant_gets_no_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    token_dashboard: str,
+    allowlist: list[int] | None,
+) -> None:
+    """A guest who cannot query the view gets no labels and starts no provider.
+
+    A token allowlist is dataset-id space, so a semantic chart under one fails
+    closed, as chart access does, even when the view's id is listed.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(token_dashboard, allowlist)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "rule_dataset, labelled",
+    [
+        pytest.param(None, False, id="unscoped-rule"),
+        pytest.param("1", False, id="rule-on-view-id"),
+        pytest.param("99", True, id="rule-on-other-dataset"),
+    ],
+)
+def test_dashboard_datasets_guest_rls_on_view_withholds_semantic_labels(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    rule_dataset: str | None,
+    labelled: bool,
+) -> None:
+    """Guest row rules make the view unqueryable, so it gets no labels either."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    guest: GuestUser = _guest(DASHBOARD_UUID)
+    guest.rls = [{"dataset": rule_dataset, "clause": "1 = 0"}]
+
+    with _as_guest(guest):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert ("chart_display_labels" in payload) is labelled
+    if not labelled:
+        mock_implementation.get_dimensions.assert_not_called()
+
+
+def test_dashboard_datasets_guest_labels_only_members_guest_may_request(
+    semantic_view: SemanticView,
+) -> None:
+    """A saved display control the guest query check rejects gets no label."""
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        # A retained control the guest chart-data check does not admit.
+        metric_2="order_count",
+        groupby=["category"],
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_dashboard_datasets_guest_labels_members_only_in_their_saved_role(
+    semantic_view: SemanticView,
+) -> None:
+    """A name saved in the other member role is not requestable, so unlabelled.
+
+    ``x`` is a metric control and ``groupby`` a column control. A dimension
+    saved under ``x`` and a metric saved under ``groupby`` cannot be requested
+    in those roles, so neither gets a label.
+    """
+    chart: Slice = _semantic_chart(
+        12,
+        semantic_view,
+        metrics=["revenue"],
+        groupby=["category", "order_count"],
+        x="order_date",
+    )
+    chart.viz_type = "echarts_timeseries_bar"
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_dashboard_datasets_guest_labels_pivot_members_from_stored_query(
+    semantic_view: SemanticView,
+) -> None:
+    """Members a guest requests through the stored query context get labels."""
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupbyRows=["category"], metrics=["revenue"]
+    )
+    chart.viz_type = "pivot_table_v2"
+    chart.query_context = json.dumps(
+        {"queries": [{"columns": ["category"], "metrics": ["revenue"]}]}
+    )
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["chart_display_labels"] == {
+        "12": {"category": "Category", "revenue": "Total revenue"}
+    }
+
+
+def test_semantic_member_references_use_exact_column_references() -> None:
+    """Exact column references and dotted names count; adhoc items do not."""
+    chart: Slice = Slice(
+        id=12,
+        datasource_id=1,
+        datasource_type="semantic_view",
+        viz_type="echarts_timeseries_bar",
+        params=json.dumps(
+            {
+                "x_axis": {
+                    "label": "order_date",
+                    "sqlExpression": "order_date",
+                    "columnType": "BASE_AXIS",
+                },
+                "groupby": [
+                    "CUSTOMERS.REGION",
+                    {"label": "x", "sqlExpression": "UPPER(x)"},
+                ],
+                "metrics": [
+                    "revenue",
+                    {"expressionType": "SQL", "sqlExpression": "SUM(1)"},
+                ],
+            }
+        ),
+    )
+    assert _saved_semantic_member_references(chart) == (
+        {"order_date", "CUSTOMERS.REGION"},
+        {"revenue"},
+    )
+
+
+def test_semantic_view_display_labels_mirror_verbose_map_precedence() -> None:
+    """A dimension shadows a same-named metric, as in the full verbose map."""
+    view: MagicMock = MagicMock(spec=SemanticView)
+    view.metrics = [
+        MagicMock(metric_name="shared", verbose_name="Metric label"),
+        MagicMock(metric_name="labelled", verbose_name="Shared both"),
+        MagicMock(metric_name="plain", verbose_name=None),
+        MagicMock(metric_name="revenue", verbose_name="Revenue"),
+    ]
+    view.columns = [
+        MagicMock(column_name="shared", verbose_name=None),
+        MagicMock(column_name="labelled", verbose_name="Dimension label"),
+    ]
+    assert _semantic_view_display_labels(view) == (
+        {"labelled": "Dimension label"},
+        {"revenue": "Revenue"},
+    )
+
+
+def test_dashboard_datasets_guest_semantic_provider_failure_keeps_identity(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """A discovery fault omits labels but keeps the chart's identity payload."""
+    chart: Slice = _semantic_chart(12, semantic_view, groupby=["category"])
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+    mock_implementation.get_dimensions.side_effect = RuntimeError("secret://dsn")
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert payload["name"] == "Orders View"
+    assert "chart_display_labels" not in payload
+    assert "secret" not in json.dumps(payload)
+
+
+def test_dashboard_datasets_guest_chart_without_members_starts_no_provider(
+    semantic_view: SemanticView, mock_implementation: MagicMock
+) -> None:
+    """No saved display member means no provider discovery for labels."""
+    chart: Slice = _semantic_chart(12, semantic_view)
+    dashboard: Dashboard = _embedded_dashboard(17, [chart])
+
+    with _as_guest(_guest(DASHBOARD_UUID)):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    mock_implementation.get_dimensions.assert_not_called()
+    mock_implementation.get_metrics.assert_not_called()
+
+
+@pytest.mark.parametrize("can_access_datasource", [True, False])
+def test_dashboard_datasets_non_guest_semantic_labels_unchanged(
+    semantic_view: SemanticView,
+    mock_implementation: MagicMock,
+    can_access_datasource: bool,
+) -> None:
+    """Non-guests keep the full verbose map or, without access, get no labels.
+
+    Member labels without view access are for embedded guests only, so a chart
+    viewer gets none from this path, as before.
+    """
+    chart: Slice = _semantic_chart(
+        12, semantic_view, groupby=["category"], metrics=["revenue"]
+    )
+    chart.viewers = [_viewer(1)]
+    dashboard: Dashboard = Dashboard(id=17, slices=[chart])
+
+    with _as_regular_user(
+        can_access_datasource=can_access_datasource,
+        viewer_of=lambda resource: resource is chart,
+    ):
+        [(_, payload)] = dashboard.datasets_trimmed_for_slices()
+
+    assert "chart_display_labels" not in payload
+    if can_access_datasource:
+        assert payload["verbose_map"]["category"] == "Category"
+    else:
+        assert "verbose_map" not in payload
+        mock_implementation.get_dimensions.assert_not_called()
