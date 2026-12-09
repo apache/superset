@@ -116,6 +116,66 @@ const sidebars = {
     },
     {
       type: 'category',
+      label: 'Architectural Knowledge',
+      collapsed: true,
+      link: { type: 'doc', id: 'knowledge/index' },
+      items: [
+        'knowledge/glossary',
+        {
+          type: 'category',
+          label: 'Domains',
+          collapsed: true,
+          link: { type: 'doc', id: 'knowledge/domains/index' },
+          items: [
+            {
+              type: 'category',
+              label: 'Dashboards',
+              collapsed: true,
+              link: { type: 'doc', id: 'knowledge/domains/dashboards/index' },
+              items: [
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/metadata-updates',
+                  label: 'Metadata updates',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/chart-membership',
+                  label: 'Chart membership',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/layout-precedence',
+                  label: 'Layout precedence',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/layout-repair',
+                  label: 'Layout repair',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/hydration',
+                  label: 'Hydration',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/native-filter-scope',
+                  label: 'Native filter scope',
+                },
+                {
+                  type: 'doc',
+                  id: 'knowledge/domains/dashboards/import-identity',
+                  label: 'Import identity',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'category',
       label: 'UI Components',
       collapsed: true,
       items: [
