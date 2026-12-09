@@ -183,17 +183,34 @@ const PERMALINK_URL = 'http://localhost/superset/explore/p/k1/';
 const CHART_DATA_ENDPOINT = 'glob:*/api/v1/chart/data*';
 const SHARE_ERROR_TEXT = 'Sorry, something went wrong. Try again later.';
 const SEEDED_CHART_STATE = { sorting: [{ id: 'age', desc: true }] };
+// The Share submenu is only offered to users holding can_share_chart.
+const SHARE_USER = {
+  userId: 1,
+  username: 'sharer',
+  permissions: {},
+  roles: { Gamma: [['can_share_chart', 'Superset']] },
+};
+// Holds both permissions, for tests that need Share and "View query" offered.
+const SHARE_AND_VIEW_QUERY_USER = {
+  ...SHARE_USER,
+  roles: {
+    Gamma: [
+      ['can_share_chart', 'Superset'],
+      ['can_view_query', 'Dashboard'],
+    ],
+  },
+};
 
 // Redux store whose explore slice carries a persisted chart state for the
 // chart the header renders, so the permalink payload has a chartState to send.
 const createShareStore = () =>
   createStore(
     {
+      user: SHARE_AND_VIEW_QUERY_USER,
       explore: {
         slice: { slice_id: 318 },
         chartStates: { 318: { state: SEEDED_CHART_STATE } },
       },
-      user: VIEW_QUERY_USER,
     },
     reducerIndex,
   );
@@ -971,7 +988,10 @@ test('Should open a menu', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
-      initialState: { ...EDIT_PROPERTIES_INITIAL_STATE, user: VIEW_QUERY_USER },
+      initialState: {
+        ...EDIT_PROPERTIES_INITIAL_STATE,
+        user: SHARE_AND_VIEW_QUERY_USER,
+      },
     });
 
     await userEvent.click(screen.getByLabelText('Menu actions trigger'));
@@ -1058,6 +1078,7 @@ test('Should open share submenu', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
+      initialState: { user: SHARE_USER },
     });
 
     await userEvent.click(screen.getByLabelText('Menu actions trigger'));
