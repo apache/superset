@@ -91,6 +91,57 @@ def test_boxplot_tukey_constant_group_keeps_equal_whiskers():
     assert row["m__outliers"] == []
 
 
+def test_boxplot_tukey_all_null_nullable_group():
+    """An all-null group in a nullable-dtype column (Float64, as produced
+    by the semantic-layer cache) has NA whisker selections, so the
+    quartile clamp must not compare against them. The group keeps the
+    NA statistics it has always had instead of raising a TypeError from
+    the NA comparison."""
+    df = boxplot(
+        df=DataFrame(
+            {
+                "g": ["x", "x"],
+                "m": pd.array([None, None], dtype="Float64"),
+            }
+        ),
+        groupby=["g"],
+        whisker_type=PostProcessingBoxplotWhiskerType.TUKEY,
+        metrics=["m"],
+    )
+    row = df.iloc[0]
+    assert row["m__count"] == 0
+    for column in ("m__q1", "m__q3", "m__max", "m__min"):
+        assert pd.isna(row[column])
+    assert row["m__outliers"] == []
+
+
+def test_boxplot_tukey_mixed_with_all_null_nullable_group():
+    """An all-null group must not take down the whole chart: a frame with
+    a normal group alongside an all-null nullable-dtype group computes
+    the normal group's statistics and NA statistics for the null group."""
+    df = boxplot(
+        df=DataFrame(
+            {
+                "g": ["a", "a", "a", "b", "b"],
+                "m": pd.array([1.0, 2.0, 3.0, None, None], dtype="Float64"),
+            }
+        ),
+        groupby=["g"],
+        whisker_type=PostProcessingBoxplotWhiskerType.TUKEY,
+        metrics=["m"],
+    )
+    normal, null_group = df.iloc[0], df.iloc[1]
+    assert normal["m__q1"] == 1.5
+    assert normal["m__q3"] == 2.5
+    assert normal["m__max"] == 3.0
+    assert normal["m__min"] == 1.0
+    assert normal["m__outliers"] == []
+    assert null_group["m__count"] == 0
+    for column in ("m__q1", "m__q3", "m__max", "m__min"):
+        assert pd.isna(null_group[column])
+    assert null_group["m__outliers"] == []
+
+
 def test_boxplot_mean_median_no_future_warning():
     """mean/median must be passed as strings (not np.mean/np.median) to
     GroupBy.agg, else pandas raises a FutureWarning. Also verify the values
