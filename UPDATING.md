@@ -24,17 +24,31 @@ assists people when migrating to a new version.
 
 ## Next
 
-- With `ALLOW_ADHOC_SUBQUERY` enabled, a sub-query in an embedded (guest)
-  user's chart custom SQL (a SQL metric, SQL column, filter, or custom
-  WHERE/HAVING clause) may read only the chart's own dataset table. Other tables,
-  sources produced by table functions (except Snowflake `FLATTEN`,
-  `SPLIT_TO_TABLE`, `STRTOK_SPLIT_TO_TABLE`, `GENERATOR` and Hive or Spark
-  `LATERAL VIEW EXPLODE` over the chart's own data), tables named outside a
-  sub-query's `FROM` clause, and tables whose name is computed when the query
-  runs (such as `IDENTIFIER()` given anything but one plain name, in any part of
-  the table's name) are refused for guests. Embedded charts whose custom
-  SQL reads other tables this way fail with a table access error; move that
-  logic into the dataset. Other users are not affected.
+- With `ALLOW_ADHOC_SUBQUERY` enabled, a sub-query in a chart's custom SQL (a
+  SQL metric, SQL column, filter, or custom WHERE/HAVING clause, in a saved chart
+  as well as in Explore) may now read a table other than the chart's own dataset
+  table only if that table is a physical dataset the user can access. The
+  dataset's row level security applies to what the sub-query reads. The following
+  are refused, even for users with access to the whole database:
+  - tables that are not registered as a physical dataset;
+  - sources produced by table functions, such as Snowflake
+    `TABLE(<function>(...))`, a PostgreSQL function in `FROM` or MSSQL
+    `CROSS APPLY`. Snowflake `FLATTEN`, `SPLIT_TO_TABLE`, `STRTOK_SPLIT_TO_TABLE`
+    and `GENERATOR` (unquoted, with no sub-query in their arguments) and Hive or
+    Spark `LATERAL VIEW EXPLODE` are still allowed;
+  - a table named outside a sub-query's `FROM` clause, such as in a function's
+    argument or, on ClickHouse, as `x IN table` (write `x IN (SELECT ...)`);
+  - a table whose name is computed when the query runs, such as `IDENTIFIER()`
+    given anything but one plain name, in any part of the table's name (write
+    the name, or `IDENTIFIER('<name>')`);
+  - unqualified tables when the chart's dataset has no schema and the database
+    resolves them through a search path; qualify them with their schema.
+
+  Owning a dataset is not enough without a grant. Embedded (guest) users may
+  read only the chart's own dataset table. Calculated columns and metrics saved
+  on a dataset are not checked against the viewer, as before. Charts using such
+  sub-queries fail with a table access error, for admins too; registering the
+  tables as datasets and granting access to them restores those charts.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal

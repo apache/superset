@@ -5494,6 +5494,8 @@ def test_process_sql_expression_rejects_disallowed_table(
     _patch_disallowed(
         mocker, tables={"postgresql": {"pg_authid", "pg_shadow", "pg_stat_activity"}}
     )
+    # The denylist applies even to a user who may read the table.
+    mocker.patch("superset.models.helpers.authorize_subquery_tables")
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLTableException) as exc_info:
         table._process_sql_expression(

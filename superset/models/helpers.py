@@ -160,6 +160,7 @@ from superset.jinja_context import (
 )
 from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
+    folds_unquoted_object_names,
     is_constant_expression,
     sanitize_clause,
     SQLScript,
@@ -213,6 +214,7 @@ from superset.utils.dates import (
 )
 from superset.utils.rls import (
     apply_rls,
+    find_datasets,
     get_catalog_reference_schema,
     get_disallowed_tables,
     get_predicates_for_table,
@@ -849,6 +851,62 @@ def get_other_tables(
     return others
 
 
+def _authorize_function_sources(sources: Iterable[str]) -> None:
+    """
+    Refuse sources produced by a function: what they read is not a dataset, and
+    cannot be listed. Guests are refused without the SQL being repeated to them.
+    """
+    if not (unique := sorted(set(sources))):
+        return
+    if security_manager.is_guest_user():
+        message = _("Custom SQL cannot read from table functions here.")
+    else:
+        message = _("Custom SQL can read only datasets, not %(sources)s.") % {
+            "sources": ", ".join(unique)
+        }
+    raise SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message=message,
+            level=ErrorLevel.WARNING,
+        )
+    )
+
+
+def _is_accessible_dataset_table(
+    database: Database, table: Table, default_catalog: str | None
+) -> bool:
+    """
+    Whether ``table`` is a physical dataset the user can access, by the access
+    check of the dataset itself. The datasets are found the way row level
+    security finds the ones whose rules apply to the table (``find_datasets``),
+    so the dataset that grants the read is one whose rules apply. Editing the
+    dataset does not count: an editor need not hold a grant on its data. A table
+    without a schema cannot be matched to a dataset.
+
+    :param default_catalog: the database's default catalog
+    """
+    if not table.table or not table.schema:
+        return False
+    for dataset in find_datasets(
+        table,
+        database,
+        default_catalog,
+        None,
+        fold=folds_unquoted_object_names(database.db_engine_spec.engine),
+    ):
+        if dataset.is_virtual:
+            continue
+        try:
+            security_manager.raise_for_access(
+                datasource=dataset, allow_editorship=False
+            )
+        except SupersetSecurityException:
+            continue
+        return True
+    return False
+
+
 def _refuse_tables(tables: Iterable[Table], message: str) -> None:
     """
     Refuse the request, naming ``tables``, with the error type of a table access
@@ -875,38 +933,39 @@ def authorize_subquery_tables(
     unlisted_tables: Iterable[Table] = (),
 ) -> None:
     """
-    Check what a sub-query in a request-supplied SQL fragment reads, for an
-    embedded guest.
+    Check the current user may read every table a sub-query in a request-supplied
+    SQL fragment reads.
+
+    The request's datasource grant covers that datasource only. Any other table a
+    sub-query reads must be a physical dataset the user can access, so the
+    dataset's row level security applies to it. A table with no dataset is
+    refused even to a user who may read the whole database. The datasource's own
+    physical table is already authorized and is skipped.
 
     Guests hold no per-table grants: their access is to the datasets behind the
     dashboards in their token, checked against the request's datasource. A
-    sub-query may read only that datasource's own physical table. A source
-    produced by a function reads tables that cannot be listed, and a table named
-    where ``tables`` does not list it is out of reach of row level security, so
-    both are refused too. Other users are not checked here.
+    sub-query on any other table is refused for them.
+
+    A source produced by a function, such as Snowflake ``TABLE(<function>(...))``,
+    reads tables that cannot be listed, so it is refused. So is a table named
+    where row level security cannot reach it (``unlisted_tables``).
+
+    An unqualified table read through a search path with several schemas
+    resolves to whichever schema holds it first. Its schema is not known, so it
+    is refused.
 
     :param tables: the tables the sub-queries read
     :param schema: the schema unqualified tables resolve to (as for RLS)
-    :param own_table: the physical table the request's datasource reads, or
-        ``None`` for a datasource backed by SQL, whose grant covers its result and
-        not the tables it reads
+    :param own_table: the physical table the request's datasource reads, if any
     :param function_sources: the sources produced by a function call, as SQL
         (see ``SQLStatement.get_function_table_sources``). When given, the
-        unnamed tables ``tables`` lists for functions in FROM are left to it.
+        unnamed tables ``tables`` lists for functions in FROM are left to it;
+        when omitted, they are checked like any other table.
     :param unlisted_tables: the tables named where ``tables`` does not list
         them (see ``SQLStatement.get_unlisted_tables``)
     :raises SupersetSecurityException: if a table cannot be read
     """
-    if not security_manager.is_guest_user():
-        return
-    if function_sources:
-        raise SupersetSecurityException(
-            SupersetError(
-                error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
-                message=_("Custom SQL cannot read from table functions here."),
-                level=ErrorLevel.WARNING,
-            )
-        )
+    _authorize_function_sources(function_sources or ())
     if unlisted := set(unlisted_tables):
         _refuse_tables(
             unlisted,
@@ -915,7 +974,8 @@ def authorize_subquery_tables(
                 "sub-query."
             ),
         )
-    catalog = catalog or database.get_default_catalog()
+    default_catalog = database.get_default_catalog()
+    catalog = catalog or default_catalog
     for qualified in get_other_tables(tables, database, catalog, schema, own_table):
         # An unnamed table is a source that is not a plain name. Every such
         # source is either in ``function_sources``, refused above, or one of
@@ -924,9 +984,18 @@ def authorize_subquery_tables(
         # source except a name and those built-ins.
         if not qualified.table and function_sources is not None:
             continue
-        raise SupersetSecurityException(
-            security_manager.get_table_access_error_object({qualified})
-        )
+        if security_manager.is_guest_user():
+            raise SupersetSecurityException(
+                security_manager.get_table_access_error_object({qualified})
+            )
+        if not _is_accessible_dataset_table(database, qualified, default_catalog):
+            _refuse_tables(
+                {qualified},
+                _(
+                    "Custom SQL can read another table only through a dataset "
+                    "you can access: %(tables)s"
+                ),
+            )
 
 
 def validate_adhoc_subquery(
@@ -946,7 +1015,7 @@ def validate_adhoc_subquery(
     predicates to it.
 
     :param sql: adhoc sql expression
-    :param authorize_tables: check what sub-queries read against the current user
+    :param authorize_tables: check the user may read the tables sub-queries read
         (see ``authorize_subquery_tables``); set for SQL supplied by the request
     :param own_table: the physical table the request's datasource reads
     :raise SupersetSecurityException if sql contains sub-queries or
@@ -2657,6 +2726,46 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if getattr(self, "sql", None) or not table_name:
             return None
         return Table(table_name, self.schema or None, self.catalog)
+
+    def _reads_other_table(
+        self,
+        statement: SQLStatement,
+        resolve_catalog: Callable[[], str | None],
+        resolve_schema: Callable[[], RLSSchema],
+    ) -> bool:
+        """
+        Whether ``statement`` reads a table other than this datasource's own, or
+        reads through a function whose tables cannot be listed.
+
+        ``resolve_schema`` gives the schema unqualified tables resolve to, the same
+        one the access check in ``authorize_subquery_tables`` uses, so the two
+        agree on which tables are the datasource's own. An engine that cannot
+        switch schema per query resolves them in the connection's default schema,
+        which may not be the datasource's. A table counts as another one if it
+        differs from the datasource's own under either schema, and when the catalog
+        or schema cannot be resolved, which errs towards not sharing a cached
+        result.
+        """
+        if statement.get_function_table_sources():
+            return True
+        try:
+            catalog = self.catalog or resolve_catalog()
+            schema = resolve_schema()
+        except (OAuth2RedirectError, OAuth2Error):
+            # the user has to sign in to the database to look these up
+            raise
+        except Exception:  # pylint: disable=broad-except
+            # Resolving them can connect to the database. The RLS collector
+            # records the same failure with a viewer-scoped key.
+            logger.debug("Could not resolve sub-query tables", exc_info=True)
+            return True
+        own_table = self._physical_table()
+        # Unnamed tables are functions in FROM, judged by the check above.
+        named_tables = [table for table in statement.tables if table.table]
+        return any(
+            get_other_tables(named_tables, self.database, catalog, resolved, own_table)
+            for resolved in (schema, self.schema or "")
+        )
 
     def _process_metric_sql_expression(
         self,
@@ -5401,7 +5510,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
         return expressions
 
-    def _get_query_rls_cache_keys(
+    def _get_query_rls_cache_keys(  # noqa: C901
         self,
         query_obj: QueryObjectDict,
         default_schema: str | None = None,
@@ -5424,6 +5533,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return []
         resolve_catalog = resolve_catalog or cache(self.database.get_default_catalog)
         resolve_schema = resolve_schema or cache(self._get_rls_schema)
+        # The schema the collector below resolves expression tables in.
+        resolve_expression_schema: Callable[[], RLSSchema] = (
+            resolve_schema if default_schema is None else (lambda: default_schema)
+        )
         extras = query_obj.get("extras") or {}
         granularity = query_obj.get("granularity")
         if granularity is not None and granularity not in self.dttm_cols:
@@ -5451,6 +5564,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         predicates: set[str] = set()
         opaque_templates: list[str] = []
         prequery_objs: list[QueryObjectDict] = []
+        reads_other_table = False
         for expression in self._get_query_sql_expressions(
             query_obj,
             template_processor,
@@ -5468,6 +5582,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 if not parsed.has_subquery():
                     continue
+                reads_other_table = reads_other_table or self._reads_other_table(
+                    parsed, resolve_catalog, resolve_expression_schema
+                )
             if security_manager.is_guest_user():
                 # What a guest's sub-query may read is checked when the SQL is
                 # built, which a cache hit skips, so a guest is never served a
@@ -5494,6 +5611,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             predicates.add(
                 f"rls-predicate-parse-failed-for-user-{_get_cache_identity()}"
             )
+        if reads_other_table:
+            # Access to a table other than the datasource's own is checked when
+            # the SQL is built, which a cache hit skips, so a result that read
+            # one is not served to another viewer.
+            predicates.add(f"subquery-tables-read-by-user-{_get_cache_identity()}")
         for prequery_obj in prequery_objs:
             predicates.update(
                 self._get_query_rls_cache_keys(

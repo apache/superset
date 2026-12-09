@@ -262,11 +262,15 @@ def test_guest_refused_function_source_without_sql_in_message(
     assert "pragma_table_info" not in str(excinfo.value).lower()
 
 
-def test_user_unchanged(mocker: MockerFixture, session: Session, app: Flask) -> None:
-    """Only guests are checked here."""
-    datasets = _setup(mocker, session, guest=False, granted=frozenset({"people"}))
-    sql = _build(app, datasets["people"], _metric_query(VAULT))
-    assert "vault" in sql
+def test_user_reads_granted_dataset(
+    mocker: MockerFixture, session: Session, app: Flask
+) -> None:
+    """Unlike a guest, a user may read another dataset they are granted."""
+    datasets = _setup(
+        mocker, session, guest=False, granted=frozenset({"people", "payroll"})
+    )
+    sql = _build(app, datasets["people"], _metric_query(PAYROLL))
+    assert "payroll" in sql
 
 
 @pytest.mark.parametrize(

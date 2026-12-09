@@ -65,6 +65,17 @@ from superset.utils import json, rls
 from superset.utils.core import QueryObjectFilterClause
 from tests.unit_tests.conftest import with_feature_flags
 
+
+@pytest.fixture(autouse=True)
+def _subquery_tables_readable(mocker: MockerFixture) -> None:
+    """These tests cover RLS and its cache keys for sub-queries, run by a viewer
+    who may read the tables they name. Table access for sub-queries, and the
+    viewer-scoped cache key it needs, are covered in
+    ``tests/unit_tests/models/adhoc_subquery_table_access_test.py``."""
+    mocker.patch.object(helpers, "authorize_subquery_tables")
+    mocker.patch.object(helpers.ExploreMixin, "_reads_other_table", return_value=False)
+
+
 PHYSICAL_RLS_KEYS = {
     tenant: json.dumps(["rls", None, "main", "physical", f"(col1 = {tenant})"])
     for tenant in (1, 2)

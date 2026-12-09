@@ -1047,9 +1047,43 @@ def test_expression_schema_outage_keeps_chart_keys_viewer_scoped(
             }
         )
 
-    assert keys() == ["rls-predicate-parse-failed-for-user-alice"]
+    # ``t`` is not the datasource's own table, so the key is also viewer scoped
+    # for table access.
+    assert sorted(keys()) == [
+        "rls-predicate-parse-failed-for-user-alice",
+        "subquery-tables-read-by-user-alice",
+    ]
     viewer.name = "bob"
-    assert keys() == ["rls-predicate-parse-failed-for-user-bob"]
+    assert sorted(keys()) == [
+        "rls-predicate-parse-failed-for-user-bob",
+        "subquery-tables-read-by-user-bob",
+    ]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_expression_schema_sign_in_required_is_raised(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+) -> None:
+    """A database sign-in needed to find the schema reaches the user rather
+    than turning into a viewer-scoped key."""
+    from superset.exceptions import OAuth2RedirectError
+
+    virtual_dataset.sql = None
+    mocker.patch.object(
+        virtual_dataset,
+        "_get_rls_schema",
+        side_effect=OAuth2RedirectError("https://idp", "tab", "https://redirect"),
+    )
+    with pytest.raises(OAuth2RedirectError):
+        virtual_dataset.get_extra_cache_keys(
+            {
+                "columns": [
+                    {"sqlExpression": "(SELECT MAX(tenant) FROM t)", "label": "x"}
+                ]
+            }
+        )
 
 
 def test_embedded_credential_partitions_column_values_cache_key(
