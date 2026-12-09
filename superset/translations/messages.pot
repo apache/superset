@@ -373,9 +373,6 @@ msgstr ""
 msgid "Restored %s to %s"
 msgstr ""
 
-msgid "Restored, but the object was edited while the undo ran and that edit was reverted too. Check its version history."
-msgstr ""
-
 msgid "STORE_CACHE_KEYS_IN_METADATA_DB is off."
 msgstr ""
 
