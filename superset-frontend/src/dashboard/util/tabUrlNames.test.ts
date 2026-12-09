@@ -196,3 +196,38 @@ test('keeps suffixed URL names within the length limit', () => {
   expect(name).toBe(`${'a'.repeat(62)}-2`);
   expect(getTabUrlNameError(layout, 'TAB-sales-dup', name)).toBeNull();
 });
+
+test('ignores non-string and empty legacy active-tab entries', () => {
+  expect(
+    resolveActiveTabs(makeLayout(), [
+      null,
+      undefined,
+      42,
+      {},
+      [],
+      '',
+      '  ',
+      'regions/emea',
+    ] as unknown as string[]),
+  ).toEqual({
+    tabIds: ['TAB-regions', 'TAB-emea'],
+    unresolved: [],
+  });
+});
+
+test('a nested tab ID activates every enclosing tab', () => {
+  const layout = makeLayout();
+  const resolved = resolveActiveTabs(layout, ['TAB-emea']);
+  expect(resolved.tabIds).toEqual(['TAB-regions', 'TAB-emea']);
+  expect(getActiveLeafTabs(layout, resolved.tabIds)).toEqual(['TAB-emea']);
+});
+
+test('filling clashing stored names records displaced names in history', () => {
+  const layout = makeLayout();
+  layout['TAB-sales']!.meta = { text: 'Sales', urlName: 'sales' };
+  layout['TAB-sales-dup']!.meta = { text: 'Other', urlName: 'sales' };
+  fillTabUrlNames(layout);
+  expect(layout['TAB-sales']!.meta?.urlName).toBe('sales');
+  expect(layout['TAB-sales-dup']!.meta?.urlName).toBe('sales-2');
+  expect(layout['TAB-sales-dup']!.meta?.previousUrlNames).toEqual(['sales']);
+});

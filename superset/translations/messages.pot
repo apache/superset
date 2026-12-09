@@ -16216,6 +16216,9 @@ msgstr ""
 msgid "The tab in this link no longer exists, so the dashboard opened on its first tab."
 msgstr ""
 
+msgid "The tab in this link no longer exists, so the dashboard opened on the closest available tab."
+msgstr ""
+
 #, python-format
 msgid "The table \"%(table)s\" does not exist. A valid table must be used to run this query."
 msgstr ""

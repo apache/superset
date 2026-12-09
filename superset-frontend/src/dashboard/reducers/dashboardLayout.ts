@@ -22,7 +22,10 @@ import {
   NEW_COMPONENTS_SOURCE_ID,
   DASHBOARD_HEADER_ID,
 } from '../util/constants';
-import { fillTabUrlNames } from '../util/tabUrlNames';
+import {
+  fillTabUrlNames,
+  preserveTabUrlNamesOnMove,
+} from '../util/tabUrlNames';
 import componentIsResizable from '../util/componentIsResizable';
 import findParentId from '../util/findParentId';
 import getComponentWidthFromDrop from '../util/getComponentWidthFromDrop';
@@ -362,6 +365,7 @@ const actionHandlers: Record<
       ...state,
     };
 
+    fillTabUrlNames(nextState);
     updateComponentParentsList({
       currentComponent: nextState[DASHBOARD_ROOT_ID],
       layout: nextState,
@@ -397,13 +401,8 @@ export default function layoutReducer(
     const handler = actionHandlers[action.type];
     const nextState = handler(state, action);
 
-    // New tabs need stored names before title edits or their first save.
-    if (
-      nextState !== state &&
-      (action.type === CREATE_COMPONENT ||
-        action.type === CREATE_TOP_LEVEL_TABS)
-    ) {
-      fillTabUrlNames(nextState);
+    if (nextState !== state && action.type !== HYDRATE_DASHBOARD) {
+      preserveTabUrlNamesOnMove(nextState, state);
     }
 
     // Update parents list after any layout change

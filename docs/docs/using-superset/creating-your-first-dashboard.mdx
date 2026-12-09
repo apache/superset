@@ -685,12 +685,17 @@ In edit mode, open **Tab settings** beside a tab's title to change its **URL
 name**. Names start from the title and use lowercase letters, numbers and single
 hyphens, up to 64 characters. They must be unique within the enclosing tab;
 previous names are reserved so older links keep working. Renaming a tab's title
-does not change its stored URL name. Save the dashboard to persist these changes.
+does not change its stored URL name. A new tab derives its URL name from its title
+when the dashboard is saved, unless you set the name explicitly in Tab settings.
+When moving tabs into another tab's scope, existing tabs keep their URL names and
+incoming tabs receive a numeric suffix if needed. Save the dashboard to persist
+these changes.
 
 ![Editing a tab URL name](/img/dashboard-tab-url-settings.png)
 
-If a linked tab has been deleted, the dashboard opens the first available tab at
-that level and explains the fallback instead of failing to load.
+If a linked nested tab has been deleted, the dashboard keeps the closest available
+parent selected. If no part of the link can be matched, it opens the first tab.
+A warning explains the fallback instead of failing to load.
 
 Dashboard slugs remain optional. Dashboard properties offers a suggestion derived
 from the title; use it to make the dashboard portion of the link readable too.

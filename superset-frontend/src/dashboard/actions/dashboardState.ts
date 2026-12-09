@@ -534,6 +534,7 @@ export function saveDashboardRequest(
     );
     const cleanedData: JsonObject = {
       ...data,
+      ...('positions' in data && { positions: layout }),
       ...(certified_by !== undefined && {
         certified_by,
         certification_details: certified_by
@@ -560,6 +561,7 @@ export function saveDashboardRequest(
           ),
       metadata: {
         ...data.metadata,
+        ...(data.metadata?.positions && { positions: layout }),
         color_namespace: getColorNamespace(
           data.metadata?.color_namespace as string | undefined,
         ),

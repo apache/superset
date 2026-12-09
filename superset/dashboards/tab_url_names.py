@@ -32,7 +32,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Mapping, TypeGuard
+from typing import Any, Mapping, Sequence, TypeGuard
 from urllib.parse import quote
 
 ACTIVE_TABS_PARAM = "active_tabs"
@@ -240,7 +240,7 @@ def _find_in_scope(
 
 
 def resolve_active_tabs(
-    position: Mapping[str, Any], entries: list[str]
+    position: Mapping[str, Any], entries: Sequence[object]
 ) -> ResolvedActiveTabs:
     """
     Resolve ``active_tabs`` entries, each a tab ID or a path of tab URL names
@@ -256,9 +256,12 @@ def resolve_active_tabs(
             result.tab_ids.append(tab_id)
 
     for entry in entries:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
         node = position.get(entry)
         if isinstance(node, Mapping) and node.get("type") == TAB_TYPE:
-            add(entry)
+            for tab_id in get_tab_path_ids(tree, entry) or [entry]:
+                add(tab_id)
             continue
         scope: str | None = None
         for segment in entry.split(TAB_PATH_SEPARATOR):

@@ -176,7 +176,7 @@ def test_tab_url_paths(nested: dict[str, Any]) -> None:
         (["markets/europe"], ["TOP-regions", "TAB-emea"], []),
         (["regions/overview"], ["TOP-regions", "TAB-overview"], []),
         (["overview"], ["TOP-overview"], []),
-        (["TAB-emea"], ["TAB-emea"], []),
+        (["TAB-emea"], ["TOP-regions", "TAB-emea"], []),
         (["TOP-regions/TAB-emea"], ["TOP-regions", "TAB-emea"], []),
         # The tail no longer exists, the resolved prefix is kept.
         (["regions/apac"], ["TOP-regions"], ["regions/apac"]),
@@ -299,3 +299,17 @@ def test_suffixed_names_remain_valid() -> None:
     name = get_tab_url_names(position)["TOP-b"]
     assert name == "a" * 62 + "-2"
     assert is_valid_tab_url_name(name)
+
+
+def test_legacy_active_tabs_skip_invalid_entries(nested: dict[str, Any]) -> None:
+    """Legacy permalink payloads can contain nulls and other invalid entries."""
+    entries: list[Any] = [None, 42, {}, [], "", "  ", "regions/emea"]
+    resolved = resolve_active_tabs(nested, entries)
+    assert resolved.tab_ids == ["TOP-regions", "TAB-emea"]
+    assert resolved.unresolved == []
+
+
+def test_nested_id_opens_parent(nested: dict[str, Any]) -> None:
+    """A legacy nested-tab ID opens its full ancestor path."""
+    resolved = resolve_active_tabs(nested, ["TAB-emea"])
+    assert get_active_leaf_tabs(nested, resolved.tab_ids) == ["TAB-emea"]

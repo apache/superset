@@ -22,12 +22,19 @@ import layoutReducer, {
 
 import {
   UPDATE_COMPONENTS,
+  UPDATE_COMPONENTS_PARENTS_LIST,
   DELETE_COMPONENT,
   CREATE_COMPONENT,
   MOVE_COMPONENT,
   CREATE_TOP_LEVEL_TABS,
   DELETE_TOP_LEVEL_TABS,
 } from 'src/dashboard/actions/dashboardLayout';
+
+import {
+  fillTabUrlNames,
+  getTabUrlNames,
+  resolveActiveTabs,
+} from 'src/dashboard/util/tabUrlNames';
 
 import type { DashboardLayout } from 'src/dashboard/types';
 
@@ -577,6 +584,8 @@ test('should update parents array when creating top-level tabs', () => {
     component => component.type === TAB_TYPE,
   )!;
 
+  expect(tabComponent.meta.urlName).toBeUndefined();
+
   // Verify parents are updated for moved components
   expect(result.row1.parents).toContain(tabComponent.id);
   expect(result.chart1.parents).toContain(tabComponent.id);
@@ -659,7 +668,7 @@ test('recursivelyDeleteChildren should be error proof with bad inputs', () => {
   }).not.toThrow();
 });
 
-test('stores URL names for new tabs without mutating existing tab metadata', () => {
+test('new tabs derive their URL names from the title at save time', () => {
   const layout = {
     [DASHBOARD_ROOT_ID]: {
       id: DASHBOARD_ROOT_ID,
@@ -671,7 +680,7 @@ test('stores URL names for new tabs without mutating existing tab metadata', () 
       id: 'TAB-first',
       type: TAB_TYPE,
       children: [],
-      meta: { text: 'Sales' },
+      meta: { text: 'Sales', urlName: 'sales' },
     },
   };
   const result = testReducer(layout, {
@@ -685,7 +694,70 @@ test('stores URL names for new tabs without mutating existing tab metadata', () 
     },
   });
   const [, newTabId] = result['TABS-root'].children;
-  expect(result[newTabId].meta.urlName).toBeTruthy();
+  expect(result[newTabId].meta.urlName).toBeUndefined();
+  const titled = testReducer(result, {
+    type: UPDATE_COMPONENTS,
+    payload: {
+      nextComponents: {
+        [newTabId]: {
+          ...result[newTabId],
+          meta: { ...result[newTabId].meta, text: 'EMEA' },
+        },
+      },
+    },
+  });
+  expect(getTabUrlNames(titled)[newTabId]).toBe('emea');
+  const saved = testReducer(titled, { type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(saved[newTabId].meta.urlName).toBe('emea');
+  expect(titled[newTabId].meta.urlName).toBeUndefined();
   expect(result['TAB-first'].meta.urlName).toBe('sales');
-  expect(layout['TAB-first'].meta).toEqual({ text: 'Sales' });
+  expect(layout['TAB-first'].meta).toEqual({ text: 'Sales', urlName: 'sales' });
+});
+
+test('moving a tab group preserves the destination URL owner and displaced history', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+      urlName: 'regions',
+    }),
+    'TAB-existing': node('TAB-existing', TAB_TYPE, [], {
+      text: 'Sales',
+      urlName: 'sales',
+    }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], {
+      text: 'Sales',
+      urlName: 'sales',
+      previousUrlNames: ['revenue'],
+    }),
+  };
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
+  expect(moved['TAB-moved'].meta.previousUrlNames).toEqual([
+    'sales',
+    'revenue',
+  ]);
+  expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual(['TAB-existing']);
+  fillTabUrlNames(moved);
+  expect(moved['TAB-existing'].meta.urlName).toBe('sales');
+  expect(layout['TAB-moved'].meta.urlName).toBe('sales');
 });

@@ -283,7 +283,7 @@ export interface ResolvedActiveTabs {
  */
 export function resolveActiveTabs(
   layout: TabLayout,
-  entries: string[],
+  entries: readonly unknown[],
 ): ResolvedActiveTabs {
   const tabIds: string[] = [];
   const unresolved: string[] = [];
@@ -293,8 +293,12 @@ export function resolveActiveTabs(
     }
   };
   entries.forEach(entry => {
+    if (typeof entry !== 'string' || !entry.trim()) {
+      return;
+    }
     if (layout[entry]?.type === TAB_TYPE) {
-      add(entry);
+      const path = getTabPathIds(layout, entry);
+      (path.length ? path : [entry]).forEach(add);
       return;
     }
     let scope: string | null = null;
@@ -370,7 +374,66 @@ export function fillTabUrlNames(layout: TabLayout): void {
   Object.entries(names).forEach(([id, name]) => {
     const node = layout[id];
     if (node && node.meta?.urlName !== name) {
-      layout[id] = { ...node, meta: { ...node.meta, urlName: name } };
+      const stored = getStoredUrlName(node);
+      layout[id] = {
+        ...node,
+        meta: stored
+          ? withTabUrlName(node.meta, stored, name)
+          : { ...node.meta, urlName: name },
+      };
+    }
+  });
+  namesCache.delete(layout);
+}
+
+/**
+ * Reconciles stored names after a scope change. Tabs already in a scope keep
+ * their current and historical names before incoming tabs claim names. Tabs
+ * without stored names remain title-derived until save. Mutates the layout.
+ */
+export function preserveTabUrlNamesOnMove(
+  layout: TabLayout,
+  previousLayout: TabLayout,
+): void {
+  const { order, scopeOf } = getTabTree(layout);
+  const previousTree = getTabTree(previousLayout);
+  const moved = order.filter(
+    id =>
+      id in previousTree.scopeOf && scopeOf[id] !== previousTree.scopeOf[id],
+  );
+  if (!moved.length) {
+    return;
+  }
+  const movedSet = new Set(moved);
+  const names = getTabUrlNames(previousLayout);
+  const takenByScope = new Map<string | null, Set<string>>();
+  const taken = (scope: string | null) => {
+    if (!takenByScope.has(scope)) {
+      takenByScope.set(scope, new Set());
+    }
+    return takenByScope.get(scope)!;
+  };
+  order
+    .filter(id => !movedSet.has(id))
+    .forEach(id => {
+      const scopeTaken = taken(scopeOf[id]);
+      const name = getStoredUrlName(layout[id]) ?? names[id];
+      if (name) {
+        scopeTaken.add(name);
+      }
+      getPreviousUrlNames(layout[id]).forEach(alias => scopeTaken.add(alias));
+    });
+  moved.forEach(id => {
+    const node = layout[id];
+    const stored = getStoredUrlName(node);
+    if (node && stored) {
+      const name = claimName(stored, taken(scopeOf[id]));
+      if (name !== stored) {
+        layout[id] = { ...node, meta: withTabUrlName(node.meta, stored, name) };
+      }
+      getPreviousUrlNames(layout[id]).forEach(alias =>
+        taken(scopeOf[id]).add(alias),
+      );
     }
   });
   namesCache.delete(layout);

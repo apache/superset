@@ -361,9 +361,13 @@ export const hydrateDashboard =
     if (resolvedActiveTabs?.unresolved.length) {
       dispatch(
         addWarningToast(
-          t(
-            'The tab in this link no longer exists, so the dashboard opened on its first tab.',
-          ),
+          resolvedActiveTabs.tabIds.length
+            ? t(
+                'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+              )
+            : t(
+                'The tab in this link no longer exists, so the dashboard opened on its first tab.',
+              ),
         ),
       );
     }

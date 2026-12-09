@@ -45,6 +45,7 @@ import {
   SAVE_DASHBOARD_FINISHED,
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
+import layoutReducer from 'src/dashboard/reducers/dashboardLayout';
 import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
@@ -61,7 +62,7 @@ import {
 import { emptyFilters } from 'spec/fixtures/mockDashboardFilters';
 import mockDashboardData from 'spec/fixtures/mockDashboardData';
 import { getCrossFiltersConfiguration } from 'src/dashboard/util/crossFilters';
-import type { RootState } from 'src/dashboard/types';
+import type { DashboardLayout, RootState } from 'src/dashboard/types';
 import { navigateTo, navigateWithState } from 'src/utils/navigationUtils';
 import { onDeferred } from 'src/core/deferredWrites';
 
@@ -1777,3 +1778,60 @@ test('a held publish toggle does not move the dashboard to a state the server re
   ).toBe(false);
   expect(heard).toHaveLength(1);
 });
+
+test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
+  'save %s persists new tab URL names from the title without mutating captured positions',
+  async saveType => {
+    const positions = {
+      ROOT_ID: {
+        id: 'ROOT_ID',
+        type: 'ROOT',
+        children: ['TABS-root'],
+        meta: {},
+      },
+      'TABS-root': {
+        id: 'TABS-root',
+        type: 'TABS',
+        children: ['TAB-new'],
+        meta: {},
+      },
+      'TAB-new': {
+        id: 'TAB-new',
+        type: 'TAB',
+        children: [],
+        meta: { text: 'EMEA' },
+      },
+    };
+    const state = {
+      ...mockState,
+      dashboardLayout: {
+        past: [],
+        present: positions as DashboardLayout,
+        future: [],
+      },
+    };
+    const getState = () => state as unknown as RootState;
+    const dispatch = jest.fn(action => {
+      if (action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
+        state.dashboardLayout.present = layoutReducer(
+          state.dashboardLayout.present,
+          action,
+        );
+      }
+    });
+    await saveDashboardRequest(
+      { ...newDashboardData, positions, metadata: { positions } },
+      1,
+      saveType,
+    )(dispatch, getState);
+    const payload: { json_metadata: string } =
+      saveType === SAVE_TYPE_OVERWRITE
+        ? JSON.parse(putStub.mock.calls[0][0].body)
+        : postStub.mock.calls[0][0].jsonPayload;
+    const metadata: {
+      positions: Record<string, { meta: { urlName?: string } }>;
+    } = JSON.parse(payload.json_metadata);
+    expect(metadata.positions['TAB-new'].meta.urlName).toBe('emea');
+    expect(positions['TAB-new'].meta).toEqual({ text: 'EMEA' });
+  },
+);

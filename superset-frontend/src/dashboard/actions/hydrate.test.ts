@@ -589,3 +589,34 @@ test('falls back to vertical when metadata has no filter_bar_orientation', () =>
     FilterBarOrientation.Vertical,
   );
 });
+
+test('legacy null permalink entries do not crash nested-tab hydration', () => {
+  const layout = namedTabsPositionData();
+  const nestedLayout = {
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], children: ['TABS-nested'] },
+    'TABS-nested': layoutItem('TABS-nested', TABS_TYPE, ['TAB-2-2'], []),
+    'TAB-2-2': layoutItem('TAB-2-2', TAB_TYPE, [], []),
+  };
+  expect(
+    hydrate(nestedLayout, {
+      activeTabs: [null, 'TAB-2', 'TAB-2-2'] as unknown as string[],
+    }).data.dashboardState.activeTabs,
+  ).toEqual(['TAB-2', 'TAB-2-2']);
+});
+
+test('a partially missing tab link explains the closest available tab', () => {
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['regions/deleted'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: 'The tab in this link no longer exists, so the dashboard opened on the closest available tab.',
+      }),
+    }),
+  );
+});
