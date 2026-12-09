@@ -237,8 +237,8 @@ def test_recent(
 ) -> None:
     mocker.patch(
         "superset.doctor.actions_api.recent",
-        return_value={"changes": [], "notes": []},
+        return_value={"changes": [], "notes": [], "capped": False},
     )
     response = client.get(f"{URL}/recent")
     assert response.status_code == 200
-    assert response.json["result"] == {"changes": [], "notes": []}
+    assert response.json["result"] == {"changes": [], "notes": [], "capped": False}

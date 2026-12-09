@@ -796,13 +796,14 @@ checks of the update and restore commands, so they can only change charts they o
   edit would be lost. In that case, restore a version from the chart's version history instead. It
   is also refused unless the record's restore version is the one directly before its applied
   version and that version changed only the suggested field. The response has the restored `value`
-  and a `warning`, set when an edit saved while the restore ran was reverted too; the restore is
-  saved either way, so it is a success and is logged for `GET /recent`.
+  and an empty `warning`. The chart row is locked and its version read again just before the
+  restore, so an edit that landed after the checks is refused with 409 and nothing is restored.
 - `GET /recent` lists the changes applied in the last 30 days and not undone, newest first, one per
   chart and field, so the page keeps **Undo** after a reload. It is rebuilt from the
   records apply and undo add to their `logs` rows, reading at most the 100 newest apply and undo
-  rows of the last 30 days by time, not only the newest log ids, so they are found on a busy
-  instance. Each record is checked against the chart's version history as undo checks it. A change
+  rows of the last 30 days inside the newest `scan_cap` log ids (`DOCTOR_THRESHOLDS`), as the
+  event scan does, because `action` is not indexed. `capped` is true when older ids were left
+  unread, and the page then says older changes may be missing. Each record is checked against the chart's version history as undo checks it. A change
   is left out once the chart is edited or restored after it, since undo would be refused. A pruned
   `logs` table or a custom `EVENT_LOGGER` leaves changes out, and `notes` says when the read was
   capped or a custom `EVENT_LOGGER` is in use.
@@ -814,7 +815,7 @@ values; when the chart has no own value, the old value shows as the one it inher
 between. When the finding reports the own value the check saw (`current`, null allowed), it is sent
 as `expected`, so the change is also refused if the value changed after the checks ran. Applied
 changes are listed in their own **Applied changes** block, with **Undo**, which sends the record to
-`POST /undo`. A warning from apply or undo is shown on the page. On load the page reads `GET /recent`. Errors, such as a refused apply or
+`POST /undo`. A warning from apply is shown on the page. On load the page reads `GET /recent`. Errors, such as a refused apply or
 undo, show as toasts.
 
 :::resources

@@ -70,6 +70,7 @@ def target(mocker: MockerFixture) -> SimpleNamespace:
         {"chart": (fake.model, fake.dao, fake.update, fake.restore)},
     )
     mocker.patch.object(actions, "capture_enabled", return_value=True)
+    mocker.patch.object(actions, "_lock")
     # Log ids, of which apply records the newest.
     mocker.patch.object(actions, "scan_range", return_value=range(5, 43))
     # Live version before and after the update.
@@ -255,7 +256,7 @@ def test_undo_restores_previous_version(
     target: SimpleNamespace, mocker: MockerFixture
 ) -> None:
     pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
-    undo_with(mocker, pair, [APPLIED, RESTORED], [*pair, *history((RESTORED, []))])
+    undo_with(mocker, pair, [APPLIED, APPLIED])
     assert undo(record()) == {"value": None, "warning": ""}
     target.restore.assert_called_once_with(OBJ_UUID, BASELINE)
     target.restore.return_value.run.assert_called_once()
@@ -307,16 +308,17 @@ def test_undo_refuses_after_a_later_edit(
     target.restore.assert_not_called()
 
 
-def test_undo_reports_an_edit_that_raced_the_restore(
+def test_undo_refuses_an_edit_that_lands_after_the_checks(
     target: SimpleNamespace, mocker: MockerFixture
 ) -> None:
     pair = history((BASELINE, []), (APPLIED, FIELD_CHANGE))
-    raced = [*pair, *history((uuid4(), []), (RESTORED, []))]
-    undo_with(mocker, pair, [APPLIED, RESTORED], raced)
-    # The restore is saved, so it is a success with a warning, not an error.
-    result = undo(record())
-    assert "reverted too" in result["warning"]
-    target.restore.return_value.run.assert_called_once()
+    # Still the applied version at the checks, edited by the time the row is
+    # locked: nothing is restored.
+    undo_with(mocker, pair, [APPLIED, uuid4()])
+    with pytest.raises(StaleError, match="edited while the undo ran"):
+        undo(record())
+    actions._lock.assert_called_once()
+    target.restore.assert_not_called()
 
 
 def test_undo_refuses_a_different_object_with_the_same_id(
@@ -423,20 +425,27 @@ def test_recent_leaves_out_a_change_edited_since(
     assert recent(now=NOW)["changes"] == []
 
 
-def test_recent_finds_changes_older_than_the_newest_log_ids(
-    applied: Session, mocker: MockerFixture
-) -> None:
-    # A busy instance: many log rows after the apply. They are read by time.
-    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 5}})
-    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
-    add_events(applied, NOW, 20, is_cached=[True])
-    assert recent(now=NOW)["changes"] == [asdict(record())]
-
-
 def test_recent_reports_a_capped_read(applied: Session, mocker: MockerFixture) -> None:
     mocker.patch.object(actions, "RECENT_LIMIT", 1)
     add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
     assert "newest 1 apply" in recent(now=NOW)["notes"][0]
+
+
+def test_recent_reads_only_the_newest_scan_cap_ids(
+    applied: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(current_app.config, {"DOCTOR_THRESHOLDS": {"scan_cap": 5}})
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    add_events(applied, NOW, 20, is_cached=[True])
+    # The apply is older than the newest 5 ids: left out, and reported.
+    result = recent(now=NOW)
+    assert result["changes"] == []
+    assert result["capped"] is True
+
+
+def test_recent_is_not_capped_when_all_ids_are_read(applied: Session) -> None:
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert recent(now=NOW)["capped"] is False
 
 
 # ---- round trip on real version history -------------------------------------

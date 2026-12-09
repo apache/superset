@@ -40,8 +40,8 @@ jest.mock('src/components/MessageToasts/withToasts', () => ({
 
 const doctorEndpoint = 'glob:*/api/v1/doctor/';
 const recentEndpoint = 'glob:*/api/v1/doctor/actions/recent';
-const mockRecent = (changes: unknown[] = []) =>
-  fetchMock.get(recentEndpoint, { result: { changes, notes: [] } });
+const mockRecent = (changes: unknown[] = [], capped = false) =>
+  fetchMock.get(recentEndpoint, { result: { changes, notes: [], capped } });
 
 const renderDoctor = () =>
   render(
@@ -311,6 +311,21 @@ test('a change saved without a version shows its warning and no Undo', async () 
   expect(
     screen.queryByRole('button', { name: 'Undo' }),
   ).not.toBeInTheDocument();
+});
+
+test('says when the log scan is capped', async () => {
+  fetchMock.removeRoutes();
+  mockRecent([], true);
+  fetchMock.get(doctorEndpoint, {
+    generated_at: '2026-12-09T00:00:00+00:00',
+    results: [],
+  });
+  renderDoctor();
+  expect(
+    await screen.findByText(
+      'Older doctor changes may be missing: the log scan is capped.',
+    ),
+  ).toBeInTheDocument();
 });
 
 test('changes applied before a reload keep Undo', async () => {

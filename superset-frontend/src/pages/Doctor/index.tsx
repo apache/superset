@@ -309,6 +309,7 @@ function Doctor() {
   // Applied changes by object and field, kept here so Refresh does not drop
   // them, and loaded from the server on mount so a reload keeps them too.
   const [records, setRecords] = useState<Record<string, AppliedChange>>({});
+  const [capped, setCapped] = useState(false);
   const setRecord = useCallback((key: string, record?: AppliedChange) => {
     setRecords(current => {
       const next = { ...current };
@@ -341,6 +342,7 @@ function Doctor() {
     SupersetClient.get({ endpoint: '/api/v1/doctor/actions/recent' })
       .then(({ json }) => {
         const changes: AppliedChange[] = json.result.changes;
+        setCapped(Boolean(json.result.capped));
         // A change applied on this page before the response arrives wins.
         setRecords(current => ({
           ...Object.fromEntries(
@@ -388,6 +390,13 @@ function Doctor() {
                 {t(
                   'Checked at %s. Some checks read the metadata database.',
                   generatedAt,
+                )}
+              </Typography.Paragraph>
+            )}
+            {capped && (
+              <Typography.Paragraph type="secondary">
+                {t(
+                  'Older doctor changes may be missing: the log scan is capped.',
                 )}
               </Typography.Paragraph>
             )}

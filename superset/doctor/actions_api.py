@@ -207,8 +207,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
           responses:
             200:
               description: >-
-                `value`, the restored value, and `warning`, set when the
-                restore also reverted an edit saved while it ran
+                `value`, the restored value, and an empty `warning`
             400:
               $ref: '#/components/responses/400'
             403:
@@ -247,13 +246,15 @@ class DoctorActionsRestApi(BaseSupersetApi):
           description: >-
             Rebuilt from the event log rows of apply and undo of the last 30
             days and checked against each object's version history. Reads at
-            most the 100 newest of those rows; a custom EVENT_LOGGER that does
-            not write to the logs table leaves it empty.
+            most the 100 newest of those rows inside the newest `scan_cap` log
+            ids, as the event scan does; a custom EVENT_LOGGER that does not
+            write to the logs table leaves it empty.
           responses:
             200:
               description: >-
                 `changes`, a list of AppliedChangeSchema records, newest first,
-                and `notes` on what was not read
+                `notes` on what was not read, and `capped`, true when log ids
+                older than the newest `scan_cap` were not read
             403:
               $ref: '#/components/responses/403'
             404:
