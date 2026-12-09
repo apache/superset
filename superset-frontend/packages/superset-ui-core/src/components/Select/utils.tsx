@@ -22,7 +22,13 @@ import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
 import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
-import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
+import {
+  CustomLabeledValue,
+  RawValue,
+  SelectOptionsType,
+  SelectValue,
+  V,
+} from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -137,6 +143,28 @@ export function hasOption(
   checkLabel = false,
 ): boolean {
   return getOption(value, options, checkLabel) !== undefined;
+}
+
+/**
+ * Plain-text label of the selected value of a single-mode Select, used to
+ * announce the selection in its accessible name. The label is taken from the
+ * value itself when it is a labeled value, otherwise from the matching option
+ * (nested options of grouped lists included). Labels that are not plain
+ * strings, such as React nodes, are not announced.
+ */
+export function getSelectedLabel(
+  value: SelectValue,
+  options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
+): string | undefined {
+  if (value === undefined || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const selected = isLabeledValue(value) ? value : getOption(value, options);
+  return isLabeledValue(selected) &&
+    typeof selected.label === 'string' &&
+    selected.label !== ''
+    ? selected.label
+    : undefined;
 }
 
 /**

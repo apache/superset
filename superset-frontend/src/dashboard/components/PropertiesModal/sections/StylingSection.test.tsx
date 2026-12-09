@@ -121,6 +121,16 @@ test('does not render theme selection when no themes available', () => {
   expect(screen.queryByTestId('dashboard-theme-field')).not.toBeInTheDocument();
 });
 
+test('names the CSS template select', async () => {
+  mockIsFeatureEnabled.mockReturnValue(true);
+  render(<StylingSection {...defaultProps} />);
+  expect(
+    await screen.findByRole('combobox', {
+      name: 'Load CSS template (optional)',
+    }),
+  ).toBeInTheDocument();
+});
+
 test('renders color scheme selection', () => {
   render(<StylingSection {...defaultProps} />);
   expect(screen.getByTestId('dashboard-colorscheme-field')).toBeInTheDocument();

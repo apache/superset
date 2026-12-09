@@ -83,6 +83,13 @@ const ColorSchemeSelect = ({
     return result;
   }, [value, schemes]);
 
+  // The option labels are rich nodes, so the selected scheme is named in
+  // plain text for the accessible name.
+  const currentSchemeLabel = useMemo(() => {
+    const scheme = currentScheme ? schemes[currentScheme] : undefined;
+    return scheme && 'label' in scheme ? scheme.label : undefined;
+  }, [currentScheme, schemes]);
+
   const options = useMemo(() => {
     const allColorOptions: string[] = [];
     const filteredColorOptions = choices.filter(o => {
@@ -194,7 +201,11 @@ const ColorSchemeSelect = ({
                 `,
               },
             }}
-            aria-label={t('Select color scheme')}
+            aria-label={
+              currentSchemeLabel
+                ? `${t('Select color scheme')}: ${currentSchemeLabel}`
+                : t('Select color scheme')
+            }
             allowClear={clearable}
             onChange={onChange}
             placeholder={t('Select scheme')}

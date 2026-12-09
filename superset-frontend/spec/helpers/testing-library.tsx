@@ -157,9 +157,16 @@ export { default as userEvent } from '@testing-library/user-event';
 
 export async function selectOption(option: string, selectName?: string) {
   // Use findByRole (async) to wait for element to be ready, preventing race conditions on slow CI
+  // A select with a value is named "<name>: <selected label>".
   const select = await screen.findByRole(
     'combobox',
-    selectName ? { name: selectName } : {},
+    selectName
+      ? {
+          name: accessibleName =>
+            accessibleName === selectName ||
+            accessibleName.startsWith(`${selectName}: `),
+        }
+      : {},
   );
   await userEvent.click(select);
   const item = await waitFor(() =>

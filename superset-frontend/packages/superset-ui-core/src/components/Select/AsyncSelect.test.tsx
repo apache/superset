@@ -2716,7 +2716,7 @@ test('announces the selected label when the value is a primitive', async () => {
     <AsyncSelect
       {...defaultProps}
       labelInValue={false}
-      options={OPTIONS}
+      lazyLoading={false}
       value={OPTIONS[0].value}
     />,
   );

@@ -233,6 +233,7 @@ const StylingSection = ({
           )}
         >
           <Select
+            ariaLabel={t('Theme')}
             data-test="dashboard-theme-select"
             value={selectedThemeId}
             onChange={onThemeChange}
@@ -293,6 +294,7 @@ const StylingSection = ({
             )}
           >
             <Select
+              ariaLabel={t('Load CSS template (optional)')}
               data-test="dashboard-css-template-select"
               onChange={handleTemplateSelect}
               options={cssTemplates.map(template => ({

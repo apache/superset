@@ -139,6 +139,11 @@ export interface BaseSelectProps extends AntdExposedProps {
    */
   ariaLabel?: string;
   /**
+   * Native `aria-label`. It is used as the name when `ariaLabel` is not set,
+   * and the selected label is appended to it. Prefer ariaLabel.
+   */
+  'aria-label'?: string;
+  /**
    * Renders the dropdown
    */
   popupRender?: (

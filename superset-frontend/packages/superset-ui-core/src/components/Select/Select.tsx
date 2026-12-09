@@ -48,6 +48,7 @@ import {
   getPopupPlacement,
   getOption,
   getSuffixIcon,
+  getSelectedLabel,
   getValue,
   handleFilterOptionHelper,
   hasOption,
@@ -122,6 +123,7 @@ const Select = forwardRef(
       allowSelectAll = true,
       stableSelectAll = false,
       ariaLabel,
+      'aria-label': ariaLabelProp,
       autoClearSearchValue = true,
       filterOption = true,
       header = null,
@@ -960,6 +962,13 @@ const Select = forwardRef(
       }
     };
 
+    // The selected label is appended to the name so that assistive technology
+    // announces "Name: Label" for a single selection.
+    const accessibleName = ariaLabel || ariaLabelProp || name;
+    const selectedLabel = isSingleMode
+      ? getSelectedLabel(selectValue, fullSelectOptions)
+      : undefined;
+
     return (
       <StyledContainer
         ref={selectContainerRef}
@@ -973,11 +982,9 @@ const Select = forwardRef(
           id={name}
           allowClear={!isLoading && allowClear}
           aria-label={
-            isSingleMode &&
-            isLabeledValue(selectValue) &&
-            typeof selectValue.label === 'string'
-              ? `${ariaLabel || name}: ${selectValue.label}`
-              : ariaLabel || name
+            selectedLabel
+              ? `${accessibleName}: ${selectedLabel}`
+              : accessibleName
           }
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
