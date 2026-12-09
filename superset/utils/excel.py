@@ -168,11 +168,28 @@ def quote_formulas(df: pd.DataFrame) -> pd.DataFrame:
     # individual cells, silently leaving formulas unquoted.
     for idx in range(len(df.columns)):
         series = df.iloc[:, idx]
+        if isinstance(series.dtype, pd.CategoricalDtype):
+            # A categorical column is neither an object nor a string dtype,
+            # so the branch below skips it, but its categories can be strings
+            # and are written out like any other cell: a leading-``=``
+            # category would be stored as a live formula. ``map`` quotes
+            # each category once and keeps the column categorical; when two
+            # categories quote to the same text it returns a plain column
+            # instead, which writes the same values. ``map`` also re-infers
+            # the categories' dtype, which would rewrite object categories
+            # holding no strings, so a column is only mapped when one of its
+            # categories actually needs quoting (the CSV writer guards the
+            # same way).
+            if any(
+                isinstance(category, str) and looks_like_formula(category)
+                for category in series.cat.categories
+            ):
+                df.isetitem(idx, series.map(_quote_formula))
         # ``is_string_dtype`` rather than an ``object`` comparison: pandas 3
         # gives string columns a dedicated ``str`` dtype, which an object-only
         # check (as the ``select_dtypes(include="object")`` this replaced) would
         # skip, silently leaving formulas unquoted.
-        if pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
+        elif pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
             series.dtype
         ):
             df.isetitem(idx, series.map(_quote_formula))
