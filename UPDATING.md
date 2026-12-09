@@ -40,8 +40,9 @@ assists people when migrating to a new version.
   `activeOutlineColor` or `activeShadow` keeps its ring); and links in tooltips and
   toasts, which are drawn on a dark surface, are underlined and use the surface's
   light text color when the theme's link color does not reach 4.5:1 on it (a theme
-  that sets `colorBgSpotlight` or `colorTextLightSolid` under `components.Tooltip`
-  keeps its link color on tooltips).
+  that sets `colorBgSpotlight` or `colorTextLightSolid` under `components.Tooltip`,
+  or is nested under one that does, keeps its link color on tooltips; a dashboard
+  theme is nested under the application theme).
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
