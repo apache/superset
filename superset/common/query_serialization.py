@@ -60,6 +60,7 @@ class SerializedQuery(TypedDict):
     force_nonce: NotRequired[str | None]
     custom_cache_timeout: int | None
     preserve_null_row_limit: NotRequired[bool]
+    query_index: NotRequired[int]
 
 
 def _preserve_null_row_limit(
@@ -98,6 +99,7 @@ def serialize_query(query_context: "QueryContext", query_index: int) -> Serializ
         force=query_context.force,
         force_nonce=query_context.force_nonce,
         custom_cache_timeout=query_context.custom_cache_timeout,
+        query_index=query_index,
     )
     if _preserve_null_row_limit(query_context, query_index):
         payload["preserve_null_row_limit"] = True

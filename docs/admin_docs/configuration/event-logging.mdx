@@ -139,7 +139,9 @@ With `GLOBAL_ASYNC_QUERIES`, the request that returns 202 has no query time. The
 worker that runs the query also writes an event with action `async_chart_query`
 to the configured `EVENT_LOGGER`, with `job_id` (the task UUID), `slice_id`
 (when the query belongs to a saved chart), `dashboard_id` (when known),
-`query_index` (the query's position in the chart request, starting at 0),
+`query_index` (the query's 0-based position in the request that started the
+task, null for a task queued by a web process that does not send it; the Task
+List label "name (2)" is 1-based),
 `is_totals_prerequisite` (whether this is the totals query that contribution
 queries depend on), `query_ms` and `cache_key`; `duration_ms` is the same time
 truncated to whole milliseconds. It is written only when the worker actually
@@ -148,9 +150,11 @@ counter. The fields are in the `records` argument passed to the logger's `log`
 method; the default database logger stores them in the `json` column of the
 `logs` table.
 
-There is one row per query, so a chart with several queries (for example a
-contribution query and its totals query) writes several rows with the same
-`slice_id` and `dashboard_id`; use `query_index` to tell them apart. A task shared
+There is one row per query task that missed the cache, so a chart with several
+queries (for example a contribution query and its totals query) writes several
+rows with the same `slice_id` and `dashboard_id`; use `query_index` to tell them
+apart. Two queries of one chart with the same cache key share one task and one
+row. A task shared
 by several requests is logged once, under the user and dashboard of the request
 that started it; users who join a task already in flight get no row.
 

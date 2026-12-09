@@ -508,7 +508,6 @@ def execute_chart_query(
     requires_totals: bool = False,
     is_totals_prerequisite: bool = False,
     query_log_context: dict[str, Any] | None = None,
-    query_index: int | None = None,
 ) -> None:
     """Execute a single chart-data query and cache it under its query_cache_key.
 
@@ -590,7 +589,10 @@ def execute_chart_query(
                 payload={CACHE_KEY_PAYLOAD_KEY: cache_key}, immediate=True
             )
         _log_async_query_event(
-            query_context, result, query_index, is_totals_prerequisite
+            query_context,
+            result,
+            serialized_query.get("query_index"),
+            is_totals_prerequisite,
         )
 
 
@@ -708,7 +710,6 @@ def submit_chart_data_query_tasks(
             _needs_prerequisite_totals(index),
             **({"is_totals_prerequisite": True} if is_totals_prerequisite else {}),
             **({"query_log_context": query_log_context} if query_log_context else {}),
-            query_index=index,
             options=TaskOptions(
                 task_key=task_key,
                 task_name=_task_name(index),

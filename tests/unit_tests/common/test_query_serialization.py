@@ -69,6 +69,7 @@ def test_serialize_query_extracts_raw_query_and_context_params(
         "force": True,
         "force_nonce": "nonce-abc",
         "custom_cache_timeout": 42,
+        "query_index": 1,
     }
 
 

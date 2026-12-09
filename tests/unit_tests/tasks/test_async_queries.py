@@ -159,7 +159,6 @@ def test_contribution_query_depends_on_totals(mocker: MockerFixture) -> None:
     assert totals_call["kwargs"]["options"].depends_on is None
     assert totals_call["args"][3] is False  # requires_totals
     assert totals_call["kwargs"]["is_totals_prerequisite"] is True
-    assert totals_call["kwargs"]["query_index"] == 0
     assert totals_call["kwargs"]["options"].task_key != "key-0"
 
     # The contribution query depends on the totals task and reads its payload.
@@ -167,7 +166,6 @@ def test_contribution_query_depends_on_totals(mocker: MockerFixture) -> None:
     assert dep_call["kwargs"]["options"].depends_on == [totals_call["task"]]
     assert dep_call["args"][3] is True  # requires_totals
     assert "is_totals_prerequisite" not in dep_call["kwargs"]
-    assert dep_call["kwargs"]["query_index"] == 1
     assert dep_call["kwargs"]["options"].task_key == "key-1"
 
 
@@ -949,10 +947,14 @@ def test_log_async_query_event_skips_cache_hit_and_failed_status(
     event_logger = mocker.patch(
         "superset.tasks.async_queries.event_logger", new=mocker.MagicMock()
     )
+    warning = mocker.patch("superset.tasks.async_queries.logger.warning")
+    mocker.patch("superset.tasks.async_queries.get_context")
+    mocker.patch("superset.tasks.async_queries.get_query_log_context", return_value={})
 
     _log_async_query_event(mocker.MagicMock(), result)
 
     event_logger.log_with_context.assert_not_called()
+    warning.assert_not_called()
 
 
 def test_log_async_query_event_swallows_errors(mocker: MockerFixture) -> None:
@@ -1064,7 +1066,7 @@ def test_execute_chart_query_logs_event_after_cache_key_publish(
     )
     from superset.tasks.async_queries import execute_chart_query
 
-    execute_chart_query.func(_serialized_query(), user_id=7, query_index=3)
+    execute_chart_query.func({**_serialized_query(), "query_index": 3}, user_id=7)
 
     log_event.assert_called_once_with(query_context, result, 3, False)
     assert [c[0] for c in order.method_calls] == ["update", "log"]
