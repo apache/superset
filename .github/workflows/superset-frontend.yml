@@ -123,21 +123,7 @@ jobs:
       fail-fast: false
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    permissions:
-      # Declaring any permission drops the defaults, and the checkout below
-      # needs read access wherever the repository is not public.
-      contents: read
-      id-token: write
     steps:
-      # Codecov maps the coverage paths onto the repository's file list, and
-      # compares against the parent commit, hence the checkout and depth.
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-
       - name: Download Docker Image Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -157,17 +143,48 @@ jobs:
           bash -c \
           "npm run test -- --coverage --shard=${{ matrix.shard }}/6 --coverageReporters=json"
 
-      # Each shard uploads its own report under the `javascript` flag, and
-      # Codecov merges the uploads for a commit. That replaces the separate
-      # report-coverage job, which waited in the queue again after the shards
-      # only to upload their merged artifacts.
+      - name: Upload Coverage Artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-artifacts-${{ matrix.shard }}
+          path: superset-frontend/coverage
+
+  # One Codecov upload for all shards, so Codecov sees a single `javascript`
+  # report per commit. Per-shard uploads let it post the core-packages
+  # statuses (see .codecov.yml) before every shard had reported.
+  report-coverage:
+    needs: [frontend-build, sharded-frontend-tests]
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      # Declaring any permission drops the defaults, and the checkout below
+      # needs read access wherever the repository is not public.
+      contents: read
+      id-token: write
+    steps:
+      # Codecov maps the coverage paths onto the repository's file list, and
+      # compares against the parent commit, hence the checkout and depth.
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - name: Download Coverage Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-artifacts-*
+          path: coverage/
+
       - name: Upload Code Coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           flags: javascript
           use_oidc: true
           verbose: true
-          directory: superset-frontend/coverage
+          directory: coverage
           slug: apache/superset
 
   frontend-tests-required:
