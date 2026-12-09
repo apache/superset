@@ -61,7 +61,6 @@ def test_doctor_is_admin_only() -> None:
         ("post", "undo", "can_write"),
         # Listing changes only reads, like the findings GET.
         ("get", "recent", "can_read"),
-        ("get", "measure", "can_read"),
     ],
 )
 def test_permissions(
@@ -188,31 +187,6 @@ def test_undo(
     assert response.status_code == 200
     assert undo.call_args.args[0].concurrent_edit is True
     assert undo.call_args.args[0].log_id == 7
-
-
-def test_measure(
-    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
-) -> None:
-    measure = mocker.patch(
-        "superset.doctor.actions_api.measure",
-        return_value={"status": "not_enough_data"},
-    )
-    response = client.get(
-        f"{URL}/measure?object_type=chart&object_id=3"
-        "&since=2026-12-01T00:00:00Z&log_id=42"
-    )
-    assert response.status_code == 200
-    assert response.json["result"] == {"status": "not_enough_data"}
-    kwargs = measure.call_args.kwargs
-    assert (kwargs["object_type"], kwargs["object_id"]) == ("chart", 3)
-    assert kwargs["log_id"] == 42
-    assert kwargs["since"].tzinfo is not None
-    # Datasets are not supported yet.
-    response = client.get(
-        f"{URL}/measure?object_type=dataset&object_id=3"
-        "&since=2026-12-01T00:00:00Z&log_id=42"
-    )
-    assert response.status_code == 400
 
 
 def test_apply_and_undo_log_the_record_for_recent(

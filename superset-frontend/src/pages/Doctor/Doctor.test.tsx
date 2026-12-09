@@ -227,107 +227,6 @@ test('Apply confirms old and new values, then Undo restores', async () => {
   );
 });
 
-test('Measure shows before and after counts or not enough data', async () => {
-  mockActionResult();
-  fetchMock.post('glob:*/api/v1/doctor/actions/apply', { result: record });
-  fetchMock.get('glob:*/api/v1/doctor/actions/measure?*', {
-    result: {
-      status: 'not_enough_data',
-      reason: 'Fewer than 30 requests with a known hit or miss.',
-      cache_timeout: 3600,
-      max_age_s: 3600,
-      before: { hits: 4, misses: 6, miss_query_ms_p50: 210 },
-      after: { hits: 9, misses: 1, miss_query_ms_p50: null },
-    },
-  });
-  renderDoctor();
-  await screen.findByText('Chart 12 misses its cache.');
-  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  await userEvent.click(
-    within(await screen.findByRole('dialog')).getByRole('button', {
-      name: 'Apply',
-    }),
-  );
-
-  await userEvent.click(await screen.findByRole('button', { name: 'Measure' }));
-
-  expect(
-    await screen.findByText(
-      'Before: 4 hits, 6 misses, median miss time 210 ms',
-    ),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText('After: 9 hits, 1 misses, median miss time unknown'),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      'Not enough data: Fewer than 30 requests with a known hit or miss.',
-    ),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      'Data served from the cache is at most 3600 seconds old, by construction of cache_timeout 3600.',
-    ),
-  ).toBeInTheDocument();
-  const url = fetchMock.callHistory.lastCall(
-    'glob:*/api/v1/doctor/actions/measure?*',
-  )?.url;
-  expect(url).toContain('since=2026-12-09T01%3A02%3A03');
-  expect(url).toContain('object_type=chart');
-  expect(url).toContain('log_id=42');
-  expect(
-    screen.getByText(/Before and after are adjacent windows/),
-  ).toBeInTheDocument();
-});
-
-test.each([
-  [
-    true,
-    [18.9, 56.1],
-    'Hit rate 50.0% before, 87.5% after: +37.5 points, with a 95 percent interval of +18.9 to +56.1 points. The interval leaves out 0, so the hit rate changed.',
-  ],
-  [
-    false,
-    [-8.1, 83.1],
-    'Hit rate 50.0% before, 87.5% after: +37.5 points, with a 95 percent interval of -8.1 to +83.1 points. Not enough evidence of a change: the interval includes 0.',
-  ],
-])(
-  'Measure shows the hit rate change with its interval (evidence %s)',
-  async (evidence, interval, text) => {
-    fetchMock.removeRoutes();
-    mockRecent([record]);
-    fetchMock.get(doctorEndpoint, {
-      generated_at: '2026-12-09T00:00:00+00:00',
-      results: [],
-    });
-    fetchMock.get('glob:*/api/v1/doctor/actions/measure?*', {
-      result: {
-        status: 'ok',
-        cache_timeout: 3600,
-        max_age_s: 3600,
-        before: { hits: 20, misses: 20, miss_query_ms_p50: 200 },
-        after: { hits: 35, misses: 5, miss_query_ms_p50: 100 },
-        change: {
-          hit_rate: {
-            before: 0.5,
-            after: 0.875,
-            points: 37.5,
-            points_ci95: interval,
-            evidence,
-          },
-        },
-      },
-    });
-    renderDoctor();
-
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Measure' }),
-    );
-
-    expect(await screen.findByText(text)).toBeInTheDocument();
-  },
-);
-
 test('Apply to a chart that inherits its timeout sends null as expected', async () => {
   // The chart has no own value; 900 is the one it inherits.
   mockActionResult({ current: null, effective: 900 }, null);
@@ -409,13 +308,12 @@ test('a change saved without a version shows its warning and no Undo', async () 
   expect(
     await screen.findByText('Applied, but no new version was recorded.'),
   ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Measure' })).toBeInTheDocument();
   expect(
     screen.queryByRole('button', { name: 'Undo' }),
   ).not.toBeInTheDocument();
 });
 
-test('changes applied before a reload keep Undo and Measure', async () => {
+test('changes applied before a reload keep Undo', async () => {
   // The finding is gone after the change, so the record is listed on its own.
   fetchMock.removeRoutes();
   mockRecent([record]);
@@ -432,7 +330,6 @@ test('changes applied before a reload keep Undo and Measure', async () => {
   expect(
     screen.getByText(/Applied: chart 12 cache_timeout from 60 to 3600/),
   ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Measure' })).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
 

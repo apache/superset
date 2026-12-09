@@ -141,10 +141,6 @@ msgstr ""
 msgid "%(t)s %(i)s not found"
 msgstr ""
 
-#, python-format
-msgid "%s: %s hits, %s misses, median miss time %s"
-msgstr ""
-
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -174,9 +170,6 @@ msgid "Applied: %s %s %s from %s to %s at %s UTC."
 msgstr ""
 
 msgid "Apply this change?"
-msgstr ""
-
-msgid "Before and after are adjacent windows of the same length, so a difference in time of day or day of week between them can show as a change."
 msgstr ""
 
 msgid "Box"
@@ -222,10 +215,6 @@ msgid "Could not load the recently applied changes: %s"
 msgstr ""
 
 #, python-format
-msgid "Could not measure the change: %s"
-msgstr ""
-
-#, python-format
 msgid "Could not parse Celery %(label)s %(url)s."
 msgstr ""
 
@@ -245,10 +234,6 @@ msgid "Curve smoothness"
 msgstr ""
 
 msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
-msgstr ""
-
-#, python-format
-msgid "Data served from the cache is at most %s seconds old, by construction of cache_timeout %s."
 msgstr ""
 
 msgid "Density requires numeric values"
@@ -299,14 +284,7 @@ msgstr ""
 msgid "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and workers must share its CACHE_DIR."
 msgstr ""
 
-#, python-format
-msgid "Hit rate %s before, %s after: %s points, with a 95 percent interval of %s to %s points."
-msgstr ""
-
 msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
-msgstr ""
-
-msgid "Measure"
 msgstr ""
 
 msgid "Mount the same volume on every web server and worker, or use RedisCache."
@@ -339,13 +317,6 @@ msgid "No dashboard auto-refreshes more often than every %(seconds)s seconds in 
 msgstr ""
 
 msgid "No dashboard refreshes faster than its charts' cache."
-msgstr ""
-
-#, python-format
-msgid "Not enough data: %s"
-msgstr ""
-
-msgid "Not enough evidence of a change: the interval includes 0."
 msgstr ""
 
 #, python-format
@@ -388,9 +359,6 @@ msgid "Show inner box"
 msgstr ""
 
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
-msgstr ""
-
-msgid "The interval leaves out 0, so the hit rate changed."
 msgstr ""
 
 msgid "The proposed value is the current value; nothing to do."
@@ -20068,10 +20036,6 @@ msgstr ""
 msgid "bypasses the cache, so every load queries the database"
 msgstr ""
 
-#, python-format
-msgid "cache_timeout is %s, so it sets no bound of its own on the age of data served from the cache."
-msgstr ""
-
 msgid "cache_timeout must be null or an integer >= -1"
 msgstr ""
 
@@ -20830,10 +20794,6 @@ msgstr ""
 
 #, python-format
 msgid "show_values_as is only supported for additive aggregates (sum, count); got non-additive operator(s) for: %(metrics)s."
-msgstr ""
-
-#, python-format
-msgid "since is more than %(d)s days ago."
 msgstr ""
 
 #. do-not-translate

@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""REST endpoints to apply, undo and measure doctor suggestions (admin only)."""
+"""REST endpoints to apply and undo doctor suggestions (admin only)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,6 @@ from superset.doctor.actions import (
     AppliedChange,
     apply_suggestion,
     FIELDS,
-    measure,
     NOT_GIVEN,
     OBJECTS,
     recent,
@@ -79,15 +78,8 @@ class AppliedChangeSchema(Schema):
     # Set by apply when another edit was saved between the check and the update.
     concurrent_edit = fields.Boolean(load_default=False)
     warning = fields.String(load_default="")
-    # The newest event log id at apply time, which measure reads from.
+    # The newest event log id at apply time.
     log_id = fields.Integer(load_default=0)
-
-
-class MeasureSchema(Schema):
-    object_type = fields.String(required=True, validate=validate.OneOf(list(OBJECTS)))
-    object_id = fields.Integer(required=True)
-    since = fields.DateTime(required=True)
-    log_id = fields.Integer(required=True)
 
 
 def _applied_change(data: dict[str, Any]) -> AppliedChange:
@@ -111,7 +103,6 @@ class DoctorActionsRestApi(BaseSupersetApi):
         "apply": "write",
         "undo": "write",
         "recent": "read",
-        "measure": "read",
     }
     allow_browser_login = True
     openapi_spec_tag = "Doctor"
@@ -252,7 +243,7 @@ class DoctorActionsRestApi(BaseSupersetApi):
         """List changes applied in the last 30 days and not undone.
         ---
         get:
-          summary: List recent doctor changes that can still be undone or measured
+          summary: List recent doctor changes that can still be undone
           description: >-
             Rebuilt from the event log rows of apply and undo of the last 30
             days and checked against each object's version history. Reads at
@@ -269,55 +260,3 @@ class DoctorActionsRestApi(BaseSupersetApi):
               $ref: '#/components/responses/404'
         """
         return self._run(recent)
-
-    @expose("/measure", methods=("GET",))
-    @protect()
-    @safe
-    @validate_feature_flags(["DOCTOR_UI"])
-    @statsd_metrics
-    @event_logger.log_this_with_context(
-        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.measure",
-        log_to_statsd=False,
-    )
-    def measure(self) -> Response:
-        """Compare cache hit rate and miss latency before and after a change.
-        ---
-        get:
-          summary: Measure the effect of a change from the event log
-          parameters:
-          - in: query
-            name: object_type
-            required: true
-            schema:
-              type: string
-          - in: query
-            name: object_id
-            required: true
-            schema:
-              type: integer
-          - in: query
-            name: since
-            required: true
-            schema:
-              type: string
-              format: date-time
-          - in: query
-            name: log_id
-            required: true
-            description: The `log_id` of the applied change
-            schema:
-              type: integer
-          responses:
-            200:
-              description: >-
-                Adjacent windows of the same length before and after the
-                change, the hit rate change in points with a 95% interval, or
-                not enough data
-            400:
-              $ref: '#/components/responses/400'
-            403:
-              $ref: '#/components/responses/403'
-            404:
-              $ref: '#/components/responses/404'
-        """
-        return self._run(lambda: measure(**MeasureSchema().load(request.args)))
