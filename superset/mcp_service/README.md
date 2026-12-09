@@ -811,18 +811,43 @@ render a saved chart with Superset's native renderer. The response content has
 `type: "png"`, `mime_type: "image/png"`, base64 `data`, and the actual image
 `width` and `height`. The default preview format remains ASCII.
 
+PNG previews are **off by default**. Set `MCP_PNG_PREVIEW_ENABLED = True` in
+`superset_config.py` to enable them; setting it back to `False` and restarting the
+MCP process is the kill switch. While it is off, `format="png"` returns an error
+of type `Disabled` and no browser is started.
+
 PNG requires a non-guest authenticated user and the normal chart/data access
 permissions. When granular export controls are enabled, image export permission
 is also required. Unsaved chart state (`form_data_key`) and extra dashboard
 filters (`extra_form_data`) are not supported by this format and return an
 explicit error. Use the other preview formats for those requests.
 
-The MCP host needs Playwright with Chromium installed and a reachable
-`WEBDRIVER_BASEURL`. Each request creates a separate browser, authenticates it as
-the calling user, and closes it after capture; images are not stored in the shared
-thumbnail cache. Requested viewport dimensions must be between 64 and 4096 pixels.
-Capture uses the configured screenshot timeouts. Cancelling an MCP request does
-not immediately interrupt its rendering worker.
+The MCP host needs Playwright with Chromium installed
+(`pip install playwright && playwright install chromium`) and a reachable
+`WEBDRIVER_BASEURL`. A missing Playwright package, an uninstalled Chromium, or an
+unset or non-HTTP `WEBDRIVER_BASEURL` returns an error (`BrowserUnavailable` or
+`ConfigurationError`) that names the fix. Each request creates a separate browser,
+authenticates it as the calling user, and closes it after capture; images are not
+stored in the shared thumbnail cache. Requested viewport dimensions must be between
+64 and 4096 pixels. Capture reuses the screenshot readiness and validation logic
+of reports and thumbnails, but not their shared browser: that browser is bound to
+the thread that started it and cannot be killed from outside, whereas a browser
+per capture can be, and is not left resident in the MCP process.
+
+Operational limits, all in `superset_config.py`:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch. |
+| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Hard budget per capture. On expiry, or when the client cancels, the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. |
+| `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). There is no queue: a request over the cap returns `ServerBusy` immediately. |
+| `MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER` | `10` | Admitted captures per user per window; the next returns `RateLimited` with a retry hint. `0` disables. |
+| `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window for the per-user limit. |
+
+The concurrency cap and the rate limit are counted per MCP process, so with
+several replicas the effective limits are multiplied by the replica count. Each
+capture is a full Chromium: size `MCP_PNG_PREVIEW_MAX_CONCURRENT` to the host's
+memory.
 
 PNG responses have a separate serialized byte ceiling,
 `MCP_RESPONSE_SIZE_CONFIG["png_max_bytes"]` (default: 1,000,000 bytes),
@@ -835,12 +860,10 @@ not truncated or silently rescaled. Other preview formats retain the normal
 in `superset_config.py`; disabling the guard or explicitly excluding the tool
 also disables its image budget.
 
-PNG capture uses a dedicated two-worker executor per MCP process, separate from
-the pool used for transport authentication. Additional captures wait for a
-worker; cancellation does not release a running capture's worker until it exits.
+PNG capture uses a dedicated executor per MCP process, sized by
+`MCP_PNG_PREVIEW_MAX_CONCURRENT` and separate from the pool used for transport
+authentication. A slot is released only when its capture's worker has exited;
+because timeouts and cancellations kill the browser, that happens promptly.
 
 The executor lives for the MCP process lifetime. Start each MCP worker after any
-process fork, and do not fork a worker after it has begun rendering. Python waits
-for running captures when the process exits, so shutdown can wait for a browser
-operation to finish or reach its configured timeout. Cancellation does not
-terminate that browser operation or free its slot early.
+process fork, and do not fork a worker after it has begun rendering.

@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The MCP service's rendered PNG chart preview (`get_chart_preview` with
+  `format="png"`) is now off by default. Set `MCP_PNG_PREVIEW_ENABLED = True` in
+  `superset_config.py` to keep using it. It also gains a hard capture timeout
+  (`MCP_PNG_PREVIEW_TIMEOUT_SECONDS`), a concurrency cap
+  (`MCP_PNG_PREVIEW_MAX_CONCURRENT`) and a per-user rate limit
+  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`); see the MCP service README.
+
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission
   instead of `can_export on Dashboard`. The permission is granted only to the
