@@ -19,9 +19,13 @@ from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import ProgrammingError
 
 from superset.commands.database.create import CreateDatabaseCommand
-from superset.commands.database.exceptions import MissingOAuth2TokenError
+from superset.commands.database.exceptions import (
+    DatabaseConnectionFailedError,
+    MissingOAuth2TokenError,
+)
 from superset.exceptions import OAuth2RedirectError
 from superset.extensions import security_manager
 
@@ -189,3 +193,38 @@ def test_create_succeeds_when_permission_sync_needs_oauth2(
     ).run()
 
     assert database is database_with_catalog
+
+
+def test_create_reports_422_when_catalog_listing_fails(
+    mocker: MockerFixture,
+    database_with_catalog: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A DBAPI error raised while listing catalogs/schemas to sync permissions (eg, a
+    Snowflake connection with no default database selected, SUPERSET-PYTHON-1DY3)
+    should be reported as a typed `DatabaseConnectionFailedError` (422), logged as a
+    warning rather than surfaced as an unhandled error.
+    """
+    database_with_catalog.get_all_catalog_names.side_effect = ProgrammingError(
+        "SELECT DATABASE_NAME from information_schema.databases",
+        {},
+        Exception(
+            "090105: This session does not have a current database. Call "
+            "'USE DATABASE', or use a qualified name."
+        ),
+    )
+
+    with caplog.at_level("WARNING", logger="superset.commands.database.create"):
+        with pytest.raises(DatabaseConnectionFailedError):
+            CreateDatabaseCommand(
+                {
+                    "database_name": "test_database",
+                    "sqlalchemy_uri": "sqlite://",
+                }
+            ).run()
+
+    assert any(record.levelname == "WARNING" for record in caplog.records), (
+        "expected a WARNING log, not an unhandled/ERROR-level log"
+    )
+    assert not any(record.levelname == "ERROR" for record in caplog.records)
