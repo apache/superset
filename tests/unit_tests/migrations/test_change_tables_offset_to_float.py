@@ -33,7 +33,7 @@ from alembic.operations import Operations
 from sqlalchemy.engine import Engine
 
 migration = import_module(
-    "superset.migrations.versions.2026-12-07_12-00_5a779852c303_change_tables_offset_to_float"
+    "superset.migrations.versions.2026-12-09_12-00_5a779852c303_change_tables_offset_to_float"
 )
 
 TABLES = ["tables", "tables_version"]
