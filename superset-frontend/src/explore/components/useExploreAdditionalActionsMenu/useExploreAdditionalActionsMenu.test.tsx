@@ -531,6 +531,25 @@ test('the item stays hidden while the feature flag is off', async () => {
   expect(screen.queryByText('View version history')).not.toBeInTheDocument();
 });
 
+test('shows the Share submenu to a user with can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+});
+
+test('hides the Share submenu from a user without can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    gammaUser,
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
 test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage', async () => {
   render(<TestComponent {...defaultProps} />, {
     useRedux: true,
