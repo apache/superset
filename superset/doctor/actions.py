@@ -319,7 +319,9 @@ def undo(record: AppliedChange) -> dict[str, Any]:
 def _lock(model: Any, obj: Any) -> None:
     # Commit first so the version read after the lock sees edits committed
     # while the checks ran, then hold the row lock until the restore commits.
-    db.session.commit()
+    # The explicit commit is required: @transaction would release the lock
+    # before the restore runs.
+    db.session.commit()  # pylint: disable=consider-using-transaction
     db.session.query(model.id).filter(model.id == obj.id).with_for_update().one()
 
 
