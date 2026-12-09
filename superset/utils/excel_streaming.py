@@ -27,8 +27,10 @@ response); this bounds only the writer's own footprint, not the caller's.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import numbers
+import os
 import re
 import string
 from collections.abc import Iterable, Iterator, Sequence
@@ -433,6 +435,22 @@ class StreamingXlsxWriter:
         for index, line in enumerate(lines):
             worksheet.write_string(index, 0, str(line))
         self.sheet_count += 1
+
+    def discard(self) -> None:
+        """Release the workbook's temporary files without writing the file.
+
+        ``close()`` zips every row written so far, which for a large workbook
+        takes long enough to matter when the caller is already out of time.
+        Dropping the workbook instead would leak xlsxwriter's per-worksheet
+        row-data file (it survives garbage collection), so release those here.
+        """
+        for worksheet in self._workbook.worksheets():
+            # The one documented way to release the row-data handle in
+            # constant_memory mode; it guards against closing twice.
+            worksheet._opt_close()  # noqa: SLF001  # pylint: disable=protected-access
+            if name := getattr(worksheet, "row_data_filename", None):
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
 
     def close(self) -> None:
         """Finalize and write the workbook to disk."""
