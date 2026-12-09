@@ -576,7 +576,7 @@ test('shows the default datetime column in dropdown', async () => {
 
   // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
-    name: 'Default datetime column',
+    name: /^Default datetime column/,
   });
   expect(defaultDatetimeDropdown).toBeInTheDocument();
 
@@ -595,7 +595,7 @@ test('default datetime dropdown shows only temporal columns', async () => {
 
   // Find the default datetime column dropdown
   const defaultDatetimeDropdown = screen.getByRole('combobox', {
-    name: 'Default datetime column',
+    name: /^Default datetime column/,
   });
 
   await userEvent.click(defaultDatetimeDropdown);

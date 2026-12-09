@@ -565,7 +565,7 @@ test.each([
       screen.getByRole('textbox', { name: 'Search actions' }),
     );
     expect(controls).toContainElement(
-      screen.getByRole('combobox', { name: 'Filter version history' }),
+      screen.getByRole('combobox', { name: /^Filter version history(: |$)/ }),
     );
     expect(controls).toHaveStyleRule('flex-direction', 'column');
     expect(controls).toHaveStyleRule('align-items', 'stretch');

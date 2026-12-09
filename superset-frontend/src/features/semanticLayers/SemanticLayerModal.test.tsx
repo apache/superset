@@ -296,7 +296,7 @@ test('Back clears pending refresh state before configuring a provider again', as
   mockJsonFormsChangeTriggered = true;
   render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
   fireEvent.mouseDown(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    await screen.findByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   );
   fireEvent.click(await screen.findByText('Example'));
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -527,7 +527,9 @@ test.each([
     mockJsonFormsChangeTriggered = true;
     render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
     fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+      await screen.findByRole('combobox', {
+        name: /^Semantic layer type(: |$)/,
+      }),
     );
     fireEvent.click(await screen.findByText('Example'));
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -755,7 +757,7 @@ test('a successful create after Cancel refreshes with the latest list filter', a
     />,
   );
   const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
+    name: /^Semantic layer type(: |$)/,
   });
   fireEvent.mouseDown(typePicker);
   fireEvent.click(await screen.findByText('Example'));
@@ -797,7 +799,7 @@ test('a failed create after Cancel does not show a stale danger toast', async ()
     <SemanticLayerModal {...props} semanticLayerUuid={undefined} />,
   );
   const typePicker = await screen.findByRole('combobox', {
-    name: 'Semantic layer type',
+    name: /^Semantic layer type(: |$)/,
   });
   fireEvent.mouseDown(typePicker);
   fireEvent.click(await screen.findByText('Example'));
@@ -954,14 +956,14 @@ test('setup guidance displays provider-owned text before and during configuratio
   });
   render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
   fireEvent.mouseDown(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    await screen.findByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   );
   fireEvent.click(await screen.findByText('First provider'));
   expect(
     screen.getByText('Prepare credentials for the first provider.'),
   ).toBeInTheDocument();
   fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+    screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   );
   fireEvent.click(await screen.findByText('Second provider'));
   expect(
@@ -989,7 +991,9 @@ test.each([null, undefined, '', 42])(
     });
     render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
     fireEvent.mouseDown(
-      await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+      await screen.findByRole('combobox', {
+        name: /^Semantic layer type(: |$)/,
+      }),
     );
     fireEvent.click(await screen.findByText('Plain provider'));
     expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
@@ -1091,7 +1095,7 @@ test.each(['resolve', 'reject'])(
       else rejectOld(new Error('stale request'));
     });
     fireEvent.mouseDown(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
+      screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
     );
     fireEvent.click(await screen.findByText('Current provider'));
     expect(screen.getByText('Current prerequisites')).toBeInTheDocument();
@@ -1156,11 +1160,11 @@ test('setup documentation stays available during schema loading and configuratio
   render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
   await waitFor(() =>
     expect(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
+      screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
     ).toBeEnabled(),
   );
   fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+    screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   );
   fireEvent.click(await screen.findByText('Current provider'));
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -1194,11 +1198,11 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
   );
   await waitFor(() =>
     expect(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
+      screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
     ).toBeEnabled(),
   );
   fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+    screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   );
   fireEvent.click(await screen.findByText('Current provider'));
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -1211,13 +1215,13 @@ test('canceling schema loading does not leave a reopened type picker spinning', 
   );
   rerender(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
   expect(
-    await screen.findByRole('combobox', { name: 'Semantic layer type' }),
+    await screen.findByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   ).toBeEnabled();
   await act(async () =>
     resolveSchema({ json: { result: { type: 'object', properties: {} } } }),
   );
   expect(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+    screen.getByRole('combobox', { name: /^Semantic layer type(: |$)/ }),
   ).toBeEnabled();
   expect(
     screen.queryByRole('button', { name: 'Create' }),
