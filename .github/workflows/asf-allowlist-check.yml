@@ -8,7 +8,7 @@ name: ASF Allowlist Check
 on:
   workflow_dispatch:
   pull_request:
-    # No `paths` filter: `asf-allowlist-check-required` is a required status check, so it
+    # No `paths` filter: `asf-allowlist-check` is a required status check, so it
     # must report on every PR or PRs that do not touch .github/ stay BLOCKED.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
@@ -44,23 +44,3 @@ jobs:
         with:
           # Default scan-glob is .github/**/*.yml, which misses .yaml files.
           scan-glob: ".github/**/*.y*ml"
-
-  asf-allowlist-check-required:
-    needs: [asf-allowlist-check]
-    # Required status checks only gate pull requests, so a push run has no
-    # use for this anchor; skipping it on push saves a runner slot and a
-    # queue wait. A job skipped by its `if:` takes no runner.
-    if: always() && github.event_name != 'push'
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Check asf-allowlist-check result
-        env:
-          RESULT: ${{ needs.asf-allowlist-check.result }}
-        run: |
-          if [ "$RESULT" != "success" ] && [ "$RESULT" != "skipped" ]; then
-            echo "asf-allowlist-check did not pass (result: $RESULT)"
-            exit 1
-          fi
-          echo "asf-allowlist-check result: $RESULT"
