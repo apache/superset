@@ -81,6 +81,8 @@ def _remaining_values(session: Session, report: ReportSchedule) -> list[float]:
 
 
 def test_prune_keeps_newest_rows_for_consecutive_alert(session: Session) -> None:
+    ReportSchedule.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
     report = _make_schedule(
         session,
         ReportScheduleType.ALERT,
@@ -100,6 +102,8 @@ def test_prune_keeps_newest_rows_for_consecutive_alert(session: Session) -> None
 def test_prune_keeps_previous_row_for_percent_change_single_check(
     session: Session,
 ) -> None:
+    ReportSchedule.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
     report = _make_schedule(
         session,
         ReportScheduleType.ALERT,
@@ -119,6 +123,8 @@ def test_prune_keeps_previous_row_for_percent_change_single_check(
 
 
 def test_prune_deletes_all_old_rows_for_plain_alert(session: Session) -> None:
+    ReportSchedule.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
     report = _make_schedule(
         session,
         ReportScheduleType.ALERT,
@@ -132,6 +138,8 @@ def test_prune_deletes_all_old_rows_for_plain_alert(session: Session) -> None:
 
 
 def test_prune_deletes_all_old_rows_for_report(session: Session) -> None:
+    ReportSchedule.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
     report = _make_schedule(session, ReportScheduleType.REPORT)
     _add_old_logs(session, report, count=4)
 
