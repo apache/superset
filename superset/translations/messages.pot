@@ -15691,6 +15691,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr ""
 
+msgid "The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn \"Allow auto-refresh\" on and off again to save a valid value."
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
@@ -16835,6 +16838,9 @@ msgid "These %(type)s will be moved to Recently Archived. You can recover them t
 msgstr ""
 
 msgid "These are the datasets this filter will be applied to."
+msgstr ""
+
+msgid "These saved refresh settings are invalid. Fix them in Advanced settings."
 msgstr ""
 
 msgid "These saved refresh settings are invalid. You can still Save. Fix them in Advanced settings."
