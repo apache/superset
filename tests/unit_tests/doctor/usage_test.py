@@ -443,8 +443,8 @@ def local_zone(monkeypatch: pytest.MonkeyPatch) -> Any:
     [
         ("Asia/Seoul", datetime(2026, 5, 1, 9), datetime(2026, 5, 1, 0)),
         # Spring forward 2026-03-08 02:00 EST: before it UTC-5, after it UTC-4.
-        ("US/Eastern", datetime(2026, 3, 1, 12), datetime(2026, 3, 1, 17)),
-        ("US/Eastern", datetime(2026, 3, 20, 12), datetime(2026, 3, 20, 16)),
+        ("America/New_York", datetime(2026, 3, 1, 12), datetime(2026, 3, 1, 17)),
+        ("America/New_York", datetime(2026, 3, 20, 12), datetime(2026, 3, 20, 16)),
     ],
 )
 def test_changed_on_is_converted_with_the_offset_of_its_own_date(
