@@ -39,11 +39,12 @@ import logging
 import os
 import tempfile
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
-from flask import current_app
+from flask import current_app, has_request_context
 
 from superset import security_manager
 from superset.commands.distributed_lock.release import ReleaseDistributedLock
@@ -325,7 +326,19 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
         # session commits and closes part-way through, which expires and
         # detaches it, so touching ``user.email`` afterwards raises.
         user_email = getattr(user, "email", None)
-        with override_user(user, force=False):
+        with (
+            # A worker has no originating request, and one is needed to build
+            # the OAuth2 redirect URI -- without it a per-user OAuth2
+            # connection falls back to the connection's stored credential
+            # rather than the requester's token. Same reason SQL Lab's worker
+            # fabricates one (``superset.sql_lab``); the conditional keeps a
+            # nested context from replacing a real Flask session, which RLS
+            # Jinja macros read.
+            nullcontext()
+            if has_request_context()
+            else current_app.test_request_context(),
+            override_user(user, force=False),
+        ):
             if not is_full_export_available():
                 # The API only queues when this holds, so reaching it here
                 # means EXPORT_STORAGE was cleared after the job was enqueued
