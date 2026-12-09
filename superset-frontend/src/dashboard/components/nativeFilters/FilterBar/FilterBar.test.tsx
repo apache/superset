@@ -3817,6 +3817,151 @@ test('an out-of-scope descendant cleared by a cascade stays cleared when its tab
   updateDataMaskSpy.mockRestore();
 });
 
+test('a parent change discards what the user was typing in a dependent filter with no default', async () => {
+  // The latch is not only about resolving a default: it is what tells the
+  // plugin to drop the view state the parent's old value scoped. A child with
+  // nothing to resolve still has a pending debounce, a search term and text in
+  // its box, and none of it belongs to the parent's new value.
+  setupCascadeCityData({ USA: ['New York'], UK: ['London'] });
+  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+
+  const likeChildId = 'NATIVE_FILTER-cascade-like-city';
+  const likeChild = createFilter({
+    id: likeChildId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { operatorType: 'ilike_contains' },
+    defaultDataMask: { filterState: { value: null }, extraFormData: {} },
+    chartsInScope: [18],
+  });
+  const baseState = createCascadeState();
+  const state = {
+    ...baseState,
+    nativeFilters: {
+      filters: {
+        [parentId]: baseState.nativeFilters.filters[parentId],
+        [likeChildId]: likeChild,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...baseState.dashboardInfo,
+      metadata: {
+        native_filter_configuration: [
+          baseState.dashboardInfo.metadata.native_filter_configuration[0],
+          likeChild,
+        ],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [likeChildId]: createDataMask(likeChildId, ['New'], {
+        filters: [{ col: 'city', op: 'ILIKE', val: '%New%' }],
+      }),
+    },
+  };
+
+  renderFilterBar(createOpenedBarProps(), state);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  const input = screen.getByPlaceholderText('Type to search (contains)...');
+  fireEvent.change(input, { target: { value: 'Mar' } });
+
+  // The parent changes while that text is still only a pending debounce.
+  await changeCountryToUk();
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(
+    screen.getByPlaceholderText('Type to search (contains)...'),
+  ).toHaveValue('');
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  const childCall = updateDataMaskSpy.mock.calls
+    .filter(call => call[0] === likeChildId)
+    .at(-1);
+  expect(childCall).toBeDefined();
+  expect(childCall![1]?.filterState?.value).toBeNull();
+  expect(childCall![1]?.extraFormData).toEqual({});
+  updateDataMaskSpy.mockRestore();
+});
+
+test('a dependent filter left on a cascade-staged value stays empty when the dashboard is reloaded', async () => {
+  // What a reload rehydrates after a cascade whose latch nobody consumed: the
+  // parent at its new value, the child staged empty. The latch itself is gone
+  // with the page, so the child's own initialization is all that is left -- and
+  // it must not take that as licence to apply the configured default against
+  // whichever options are on hand.
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    if (String(options.body).includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ city: 'London' }],
+            colnames: ['city'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    return {
+      result: [
+        {
+          data: [{ country: 'USA' }, { country: 'UK' }],
+          colnames: ['country'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+  const { defaultChildId, state } = createCascadeDefaultState('New York');
+  // Country is UK, whose only city is London; the child's default is New York.
+  state.dataMask = {
+    ...state.dataMask,
+    [parentId]: createDataMask(parentId, ['UK'], {
+      filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+    }),
+    [defaultChildId]: createDataMask(defaultChildId, null, {}),
+  } as typeof state.dataMask;
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(2000);
+  });
+
+  // It stays empty. A required filter with no value still emits its
+  // block-everything clause, so what matters is that no dispatch carries the
+  // default the parent's new value excludes.
+  updateDataMaskSpy.mock.calls
+    .filter(call => call[0] === defaultChildId)
+    .forEach(([, dataMask]) => {
+      expect(dataMask?.filterState?.value).toBeNull();
+    });
+  expect(
+    (store.getState() as RootState).dataMask[defaultChildId]?.filterState
+      ?.value,
+  ).toBeNull();
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+  updateDataMaskSpy.mockRestore();
+});
+
 test('an out-of-scope descendant with a default resolves it when its tab returns', async () => {
   // Same shape as the test above, but this descendant has a configured
   // default, so the cascade stages it pending its own resolution instead of
@@ -3948,13 +4093,16 @@ test('an out-of-scope descendant with a default resolves it when its tab returns
     await userEvent.click(applyBtn);
   });
 
-  // Applied as pending rather than cleared: the stale clause is gone either
-  // way, so the other tab's charts drop the selection immediately.
+  // Applied as cleared, not as pending: the other tab's charts drop the stale
+  // clause immediately, and if this descendant is never visited again -- or
+  // the dashboard is reloaded first -- what is persisted reads as empty rather
+  // than as a filter still waiting to apply its default. The latch is what
+  // brings the default back, below.
   const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
     call => call[0] === outOfScopeChildId,
   );
   expect(outOfScopeCall).toBeDefined();
-  expect(outOfScopeCall![1]?.filterState?.value).toBeUndefined();
+  expect(outOfScopeCall![1]?.filterState?.value).toBeNull();
   expect(outOfScopeCall![1]?.extraFormData).toEqual({});
 
   // Its tab returns: the options load under the new parent value and still

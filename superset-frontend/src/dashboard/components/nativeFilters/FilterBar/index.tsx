@@ -75,6 +75,7 @@ import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
   clearedCustomizationTarget,
   getApplyState,
+  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
@@ -361,16 +362,21 @@ const FilterBar: FC<FiltersBarProps> = ({
         // new options loaded commits the default it resolves to, instead of
         // waiting for a second Apply.
         const isAwaitingReseed = awaitingReseedIdsRef.current.has(filter.id);
+        // A filter only joins that set while a cascade is staging it, so an
+        // empty applied value here means "still the cascade's staging, not
+        // resolved yet" -- whichever empty value its type stages.
+        const appliedIsStillStaged = isEmptyFilterValue(
+          appliedDataMask?.filterState?.value,
+        );
         const resolvesAppliedReseed =
           isAwaitingReseed &&
-          appliedDataMask?.filterState?.value === undefined &&
-          dataMask.filterState?.value !== undefined &&
+          appliedIsStillStaged &&
+          !isEmptyFilterValue(dataMask.filterState?.value) &&
           !!dataMask.extraFormData &&
           Object.keys(dataMask.extraFormData).length > 0;
         if (
           resolvesAppliedReseed ||
-          (isAwaitingReseed &&
-            appliedDataMask?.filterState?.value !== undefined)
+          (isAwaitingReseed && !appliedIsStillStaged)
         ) {
           awaitingReseedIdsRef.current.delete(filter.id);
         }
@@ -503,17 +509,25 @@ const FilterBar: FC<FiltersBarProps> = ({
               childFilter?.targets?.[0],
             ).extraFormData;
             cascadeClearedIdsRef.current.add(childId);
-            // A child with a default is re-initialized rather than emptied:
-            // it stages undefined -- "uninitialized", the meaning that value
-            // carries everywhere else -- and holds a latch until its plugin
-            // reports what the default resolves to against the newly scoped
-            // options. A child with nothing to resolve settles empty here.
-            const childReinitializes = hasDefaultToResolve(childFilter);
+            // A child is re-initialized rather than emptied: it holds a latch
+            // until its plugin reports what its default resolves to against
+            // the newly scoped options, and a child with nothing to resolve
+            // settles empty when it consumes that latch.
+            //
+            // Only a defaultToFirstItem child stages `undefined` while it
+            // waits, because its own init effect reads that as "not
+            // initialized yet" and is what seeds the first option of the new
+            // scope. Everything else stages the cleared value, so whatever the
+            // latch does not reach -- an unopened tab, a reload, a refetch
+            // that fails -- is left saying "empty" rather than "uninitialized,
+            // apply your default against whichever options are on hand".
+            const stagesPendingValue =
+              !!childFilter?.controlValues?.defaultToFirstItem;
             const { filterState } = childMask;
             if (filterState) {
               const childIsRequired =
                 !!childFilter?.controlValues?.enableEmptyFilter;
-              filterState.value = childReinitializes
+              filterState.value = stagesPendingValue
                 ? undefined
                 : getClearedValue(childFilter?.filterType);
               // Out-of-scope descendants are staged Apply-safe: an error
@@ -523,15 +537,19 @@ const FilterBar: FC<FiltersBarProps> = ({
               filterState.validateStatus =
                 childInScope && childIsRequired ? 'error' : undefined;
             }
-            // The latch is set whether or not the child is on screen: an
-            // out-of-scope one resolves its default when its tab brings it
-            // back, and until then nothing is mounted to consume it.
-            if (childReinitializes) {
-              setCascadeReinitTriggers(prev => ({
-                ...prev,
-                [childId]: true,
-              }));
-            }
+            // Every non-exempt child gets the latch, default or not. Besides
+            // resolving a default it is also what tells the plugin to drop the
+            // view state the parent's old value scoped: a pending search
+            // debounce, a server-side search term, the text still in the box.
+            // A child with no default consumes it by settling empty.
+            //
+            // Set whether or not the child is on screen: an out-of-scope one
+            // consumes it when its tab brings it back, and until then nothing
+            // is mounted to.
+            setCascadeReinitTriggers(prev => ({
+              ...prev,
+              [childId]: true,
+            }));
           });
         }
 
@@ -679,7 +697,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          dataMask.filterState?.value === undefined &&
+          isEmptyFilterValue(dataMask.filterState?.value) &&
           hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);

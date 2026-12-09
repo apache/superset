@@ -46,6 +46,19 @@ export const getOnlyExtraFormData = (
     {},
   );
 
+/**
+ * Whether a filter value carries no selection.
+ *
+ * `null` is a cleared value and `undefined` an uninitialized one, and a range
+ * filter spells both as an all-null pair, so an array of nothing but nulls is
+ * empty too. Every caller that asks "does this filter have a value" has to
+ * agree on this, or one of them reads a staged `[null, null]` as a selection.
+ */
+export const isEmptyFilterValue = (value: unknown) =>
+  value === null ||
+  value === undefined ||
+  (Array.isArray(value) && value.every(item => item === null));
+
 export const checkIsMissingRequiredValue = (
   filter: FilterElement,
   filterState?: FilterState,
@@ -57,14 +70,8 @@ export const checkIsMissingRequiredValue = (
 
   if (!isRequired) return false;
 
-  const value = filterState?.value;
-  const isMissing =
-    value === null ||
-    value === undefined ||
-    (Array.isArray(value) && value.every(item => item === null));
-
   // TODO: this property should be unhardcoded
-  return isMissing;
+  return isEmptyFilterValue(filterState?.value);
 };
 
 export const checkIsValidateError = (dataMask: DataMaskStateWithId) => {
