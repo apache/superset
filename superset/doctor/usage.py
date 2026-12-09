@@ -187,7 +187,13 @@ class _Timeout(NamedTuple):
 
 
 def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
-    """Own and effective cache timeout of each chart, in the order core uses."""
+    """Own and effective cache timeout of each chart.
+
+    The effective timeout resolves the stored cache timeout in chart, then
+    dataset, then database, then the cache default order. Core's full runtime
+    resolution has further layers (custom and native-filter timeouts) that do
+    not apply to a stored suggestion, so this is not identical to it.
+    """
     # Imported here: the CLI imports this module before the app is set up.
     from superset.connectors.sqla.models import SqlaTable
     from superset.models.core import Database
