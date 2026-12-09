@@ -108,7 +108,7 @@ import DuplicateDatasetModal from 'src/features/datasets/DuplicateDatasetModal';
 import type DatasetType from 'src/types/Dataset';
 import SemanticViewEditModal from 'src/features/semanticViews/SemanticViewEditModal';
 import AddSemanticViewModal from 'src/features/semanticViews/AddSemanticViewModal';
-import SemanticLayerModal from 'src/features/semanticLayers/SemanticLayerModal';
+import DatabaseModal from 'src/features/databases/DatabaseModal';
 import {
   datasetLabel,
   datasetLabelLower,
@@ -776,6 +776,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     'closed' | 'view' | 'layer'
   >('closed');
   const [layerCreatedSignal, setLayerCreatedSignal] = useState(0);
+  // A layer the connect flow's finish step hands to the semantic view dialog.
+  const [connectedLayerUuid, setConnectedLayerUuid] = useState<string>();
   const newDatasourceButtonRef = useRef<HTMLButtonElement>(null);
   const canCreateLayer =
     isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
@@ -860,6 +862,8 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
     ) {
       const params = new URLSearchParams(history.location.search);
       params.delete('create');
+      setConnectedLayerUuid(params.get('semantic_layer') ?? undefined);
+      params.delete('semantic_layer');
       history.replace({ ...history.location, search: params.toString() });
       setSemanticSetup('view');
     }
@@ -2072,7 +2076,9 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         <AddSemanticViewModal
           show
           layerCreatedSignal={layerCreatedSignal}
+          initialLayerUuid={connectedLayerUuid}
           onHide={() => {
+            setConnectedLayerUuid(undefined);
             setSemanticSetup('closed');
             newDatasourceButtonRef.current?.focus();
           }}
@@ -2094,12 +2100,19 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
         />
       )}
       {semanticSetup === 'layer' && (
-        <SemanticLayerModal
+        <DatabaseModal
+          kind="semantic_layer"
+          databaseId={undefined}
+          dbEngine={undefined}
           show
           onHide={() => setSemanticSetup('view')}
-          onCreated={() => setLayerCreatedSignal(signal => signal + 1)}
-          addDangerToast={addDangerToast}
-          addSuccessToast={addSuccessToast}
+          onSemanticLayerChange={() =>
+            setLayerCreatedSignal(signal => signal + 1)
+          }
+          onSemanticLayerConnected={(layerUuid: string) => {
+            setConnectedLayerUuid(layerUuid);
+            setSemanticSetup('view');
+          }}
         />
       )}
       <ConfirmStatusChange

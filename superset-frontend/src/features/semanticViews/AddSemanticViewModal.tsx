@@ -165,6 +165,8 @@ interface AddSemanticViewModalProps {
   onSuccess: () => void;
   onCreateLayer?: () => void;
   layerCreatedSignal?: number;
+  /** Selects this layer once the list loads, e.g. one just connected. */
+  initialLayerUuid?: string;
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
 }
@@ -175,6 +177,7 @@ export default function AddSemanticViewModal({
   onSuccess,
   onCreateLayer,
   layerCreatedSignal,
+  initialLayerUuid,
   addDangerToast,
   addSuccessToast,
 }: AddSemanticViewModalProps) {
@@ -403,6 +406,19 @@ export default function AddSemanticViewModal({
     },
     [applyRuntimeSchema, fetchViews, addDangerToast],
   );
+
+  const initialLayerAppliedRef = useRef<string>();
+  useEffect(() => {
+    if (
+      layerStatus !== 'success' ||
+      !initialLayerUuid ||
+      initialLayerAppliedRef.current === initialLayerUuid ||
+      !layers.some(layer => layer.uuid === initialLayerUuid)
+    )
+      return;
+    initialLayerAppliedRef.current = initialLayerUuid;
+    handleLayerChange(initialLayerUuid);
+  }, [layerStatus, layers, initialLayerUuid, handleLayerChange]);
 
   // =========================================================================
   // Runtime form change — refresh dynamic fields or auto-fetch views

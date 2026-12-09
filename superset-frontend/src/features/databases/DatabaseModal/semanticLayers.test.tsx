@@ -1,0 +1,239 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import fetchMock from 'fetch-mock';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from 'spec/helpers/testing-library';
+import DatabaseModal from './index';
+
+const mockHistoryPush = jest.fn();
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useHistory: () => ({ push: mockHistoryPush }),
+}));
+
+// A provider form that is valid as soon as it renders.
+jest.mock('@jsonforms/react', () => {
+  const { useEffect: mockUseEffect } = jest.requireActual('react');
+  return {
+    ...jest.requireActual('@jsonforms/react'),
+    JsonForms: ({
+      onChange,
+    }: {
+      onChange: (value: { data: object; errors: unknown[] }) => void;
+    }) => {
+      mockUseEffect(
+        () => onChange({ data: { account: 'acme' }, errors: [] }),
+        [],
+      );
+      return <input aria-label="Account" readOnly />;
+    },
+  };
+});
+
+const TYPES_ENDPOINT = 'glob:*/api/v1/semantic_layer/types';
+const SCHEMA_ENDPOINT = 'glob:*/api/v1/semantic_layer/schema/configuration';
+const CREATE_ENDPOINT = 'glob:*/api/v1/semantic_layer/';
+const LAYER_ENDPOINT = 'glob:*/api/v1/semantic_layer/layer-1';
+const AVAILABLE_DB_ENDPOINT = 'glob:*/api/v1/database/available*';
+
+const schema = {
+  type: 'object',
+  properties: { account: { type: 'string', title: 'Account' } },
+};
+
+const baseProps = {
+  show: true,
+  databaseId: undefined,
+  dbEngine: undefined,
+  onHide: jest.fn(),
+};
+
+beforeEach(() => {
+  fetchMock.clearHistory().removeRoutes();
+  mockHistoryPush.mockReset();
+  baseProps.onHide.mockReset();
+  fetchMock.get(TYPES_ENDPOINT, {
+    result: [
+      {
+        id: 'acme',
+        name: 'Acme semantic layer',
+        description: 'Uses an Acme service account.',
+        short_name: 'Acme',
+        logo_url: null,
+      },
+    ],
+  });
+  fetchMock.post(SCHEMA_ENDPOINT, { result: schema });
+  fetchMock.post(CREATE_ENDPOINT, { result: { uuid: 'layer-1' } });
+  fetchMock.get(LAYER_ENDPOINT, {
+    result: {
+      name: 'Acme',
+      type: 'acme',
+      configuration: { account: 'acme' },
+    },
+  });
+  fetchMock.put(LAYER_ENDPOINT, { result: {} });
+  fetchMock.get(AVAILABLE_DB_ENDPOINT, { databases: [] });
+});
+
+const renderModal = (props: Record<string, unknown> = {}) =>
+  render(<DatabaseModal {...baseProps} {...props} />, { useRedux: true });
+
+async function connectAcme(props: Record<string, unknown> = {}) {
+  renderModal({ kind: 'semantic_layer', ...props });
+  fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
+  const connect = await screen.findByRole('button', { name: 'Connect' });
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.click(connect);
+  return screen.findByText('Semantic layer connected');
+}
+
+test('kind="semantic_layer" opens a semantic layer picker, not the database one', async () => {
+  renderModal({ kind: 'semantic_layer' });
+  expect(
+    await screen.findByText('Select a semantic layer to connect'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Connect a semantic layer')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: 'Acme' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Import database from file'),
+  ).not.toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(AVAILABLE_DB_ENDPOINT)).toHaveLength(0);
+});
+
+test('the default kind connects a database and never lists semantic layers', async () => {
+  renderModal();
+  expect(
+    await screen.findByText('Select a database to connect'),
+  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(AVAILABLE_DB_ENDPOINT)).toHaveLength(1),
+  );
+  expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
+});
+
+test('picking a provider opens step 2 with its short name and display name', async () => {
+  renderModal({ kind: 'semantic_layer' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Acme' }));
+  expect(
+    await screen.findByText('Enter your Acme connection details'),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue(
+    'Acme',
+  );
+  expect(screen.getByText('Uses an Acme service account.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(
+    await screen.findByText('Select a semantic layer to connect'),
+  ).toBeInTheDocument();
+});
+
+test('initialType opens directly on that provider form', async () => {
+  renderModal({ kind: 'semantic_layer', initialType: 'acme' });
+  expect(
+    await screen.findByText('Enter your Acme connection details'),
+  ).toBeInTheDocument();
+});
+
+test('a create ends on the finish step instead of closing', async () => {
+  const onSemanticLayerChange = jest.fn();
+  expect(await connectAcme({ onSemanticLayerChange })).toBeInTheDocument();
+  expect(screen.getByText('Step 3 of 3')).toBeInTheDocument();
+  expect(onSemanticLayerChange).toHaveBeenCalledTimes(1);
+  expect(baseProps.onHide).not.toHaveBeenCalled();
+  const [, request] = fetchMock.callHistory.lastCall(CREATE_ENDPOINT)!.args as [
+    string,
+    { body: string },
+  ];
+  expect(JSON.parse(request.body)).toEqual({
+    name: 'Acme',
+    type: 'acme',
+    configuration: { account: 'acme' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+  expect(baseProps.onHide).toHaveBeenCalledTimes(1);
+});
+
+test('"Add semantic views" opens the new semantic view dialog for the new layer', async () => {
+  await connectAcme();
+  fireEvent.click(screen.getByRole('button', { name: 'Add semantic views' }));
+  expect(baseProps.onHide).toHaveBeenCalledTimes(1);
+  expect(mockHistoryPush).toHaveBeenCalledWith(
+    '/tablemodelview/list/?create=semantic_view&semantic_layer=layer-1',
+  );
+});
+
+test('a host can take over the finish step actions', async () => {
+  const onSemanticLayerConnected = jest.fn();
+  await connectAcme({ onSemanticLayerConnected });
+  fireEvent.click(screen.getByRole('button', { name: 'Add semantic views' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+  expect(onSemanticLayerConnected.mock.calls).toEqual([
+    ['layer-1'],
+    ['layer-1'],
+  ]);
+  expect(mockHistoryPush).not.toHaveBeenCalled();
+});
+
+test('Back from the finish step edits the layer just created', async () => {
+  await connectAcme();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  const connect = await screen.findByRole('button', { name: 'Connect' });
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.change(screen.getByRole('textbox', { name: 'Display name' }), {
+    target: { value: 'Acme prod' },
+  });
+  fireEvent.click(connect);
+  expect(
+    await screen.findByText('Semantic layer connected'),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(CREATE_ENDPOINT)).toHaveLength(1);
+  const [, request] = fetchMock.callHistory.lastCall(LAYER_ENDPOINT)!.args as [
+    string,
+    { body: string; method: string },
+  ];
+  expect(request.method).toBe('PUT');
+  expect(JSON.parse(request.body)).toMatchObject({ name: 'Acme prod' });
+});
+
+test('editing a semantic layer uses Basic and Advanced tabs like a database', async () => {
+  renderModal({ semanticLayerUuid: 'layer-1' });
+  expect(await screen.findByRole('tab', { name: 'Basic' })).toBeInTheDocument();
+  expect(screen.getByText('Edit semantic layer')).toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Display name' })).toHaveValue(
+    'Acme',
+  );
+  expect(
+    screen.queryByText('Select a semantic layer to connect'),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+  expect(
+    await screen.findByRole('button', { name: 'Reload metadata' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  // The footer's Close, beside the modal's own close icon.
+  expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
+});

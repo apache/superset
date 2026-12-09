@@ -25,7 +25,7 @@ import {
   render,
   screen,
 } from 'spec/helpers/testing-library';
-import SemanticLayerModal from './SemanticLayerModal';
+import SemanticLayerConnectHarness from './testHarness';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
@@ -103,7 +103,7 @@ async function setup(
       }) as never,
   );
   post.mockResolvedValue({ json: { result: configSchema } } as never);
-  const view = render(<SemanticLayerModal {...props} />);
+  const view = render(<SemanticLayerConnectHarness {...props} />);
   await settle();
   expect(screen.getByLabelText('Warehouse')).toBeInTheDocument();
   return view;
@@ -217,18 +217,16 @@ test('Back resets configuration even with a pending field notification', async (
     json: { result: [{ id: 'example', name: 'Example' }] },
   } as never);
   post.mockResolvedValue({ json: { result: schema } } as never);
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-  await settle();
-  fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+  render(
+    <SemanticLayerConnectHarness {...props} semanticLayerUuid={undefined} />,
   );
-  fireEvent.click(screen.getByText('Example'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await settle();
   change('Password', 'discarded');
   fireEvent.click(screen.getByRole('button', { name: /Back/ }));
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await settle();
   expect(screen.getByLabelText('Password')).toHaveValue('');
   change('Account', 'new');
@@ -237,7 +235,7 @@ test('Back resets configuration even with a pending field notification', async (
     change('Warehouse', 'new-wh');
   });
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   expect(post).toHaveBeenLastCalledWith({
     endpoint: '/api/v1/semantic_layer/',
     jsonPayload: {
@@ -300,9 +298,9 @@ test('close and reopen hydrate the saved configuration, not unsaved secret edits
   });
   change('Password', 'unsaved');
   await settle();
-  view.rerender(<SemanticLayerModal {...props} show={false} />);
+  view.rerender(<SemanticLayerConnectHarness {...props} show={false} />);
   await settle();
-  view.rerender(<SemanticLayerModal {...props} />);
+  view.rerender(<SemanticLayerConnectHarness {...props} />);
   await settle();
   await save({ account: 'initial', warehouse: 'wh', password: 'XXXXXXXXXX' });
 });
@@ -398,21 +396,17 @@ test('close resets configuration with a pending field notification', async () =>
   } as never);
   post.mockResolvedValue({ json: { result: schema } } as never);
   const addProps = { ...props, semanticLayerUuid: undefined };
-  const view = render(<SemanticLayerModal {...addProps} />);
+  const view = render(<SemanticLayerConnectHarness {...addProps} />);
   const add = async () => {
     await settle();
-    fireEvent.mouseDown(
-      screen.getByRole('combobox', { name: 'Semantic layer type' }),
-    );
-    fireEvent.click(screen.getAllByText('Example').at(-1)!);
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Example' }));
     await settle();
   };
   await add();
   change('Password', 'discarded');
-  view.rerender(<SemanticLayerModal {...addProps} show={false} />);
+  view.rerender(<SemanticLayerConnectHarness {...addProps} show={false} />);
   await settle();
-  view.rerender(<SemanticLayerModal {...addProps} />);
+  view.rerender(<SemanticLayerConnectHarness {...addProps} />);
   await add();
   expect(screen.getByLabelText('Password')).toHaveValue('');
 });
@@ -492,13 +486,11 @@ test('create mode still clears dependent selections on a real edit after backfil
       },
     },
   } as never);
-  render(<SemanticLayerModal {...props} semanticLayerUuid={undefined} />);
-  await settle();
-  fireEvent.mouseDown(
-    screen.getByRole('combobox', { name: 'Semantic layer type' }),
+  render(
+    <SemanticLayerConnectHarness {...props} semanticLayerUuid={undefined} />,
   );
-  fireEvent.click(screen.getByText('Example'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await settle();
   change('Account', 'a');
   change('Warehouse', 'wh');
@@ -507,7 +499,7 @@ test('create mode still clears dependent selections on a real edit after backfil
   await settle();
   change('Account', 'b');
   await settle();
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
   expect(post).toHaveBeenLastCalledWith({
     endpoint: '/api/v1/semantic_layer/',
     jsonPayload: {

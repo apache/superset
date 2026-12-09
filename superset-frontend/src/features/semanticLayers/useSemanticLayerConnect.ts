@@ -46,8 +46,13 @@ import {
 } from './jsonFormsHelpers';
 
 import { isRecord } from '../semanticViews/creationResult';
+import { providerLabel, type SemanticLayerType } from './providerDisplay';
 
-type Step = 'type' | 'config';
+export type { SemanticLayerType } from './providerDisplay';
+
+/** Picking a provider, entering its details, then the finish step. */
+export type SemanticLayerStep = 'type' | 'config' | 'connected';
+export type SemanticLayerTypeStatus = 'loading' | 'success' | 'error';
 type ValidationMode = 'ValidateAndHide' | 'ValidateAndShow';
 
 const configurationErrorMessage = () =>
@@ -55,49 +60,59 @@ const configurationErrorMessage = () =>
     'Could not refresh metadata. Check the connection details and your permissions.',
   );
 
-interface SemanticLayerType {
-  id: string;
-  name: string;
-  description?: string | null;
-}
-
 export interface SemanticLayerConnectOptions {
   show: boolean;
+  /** False skips every request, e.g. while the host connects a database. */
+  enabled?: boolean;
   onHide: () => void;
   onCreated?: () => void;
   onUpdated?: () => void;
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
   semanticLayerUuid?: string;
+  /** Opens directly on this provider's form once the types load. */
+  initialType?: string;
 }
 
 /**
  * State, requests and handlers of the semantic layer connect flow: picking a
- * type, loading and refreshing its configuration schema, and creating,
- * updating or clearing the cache of a layer. Rendering is left to the caller.
+ * type, loading and refreshing its configuration schema, creating, updating
+ * or clearing the cache of a layer, and the finish step after a create.
+ * Rendering is left to the caller.
  *
  * Callers must render `<JsonForms>` only while `configSchema` is set, passing
  * `formMiddleware`, `handleFormChange`, `validationMode`, `uiSchema` and
- * `formData` to that one instance. Back and close clear `configSchema`, and
- * the unmount is what discards notifications queued by the dismissed form.
+ * `formData` to that one instance. Back, the finish step and close clear
+ * `configSchema`, and the unmount is what discards notifications queued by
+ * the dismissed form.
  */
 export default function useSemanticLayerConnect({
   show,
+  enabled = true,
   onHide,
   onCreated,
   onUpdated,
   addDangerToast,
   addSuccessToast,
   semanticLayerUuid,
+  initialType,
 }: SemanticLayerConnectOptions) {
   const isEditMode = !!semanticLayerUuid;
-  const [step, setStep] = useState<Step>('type');
+  // Back from the finish step edits the layer that was just created.
+  const [created, setCreated] = useState<{ uuid: string; name: string } | null>(
+    null,
+  );
+  const layerUuid = semanticLayerUuid ?? created?.uuid;
+  const [step, setStep] = useState<SemanticLayerStep>('type');
   const [name, setName] = useState('');
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [types, setTypes] = useState<SemanticLayerType[]>([]);
-  const [typeStatus, setTypeStatus] = useState<'loading' | 'success' | 'error'>(
-    'loading',
-  );
+  const [typeStatus, setTypeStatus] =
+    useState<SemanticLayerTypeStatus>('loading');
+  // A failed save is shown in the form, next to the values that caused it.
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const lastFormDataRef = useRef<Record<string, unknown> | null>(null);
+  const initialTypeHandledRef = useRef(false);
   const typeRequestRef = useRef(0);
   const saveRequestRef = useRef(0);
   const onCreatedRef = useRef(onCreated);
@@ -266,7 +281,7 @@ export default function useSemanticLayerConnect({
   );
 
   useEffect(() => {
-    if (show) {
+    if (show && enabled) {
       if (isEditMode && semanticLayerUuid) {
         fetchTypes();
         fetchExistingLayer(semanticLayerUuid);
@@ -277,6 +292,10 @@ export default function useSemanticLayerConnect({
       formSessionRef.current += 1;
       typeRequestRef.current += 1;
       schemaRequestRef.current += 1;
+      setCreated(null);
+      setSaveError(null);
+      lastFormDataRef.current = null;
+      initialTypeHandledRef.current = false;
       setStep('type');
       setName('');
       setSelectedType(null);
@@ -298,7 +317,14 @@ export default function useSemanticLayerConnect({
       autoFilledNameRef.current = '';
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     }
-  }, [show, fetchTypes, isEditMode, semanticLayerUuid, fetchExistingLayer]);
+  }, [
+    show,
+    enabled,
+    fetchTypes,
+    isEditMode,
+    semanticLayerUuid,
+    fetchExistingLayer,
+  ]);
 
   useEffect(
     () => () => {
@@ -308,7 +334,7 @@ export default function useSemanticLayerConnect({
       schemaRequestRef.current += 1;
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     },
-    [show, semanticLayerUuid],
+    [show, enabled, semanticLayerUuid],
   );
 
   const handleReloadMetadata = async () => {
@@ -337,43 +363,68 @@ export default function useSemanticLayerConnect({
     }
   };
 
-  const handleStepAdvance = () => {
-    if (selectedType) {
-      // Pre-fill the Name with the type's display name so a user who just
-      // wants the defaults doesn't have to invent one. Skip the overwrite
-      // once the user has typed something the auto-fill didn't put there.
-      const type = types.find(t => t.id === selectedType);
-      if (type && (name === '' || name === autoFilledNameRef.current)) {
-        setName(type.name);
-        autoFilledNameRef.current = type.name;
-      }
-      fetchConfigSchema(selectedType);
+  const selectType = (typeId: string) => {
+    setSelectedType(typeId);
+    setSaveError(null);
+    // Pre-fill the Name with the provider's name so a user who just wants
+    // the defaults doesn't have to invent one. Skip the overwrite once the
+    // user has typed something the auto-fill didn't put there.
+    const type = types.find(candidate => candidate.id === typeId);
+    if (type && (name === '' || name === autoFilledNameRef.current)) {
+      const label = providerLabel(type);
+      setName(label);
+      autoFilledNameRef.current = label;
     }
+    fetchConfigSchema(typeId);
   };
 
-  const handleBack = () => {
+  useEffect(() => {
+    if (
+      !initialType ||
+      isEditMode ||
+      typeStatus !== 'success' ||
+      initialTypeHandledRef.current
+    )
+      return;
+    initialTypeHandledRef.current = true;
+    if (types.some(type => type.id === initialType)) selectType(initialType);
+  });
+
+  /** Unmounts the form so its queued notifications are rejected. */
+  const leaveForm = (next: SemanticLayerStep) => {
     formSessionRef.current += 1;
     schemaRequestRef.current += 1;
     setRefreshingSchema(false);
-    setStep('type');
+    setStep(next);
     setConfigSchema(null);
     setUiSchema(undefined);
     setFormData({});
     setValidationMode('ValidateAndHide');
+    setSaveError(null);
     errorsRef.current = [];
+    lastFormDataRef.current = null;
     lastDepSnapshotRef.current = '';
     dynamicDepsRef.current = {};
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+  };
+
+  /** Back from the form: to the finish step after a create, else the picker. */
+  const handleBack = () => leaveForm(created ? 'connected' : 'type');
+
+  /** Back from the finish step: edit the layer that was just created. */
+  const editCreated = () => {
+    if (created) fetchExistingLayer(created.uuid);
   };
 
   const handleCreate = async () => {
     saveRequestRef.current += 1;
     const request = saveRequestRef.current;
     setSaving(true);
+    setSaveError(null);
     try {
-      if (isEditMode && semanticLayerUuid) {
+      if (layerUuid) {
         await SupersetClient.put({
-          endpoint: `/api/v1/semantic_layer/${semanticLayerUuid}`,
+          endpoint: `/api/v1/semantic_layer/${layerUuid}`,
           jsonPayload: { name, configuration: formData },
         });
         if (request !== saveRequestRef.current) {
@@ -381,9 +432,16 @@ export default function useSemanticLayerConnect({
           onUpdatedRef.current?.();
           return;
         }
-        addSuccessToast(t('Semantic layer updated'));
+        if (isEditMode) {
+          addSuccessToast(t('Semantic layer updated'));
+          onHide();
+        } else {
+          onUpdatedRef.current?.();
+          setCreated({ uuid: layerUuid, name });
+          leaveForm('connected');
+        }
       } else {
-        await SupersetClient.post({
+        const { json } = await SupersetClient.post({
           endpoint: '/api/v1/semantic_layer/',
           jsonPayload: { name, type: selectedType, configuration: formData },
         });
@@ -392,17 +450,35 @@ export default function useSemanticLayerConnect({
         onCreatedRef.current?.();
         if (request !== saveRequestRef.current) return;
         addSuccessToast(t('Semantic layer created'));
+        const uuid =
+          isRecord(json) && isRecord(json.result)
+            ? json.result.uuid
+            : undefined;
+        if (typeof uuid !== 'string') {
+          // Without the new layer's id there is nothing to finish with.
+          onHide();
+          return;
+        }
+        setCreated({ uuid, name });
+        leaveForm('connected');
       }
-      onHide();
     } catch (error) {
       if (request !== saveRequestRef.current) return;
       const clientError = await getClientErrorObject(error);
       if (request !== saveRequestRef.current) return;
-      addDangerToast(
-        clientError.error ||
-          (isEditMode
+      const provider = types.find(type => type.id === selectedType);
+      const reason = clientError.error;
+      setSaveError(
+        reason
+          ? provider
+            ? t("Couldn't connect to %(name)s: %(reason)s", {
+                name: providerLabel(provider),
+                reason,
+              })
+            : reason
+          : layerUuid
             ? t('An error occurred while updating the semantic layer')
-            : t('An error occurred while creating the semantic layer')),
+            : t('An error occurred while creating the semantic layer'),
       );
     } finally {
       if (request === saveRequestRef.current) setSaving(false);
@@ -415,15 +491,16 @@ export default function useSemanticLayerConnect({
   const isTypeStep = step === 'type' && !isEditMode;
 
   const handleSave = () => {
-    if (isTypeStep) {
-      handleStepAdvance();
-    } else {
-      // Trigger validation UI and submit only from explicit save action.
-      setValidationMode('ValidateAndShow');
-      if (errorsRef.current.length === 0) {
-        handleCreate();
-      }
+    // Trigger validation UI and submit only from explicit save action.
+    setValidationMode('ValidateAndShow');
+    if (errorsRef.current.length === 0) {
+      handleCreate();
     }
+  };
+
+  const changeName = (value: string) => {
+    setName(value);
+    setSaveError(null);
   };
 
   const maybeRefreshSchema = useCallback(
@@ -523,6 +600,10 @@ export default function useSemanticLayerConnect({
     }) => {
       // A notification queued by a dismissed form must not undo its reset.
       if (formSession !== formSessionRef.current) return;
+      // A save error describes the values as they were; editing clears it.
+      if (lastFormDataRef.current && !isEqual(lastFormDataRef.current, data))
+        setSaveError(null);
+      lastFormDataRef.current = data;
       setFormData(data);
       errorsRef.current = errors ?? [];
       setHasErrors(errorsRef.current.length > 0);
@@ -534,13 +615,17 @@ export default function useSemanticLayerConnect({
   return {
     isEditMode,
     isTypeStep,
+    step,
+    created,
     name,
-    setName,
+    setName: changeName,
     selectedType,
-    setSelectedType,
+    selectType,
     types,
     typeStatus,
     fetchTypes,
+    saveError,
+    editCreated,
     loading,
     saving,
     clearing,

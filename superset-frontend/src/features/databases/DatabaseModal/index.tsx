@@ -110,6 +110,9 @@ import SSHTunnelForm from './SSHTunnelForm';
 import SSHTunnelSwitch from './SSHTunnelSwitch';
 import NetworkAccessNote from './NetworkAccessNote';
 import { normalizeMetadataCacheTimeouts, revealOnMount } from './utils';
+import useSemanticLayerConnect from '../../semanticLayers/useSemanticLayerConnect';
+import semanticLayerSteps from '../../semanticLayers/SemanticLayerSteps';
+import SemanticLayerPicker from '../../semanticLayers/SemanticLayerPicker';
 
 const extensionsRegistry = getExtensionsRegistry();
 
@@ -151,7 +154,23 @@ export interface DatabaseModalProps {
   show: boolean;
   databaseId: number | undefined; // If included, will go into edit mode
   dbEngine: string | undefined; // if included goto step 2 with engine already set
+  /** What the modal connects. Defaults to a database. */
+  kind?: ConnectionKind;
+  /** With `kind="semantic_layer"`, opens directly on this provider's form. */
+  initialType?: string;
+  /** Edits this semantic layer instead of a database. */
+  semanticLayerUuid?: string;
+  /** A semantic layer was created or updated, even after the modal closed. */
+  onSemanticLayerChange?: () => void;
+  /**
+   * The semantic layer finish step's Finish and "Add semantic views" actions.
+   * Without it, Finish closes and "Add semantic views" opens the datasets
+   * list with the new semantic view dialog.
+   */
+  onSemanticLayerConnected?: (layerUuid: string) => void;
 }
+
+export type ConnectionKind = 'database' | 'semantic_layer';
 
 export enum ActionType {
   AddTableCatalogSheet,
@@ -708,7 +727,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   show,
   databaseId,
   dbEngine,
+  kind = 'database',
+  initialType,
+  semanticLayerUuid,
+  onSemanticLayerChange,
+  onSemanticLayerConnected,
 }) => {
+  const isSemanticLayer =
+    !databaseId && (kind === 'semantic_layer' || !!semanticLayerUuid);
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
@@ -1045,6 +1071,34 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSecureExtraFocusPending(false);
     onHide();
   };
+
+  const semanticLayer = useSemanticLayerConnect({
+    show,
+    enabled: isSemanticLayer,
+    onHide: onClose,
+    onCreated: onSemanticLayerChange,
+    onUpdated: onSemanticLayerChange,
+    addDangerToast,
+    addSuccessToast,
+    semanticLayerUuid,
+    initialType,
+  });
+  const semanticSteps = semanticLayerSteps(semanticLayer, {
+    onHide: onClose,
+    onAddViews: layerUuid => {
+      if (onSemanticLayerConnected) {
+        onSemanticLayerConnected(layerUuid);
+        return;
+      }
+      onClose();
+      history.push(
+        `/tablemodelview/list/?create=semantic_view&semantic_layer=${encodeURIComponent(
+          layerUuid,
+        )}`,
+      );
+    },
+    onFinish: onSemanticLayerConnected,
+  });
 
   const redirectURL = (url: string) => {
     history.push(url);
@@ -1676,6 +1730,9 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   useEffect(() => {
     if (show) {
       setTabKey(DEFAULT_TAB_KEY);
+    }
+    // Connecting a semantic layer never lists database engines.
+    if (show && !isSemanticLayer) {
       setLoading(true);
       getAvailableDbs();
     }
@@ -1686,7 +1743,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       // Closing or switching targets invalidates outstanding connection requests.
       databaseRequestGeneration.current += 1;
     };
-  }, [show, databaseId]);
+  }, [show, databaseId, isSemanticLayer]);
 
   useEffect(() => {
     if (
@@ -2224,6 +2281,72 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     return renderDatabaseConnectionForm();
   };
 
+  if (isSemanticLayer && semanticSteps.active) {
+    const editing = !!semanticLayerUuid;
+    return (
+      <Modal
+        css={(theme: SupersetTheme) => [
+          ...(semanticSteps.advanced ? [antDTabsStyles] : []),
+          antDModalNoPaddingStyles,
+          antDModalStyles(theme),
+          formHelperStyles(theme),
+          formStyles(theme),
+        ]}
+        name="database"
+        data-test="database-modal"
+        onHide={onClose}
+        width="500px"
+        centered
+        show={show}
+        title={
+          <ModalTitleWithIcon
+            isEditMode={editing}
+            title={semanticSteps.title}
+            icon={
+              editing ? (
+                <Icons.EditOutlined iconSize="l" />
+              ) : (
+                <Icons.InsertRowAboveOutlined iconSize="l" />
+              )
+            }
+          />
+        }
+        footer={semanticSteps.footer}
+        maskClosable={false}
+      >
+        {semanticSteps.advanced ? (
+          <>
+            <StyledStickyHeader>
+              <TabHeader>{semanticSteps.header}</TabHeader>
+            </StyledStickyHeader>
+            <TabsStyled
+              activeKey={tabKey}
+              onTabClick={tabChange}
+              animated={{ inkBar: true, tabPane: true }}
+              items={[
+                {
+                  key: TABS_KEYS.BASIC,
+                  label: <span>{t('Basic')}</span>,
+                  children: semanticSteps.body,
+                },
+                {
+                  key: TABS_KEYS.ADVANCED,
+                  label: <span>{t('Advanced')}</span>,
+                  children: semanticSteps.advanced,
+                },
+              ]}
+            />
+          </>
+        ) : (
+          <>
+            {semanticSteps.header}
+            {semanticSteps.body}
+          </>
+        )}
+      </Modal>
+    );
+  }
+
   if (
     fileList.length > 0 &&
     (alreadyExists.length ||
@@ -2486,7 +2609,9 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       show={show}
       title={
         <ModalTitleWithIcon
-          title={t('Connect a database')}
+          title={
+            isSemanticLayer ? semanticSteps.title : t('Connect a database')
+          }
           icon={<Icons.InsertRowAboveOutlined />}
         />
       }
@@ -2522,29 +2647,45 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   db={db}
                   dbName={dbName}
                   dbModel={dbModel}
+                  pickerTitle={
+                    isSemanticLayer
+                      ? t('Select a semantic layer to connect')
+                      : undefined
+                  }
                 />
-                {renderPreferredSelector()}
-                {renderAvailableSelector()}
-                <StyledUploadWrapper>
-                  <Upload
-                    name="databaseFile"
-                    id="databaseFile"
-                    data-test="database-file-input"
-                    accept=".yaml,.json,.yml,.zip"
-                    fileList={fileList}
-                    customRequest={() => {}}
-                    onChange={onDbImport}
-                    onRemove={removeFile}
-                  >
-                    <Button
-                      data-test="import-database-btn"
-                      buttonStyle="link"
-                      css={importDbButtonLinkStyles}
-                    >
-                      {t('Import database from file')}
-                    </Button>
-                  </Upload>
-                </StyledUploadWrapper>
+                {isSemanticLayer ? (
+                  <SemanticLayerPicker
+                    types={semanticLayer.types}
+                    status={semanticLayer.typeStatus}
+                    onSelect={semanticLayer.selectType}
+                    onRetry={semanticLayer.fetchTypes}
+                  />
+                ) : (
+                  <>
+                    {renderPreferredSelector()}
+                    {renderAvailableSelector()}
+                    <StyledUploadWrapper>
+                      <Upload
+                        name="databaseFile"
+                        id="databaseFile"
+                        data-test="database-file-input"
+                        accept=".yaml,.json,.yml,.zip"
+                        fileList={fileList}
+                        customRequest={() => {}}
+                        onChange={onDbImport}
+                        onRemove={removeFile}
+                      >
+                        <Button
+                          data-test="import-database-btn"
+                          buttonStyle="link"
+                          css={importDbButtonLinkStyles}
+                        >
+                          {t('Import database from file')}
+                        </Button>
+                      </Upload>
+                    </StyledUploadWrapper>
+                  </>
+                )}
                 {importingErrorAlert()}
               </SelectDatabaseStyles>
             ) : (
