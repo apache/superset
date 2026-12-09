@@ -273,7 +273,9 @@ def export_full_data(  # noqa: C901  # pylint: disable=too-many-locals,too-many-
     started_at = datetime.now()
     user: Any = None
     source: FullExportSource | None = None
-    label = ""
+    # From the payload, so a job that fails before resolve_source succeeds --
+    # its dataset deleted while it sat queued, say -- still names what it was.
+    label = str(payload.get("label") or "")
     tmp_path: str | None = None
     rows_written = 0
     bytes_written = 0

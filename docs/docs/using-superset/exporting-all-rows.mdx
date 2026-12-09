@@ -33,8 +33,8 @@ changes the other's behavior.
 
 ## Using the export
 
-**From a chart** — in Explore, open **... (actions) → Download → Export All
-Data** and choose **Export all rows to .CSV** or **Export all rows to Excel**
+**From a chart** — in Explore, open **... (actions) → Data Export Options →
+Export All Data** and choose **Export all rows to .CSV** or **Export all rows to Excel**
 (both say *emailed link*). On a dashboard the same two items are in a chart's
 **... → Download** menu, and the dashboard's currently applied filters are
 included.
@@ -188,6 +188,12 @@ Raise both together for exports that legitimately run longer.
   clause that can be dropped. Such an export is refused with an explanation
   instead of silently stopping at the cap. A `LIMIT` you wrote yourself is
   always kept: only Superset's cap is removed.
+- **Templated SQL Lab queries** are refused when they carry no row limit of
+  their own. Superset stores the rendered SQL with its cap already written in,
+  and the only unrendered copy is the Jinja you wrote, which may hide a
+  `LIMIT` or produce one. Reading that as "no limit" and removing the cap
+  could return far more than you asked for. Write the query without Jinja, or
+  export it without the full option.
 - **Multi-statement SQL Lab scripts** are refused, because running only the
   statement that returns rows would drop whatever the earlier ones set up.
 - **Guest and anonymous sessions** cannot request an uncapped export: there is
