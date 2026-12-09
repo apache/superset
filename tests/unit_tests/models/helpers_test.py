@@ -4072,6 +4072,42 @@ def test_series_limit_others_keeps_outer_order_limit_offset(
     assert "ORDER BY count DESC" in outer[outer.index("GROUP BY") :]
 
 
+def test_series_limit_others_orderby_series_calculated_column(
+    database: Database,
+) -> None:
+    """
+    When the ORDER BY targets the series column itself and that column is a
+    calculated column, the re-applied ORDER BY must reference the grouped CASE
+    expression (or its alias), not the original calculated-column expression.
+    The latter reads columns that are neither grouped nor aggregated, which
+    PostgreSQL/Trino/BigQuery/Snowflake reject with a GROUP BY validation
+    error.
+    """
+    table = _calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["is_ca_or_ny"],
+        series_limit=10,
+        group_others_when_limit_reached=True,
+        orderby=[("is_ca_or_ny", True)],
+        row_limit=100,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    # the outer ORDER BY is the last one in the rendered statement
+    outer_order_by = sql[sql.rindex("ORDER BY") :]
+    assert f"ORDER BY ({CALC_EXPR})" not in outer_order_by, (
+        f"ORDER BY must not render the bare calculated-column expression. SQL: {sql}"
+    )
+    assert "CASE" in outer_order_by or "is_ca_or_ny" in outer_order_by, (
+        f"ORDER BY should reference the grouped CASE or its alias. SQL: {sql}"
+    )
+
+
 def test_calculated_column_top_groups_predicate_is_parenthesized(
     database: Database,
 ) -> None:

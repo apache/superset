@@ -8448,8 +8448,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         subq.alias(SERIES_LIMIT_SUBQ_ALIAS), and_(*on_clause)
                     )
             else:
+                prequery_orderby = orderby
                 if series_limit_metric:
-                    orderby = [
+                    prequery_orderby = [
                         (
                             self._get_series_orderby(
                                 series_limit_metric=series_limit_metric,
@@ -8472,7 +8473,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         "from_dttm": inner_from_dttm or from_dttm,
                         "to_dttm": inner_to_dttm or to_dttm,
                         "filter": filter or [],
-                        "orderby": orderby,
+                        "orderby": prequery_orderby,
                         "extras": extras,
                         "columns": get_non_base_axis_columns(columns),
                         "order_desc": True,
@@ -8532,6 +8533,27 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # Others" paths rebuild the query from scratch, so ordering, row limit
         # and offset applied any earlier would silently vanish. SQLAlchemy
         # assembles the final SQL irrespective of when these clauses are added.
+        if series_limit and groupby_series_columns:
+            # The Others-grouping paths replace series columns in the SELECT
+            # with CASE expressions, so an ORDER BY targeting the series column
+            # itself must reference that rewritten expression. The original
+            # expression can read columns that are no longer grouped or
+            # aggregated (e.g. the columns inside a calculated column's
+            # expression), which strict engines reject with a GROUP BY
+            # validation error.
+            select_exprs_by_name = {
+                expr.name: expr for expr in select_exprs if hasattr(expr, "name")
+            }
+            orderby_exprs = [
+                (
+                    select_exprs_by_name.get(col.name, col)
+                    if getattr(col, "name", None) in groupby_series_columns
+                    else col
+                )
+                for col in orderby_exprs
+            ]
+            self.make_orderby_compatible(select_exprs, orderby_exprs)
+
         for col, (_orig_col, ascending) in zip(orderby_exprs, orderby, strict=False):  # noqa: B007
             if not db_engine_spec.allows_alias_in_orderby and isinstance(col, Label):
                 # if engine does not allow using SELECT alias in ORDER BY
