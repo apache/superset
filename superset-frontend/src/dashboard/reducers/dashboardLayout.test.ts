@@ -716,68 +716,87 @@ test('new tabs derive their URL names from the title at save time', () => {
   expect(layout['TAB-first'].meta).toEqual({ text: 'Sales', urlName: 'sales' });
 });
 
-test('moving a tab group does not claim the destination owner history', () => {
-  const node = (
-    id: string,
-    type: string,
-    children: string[] = [],
-    meta = {},
-  ): DashboardLayout[string] => ({ id, type, children, meta });
-  const layout = {
-    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
-    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
-    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
-    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
-      text: 'Regions',
-      urlName: 'regions',
-    }),
-    'TAB-existing': node('TAB-existing', TAB_TYPE, [], {
-      text: 'Sales',
-      urlName: 'sales',
-    }),
-    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved']),
-    'TAB-moved': node('TAB-moved', TAB_TYPE, [], {
-      text: 'Sales',
-      urlName: 'sales',
-      previousUrlNames: ['revenue'],
-    }),
-  };
-  const moved = testReducer(layout, {
-    type: MOVE_COMPONENT,
-    payload: {
-      dropResult: {
-        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
-        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
-        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+test.each([false, true])(
+  'moving a tab group does not claim destination history (existing alias: %s)',
+  existingAlias => {
+    const node = (
+      id: string,
+      type: string,
+      children: string[] = [],
+      meta = {},
+    ): DashboardLayout[string] => ({ id, type, children, meta });
+    const layout = {
+      ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+      GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+      'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
+      'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+        text: 'Regions',
+        urlName: 'regions',
+      }),
+      'TAB-existing': node('TAB-existing', TAB_TYPE, [], {
+        text: 'Sales',
+        urlName: existingAlias ? 'income' : 'sales',
+        previousUrlNames: existingAlias ? ['sales'] : [],
+      }),
+      'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved']),
+      'TAB-moved': node('TAB-moved', TAB_TYPE, [], {
+        text: 'Sales',
+        urlName: existingAlias ? 'revenue' : 'sales',
+        previousUrlNames: existingAlias ? ['sales', 'old-name'] : ['revenue'],
+      }),
+    };
+    const moved = testReducer(layout, {
+      type: MOVE_COMPONENT,
+      payload: {
+        dropResult: {
+          source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+          destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+          dragging: { id: 'TABS-moved', type: TABS_TYPE },
+        },
       },
-    },
-  });
-  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
-  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
-  expect(moved['TAB-moved'].meta.previousUrlNames).toEqual(['revenue']);
-  const renamed = testReducer(moved, {
-    type: UPDATE_COMPONENTS,
-    payload: {
-      nextComponents: {
-        'TAB-existing': {
-          ...moved['TAB-existing'],
-          meta: {
-            text: 'Sales',
-            urlName: 'income',
-            previousUrlNames: ['sales'],
+    });
+    expect(getTabUrlNames(moved)['TAB-existing']).toBe(
+      existingAlias ? 'income' : 'sales',
+    );
+    expect(getTabUrlNames(moved)['TAB-moved']).toBe(
+      existingAlias ? 'revenue' : 'sales-2',
+    );
+    expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    expect(moved['TAB-moved'].meta.previousUrlNames).toEqual(
+      existingAlias ? ['old-name'] : ['revenue'],
+    );
+    const renamed = testReducer(moved, {
+      type: UPDATE_COMPONENTS,
+      payload: {
+        nextComponents: {
+          'TAB-existing': {
+            ...moved['TAB-existing'],
+            meta: {
+              text: 'Sales',
+              urlName: 'income',
+              previousUrlNames: ['sales'],
+            },
           },
         },
       },
-    },
-  });
-  expect(resolveActiveTabs(renamed, ['sales']).tabIds).toEqual([
-    'TAB-existing',
-  ]);
-  expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual(['TAB-existing']);
-  fillTabUrlNames(moved);
-  expect(moved['TAB-existing'].meta.urlName).toBe('sales');
-  expect(layout['TAB-moved'].meta.urlName).toBe('sales');
-});
+    });
+    expect(resolveActiveTabs(renamed, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    fillTabUrlNames(moved);
+    expect(moved['TAB-existing'].meta.urlName).toBe(
+      existingAlias ? 'income' : 'sales',
+    );
+    expect(layout['TAB-moved'].meta.urlName).toBe(
+      existingAlias ? 'revenue' : 'sales',
+    );
+  },
+);
 
 test('the real store freezes new tab URL names on save before a later title edit', () => {
   const node = (

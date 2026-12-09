@@ -450,16 +450,23 @@ export function preserveTabUrlNamesOnMove(
   moved.forEach(id => {
     const node = layout[id];
     const stored = getStoredUrlName(node);
-    if (node && stored) {
-      const name = claimName(stored, taken(scopeOf[id]));
-      if (name !== stored) {
-        // The destination already owns the displaced name, so do not claim
-        // it in the incoming tab's history.
-        layout[id] = { ...node, meta: { ...node.meta, urlName: name } };
+    if (node) {
+      const scopeTaken = taken(scopeOf[id]);
+      const previous = getPreviousUrlNames(node);
+      // Incoming aliases cannot take over links owned by the destination.
+      const aliases = previous.filter(alias => !scopeTaken.has(alias));
+      const name = stored ? claimName(stored, scopeTaken) : undefined;
+      if (name !== stored || aliases.length !== previous.length) {
+        layout[id] = {
+          ...node,
+          meta: {
+            ...node.meta,
+            ...(name && { urlName: name }),
+            previousUrlNames: aliases,
+          },
+        };
       }
-      getPreviousUrlNames(layout[id]).forEach(alias =>
-        taken(scopeOf[id]).add(alias),
-      );
+      aliases.forEach(alias => scopeTaken.add(alias));
     }
   });
   namesCache.delete(layout);
