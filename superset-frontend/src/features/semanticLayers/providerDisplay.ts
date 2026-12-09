@@ -18,7 +18,7 @@
  */
 import { getDatabaseImages } from 'src/views/CRUD/hooks';
 import { assetUrl } from 'src/utils/assetUrl';
-import { ensureAppRoot } from 'src/utils/pathUtils';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
 
 /** A provider as `GET /api/v1/semantic_layer/types` describes it. */
 export interface SemanticLayerType {
