@@ -302,7 +302,7 @@ export class Theme {
     return (
       <EmotionCacheProvider value={themeState.emotionCache}>
         <ThemeProvider theme={themeState.theme}>
-          <GlobalStyles />
+          <GlobalStyles antdConfig={themeState.antdConfig} />
           <ConfigProvider theme={themeState.antdConfig}>
             {children}
           </ConfigProvider>

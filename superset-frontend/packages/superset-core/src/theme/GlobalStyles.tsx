@@ -31,17 +31,36 @@ import '@fontsource/ibm-plex-mono/600.css';
 import { css, useTheme, Global } from '@emotion/react';
 import { useThemeMode } from './utils/themeUtils';
 import { getContrastRatio, MIN_TEXT_CONTRAST } from './utils/contrast';
+import type { AntdThemeConfig } from './types';
 
-export const GlobalStyles = () => {
+// The tokens that give a Tooltip its own palette. antd resolves them for the
+// component over the global tokens; GlobalStyles only has the global tokens.
+const TOOLTIP_PALETTE_TOKENS = ['colorBgSpotlight', 'colorTextLightSolid'];
+
+export const GlobalStyles = ({
+  antdConfig,
+}: {
+  /** The antd theme configuration in use, to see component-level tokens. */
+  antdConfig?: AntdThemeConfig;
+}) => {
   const theme = useTheme();
   const isDark = useThemeMode();
+  const tooltipConfig = antdConfig?.components?.Tooltip as
+    | Record<string, unknown>
+    | undefined;
+  const tooltipHasOwnPalette = TOOLTIP_PALETTE_TOKENS.some(
+    token => tooltipConfig?.[token] !== undefined,
+  );
 
   // Tooltips and toasts are drawn on the dark colorBgSpotlight surface, where
   // a link color chosen for the page background can fall below 4.5:1. A link
   // keeps its theme color there when that reads on the surface. Otherwise it
   // takes the surface's own text color, unless that scores no better than the
   // theme color, so a theme with a light spotlight surface keeps its links.
-  // Translucent colors are scored as drawn, over the page.
+  // Translucent colors are scored as drawn, over the page. Toasts draw the
+  // global spotlight palette. A Tooltip the theme gives its own palette
+  // (components.Tooltip) may be a different surface that the global tokens do
+  // not describe, so its links are left as they are.
   const onSpotlight = (color: string) => {
     const contrast = (candidate: string) =>
       getContrastRatio(
@@ -55,6 +74,18 @@ export const GlobalStyles = () => {
       ? color
       : theme.colorTextLightSolid;
   };
+  const spotlightLink = css`
+    color: ${onSpotlight(theme.colorLink)};
+    text-decoration: underline;
+
+    &:hover {
+      color: ${onSpotlight(theme.colorLinkHover)};
+    }
+
+    &:active {
+      color: ${onSpotlight(theme.colorLinkActive)};
+    }
+  `;
   return (
     <Global
       key={`global-${theme.colorLink}`}
@@ -84,23 +115,24 @@ export const GlobalStyles = () => {
           color: ${theme.colorLink};
         }
 
-        /* Links on the dark tooltip and toast surfaces. The extra class keeps
-           this above per-site link colors. A tooltip a caller restyles with its
-           own background (antd writes it as an inline style) is a different
-           surface and keeps the page link color. The link is underlined since
-           its color may equal the surrounding text. */
-        .ant-tooltip .ant-tooltip-container:not([style*='background']) a,
+        /* Links on the dark toast and tooltip surfaces. The extra class keeps
+           the tooltip rule above per-site link colors. A tooltip a caller
+           restyles with its own background (antd writes it as an inline style)
+           is a different surface and keeps the page link color. The link is
+           underlined since its color may equal the surrounding text. */
         .toast a {
-          color: ${onSpotlight(theme.colorLink)};
-          text-decoration: underline;
-
-          &:hover {
-            color: ${onSpotlight(theme.colorLinkHover)};
-          }
-
-          &:active {
-            color: ${onSpotlight(theme.colorLinkActive)};
-          }
+          ${spotlightLink}
+        }
+        ${
+          tooltipHasOwnPalette
+            ? ''
+            : css`
+                .ant-tooltip
+                  .ant-tooltip-container:not([style*='background'])
+                  a {
+                  ${spotlightLink}
+                }
+              `
         }
 
         h1,

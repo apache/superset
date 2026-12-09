@@ -21,7 +21,7 @@ import { resolve } from 'path';
 import { ElementType, Key, ReactElement } from 'react';
 import tinycolor from 'tinycolor2';
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { userEvent } from '@superset-ui/core/spec';
 import { Theme } from '@apache-superset/core/theme';
 import { Button } from '@apache-superset/core/components';
@@ -1096,6 +1096,113 @@ test('a link on a light spotlight surface is never replaced by something worse',
     contrast(theme.theme.colorLink, surface, theme.theme.colorBgContainer),
   );
 });
+
+// A theme can give the Tooltip component its own palette (antd resolves
+// components.Tooltip over the global tokens), which the global styles cannot
+// see. Such a theme keeps its page link color on tooltips, as it had before
+// the dark-surface rule: replacing it with a global color would score against
+// the wrong surface.
+const TOOLTIP_PALETTE = {
+  light: { colorBgSpotlight: '#ffffff', colorTextLightSolid: '#111111' },
+  dark: { colorBgSpotlight: '#001529', colorTextLightSolid: '#ffffff' },
+};
+
+const tooltipLinkContrasts = async (theme: Theme) => {
+  const link = await opener('Tooltip with a plain anchor')(theme);
+  return {
+    actual: linkOnSurface(theme, link),
+    own: contrast(
+      theme.theme.colorLink,
+      cascadedValue(surfaceOf(link), 'background'),
+      theme.theme.colorBgContainer,
+    ),
+  };
+};
+
+test('a Tooltip configured with a light surface keeps a readable link', async () => {
+  // A white link on the white surface would be 1.00:1; the page link color is
+  // 4.65:1 on it.
+  const { actual, own } = await tooltipLinkContrasts(
+    buildTheme(lightSeeds, 'default', { Tooltip: TOOLTIP_PALETTE.light }),
+  );
+  expect(own).toBeGreaterThanOrEqual(LINK_CONTRAST);
+  expect(actual).toBeGreaterThanOrEqual(own);
+});
+
+test('a Tooltip configured with a light surface keeps a readable link in the dark theme', async () => {
+  // The dark theme's own tooltip surface is dark, so the page link color is
+  // replaced there; on the configured white surface that would be 1.00:1,
+  // while the page link color is 3.55:1.
+  const { actual, own } = await tooltipLinkContrasts(
+    buildTheme(darkSeeds, 'dark', { Tooltip: TOOLTIP_PALETTE.light }),
+  );
+  expect(actual).toBeGreaterThanOrEqual(own);
+});
+
+test('a Tooltip configured with a dark surface keeps a readable link in a light spotlight theme', async () => {
+  const { actual, own } = await tooltipLinkContrasts(
+    buildTheme({ ...lightSeeds, colorBgSpotlight: '#f5f5f5' }, 'default', {
+      Tooltip: TOOLTIP_PALETTE.dark,
+    }),
+  );
+  expect(actual).toBeGreaterThanOrEqual(own);
+});
+
+test.each([
+  ['Tooltip colorBgSpotlight', { colorBgSpotlight: '#ffffff' }],
+  ['Tooltip colorTextLightSolid', { colorTextLightSolid: '#111111' }],
+])(
+  'a configured %s alone keeps the page link color',
+  async (_name, tokensSet) => {
+    const theme = buildTheme(lightSeeds, 'default', { Tooltip: tokensSet });
+    const link = await opener('Tooltip with a plain anchor')(theme);
+    expect(sameColor(cascadedValue(link, 'color'), theme.theme.colorLink)).toBe(
+      true,
+    );
+  },
+);
+
+// The rule is evaluated again when the theme is updated in place, even though
+// the link color itself does not change.
+test('the tooltip link rule follows an in-place theme update', async () => {
+  const theme = buildTheme(lightSeeds);
+  const link = await opener('Tooltip with a plain anchor')(theme);
+  expect(sameColor(cascadedValue(link, 'color'), '#ffffff')).toBe(true);
+
+  act(() => {
+    theme.setConfig({
+      token: lightSeeds,
+      components: { Tooltip: TOOLTIP_PALETTE.light },
+      algorithm: 'default',
+    } as never);
+  });
+
+  expect(sameColor(cascadedValue(link, 'color'), theme.theme.colorLink)).toBe(
+    true,
+  );
+});
+
+// Toasts draw the global spotlight palette directly, so a Tooltip palette does
+// not change their links.
+test('a configured Tooltip palette does not change toast links', async () => {
+  const link = await opener('HTML toast')(
+    buildTheme(lightSeeds, 'default', { Tooltip: TOOLTIP_PALETTE.light }),
+  );
+  expect(sameColor(cascadedValue(link, 'color'), '#ffffff')).toBe(true);
+});
+
+// Without a Tooltip palette the rule is unchanged: white links on the dark
+// surface, 15.13:1 in the light theme and 10.05:1 in the dark theme.
+test.each([
+  ['light', defaultTheme, 15.13],
+  ['dark', darkTheme, 10.05],
+])(
+  'default %s theme tooltip links keep their contrast',
+  async (_mode, theme, expected) => {
+    const link = await opener('Tooltip with a plain anchor')(theme);
+    expect(linkOnSurface(theme, link)).toBeCloseTo(expected, 1);
+  },
+);
 
 // The dark theme's tooltip surface is a lighter grey than the light theme's;
 // links there must not get less readable than the 2.83:1 the pinned dark seeds
