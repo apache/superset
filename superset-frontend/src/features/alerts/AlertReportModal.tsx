@@ -596,6 +596,18 @@ const NotificationMethodAdd: FunctionComponent<NotificationMethodAddProps> = ({
   );
 };
 
+/**
+ * Collect every tab id in the tree, depth-first, a parent immediately before
+ * its own sub-tabs.
+ *
+ * A report anchors one screenshot per tab id, and the backend does not expand
+ * a parent anchor into its sub-tabs — an anchored parent renders with its
+ * nested tabs falling back to their first child. So a nested tab missing from
+ * this list is never captured and never delivered.
+ */
+const collectTabValues = (nodes: TabNode[]): string[] =>
+  nodes.flatMap(node => [node.value, ...collectTabValues(node.children ?? [])]);
+
 const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   addDangerToast,
   onAdd,
@@ -1405,7 +1417,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             all_tabs: allTabs,
             native_filters: nativeFilters,
           }: DashboardTabsResponse = response.json.result;
-          const allTabsWithOrder = tabTree.map(tab => tab.value);
+          const allTabsWithOrder = collectTabValues(tabTree);
 
           // Only show all tabs when there are more than one tab
           if (allTabsWithOrder.length > 1) {

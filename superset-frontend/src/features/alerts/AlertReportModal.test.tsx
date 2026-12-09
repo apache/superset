@@ -350,6 +350,8 @@ afterEach(() => {
     'get-range-report',
     'put-range-report',
     'put-no-recipients',
+    'put-all-tabs-nested',
+    'put-single-top-level',
     'put-include-cta',
     'get-report-cta-false',
     'get-report-cta-absent',
@@ -5332,4 +5334,192 @@ test('dashboard picker marks drafts without marking published dashboards', async
   expect(
     screen.queryByText('Published example (Draft)'),
   ).not.toBeInTheDocument();
+});
+
+// --------------- "All Tabs" must cover nested sub-tabs ------------------
+
+const reportPutEndpoint = 'glob:*/api/v1/report/1';
+
+// A dashboard whose first top-level tab holds nested sub-tabs, one of which
+// nests a further level. ``all_tabs`` is flat and complete (the API registers
+// every TAB node); ``tab_tree`` carries the same ids nested under ``children``.
+const nestedTabsResponse = {
+  result: {
+    all_tabs: {
+      TAB_GAMES: 'Games',
+      TAB_TOP_GAMES: 'Top Games',
+      TAB_OTHER_GAMES: 'Other Games',
+      TAB_DEEP: 'Deep',
+      TAB_DEEP_COUNT: 'Deep Count',
+      TAB_SUMMARY: 'Summary',
+    },
+    tab_tree: [
+      {
+        title: 'Games',
+        value: 'TAB_GAMES',
+        children: [
+          { title: 'Top Games', value: 'TAB_TOP_GAMES' },
+          { title: 'Other Games', value: 'TAB_OTHER_GAMES' },
+          {
+            title: 'Deep',
+            value: 'TAB_DEEP',
+            children: [{ title: 'Deep Count', value: 'TAB_DEEP_COUNT' }],
+          },
+        ],
+      },
+      { title: 'Summary', value: 'TAB_SUMMARY' },
+    ],
+    native_filters: {},
+  },
+};
+
+test('"All Tabs" anchors every tab including nested sub-tabs', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-all-tabs-nested' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(
+    () =>
+      expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(
+        0,
+      ),
+    { timeout: 5000 },
+  );
+  // The picker only renders once the dashboard content type is resolved.
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  // Open the tab tree and pick the aggregate option.
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  expect(treeSelect).toBeInTheDocument();
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  // Filter the saved request by URL + method rather than by route name:
+  // earlier tests leave their own PUT routes on this URL registered, and
+  // fetch-mock serves whichever was registered first.
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+  // The backend renders exactly one screenshot per anchor and does not expand
+  // a parent into its sub-tabs, so every nested id has to be in this list or
+  // its content is never delivered. Depth-first: parent before its children.
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('put-all-tabs-nested');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+});
+
+test('"All Tabs" is offered when a single top-level tab holds sub-tabs', async () => {
+  // Counting only top-level tabs hid the option entirely for this shape, even
+  // though the dashboard really has three deliverable tabs.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: {
+          TAB_ONLY: 'Only',
+          TAB_FIRST: 'First',
+          TAB_SECOND: 'Second',
+        },
+        tab_tree: [
+          {
+            title: 'Only',
+            value: 'TAB_ONLY',
+            children: [
+              { title: 'First', value: 'TAB_FIRST' },
+              { title: 'Second', value: 'TAB_SECOND' },
+            ],
+          },
+        ],
+        native_filters: {},
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-single-top-level' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_ONLY',
+    'TAB_FIRST',
+    'TAB_SECOND',
+  ]);
+
+  fetchMock.removeRoute('put-single-top-level');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
 });
