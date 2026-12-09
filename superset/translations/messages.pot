@@ -233,6 +233,10 @@ msgstr ""
 msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
 msgstr ""
 
+#, python-format
+msgid "Read only the first %(limit)s matching %(kinds)s."
+msgstr ""
+
 msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
 msgstr ""
 
