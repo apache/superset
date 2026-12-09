@@ -75,12 +75,45 @@ test('native-only support remains clearable', () => {
       compatibility: {
         status: 'verified',
         dimensionSupport: {
-          event_time: { ...support, grains: [], allows_default_grain: true },
+          event_time: {
+            ...support,
+            grains: [],
+            allows_default_grain: true,
+            omitted_grain: 'native',
+            ungrained_filter: 'native',
+          },
         },
       },
     }),
   ).toEqual({ choices: [], clearable: true });
 });
+
+// Clearing the control omits the grain, so the provider's omitted_grain
+// decides the query: only 'native' makes an empty control mean the raw value.
+test.each([
+  ['reject', false],
+  ['P1M', false],
+  ['native', true],
+])(
+  'a dimension allowing native values with omitted_grain %s is clearable: %s',
+  (omitted_grain, clearable) => {
+    expect(
+      semanticGrainProps({
+        ...state,
+        compatibility: {
+          status: 'verified',
+          dimensionSupport: {
+            event_time: {
+              ...support,
+              allows_default_grain: true,
+              omitted_grain,
+            },
+          },
+        },
+      }).clearable,
+    ).toBe(clearable);
+  },
+);
 
 test('dataset choices and order remain unchanged', () => {
   expect(

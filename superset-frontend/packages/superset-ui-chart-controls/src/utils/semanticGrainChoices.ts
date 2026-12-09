@@ -69,6 +69,9 @@ export const semanticGrainProps = (
   return {
     choices:
       choices?.filter(([grain]) => support.grains.includes(grain)) ?? null,
-    clearable: support?.allows_default_grain === true,
+    // Clearing omits the grain, which the provider resolves by omitted_grain.
+    // Only 'native' makes an empty control mean the raw value; 'reject' would
+    // refuse the query and a grain would bucket under an empty control.
+    clearable: support.omitted_grain === 'native',
   };
 };
