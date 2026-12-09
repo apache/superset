@@ -71,6 +71,37 @@ def test_inherited_time_grains_unchanged(grain: str) -> None:
     )
 
 
+@pytest.mark.parametrize("minutes", [5, 10, 15, 30])
+def test_minute_grains_do_not_leak_to_mysql(
+    minutes: int, mocker: MockerFixture
+) -> None:
+    """Doris minute grains must not become available on its MySQL parent."""
+    from flask import current_app
+    from sqlalchemy import column
+
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "TIME_GRAIN_ADDON_EXPRESSIONS": {},
+            "TIME_GRAIN_ADDONS": {},
+            "TIME_GRAIN_DENYLIST": [],
+        },
+    )
+    grain = f"PT{minutes}M"
+    assert grain in DorisEngineSpec.get_time_grain_expressions()
+    assert grain in {item.duration for item in DorisEngineSpec.get_time_grains()}
+    assert grain not in MySQLEngineSpec.get_time_grain_expressions()
+    assert grain not in {item.duration for item in MySQLEngineSpec.get_time_grains()}
+
+    with pytest.raises(NotImplementedError) as exc_info:
+        MySQLEngineSpec.get_timestamp_expr(column("event_time"), None, grain)
+
+    assert str(exc_info.value) == f"No grain spec for {grain} for database mysql"
+
+
 @pytest.mark.parametrize(
     "native_type,sqla_type,attrs,generic_type,is_dttm",
     [
