@@ -588,7 +588,9 @@ existing x and complete desired y/y_secondary arrays, including untouched metric
 Omit unchanged optional controls. Mixed y_axis.title/y_axis_secondary.title mean
 left/right axis titles, not Query A/B titles. Grain edits preserve the time binding.
 Mixed primary time_range edits only A's existing temporal filter; follow refusal
-guidance if query-level bounds or inheritance prevent an A-only change.
+guidance if query-level bounds or inheritance prevent an A-only change. This also
+applies to saved generate_chart-created Mixed charts with query-level time bindings;
+it is not a general date-range setter.
 Leave save_chart=false unless saving was explicitly requested. To save a duplicate
 preview, send identifier + returned form_data_key + save_chart=true, optional
 chart_name, and NO config or replace_metrics. This saves the previewed settings,

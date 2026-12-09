@@ -244,3 +244,48 @@ def test_primary_range_executes_a_and_b_comparisons(
             assert len(output) == (3 if index == 0 else 12)
             if index == 1:
                 assert output["1 year ago"].tolist() == [1.0] * 12
+
+
+@pytest.mark.parametrize("override", ["__time_range", "__time_col"])
+def test_legacy_time_override_is_refused_after_effective_normalization(
+    app_context: None,
+    override: str,
+) -> None:
+    """The MCP QueryContext consumes legacy overrides that defeat A-only edits."""
+    from superset.mcp_service.chart.chart_helpers import (
+        build_query_context_from_form_data,
+    )
+
+    source = mixed_yoy_percentage_form_data()
+    source["adhoc_filters"][0]["comparator"] = "2024-01-01 : 2024-04-01"
+    source["extra_filters"] = [
+        {
+            "col": override,
+            "op": "==",
+            "val": "2024-01-01 : 2025-01-01"
+            if override == "__time_range"
+            else "order_date",
+        }
+    ]
+    before = deepcopy(source)
+    dataset = SqlaTable(
+        id=22,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="order_date", type="TIMESTAMP", is_dttm=True)],
+    )
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=dataset
+    ):
+        context = build_query_context_from_form_data(deepcopy(source))
+    primary, secondary = context.queries
+    if override == "__time_range":
+        assert str(primary.from_dttm).startswith("2024-01-01")
+        assert str(primary.to_dttm).startswith("2025-01-01")
+    else:
+        assert primary.granularity == "order_date"
+        assert not any(f["col"] == "order_date" for f in primary.filter)
+    assert secondary is not primary
+    with pytest.raises(ValueError, match="A-only"):
+        candidate(source, time_range="2024-01-01 : 2024-04-01")
+    assert source == before

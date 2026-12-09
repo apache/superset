@@ -255,3 +255,46 @@ async def test_metric_tool_rejects_invalid_refs(
     assert not response.success
     for key in ("cache", "preview", "create", "update"):
         env[key].assert_not_called()
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("override", ["__time_range", "__time_col"])
+async def test_primary_range_override_refused_before_io(
+    metric_tool_env: dict[str, Any],
+    tool: str,
+    save: bool,
+    override: str,
+) -> None:
+    """Neither tool caches or writes a comparator edit defeated by legacy bounds."""
+    from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
+        mixed_yoy_percentage_config,
+        mixed_yoy_percentage_form_data,
+    )
+
+    env = metric_tool_env
+    source = mixed_yoy_percentage_form_data()
+    source["extra_filters"] = [
+        {
+            "col": override,
+            "op": "==",
+            "val": "2024-01-01 : 2025-01-01"
+            if override == "__time_range"
+            else "order_date",
+        }
+    ]
+    env["source"].viz_type = "mixed_timeseries"
+    env["source"].params = json.dumps(source)
+    config = mixed_yoy_percentage_config(time_range="2024-01-01 : 2024-04-01")
+    request = (
+        DuplicateChartRequest(identifier=42, config=config, save_chart=save)
+        if tool == "duplicate"
+        else UpdateChartRequest(identifier=42, config=config, generate_preview=not save)
+    )
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    assert "A-only" in response.error.details or "A-only" in response.error.message
+    for key in ("cache", "preview", "create", "update"):
+        env[key].assert_not_called()

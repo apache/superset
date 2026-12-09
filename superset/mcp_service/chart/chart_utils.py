@@ -2775,6 +2775,7 @@ def _apply_mixed_primary_time_range(
         retain_mixed_timeseries_secondary_form_data,
     )
     from superset.mcp_service.utils.tool_errors import MCPValidationError
+    from superset.utils.core import merge_extra_filters
 
     guidance = (
         "Cannot apply an A-only time_range to this saved binding. "
@@ -2783,8 +2784,10 @@ def _apply_mixed_primary_time_range(
     # Query-level bounds override every predicate, while an explicit time
     # column makes the factory remove the axis predicate. Neither can be
     # repaired by a comparator-only edit.
+    effective = deepcopy(dict(merged))
+    merge_extra_filters(effective)
     if any(
-        merged.get(key)
+        effective.get(key)
         for key in ("time_range", "since", "until", "granularity", "granularity_sqla")
     ) or (merged.get("extra_form_data") or {}).get("time_range"):
         raise MCPValidationError(guidance)

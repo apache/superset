@@ -2929,8 +2929,17 @@ time-column override would defeat it, when B would inherit the change, or when
 no existing A filter can be selected unambiguously. Use Explore for those cases.
 `null` or `"No filter"` clears A's comparator and may fail ordinary Time Comparison
 validation, which requires an enclosed range. Fresh-chart creation does not have
-a saved A filter to edit. Changing only `time_grain` preserves the saved time
-binding and both queries' windows.
+a saved A filter to edit. Mixed charts created with `generate_chart` commonly
+retain a query-level time-column binding rather than a standalone A predicate;
+those charts are also refused after saving. This is a supported-saved-state edit,
+not a general date-range setter. Changing only `time_grain` preserves the saved
+time binding and both queries' windows.
+
+These same-type corrections also apply to `update_chart`: omitted XY/table native
+visualization variants remain saved, explicit Mixed left/right axis titles replace
+saved aliases, and XY filters-only edits retain temporal predicates. Changing an
+XY temporal column uses its existing window, when present, rather than adding a
+second predicate from the old binding; an explicit null clears the time binding.
 
 Both preview and save require Chart write capability, normal source visibility
 and datasource access; source editorship is not additionally required. Only table
