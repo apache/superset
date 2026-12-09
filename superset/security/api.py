@@ -420,7 +420,9 @@ class LoginTokenRestApi(BaseSupersetApi):
             Reached by navigating an iframe to this URL. Exchanges the token for a
             standard session cookie and redirects to `next`, so the frame holds an
             ordinary Superset session with the user's own roles and row-level
-            security. The token is deleted on use.
+            security. Only an existing, active user can be signed in; the
+            account and its roles are not created or changed. The token is
+            deleted on use.
           parameters:
           - in: query
             name: token
@@ -456,35 +458,55 @@ class LoginTokenRestApi(BaseSupersetApi):
         if not token or (userinfo := login_token_utils.consume(token)) is None:
             return self.response_401()
 
+        # Sign in only an account that already exists and is active, with the
+        # roles it already has. Redemption deliberately does not go through
+        # ``auth_user_oauth``: that would create the account when
+        # AUTH_USER_REGISTRATION is on and replace its roles when
+        # AUTH_ROLES_SYNC_AT_LOGIN is on, so loading an embed could change which
+        # accounts exist and what they are allowed to do. Provisioning and role
+        # sync are left to a separate, explicit opt-in.
+        #
+        # The identifier is resolved the way ``auth_user_oauth`` resolves it --
+        # ``username``, falling back to ``email`` used as the username -- through
+        # ``find_user``, which is case-insensitive by default (AUTH_USERNAME_CI).
+        #
+        # ``consume`` has already committed the burn, so nothing here can make a
+        # spent token redeemable again. A failing lookup is still reported as a
+        # denial rather than allowed to escape: an exception would otherwise
+        # surface as a 500, which is indistinguishable from an outage to the
+        # parent application and invites a retry with a token that no longer
+        # exists.
+        resolved_username = userinfo.get("username") or userinfo.get("email")
+        try:
+            user = self.appbuilder.sm.find_user(username=resolved_username)
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("User lookup failed for a one-time login token")
+            user = None
+
+        if user is None or not user.is_active:
+            logger.warning(
+                "One-time login token resolved to '%s', which is not an active user",
+                resolved_username,
+            )
+            return self.response_401()
+
         # Refuse to replace a different user's session. A token is a bearer
         # credential that is not bound to a browser, so without this an attacker
         # who mints for their own identity and gets a signed-in victim's frame to
         # navigate here would silently swap the victim into the attacker's
         # account (login CSRF). The token is already burned, so a refused one
-        # cannot be retried, and the check runs before provisioning so a refused
-        # exchange never registers or updates the attacker's account.
+        # cannot be retried.
         #
-        # The comparison is between accounts, not strings: the identifier is
-        # resolved through ``find_user`` exactly as ``auth_user_oauth`` will
-        # resolve it, which is case-insensitive by default (AUTH_USERNAME_CI).
-        # Comparing the raw string would refuse a user whose resolver returns
-        # "alice" for the account "Alice" -- breaking every reload of a
-        # legitimate embed after the first, with the token already burned. An
-        # identity that matches no account yet is never the signed-in user, so
-        # it is refused as well.
+        # The comparison is between accounts, not strings, so a resolver that
+        # returns "alice" for the account "Alice" is not refused on every reload
+        # of a legitimate embed after the first.
         #
         # This only narrows the residual risk: a victim with no Superset session,
         # the usual case for an embed, still has nothing here to compare against.
-        resolved_username = userinfo.get("username") or userinfo.get("email")
-        if getattr(current_user, "is_authenticated", False):
-            resolved_user = self.appbuilder.sm.find_user(username=resolved_username)
-            current_user_id = getattr(current_user, "id", None)
-            is_same_account = (
-                resolved_user is not None and resolved_user.id == current_user_id
-            )
-        else:
-            is_same_account = True
-        if not is_same_account:
+        # That residual is an accepted risk; see the login token section of
+        # SECURITY.md.
+        signed_in_id = getattr(current_user, "id", None)
+        if getattr(current_user, "is_authenticated", False) and user.id != signed_in_id:
             logger.warning(
                 "Refused a one-time login token for '%s': the frame already holds "
                 "a session for a different user",
@@ -492,31 +514,14 @@ class LoginTokenRestApi(BaseSupersetApi):
             )
             return self.response_401()
 
-        # ``consume`` has already committed the burn, so nothing here can make a
-        # spent token redeemable again. Provisioning failures are still caught
-        # and reported as a denial rather than allowed to escape: an exception
-        # would otherwise surface as a 500, which is indistinguishable from an
-        # outage to the parent application and invites a retry with a token that
-        # no longer exists.
-        try:
-            user = self.appbuilder.sm.auth_user_oauth(userinfo)
-        except Exception:  # pylint: disable=broad-except
-            logger.exception("Provisioning failed for a one-time login token")
-            user = None
-
-        if user is None:
-            # Provisioning declined the identity: the user is deactivated, or
-            # AUTH_USER_REGISTRATION is off and they have no account yet.
-            logger.warning(
-                "One-time login token resolved an identity that could not be "
-                "provisioned: '%s'",
-                userinfo.get("username") or userinfo.get("email"),
-            )
-            return self.response_401()
+        # Record the login the way an interactive one is recorded (last login,
+        # login count), which is all ``auth_user_oauth`` changes on an existing
+        # account when role sync is off.
+        self.appbuilder.sm.update_user_auth_stat(user)
 
         # ``login_user`` refuses an inactive user by returning ``False`` and
-        # setting no session. ``auth_user_oauth`` checks ``is_active`` first, but
-        # an account disabled between that check and this call would otherwise
+        # setting no session. ``is_active`` is checked above, but an account
+        # disabled between that check and this call would otherwise
         # get a 302 into an anonymous frame, with the token already burned and
         # nothing for the parent application to act on.
         if not login_user(user):

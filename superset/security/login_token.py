@@ -79,19 +79,15 @@ DEFAULT_LOGIN_TOKEN_RATE_LIMIT = "60 per minute"  # noqa: S105
 class LoginTokenUserInfo(TypedDict, total=False):
     """The identity a resolver returns for a one-time login token.
 
-    This mirrors the ``userinfo`` contract of Flask-AppBuilder's
-    ``auth_user_oauth``, which the consume step delegates to. ``username``
-    identifies the user, falling back to ``email`` when absent. ``role_keys`` are
-    resolved through ``AUTH_ROLES_MAPPING``, so a caller can only ever request
-    roles the operator has already mapped -- authorization stays with the
-    operator rather than moving to the parent application.
+    ``username`` names the Superset account to sign in, falling back to
+    ``email`` used as the username when absent -- the same lookup an OAuth login
+    performs. The account must already exist and be active; redemption signs it
+    in with the roles it already has and never creates it or changes its roles,
+    so authorization stays entirely with Superset.
     """
 
     username: str
     email: str
-    first_name: str
-    last_name: str
-    role_keys: list[str]
 
 
 LoginTokenIdentityResolver = Callable[..., LoginTokenUserInfo | None]
@@ -236,26 +232,24 @@ def resolve_identity(  # pylint: disable=too-many-return-statements
         )
         return None
 
-    # Drop keys whose value is ``None``, empty or whitespace-only, because
-    # ``auth_user_oauth`` selects on key *presence* rather than truthiness:
-    # ``if "username" in userinfo`` wins even when the value is unusable, and
-    # that username is then rejected outright. A resolver returning
-    # {"username": "", "email": "jdoe@example.com"} -- or, more commonly,
-    # {"username": claims.get("preferred_username"), ...} with the claim absent,
-    # which yields ``None`` -- would otherwise mint a perfectly good token that
-    # always fails redemption with a 401, instead of falling back to the email.
+    # Drop keys whose value is ``None``, empty or whitespace-only, so an unusable
+    # ``username`` falls back to ``email`` instead of being looked up. A resolver
+    # returning {"username": "  ", "email": "jdoe@example.com"} -- or, more
+    # commonly, {"username": claims.get("preferred_username"), ...} with the
+    # claim absent, which yields ``None`` -- would otherwise mint a perfectly
+    # good token that always fails redemption with a 401.
     #
     # Values that survive are passed through **byte for byte**. Trimming them
     # would be an identity change, not a cleanup: usernames are unique but
     # nothing forbids surrounding whitespace, so if both " admin " and "admin"
     # exist, trimming a resolver's correctly-returned " admin " would
     # authenticate the caller as the other account -- ``find_user`` folds case
-    # by default (AUTH_USERNAME_CI) but never trims, and with role sync off the
-    # roles are whatever that other account already has. Rejecting values that
+    # by default (AUTH_USERNAME_CI) but never trims, and the caller would be
+    # signed in with that other account's roles. Rejecting values that
     # change under ``strip()`` would be wrong for the same reason, in reverse: it
     # would refuse a padded username that genuinely exists. Only the resolver
-    # knows which account it meant, so its answer is preserved and
-    # ``auth_user_oauth`` decides.
+    # knows which account it meant, so its answer is preserved and ``find_user``
+    # decides.
     userinfo = {
         key: value
         for key, value in userinfo.items()
@@ -263,15 +257,15 @@ def resolve_identity(  # pylint: disable=too-many-return-statements
     }
 
     if not (userinfo.get("username") or userinfo.get("email")):
-        # auth_user_oauth derives the username from one of these two; without
-        # either there is no identity to provision.
+        # Redemption looks the account up by one of these two; without either
+        # there is no account to sign in.
         logger.error("LOGIN_TOKEN_IDENTITY_RESOLVER returned no username or email")
         return None
 
     # The resolver is operator-supplied and typed Any, so the isinstance guard
     # above narrows it only as far as a plain dict. Its keys are the resolver's
     # contract, checked here to the extent that matters (a usable identifier);
-    # anything extra is ignored by auth_user_oauth.
+    # anything extra is ignored.
     return cast(LoginTokenUserInfo, userinfo)
 
 
@@ -322,14 +316,14 @@ def consume(token: str) -> LoginTokenUserInfo | None:
     of letting the loser do the decode work and discard it.
 
     The delete is then **committed here**, rather than left to the caller's unit
-    of work. Flask-AppBuilder's ``add_user`` / ``update_user`` catch their own
-    failures, call ``rollback()`` on this same session and return ``False``
-    without raising -- and ``update_user_auth_stat`` ignores that return value
-    entirely. A provisioning error, or a failing ``user_updating`` signal
-    handler, would therefore silently undo a pending delete and leave a token
-    that has already been handed to a browser redeemable again. Committing the
-    burn first makes it independent of anything provisioning does, including a
-    login that ultimately succeeds.
+    of work. Flask-AppBuilder's ``update_user`` catches its own failures, calls
+    ``rollback()`` on this same session and returns ``False`` without raising --
+    and ``update_user_auth_stat``, which redemption calls to record the login,
+    ignores that return value entirely. A failing update, or a failing
+    ``user_updating`` signal handler, would therefore silently undo a pending
+    delete and leave a token that has already been handed to a browser
+    redeemable again. Committing the burn first makes it independent of
+    anything the sign-in does, including a login that ultimately succeeds.
 
     Returns ``None`` for an unknown, malformed, expired or already-claimed token
     -- callers must not distinguish between those cases in their response.
@@ -369,7 +363,7 @@ def consume(token: str) -> LoginTokenUserInfo | None:
         .filter_by(**get_filter(LOGIN_TOKEN_RESOURCE, key))
         .delete(synchronize_session=False)
     )
-    # Durable before any provisioning runs; see the docstring.
+    # Durable before the sign-in runs; see the docstring.
     db.session.commit()  # pylint: disable=consider-using-transaction
 
     if claimed != 1:
@@ -384,5 +378,5 @@ def consume(token: str) -> LoginTokenUserInfo | None:
     # The codec decodes to a plain dict. The row was written by ``mint`` from a
     # ``LoginTokenUserInfo``, so the shape holds by construction; a foreign or
     # malformed row is caught by the falsy check above and, failing that, by
-    # ``auth_user_oauth`` requiring a username or email.
+    # redemption requiring a username or email that names an active account.
     return cast(LoginTokenUserInfo, userinfo)

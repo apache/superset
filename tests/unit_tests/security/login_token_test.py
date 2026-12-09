@@ -38,9 +38,6 @@ from superset.security.login_token import (
 USERINFO: LoginTokenUserInfo = {
     "username": "jdoe",
     "email": "jdoe@example.com",
-    "first_name": "Jane",
-    "last_name": "Doe",
-    "role_keys": ["Gamma"],
 }
 
 
@@ -152,7 +149,7 @@ def test_resolve_identity_treats_a_raising_resolver_as_rejection(
 
 
 def test_resolve_identity_accepts_email_only(app_context: None) -> None:
-    """`email` alone is a valid identity — auth_user_oauth derives the username."""
+    """`email` alone is a valid identity — redemption uses it as the username."""
     original = current_app.config.get("LOGIN_TOKEN_IDENTITY_RESOLVER")
     try:
         _set_resolver(lambda request, **kwargs: {"email": "jdoe@example.com"})
@@ -164,9 +161,8 @@ def test_resolve_identity_accepts_email_only(app_context: None) -> None:
 @pytest.mark.parametrize(
     "resolved,expected",
     [
-        # The key must be dropped, not merely falsy: auth_user_oauth branches on
-        # `if "username" in userinfo`, so an empty value still wins over the
-        # email and is then rejected, 401ing a token that was minted happily.
+        # An unusable username must be dropped so the email is used instead,
+        # rather than looked up and 401ing a token that was minted happily.
         (
             {"username": "", "email": "jdoe@example.com"},
             {"email": "jdoe@example.com"},
@@ -192,13 +188,12 @@ def test_resolve_identity_accepts_email_only(app_context: None) -> None:
         ({"username": "  jdoe  "}, {"username": "  jdoe  "}),
         ({"username": " admin "}, {"username": " admin "}),
         ({"email": "  jdoe@example.com  "}, {"email": "  jdoe@example.com  "}),
-        # Empty optional fields are dropped too, rather than stored and later
-        # written onto the user record as blanks.
+        # Keys beyond the identifier are ignored by redemption, but are
+        # normalized the same way: empty strings dropped, other values untouched.
         (
             {"username": "jdoe", "first_name": "", "last_name": "Doe"},
             {"username": "jdoe", "last_name": "Doe"},
         ),
-        # Non-string values are passed through untouched.
         (
             {"username": "jdoe", "role_keys": ["Gamma"]},
             {"username": "jdoe", "role_keys": ["Gamma"]},
@@ -327,11 +322,11 @@ def test_consume_burn_survives_a_later_rollback(
     """A rollback after ``consume`` must not resurrect the token.
 
     This is the ordering that matters, and the reason ``consume`` commits rather
-    than leaving the delete pending. Flask-AppBuilder's ``add_user`` /
-    ``update_user`` catch their own failures, call ``rollback()`` on this same
-    session and return ``False`` without raising, and
-    ``update_user_auth_stat`` ignores that return value -- so a provisioning
-    error, or a failing ``user_updating`` handler, rolls back whatever the
+    than leaving the delete pending. Flask-AppBuilder's ``update_user`` catches
+    its own failures, calls ``rollback()`` on this same session and returns
+    ``False`` without raising, and ``update_user_auth_stat`` -- which
+    redemption calls to record the login -- ignores that return value, so a
+    failing update or ``user_updating`` handler rolls back whatever the
     endpoint had pending. If the burn were not already committed, a token
     already handed to a browser would become redeemable again.
 
@@ -348,7 +343,7 @@ def test_consume_burn_survives_a_later_rollback(
 
     assert login_token.consume(token) == USERINFO
 
-    # Exactly what FAB does internally on a provisioning failure.
+    # Exactly what FAB does internally when a user update fails.
     kv_table.rollback()
 
     assert kv_table.query(KeyValueEntry).count() == 0

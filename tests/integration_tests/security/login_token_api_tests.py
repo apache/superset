@@ -273,15 +273,15 @@ class TestLoginTokenApi(SupersetTestCase):
 
     @with_feature_flags(LOGIN_TOKEN=True)
     @with_config({"LOGIN_TOKEN_IDENTITY_RESOLVER": _resolver})
-    def test_consume_burn_survives_a_provisioning_rollback(self):
-        """Burn durability when provisioning *declines*.
+    def test_consume_burn_survives_a_rollback_on_a_declined_lookup(self):
+        """Burn durability when the account lookup *declines*.
 
-        Flask-AppBuilder's ``add_user`` / ``update_user`` catch their own
-        failures, call ``rollback()`` on the shared session and return ``False``
-        without raising -- and ``update_user_auth_stat`` discards that return
-        value. Before ``consume`` committed the delete itself, that rollback
-        discarded the pending DELETE, and a token already handed to a browser
-        became redeemable a second time.
+        Flask-AppBuilder's ``update_user`` catches its own failures, calls
+        ``rollback()`` on the shared session and returns ``False`` without
+        raising -- and ``update_user_auth_stat`` discards that return value. Before
+        ``consume`` committed the delete itself, a rollback after it discarded the
+        pending DELETE, and a token already handed to a browser became redeemable
+        a second time.
 
         This covers the 401 branch. The harder case -- a rollback on a login that
         nonetheless *succeeds* -- is
@@ -289,24 +289,24 @@ class TestLoginTokenApi(SupersetTestCase):
         """
         token = self._mint()
 
-        def rollback_and_decline(_userinfo: Any) -> None:
+        def rollback_and_decline(**_kwargs: Any) -> None:
             db.session.rollback()
             return None
 
         with patch.object(
             self.app.appbuilder.sm,
-            "auth_user_oauth",
+            "find_user",
             side_effect=rollback_and_decline,
         ):
             first = self.client.get(f"{ENDPOINT}?token={token}")
 
-        # Provisioning declined, so no session -- but the token is still spent.
+        # The lookup declined, so no session -- but the token is still spent.
         assert first.status_code == 401
 
         second = self.client.get(f"{ENDPOINT}?token={token}")
         assert second.status_code == 401, (
-            "the token was redeemable after a provisioning rollback -- the burn "
-            "was not committed independently of provisioning"
+            "the token was redeemable after a rollback on a declined lookup -- the "
+            "burn was not committed independently of the sign-in"
         )
         assert not self._is_stored(token)
 
@@ -324,7 +324,7 @@ class TestLoginTokenApi(SupersetTestCase):
         session and returns ``False``.
 
         Nothing upstream notices: ``update_user_auth_stat`` discards that return
-        value, and ``auth_user_oauth`` returns the user regardless. So the request
+        value, and redemption carries on to ``login_user`` regardless. So the request
         completes as a **successful login** -- a 302 and a valid session cookie --
         while the rollback has silently undone whatever the endpoint had pending.
 
@@ -355,7 +355,7 @@ class TestLoginTokenApi(SupersetTestCase):
         assert second.status_code == 401, (
             "the token was redeemable after a successful login whose "
             "user_updating hook rolled the session back -- the burn must be "
-            "committed before provisioning runs"
+            "committed before the sign-in runs"
         )
         assert not self._is_stored(token)
 
@@ -373,19 +373,16 @@ class TestLoginTokenApi(SupersetTestCase):
     def test_empty_identity_keys_do_not_mint_a_doomed_token(self):
         """A token that mints must be redeemable, end to end.
 
-        ``auth_user_oauth`` selects the identifier on key *presence*: ``if
-        "username" in userinfo`` wins even when the value is empty, and the empty
-        username is then rejected outright. So a resolver returning
-        ``{"username": "", "email": ...}`` used to mint a perfectly good token
-        that could only ever 401 on redemption, instead of falling back to the
-        email.
+        A resolver returning ``{"username": "", "email": ...}`` must mint a token
+        that redeems through the email fallback, not one that can only ever 401
+        because an empty or whitespace-only username was looked up.
 
         Only empty and whitespace-only values are dropped -- a padded but
         non-empty identifier is preserved verbatim, which
         :meth:`test_a_padded_username_does_not_authenticate_the_unpadded_account`
-        pins. Note FAB
-        uses whichever value it selected as the ``find_user`` lookup key, which
-        is why the email slot here holds a username rather than an address.
+        pins. Redemption uses whichever value it selected as the ``find_user``
+        lookup key, which is why the email slot here holds a username rather
+        than an address.
         """
         for userinfo in (
             {"username": "", "email": GAMMA_USERNAME},
@@ -436,9 +433,8 @@ class TestLoginTokenApi(SupersetTestCase):
         ``ab_user.username`` is unique but nothing forbids surrounding
         whitespace, so " gamma " and "gamma" can both exist. Trimming the
         resolver's value would silently authenticate the caller as the other
-        account: ``find_user`` folds case by default but never trims, and with
-        ``AUTH_ROLES_SYNC_AT_LOGIN`` off the session inherits whatever roles
-        that account already has.
+        account: ``find_user`` folds case by default but never trims, and the
+        session would carry whatever roles that account already has.
 
         Here no " gamma " exists, so the correct outcome is a 401 -- the token
         mints, because a padded username is a plausible identity, and
@@ -467,26 +463,20 @@ class TestLoginTokenApi(SupersetTestCase):
     @with_feature_flags(LOGIN_TOKEN=True)
     @with_config(
         {
-            "LOGIN_TOKEN_IDENTITY_RESOLVER": _verbatim_resolver,
+            "LOGIN_TOKEN_IDENTITY_RESOLVER": _resolver,
             "AUTH_USER_REGISTRATION": True,
             # Set explicitly: role lookup is case-sensitive, and the integration
-            # config's value would not resolve to a role at all.
+            # config's value would not resolve to a role at all. With this set,
+            # an OAuth-style login *would* create the account.
             "AUTH_USER_REGISTRATION_ROLE": "Gamma",
-            "AUTH_ROLES_MAPPING": {"superset_alpha": ["Alpha"]},
         }
     )
-    def test_consume_provisions_a_new_user_with_mapped_roles_only(self):
-        """The full userinfo reaches ``auth_user_oauth``, and roles stay bounded.
+    def test_consume_never_creates_an_account(self):
+        """Loading an embed cannot create a user, even with registration on.
 
-        Every other success-path test redeems for an existing Gamma user, so
-        nothing else exercises registration or ``role_keys`` through the real
-        FAB code path: a handoff that forwarded only the username would leave
-        them green while mapped roles and profile fields were silently lost.
-
-        ``role_keys`` carries one mapped key and the literal ``"Admin"``, which
-        is unmapped. The persisted roles must be exactly the registration role
-        plus the mapped one -- the resolver can only select roles the operator
-        has already mapped, never name one directly.
+        Redemption signs in only an existing account. An identity with no
+        account still mints -- the resolver is not asked whether the account
+        exists -- but redeems to a 401, and no ``ab_user`` row appears.
         """
         username = "login_token_new_user"
         user_model = security_manager.user_model
@@ -499,36 +489,71 @@ class TestLoginTokenApi(SupersetTestCase):
 
         delete_user()
         try:
-            response = self.client.post(
-                ENDPOINT,
-                data=json.dumps(
-                    {
-                        "username": username,
-                        "email": "login_token_new_user@example.org",
-                        "first_name": "New",
-                        "last_name": "User",
-                        "role_keys": ["superset_alpha", "Admin"],
-                    }
-                ),
-                content_type="application/json",
-                headers={"X-Test-Mint-Secret": MINT_SECRET},
-            )
-            assert response.status_code == 200, response.data
-            token = json.loads(response.data)["token"]
-
+            token = self._mint(username)
             redeemed = self.client.get(f"{ENDPOINT}?token={token}")
-            assert redeemed.status_code == 302, redeemed.data
+            assert redeemed.status_code == 401, redeemed.headers.get("Location")
 
             db.session.expire_all()
-            user = db.session.query(user_model).filter_by(username=username).one()
-            assert sorted(role.name for role in user.roles) == ["Alpha", "Gamma"]
-            assert user.email == "login_token_new_user@example.org"
-            assert (user.first_name, user.last_name) == ("New", "User")
-
-            me = json.loads(self.client.get("/api/v1/me/").data)["result"]
-            assert me["username"] == username
+            created = db.session.query(user_model).filter_by(username=username)
+            assert created.first() is None, "redemption created an account"
+            self._assert_no_session()
         finally:
             delete_user()
+
+    @with_feature_flags(LOGIN_TOKEN=True)
+    @with_config(
+        {
+            "LOGIN_TOKEN_IDENTITY_RESOLVER": _verbatim_resolver,
+            "AUTH_ROLES_SYNC_AT_LOGIN": True,
+            "AUTH_ROLES_MAPPING": {"superset_alpha": ["Alpha"]},
+        }
+    )
+    def test_consume_never_changes_an_accounts_roles(self):
+        """Loading an embed cannot change a user's roles, even with role sync on.
+
+        With ``AUTH_ROLES_SYNC_AT_LOGIN`` on, an OAuth-style login would replace
+        the account's roles with the ones ``role_keys`` maps to -- here, Alpha.
+        Redemption must sign the user in with exactly the roles they already
+        had, and ignore ``role_keys`` entirely.
+        """
+        user = security_manager.find_user(username=GAMMA_USERNAME)
+        roles_before = sorted(role.name for role in user.roles)
+
+        response = self.client.post(
+            ENDPOINT,
+            data=json.dumps(
+                {"username": GAMMA_USERNAME, "role_keys": ["superset_alpha"]}
+            ),
+            content_type="application/json",
+            headers={"X-Test-Mint-Secret": MINT_SECRET},
+        )
+        assert response.status_code == 200, response.data
+        token = json.loads(response.data)["token"]
+
+        redeemed = self.client.get(f"{ENDPOINT}?token={token}")
+        assert redeemed.status_code == 302, redeemed.data
+
+        db.session.expire_all()
+        user = security_manager.find_user(username=GAMMA_USERNAME)
+        assert sorted(role.name for role in user.roles) == roles_before
+
+    @with_feature_flags(LOGIN_TOKEN=True)
+    @with_config({"LOGIN_TOKEN_IDENTITY_RESOLVER": _resolver})
+    def test_consume_refuses_an_inactive_account(self):
+        """A deactivated user cannot be signed in by a token."""
+        token = self._mint(GAMMA_USERNAME)
+        user = security_manager.find_user(username=GAMMA_USERNAME)
+        user.active = False
+        db.session.commit()
+        try:
+            response = self.client.get(f"{ENDPOINT}?token={token}")
+            assert response.status_code == 401, response.headers.get("Location")
+            self._assert_no_session()
+            assert not self._is_stored(token)
+        finally:
+            user = security_manager.find_user(username=GAMMA_USERNAME)
+            user.active = True
+            db.session.commit()
 
     @with_feature_flags(LOGIN_TOKEN=True)
     @with_config({"LOGIN_TOKEN_IDENTITY_RESOLVER": _resolver})
@@ -536,8 +561,8 @@ class TestLoginTokenApi(SupersetTestCase):
         """A session that was not established is reported as a failure.
 
         ``login_user`` returns ``False`` and sets no session for an inactive
-        user. ``auth_user_oauth`` checks ``is_active`` first, but an account
-        disabled between that check and ``login_user`` would otherwise receive a
+        user. Redemption checks ``is_active`` first, but an account disabled
+        between that check and ``login_user`` would otherwise receive a
         302 into an anonymous frame -- the token burned, and nothing for the
         parent application to act on. The race is forced by patching
         ``login_user`` rather than timed.
@@ -673,8 +698,8 @@ class TestLoginTokenApi(SupersetTestCase):
     def test_consume_allows_reload_when_the_identifier_differs_in_case(self):
         """The same-user check compares accounts, not identifier strings.
 
-        ``auth_user_oauth`` resolves the account through ``find_user``, which
-        is case-insensitive by default (``AUTH_USERNAME_CI``). A resolver that
+        Redemption resolves the account through ``find_user``, which is
+        case-insensitive by default (``AUTH_USERNAME_CI``). A resolver that
         returns "GAMMA" for the account "gamma" signs that user in, so the
         next token for the same user -- a reloaded embed -- must be accepted
         too, rather than refused as a different user with the token burned.

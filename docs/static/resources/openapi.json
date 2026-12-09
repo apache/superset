@@ -34380,7 +34380,7 @@
     },
     "/api/v1/security/login-token/": {
       "get": {
-        "description": "Reached by navigating an iframe to this URL. Exchanges the token for a standard session cookie and redirects to `next`, so the frame holds an ordinary Superset session with the user's own roles and row-level security. The token is deleted on use.",
+        "description": "Reached by navigating an iframe to this URL. Exchanges the token for a standard session cookie and redirects to `next`, so the frame holds an ordinary Superset session with the user's own roles and row-level security. Only an existing, active user can be signed in; the account and its roles are not created or changed. The token is deleted on use.",
         "parameters": [
           {
             "description": "The opaque token returned by POST on this path",

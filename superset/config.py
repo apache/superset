@@ -3613,24 +3613,14 @@ GUEST_TOKEN_VALIDATOR_HOOK = None
 # signature and expiry for an id token; equivalent rigour for anything else).
 #
 # It receives the inbound Flask request and returns a LoginTokenUserInfo dict, or
-# None to reject. Raising also rejects. The returned `role_keys` are resolved
-# through AUTH_ROLES_MAPPING, so a caller can only request roles the operator has
-# already mapped -- it cannot invent or escalate roles.
+# None to reject. Raising also rejects. The dict names the Superset account to
+# sign in: `username`, falling back to `email` used as the username.
 #
-# Redemption provisions through the same path as an OAuth login, so the usual
-# AUTH_* settings decide what happens to the identity the resolver returns:
-#
-#   - AUTH_USER_REGISTRATION (default False): with it off, only users who
-#     already exist in Superset can log in this way; anyone else is minted a
-#     token that redeems to a 401. Turn it on, with AUTH_USER_REGISTRATION_ROLE,
-#     to create users on first login.
-#   - AUTH_ROLES_MAPPING (default {}): with it empty, `role_keys` is ignored
-#     entirely. Map each key to the Superset role names it should grant.
-#   - AUTH_ROLES_SYNC_AT_LOGIN (default False): with it off, `role_keys` only
-#     takes effect when a user is first created; an existing user keeps their
-#     current roles. Turn it on to replace them from `role_keys` at every login.
-#     With it on, a resolver that omits `role_keys` leaves an existing user with
-#     only AUTH_USER_REGISTRATION_ROLE, or with no roles if registration is off.
+# Redemption signs in only an account that already exists and is active, with
+# the roles it already has. It never creates an account or changes its roles,
+# whatever AUTH_USER_REGISTRATION or AUTH_ROLES_SYNC_AT_LOGIN are set to, so
+# loading an embed cannot change which accounts exist or what they can do. An
+# identity with no active account is minted a token that redeems to a 401.
 #
 # Security caveats:
 #
@@ -3638,12 +3628,13 @@ GUEST_TOKEN_VALIDATOR_HOOK = None
 #     than Superset, the session cookie is third-party in the iframe. Set
 #     SESSION_COOKIE_SAMESITE = "None" and SESSION_COOKIE_SECURE = True (HTTPS
 #     only); browser third-party-cookie restrictions may still block it.
-#   - Login CSRF: redemption refuses to replace the session of a different
-#     signed-in user, but a browser with no Superset session that is sent a valid
-#     token is signed in as the token's user. Neither Superset nor a strict
-#     resolver prevents this: a user can mint a token for their own account and
-#     hand the redemption URL to someone else within the token's lifetime, because
-#     the token is not bound to the browser that requested it.
+#   - Login CSRF (accepted risk, see SECURITY.md): redemption refuses to replace
+#     the session of a different signed-in user, but a browser with no Superset
+#     session that is sent a valid token is signed in as the token's user.
+#     Neither Superset nor a strict resolver prevents this: a user can mint a
+#     token for their own account and hand the redemption URL to someone else
+#     within the token's lifetime, because the token is not bound to the browser
+#     that requested it.
 #   - Bearer credential: for its lifetime the token is a bearer credential and it
 #     appears in the redemption URL, so consider redacting the `token` query
 #     parameter in access logs.
@@ -3658,9 +3649,6 @@ GUEST_TOKEN_VALIDATOR_HOOK = None
 #       return {
 #           "username": claims["preferred_username"],
 #           "email": claims["email"],
-#           "first_name": claims.get("given_name", ""),
-#           "last_name": claims.get("family_name", ""),
-#           "role_keys": claims.get("groups", []),
 #       }
 #
 #   LOGIN_TOKEN_IDENTITY_RESOLVER = resolve_identity
