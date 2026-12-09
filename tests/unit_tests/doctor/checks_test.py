@@ -996,7 +996,7 @@ def test_extra_check_that_registers_on_import(mocker: MockerFixture) -> None:
 def test_results_hold_plain_strings_for_lazy_text() -> None:
     from flask_babel import lazy_gettext
 
-    result = checks.Result(INFO, lazy_gettext("m"), lazy_gettext("f"))  # type: ignore[arg-type]
+    result = checks.Result(INFO, lazy_gettext("m"), lazy_gettext("f"))
 
     assert (type(result.message), type(result.fix)) == (str, str)
 

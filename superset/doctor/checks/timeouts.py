@@ -60,7 +60,9 @@ def check_cache_timeouts() -> list[Result]:
     }
     results = []
     for timeout, (meaning, fix) in meanings.items():
-        counts, details, capped = [], [], []
+        counts: list[str] = []
+        details: list[str] = []
+        capped: list[str] = []
         for noun, model, column, name in sources:
             # Fetches only the matching ids and names; no COUNT over the table.
             rows, hit = limited(
