@@ -32,6 +32,7 @@ from superset import db, security_manager
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import ImportFailedError
+from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.datasets.schemas import ImportV1DatasetSchema
 from superset.models.core import Database
@@ -42,6 +43,7 @@ from superset.utils.core import RowLevelSecurityFilterType
 def database(mocker: MockerFixture, session: Session) -> Database:
     mocker.patch.object(security_manager, "can_access", return_value=True)
     mocker.patch.object(security_manager, "raise_for_access")
+    mocker.patch.object(security_manager, "can_access_datasource", return_value=True)
     SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
     database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
     db.session.add(database)
@@ -156,6 +158,57 @@ def test_linking_requires_rls_write_permission(
 
     with pytest.raises(ImportFailedError, match="can_write on Row Level Security"):
         import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+
+def deny_datasource(mocker: MockerFixture, table_name: str) -> None:
+    mocker.patch.object(
+        security_manager,
+        "can_access_datasource",
+        side_effect=lambda datasource: datasource.table_name != table_name,
+    )
+
+
+def test_linking_an_existing_dataset_requires_access_to_it(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    rule = add_rule("TENANT_RLS")
+    deny_datasource(mocker, "orders")
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS"]
+    )
+
+    with pytest.raises(RLSDatasourceForbiddenError):
+        import_dataset(config)
+
+    assert rule.tables == []
+
+
+def test_linking_requires_access_to_the_rule_tables(
+    database: Database, mocker: MockerFixture
+) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("TENANT_RLS", other)
+    deny_datasource(mocker, "customers")
+
+    with pytest.raises(RLSDatasourceForbiddenError):
+        import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    assert [t.table_name for t in rule.tables] == ["customers"]
+
+
+def test_trusted_imports_skip_the_access_checks(
+    database: Database, mocker: MockerFixture
+) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("TENANT_RLS", other)
+    deny_datasource(mocker, "customers")
+
+    import_dataset(
+        dataset_config(database, rls_filters=["TENANT_RLS"]), ignore_permissions=True
+    )
+
+    assert sorted(t.table_name for t in rule.tables) == ["customers", "orders"]
 
 
 def test_bundle_without_rules_still_imports(database: Database) -> None:
