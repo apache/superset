@@ -621,6 +621,13 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        if query_context.datasource.type == DatasourceType.SEMANTIC_VIEW.value:
+            # Its provider query is produced when the chart runs, so
+            # get_query_str always raises: the worker could only ever fail,
+            # after answering 202 and sending a failure email.
+            return None, self.response_400(
+                message=_("An uncapped export is not available for a semantic view.")
+            )
         try:
             # A Tree table's export rows are constrained to the parent IDs this
             # resolves, and it collapses the two queries into one. The normal

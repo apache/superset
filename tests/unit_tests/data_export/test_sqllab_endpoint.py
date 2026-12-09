@@ -217,3 +217,25 @@ def test_a_deployment_requiring_a_download_reason_refuses_without_one(
 
     assert refused.status_code == 400
     assert allowed.status_code == 202
+
+
+@pytest.mark.parametrize("granular", [True, False])
+def test_a_role_without_the_export_permission_is_refused(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+    granular: bool,
+) -> None:
+    """Pins both branches of the export gate. Every other test in this file
+    passes with either branch deleted, because they run with all flags on and
+    can_access allowing everything."""
+    mocker.patch(
+        f"{MODULE}.is_feature_enabled",
+        side_effect=lambda flag: granular or flag != "GRANULAR_EXPORT_CONTROLS",
+    )
+    mocker.patch(f"{MODULE}.security_manager.can_access", return_value=False)
+
+    assert client.post(URL).status_code == 403
+    queued.assert_not_called()

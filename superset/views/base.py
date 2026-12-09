@@ -625,7 +625,11 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     )
     # The uncapped-export actions are hidden unless the deployment can
     # actually deliver one, so the flag alone never offers a dead menu item.
-    frontend_config["FULL_DATA_EXPORT_AVAILABLE"] = is_full_export_enabled()
+    # A guest or anonymous session has no address to email the link to, and
+    # enqueueing refuses it, so the items would be dead for them too.
+    frontend_config["FULL_DATA_EXPORT_AVAILABLE"] = (
+        is_full_export_enabled() and user_id is not None
+    )
 
     frontend_config.update(_soft_delete_conf())
 
