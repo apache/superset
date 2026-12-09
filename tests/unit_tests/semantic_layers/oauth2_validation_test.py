@@ -583,6 +583,9 @@ def test_connection_execution_has_no_personal_epoch(
     from superset.semantic_layers import execution
 
     mocker.patch.object(
+        execution, "current_host_execution_context", return_value=mocker.Mock()
+    )
+    mocker.patch.object(
         Provider,
         "supported_execution_methods",
         frozenset({ExecutionMethod.CONNECTION, ExecutionMethod.PERSONAL_OAUTH2}),

@@ -822,7 +822,7 @@ def test_editor_initializes_legacy_generation_before_discovery(
         flow.session.commit()
     serialized = _serialize_layer(layer)
     baseline = UUID(serialized["credential_generation"])
-    assert initialize_generation(layer, flow.session) == baseline
+    assert initialize_generation(layer, flow.session) == (baseline, False)
     resource = semantic_secret_resource.set(str(layer.uuid))
     try:
         assert SecretsState.get("token") is None
@@ -845,6 +845,86 @@ def test_generation_initialization_rejects_deleted_layer(flow: SimpleNamespace) 
     layer = SemanticLayer(uuid=uuid4(), credential_generation=None)
     with pytest.raises(ValueError, match="unavailable"):
         initialize_generation(layer, flow.session)
+
+
+@pytest.mark.parametrize("browser_baseline", [False, True])
+@pytest.mark.parametrize("concurrent_edit", [False, True])
+def test_legacy_update_keeps_generation_from_initialization_snapshot(
+    flow: SimpleNamespace,
+    mocker: Any,
+    browser_baseline: bool,
+    concurrent_edit: bool,
+) -> None:
+    """Only our own NULL initialization may replace a browser's NULL baseline."""
+    from superset.commands.semantic_layer.exceptions import SemanticLayerInvalidError
+    from superset.commands.semantic_layer.update import UpdateSemanticLayerCommand
+    from superset.semantic_layers import resource_lock
+
+    mocker.patch("superset.security_manager.semantic_layer_after_insert")
+    layer = SemanticLayer(
+        uuid=uuid4(), name="legacy", type="test", configuration=json.dumps(flow.config)
+    )
+    flow.session.add(layer)
+    flow.session.commit()
+    flow.session.execute(
+        update(SemanticLayer)
+        .where(SemanticLayer.uuid == layer.uuid)
+        .values(credential_generation=None)
+    )
+    flow.session.commit()
+    assert layer.credential_generation is None
+    identifier = layer.uuid
+    initialize = resource_lock.initialize_generation
+
+    def race(*args: Any, **kwargs: Any) -> tuple[UUID, bool]:
+        """Commit another editor's save after the initial read but before the lock."""
+        if concurrent_edit:
+            with flow.engine.begin() as connection:
+                connection.execute(
+                    update(SemanticLayer)
+                    .where(SemanticLayer.uuid == identifier)
+                    .values(
+                        credential_generation=uuid4(),
+                        configuration=json.dumps({"host": "https://new.example"}),
+                    )
+                )
+        return initialize(*args, **kwargs)
+
+    mocker.patch.object(resource_lock, "initialize_generation", side_effect=race)
+    mocker.patch(
+        "superset.commands.semantic_layer.update._load_modifiable_layer",
+        return_value=layer,
+    )
+    mocker.patch(
+        "superset.commands.semantic_layer.update.unmask_stored_configuration",
+        side_effect=lambda stored, submitted, kind: submitted,
+    )
+    mocker.patch("superset.commands.semantic_layer.update.validate_configuration")
+    dao = mocker.patch("superset.commands.semantic_layer.update.SemanticLayerDAO")
+    mocker.patch(
+        "superset.commands.semantic_layer.update.db",
+        SimpleNamespace(session=flow.session),
+    )
+    refresh = mocker.spy(flow.session, "refresh")
+    command = UpdateSemanticLayerCommand(
+        str(identifier),
+        {
+            "configuration": {"host": "https://submitted.example"},
+            **({"base_generation": None} if browser_baseline else {}),
+        },
+    )
+    command.validate()
+    refresh.assert_not_called()
+    mocker.patch.object(command, "validate")
+    if browser_baseline and concurrent_edit:
+        with pytest.raises(SemanticLayerInvalidError, match="Connection changed"):
+            command.run()
+        dao.update.assert_not_called()
+        assert json.loads(layer.configuration)["host"] == "https://new.example"
+    else:
+        mocker.patch.object(layer, "clear_metadata_cache")
+        command.run()
+        dao.update.assert_called_once()
 
 
 def test_draft_rechecks_target_after_lock(flow: SimpleNamespace, mocker: Any) -> None:

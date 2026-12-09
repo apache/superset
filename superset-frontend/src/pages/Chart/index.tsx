@@ -421,6 +421,11 @@ export default function ExplorePage() {
         error={authenticationError}
         closable={false}
         source="explore"
+        oauth2RetryKey={JSON.stringify([
+          'metadata',
+          history.location.pathname,
+          history.location.search,
+        ])}
         errorMitigationFunction={() => {
           setIsLoaded(false);
           loadExploreData(history.location);

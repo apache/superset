@@ -36,7 +36,7 @@ def main() -> int:
     with engine.connect() as connection:
         connection.execute(text(f"CREATE DATABASE {database}"))
     try:
-        return subprocess.run(
+        return subprocess.run(  # noqa: S603
             [
                 sys.executable,
                 "-m",
@@ -47,6 +47,7 @@ def main() -> int:
                 "0",
                 "tests/unit_tests/semantic_layers/oauth2_client_test.py",
                 "tests/unit_tests/semantic_layers/oauth2_validation_test.py",
+                "tests/unit_tests/migrations/test_extension_storage_store.py",
             ],
             env={
                 **os.environ,

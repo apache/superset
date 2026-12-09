@@ -29,8 +29,10 @@ if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticLayer
 
 
-def initialize_generation(layer: "SemanticLayer", session: "Session") -> UUID:
-    """Commit a legacy layer's generation before exposing an editor baseline."""
+def initialize_generation(
+    layer: "SemanticLayer", session: "Session"
+) -> tuple[UUID, bool]:
+    """Return the generation and whether this call initialized a legacy layer."""
     from uuid import uuid4
 
     from sqlalchemy.orm import Session
@@ -40,16 +42,19 @@ def initialize_generation(layer: "SemanticLayer", session: "Session") -> UUID:
     from superset.semantic_layers.models import SemanticLayer
 
     if layer.credential_generation is not None:
-        return layer.credential_generation
+        return layer.credential_generation, False
     with Session(bind=credential_bind(session, SemanticLayer)) as independent:
         lock_resource(independent.connection(), SemanticLayer.__table__, layer.uuid)
-        independent.execute(
-            update(SemanticLayer)
-            .where(
-                SemanticLayer.uuid == layer.uuid,
-                SemanticLayer.credential_generation.is_(None),
-            )
-            .values(credential_generation=uuid4())
+        initialized = (
+            independent.execute(
+                update(SemanticLayer)
+                .where(
+                    SemanticLayer.uuid == layer.uuid,
+                    SemanticLayer.credential_generation.is_(None),
+                )
+                .values(credential_generation=uuid4())
+            ).rowcount
+            == 1
         )
         snapshot = independent.execute(
             select(
@@ -65,7 +70,7 @@ def initialize_generation(layer: "SemanticLayer", session: "Session") -> UUID:
     # including when a concurrent writer initialized the generation first.
     for name in ("credential_generation", "configuration", "type"):
         set_committed_value(layer, name, getattr(snapshot, name))
-    return snapshot.credential_generation
+    return snapshot.credential_generation, initialized
 
 
 def reserve_sqlite_writer(connection: Connection, table: Table) -> None:
