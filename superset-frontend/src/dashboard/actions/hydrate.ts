@@ -52,6 +52,7 @@ import findFirstParentContainerId from 'src/dashboard/util/findFirstParentContai
 import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
 import getEmptyLayout from 'src/dashboard/util/getEmptyLayout';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
+import getDirectPathToComponent from 'src/dashboard/util/getDirectPathToComponent';
 import newComponentFactory, {
   DashboardEntity,
 } from 'src/dashboard/util/newComponentFactory';
@@ -306,13 +307,10 @@ export const hydrateDashboard =
 
     // find direct link component and path from root
     const directLinkComponentId = focusedChartLayoutId || getLocationHash();
-    let directPathToChild = dashboardState.directPathToChild || [];
-    if (directLinkComponentId && layout[directLinkComponentId]) {
-      directPathToChild = (
-        (layout[directLinkComponentId] as LayoutItem).parents || []
-      ).slice();
-      directPathToChild.push(directLinkComponentId);
-    }
+    const directPathToChild =
+      getDirectPathToComponent(layout, directLinkComponentId) ||
+      dashboardState.directPathToChild ||
+      [];
 
     const rawChartCustomizations = (
       (metadata?.chart_customization_config as JsonObject[]) || []

@@ -52,6 +52,12 @@ msgstr ""
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
+msgid "Cached %s, expires %s"
+msgstr ""
+
+msgid "Cached %s, no expiry set"
+msgstr ""
+
 msgid "Curve smoothness"
 msgstr ""
 
@@ -349,6 +355,10 @@ msgstr ""
 
 #, python-format
 msgid "%(total)s %(children)s"
+msgstr ""
+
+#, python-format
+msgid "%(username)s is named in %(setting)s; change that setting before deleting the account."
 msgstr ""
 
 #, python-format
@@ -1514,6 +1524,9 @@ msgid "Add colors to cell bars for +/- for all columns"
 msgstr ""
 
 msgid "Add columns to filter by. When typing or pasting filter values, commas will separate values into multiple entries. To include a comma within a value, wrap it in double quotes: \"San Francisco, CA\""
+msgstr ""
+
+msgid "Add condition"
 msgstr ""
 
 msgid "Add cross-filter"
@@ -8975,6 +8988,9 @@ msgstr ""
 msgid "Jinja templating is not supported in a partition value transform. The transform is evaluated in a different context and at a different time from the chart query, so a template would not render the same way."
 msgstr ""
 
+msgid "Join"
+msgstr ""
+
 msgid "July"
 msgstr ""
 
@@ -10299,6 +10315,9 @@ msgid "Name"
 msgstr ""
 
 msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot consist of whitespace only."
 msgstr ""
 
 msgid "Name is required"
@@ -12299,6 +12318,9 @@ msgstr ""
 msgid "Remove color mapping"
 msgstr ""
 
+msgid "Remove condition"
+msgstr ""
+
 msgid "Remove cross-filter"
 msgstr ""
 
@@ -13424,6 +13446,12 @@ msgid "Searches username, first name, last name and email"
 msgstr ""
 
 msgid "Second"
+msgstr ""
+
+msgid "Second column"
+msgstr ""
+
+msgid "Second operator"
 msgstr ""
 
 msgid "Secondary"
@@ -15004,6 +15032,12 @@ msgstr ""
 msgid "Superset encountered an unexpected error."
 msgstr ""
 
+msgid "Superset needs at least one active administrator, and this is the last one."
+msgstr ""
+
+msgid "Supported databases"
+msgstr ""
+
 #, python-format
 msgid "Swap %s"
 msgstr ""
@@ -16413,6 +16447,9 @@ msgstr ""
 
 #, python-format
 msgid "There was a problem refreshing your dashboard. We'll try again in %s, as scheduled."
+msgstr ""
+
+msgid "There was an error connecting to the database"
 msgstr ""
 
 msgid "There was an error creating the group. Please, try again."
@@ -18683,6 +18720,9 @@ msgstr ""
 msgid "When enabled, users are able to visualize SQL Lab results in Explore."
 msgstr ""
 
+msgid "When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads."
+msgstr ""
+
 msgid "When only a primary metric is provided, a categorical color scale is used."
 msgstr ""
 
@@ -19165,6 +19205,9 @@ msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
 msgid "You cannot delete the last temporal filter as it's used for time range filters in dashboards."
+msgstr ""
+
+msgid "You cannot delete your own account."
 msgstr ""
 
 #, python-format
