@@ -30,12 +30,14 @@ from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from superset_core.extensions import context
-from superset_core.extensions.file_importers import (
+from superset_core.file_importers import (
     ExtensionFileImporter,
     FileImportError,
     FileImportSource,
 )
 
+from superset.app import SupersetApp
+from superset.commands.database.uploaders.registry import get_upload_formats
 from superset.initialization import SupersetAppInitializer
 from superset.models.core import Database
 from superset.utils import json
@@ -44,10 +46,6 @@ from tests.unit_tests.conftest import with_feature_flags
 
 class SampleImporter(ExtensionFileImporter):
     """Read a small JSON file whose keys represent its sources."""
-
-    id = "test.sample"
-    name = "Sample"
-    extensions = frozenset({"sample"})
 
     def list_sources(self, file: BinaryIO) -> list[FileImportSource]:
         """Inspect the sources and verify the extension context is set."""
@@ -63,33 +61,48 @@ class SampleImporter(ExtensionFileImporter):
         return DataFrame(json.loads(file.read())[source_id])
 
 
+SAMPLE_FORMAT = "extensions.test.sample.sample"
+SECOND_FORMAT = "extensions.other.sample.sample"
+
+
 @pytest.fixture
 def sample_importer(tmp_path: Path, mocker: MockerFixture) -> Iterator[None]:
-    """Load a real backend entrypoint via LOCAL_EXTENSIONS."""
-    dist = tmp_path / "dist"
-    backend = dist / "backend" / "src"
-    backend.mkdir(parents=True)
-    (dist / "manifest.json").write_text(
-        json.dumps(
-            {
-                "publisher": "test",
-                "name": "sample",
-                "displayName": "Sample",
-                "version": "1.0.0",
-                "backend": {"entrypoint": "test_file_importer_entrypoint"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    (backend / "test_file_importer_entrypoint.py").write_text(
-        "from tests.unit_tests.databases.file_importer_test import SampleImporter\n"
-        "file_importers = (SampleImporter(),)\n",
-        encoding="utf-8",
-    )
+    """Load two bundles that use the same local importer ID."""
+    extension_paths = []
+    entrypoints = []
+    for publisher in ("test", "other"):
+        entrypoint = f"{publisher}_file_importer_entrypoint"
+        extension_root = tmp_path / publisher
+        dist = extension_root / "dist"
+        backend = dist / "backend" / "src"
+        backend.mkdir(parents=True)
+        (dist / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "publisher": publisher,
+                    "name": "sample",
+                    "displayName": "Sample",
+                    "version": "1.0.0",
+                    "backend": {"entrypoint": entrypoint},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (backend / f"{entrypoint}.py").write_text(
+            "from superset_core.file_importers.decorators import file_importer\n"
+            "from tests.unit_tests.databases.file_importer_test import SampleImporter\n"
+            '@file_importer(id="sample", name="Sample", extensions={"sample"})\n'
+            "class Importer(SampleImporter):\n"
+            "    pass\n",
+            encoding="utf-8",
+        )
+        extension_paths.append(str(extension_root))
+        entrypoints.append(entrypoint)
     mocker.patch.dict(
         current_app.config,
         {
-            "LOCAL_EXTENSIONS": [str(tmp_path)],
+            "LOCAL_EXTENSIONS": extension_paths,
+            "EXTENSIONS_PATH": None,
             "ALLOWED_EXTENSIONS": {"csv", "SAMPLE"},
         },
     )
@@ -100,7 +113,21 @@ def sample_importer(tmp_path: Path, mocker: MockerFixture) -> Iterator[None]:
         SupersetAppInitializer(current_app._get_current_object()).init_extensions()
         yield
     finally:
-        sys.modules.pop("test_file_importer_entrypoint", None)
+        for entrypoint in entrypoints:
+            sys.modules.pop(entrypoint, None)
+
+
+@with_feature_flags(ENABLE_EXTENSIONS=True)
+def test_cached_importers_follow_app_configuration(sample_importer: None) -> None:
+    """Reuse a cached entrypoint without leaking another app's importers."""
+    app = SupersetApp("other-app")
+    app.config.update(current_app.config)
+    app.config["LOCAL_EXTENSIONS"] = app.config["LOCAL_EXTENSIONS"][:1]
+    with app.app_context():
+        SupersetAppInitializer(app).init_extensions()
+        format_ids = {format_["id"] for format_ in get_upload_formats()}
+    assert SAMPLE_FORMAT in format_ids
+    assert SECOND_FORMAT not in format_ids
 
 
 def sample_file() -> tuple[BytesIO, str]:
@@ -132,13 +159,17 @@ def test_extension_file_import(
     session.commit()
     catalog = client.get("/api/v1/database/upload_formats/")
     assert catalog.status_code == 200
-    assert {"id": "test.sample", "name": "Sample", "extensions": ["sample"]} in (
+    assert {"id": SAMPLE_FORMAT, "name": "Sample", "extensions": ["sample"]} in (
+        catalog.json["result"]
+    )
+
+    assert {"id": SECOND_FORMAT, "name": "Sample", "extensions": ["sample"]} in (
         catalog.json["result"]
     )
 
     response = client.post(
         "/api/v1/database/upload_metadata/",
-        data={"type": "test.sample", "file": sample_file()},
+        data={"type": SAMPLE_FORMAT, "file": sample_file()},
     )
     assert response.status_code == 200
     assert response.json["result"]["sources"] == [
@@ -150,7 +181,7 @@ def test_extension_file_import(
     response = client.post(
         url,
         data={
-            "type": "test.sample",
+            "type": SAMPLE_FORMAT,
             "file": sample_file(),
             "source_id": "unknown",
             "table_name": "imported",
@@ -162,7 +193,7 @@ def test_extension_file_import(
     response = client.post(
         url,
         data={
-            "type": "test.sample",
+            "type": SAMPLE_FORMAT,
             "file": sample_file(),
             "source_id": "second",
             "table_name": "imported",
@@ -182,8 +213,8 @@ def test_extension_file_import(
     "format_id,suffix,allowed,field",
     [
         ("unknown", "sample", {"sample"}, "type"),
-        ("test.sample", "csv", {"csv", "sample"}, "file"),
-        ("test.sample", "sample", {"csv"}, "file"),
+        (SAMPLE_FORMAT, "csv", {"csv", "sample"}, "file"),
+        (SAMPLE_FORMAT, "sample", {"csv"}, "file"),
     ],
 )
 def test_extension_file_import_rejects_invalid_format_or_suffix(

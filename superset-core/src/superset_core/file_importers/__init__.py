@@ -43,10 +43,6 @@ class ExtensionFileImporter(ABC):
     the methods, and leave the borrowed stream open.
     """
 
-    id: str
-    name: str
-    extensions: frozenset[str]
-
     @abstractmethod
     def list_sources(self, file: BinaryIO) -> list[FileImportSource]:
         """List the file's sources with unique, nonempty IDs."""
