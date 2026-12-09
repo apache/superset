@@ -397,3 +397,165 @@ def test_mixed_format_only_retains_native_title(axis: str) -> None:
         "yAxisTitleSecondary",
     ):
         assert (key in result, result.get(key)) == (key in original, original.get(key))
+
+
+@pytest.mark.parametrize("grain", ["P1M", "P1D", "P1Y", None])
+@pytest.mark.parametrize("binding", ["absent", None, "order_date"])
+@pytest.mark.parametrize("kind", ["mixed_timeseries", "xy"])
+def test_grain_edit_keeps_saved_time_binding(
+    grain: str | None, binding: str | None, kind: str
+) -> None:
+    """A grain edit cannot introduce an axis override that removes date bounds."""
+    from superset.mcp_service.chart.schemas import XYChartConfig
+
+    original = mixed_yoy_percentage_form_data()
+    if binding != "absent":
+        original["granularity_sqla"] = binding
+    config = mixed_yoy_percentage_config(time_grain=grain)
+    if kind == "xy":
+        original["viz_type"] = "echarts_timeseries_line"
+        config = XYChartConfig(
+            x={"name": "order_date"},
+            y=[{"name": "old_primary", "saved_metric": True}],
+            time_grain=grain,
+        )
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    result = merge_form_data_for_update(original, mapped, config)
+    assert ("granularity_sqla" in result, result.get("granularity_sqla")) == (
+        "granularity_sqla" in original,
+        original.get("granularity_sqla"),
+    )
+    assert result["adhoc_filters"] == original["adhoc_filters"]
+    assert result["time_compare"] == original["time_compare"]
+    assert result.get("time_grain_sqla") == grain
+
+
+@pytest.mark.parametrize("kind", ["mixed_timeseries", "xy"])
+@pytest.mark.parametrize("grain", ["P1M", "P1D", "P1Y", None])
+@pytest.mark.parametrize("same_column", [False, True])
+def test_grain_edit_executes_built_time_comparisons(
+    app_context: None, kind: str, grain: str | None, same_column: bool
+) -> None:
+    """Exercise post-factory bounds, SQL, offset joins and percentage output."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from superset.commands.chart.query_context_builder import build_query_context_config
+    from superset.common.query_context_factory import QueryContextFactory
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.chart.schemas import XYChartConfig
+    from superset.models.core import Database
+    from superset.superset_typing import QueryObjectDict
+
+    original = mixed_yoy_percentage_form_data()
+    for suffix in ("", "_b"):
+        original[f"adhoc_filters{suffix}"][0]["comparator"] = "2024-01-01 : 2025-01-01"
+    kwargs = {"temporal_column": "order_date"} if same_column else {}
+    config = mixed_yoy_percentage_config(time_grain=grain, **kwargs)
+    if kind == "xy":
+        original["viz_type"] = "echarts_timeseries_line"
+        config = XYChartConfig(
+            x={"name": "order_date"},
+            y=[{"name": "old_primary", "saved_metric": True}],
+            time_grain=grain,
+            **kwargs,
+        )
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    result = merge_form_data_for_update(original, mapped, config)
+    dataset = SqlaTable(
+        id=22,
+        table_name="sales_data",
+        main_dttm_col="order_date",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="TIMESTAMP", is_dttm=True),
+            TableColumn(column_name="sales", type="FLOAT"),
+        ],
+        metrics=[
+            SqlMetric(metric_name=name, expression="SUM(sales)")
+            for name in (
+                "old_primary",
+                "old_secondary",
+                "new_primary",
+                "new_secondary",
+                "ranking",
+            )
+        ],
+    )
+    payload = build_query_context_config(result, result["viz_type"], 22)
+    assert payload is not None
+    with patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=dataset
+    ):
+        context = QueryContextFactory().create(**payload)
+    assert len(context.queries) == (2 if kind == "mixed_timeseries" else 1)
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE sales_data (order_date TEXT, sales FLOAT)")
+        connection.executemany(
+            "INSERT INTO sales_data VALUES (?, ?)",
+            [
+                (f"{year}-{month:02d}-01 00:00:00", 10 if year == 2023 else 20)
+                for year in (2023, 2024)
+                for month in range(1, 13)
+            ],
+        )
+
+        def execute(request: QueryObjectDict) -> SimpleNamespace:
+            """Execute the actual generated SQL, not a compile-result stub."""
+            sql = dataset.get_query_str(request)
+            return SimpleNamespace(
+                df=pd.read_sql_query(sql, connection),
+                query=sql,
+                sql_shifted_temporal_labels=set(),
+            )
+
+        for query in context.queries:
+            assert query.time_offsets == ["1 year ago"]
+            assert any(
+                f["op"] == "TEMPORAL_RANGE" and f["val"] == "2024-01-01 : 2025-01-01"
+                for f in query.filter
+            )
+            frame = dataset.normalize_df(execute(query.to_dict()).df, query)
+            assert not frame.empty
+            with (
+                patch(
+                    "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+                    return_value=SimpleNamespace(is_loaded=False),
+                ),
+                patch.object(dataset, "query", side_effect=execute),
+            ):
+                compared = dataset.processing_time_offsets(frame, query)["df"]
+            output = query.exec_post_processing(compared)
+            assert not output.empty
+            if kind == "mixed_timeseries" and query is context.queries[1]:
+                assert any(
+                    rule["operation"] == "compare" for rule in query.post_processing
+                )
+
+
+def test_same_temporal_column_is_a_native_binding_noop() -> None:
+    """Restating a binding does not introduce provenance or replace filter metadata."""
+    from superset.mcp_service.chart.chart_utils import MCP_DASHBOARD_TIME_FILTER_SUBJECT
+
+    original = mixed_yoy_percentage_form_data()
+    original["adhoc_filters"][0]["filterOptionName"] = "saved_filter"
+    config = mixed_yoy_percentage_config(temporal_column="order_date", time_grain="P1M")
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    result = merge_form_data_for_update(original, mapped, config)
+    assert result["adhoc_filters"] == original["adhoc_filters"]
+    assert MCP_DASHBOARD_TIME_FILTER_SUBJECT not in result
+    assert "granularity_sqla" not in result

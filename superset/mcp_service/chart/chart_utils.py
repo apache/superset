@@ -2553,7 +2553,7 @@ def merge_form_data_for_update(
     return merged
 
 
-def overlay_update_form_data(
+def overlay_update_form_data(  # noqa: C901
     existing_form_data: Dict[str, Any],
     new_form_data: Dict[str, Any],
     config: Any,
@@ -2705,6 +2705,43 @@ def retain_mixed_timeseries_secondary_update_state(
     return retained
 
 
+def _retain_axis_time_binding(
+    existing: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: XYChartConfig | MixedTimeseriesChartConfig,
+) -> None:
+    """Keep native binding/absence on grain edits and restated axis selections."""
+    fields = config.model_fields_set
+    old_subject = (
+        existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
+        or existing.get("granularity_sqla")
+        or existing.get("x_axis")
+    )
+    column_changed = "temporal_column" in fields and (
+        config.temporal_column is None or config.temporal_column != old_subject
+    )
+    axis_changed = config.x is not None and config.x.name != existing.get("x_axis")
+    keys: list[str] = []
+    if not column_changed and not axis_changed:
+        keys.extend(
+            (
+                "granularity_sqla",
+                MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+                "x_axis_sort_series_type",
+                "x_axis_sort_series_ascending",
+            )
+        )
+    if "time_grain" not in fields:
+        keys.append("time_grain_sqla")
+    elif config.time_grain is None:
+        merged.pop("time_grain_sqla", None)
+    for key in keys:
+        if key in existing:
+            merged[key] = existing[key]
+        else:
+            merged.pop(key, None)
+
+
 def finalize_mixed_timeseries_update_form_data(  # noqa: C901
     existing: Mapping[str, Any],
     mapped: Mapping[str, Any],
@@ -2742,23 +2779,6 @@ def finalize_mixed_timeseries_update_form_data(  # noqa: C901
             for key in keys & existing.keys():
                 merged[key] = existing[key]
 
-    # Axis inference is useful for creation, not for rewriting an unchanged
-    # native axis binding. Preserve absence as well as false/null values.
-    if (
-        config.x.name == existing.get("x_axis")
-        and not {"time_grain", "temporal_column", "time_range"} & fields_set
-    ):
-        for key in (
-            "granularity_sqla",
-            "time_grain_sqla",
-            "x_axis_sort_series_type",
-            "x_axis_sort_series_ascending",
-        ):
-            if key in existing:
-                merged[key] = existing[key]
-            else:
-                merged.pop(key, None)
-
     for key in ("metrics", "metrics_b"):
         previous = existing.get(key)
         if not isinstance(previous, list):
@@ -2774,7 +2794,9 @@ def _retain_mixed_temporal_filters(  # noqa: C901
     existing: Mapping[str, Any],
     mapped: Mapping[str, Any],
     merged: Dict[str, Any],
-    config: MixedTimeseriesChartConfig,
+    config: MixedTimeseriesChartConfig | XYChartConfig,
+    *,
+    secondary: bool = True,
 ) -> None:
     """Apply caller time edits to native predicates, never inferred default ranges."""
     fields_set = config.model_fields_set
@@ -2782,6 +2804,8 @@ def _retain_mixed_temporal_filters(  # noqa: C901
         ("", {"filters"}, "temporal_column"),
         ("_b", {"filters_secondary", "adhoc_filters_b"}, "granularity_sqla_b"),
     ):
+        if suffix and not secondary:
+            continue
         key = f"adhoc_filters{suffix}"
         if suffix and key in fields_set:
             # Native filters are the complete Query B predicate state, unlike
@@ -2812,7 +2836,11 @@ def _retain_mixed_temporal_filters(  # noqa: C901
             or existing.get("x_axis")
         )
         for index, filter_ in enumerate(temporal):
-            if column and (len(temporal) == 1 or filter_.get("subject") == old_subject):
+            if (
+                column
+                and column != old_subject
+                and (len(temporal) == 1 or filter_.get("subject") == old_subject)
+            ):
                 # The new binding wins, but its neutral mapper comparator
                 # must not erase the saved range on a column-only edit.
                 binding = next(

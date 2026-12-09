@@ -240,6 +240,7 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         """Share native B replacement and simplified-filter retention semantics."""
         from superset.mcp_service.chart.chart_utils import (
             _model_path_was_set,
+            _retain_axis_time_binding,
             finalize_mixed_timeseries_update_form_data,
         )
 
@@ -247,6 +248,7 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
             for axis, alias in (("x_axis", "xAxisTitle"), ("y_axis", "yAxisTitle")):
                 if _model_path_was_set(config, (axis, "title")):
                     merged.pop(alias, None)
+            _retain_axis_time_binding(existing_form_data, merged, config)
             return finalize_mixed_timeseries_update_form_data(
                 existing_form_data, new_form_data, merged, config
             )
