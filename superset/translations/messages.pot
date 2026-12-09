@@ -378,6 +378,9 @@ msgstr ""
 msgid "The record is not the version before a change to %(field)s alone. Not undone; restore a version from the object's history."
 msgstr ""
 
+msgid "This chart changed after the change was applied, so Undo is not offered."
+msgstr ""
+
 msgid "Turn it off unless you invalidate caches by datasource, or prune the cache_keys table yourself."
 msgstr ""
 

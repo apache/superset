@@ -108,7 +108,7 @@ def test_apply(
     response = client.post(f"{URL}/apply", json=SUGGESTION)
 
     assert response.status_code == 200
-    assert apply.call_args.args == (Suggestion(**SUGGESTION), NOT_GIVEN)
+    assert apply.call_args.args == (Suggestion(**SUGGESTION), NOT_GIVEN, None)
     assert response.json["result"]["restore_version_uuid"] == (
         record.restore_version_uuid
     )
@@ -132,7 +132,37 @@ def test_apply_passes_expected(
     response = client.post(f"{URL}/apply", json={**SUGGESTION, "expected": expected})
 
     assert response.status_code == 200
-    assert apply.call_args.args == (Suggestion(**SUGGESTION), expected)
+    assert apply.call_args.args == (Suggestion(**SUGGESTION), expected, None)
+
+
+@pytest.mark.parametrize("effective", [None, 10])
+def test_apply_passes_effective(
+    client: Any,
+    full_api_access: None,
+    flag_on: None,
+    mocker: MockerFixture,
+    effective: int | None,
+) -> None:
+    record = AppliedChange(
+        Suggestion(**SUGGESTION), str(uuid4()), str(uuid4()), str(uuid4()), "t"
+    )
+    apply = mocker.patch(
+        "superset.doctor.actions_api.apply_suggestion", return_value=record
+    )
+
+    response = client.post(f"{URL}/apply", json={**SUGGESTION, "effective": effective})
+
+    assert response.status_code == 200
+    assert apply.call_args.args == (Suggestion(**SUGGESTION), NOT_GIVEN, effective)
+
+
+def test_apply_rejects_a_non_integer_effective(
+    client: Any, full_api_access: None, flag_on: None, mocker: MockerFixture
+) -> None:
+    apply = mocker.patch("superset.doctor.actions_api.apply_suggestion")
+    response = client.post(f"{URL}/apply", json={**SUGGESTION, "effective": "10"})
+    assert response.status_code == 400
+    apply.assert_not_called()
 
 
 def test_apply_rejects_bad_payload(
@@ -182,11 +212,20 @@ def test_undo(
     # The page sends the apply response back unchanged, warning fields too.
     response = client.post(
         f"{URL}/undo",
-        json={**payload, "concurrent_edit": True, "warning": "w", "log_id": 7},
+        json={
+            **payload,
+            "concurrent_edit": True,
+            "warning": "w",
+            "log_id": 7,
+            "effective": 10,
+            "stale": True,
+        },
     )
     assert response.status_code == 200
     assert undo.call_args.args[0].concurrent_edit is True
     assert undo.call_args.args[0].log_id == 7
+    assert undo.call_args.args[0].effective == 10
+    assert undo.call_args.args[0].stale is True
 
 
 def test_apply_and_undo_log_the_record_for_recent(

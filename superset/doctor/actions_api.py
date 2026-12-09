@@ -67,6 +67,9 @@ class ApplySchema(SuggestionSchema):
     # and inherited one (the finding action's `current`). Optional; if given,
     # the change is refused with 409 when the stored own value differs.
     expected = fields.Integer(allow_none=True, strict=True)
+    # The value in effect (own or inherited) the check saw, recorded with the
+    # change so the page words it as the confirmation did. Optional.
+    effective = fields.Integer(allow_none=True, strict=True)
 
 
 class AppliedChangeSchema(Schema):
@@ -80,6 +83,10 @@ class AppliedChangeSchema(Schema):
     warning = fields.String(load_default="")
     # The newest event log id at apply time.
     log_id = fields.Integer(load_default=0)
+    # The value in effect when the change was applied, null when not known.
+    effective = fields.Integer(load_default=None, allow_none=True, strict=True)
+    # Set by recent when the object changed after the change was applied.
+    stale = fields.Boolean(load_default=False)
 
 
 def _applied_change(data: dict[str, Any]) -> AppliedChange:
@@ -92,6 +99,8 @@ def _applied_change(data: dict[str, Any]) -> AppliedChange:
         concurrent_edit=data["concurrent_edit"],
         warning=data["warning"],
         log_id=data["log_id"],
+        effective=data["effective"],
+        stale=data["stale"],
     )
 
 
@@ -176,7 +185,8 @@ class DoctorActionsRestApi(BaseSupersetApi):
         def run() -> dict[str, Any]:
             data = ApplySchema().load(request.json)
             expected = data.pop("expected", NOT_GIVEN)
-            record = asdict(apply_suggestion(Suggestion(**data), expected))
+            effective = data.pop("effective", None)
+            record = asdict(apply_suggestion(Suggestion(**data), expected, effective))
             # Kept in the event log so recent can list the change after a reload.
             add_extra_log_payload(applied=record)
             return record
@@ -242,10 +252,12 @@ class DoctorActionsRestApi(BaseSupersetApi):
         """List changes applied in the last 30 days and not undone.
         ---
         get:
-          summary: List recent doctor changes that can still be undone
+          summary: List recent doctor changes
           description: >-
             Rebuilt from the event log rows of apply and undo of the last 30
-            days and checked against each object's version history. Reads at
+            days and checked against each object's version history. A change
+            whose object was edited since is listed with `stale` true and
+            cannot be undone. Reads at
             most the 100 newest of those rows inside the newest `scan_cap` log
             ids, as the event scan does; a custom EVENT_LOGGER that does not
             write to the logs table leaves it empty.
