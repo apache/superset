@@ -679,15 +679,27 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     updateDataMask,
   ]);
 
-  // A parent change asks this filter to re-initialize. FilterValue holds the
-  // latch back until the options on hand are the ones the parent's new value
-  // scopes, so by the time it arrives the default can be resolved against
-  // them, and the view state is dropped in the same pass.
+  // A parent change asks this filter to re-initialize. The view state goes
+  // first, on the raw signal rather than on the resolved one below: a search
+  // the user already ran scopes the options server-side, so leaving it in
+  // place would have the re-scoped options fetched through it, and the default
+  // would then be judged absent because the search excluded it rather than
+  // because the parent's new value does. Publishing the empty search here is
+  // what makes the request the resolution waits for an unscoped one.
+  useEffect(() => {
+    if (cascadeReinitPending) {
+      resetSearchState();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cascadeReinitPending]);
+
+  // ...and then the value, once FilterValue hands over the latch, which it
+  // does only when the options on hand came from a request for what this
+  // filter is being asked about now.
   useEffect(() => {
     if (!cascadeReinitTrigger) {
       return;
     }
-    resetSearchState();
     if (filterState.value != null) {
       // The control stays usable while its options reload, so a value picked
       // in that window is the answer and there is nothing left to resolve. An
@@ -772,6 +784,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       pendingLikeValue === null ||
       !isLikeOperator ||
       clearAllTrigger ||
+      cascadeReinitPending ||
       cascadeReinitTrigger
     ) {
       return;
@@ -781,7 +794,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     } else {
       updateDataMaskRef.current(null);
     }
-  }, [pendingLikeValue, isLikeOperator, clearAllTrigger, cascadeReinitTrigger]);
+  }, [
+    pendingLikeValue,
+    isLikeOperator,
+    clearAllTrigger,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+  ]);
 
   const handleLikeInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {

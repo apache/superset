@@ -2006,6 +2006,7 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
     <SelectFilterPlugin
       {...likeProps}
       filterState={{ value: undefined }}
+      cascadeReinitPending
       cascadeReinitTrigger
     />,
   );
@@ -2365,6 +2366,7 @@ test('cascade clear publishes an empty server search after a settled search', as
     <SelectFilterPlugin
       {...props}
       filterState={{ value: undefined }}
+      cascadeReinitPending
       cascadeReinitTrigger
     />,
   );
@@ -2407,6 +2409,7 @@ test('cascade clear cancels a pending search-all debounce', async () => {
     <SelectFilterPlugin
       {...props}
       filterState={{ value: undefined }}
+      cascadeReinitPending
       cascadeReinitTrigger
     />,
   );

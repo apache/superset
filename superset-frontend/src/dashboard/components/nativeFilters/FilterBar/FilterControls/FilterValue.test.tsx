@@ -1200,3 +1200,109 @@ test('preserves an explicitly disabled request timeout', async () => {
     }),
   );
 });
+
+// The two-signal contract the re-initialization rests on: while the rows on
+// hand are not the ones the current request asks for, the latch is held here
+// and the plugin is told only that a re-initialization is *pending* -- which
+// is what has it drop its view state, including any server-side search, before
+// the request whose rows will decide the default is issued.
+//
+// This pins the contract, not the behaviour it buys: that a search cannot
+// decide whether a default survives is asserted end to end in FilterBar.test.
+// A failed request is not covered because an error replaces the control
+// entirely, leaving no plugin to resolve anything.
+const cascadeChild = createMockFilter({
+  id: 'NATIVE_FILTER-1',
+  cascadeParentIds: ['NATIVE_FILTER-PARENT'],
+});
+
+const forwardedHooks = () =>
+  mockSuperChartProps.mock.calls.at(-1)?.[0]?.hooks as
+    | { cascadeReinitPending?: boolean; cascadeReinitTrigger?: boolean }
+    | undefined;
+
+test.each([
+  {
+    what: 'the parent clauses it depends on',
+    change: () => {
+      mockUseFilterDependencies.mockReturnValue({
+        filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+      });
+    },
+    nextFilter: () => cascadeChild,
+  },
+  {
+    what: 'a server-side search it had been scoped by',
+    change: () => {},
+    // What the plugin publishes when it drops the search: the next request is
+    // the unscoped one, and the default has to be judged against that.
+    nextFilter: () =>
+      createMockFilter({
+        ...cascadeChild,
+        dataMask: { ownState: { search: '' } },
+      }),
+  },
+])(
+  'reports a re-initialization as pending, not resolved, while $what has changed and the new rows have not landed',
+  async ({ change, nextFilter }) => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({
+      filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+    });
+    mockRequestChartData.mockResolvedValue([{ data: [{ country: 'USA' }] }]);
+
+    const { rerender } = renderFilterValue({
+      filter: createMockFilter({
+        ...cascadeChild,
+        dataMask: { ownState: { search: 'ab' } },
+      }),
+      cascadeReinitTrigger: true,
+    });
+
+    // The rows that first request returned are the ones it asked for, so the
+    // latch is handed on.
+    await waitFor(() => {
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(true);
+    });
+
+    // Something about the request changes, and the response is withheld.
+    let release: (value: unknown) => void = () => {};
+    mockRequestChartData.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        }),
+    );
+    change();
+
+    rerender(
+      <Provider store={mockStore(getDefaultStoreState())}>
+        <FilterValue
+          {...({
+            ...defaultProps,
+            filter: nextFilter(),
+            cascadeReinitTrigger: true,
+          } as unknown as typeof defaultProps)}
+        />
+      </Provider>,
+    );
+
+    await waitFor(() => {
+      expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+    });
+    // The rows still in hand belong to the previous request, so the latch
+    // stays here: the filter shows the cleared value the cascade staged.
+    expect(forwardedHooks()?.cascadeReinitTrigger).toBe(false);
+    // ...while the plugin is told a re-initialization is pending, which is
+    // what makes it drop its view state now rather than later.
+    expect(forwardedHooks()?.cascadeReinitPending).toBe(true);
+
+    await act(async () => {
+      release([{ data: [{ country: 'London' }] }]);
+    });
+
+    await waitFor(() => {
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(true);
+    });
+  },
+);

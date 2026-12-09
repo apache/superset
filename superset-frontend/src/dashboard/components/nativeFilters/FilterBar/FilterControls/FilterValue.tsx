@@ -102,6 +102,14 @@ const ReselectActionButton = styled(Button)`
 
 const queriesDataPlaceholder = [{ data: [{}] }];
 
+// `url_params` is noise for the purposes of "is this the same request": it
+// carries whatever the address bar happens to hold.
+const requestFormDataCustomizer = (
+  objValue: Partial<QueryFormData>,
+  othValue: Partial<QueryFormData>,
+  key: string,
+) => (key === 'url_params' ? true : undefined);
+
 /**
  * Resolve the granularity_sqla a filter should send. A filter's own
  * granularity_sqla always wins. Otherwise, when a Date Range parent filter is
@@ -183,6 +191,11 @@ const FilterValue: FC<FilterValueProps> = ({
     [isCustomization],
   );
   const [state, setState] = useState<ChartDataResponseResult[]>([]);
+  // The request inputs the rows in `state` were fetched for.
+  const [loadedFor, setLoadedFor] = useState<{
+    formData: Partial<QueryFormData>;
+    ownState: JsonObject;
+  }>();
   const hasDeps = Boolean(filter.cascadeParentIds?.length);
   const [hasDepsFilterValue, setHasDepsFilterValue] = useState(hasDeps);
   const dashboardId = useSelector<RootState, number>(
@@ -298,27 +311,52 @@ const FilterValue: FC<FilterValueProps> = ({
     }
   }, [inView, inViewFirstTime, setInViewFirstTime, isRequiredFirst]);
 
+  // Everything the filter's query is built from, in one place. The fetch below
+  // issues a request for exactly this, and `loadedFor` records exactly this
+  // when the response lands -- so "are the rows on hand the ones these inputs
+  // ask for" is a single comparison rather than a guess at which fields
+  // matter.
+  const requestInputs = useMemo(
+    () => ({
+      formData: getFormData({
+        ...filter,
+        datasetId,
+        datasourceType,
+        semantic_selection_version,
+        dependencies,
+        groupby,
+        adhoc_filters: adhocFilters,
+        time_range: timeRange,
+        granularity_sqla: resolveGranularitySqla(
+          granularitySqla,
+          hasTimeRangeDependency,
+          datasourceMainDttmCol,
+        ),
+        dashboardId,
+      }),
+      ownState: filter.dataMask?.ownState || {},
+    }),
+    [
+      adhocFilters,
+      dashboardId,
+      datasetId,
+      datasourceMainDttmCol,
+      datasourceType,
+      dependencies,
+      filter,
+      granularitySqla,
+      groupby,
+      hasTimeRangeDependency,
+      semantic_selection_version,
+      timeRange,
+    ],
+  );
+
   useEffect(() => {
     if (!inViewFirstTime) {
       return;
     }
-    const newFormData = getFormData({
-      ...filter,
-      datasetId,
-      datasourceType,
-      semantic_selection_version,
-      dependencies,
-      groupby,
-      adhoc_filters: adhocFilters,
-      time_range: timeRange,
-      granularity_sqla: resolveGranularitySqla(
-        granularitySqla,
-        hasTimeRangeDependency,
-        datasourceMainDttmCol,
-      ),
-      dashboardId,
-    });
-    const filterOwnState = filter.dataMask?.ownState || {};
+    const { formData: newFormData, ownState: filterOwnState } = requestInputs;
     if (transitiveParentIds.length) {
       // Prevent unnecessary backend requests by validating ancestor filter
       // selections first. We walk the full transitive ancestor chain (not just
@@ -368,16 +406,9 @@ const FilterValue: FC<FilterValueProps> = ({
       setHasDepsFilterValue(false);
     }
 
-    // TODO: We should try to improve our useEffect hooks to depend more on
-    // granular information instead of big objects that require deep comparison.
-    const customizer = (
-      objValue: Partial<QueryFormData>,
-      othValue: Partial<QueryFormData>,
-      key: string,
-    ) => (key === 'url_params' ? true : undefined);
     if (
       !isRefreshing &&
-      (!isEqualWith(formData, newFormData, customizer) ||
+      (!isEqualWith(formData, newFormData, requestFormDataCustomizer) ||
         !isEqual(ownState, filterOwnState) ||
         shouldRefresh ||
         retryRequested)
@@ -403,6 +434,10 @@ const FilterValue: FC<FilterValueProps> = ({
       query
         .then(queriesResponse => {
           setState(queriesResponse as ChartDataResponseResult[]);
+          // Recorded with the rows, and only on success: a request that failed
+          // leaves the previous scope's rows in place, and nothing downstream
+          // may mistake those for the current ones.
+          setLoadedFor({ formData: newFormData, ownState: filterOwnState });
           setError(undefined);
           handleFilterLoadFinish();
         })
@@ -424,11 +459,9 @@ const FilterValue: FC<FilterValueProps> = ({
     }
   }, [
     inViewFirstTime,
+    requestInputs,
     dependencies,
-    datasetId,
-    groupby,
     handleFilterLoadFinish,
-    filter,
     hasDataSource,
     isRefreshing,
     shouldRefresh,
@@ -436,7 +469,6 @@ const FilterValue: FC<FilterValueProps> = ({
     dataMaskSelected,
     setHasDepsFilterValue,
     transitiveParentIds,
-    datasourceMainDttmCol,
     parentDefaultToFirstItem,
     asyncModeOverride,
     requestTimeout,
@@ -509,15 +541,24 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [dispatch, isCustomization]);
 
   // A filter re-initializing after a parent change must not resolve its
-  // default against options fetched for the parent's previous value, so the
-  // latch is held back until the data on hand matches the current
-  // dependencies. `formData` is the form the loaded `state` was fetched for.
-  const dataMatchesDependencies =
-    !isRefreshing &&
-    !isLoading &&
-    isEqual(formData.extra_form_data ?? {}, dependencies);
+  // default against rows fetched for anything other than what it is being
+  // asked about now, so the latch is held back until the rows on hand came
+  // from a request for the current inputs -- all of them, not a chosen field:
+  // the parent's clauses, but also an active server-side search, a time range,
+  // a forced refresh. A request still in flight has not landed, and one that
+  // failed never will, so both leave this closed, and the cleared value the
+  // cascade staged is what the filter shows until it opens.
+  const dataMatchesRequest =
+    !hasDataSource ||
+    (!!loadedFor &&
+      isEqualWith(
+        loadedFor.formData,
+        requestInputs.formData,
+        requestFormDataCustomizer,
+      ) &&
+      isEqual(loadedFor.ownState, requestInputs.ownState));
   const resolvedCascadeReinitTrigger =
-    cascadeReinitTrigger && dataMatchesDependencies;
+    cascadeReinitTrigger && dataMatchesRequest;
 
   const hooks = useMemo(
     () => ({

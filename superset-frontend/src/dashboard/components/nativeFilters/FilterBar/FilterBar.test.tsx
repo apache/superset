@@ -4128,3 +4128,123 @@ test('an out-of-scope descendant with a default resolves it when its tab returns
 
   updateDataMaskSpy.mockRestore();
 });
+
+test('a search the user ran does not decide whether a dependent default survives its parent', async () => {
+  // A server-side search scopes the options the filter is offered. If it is
+  // still in place when the parent changes, the re-scoped options are fetched
+  // through it, and the default is then judged absent because the search
+  // excluded it rather than because the new parent value does.
+  const searchChildId = 'NATIVE_FILTER-cascade-search-city';
+  const searchChild = createFilter({
+    id: searchChildId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { searchAllOptions: true, multiSelect: true },
+    defaultDataMask: {
+      filterState: { value: ['London'] },
+      extraFormData: { filters: [{ col: 'city', op: 'IN', val: ['London'] }] },
+    },
+    chartsInScope: [18],
+  });
+
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    // A searched request only ever offers what the search matches, whichever
+    // country is selected. London is not one of them.
+    const cities = body.includes('%york%')
+      ? ['New York']
+      : body.includes('"UK"')
+        ? ['London']
+        : ['New York'];
+    return {
+      result: [
+        {
+          data: cities.map(city => ({ city })),
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const baseState = createCascadeState();
+  const state = {
+    ...baseState,
+    nativeFilters: {
+      filters: {
+        [parentId]: baseState.nativeFilters.filters[parentId],
+        [searchChildId]: searchChild,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...baseState.dashboardInfo,
+      metadata: {
+        native_filter_configuration: [
+          baseState.dashboardInfo.metadata.native_filter_configuration[0],
+          searchChild,
+        ],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [searchChildId]: createDataMask(searchChildId, ['New York'], {
+        filters: [{ col: 'city', op: 'IN', val: ['New York'] }],
+      }),
+    },
+  };
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // The user searches the child, which narrows its options server-side.
+  const cityFormItem = screen
+    .getByText('City')
+    .closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.type(within(cityFormItem).getByRole('combobox'), 'york');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await changeCountryToUk();
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  // London is a UK city, so the default comes back: the search was dropped
+  // before the options the default is judged against were fetched.
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[searchChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+});
