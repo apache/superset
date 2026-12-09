@@ -3056,6 +3056,29 @@ def test_get_disallowed_functions_niladic_and_statements(
     assert SQLScript(sql, engine).get_disallowed_functions(functions) == expected
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql, functions, expected",
+    [
+        ("SELECT user", {"USER", "USER_NAME"}, {"USER", "USER_NAME"}),
+        ("SELECT UsEr", {"user_name"}, {"user_name"}),
+        ("SELECT user", {"USER_NAME"}, {"USER_NAME"}),
+        ("SELECT 1 FROM t WHERE owner = user", {"USER_NAME"}, {"USER_NAME"}),
+        ('SELECT "user" FROM t', {"USER", "USER_NAME"}, set()),
+        ("SELECT [user] FROM t", {"USER", "USER_NAME"}, set()),
+        ("SELECT t.user FROM t", {"USER", "USER_NAME"}, set()),
+        ("SELECT user_id, username FROM t", {"USER", "USER_NAME"}, set()),
+    ],
+)
+def test_tsql_niladic_user_function_names(
+    engine: str, sql: str, functions: set[str], expected: set[str]
+) -> None:
+    """ASE and SQL Server match bare USER without matching column references."""
+    script = SQLScript(sql, engine)
+    assert script.check_functions_present(functions) == bool(expected)
+    assert script.get_disallowed_functions(functions) == expected
+
+
 @pytest.mark.parametrize(
     "sql, functions, expected",
     [

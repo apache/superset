@@ -496,6 +496,10 @@ cannot modify or delete the asset.
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` configuration setting. This aims to prevent the execution of potentially harmful database functions or system variables directly from Superset interfaces like SQL Lab.
 
+For SQL Server (`mssql`) and SAP ASE (`sybase`), these checks recognize bare `USER`
+as both `USER` and `USER_NAME`. Quoted or table-qualified `user` column references
+are not treated as function calls.
+
 However, it is crucial to understand the following:
 
 **Superset is Not a Database Firewall**: Superset's built-in checks, like `DISALLOWED_SQL_FUNCTIONS`, provide a layer of protection but cannot guarantee complete security against all database-level threats or advanced bypass techniques (like specific comment injection methods). They should be viewed as a supplement to, not a replacement for, robust database security.

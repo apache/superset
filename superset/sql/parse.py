@@ -307,6 +307,7 @@ NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
         "CURRENT_ROLE": {"CURRENT_USER"},
     },
     Dialects.TSQL: {"USER": {"USER_NAME"}},
+    Sybase: {"USER": {"USER_NAME"}},
 }
 
 
