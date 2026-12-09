@@ -482,3 +482,51 @@ def test_a_deployment_requiring_a_download_reason_refuses_without_one(
 
     assert refused.status_code == 400
     assert allowed.status_code == 202
+
+
+TREE_CONTEXT = {
+    **QUERY_CONTEXT,
+    "form_data": {
+        "viz_type": "ag-grid-table",
+        "query_mode": "tree",
+        "row_limit": 100,
+        "tree_export": {"query": {"columns": ["a"]}, "child_filters": []},
+    },
+    # What the grid has on screen: one page of rows, not the export.
+    "queries": [{"columns": ["a"], "row_limit": 50}],
+}
+
+
+def test_a_tree_export_is_not_bounded_by_the_grids_page_size(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """apply_tree_export replaces the request's queries with the Tree table's
+    own flat export query, so the body's queries[0] is the on-screen page
+    query. Reading the limit from there capped the export at the page size."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    query = _only_query()
+    query.row_limit = current_app.config["SQL_MAX_ROW"]
+    context.queries = [query]
+
+    _post(client, TREE_CONTEXT)
+
+    assert _queued_query(queued)["query"]["row_limit"] is None
+
+
+def test_a_tree_export_resolves_its_parent_ids(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    queued: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The rows query is constrained to the resolved parent IDs. The normal
+    export does this in _get_data_response; without it the file holds rows the
+    chart would not show."""
+    resolve = mocker.patch(f"{MODULE}.resolve_tree_export_parents")
+
+    _post(client, TREE_CONTEXT)
+
+    resolve.assert_called_once()
