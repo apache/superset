@@ -447,6 +447,12 @@ export const useExploreAdditionalActionsMenu = (
     'Dashboard',
     user?.roles,
   );
+  // Same permission the dashboard chart menu checks before offering Share.
+  const canShareChart = findPermission(
+    'can_share_chart',
+    'Superset',
+    user?.roles,
+  );
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -1161,12 +1167,14 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    menuItems.push({
-      key: MENU_KEYS.SHARE_SUBMENU,
-      type: 'submenu' as const,
-      label: t('Share'),
-      children: shareChildren,
-    });
+    if (canShareChart) {
+      menuItems.push({
+        key: MENU_KEYS.SHARE_SUBMENU,
+        type: 'submenu' as const,
+        label: t('Share'),
+        children: shareChildren,
+      });
+    }
 
     // Divider
     menuItems.push({ type: 'divider' as const });
@@ -1244,6 +1252,7 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canShareChart,
     canViewQuery,
     chart?.id,
     copyLink,
