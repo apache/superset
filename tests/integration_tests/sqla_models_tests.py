@@ -232,7 +232,7 @@ class TestDatabaseModel(SupersetTestCase):
             "from_dttm": None,
             "to_dttm": None,
             "columns": [
-                "user",
+                "username",
                 "expr",
                 {
                     "hasCustomLabel": True,
@@ -245,7 +245,7 @@ class TestDatabaseModel(SupersetTestCase):
                     "hasCustomLabel": True,
                     "label": "adhoc_metric",
                     "expressionType": AdhocMetricExpressionType.SQL,
-                    "sqlExpression": "SUM(case when user = '{{ 'user_' + "
+                    "sqlExpression": "SUM(case when username = '{{ 'user_' + "
                     "current_username() }}' then 1 else 0 end)",
                 },
                 "count_timegrain",
@@ -257,7 +257,7 @@ class TestDatabaseModel(SupersetTestCase):
 
         table = SqlaTable(
             table_name="test_has_jinja_metric_and_expr",
-            sql="SELECT '{{ 'user_' + current_username() }}' as user, "
+            sql="SELECT '{{ 'user_' + current_username() }}' as username, "
             "'{{ 'xyz_' + time_grain }}' as time_grain",
             database=get_example_database(),
         )
@@ -283,7 +283,7 @@ class TestDatabaseModel(SupersetTestCase):
         query = table.database.compile_sqla_query(sqla_query.sqla_query)
 
         # assert virtual dataset (SQL is not reformatted when no RLS applies)
-        assert "'user_abc' as user" in query
+        assert "'user_abc' as username" in query
         assert "'xyz_P1D' as time_grain" in query
         # assert dataset calculated column
         assert "case when 'abc' = 'abc' then 'yes' else 'no' end" in query
@@ -292,7 +292,7 @@ class TestDatabaseModel(SupersetTestCase):
         # assert dataset saved metric
         assert "count('bar_P1D')" in query
         # assert adhoc metric (sanitize_clause preserves the user's SQL verbatim)
-        assert "SUM(case when user = 'user_abc' then 1 else 0 end)" in query
+        assert "SUM(case when username = 'user_abc' then 1 else 0 end)" in query
         # Cleanup
         db.session.delete(table)
         db.session.commit()
@@ -352,7 +352,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user", "expr"],
+            "groupby": ["username", "expr"],
             "metrics": [
                 {
                     "expressionType": AdhocMetricExpressionType.SQL,
@@ -469,7 +469,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user"],
+            "groupby": ["username"],
             "metrics": [],
             "is_timeseries": False,
             "filter": [],
@@ -479,7 +479,7 @@ class TestDatabaseModel(SupersetTestCase):
         # Table with Jinja callable.
         table = SqlaTable(
             table_name="test_table",
-            sql="SELECT '{{ abcd xyz + 1 ASDF }}' as user",
+            sql="SELECT '{{ abcd xyz + 1 ASDF }}' as username",
             database=get_example_database(),
         )
         # TODO(villebro): make it work with presto
@@ -492,7 +492,7 @@ class TestDatabaseModel(SupersetTestCase):
             "granularity": None,
             "from_dttm": None,
             "to_dttm": None,
-            "groupby": ["user"],
+            "groupby": ["username"],
             "metrics": [],
             "is_timeseries": False,
             "filter": [],
@@ -1006,8 +1006,8 @@ def test_extra_cache_keys(
 @pytest.mark.parametrize(
     "sql_expression,expected_cache_keys,has_extra_cache_keys",
     [
-        ("(user != '{{ current_username() }}')", ["abc"], True),
-        ("(user != 'abc')", [], False),
+        ("(username != '{{ current_username() }}')", ["abc"], True),
+        ("(username != 'abc')", [], False),
     ],
 )
 @patch("superset.jinja_context.get_user_id", return_value=1)
@@ -1028,7 +1028,7 @@ def test_extra_cache_keys_in_sql_expression(
 ):
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
     )
     base_query_obj = {
@@ -1070,7 +1070,7 @@ def test_extra_cache_keys_in_adhoc_metrics_and_columns(
 ):
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
     )
     base_query_obj: dict[str, Any] = {
@@ -1119,7 +1119,7 @@ def templated_dataset(
     """
     return SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
         main_dttm_col=main_dttm_col,
         always_filter_main_dttm=always_filter_main_dttm,
@@ -1418,7 +1418,7 @@ def test_extra_cache_keys_in_dataset_metrics_and_columns(
     db.session.add(metric)
     table = SqlaTable(
         table_name="test_has_no_extra_cache_keys_table",
-        sql="SELECT 'abc' as user",
+        sql="SELECT 'abc' as username",
         database=get_example_database(),
         columns=columns,
         metrics=[metric],
