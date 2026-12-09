@@ -34,6 +34,97 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid " across web server processes."
+msgstr ""
+
+#, python-format
+msgid "%(coordination)s uses %(kind)s, so whether a cache server's eviction can drop its locks is not checked."
+msgstr ""
+
+#, python-format
+msgid "%(count)s use SupersetMetastoreCache, but prune_key_value is not scheduled, so expired entries stay in the key_value table%(rows)s."
+msgstr ""
+
+#, python-format
+msgid "%(count)s with auto refresh shorter than the cache timeout of their charts. Refreshes redraw the cached result until it expires."
+msgstr ""
+
+#, python-format
+msgid "%(count)s with auto refresh under %(seconds)s seconds in force mode. Each refresh bypasses the cache for every open viewer."
+msgstr ""
+
+#, python-format
+msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
+msgstr ""
+
+#, python-format
+msgid "%(name)s has an empty key prefix on Redis %(server)s db %(db)s, which also holds the Celery %(labels)s. If anything calls clear() on this cache (a shell, a script or an extension), it runs FLUSHDB and also drops %(data)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses %(kind)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses %(kind)s. %(broken)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses NullCache."
+msgstr ""
+
+#, python-format
+msgid "%(name)s uses SimpleCache, a per-process cache: each worker has its own copy, so cache hits are split across workers."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: %(kind)s is not inspected."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: INFO memory reply not recognized."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: Redis has no maxmemory limit (using %(used)s). It grows until the host runs out of memory."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: a test key written to the cache could not be read back."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: could not read INFO memory: %(error)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s) on a server that also holds %(others)s, which eviction can remove."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s), shared with %(others)s."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is %(policy)s (%(usage)s)."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: maxmemory_policy is noeviction (%(usage)s). Cache writes fail when Redis is full."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: no Redis client to inspect."
+msgstr ""
+
+#, python-format
+msgid "%(name)s: write, read or delete failed: %(error)s"
+msgstr ""
+
+#, python-format
+msgid "%(name)s: wrote, read and deleted a test key."
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -41,6 +132,9 @@ msgid "1 (default)"
 msgstr ""
 
 msgid "2 (smoother)"
+msgstr ""
+
+msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
 msgstr ""
 
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
@@ -58,7 +152,24 @@ msgstr ""
 msgid "Cached %s, no expiry set"
 msgstr ""
 
+#, python-format
+msgid "Check could not run: %(reason)s"
+msgstr ""
+
+msgid "Check the backend's connection settings and that it is shared by all web servers and workers."
+msgstr ""
+
+msgid "Clear the timeout to inherit the default unless caching must be off."
+msgstr ""
+
+#, python-format
+msgid "Could not parse Celery %(label)s %(url)s."
+msgstr ""
+
 msgid "Curve smoothness"
+msgstr ""
+
+msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
 msgstr ""
 
 msgid "Density requires numeric values"
@@ -76,15 +187,107 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
+msgid "Fetch mode with NullCache: refreshes always query."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG uses NullCache: async is refused and chart requests run synchronously."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is off."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is on but DATA_CACHE_CONFIG uses SimpleCache, which lives in one process. Workers write results that web servers cannot read."
+msgstr ""
+
+#, python-format
+msgid "GLOBAL_ASYNC_QUERIES is on with %(kind)s."
+msgstr ""
+
+msgid "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and workers must share its CACHE_DIR."
+msgstr ""
+
+msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
+msgstr ""
+
+msgid "Mount the same volume on every web server and worker, or use RedisCache."
+msgstr ""
+
+msgid "Move the caches to their own Redis instance, and keep coordination on a separate one."
+msgstr ""
+
+msgid "Move the caches to their own Redis instance, or use a volatile-* policy."
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+msgid "No Redis cache backend to inspect."
+msgstr ""
+
+msgid "No cache shares Celery's Redis keys."
+msgstr ""
+
+msgid "No cache uses SupersetMetastoreCache."
+msgstr ""
+
+msgid "No chart, dataset or database sets 0 or -1."
+msgstr ""
+
+#, python-format
+msgid "No dashboard auto-refreshes more often than every %(seconds)s seconds in force mode."
+msgstr ""
+
+msgid "No dashboard refreshes faster than its charts' cache."
+msgstr ""
+
+#, python-format
+msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
+msgstr ""
+
+#, python-format
+msgid "Read only the first %(limit)s matching %(kinds)s."
+msgstr ""
+
+msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
+msgstr ""
+
+msgid "STORE_CACHE_KEYS_IN_METADATA_DB is off."
+msgstr ""
+
+#, python-format
+msgid "STORE_CACHE_KEYS_IN_METADATA_DB is on. cache_keys rows are only removed by the cache invalidation API%(rows)s."
+msgstr ""
+
+msgid "Set DATA_CACHE_CONFIG to a shared backend such as RedisCache."
+msgstr ""
+
+msgid "Set a finite timeout unless the data never changes."
+msgstr ""
+
+msgid "Set a key prefix, or move the cache to its own Redis database."
+msgstr ""
+
+msgid "Set maxmemory and an eviction policy."
 msgstr ""
 
 msgid "Show inner box"
 msgstr ""
 
+msgid "Skipped. Run with --write (CLI) or write=True to run this check."
+msgstr ""
+
 #, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+msgid "Turn it off unless you invalidate caches by datasource, or prune the cache_keys table yourself."
+msgstr ""
+
+msgid "Use a shared backend such as RedisCache."
+msgstr ""
+
+msgid "Use an evicting policy such as allkeys-lru."
 msgstr ""
 
 msgid "Violin"
@@ -19677,6 +19880,10 @@ msgid "ancestor"
 msgstr ""
 
 #, python-format
+msgid "and %(count)s more"
+msgstr ""
+
+#, python-format
 msgid "and %s more"
 msgstr ""
 
@@ -19750,6 +19957,9 @@ msgid "button (cmd + z) until you save your changes."
 msgstr ""
 
 msgid "by using"
+msgstr ""
+
+msgid "bypasses the cache, so every load queries the database"
 msgstr ""
 
 #, python-format
@@ -20299,6 +20509,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "never expires"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr ""
 
@@ -20387,6 +20600,9 @@ msgid "previous calendar year"
 msgstr ""
 
 msgid "provide authorization"
+msgstr ""
+
+msgid "prune_key_value is scheduled."
 msgstr ""
 
 msgid "quarter"
@@ -20557,6 +20773,9 @@ msgid "text color"
 msgstr ""
 
 msgid "textarea"
+msgstr ""
+
+msgid "the Celery broker"
 msgstr ""
 
 msgid "the Handlebars chart documentation"
