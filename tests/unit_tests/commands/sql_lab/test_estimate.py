@@ -16,8 +16,9 @@
 # under the License.
 """Unit tests for resource-level authorization in QueryEstimationCommand."""
 
+from collections.abc import Iterator
 from typing import cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch, PropertyMock
 
 import pytest
 
@@ -25,6 +26,10 @@ from superset.commands.sql_lab.estimate import (
     EstimateQueryCostType,
     QueryEstimationCommand,
 )
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
@@ -32,6 +37,7 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def _make_params(**kwargs: object) -> EstimateQueryCostType:
@@ -186,12 +192,30 @@ def test_validate_authorizes_the_sql_to_be_estimated(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _engine_spec_reads_estimate_app_config() -> Iterator[None]:
+    """
+    ``@patch("...estimate.app")`` stubs the config for this module; the engine
+    spec resolves the function denylist from its own ``app`` reference, so point
+    that one at the same stub.
+    """
+    from superset.commands.sql_lab import estimate
+
+    proxy = MagicMock()
+    type(proxy).config = PropertyMock(side_effect=lambda: estimate.app.config)
+    with patch("superset.db_engine_specs.base.app", proxy):
+        yield
+
+
 def _make_command_with_db(
-    sql: str, *, allow_dml: bool = False, engine: str = "postgresql"
+    sql: str,
+    *,
+    allow_dml: bool = False,
+    engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> QueryEstimationCommand:
     command = QueryEstimationCommand(_make_params(sql=sql))
     command._database = MagicMock()
-    command._database.db_engine_spec.engine = engine
+    command._database.db_engine_spec = engine_spec
     command._database.allow_dml = allow_dml
     command._catalog = None
     command._schema = ""
@@ -236,7 +260,9 @@ def test_apply_sql_security_blocks_client_file_transfer(
     mock_app.config = {"DISALLOWED_SQL_FUNCTIONS": {}, "DISALLOWED_SQL_TABLES": {}}
     from superset.exceptions import SupersetDisallowedClientFileTransferException
 
-    command = _make_command_with_db(sql, allow_dml=allow_dml, engine="snowflake")
+    command = _make_command_with_db(
+        sql, allow_dml=allow_dml, engine_spec=SnowflakeEngineSpec
+    )
     with pytest.raises(SupersetDisallowedClientFileTransferException) as excinfo:
         command._apply_sql_security(sql)
 
@@ -284,14 +310,16 @@ def test_apply_sql_security_denylist_runs_schema_gate(
         "DISALLOWED_SQL_FUNCTIONS": {},
         "DISALLOWED_SQL_TABLES": {"postgresql": {"secrets"}},
     }
+    # The estimated text is clean; the resolver's own check (here, of a render
+    # of the source) is what rejects it.
     command = _make_command_with_db(
-        "SET search_path = secret; SELECT * FROM t", allow_dml=True
+        "{{ 'SET search_path = other;' }} SELECT * FROM t", allow_dml=True
     )
     database = cast(MagicMock, command._database)
     database.resolve_query_default_schema.side_effect = _security_exception()
 
     with pytest.raises(SupersetSecurityException):
-        command._apply_sql_security("SET search_path = secret; SELECT * FROM t")
+        command._apply_sql_security("SELECT * FROM t")
 
     database.resolve_query_default_schema.assert_called_once()
 
@@ -308,6 +336,67 @@ def test_apply_sql_security_blocks_disallowed_function(mock_app: MagicMock) -> N
     command = _make_command_with_db("SELECT pg_sleep(1)", allow_dml=True)
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         command._apply_sql_security("SELECT pg_sleep(1)")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM remote('host', db, tbl)",
+        "SELECT * FROM url('http://example.com/data', 'CSV')",
+    ],
+)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_apply_sql_security_blocks_function_configured_for_parent_spec(
+    mock_app: MagicMock, sql: str
+) -> None:
+    """``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` is still rejected on the estimate path."""
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}},
+        "DISALLOWED_SQL_TABLES": {},
+    }
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    command = _make_command_with_db(
+        sql, allow_dml=True, engine_spec=ClickHouseConnectEngineSpec
+    )
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        command._apply_sql_security(sql)
+
+
+@patch("superset.commands.sql_lab.estimate.app")
+def test_run_blocks_inherited_function_before_cost_estimation(
+    mock_app: MagicMock,
+) -> None:
+    """Mock only estimation IO; the wrapped spec must enforce its parent's list."""
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"url"}},
+        "DISALLOWED_SQL_TABLES": {},
+        "SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 10,
+        "QUERY_COST_FORMATTERS_BY_ENGINE": {},
+    }
+    spec = Mock(
+        wraps=ClickHouseConnectEngineSpec, engine=ClickHouseConnectEngineSpec.engine
+    )
+    spec.estimate_query_cost.return_value = 100
+    spec.query_cost_formatter.return_value = [{"value": 100}]
+    command = _make_command_with_db("SELECT 1")
+    database = MagicMock()
+    database.db_engine_spec = spec
+    command._database = database
+
+    with patch.object(command, "validate"):
+        assert command.run() == [{"value": 100}]
+        spec.estimate_query_cost.assert_called_once()
+        spec.estimate_query_cost.reset_mock()
+
+        command._sql = "SELECT * FROM url('http://example.com/data', 'CSV')"
+        with pytest.raises(SupersetDisallowedSQLFunctionException):
+            command.run()
+
+    spec.estimate_query_cost.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -634,3 +723,86 @@ def test_run_reraises_oauth2_redirect_error_from_cost_estimation(
         command.run()
 
     assert exc_info.value.status == 403
+
+
+# ---------------------------------------------------------------------------
+# The estimated text is the text the checks see
+# ---------------------------------------------------------------------------
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.app")
+@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.commands.sql_lab.estimate.DatabaseDAO")
+def test_run_reads_partitions_in_the_selected_schema(
+    mock_dao: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_app: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so rendering reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {},
+        "SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 10,
+        "QUERY_COST_FORMATTERS_BY_ENGINE": {},
+    }
+    mock_dao.find_by_id.return_value = Database(
+        database_name="presto_db", sqlalchemy_uri="presto://host/hive"
+    )
+    command = QueryEstimationCommand(
+        _make_params(
+            sql="SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+            template_params={"x": 1},
+            catalog="hive",
+            schema="selected",
+        )
+    )
+    with (
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(PrestoEngineSpec, "estimate_query_cost", return_value=[]),
+    ):
+        command.run()
+
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.is_feature_enabled", return_value=False)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_estimate_checks_the_estimated_text_for_search_path_changes(
+    mock_app: MagicMock,
+    mock_is_feature_enabled: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    Without template parameters the estimate runs the SQL as written, so the
+    Postgres ``search_path`` check runs on that text too, not only on a render
+    of it, which can drop a statement the estimate still sees.
+    """
+    from superset.models.core import Database
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {"postgresql": {"blocked_table"}},
+    }
+    sql = "/* {% if 0 %} */ SET search_path TO other; /* {% endif %} */ SELECT * FROM t"
+    command = QueryEstimationCommand(_make_params(sql=sql, schema="public"))
+    command._database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        command._apply_sql_security(sql)

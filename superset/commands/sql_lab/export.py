@@ -26,6 +26,7 @@ from jinja2.exceptions import TemplateError
 
 from superset import db, results_backend, results_backend_use_msgpack
 from superset.commands.base import BaseCommand
+from superset.db_engine_specs.exceptions import SupersetDBAPIProgrammingError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetSecurityException
 from superset.models.sql_lab import Query
@@ -73,7 +74,7 @@ class SqlResultExportCommand(BaseCommand):
             )
 
         try:
-            self._query.raise_for_access()
+            self._query.raise_for_results_access()
         except SupersetSecurityException as ex:
             raise SupersetErrorException(
                 SupersetError(
@@ -153,12 +154,21 @@ class SqlResultExportCommand(BaseCommand):
                 limit, self._query.limit, self._query.limiting_factor
             )
             # A download is not rendered, so skip engine memory caps.
-            with fetch_memory_cap_disabled():
-                df = self._query.database.get_df(
-                    sql,
-                    self._query.catalog,
-                    self._query.schema,
-                )[:limit]
+            try:
+                with fetch_memory_cap_disabled():
+                    df = self._query.database.get_df(
+                        sql,
+                        self._query.catalog,
+                        self._query.schema,
+                    )[:limit]
+            except SupersetDBAPIProgrammingError as ex:
+                # A rejected query is a user error; connection and operational
+                # failures keep their server-side status.
+                db_engine_spec = self._query.database.db_engine_spec
+                errors = db_engine_spec.extract_errors(
+                    ex, database_name=self._query.database.database_name
+                )
+                raise SupersetErrorException(errors[0], status=400) from ex
 
         # Manual encoding using the specified encoding (default to utf-8 if not set)
         csv_string = csv.df_to_escaped_csv(df, index=False, **app.config["CSV_EXPORT"])
