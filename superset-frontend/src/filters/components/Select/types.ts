@@ -22,6 +22,7 @@ import {
   ChartProps,
   DataRecord,
   FilterState,
+  JsonObject,
   QueryFormData,
   ChartDataResponseResult,
 } from '@superset-ui/core';
@@ -58,10 +59,13 @@ export type PluginFilterSelectQueryFormData = QueryFormData &
 
 export interface PluginFilterSelectChartProps extends ChartProps {
   queriesData: ChartDataResponseResult[];
+  // Carried by SuperChart but not declared on ChartProps.
+  ownState?: JsonObject;
 }
 
 export type PluginFilterSelectProps = PluginFilterStylesProps & {
   coltypeMap: Record<string, GenericDataType>;
+  appliedOwnState?: JsonObject;
   data: DataRecord[];
   behaviors: Behavior[];
   appSection: AppSection;

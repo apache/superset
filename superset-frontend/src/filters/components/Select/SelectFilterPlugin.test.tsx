@@ -3265,3 +3265,46 @@ test('recovers and selects first value when data transitions from empty to popul
     }),
   );
 });
+
+test('a re-initialization drops a search restored with the dashboard, not just one typed since', async () => {
+  // The search lives in the filter's data mask, which outlives any mount of
+  // this plugin. After a reload nothing here watched it being typed, so a
+  // cascade that keyed on that would leave it scoping the options with
+  // nothing on screen to show for it.
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { searchAllOptions: true, multiSelect: true },
+    filterState: { value: ['New York'] },
+    setDataMask: setDataMaskMock,
+  });
+
+  render(
+    <SelectFilterPlugin
+      {...props}
+      appliedOwnState={{ search: 'york' }}
+      filterState={{ value: null }}
+      cascadeReinitPending
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
+        dataMask: {
+          'test-filter': {
+            extraFormData: {},
+            filterState: { value: null },
+            ownState: { search: 'york' },
+          },
+        },
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({ search: '' }),
+      }),
+    );
+  });
+});

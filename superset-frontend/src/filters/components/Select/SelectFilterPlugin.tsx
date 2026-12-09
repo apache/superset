@@ -166,6 +166,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     cascadeReinitPending,
     cascadeReinitTrigger,
     onCascadeReinitComplete,
+    appliedOwnState,
   } = props;
   const {
     enableEmptyFilter,
@@ -200,6 +201,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // the searchAllOptions dispatch once the deferred value catches up.
   const hasSearchedRef = useRef(false);
   const userClearedRef = useRef(false);
+  // Read through a ref so `resetSearchState` keeps a stable identity: it is
+  // consumed by effects that must fire on their signal, not on this changing.
+  const appliedOwnStateRef = useRef(appliedOwnState);
+  appliedOwnStateRef.current = appliedOwnState;
   // Set when this filter has deliberately settled on an empty value because
   // the options offered no default to resolve, so the init effect below does
   // not read that empty value back as a real selection.
@@ -639,14 +644,22 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const resetSearchState = useCallback(() => {
     settleSearch.cancel();
     settleLikeValue.cancel();
-    // A search the user already ran left a server-side subset in ownState;
-    // publish the empty search so the cleared filter lists every option.
+    // A search already run left a server-side subset in ownState; publish the
+    // empty search so the cleared filter lists every option. Keyed on the
+    // search that is applied rather than on whether this mount watched it
+    // being typed: the data mask outlives the plugin, so a search restored
+    // with the dashboard would otherwise go on scoping the options with
+    // nothing on screen to show for it.
     const {
       searchAllOptions: currentSearchAllOptions,
       dispatchDataMask: currentDispatchDataMask,
       initialColtypeMap: currentInitialColtypeMap,
     } = searchDispatchRef.current;
-    if (hasSearchedRef.current && currentSearchAllOptions) {
+    const hasAppliedSearch = !!appliedOwnStateRef.current?.search;
+    if (
+      (hasSearchedRef.current || hasAppliedSearch) &&
+      currentSearchAllOptions
+    ) {
       currentDispatchDataMask({
         type: 'ownState',
         ownState: { coltypeMap: currentInitialColtypeMap, search: '' },
