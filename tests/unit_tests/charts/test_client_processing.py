@@ -415,6 +415,38 @@ def test_pivot_df_rows_total_keeps_nan_text_in_non_numeric_metric() -> None:
     assert pivoted.to_csv().splitlines()[1] == "boy,NULL,nan,"
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(object, id="object"),
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_pivot_df_sums_text_metric_numerically(dtype: Any) -> None:
+    """
+    A metric column holding only text is summed as numbers, whatever dtype
+    pandas gives it: pandas 3 stores plain strings as ``str`` rather than
+    ``object``, and an object-only guard let ``"1" + "2"`` concatenate.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": pd.Series(["boy", "boy", "girl"], dtype=dtype),
+            "SUM(num)": pd.Series(["1", "2", "NULL"], dtype=dtype),
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender"],
+        columns=[],
+        metrics=["SUM(num)"],
+        aggfunc="Sum",
+    )
+
+    assert pivoted.loc[("boy",), ("SUM(num)",)] == 3
+
+
 def test_pivot_df_no_cols_no_rows_two_metrics():
     """
     Pivot table when no cols/rows and 2 metrics are selected.

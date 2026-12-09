@@ -37,6 +37,7 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def _make_params(**kwargs: object) -> EstimateQueryCostType:
@@ -309,14 +310,16 @@ def test_apply_sql_security_denylist_runs_schema_gate(
         "DISALLOWED_SQL_FUNCTIONS": {},
         "DISALLOWED_SQL_TABLES": {"postgresql": {"secrets"}},
     }
+    # The estimated text is clean; the resolver's own check (here, of a render
+    # of the source) is what rejects it.
     command = _make_command_with_db(
-        "SET search_path = secret; SELECT * FROM t", allow_dml=True
+        "{{ 'SET search_path = other;' }} SELECT * FROM t", allow_dml=True
     )
     database = cast(MagicMock, command._database)
     database.resolve_query_default_schema.side_effect = _security_exception()
 
     with pytest.raises(SupersetSecurityException):
-        command._apply_sql_security("SET search_path = secret; SELECT * FROM t")
+        command._apply_sql_security("SELECT * FROM t")
 
     database.resolve_query_default_schema.assert_called_once()
 
@@ -720,3 +723,86 @@ def test_run_reraises_oauth2_redirect_error_from_cost_estimation(
         command.run()
 
     assert exc_info.value.status == 403
+
+
+# ---------------------------------------------------------------------------
+# The estimated text is the text the checks see
+# ---------------------------------------------------------------------------
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.app")
+@patch("superset.commands.sql_lab.estimate.security_manager", new_callable=MagicMock)
+@patch("superset.commands.sql_lab.estimate.DatabaseDAO")
+def test_run_reads_partitions_in_the_selected_schema(
+    mock_dao: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_app: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    The access check qualifies a table named in ``latest_partition`` with the
+    request's schema, so rendering reads the partitions of that same table,
+    not of the connection's default schema.
+    """
+    from superset.db_engine_specs.presto import PrestoEngineSpec
+    from superset.models.core import Database
+    from superset.sql.parse import Table
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {},
+        "SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT": 10,
+        "QUERY_COST_FORMATTERS_BY_ENGINE": {},
+    }
+    mock_dao.find_by_id.return_value = Database(
+        database_name="presto_db", sqlalchemy_uri="presto://host/hive"
+    )
+    command = QueryEstimationCommand(
+        _make_params(
+            sql="SELECT * FROM t WHERE ds = '{{ presto.latest_partition('t') }}'",
+            template_params={"x": 1},
+            catalog="hive",
+            schema="selected",
+        )
+    )
+    with (
+        patch.object(
+            PrestoEngineSpec,
+            "latest_partition",
+            return_value=(["ds"], ["2024-01-01"]),
+        ) as latest_partition,
+        patch.object(PrestoEngineSpec, "estimate_query_cost", return_value=[]),
+    ):
+        command.run()
+
+    assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@patch("superset.commands.sql_lab.estimate.is_feature_enabled", return_value=False)
+@patch("superset.commands.sql_lab.estimate.app")
+def test_estimate_checks_the_estimated_text_for_search_path_changes(
+    mock_app: MagicMock,
+    mock_is_feature_enabled: MagicMock,
+    app_context: None,
+) -> None:
+    """
+    Without template parameters the estimate runs the SQL as written, so the
+    Postgres ``search_path`` check runs on that text too, not only on a render
+    of it, which can drop a statement the estimate still sees.
+    """
+    from superset.models.core import Database
+
+    mock_app.config = {
+        "DISALLOWED_SQL_FUNCTIONS": {},
+        "DISALLOWED_SQL_TABLES": {"postgresql": {"blocked_table"}},
+    }
+    sql = "/* {% if 0 %} */ SET search_path TO other; /* {% endif %} */ SELECT * FROM t"
+    command = QueryEstimationCommand(_make_params(sql=sql, schema="public"))
+    command._database = Database(
+        database_name="pg", sqlalchemy_uri="postgresql://user:pass@host/db"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        command._apply_sql_security(sql)

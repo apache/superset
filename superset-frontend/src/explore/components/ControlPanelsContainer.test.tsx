@@ -342,6 +342,18 @@ test('current semantic selections render query controls', async () => {
   ).not.toBeInTheDocument();
 });
 
+test('keeps the Query section header mounted when chart status changes', async () => {
+  const props = getDefaultProps();
+  const { rerender } = render(<ControlPanelsContainer {...props} />, {
+    useRedux: true,
+  });
+  const header = await screen.findByText('Query');
+
+  rerender(<ControlPanelsContainer {...props} chartIsStale />);
+
+  expect(screen.getByText('Query')).toBe(header);
+});
+
 test('renders ControlPanelSections', async () => {
   render(<ControlPanelsContainer {...getDefaultProps()} />, {
     useRedux: true,
