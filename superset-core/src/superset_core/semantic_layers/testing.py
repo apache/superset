@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from itertools import count
-from typing import NoReturn, TypeAlias, TypeVar
+from typing import NoReturn, Protocol, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
 
 import isodate
@@ -63,6 +63,13 @@ from superset_core.semantic_layers.types import (
 from superset_core.semantic_layers.view import SemanticView, SemanticViewFeature
 
 _T = TypeVar("_T")
+
+
+class _TableSource(Protocol):
+    """The part of a view the range-bound checks call."""
+
+    def get_table(self, query: SemanticQuery) -> SemanticResult: ...
+
 
 _DimensionContract: TypeAlias = tuple[
     str, frozenset[Grain], bool, Grain | GrainDefault, Grain | GrainDefault
@@ -791,7 +798,7 @@ def _assert_result_equal(actual: pa.Table, expected: pa.Table) -> None:
 
 
 def _assert_late_bound_trims_bucket(
-    view: SemanticView,
+    view: _TableSource,
     query: SemanticQuery,
     expected: pa.Table,
     target: DimensionSelection,
