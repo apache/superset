@@ -1889,8 +1889,9 @@ EXCEL_EXPORT_QUERY_CONTEXT_BUILDER: (
 # the endpoints answer 400 rather than falling back to a request-bound
 # download, which is the limit the feature exists to remove.
 
-# Key/blob prefix for full-export objects: {prefix}{kind}/{job_id}.csv, where
-# kind is "chart" or "query". A callable is invoked per export, inside the
+# Key/blob prefix for full-export objects: {prefix}{kind}/{job_id}.{ext},
+# where kind is "chart" or "query" and ext is "csv" or "xlsx". A callable is
+# invoked per export, inside the
 # worker task (no request context), for deployments where the prefix is only
 # known at run time.
 FULL_DATA_EXPORT_KEY_PREFIX: str | Callable[[], str] = "data-exports/"

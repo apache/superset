@@ -55,9 +55,13 @@ class AuthoredLimit(NamedTuple):
 
     known: bool
     value: int | None = None
+    # Why it could not be read, so the refusal can suggest something that
+    # might actually help.
+    templated: bool = False
 
 
 _UNREADABLE_LIMIT = AuthoredLimit(known=False)
+_TEMPLATED_LIMIT = AuthoredLimit(known=False, templated=True)
 
 # Jinja in the stored, unrendered ``Query.sql``.
 _TEMPLATE_MARKERS = re.compile(r"{{|{%")
@@ -314,6 +318,17 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # Superset's cap either replaced a larger ``LIMIT`` of theirs or
             # there was none, and the stored text cannot say which. Removing
             # it on a guess could return far more than they asked for.
+            if authored.templated:
+                # Re-running with a higher limit cannot help: the template is
+                # what the parser cannot see past.
+                raise self._refuse(
+                    __(
+                        "A full export is not available for this query: its "
+                        "SQL is templated, so the row limit it ends up with "
+                        "cannot be read. Write the query without Jinja, or "
+                        "export it without the full option."
+                    )
+                )
             raise self._refuse(
                 __(
                     "A full export is not available for this query: its own "
@@ -410,7 +425,7 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # reports no limit either way rather than failing. "No limit" is
             # not a safe reading of that when it decides how many rows leave
             # the warehouse.
-            return _UNREADABLE_LIMIT
+            return _TEMPLATED_LIMIT
         if limit is None and self._bounds_rows(authored):
             # They bounded their rows in a way that is not a fixed count --
             # ``FETCH FIRST 10 PERCENT``, ``WITH TIES``, ``LIMIT 10 * 500``.

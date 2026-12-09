@@ -806,11 +806,14 @@ const SliceHeaderControls = (
               },
             ]
           : []),
-        // Every viz type, not only tables: this export is the chart's own
-        // query, and it is offered only where the deployment can deliver one
-        // (the backend reports the feature flag and the storage/worker setup
-        // as a single value).
-        ...(isFullDataExportAvailable() && props.supersetCanDownload
+        // Every viz type whose data can be exported at all: this export is
+        // the chart's own query, and it is offered only where the deployment
+        // can deliver one (the backend reports the feature flag and the
+        // storage/worker setup as a single value). An image-only chart hides
+        // its CSV and Excel items, so these go with them.
+        ...(isFullDataExportAvailable() &&
+        props.supersetCanDownload &&
+        !isImageOnlyExport
           ? [
               {
                 key: MenuKeys.ExportFullData,

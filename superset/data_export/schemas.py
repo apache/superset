@@ -83,8 +83,8 @@ class ChartFullExportPostSchema(Schema):
 
     The body is the same query context the chart data endpoint accepts, under
     ``query_context``, so the frontend can reuse the payload it already builds
-    for a normal export. Its ``row_limit`` is ignored: a full export removes
-    the limit by definition.
+    for a normal export. A ``row_limit`` below the server cap is the chart's
+    own and still applies; only the server cap is removed.
     """
 
     query_context = fields.Dict(
