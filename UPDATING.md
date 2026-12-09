@@ -24,6 +24,27 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
+  is now gated by its own `can_export_as_example on Dashboard` permission
+  instead of `can_export on Dashboard`. The permission is granted only to the
+  `Admin` role by default, so Alpha, Gamma and other roles that could export a
+  dashboard as YAML can no longer export it as an example. Run `superset init`
+  to create the permission, and grant it to additional roles if needed.
+
+- [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
+  created or changed anything no longer fails with a foreign key error, from the
+  Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
+  state (favorites, SQL Lab tabs, user attributes, favorite tags) is deleted with
+  them; audit references to them (`created_by`, `changed_by`, `last_saved_by`,
+  the action log, query history, saved-query owner) are cleared and the rows are
+  kept. Admins can edit and delete saved queries that have no owner. Active alerts
+  and reports left with nobody to run them are deactivated; those that still
+  resolve an executor may now run as a different user, such as their creator. A
+  delete is refused (HTTP 422) for your own account, the last active admin, and
+  an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
+  `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
+  `SUPERSET_CACHE_WARMUP_USER`.
+
 - [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
   or an empty dict, now disables dark mode even when a theme has been
   designated as the system dark theme through the UI; previously that database
