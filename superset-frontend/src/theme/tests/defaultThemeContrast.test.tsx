@@ -740,6 +740,90 @@ test.each([
   },
 );
 
+// antd also honours the ring aliases when they are configured for a single
+// component, and TimePicker reads the DatePicker entry (it has no entry of its
+// own). The correction must leave those rings, and the width they set, alone.
+const RING_COMPONENTS: [string, string, string, Record<string, unknown>][] = [
+  ['Input', 'Input', '--ant-input-active-shadow', { algorithm: true }],
+  ['InputNumber', 'InputNumber', '--ant-input-number-active-shadow', {}],
+  ['DatePicker', 'DatePicker', '--ant-date-picker-active-shadow', {}],
+  ['TimePicker', 'DatePicker', '--ant-date-picker-active-shadow', {}],
+];
+const ringElement = (name: string) =>
+  ringElements.find(([entryName]) => entryName === name)?.[1] as ReactElement;
+
+test.each(RING_COMPONENTS)(
+  'keeps a component-configured controlOutline and width on %s',
+  (name, componentKey, shadowVar, extra) => {
+    const theme = buildTheme(lightSeeds, 'default', {
+      [componentKey]: {
+        ...extra,
+        controlOutline: OWN_COLOR,
+        controlOutlineWidth: 5,
+      },
+    });
+    const shadow = cssVar(renderRoot(theme, ringElement(name)), shadowVar);
+    expect(sameColor(shadowColor(shadow), OWN_COLOR)).toBe(true);
+    expect(shadow).toContain('5px');
+  },
+);
+
+test.each(RING_COMPONENTS)(
+  'honours a component-configured width on %s and still corrects the color',
+  (name, componentKey, shadowVar) => {
+    const theme = buildTheme(lightSeeds, 'default', {
+      [componentKey]: { controlOutlineWidth: 5 },
+    });
+    const shadow = cssVar(renderRoot(theme, ringElement(name)), shadowVar);
+    expect(shadow).toContain('5px');
+    expect(
+      contrast(shadowColor(shadow), tokens.colorBgContainer),
+    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+  },
+);
+
+test('keeps a component-configured controlOutline and width on Select', () => {
+  const theme = buildTheme(lightSeeds, 'default', {
+    Select: { controlOutline: OWN_COLOR, controlOutlineWidth: 5 },
+  });
+  const select = renderRoot(theme, <Select ariaLabel="a" options={[]} />);
+  expect(
+    sameColor(cssVar(select, '--ant-select-active-outline-color'), OWN_COLOR),
+  ).toBe(true);
+  expect(cssVar(select, '--ant-control-outline-width')).toBe('5px');
+});
+
+test('honours a component-configured width on Select and still corrects the color', () => {
+  const theme = buildTheme(lightSeeds, 'default', {
+    Select: { controlOutlineWidth: 5 },
+  });
+  const select = renderRoot(theme, <Select ariaLabel="a" options={[]} />);
+  expect(cssVar(select, '--ant-control-outline-width')).toBe('5px');
+  expect(
+    contrast(
+      cssVar(select, '--ant-select-active-outline-color'),
+      tokens.colorBgContainer,
+    ),
+  ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+});
+
+// antd ignores a TimePicker entry (its own TimePicker keeps antd's ring), so it
+// is not honoured here either: the correction applies.
+test('a TimePicker component entry is ignored, as antd ignores it', () => {
+  const theme = buildTheme(lightSeeds, 'default', {
+    TimePicker: { controlOutline: OWN_COLOR, controlOutlineWidth: 5 },
+  });
+  const shadow = cssVar(
+    renderRoot(theme, ringElement('TimePicker')),
+    '--ant-date-picker-active-shadow',
+  );
+  expect(sameColor(shadowColor(shadow), OWN_COLOR)).toBe(false);
+  expect(shadow).toContain('2px');
+  expect(
+    contrast(shadowColor(shadow), tokens.colorBgContainer),
+  ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+});
+
 test.each([
   ['#707070 backgrounds', '#707070', 4.95],
   ['#8c8c8c backgrounds', '#8c8c8c', 3.36],

@@ -60,6 +60,19 @@ const RING_TARGETS: [ComponentName, RingToken][] = [
 ];
 
 /**
+ * The value the theme configuration itself sets for `tokenName` on `component`
+ * (not the global token), or undefined.
+ */
+const componentSetting = (
+  themeConfig: ThemeConfig | undefined,
+  component: ComponentName,
+  tokenName: string,
+) =>
+  (
+    themeConfig?.components?.[component] as Record<string, unknown> | undefined
+  )?.[tokenName];
+
+/**
  * Whether the theme configuration itself sets `tokenName`, globally or, when
  * given, for `component`. Reads the configured theme (as passed to antd's
  * ConfigProvider), not the algorithm-derived tokens.
@@ -108,8 +121,10 @@ export function useNonTextContrastColor(
  * It also gives the focus ring of selects, inputs, number inputs, date and
  * time pickers and switches the primary color instead of antd's pale tint
  * (see {@link RING_TARGETS}), at the width the theme's `controlOutlineWidth`
- * gives. A ring the theme configures, through `controlOutline` or the
- * component's own token, is left untouched.
+ * gives (or the component's own `controlOutlineWidth`). A ring the theme
+ * configures, through `controlOutline` (globally or for the component) or the
+ * component's own token, is left untouched. TimePicker has no entry of its own:
+ * antd draws it from the DatePicker tokens and ignores a TimePicker entry.
  */
 export function NonTextContrastProvider({
   children,
@@ -145,17 +160,30 @@ export function NonTextContrastProvider({
         ([component, tokenName]) =>
           !isSetByTheme(parentTheme, tokenName, component) &&
           (tokenName === 'colorPrimaryBorder' ||
-            !isSetByTheme(parentTheme, 'controlOutline')),
+            !isSetByTheme(parentTheme, 'controlOutline', component)),
       ).map(
-        ([component, tokenName]): [ComponentName, Record<string, string>] => [
-          component,
-          {
-            [tokenName]:
-              tokenName === 'activeShadow'
-                ? `0 0 0 ${controlOutlineWidth}px ${colorPrimary}`
-                : colorPrimary,
-          },
-        ],
+        ([component, tokenName]): [ComponentName, Record<string, string>] => {
+          // The width follows what antd would use for the component: its own
+          // controlOutlineWidth, else the global one.
+          const configuredWidth = componentSetting(
+            parentTheme,
+            component,
+            'controlOutlineWidth',
+          );
+          const width =
+            typeof configuredWidth === 'number'
+              ? configuredWidth
+              : controlOutlineWidth;
+          return [
+            component,
+            {
+              [tokenName]:
+                tokenName === 'activeShadow'
+                  ? `0 0 0 ${width}px ${colorPrimary}`
+                  : colorPrimary,
+            },
+          ];
+        },
       ),
     ];
     // antd reads one entry per component, so a component with several targets
