@@ -149,7 +149,9 @@ TOOL_BUDGETS = {
     "list_users": 2_900,
     "list_widgets": 3_000,
     "manage_dashboard_certification": 1_900,
-    "manage_dashboard_markdown": 7_000,
+    # Including shared placement: 7,201 bytes total, plus standard headroom.
+    "manage_dashboard_markdown": 7_400,
+    "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
     # Includes filter-bar dividers, select-filter default values, time-column

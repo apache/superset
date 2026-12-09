@@ -2021,7 +2021,13 @@ the temporal restriction or binding.
 dashboards, pass `tabs_only=true` to retrieve just the tab tree in `tab_tree`:
 `id`, `name` (the title), `parent_tab_id`, zero-based `depth`, and
 `chart_count` (distinct charts in the tab and its descendants). In this mode
-`tabs` and `charts` are empty by request, not because the dashboard is empty.
+`tabs`, `charts`, and `components` are empty by request, not because the dashboard is empty.
+The `components` list includes CHART, MARKDOWN, HEADER and DIVIDER layout IDs,
+text, sizes and row/column coordinates. It follows the same scopes as charts.
+Use those IDs with `move_dashboard_component`, or use the shared `placement`
+option when adding tiles with `manage_dashboard_markdown`. Moves require
+Dashboard write permission and dashboard editorship, refuse externally managed
+dashboards, and validate the tree before saving.
 Then pass `tab="<ID or exact title>"` to retrieve that tab and its descendants
 with chart positions. Matching is case-sensitive; IDs take precedence and
 ambiguous titles require an ID. Both options can be combined to summarize a

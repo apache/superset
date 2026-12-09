@@ -30,6 +30,7 @@ from .manage_dashboard_markdown import manage_dashboard_markdown
 from .manage_dashboard_owners import manage_dashboard_owners
 from .manage_dashboard_roles import manage_dashboard_roles
 from .manage_native_filters import manage_native_filters
+from .move_dashboard_component import move_dashboard_component
 from .remove_chart_from_dashboard import remove_chart_from_dashboard
 from .restore_dashboard import restore_dashboard
 from .update_dashboard import update_dashboard
@@ -49,6 +50,7 @@ __all__ = [
     "manage_dashboard_owners",
     "manage_dashboard_roles",
     "manage_native_filters",
+    "move_dashboard_component",
     "remove_chart_from_dashboard",
     "restore_dashboard",
     "update_dashboard",

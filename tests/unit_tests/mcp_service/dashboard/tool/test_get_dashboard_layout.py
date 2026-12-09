@@ -583,7 +583,12 @@ async def test_layout_default_response_unchanged(
         result = await client.call_tool(
             "get_dashboard_layout", {"request": {"identifier": 1}}
         )
-    assert json.loads(result.content[0].text) == {
+    data = json.loads(result.content[0].text)
+    assert [component["id"] for component in data.pop("components")] == [
+        "CHART-a",
+        "CHART-b",
+    ]
+    assert data == {
         "id": 1,
         "dashboard_title": "Test Dashboard",
         "uuid": "dashboard-uuid-1",

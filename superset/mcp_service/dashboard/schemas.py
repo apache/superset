@@ -1978,6 +1978,34 @@ class DashboardLayoutScope(BaseModel):
     )
 
 
+class DashboardLayoutComponent(BaseModel):
+    """A chart or text component with coordinates derived from tree edges."""
+
+    id: str = Field(description="Layout component ID, not the chart database ID")
+    type: Literal["CHART", "MARKDOWN", "HEADER", "DIVIDER"] = Field(
+        description="Layout component type"
+    )
+    tab_id: str | None = Field(None, description="Nearest enclosing tab ID")
+    tab_name: str | None = Field(None, description="Nearest enclosing tab label")
+    row_id: str | None = Field(None, description="Nearest enclosing ROW ID")
+    row_index: int | None = Field(
+        None,
+        description="Zero-based index of the nearest ROW, or of an unwrapped band",
+    )
+    column_id: str | None = Field(None, description="Nearest enclosing COLUMN ID")
+    parent_id: str | None = Field(None, description="Direct parent container ID")
+    column_index: int = Field(
+        0, description="Zero-based index in the parent's children"
+    )
+    width: int | None = Field(
+        None, description="Stored width in grid columns, if sized"
+    )
+    height: int | None = Field(
+        None, description="Stored height in grid units, if sized"
+    )
+    text: str | None = Field(None, description="Markdown source or header text")
+
+
 class DashboardLayout(BaseModel):
     """Parsed layout data for a dashboard, derived from position_json."""
 
@@ -2007,6 +2035,10 @@ class DashboardLayout(BaseModel):
             "see scope."
         ),
     )
+    components: List[DashboardLayoutComponent] = Field(
+        default_factory=list,
+        description="Chart and text placements in scope; empty for tabs_only",
+    )
     untabbed_chart_count: int = Field(
         0,
         description=(
@@ -2017,7 +2049,7 @@ class DashboardLayout(BaseModel):
     scope: DashboardLayoutScope | None = Field(
         None,
         description=(
-            "Scope applied to tabs, tab_tree, and charts; None for the full layout."
+            "Scope for tabs, tab_tree, charts and components; None for full layout."
         ),
     )
     has_layout: bool = Field(
@@ -2603,7 +2635,18 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
 def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
     """Serialize a Dashboard model to a parsed DashboardLayout."""
     position_json_str = getattr(dashboard, "position_json", None)
+    from superset.mcp_service.dashboard.layout_placement import (
+        describe_layout_components,
+    )
+
     tabs, charts = _extract_layout_from_position(position_json_str)
+    try:
+        position = json_loads(position_json_str or "{}")
+    except (ValueError, TypeError):
+        position = {}
+    components = (
+        describe_layout_components(position) if isinstance(position, dict) else []
+    )
     untabbed_chart_ids = {
         chart.chart_id
         for chart in charts
@@ -2615,6 +2658,7 @@ def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
         tabs=tabs,
         charts=charts,
+        components=[DashboardLayoutComponent(**component) for component in components],
         untabbed_chart_count=len(untabbed_chart_ids),
         has_layout=bool(position_json_str),
     )
@@ -3114,6 +3158,49 @@ class ManageNativeFiltersResponse(DashboardMutationErrorFields):
 # ---------------------------------------------------------------------------
 
 
+class DashboardComponentPlacement(BaseModel):
+    """Shared placement selector for charts and markdown/header/divider tiles."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_tab: str | None = Field(
+        None,
+        min_length=1,
+        description="Tab ID/label, or GRID_ID for untabbed; default if omitted",
+    )
+    row: str | Annotated[int, Field(strict=True, ge=0)] | None = Field(
+        None,
+        description=(
+            "ROW/COLUMN ID, or zero-based child index in the target tab/grid. "
+            "An index at the end creates a row; omit to append a new row. "
+            "For headers/dividers an integer inserts a band at that index."
+        ),
+    )
+    column: int | None = Field(
+        None,
+        strict=True,
+        ge=0,
+        description="Zero-based insertion index in row/container; default append",
+    )
+    beside: str | None = Field(
+        None,
+        min_length=1,
+        description="Chart or tile ID to insert after, or before with before=true",
+    )
+    before: bool = Field(False, description="Insert before rather than after beside")
+
+    @model_validator(mode="after")
+    def validate_selectors(self) -> "DashboardComponentPlacement":
+        """Reject conflicting destination selectors."""
+        if self.beside is not None and (
+            self.row is not None or self.column is not None
+        ):
+            raise ValueError("beside cannot be combined with row or column")
+        if self.before and self.beside is None:
+            raise ValueError("before requires beside")
+        return self
+
+
 class BaseNewDashboardComponentSpec(BaseModel):
     """Common placement fields shared by all new markdown/header/divider specs."""
 
@@ -3128,9 +3215,26 @@ class BaseNewDashboardComponentSpec(BaseModel):
         ),
     )
 
+    placement: DashboardComponentPlacement | None = Field(
+        None,
+        description="Row/index or beside placement; default insertion if omitted",
+    )
+
+    @model_validator(mode="after")
+    def validate_placement_tab(self) -> "BaseNewDashboardComponentSpec":
+        """Require one unambiguous tab selector for an addition."""
+        if (
+            self.placement is not None
+            and self.target_tab is not None
+            and self.placement.target_tab is not None
+            and self.target_tab != self.placement.target_tab
+        ):
+            raise ValueError("target_tab conflicts with placement.target_tab")
+        return self
+
 
 class MarkdownComponentSpec(BaseNewDashboardComponentSpec):
-    """Spec for a new markdown/text tile, placed in its own new row."""
+    """Spec for a new markdown/text tile; defaults to its own new row."""
 
     component_type: Literal["markdown"] = Field(
         ..., description="Discriminator - must be 'markdown'"
@@ -3352,6 +3456,44 @@ class ManageDashboardMarkdownResponse(DashboardMutationErrorFields):
             "All markdown/header/divider components on the dashboard after "
             "the operation"
         ),
+    )
+
+
+class MoveDashboardComponentRequest(BaseModel):
+    """Move one existing chart or text tile without rewriting position_json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dashboard_id: int = Field(..., strict=True, gt=0, description="Dashboard to modify")
+    component_id: str = Field(
+        ..., min_length=1, description="Layout component ID from get_dashboard_layout"
+    )
+    placement: DashboardComponentPlacement = Field(
+        description="Destination tab, row/index or beside selector"
+    )
+    width: int | None = Field(
+        None,
+        strict=True,
+        ge=1,
+        le=GRID_COLUMN_COUNT,
+        description="Optional width for a chart or markdown tile",
+    )
+    height: int | None = Field(
+        None,
+        strict=True,
+        ge=GRID_MIN_ROW_UNITS,
+        le=GRID_MAX_ROW_UNITS,
+        description="Optional height for a chart or markdown tile",
+    )
+
+
+class MoveDashboardComponentResponse(DashboardMutationErrorFields):
+    """Receipt for a component move, or a structured refusal without a write."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    dashboard_url: str | None = Field(None, description="URL of the updated dashboard")
+    component: DashboardLayoutComponent | None = Field(
+        None, description="Placement after the move"
     )
 
 

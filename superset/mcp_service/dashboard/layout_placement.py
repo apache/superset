@@ -27,9 +27,12 @@ without duplicating the tab-matching logic.
 
 import re
 from collections import deque
-from typing import Any, Dict
+from typing import Any, Dict, TYPE_CHECKING
 
-from superset.mcp_service.dashboard.constants import generate_id
+from superset.mcp_service.dashboard.constants import generate_id, GRID_COLUMN_COUNT
+
+if TYPE_CHECKING:
+    from superset.mcp_service.dashboard.schemas import DashboardComponentPlacement
 
 # Astral-plane emoji blocks (above the Basic Multilingual Plane). Built via
 # chr() rather than literal \U escapes in the character class: some regex
@@ -79,12 +82,18 @@ def find_parent_key(layout: Dict[str, Any], component_key: str) -> str | None:
     return None
 
 
-def remove_component_and_prune(layout: Dict[str, Any], component_key: str) -> list[str]:
+def remove_component_and_prune(
+    layout: Dict[str, Any],
+    component_key: str,
+    *,
+    keep_containers: set[str] | None = None,
+) -> list[str]:
     """Remove *component_key* from the layout and prune empty containers.
 
     Walks up the parent chain deleting ROW/COLUMN containers that become
     empty as a result of the removal, so no orphaned wrapper nodes are left
-    behind. Returns the list of removed layout keys.
+    behind. ``keep_containers`` protects a move's destination when it is
+    also the source's sole wrapper. Returns the removed layout keys.
     """
     removed: list[str] = []
     parent_key = find_parent_key(layout, component_key)
@@ -100,7 +109,11 @@ def remove_component_and_prune(layout: Dict[str, Any], component_key: str) -> li
         children = parent.get("children")
         if isinstance(children, list):
             parent["children"] = [c for c in children if c != child_key]
-        if parent.get("type") in _PRUNABLE_TYPES and not parent.get("children"):
+        if (
+            parent.get("type") in _PRUNABLE_TYPES
+            and not parent.get("children")
+            and parent_key not in (keep_containers or set())
+        ):
             grandparent_key = find_parent_key(layout, parent_key)
             layout.pop(parent_key, None)
             removed.append(parent_key)
@@ -316,3 +329,246 @@ def ensure_layout_structure(
     # Ensure dashboard version
     if "DASHBOARD_VERSION_KEY" not in layout:
         layout["DASHBOARD_VERSION_KEY"] = "v2"
+
+
+COMPONENT_TYPES = frozenset({"CHART", "MARKDOWN", "HEADER", "DIVIDER"})
+
+
+class ComponentPlacementError(ValueError):
+    """A component destination cannot be represented by the layout tree."""
+
+
+def describe_layout_components(layout: Dict[str, Any]) -> list[Dict[str, Any]]:
+    """List reachable rendered components using edges, never stale parents metadata.
+
+    The reserved HEADER_ID is dashboard title metadata, not a rendered tile.
+    A visited set also makes discovery safe for malformed legacy layouts.
+    """
+    result: list[Dict[str, Any]] = []
+    pending: list[tuple[str, list[str], int]] = [("ROOT_ID", [], 0)]
+    visited: set[str] = set()
+    while pending:
+        key, ancestors, index = pending.pop()
+        if key in visited:
+            continue
+        visited.add(key)
+        node = layout.get(key)
+        if not isinstance(node, dict):
+            continue
+        node_type = node.get("type")
+        if isinstance(node_type, str) and node_type in COMPONENT_TYPES:
+            context = {
+                layout[ancestor]["type"]: ancestor
+                for ancestor in ancestors
+                if isinstance(layout[ancestor].get("type"), str)
+            }
+            tab_id, row_id = context.get("TAB"), context.get("ROW")
+            row_parent = find_parent_key(layout, row_id) if row_id else None
+            meta = node.get("meta")
+            if not isinstance(meta, dict):
+                meta = {}
+            tab_meta = layout[tab_id].get("meta") if tab_id else None
+            tab_text = tab_meta.get("text") if isinstance(tab_meta, dict) else None
+            text = meta.get("code") if node_type == "MARKDOWN" else meta.get("text")
+            result.append(
+                {
+                    "id": key,
+                    "type": node_type,
+                    "tab_id": tab_id,
+                    "tab_name": tab_text if isinstance(tab_text, str) else None,
+                    "row_id": row_id,
+                    "row_index": layout[row_parent]["children"].index(row_id)
+                    if row_parent
+                    else index,
+                    "column_id": context.get("COLUMN"),
+                    "parent_id": ancestors[-1] if ancestors else None,
+                    "column_index": index,
+                    "width": meta.get("width")
+                    if isinstance(meta.get("width"), int)
+                    else None,
+                    "height": meta.get("height")
+                    if isinstance(meta.get("height"), int)
+                    else None,
+                    "text": text if isinstance(text, str) else None,
+                }
+            )
+        children = node.get("children", [])
+        if isinstance(children, list):
+            pending.extend(
+                (child, [*ancestors, key], child_index)
+                for child_index, child in reversed(list(enumerate(children)))
+                if isinstance(child, str)
+            )
+    return result
+
+
+def _enclosing_section(layout: Dict[str, Any], key: str) -> str | None:
+    """Find the nearest enclosing TAB or GRID through children edges."""
+    while key:
+        if layout[key]["type"] in {"TAB", "GRID"}:
+            return key
+        key = find_parent_key(layout, key) or ""
+    return None
+
+
+def _placement_section(layout: Dict[str, Any], target_tab: str | None) -> str:
+    """Resolve an explicit tab/grid selector, or the default insertion target."""
+    if target_tab == "GRID_ID":
+        # A ROOT -> TABS dashboard has no reachable untabbed grid.
+        if "GRID_ID" not in layout or find_parent_key(layout, "GRID_ID") is None:
+            raise ComponentPlacementError(
+                "Dashboard has no reachable untabbed GRID_ID."
+            )
+        return "GRID_ID"
+    tab = find_tab_insert_target(layout, target_tab)
+    if target_tab is not None and tab is None:
+        available = collect_available_tab_names(layout)
+        raise ComponentPlacementError(
+            f"Tab '{target_tab}' not found. "
+            f"Available tabs: {', '.join(available) or 'none'}."
+        )
+    return tab or "GRID_ID"
+
+
+def _component_width(
+    layout: Dict[str, Any], component_id: str, default: int = 0
+) -> int:
+    """Read a grid width without allowing malformed metadata into arithmetic."""
+    value = (layout[component_id].get("meta") or {}).get("width", default)
+    if type(value) is not int or not 0 <= value <= GRID_COLUMN_COUNT:
+        raise ComponentPlacementError(f"Component '{component_id}' has invalid width.")
+    return value
+
+
+def _check_component_width(layout: Dict[str, Any], component_id: str) -> None:
+    """Reject horizontal overflow in rows and their enclosing columns."""
+    key = component_id
+    while parent_id := find_parent_key(layout, key):
+        parent = layout[parent_id]
+        capacity = GRID_COLUMN_COUNT
+        ancestor_id = find_parent_key(layout, parent_id)
+        while ancestor_id:
+            ancestor = layout[ancestor_id]
+            if ancestor["type"] == "COLUMN":
+                capacity = min(
+                    capacity, _component_width(layout, ancestor_id, capacity)
+                )
+            ancestor_id = find_parent_key(layout, ancestor_id)
+        if parent["type"] == "ROW":
+            width = sum(_component_width(layout, child) for child in parent["children"])
+        else:
+            width = _component_width(layout, key)
+            if parent["type"] == "COLUMN":
+                capacity = min(capacity, _component_width(layout, parent_id, capacity))
+        if width > capacity:
+            raise ComponentPlacementError(
+                f"Components in '{parent_id}' exceed available width "
+                f"({capacity} columns)."
+            )
+        key = parent_id
+
+
+def place_layout_component(  # noqa: C901
+    layout: Dict[str, Any], component_id: str, placement: "DashboardComponentPlacement"
+) -> None:
+    """Insert or move a leaf component, retaining identity, metadata and chart links.
+
+    Coordinates refer to the destination after detachment. Existing ROW/COLUMN
+    IDs stay stable even when moving their sole child within the same container.
+    Callers validate the tree before entry and rebuild/validate it before saving.
+    """
+    node = layout.get(component_id)
+    if (
+        not node
+        or node.get("type") not in COMPONENT_TYPES
+        or component_id == "HEADER_ID"
+    ):
+        raise ComponentPlacementError(
+            f"Unknown rendered component ID: '{component_id}'."
+        )
+    destination: str | None = None
+    anchor: str | None = None
+    band = node["type"] in {"HEADER", "DIVIDER"}
+    if isinstance(placement.row, str):
+        destination = placement.row
+        if layout.get(destination, {}).get("type") not in {"ROW", "COLUMN"}:
+            raise ComponentPlacementError(f"Unknown ROW or COLUMN ID: '{destination}'.")
+    elif placement.beside is not None:
+        anchor = placement.beside
+        if (
+            anchor == component_id
+            or layout.get(anchor, {}).get("type") not in COMPONENT_TYPES
+            or anchor == "HEADER_ID"
+        ):
+            raise ComponentPlacementError(f"Invalid beside component ID: '{anchor}'.")
+        destination = find_parent_key(layout, anchor)
+        # Bands sit alongside the chart's containing row, never inside it.
+        while band and destination and layout[destination]["type"] == "ROW":
+            anchor = destination
+            destination = find_parent_key(layout, destination)
+        if destination is None:
+            raise ComponentPlacementError("Beside component has no parent container.")
+    section = (
+        _placement_section(layout, placement.target_tab)
+        if destination is None or placement.target_tab is not None
+        else _enclosing_section(layout, destination)
+    )
+    if (
+        destination
+        and placement.target_tab is not None
+        and _enclosing_section(layout, destination) != section
+    ):
+        raise ComponentPlacementError(
+            "Destination row/beside component is outside target_tab."
+        )
+
+    # Preserve a destination container when it is also the source's sole row.
+    remove_component_and_prune(
+        layout, component_id, keep_containers={destination} if destination else None
+    )
+    layout[component_id] = node
+    if destination is None:
+        assert section is not None
+        children = layout.get(section, {}).get("children", [])
+        row_index = placement.row if isinstance(placement.row, int) else len(children)
+        if row_index > len(children):
+            raise ComponentPlacementError("row index exceeds destination child count.")
+        if not band and row_index < len(children):
+            destination = children[row_index]
+            if layout[destination]["type"] != "ROW":
+                raise ComponentPlacementError(
+                    "Selected row index is not a ROW; use a ROW/COLUMN ID or beside."
+                )
+        elif not band:
+            destination = find_next_row_position(layout)
+            layout[destination] = {
+                "id": destination,
+                "type": "ROW",
+                "children": [],
+                "parents": [],
+                "meta": {"background": "BACKGROUND_TRANSPARENT"},
+            }
+            ensure_layout_structure(layout, destination, section)
+        else:
+            ensure_layout_structure(layout, component_id, section)
+            layout[section]["children"].remove(component_id)
+            destination = section
+            # A band's row selector addresses the top-level band position.
+            if placement.row is not None and placement.column is not None:
+                raise ComponentPlacementError(
+                    "For bands specify row or column, not both."
+                )
+            if placement.column is None:
+                layout[destination]["children"].insert(row_index, component_id)
+                _check_component_width(layout, component_id)
+                return
+    children = layout[destination]["children"]
+    index = (
+        children.index(anchor) + (not placement.before) if anchor else placement.column
+    )
+    if index is None:
+        index = len(children)
+    if index > len(children):
+        raise ComponentPlacementError("column index exceeds destination child count.")
+    children.insert(index, component_id)
+    _check_component_width(layout, component_id)

@@ -19,7 +19,7 @@
 Get dashboard layout FastMCP tool
 
 Companion to get_dashboard_info: returns the parsed dashboard layout
-(tabs and chart positions) extracted from position_json. Use this
+(tabs, charts and text components) extracted from position_json. Use this
 when get_dashboard_info's omitted_fields hint indicates position_json
 was stripped and structured layout data is needed for analysis.
 """
@@ -126,7 +126,7 @@ def _scope_layout(
 ) -> DashboardLayout | DashboardError:
     """Project the parsed layout without changing permalink or ancestry context.
 
-    Scoping only ever removes tabs and chart placements from the parsed layout,
+    Scoping only ever removes tabs and component placements from the parsed layout,
     so a scoped response never contains a chart the full layout would not.
     """
     if request.untabbed_only and (request.tabs_only or request.tab is not None):
@@ -145,6 +145,11 @@ def _scope_layout(
             update={
                 "tabs": [],
                 "charts": [chart for chart in layout.charts if chart.tab_id is None],
+                "components": [
+                    component
+                    for component in layout.components
+                    if component.tab_id is None
+                ],
                 "scope": DashboardLayoutScope(untabbed_only=True),
             }
         )
@@ -177,6 +182,7 @@ def _scope_layout(
                 "tabs": [],
                 "tab_tree": _tab_summaries(tabs, children),
                 "charts": [],
+                "components": [],
                 "scope": scope,
             }
         )
@@ -187,6 +193,11 @@ def _scope_layout(
             "tabs": tabs,
             "charts": [
                 chart for chart in layout.charts if chart.tab_id in selected_ids
+            ],
+            "components": [
+                component
+                for component in layout.components
+                if component.tab_id in selected_ids
             ],
             "scope": scope,
         }
@@ -209,7 +220,9 @@ async def get_dashboard_layout(
     """
     Get parsed dashboard layout by ID, UUID, slug, or dashboard permalink.
 
-    Returns the tabs and chart positions extracted from the dashboard's
+    Returns tabs, chart positions, and every rendered CHART/MARKDOWN/HEADER/
+    DIVIDER component (including text, sizes, and row/column coordinates)
+    extracted from the dashboard's
     position_json. get_dashboard_info omits position_json to keep responses
     small; call this tool when you need the structured layout (e.g. to
     explain which charts live under which tab, or to locate a chart by
@@ -221,6 +234,10 @@ async def get_dashboard_layout(
     and chart positions. IDs take precedence; duplicate titles require an ID.
     Combine both options to summarize a subtree. Pass ``untabbed_only=true``
     for charts outside every tab.
+    ``components`` uses layout component IDs (not chart database IDs). Pass
+    those IDs to move_dashboard_component; column_index is the zero-based
+    index in parent_id's children. Unsized bands have null width/height.
+    The reserved dashboard title HEADER_ID is metadata, not a layout tile.
     Parent IDs and tab paths remain relative to the full dashboard, and
     permalink state is preserved unchanged.
 
