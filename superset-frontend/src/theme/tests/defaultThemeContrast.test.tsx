@@ -18,10 +18,18 @@
  */
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { ElementType, Key, ReactElement } from 'react';
+import {
+  ContextType,
+  ElementType,
+  Key,
+  ReactElement,
+  StrictMode,
+  useContext,
+} from 'react';
 import tinycolor from 'tinycolor2';
 import { MemoryRouter } from 'react-router-dom';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { ConfigProvider } from 'antd';
 import { userEvent } from '@superset-ui/core/spec';
 import { Theme } from '@apache-superset/core/theme';
 import { Button } from '@apache-superset/core/components';
@@ -1445,3 +1453,248 @@ test.each(lightSurfaceLinks)(
     ).toBe(true);
   },
 );
+
+// A Superset theme provider sits inside the host application's React tree (an
+// embedding SDK's providers, a dashboard theme under the application theme),
+// and antd replaces the whole `tooltip` configuration object of an ancestor
+// ConfigProvider instead of merging its fields. Everything a caller configured
+// there has to survive the theme provider; only the link-color class the
+// provider owns is its to add, replace or remove.
+const CALLER_TOOLTIP_CLASS = 'caller-tooltip';
+const CALLER_CONTAINER_CLASS = 'caller-tooltip-container';
+const CALLER_SURFACE = '#fffbe6';
+
+// The class the theme provider adds for the link colors. Namespaced so it can
+// be told apart from the caller's classes and removed again; the emotion class
+// that carries the colors shares the `superset-` cache prefix.
+const SPOTLIGHT_LINK_CLASS = 'superset-spotlight-links';
+const SPOTLIGHT_CLASS_PREFIX = 'superset-';
+
+const callerTooltipConfig = {
+  className: CALLER_TOOLTIP_CLASS,
+  classNames: { container: CALLER_CONTAINER_CLASS },
+  styles: { container: { backgroundColor: CALLER_SURFACE } },
+  arrow: false,
+  mouseEnterDelay: 0.3,
+  mouseLeaveDelay: 0.4,
+} as const;
+
+// Both branches of the correction: a theme that gets the class, and one whose
+// Tooltip palette opts out of it.
+const TOOLTIP_BRANCHES: [string, Theme][] = [
+  ['corrected', defaultTheme],
+  ['Tooltip palette opted out', configuredLight],
+];
+
+const openTooltip = (
+  <Tooltip open title={docsLink}>
+    <span>trigger</span>
+  </Tooltip>
+);
+
+const tooltipRootOf = (link: HTMLElement) =>
+  link.closest<HTMLElement>('.ant-tooltip') as HTMLElement;
+
+// The classes this provider owns, read from the class attribute so a class
+// inherited twice is visible (a DOMTokenList collapses repeats).
+const spotlightClassesOf = (root: HTMLElement) =>
+  root.className
+    .split(/\s+/)
+    .filter(name => name.startsWith(SPOTLIGHT_CLASS_PREFIX));
+
+const nestedProvider = (themes: Theme[], ui: ReactElement): ReactElement =>
+  themes.reduceRight((inner, theme) => {
+    const Provider = theme.SupersetThemeProvider;
+    return <Provider>{inner}</Provider>;
+  }, ui);
+
+const withCallerTooltipConfig = (themes: Theme[], ui: ReactElement) =>
+  render(
+    <ConfigProvider tooltip={callerTooltipConfig}>
+      {nestedProvider(themes, ui)}
+    </ConfigProvider>,
+  );
+
+const expectCallerTooltipConfig = (link: HTMLElement) => {
+  const root = tooltipRootOf(link);
+  expect(root.classList.contains(CALLER_TOOLTIP_CLASS)).toBe(true);
+  expect(root.querySelector('.ant-tooltip-arrow')).toBeNull();
+  const container = link.closest<HTMLElement>(
+    '.ant-tooltip-container',
+  ) as HTMLElement;
+  expect(container.classList.contains(CALLER_CONTAINER_CLASS)).toBe(true);
+  expect(container.style.backgroundColor).toBe(
+    tinycolor(CALLER_SURFACE).toRgbString(),
+  );
+};
+
+test.each(TOOLTIP_BRANCHES)(
+  'an ancestor Tooltip configuration survives the theme provider (%s)',
+  async (_name, theme) => {
+    withCallerTooltipConfig([theme], openTooltip);
+    expectCallerTooltipConfig(await screen.findByText(LINK_TEXT));
+  },
+);
+
+test.each(TOOLTIP_BRANCHES)(
+  'an ancestor Tooltip configuration survives three nested themes (%s)',
+  async (_name, theme) => {
+    withCallerTooltipConfig(
+      [defaultTheme, configuredLight, theme],
+      openTooltip,
+    );
+    expectCallerTooltipConfig(await screen.findByText(LINK_TEXT));
+  },
+);
+
+// A behavioral option, not a class: with the configured trigger a bare click
+// opens the tooltip, which antd's default hover trigger does not do.
+test.each(TOOLTIP_BRANCHES)(
+  "an ancestor's Tooltip trigger still opens the tooltip under the theme provider (%s)",
+  async (_name, theme) => {
+    render(
+      <ConfigProvider tooltip={{ trigger: 'click' }}>
+        {nestedProvider(
+          [theme],
+          <Tooltip title={docsLink}>
+            <span>trigger</span>
+          </Tooltip>,
+        )}
+      </ConfigProvider>,
+    );
+    fireEvent.click(screen.getByText('trigger'));
+    expect(await screen.findByText(LINK_TEXT)).toBeInTheDocument();
+  },
+);
+
+test('the link-color class is added next to the caller tooltip classes', async () => {
+  withCallerTooltipConfig([defaultTheme], openTooltip);
+  const root = tooltipRootOf(await screen.findByText(LINK_TEXT));
+  expect(root.classList.contains(CALLER_TOOLTIP_CLASS)).toBe(true);
+  expect(root.classList.contains(SPOTLIGHT_LINK_CLASS)).toBe(true);
+});
+
+test('a nested Tooltip palette removes the inherited link-color class and keeps the caller classes', async () => {
+  withCallerTooltipConfig([defaultTheme, configuredLight], openTooltip);
+  const root = tooltipRootOf(await screen.findByText(LINK_TEXT));
+  expect(spotlightClassesOf(root)).toEqual([]);
+  expect(root.classList.contains(CALLER_TOOLTIP_CLASS)).toBe(true);
+});
+
+// The nested theme's own colors take the place of the inherited class: the
+// inherited one must not be kept beside them (their rules would compete by
+// insertion order, not by owner).
+test('a nested theme replaces the inherited link-color class instead of stacking it', async () => {
+  const { links } = await renderNestedLinks([defaultTheme, darkTheme], false);
+  links.forEach(link => {
+    // The marker class and the emotion class that carries the colors.
+    expect(spotlightClassesOf(tooltipRootOf(link))).toHaveLength(2);
+  });
+  const [outer, inner] = links.map(link => tooltipRootOf(link));
+  expect(spotlightClassesOf(inner)).not.toEqual(spotlightClassesOf(outer));
+});
+
+// Everything else a caller configures on an ancestor ConfigProvider is read
+// from React context by the components below it, so the theme provider must
+// leave the whole configuration in place, not only the tooltip part of it.
+test('the theme provider passes the other ConfigProvider settings through', () => {
+  const getPopupContainer = () => document.body;
+  const getTargetContainer = () => window;
+  const callerSettings = {
+    direction: 'rtl',
+    componentSize: 'small',
+    componentDisabled: true,
+    virtual: false,
+    popupMatchSelectWidth: 300,
+    variant: 'filled',
+    csp: { nonce: 'caller-nonce' },
+    getPopupContainer,
+    getTargetContainer,
+    form: { colon: false },
+    input: { variant: 'borderless' },
+    select: { className: 'caller-select' },
+    button: { className: 'caller-button' },
+    modal: { className: 'caller-modal' },
+    popover: { className: 'caller-popover' },
+    popconfirm: { className: 'caller-popconfirm' },
+    alert: { className: 'caller-alert' },
+    message: { className: 'caller-message' },
+    notification: { className: 'caller-notification' },
+    warning: { strict: false },
+  } as const;
+
+  let seen: ContextType<typeof ConfigProvider.ConfigContext> | undefined;
+  let seenSize: string | undefined;
+  let seenDisabled: boolean | undefined;
+  function Probe() {
+    seen = useContext(ConfigProvider.ConfigContext);
+    const { componentSize, componentDisabled } = ConfigProvider.useConfig();
+    seenSize = componentSize;
+    seenDisabled = componentDisabled;
+    return null;
+  }
+
+  render(
+    <ConfigProvider {...callerSettings}>
+      {nestedProvider([defaultTheme], <Probe />)}
+    </ConfigProvider>,
+  );
+
+  expect(seenSize).toBe('small');
+  expect(seenDisabled).toBe(true);
+  const inherited = seen as Record<string, unknown>;
+  (Object.keys(callerSettings) as (keyof typeof callerSettings)[]).forEach(
+    key => {
+      if (key === 'componentSize' || key === 'componentDisabled') {
+        return;
+      }
+      expect(inherited[key]).toEqual(callerSettings[key]);
+    },
+  );
+});
+
+// A caller's locale reaches the components through the locale context, which
+// this layer leaves alone; its copy in the antd configuration arrives intact
+// too (antd marks a nested provider's locale as present with `exist`).
+test('an ancestor locale survives the theme provider', () => {
+  const locale = {
+    locale: 'caller',
+    Table: { filterTitle: 'Caller filter' },
+    Empty: { description: 'Caller empty' },
+  };
+  let seen: ContextType<typeof ConfigProvider.ConfigContext> | undefined;
+  function Probe() {
+    seen = useContext(ConfigProvider.ConfigContext);
+    return null;
+  }
+  render(
+    <ConfigProvider locale={locale}>
+      {nestedProvider([defaultTheme], <Probe />)}
+    </ConfigProvider>,
+  );
+  expect(seen?.locale).toMatchObject(locale);
+});
+
+// A caller's text direction has to reach the tooltips too (antd marks the
+// tooltip root with it).
+test('an ancestor text direction still reaches the tooltip', async () => {
+  render(
+    <ConfigProvider direction="rtl">
+      {nestedProvider([defaultTheme], openTooltip)}
+    </ConfigProvider>,
+  );
+  const root = tooltipRootOf(await screen.findByText(LINK_TEXT));
+  expect(root.classList.contains('ant-tooltip-rtl')).toBe(true);
+});
+
+// Strict mode mounts and renders twice; the class must not be duplicated.
+test('the link-color class is applied once in strict mode', async () => {
+  render(
+    <StrictMode>{nestedProvider([defaultTheme], openTooltip)}</StrictMode>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(spotlightClassesOf(tooltipRootOf(link))).toHaveLength(2);
+  expect(linkOnSurface(defaultTheme, link)).toBeGreaterThanOrEqual(
+    LINK_CONTRAST,
+  );
+});
