@@ -201,3 +201,13 @@ test('isNameTaken folds non-ASCII case like the server', () => {
   expect(isNameTaken(views, 'STRASSE')).toBe(true);
   expect(isNameTaken(views, 'STRASSE', 'view-1')).toBe(false);
 });
+
+test('isNameTaken keeps dotless i distinct from I like the server', () => {
+  // Python: 'ı'.casefold() != 'I'.casefold(), so the server accepts both.
+  expect(isNameTaken([{ ...view({}), name: 'I' }], 'ı')).toBe(false);
+  expect(isNameTaken([{ ...view({}), name: 'ı' }], 'I')).toBe(false);
+  expect(isNameTaken([{ ...view({}), name: 'ı' }], 'ı')).toBe(true);
+  expect(isNameTaken([{ ...view({}), name: 'I' }], 'i')).toBe(true);
+  expect(isNameTaken([{ ...view({}), name: 'Straße' }], 'STRASSE')).toBe(true);
+  expect(isNameTaken([{ ...view({}), name: 'Σ' }], 'ς')).toBe(true);
+});

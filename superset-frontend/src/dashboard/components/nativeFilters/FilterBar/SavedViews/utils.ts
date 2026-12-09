@@ -152,9 +152,13 @@ export const formatSkippedValues = (values: unknown[]): string =>
     .join(', ');
 
 // Approximates Python's str.casefold(), which the server uses for names
-// ("Straße" and "STRASSE" are the same name).
+// ("Straße" and "STRASSE" are the same name). Locale-insensitive, folding one
+// character at a time so context rules (final sigma) never apply. The dotless
+// "ı" is kept as is: upper-casing it gives "I", but casefold leaves it alone.
 const foldName = (name: string): string =>
-  name.trim().toUpperCase().toLowerCase();
+  Array.from(name.trim())
+    .map(char => (char === 'ı' ? char : char.toUpperCase().toLowerCase()))
+    .join('');
 
 export const isNameTaken = (
   views: SavedView[],
