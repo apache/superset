@@ -117,7 +117,9 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
 
 @pytest.mark.parametrize("tool", ["duplicate", "update"])
 @pytest.mark.parametrize("save", [False, True])
-@pytest.mark.parametrize("shape", ["xy", "mixed", "inherited", "same_label_sql"])
+@pytest.mark.parametrize(
+    "shape", ["xy", "mixed", "inherited", "same_label_sql", "geographic"]
+)
 async def test_metric_tool_real_validation(
     metric_tool_env: dict[str, Any],
     tool: str,
@@ -137,7 +139,7 @@ async def test_metric_tool_real_validation(
     replacements = [
         {"old": "old_primary", "new": {"name": "revenue", "saved_metric": True}}
     ]
-    if shape != "xy":
+    if shape not in {"xy", "geographic"}:
         native["viz_type"] = "mixed_timeseries"
         replacements[0]["query"] = "A"
         if shape != "inherited":
@@ -154,6 +156,15 @@ async def test_metric_tool_real_validation(
             replacements, ["SUM(sales)", "AVG(sales)"], strict=True
         ):
             entry["new"] = {"sql_expression": expression, "label": "Value"}
+    if shape == "geographic":
+        native = {
+            "viz_type": "deck_scatter",
+            "datasource": "22__table",
+            "mcp_geographic": True,
+            "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
+            "point_radius_fixed": {"type": "metric", "value": "old_primary"},
+            "unknown_control": {"keep": True},
+        }
     env["source"].viz_type = native["viz_type"]
     env["source"].params = json.dumps(native)
     before = env["source"].params
@@ -189,12 +200,15 @@ async def test_metric_tool_real_validation(
             else env["preview"].call_args.args[1]
         )
     assert candidate["unknown_control"] == native["unknown_control"]
-    if shape == "same_label_sql":
+    if shape == "geographic":
+        assert candidate["point_radius_fixed"] == {"type": "metric", "value": "Revenue"}
+        assert candidate["spatial"] == native["spatial"]
+    elif shape == "same_label_sql":
         assert candidate["metrics"][0]["sqlExpression"] == "SUM(sales)"
         assert candidate["metrics_b"][0]["sqlExpression"] == "AVG(sales)"
     else:
         assert candidate["metrics"] == ["Revenue"]
-        if shape != "xy":
+        if shape not in {"xy", "geographic"}:
             assert candidate["metrics_b"] == ["Revenue"]
     assert env["source"].params == before
 

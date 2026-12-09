@@ -307,3 +307,73 @@ def test_patch_validation_checks_new_and_retained_roles(
     assert (error is not None) is (invalid is not None)
     assert compile_chart.call_count == (0 if invalid else 1)
     assert native == before
+
+
+@pytest.mark.parametrize(
+    "radius",
+    [
+        {"type": "metric", "value": "old"},
+        "old",
+        {"type": "fix", "value": 100},
+        "100",
+    ],
+)
+def test_geographic_radius_slots(radius: Any) -> None:
+    """Only metric-backed radius controls participate, including native legacy refs."""
+    source = {
+        "viz_type": "deck_scatter",
+        "mcp_geographic": True,
+        "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
+        "point_radius_fixed": radius,
+    }
+    before = deepcopy(source)
+    metric_backed = (
+        radius == "old" or isinstance(radius, dict) and radius["type"] == "metric"
+    )
+    if metric_backed:
+        candidate, _ = replace_native_metrics(source, [swap("old", "new")])
+        assert [slot.metric for slot in metric_slots(candidate)] == ["new"]
+    else:
+        assert metric_slots(source) == []
+        with pytest.raises(ValueError, match="no active metric"):
+            replace_native_metrics(source, [swap("old", "new")])
+    assert source == before
+
+
+def test_same_query_ambiguity_guidance() -> None:
+    """A query selector cannot resolve duplicate roles within one query."""
+    with pytest.raises(ValueError, match="full config") as error:
+        replace_native_metrics(
+            {
+                "viz_type": "table",
+                "query_mode": "aggregate",
+                "metrics": ["old"],
+                "percent_metrics": ["old"],
+            },
+            [swap("old", "new")],
+        )
+    assert "specify query A/B" not in str(error.value)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_secondary_warning_names_actual_control(explicit: bool) -> None:
+    """Inherited controls have no fictional suffixed path in warnings."""
+    source = {
+        "viz_type": "mixed_timeseries",
+        "metrics": ["old"],
+        "series_limit_metric": "old",
+    }
+    if explicit:
+        source["series_limit_metric_b"] = "old"
+    _, warnings = replace_native_metrics(source, [swap("old", "new", "B")])
+    assert any(
+        (
+            "series_limit_metric_b"
+            if explicit
+            else "series_limit_metric (inherited by Query B)"
+        )
+        in warning
+        for warning in warnings
+    )
+    if not explicit:
+        assert all("series_limit_metric_b" not in warning for warning in warnings)

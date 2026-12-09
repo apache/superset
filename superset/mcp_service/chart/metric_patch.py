@@ -46,6 +46,7 @@ class MetricSlot:
     key: str
     index: int | None
     metric: Any
+    path: tuple[str, ...] = ()
 
 
 def metric_slots(form_data: dict[str, Any]) -> list[MetricSlot]:
@@ -80,6 +81,13 @@ def metric_slots(form_data: dict[str, Any]) -> list[MetricSlot]:
             )
             names.append(name)
         probe[key] = names if isinstance(value, list) else names[0]
+    for path in plugin.nested_metric_paths(form_data):
+        parent = probe
+        for part in path[:-1]:
+            parent = parent[part]
+        name = f"__mcp_metric_slot_{len(slots)}__"
+        slots[name] = MetricSlot(path[0], None, parent[path[-1]], path)
+        parent[path[-1]] = name
     queries = plugin.build_query_dicts(
         probe, viz_type=viz_type, engine="", row_limit=None, order_desc=None
     )
@@ -123,8 +131,19 @@ def _setting_references(value: Any) -> set[str]:
     return set()
 
 
-def _reference_warnings(state: dict[str, Any], old: str, suffix: str) -> list[str]:
+def _reference_warnings(
+    state: dict[str, Any], old: str, suffix: str, original: dict[str, Any]
+) -> list[str]:
     """Name retained ranking, sorting and formatting references; never rewrite them."""
+
+    def source_path(key: str) -> str:
+        """Identify an actual saved control, including inherited Query B state."""
+        return (
+            key + suffix
+            if not suffix or key + suffix in original
+            else key + " (inherited by Query B)"
+        )
+
     paths = []
     for key in (
         "orderby",
@@ -134,14 +153,14 @@ def _reference_warnings(state: dict[str, Any], old: str, suffix: str) -> list[st
         "x_axis_sort",
     ):
         if old in _setting_references(state.get(key)):
-            paths.append(f"{key}{suffix}")
+            paths.append(source_path(key))
     if old in (state.get("column_config") or {}):
-        paths.append(f"column_config{suffix}.{old}")
+        paths.append(f"{source_path('column_config')}.{old}")
     for index, rule in enumerate(state.get("conditional_formatting") or []):
         if isinstance(rule, dict) and any(
             rule.get(key) == old for key in ("column", "metric")
         ):
-            paths.append(f"conditional_formatting{suffix}[{index}]")
+            paths.append(f"{source_path('conditional_formatting')}[{index}]")
     return [
         f"{path} still references {old}; review it with a full config or in Explore."
         for path in paths
@@ -174,9 +193,18 @@ def replace_native_metrics(  # noqa: C901
             if get_metric_name(slot.metric) == replacement.old
         ]
         if len(matches) != 1:
+            query_disambiguates = len(matches) > 1 and len(
+                {query for query, _ in matches}
+            ) == len(matches)
+            guidance = (
+                "specify query A/B to select one query."
+                if query_disambiguates
+                else "use an exact name; use a full config to edit ambiguous "
+                "roles within one query."
+            )
             raise MCPValidationError(
                 f"Metric {replacement.old!r} matched {len(matches)} active slots; "
-                "use an exact name and specify query A/B when ambiguous."
+                + guidance
             )
         query, slot = matches[0]
         identity = (query, slot.key, slot.index)
@@ -218,11 +246,18 @@ def replace_native_metrics(  # noqa: C901
         if "B" in states and f"{key}_b" not in candidate:
             candidate[f"{key}_b"] = deepcopy(states["B"].get(key))
         destination = key + suffix
-        if index is None:
+        if slot.path:
+            parent = candidate
+            for part in slot.path[:-1]:
+                parent = parent[part]
+            parent[slot.path[-1]] = deepcopy(new)
+        elif index is None:
             candidate[destination] = deepcopy(new)
         else:
             candidate[destination][index] = deepcopy(new)
         warnings.extend(
-            _reference_warnings(states[query], get_metric_name(slot.metric), suffix)
+            _reference_warnings(
+                states[query], get_metric_name(slot.metric), suffix, form_data
+            )
         )
     return candidate, list(dict.fromkeys(warnings))

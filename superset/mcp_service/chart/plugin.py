@@ -198,6 +198,12 @@ class ChartTypePlugin(Protocol):
         """
         ...
 
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose plugin-owned native metric controls outside shared query aliases."""
+        ...
+
     def normalize_column_refs(
         self,
         config: Any,
@@ -599,6 +605,12 @@ class BaseChartPlugin:
         dataset_id: int | str | None = None,
     ) -> ChartGenerationError | None:
         return None
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Shared top-level aliases cover plugins without nested metric controls."""
+        return []
 
     def normalize_column_refs(
         self,
