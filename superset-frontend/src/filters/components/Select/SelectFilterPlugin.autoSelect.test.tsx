@@ -605,3 +605,22 @@ test('a shared automatic selection does not claim to be the only option when sev
   expect(screen.queryByText(AUTO_SELECTED_HINT)).not.toBeInTheDocument();
   expect(screen.getByText('Value A')).toBeInTheDocument();
 });
+
+test.each([false, true])(
+  'an MCP-enabled filter with an unset default auto-selects (required: %s)',
+  async enableEmptyFilter => {
+    const setDataMask = jest.fn();
+    // manage_native_filters emits this unset filterState when auto-select is
+    // enabled without a default, even if its previous default was null.
+    renderPlugin(
+      buildProps({
+        filterState: {},
+        formData: { defaultValue: null, enableEmptyFilter },
+        setDataMask,
+      }),
+    );
+    await waitFor(() =>
+      expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A'])),
+    );
+  },
+);

@@ -401,7 +401,12 @@ const FilterBar: FC<FiltersBarProps> = ({
           resolvesAppliedReseed ||
           isAutoSelectedOnLoad ||
           isAutoSelectEvaluatedOnLoad ||
-          (appliedDataMask?.filterState?.value !== undefined &&
+          (!(
+            autoSelectEnabled &&
+            dataMask.filterState?.autoSelectEvaluated &&
+            incomingValue === null
+          ) &&
+            appliedDataMask?.filterState?.value !== undefined &&
             dataMask.filterState?.value !== undefined &&
             isEqual(
               appliedDataMask.filterState.value,
@@ -431,6 +436,17 @@ const FilterBar: FC<FiltersBarProps> = ({
                 },
               }
             : dataMask;
+          // Completing the initial evaluation is not a viewer applying an
+          // empty required filter. Publish the marker without its 1 = 0
+          // predicate; keep that predicate staged until Apply is clicked.
+          if (
+            isAutoSelectEvaluatedOnLoad &&
+            !isAutoSelectedOnLoad &&
+            !resolvesAppliedReseed
+          ) {
+            dataMaskForRedux.extraFormData =
+              appliedDataMask?.extraFormData ?? {};
+          }
           dispatch(updateDataMask(filter.id, dataMaskForRedux));
         }
 

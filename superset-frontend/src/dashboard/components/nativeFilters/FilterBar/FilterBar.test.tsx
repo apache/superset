@@ -3227,11 +3227,13 @@ const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';
 function setupAutoSelectCascade({
   childValue,
   childAutoSelected = false,
+  required = false,
   parentValue = ['USA'],
   citiesByCountry,
 }: {
   childValue: unknown;
   childAutoSelected?: boolean;
+  required?: boolean;
   parentValue?: string[];
   citiesByCountry: Record<string, string[] | Promise<string[]>>;
 }) {
@@ -3278,7 +3280,7 @@ function setupAutoSelectCascade({
     filterType: 'filter_select',
     targets: [{ datasetId: 7, column: { name: 'city' } }],
     cascadeParentIds: [parentId],
-    controlValues: { autoSelectSingleValue: true },
+    controlValues: { autoSelectSingleValue: true, enableEmptyFilter: required },
     chartsInScope: [18],
   });
   const childMask = createDataMask(
@@ -3694,3 +3696,41 @@ test.each([[['Champaign', 'Urbana']], [[]]])(
     expect(appliedChildState(store)?.filterState?.autoSelected).toBeUndefined();
   },
 );
+
+test('a required auto-select filter with several options stays unfiltered until Apply', async () => {
+  const store = setupAutoSelectCascade({
+    childValue: undefined,
+    required: true,
+    citiesByCountry: { USA: ['Champaign', 'Urbana'] },
+  });
+  await act(async () => jest.advanceTimersByTime(1000));
+  await waitFor(() =>
+    expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
+      true,
+    ),
+  );
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  // An empty required filter cannot be applied. Selecting a valid option
+  // remains staged until the viewer applies it.
+  expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+  const childItem = screen
+    .getByText('Auto City')
+    .closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.click(within(childItem).getByRole('combobox'));
+  });
+  const option = await screen.findByText('Champaign');
+  await act(async () => {
+    await userEvent.click(option);
+    jest.advanceTimersByTime(1000);
+  });
+  expect(appliedChildState(store)?.extraFormData).toEqual({});
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+    jest.advanceTimersByTime(1000);
+  });
+  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['Champaign'] },
+  ]);
+});

@@ -338,3 +338,54 @@ test('auto-select holds chart initialization until evaluated with a timeout fall
   fallback.unmount();
   jest.useRealTimers();
 });
+
+test.each([
+  ['Apply while pending', true],
+  ['opening a deferred child tab', undefined],
+])(
+  '%s does not restore the initial dashboard hold or its error after load',
+  (_scenario, autoSelectEvaluated) => {
+    jest.useFakeTimers();
+    const id = 'NATIVE_FILTER-auto';
+    let dataMask: DataMaskStateWithId = {
+      [id]: { id, filterState: { value: ['Only'], autoSelectEvaluated: true } },
+    };
+    const state = {
+      dashboardInfo: {
+        dash_edit_perm: false,
+        metadata: {
+          native_filter_configuration: [
+            {
+              id,
+              name: 'Auto',
+              filterType: 'filter_select',
+              controlValues: { autoSelectSingleValue: true },
+            },
+          ],
+        },
+      },
+      dashboardState: {},
+      nativeFilters: { filters: {} },
+    };
+    (useSelector as jest.Mock).mockImplementation(
+      (selector: (value: object) => unknown) =>
+        selector({ ...state, dataMask }),
+    );
+    const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+    expect(result.current.showDashboard).toBe(true);
+    dataMask = {
+      [id]: {
+        id,
+        filterState: { autoSelectPending: true, autoSelectEvaluated },
+      },
+    };
+    rerender();
+    expect(result.current.showDashboard).toBe(true);
+    expect(result.current.missingInitialFilters).toEqual([]);
+    expect(jest.getTimerCount()).toBe(0);
+    act(() => jest.advanceTimersByTime(30000));
+    expect(result.current.missingInitialFilters).toEqual([]);
+    unmount();
+    jest.useRealTimers();
+  },
+);

@@ -105,23 +105,27 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
   );
   const hasPendingAutoSelect = pendingAutoSelectFilters.length > 0;
   useEffect(() => {
-    if (!hasPendingAutoSelect || autoSelectTimedOut) return undefined;
+    if (isInitialized || !hasPendingAutoSelect || autoSelectTimedOut)
+      return undefined;
     // A failed or invisible option loader must not block charts indefinitely.
     const timer = setTimeout(() => setAutoSelectTimedOut(true), 30000);
     return () => clearTimeout(timer);
-  }, [hasPendingAutoSelect, autoSelectTimedOut]);
+  }, [isInitialized, hasPendingAutoSelect, autoSelectTimedOut]);
 
   const missingInitialFilters = useMemo(
     () =>
-      [
-        ...requiredFirstFilter.filter(
-          ({ id }) => dataMask[id]?.filterState?.value === undefined,
-        ),
-        ...(autoSelectTimedOut ? [] : pendingAutoSelectFilters),
-      ]
-        .map(({ name }) => name)
-        .filter((name): name is string => name !== undefined),
+      isInitialized
+        ? []
+        : [
+            ...requiredFirstFilter.filter(
+              ({ id }) => dataMask[id]?.filterState?.value === undefined,
+            ),
+            ...(autoSelectTimedOut ? [] : pendingAutoSelectFilters),
+          ]
+            .map(({ name }) => name)
+            .filter((name): name is string => name !== undefined),
     [
+      isInitialized,
       requiredFirstFilter,
       dataMask,
       autoSelectTimedOut,

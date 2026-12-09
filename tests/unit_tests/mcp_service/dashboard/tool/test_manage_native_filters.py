@@ -3702,3 +3702,65 @@ async def test_add_auto_select_single_value(mcp_server: object) -> None:
     config = captured["payload"]["modified"][0]
     assert config["controlValues"]["autoSelectSingleValue"] is True
     assert "value" not in config["defaultDataMask"]["filterState"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("required", [False, True])
+async def test_enable_auto_select_drops_unset_mcp_default(
+    mcp_server: object, required: bool
+) -> None:
+    """Enabling auto-select replaces an MCP-created None default with unset state."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["defaultDataMask"] = {"filterState": {"value": None}, "extraFormData": {}}
+    existing["controlValues"]["enableEmptyFilter"] = required
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": True}
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+    assert existing["defaultDataMask"]["filterState"]["value"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enable_empty_filter", [False, True])
+async def test_enable_auto_select_with_required_control(
+    mcp_server: object, enable_empty_filter: bool
+) -> None:
+    """Changing required semantics must not turn an absent default into a clear."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    config = await _update_existing(
+        mcp_server,
+        existing,
+        {
+            "auto_select_single_value": True,
+            "enable_empty_filter": enable_empty_filter,
+        },
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("default_value", [[], ["West"]])
+async def test_enable_auto_select_preserves_explicit_default(
+    mcp_server: object, default_value: list[str]
+) -> None:
+    """Opting in must not replace an explicitly configured default or clear."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["enableEmptyFilter"] = True
+    config = await _update_existing(
+        mcp_server,
+        existing,
+        {"auto_select_single_value": True, "default_value": default_value},
+    )
+    assert config["defaultDataMask"]["filterState"]["value"] == default_value
+
+
+@pytest.mark.asyncio
+async def test_required_update_preserves_unset_auto_select_default(
+    mcp_server: object,
+) -> None:
+    """A required-control update retains the enabled filter's unset default."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["autoSelectSingleValue"] = True
+    existing["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
+    config = await _update_existing(mcp_server, existing, {"enable_empty_filter": True})
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
