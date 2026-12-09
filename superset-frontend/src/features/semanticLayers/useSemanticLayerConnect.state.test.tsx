@@ -25,7 +25,7 @@ import {
   render,
   screen,
 } from 'spec/helpers/testing-library';
-import SemanticLayerConnectHarness from './testHarness';
+import SemanticLayerSetup from './testHarness';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
@@ -103,7 +103,7 @@ async function setup(
       }) as never,
   );
   post.mockResolvedValue({ json: { result: configSchema } } as never);
-  const view = render(<SemanticLayerConnectHarness {...props} />);
+  const view = render(<SemanticLayerSetup {...props} />);
   await settle();
   expect(screen.getByLabelText('Warehouse')).toBeInTheDocument();
   return view;
@@ -217,9 +217,7 @@ test('Back resets configuration even with a pending field notification', async (
     json: { result: [{ id: 'example', name: 'Example' }] },
   } as never);
   post.mockResolvedValue({ json: { result: schema } } as never);
-  render(
-    <SemanticLayerConnectHarness {...props} semanticLayerUuid={undefined} />,
-  );
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   await settle();
   fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await settle();
@@ -298,9 +296,9 @@ test('close and reopen hydrate the saved configuration, not unsaved secret edits
   });
   change('Password', 'unsaved');
   await settle();
-  view.rerender(<SemanticLayerConnectHarness {...props} show={false} />);
+  view.rerender(<SemanticLayerSetup {...props} show={false} />);
   await settle();
-  view.rerender(<SemanticLayerConnectHarness {...props} />);
+  view.rerender(<SemanticLayerSetup {...props} />);
   await settle();
   await save({ account: 'initial', warehouse: 'wh', password: 'XXXXXXXXXX' });
 });
@@ -396,7 +394,7 @@ test('close resets configuration with a pending field notification', async () =>
   } as never);
   post.mockResolvedValue({ json: { result: schema } } as never);
   const addProps = { ...props, semanticLayerUuid: undefined };
-  const view = render(<SemanticLayerConnectHarness {...addProps} />);
+  const view = render(<SemanticLayerSetup {...addProps} />);
   const add = async () => {
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Example' }));
@@ -404,9 +402,9 @@ test('close resets configuration with a pending field notification', async () =>
   };
   await add();
   change('Password', 'discarded');
-  view.rerender(<SemanticLayerConnectHarness {...addProps} show={false} />);
+  view.rerender(<SemanticLayerSetup {...addProps} show={false} />);
   await settle();
-  view.rerender(<SemanticLayerConnectHarness {...addProps} />);
+  view.rerender(<SemanticLayerSetup {...addProps} />);
   await add();
   expect(screen.getByLabelText('Password')).toHaveValue('');
 });
@@ -486,9 +484,7 @@ test('create mode still clears dependent selections on a real edit after backfil
       },
     },
   } as never);
-  render(
-    <SemanticLayerConnectHarness {...props} semanticLayerUuid={undefined} />,
-  );
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
   await settle();
   fireEvent.click(screen.getByRole('button', { name: 'Example' }));
   await settle();
