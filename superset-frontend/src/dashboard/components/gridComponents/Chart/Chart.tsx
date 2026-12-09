@@ -606,7 +606,7 @@ const Chart = (props: ChartProps) => {
     async (
       format: string,
       isFullCSV: boolean,
-      isPivot = false,
+      isPivot: boolean,
       customFilename?: string,
     ) => {
       const logAction =

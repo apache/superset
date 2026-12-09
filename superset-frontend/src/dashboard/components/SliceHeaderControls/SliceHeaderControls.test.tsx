@@ -64,6 +64,7 @@ const createProps = (viz_type = VizType.Sunburst) =>
     exportFullCSV: jest.fn(),
     exportXLSX: jest.fn(),
     exportFullXLSX: jest.fn(),
+    exportPivotCSV: jest.fn(),
     exportPivotExcel: jest.fn(),
     forceRefresh: jest.fn(),
     handleToggleFullSize: jest.fn(),
@@ -477,6 +478,19 @@ test('Should export to pivoted Excel if report is pivot table', async () => {
     '#chart-id-371 .pvtTable',
     props.slice.slice_name,
   );
+});
+
+test('Should pass the custom download filename to the pivoted CSV export', async () => {
+  const props = createProps(VizType.PivotTable);
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.type(
+    await screen.findByTestId('download-filename-input'),
+    'pivot report',
+  );
+  await userEvent.click(await screen.findByText('Export to Pivoted .CSV'));
+  expect(props.exportPivotCSV).toHaveBeenCalledWith(371, 'pivotreport');
 });
 
 test('Should "Show chart description"', async () => {
