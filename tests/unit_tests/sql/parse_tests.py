@@ -7614,6 +7614,115 @@ def test_read_only_analytics(engine: str, sql: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("sql", "read_only"),
+    [
+        ("SELECT pkg.fn FROM dual", False),
+        ("SELECT app.pkg.fn FROM dual", False),
+        ("SELECT fn FROM dual", False),
+        ("SELECT fn FROM orders o", False),
+        ("SELECT other.orders.amount FROM sales.orders", False),
+        ("SELECT sales.o.amount FROM sales.orders o", False),
+        ("SELECT orders.amount FROM sales.orders o", False),
+        ("SELECT orders.amount FROM sales.orders", True),
+        ("SELECT sales.orders.amount FROM sales.orders", True),
+        ("SELECT o.amount FROM sales.orders o", True),
+        (
+            "SELECT sales.orders.amount, history.orders.amount FROM sales.orders "
+            "JOIN history.orders ON sales.orders.id = history.orders.id",
+            True,
+        ),
+        ("SELECT (o.record_value).field_name FROM orders o", True),
+        ('SELECT "Sales"."Orders"."Amount" FROM "Sales"."Orders"', True),
+        ('SELECT sales."Orders"."Amount" FROM "Sales"."Orders"', False),
+        ('SELECT "o".amount FROM orders "o"', True),
+        ('SELECT o.amount FROM orders "o"', False),
+        ('SELECT o.amount FROM orders "O"', True),
+        ('SELECT "Order.Items".amount FROM orders "Order.Items"', True),
+        ("SELECT STRASSE.amount FROM orders straße", False),
+        (
+            "SELECT SYSDATE, USER, ROWNUM, UID, DBTIMEZONE, SESSIONTIMEZONE FROM dual",
+            True,
+        ),
+        ('SELECT "user", "rownum" FROM dual', False),
+        ('SELECT "USER" FROM dual', False),
+        ("SELECT object_id FROM dual", False),
+        ("SELECT o.object_id FROM report_objects o", True),
+        ("SELECT o.amount AS total FROM orders o ORDER BY total", True),
+        ('SELECT o.amount AS "Total" FROM orders o ORDER BY total', False),
+        ("SELECT total AS total FROM orders o", False),
+        ("SELECT 'TOTAL' FROM dual ORDER BY total", False),
+        ("WITH t AS (SELECT 'TOTAL' FROM dual) SELECT total FROM t", False),
+        (
+            "SELECT o.amount FROM orders o WHERE EXISTS "
+            "(SELECT 1 FROM items i WHERE i.id = o.id)",
+            True,
+        ),
+        (
+            "SELECT (SELECT i.x FROM inner_tbl i WHERE i.id = o.id) FROM outer_tbl o",
+            True,
+        ),
+        (
+            "SELECT sales.orders.amount FROM sales.orders WHERE EXISTS "
+            "(SELECT 1 FROM history.orders WHERE history.orders.id = sales.orders.id)",
+            True,
+        ),
+        (
+            "SELECT i.amount FROM orders o WHERE EXISTS (SELECT 1 FROM items i)",
+            False,
+        ),
+        (
+            "WITH totals(amount) AS (SELECT 1 FROM dual) "
+            "SELECT totals.amount, amount, totals.* FROM totals",
+            True,
+        ),
+        (
+            'WITH "Totals" AS (SELECT 1 AS "Amount" FROM dual) '
+            'SELECT "Totals"."Amount" FROM "Totals"',
+            True,
+        ),
+        (
+            'WITH "Totals" AS (SELECT 1 AS "Amount" FROM dual) '
+            'SELECT "Totals".amount FROM "Totals"',
+            False,
+        ),
+        ("WITH t AS (SELECT 1 AS x FROM dual) SELECT t.x FROM dual", False),
+        ("SELECT * FROM (SELECT sub.x FROM orders sub)", True),
+        ("SELECT v.amount FROM (SELECT 1 AS amount FROM dual) v", True),
+        ("SELECT v.amount FROM (SELECT o.* FROM orders o) v", True),
+        ("SELECT v.amount FROM (SELECT 1 AS id FROM dual) v", False),
+        (
+            "SELECT * FROM orders o, (SELECT o.amount AS x FROM dual) v",
+            False,
+        ),
+        (
+            "SELECT v.x FROM orders o CROSS APPLY (SELECT o.amount AS x FROM dual) v",
+            True,
+        ),
+        (
+            "SELECT v.x FROM orders o "
+            "CROSS APPLY (SELECT i.amount AS x FROM dual) v, items i",
+            False,
+        ),
+        (
+            "SELECT 1 FROM orders o WHERE EXISTS "
+            "(WITH c AS (SELECT o.amount AS n FROM dual) SELECT c.n FROM c)",
+            False,
+        ),
+        ("SELECT o.amount FROM orders o, items o", False),
+        ("VALUES (unbound_value)", False),
+        ("1 = 1 UNION ALL SELECT 1", False),
+        ("SELECT 1 AS n FROM dual UNION ALL SELECT 2 FROM dual ORDER BY n", True),
+    ],
+)
+def test_oracle_read_only_column_resolution(sql: str, read_only: bool) -> None:
+    script = SQLScript(sql, "oracle")
+    formatted = script.format()
+    assert script.is_read_only() is read_only
+    assert script.format() == formatted
+    assert SQLScript(formatted, "oracle").is_read_only() is read_only
+
+
+@pytest.mark.parametrize(
     "engine,sql",
     [
         ("mssql", "INSERT INTO sample (amount) VALUES (1)"),

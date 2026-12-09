@@ -313,6 +313,9 @@ request and rejects multi-statement scripts even when every statement is a
 `SELECT`. These requests skip the SQL result cache so the executor checks the
 current query mutator's output on every run.
 
+With `read_only=True` on Oracle, qualify physical columns with their table name
+or alias to distinguish them from zero-argument functions.
+
 During a rolling upgrade, a worker from before read-only support marks a
 read-only job as failed. Upgrade workers before enabling the option if these
 jobs need to run without interruption.

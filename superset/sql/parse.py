@@ -1386,6 +1386,112 @@ def _call_path(node: exp.Expression) -> list[str]:
     return names
 
 
+_OracleSources = dict[tuple[str, ...], exp.Table | Scope | None]
+# SQLGlot represents these Oracle built-ins as columns. Object-table
+# pseudocolumns still need a source because they depend on the type of the table.
+_ORACLE_BARE_READ_NAMES = {
+    "DBTIMEZONE",
+    "LEVEL",
+    "ROWID",
+    "ROWNUM",
+    "SESSIONTIMEZONE",
+    "UID",
+    "USER",
+}
+
+
+def _oracle_select_names(query: exp.Expression) -> set[str]:
+    """Only a column or alias declares a name; a literal's text is not its name."""
+    if not isinstance(query, exp.Query):
+        return set()
+    return {
+        identifier.name
+        for projection in query.selects
+        if (identifier := _oracle_output_identifier(projection)) is not None
+    }
+
+
+def _oracle_read_sources(scope: Scope, outer: _OracleSources) -> _OracleSources:
+    """Index FROM items by their visible qualifier; a duplicate alias is ambiguous."""
+    local: _OracleSources = {}
+    for name, ref in scope.references:
+        if isinstance(ref, exp.Table) and ref.db and not ref.alias:
+            local[tuple(part.name for part in ref.parts)] = ref
+        local[(name,)] = None if (name,) in local else scope.sources.get(name)
+    if scope.is_subquery or scope.is_set_operation:
+        return outer | local
+    # LATERAL can see earlier FROM items. CTEs and ordinary inline views are isolated.
+    return {
+        path: source
+        for path, source in outer.items()
+        if source is not None and scope.lateral_sources.get(path[-1]) is source
+    } | local
+
+
+def _oracle_read_bindings(
+    sources: _OracleSources,
+) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
+    """Collect table qualifiers and the paths of explicitly projected columns."""
+    tables: set[tuple[str, ...]] = set()
+    columns: set[tuple[str, ...]] = set()
+    for path, source in sources.items():
+        if isinstance(source, exp.Table):
+            tables.add(path)
+        elif isinstance(source, Scope):
+            query = source.expression
+            if isinstance(query, exp.Lateral) and isinstance(query.this, exp.Query):
+                query = query.this
+            for name in source.outer_columns or _oracle_select_names(query):
+                columns.add((name,))
+                columns.add((*path, name))
+            if not source.outer_columns and query.is_star:
+                tables.add(path)
+    return tables, columns
+
+
+def _oracle_read_only_columns(expression: exp.Expression) -> bool:
+    """Require a visible source for names that could invoke a no-argument routine.
+
+    Without catalog metadata an unqualified physical column is ambiguous.
+    Match its qualifier to a FROM item, or its bare name to a projection.
+    """
+    query = expression.copy()
+    for identifier in query.find_all(exp.Identifier):
+        identifier.set("this", _cte_name_key(identifier, Dialects.ORACLE))
+
+    unchecked = {id(column) for column in query.find_all(exp.Column)}
+    bindings: dict[Scope | None, _OracleSources] = {}
+    try:
+        for scope in reversed(traverse_scope(query)):  # visit parents before children
+            sources = _oracle_read_sources(scope, bindings.get(scope.parent, {}))
+            bindings[scope] = sources
+            tables, columns = _oracle_read_bindings(sources)
+            output_names = _oracle_select_names(scope.expression)
+            for column in scope.find_all(exp.Column):
+                path = tuple(part.name for part in column.parts)
+                if not (
+                    path in columns
+                    or path[:-1] in tables
+                    or (column.is_star and sources.get(path[:-1]) is not None)
+                    or (
+                        not column.table
+                        and not column.this.quoted
+                        and column.name in _ORACLE_BARE_READ_NAMES
+                    )
+                    or (
+                        not column.table
+                        and isinstance(column.parent, exp.Ordered)
+                        and column.parent.parent is scope.expression.args.get("order")
+                        and column.name in output_names
+                    )
+                ):
+                    return False
+                unchecked.discard(id(column))
+    except OptimizeError:
+        return False
+    return not unchecked
+
+
 def _flatten_and(condition: exp.Expression) -> list[exp.Expression]:
     """
     Return the leaves of a chain of `AND`s, looking through parentheses.
@@ -2191,6 +2297,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             self._dialect not in (None, Dialects.DIALECT)
             and isinstance(self._parsed, (exp.Query, exp.Pivot, exp.Values))
             and all(self._is_read_only_node(node) for node in self._parsed.walk())
+            and (
+                self._dialect != Dialects.ORACLE
+                or _oracle_read_only_columns(self._parsed)
+            )
         )
 
     def _is_read_only_node(self, node: exp.Expression) -> bool:
