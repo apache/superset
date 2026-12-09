@@ -712,7 +712,7 @@ test('a semantic range reports a re-initialization back even though it has no do
   render(
     <RangeFilterPlugin
       {...semanticRangeProps()}
-      cascadeReinitTrigger
+      cascadeReinitTrigger={1}
       onCascadeReinitComplete={onCascadeReinitComplete}
     />,
   );

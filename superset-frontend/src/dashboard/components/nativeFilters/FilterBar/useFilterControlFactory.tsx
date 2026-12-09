@@ -35,7 +35,7 @@ export const useFilterControlFactory = (
   onFilterSelectionChange: (filter: Filter, dataMask: DataMask) => void,
   clearAllTriggers?: Record<string, boolean>,
   onClearAllComplete?: (filterId: string) => void,
-  cascadeReinitTriggers?: Record<string, boolean>,
+  cascadeReinitTriggers?: Record<string, number>,
   onCascadeReinitComplete?: (filterId: string) => void,
 ) => {
   const filters = useFilters();

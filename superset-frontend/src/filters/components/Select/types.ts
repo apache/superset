@@ -59,8 +59,6 @@ export type PluginFilterSelectQueryFormData = QueryFormData &
 
 export interface PluginFilterSelectChartProps extends ChartProps {
   queriesData: ChartDataResponseResult[];
-  // Carried by SuperChart but not declared on ChartProps.
-  ownState?: JsonObject;
 }
 
 export type PluginFilterSelectProps = PluginFilterStylesProps & {
@@ -78,8 +76,8 @@ export type PluginFilterSelectProps = PluginFilterStylesProps & {
   filterBarOrientation?: FilterBarOrientation;
   isOverflowingFilterBar?: boolean;
   clearAllTrigger?: Record<string, boolean>;
-  cascadeReinitPending?: boolean;
-  cascadeReinitTrigger?: boolean;
+  cascadeReinitPending?: number;
+  cascadeReinitTrigger?: number;
   onClearAllComplete?: (filterId: string) => void;
   onCascadeReinitComplete?: (filterId: string) => void;
 } & PluginFilterHooks;

@@ -108,7 +108,11 @@ jest.mock('./state', () => ({
 
 const mockStore = createMockStore([thunk]);
 
-const createMockFilter = (overrides: Partial<Filter> = {}): Filter => ({
+// `dataMask` rides along on the filter FilterValue is handed, the way the
+// filter bar assembles it, so the overrides have to allow it.
+type MockFilter = Filter & { dataMask?: DataMask };
+
+const createMockFilter = (overrides: Partial<MockFilter> = {}): MockFilter => ({
   id: 'NATIVE_FILTER-1',
   name: 'Test Filter',
   filterType: 'filter_select',
@@ -1218,7 +1222,7 @@ const cascadeChild = createMockFilter({
 
 const forwardedHooks = () =>
   mockSuperChartProps.mock.calls.at(-1)?.[0]?.hooks as
-    | { cascadeReinitPending?: boolean; cascadeReinitTrigger?: boolean }
+    | { cascadeReinitPending?: number; cascadeReinitTrigger?: number }
     | undefined;
 
 test.each([
@@ -1256,13 +1260,13 @@ test.each([
         ...cascadeChild,
         dataMask: { ownState: { search: 'ab' } },
       }),
-      cascadeReinitTrigger: true,
+      cascadeReinitTrigger: 1,
     });
 
     // The rows that first request returned are the ones it asked for, so the
     // latch is handed on.
     await waitFor(() => {
-      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(true);
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
     });
 
     // Something about the request changes, and the response is withheld.
@@ -1281,7 +1285,7 @@ test.each([
           {...({
             ...defaultProps,
             filter: nextFilter(),
-            cascadeReinitTrigger: true,
+            cascadeReinitTrigger: 1,
           } as unknown as typeof defaultProps)}
         />
       </Provider>,
@@ -1292,17 +1296,17 @@ test.each([
     });
     // The rows still in hand belong to the previous request, so the latch
     // stays here: the filter shows the cleared value the cascade staged.
-    expect(forwardedHooks()?.cascadeReinitTrigger).toBe(false);
+    expect(forwardedHooks()?.cascadeReinitTrigger).toBeUndefined();
     // ...while the plugin is told a re-initialization is pending, which is
     // what makes it drop its view state now rather than later.
-    expect(forwardedHooks()?.cascadeReinitPending).toBe(true);
+    expect(forwardedHooks()?.cascadeReinitPending).toBe(1);
 
     await act(async () => {
       release([{ data: [{ country: 'London' }] }]);
     });
 
     await waitFor(() => {
-      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(true);
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
     });
   },
 );

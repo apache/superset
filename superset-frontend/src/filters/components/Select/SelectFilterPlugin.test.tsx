@@ -2006,8 +2006,8 @@ test('cascade clear cancels a pending LIKE debounce so stale text is not re-appl
     <SelectFilterPlugin
       {...likeProps}
       filterState={{ value: undefined }}
-      cascadeReinitPending
-      cascadeReinitTrigger
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
     />,
   );
 
@@ -2066,7 +2066,7 @@ test('cascade clear re-seeds a defaultToFirstItem filter from the re-scoped opti
   // The parent changed: the cascade stages an undefined value and clears this
   // filter. The options on hand still belong to the old parent selection.
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger={1} />);
   await act(async () => {});
 
   // The filter bar consumes the trigger and starts loading the re-scoped
@@ -2133,7 +2133,7 @@ test('cascade clear settles a defaultToFirstItem filter on null when the re-scop
   setDataMaskMock.mockClear();
 
   const clearedProps = { ...props, filterState: { value: undefined } };
-  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger />);
+  rerender(<SelectFilterPlugin {...clearedProps} cascadeReinitTrigger={1} />);
   await act(async () => {});
 
   rerender(
@@ -2203,7 +2203,7 @@ const reinitialize = (
     filterState={{ value: undefined }}
     formData={{ ...props.formData, groupby: ['gender'] }}
     data={data}
-    cascadeReinitTrigger
+    cascadeReinitTrigger={1}
   />
 );
 
@@ -2286,7 +2286,7 @@ test('re-initialization leaves a value settled while the options were loading al
       filterState={{ value: ['other'] }}
       formData={{ ...props.formData, groupby: ['gender'] }}
       data={[{ gender: 'girl' }, { gender: 'other' }]}
-      cascadeReinitTrigger
+      cascadeReinitTrigger={1}
     />,
   );
   await act(async () => {});
@@ -2313,7 +2313,7 @@ test('re-initialization reports back so the filter bar can drop the latch', asyn
       filterState={{ value: undefined }}
       formData={{ ...props.formData, groupby: ['gender'] }}
       data={[{ gender: 'girl' }]}
-      cascadeReinitTrigger
+      cascadeReinitTrigger={1}
       onCascadeReinitComplete={onCascadeReinitComplete}
     />,
   );
@@ -2366,8 +2366,8 @@ test('cascade clear publishes an empty server search after a settled search', as
     <SelectFilterPlugin
       {...props}
       filterState={{ value: undefined }}
-      cascadeReinitPending
-      cascadeReinitTrigger
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
     />,
   );
   await act(async () => {});
@@ -2409,8 +2409,8 @@ test('cascade clear cancels a pending search-all debounce', async () => {
     <SelectFilterPlugin
       {...props}
       filterState={{ value: undefined }}
-      cascadeReinitPending
-      cascadeReinitTrigger
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
     />,
   );
   await act(async () => {});
@@ -3266,6 +3266,74 @@ test('recovers and selects first value when data transitions from empty to popul
   );
 });
 
+test('a second parent change drops what the user typed since the first one', async () => {
+  // The latch counts rounds rather than flagging one, because a parent can
+  // change again while this filter is still resolving the last change. A flag
+  // already set would hand this effect nothing to act on, and the edit made in
+  // between would be re-applied under the parent's newest value.
+  jest.useFakeTimers({ advanceTimers: true });
+  const setDataMaskMock = jest.fn();
+  const likeProps = buildSelectFilterProps({
+    formData: {
+      operatorType: SelectFilterOperatorType.Contains,
+      defaultValue: null,
+    },
+    filterState: { value: ['Jen'] },
+    setDataMask: setDataMaskMock,
+  });
+  const reduxState = {
+    useRedux: true,
+    initialState: {
+      nativeFilters: { filters: { 'test-filter': { name: 'Test Filter' } } },
+      dataMask: {
+        'test-filter': {
+          extraFormData: {
+            filters: [{ col: 'gender', op: 'ILIKE', val: '%Jen%' }],
+          },
+          filterState: { value: ['Jen'] },
+        },
+      },
+    },
+  };
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...likeProps} />,
+    reduxState,
+  );
+  const staged = {
+    ...likeProps,
+    filterState: { value: null },
+  };
+
+  // The first parent change: the latch arrives and the box is emptied.
+  rerender(<SelectFilterPlugin {...staged} cascadeReinitPending={1} />);
+  const input = screen.getByPlaceholderText('Type to search (contains)...');
+  await waitFor(() => {
+    expect(input).toHaveValue('');
+  });
+
+  // The user types while the re-scoped options are still loading.
+  fireEvent.change(input, { target: { value: 'Mar' } });
+  expect(input).toHaveValue('Mar');
+  setDataMaskMock.mockClear();
+
+  // The parent changes again before this filter resolved the first round.
+  rerender(<SelectFilterPlugin {...staged} cascadeReinitPending={2} />);
+  await waitFor(() => {
+    expect(input).toHaveValue('');
+  });
+
+  // The debounce from the discarded edit must not fire now.
+  act(() => {
+    jest.advanceTimersByTime(1000);
+  });
+  expect(setDataMaskMock).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['Mar'] }),
+    }),
+  );
+});
+
 test('a re-initialization drops a search restored with the dashboard, not just one typed since', async () => {
   // The search lives in the filter's data mask, which outlives any mount of
   // this plugin. After a reload nothing here watched it being typed, so a
@@ -3283,7 +3351,7 @@ test('a re-initialization drops a search restored with the dashboard, not just o
       {...props}
       appliedOwnState={{ search: 'york' }}
       filterState={{ value: null }}
-      cascadeReinitPending
+      cascadeReinitPending={1}
     />,
     {
       useRedux: true,

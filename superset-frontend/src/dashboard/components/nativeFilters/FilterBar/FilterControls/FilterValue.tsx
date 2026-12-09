@@ -557,8 +557,12 @@ const FilterValue: FC<FilterValueProps> = ({
         requestFormDataCustomizer,
       ) &&
       isEqual(loadedFor.ownState, requestInputs.ownState));
+  // Carries the round through rather than collapsing it to a boolean, so a
+  // plugin keys its work on which re-initialization it is answering.
   const resolvedCascadeReinitTrigger =
-    cascadeReinitTrigger && dataMatchesRequest;
+    cascadeReinitTrigger && dataMatchesRequest
+      ? cascadeReinitTrigger
+      : undefined;
 
   const hooks = useMemo(
     () => ({

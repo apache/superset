@@ -328,8 +328,12 @@ const FilterBar: FC<FiltersBarProps> = ({
   // new value scopes. Held here rather than inside the plugin, so it survives
   // the plugin unmounting -- an errored query, an orientation switch, or a
   // descendant whose tab is not open yet.
+  // Counted, not flagged. A second parent change can arrive while a child is
+  // still resolving the first, and a flag already set to true would hand the
+  // plugin no change to act on -- leaving it to drop a search, and to resolve
+  // its default, against whatever the previous round asked for.
   const [cascadeReinitTriggers, setCascadeReinitTriggers] = useState<
-    Record<string, boolean>
+    Record<string, number>
   >({});
   const [initializedFilters, setInitializedFilters] = useState<Set<string>>(
     new Set(),
@@ -548,7 +552,7 @@ const FilterBar: FC<FiltersBarProps> = ({
             // is mounted to.
             setCascadeReinitTriggers(prev => ({
               ...prev,
-              [childId]: true,
+              [childId]: (prev[childId] ?? 0) + 1,
             }));
           });
         }
