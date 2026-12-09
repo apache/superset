@@ -204,7 +204,10 @@ class DataExportRestApi(BaseSupersetApi):
         filename = payload.get("filename") or f"{job_id}.csv"
         return Response(
             stream_with_context(chunks),
-            mimetype=payload.get("mimetype") or "text/csv",
+            # content_type, not mimetype: the stored value already carries the
+            # CSV charset, and mimetype= makes werkzeug append another
+            # ("text/csv; charset=utf-8-sig; charset=utf-8").
+            content_type=payload.get("mimetype") or "text/csv",
             headers={
                 # With a declared length, a stream that dies midway is a
                 # failed download in the browser, not a truncated file.

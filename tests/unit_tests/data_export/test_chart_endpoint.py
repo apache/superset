@@ -530,3 +530,21 @@ def test_a_tree_export_resolves_its_parent_ids(
     _post(client, TREE_CONTEXT)
 
     resolve.assert_called_once()
+
+
+def test_a_semantic_view_chart_is_refused_rather_than_queued(
+    session: Session, client: Any, full_api_access: None, queued: MagicMock
+) -> None:
+    """A semantic view's provider query is produced when the chart runs, so
+    get_query_str always raises. Queuing it would answer 202 and then send a
+    failure email, every time."""
+    context = (
+        ChartDataRestApi._create_query_context_from_form.return_value  # noqa: SLF001
+    )
+    context.datasource.type = "semantic_view"
+
+    response = _post(client)
+
+    assert response.status_code == 400
+    assert "semantic view" in json.loads(response.data)["message"]
+    queued.assert_not_called()
