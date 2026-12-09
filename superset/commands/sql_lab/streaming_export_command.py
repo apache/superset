@@ -344,10 +344,12 @@ class FullStreamingSqlResultExportCommand(StreamingSqlResultExportCommand):
             # trailing ``| take n`` cannot be told from one the user wrote.
             raise self._refuse(str(_CANNOT_REMOVE_CAP)) from ex
         if (remaining := statement.get_limit_value()) is not None:
-            # A cap this parser will not remove: a PERCENT/WITH TIES clause, a
-            # ClickHouse ``LIMIT ... BY``, or the Oracle ``ROWNUM`` filter used
-            # on releases without ``FETCH FIRST``. Exporting anyway would
-            # silently truncate at ``remaining`` rows.
+            # A cap this parser will not remove: a PERCENT/WITH TIES clause
+            # or the Oracle ``ROWNUM`` filter used on releases without
+            # ``FETCH FIRST``. Exporting anyway would silently truncate at
+            # ``remaining`` rows. (A ClickHouse ``LIMIT ... BY`` never reaches
+            # here: it bounds each group rather than the result, so
+            # ``get_limit_value`` reports none and it is kept as written.)
             logger.warning(
                 "Cannot remove the row cap of query %s (limit still %s)",
                 self._query.client_id,
