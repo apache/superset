@@ -487,8 +487,16 @@ Headers/dividers cannot be resized or inserted into a ROW: beside a chart,
 they are inserted next to its containing row instead.
 
 Each `manage_dashboard_markdown` add spec also accepts this same `placement`,
-for example `{"component_type": "markdown", "code": "Note", "placement":
-{"target_tab": "Details", "row": "ROW-summary", "column": 0}}`.
+for example:
+
+```json
+{
+  "component_type": "markdown",
+  "code": "Note",
+  "placement": {"target_tab": "Details", "row": "ROW-summary", "column": 0}
+}
+```
+
 Omitting placement preserves the default append behavior. Legacy `target_tab`
 remains supported but must not conflict with `placement.target_tab`.
 Moves require Dashboard write permission and editorship, and externally managed
