@@ -61,6 +61,7 @@ from superset.mcp_service.privacy import (
     redact_chart_data_model_fields,
     user_can_view_data_model_metadata,
 )
+from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
@@ -80,8 +81,10 @@ def _build_unsaved_chart_info(form_data_key: str) -> ChartInfo | ChartError:
     try:
         form_data = utils_json.loads(cached_form_data)
     except (TypeError, ValueError) as e:
-        return ChartError(
-            error=f"Failed to parse cached form_data: {e}",
+        return internal_error_response(
+            ChartError,
+            "Failed to parse cached form_data",
+            e,
             error_type="ParseError",
         )
     if not isinstance(form_data, dict):
@@ -484,6 +487,10 @@ async def get_chart_info(  # noqa: C901
       Explore permalink (/explore/p/<key>/), e.g. a link a user shared or one
       returned by generate_explore_link. The chart is resolved from the
       permalink, so identifier is optional
+    - Before editing or copying a chart, add "form_data" to select_columns;
+      it is not returned by default. It comes back as stored (native control
+      names, not a valid config), null if the role cannot view dataset
+      metadata, and may be clipped when _response_truncated=true
 
     Example usage:
     ```json
@@ -497,6 +504,11 @@ async def get_chart_info(  # noqa: C901
     {
         "identifier": "a1b2c3d4-5678-90ab-cdef-1234567890ab"
     }
+    ```
+
+    Read before write:
+    ```json
+    {"identifier": 123, "select_columns": ["id", "viz_type", "form_data"]}
     ```
 
     With unsaved state (form_data_key from Explore URL):

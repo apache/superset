@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
+from collections import Counter, deque
 from functools import partial
 from typing import Any, cast, Optional
 from uuid import UUID
@@ -58,7 +58,11 @@ from superset.connectors.sqla.partition_mapping import (
     validate_transform,
 )
 from superset.daos.dataset import DatasetDAO
-from superset.datasets.schemas import FolderSchema
+from superset.datasets.schemas import (
+    FolderSchema,
+    get_default_time_filter,
+    validate_default_time_filter,
+)
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
@@ -172,6 +176,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
 
         self._validate_dataset_source(exceptions)
         self._validate_semantics(exceptions)
+        self._validate_default_time_filter(exceptions)
         if (
             self._delete_metric_ids is not None
             and not DatasetDAO.validate_metrics_exist(
@@ -928,6 +933,21 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
                 )
             )
 
+    def _validate_default_time_filter(self, exceptions: list[ValidationError]) -> None:
+        """
+        Validate a new or changed ``extra.default_time_filter``. An unchanged value
+        is not checked again, so it never blocks an unrelated edit.
+        """
+        if "extra" not in self._properties:
+            return
+        model = cast(SqlaTable, self._model)
+        time_range = get_default_time_filter(self._properties["extra"])
+        if time_range and time_range != get_default_time_filter(model.extra):
+            try:
+                validate_default_time_filter(time_range)
+            except ValidationError as ex:
+                exceptions.append(ex)
+
     @staticmethod
     def _get_duplicates(data: list[dict[str, Any]], key: str) -> list[str]:
         duplicates = [
@@ -952,11 +972,13 @@ def validate_folders(  # noqa: C901
     if not is_feature_enabled("DATASET_FOLDERS"):
         raise ValidationError("Dataset folders are not enabled")
 
-    queue: list[tuple[FolderSchema, list[UUID]]] = [(folder, []) for folder in folders]
-    seen_uuids = set()
-    seen_fqns = set()  # fully qualified folder names
+    queue: deque[tuple[FolderSchema, tuple[UUID, ...]]] = deque(
+        (folder, ()) for folder in folders
+    )
+    seen_uuids: set[UUID] = set()
+    seen_fqns: set[tuple[UUID | str, ...]] = set()  # fully qualified folder names
     while queue:
-        obj, path = queue.pop(0)
+        obj, path = queue.popleft()
         uuid, name = obj["uuid"], obj.get("name")
 
         if uuid in path:
@@ -968,8 +990,8 @@ def validate_folders(  # noqa: C901
 
         # folders can have duplicate name as long as they're not siblings
         if name:
-            fqn = tuple(path + [name])
-            if name and fqn in seen_fqns:
+            fqn = (*path, name)
+            if fqn in seen_fqns:
                 raise ValidationError(f"Duplicate folder name: {name}")
             seen_fqns.add(fqn)
 
@@ -990,5 +1012,5 @@ def validate_folders(  # noqa: C901
 
         # traverse children
         if children := obj.get("children"):
-            path.append(uuid)
-            queue.extend((folder, path) for folder in children)
+            child_path = (*path, uuid)
+            queue.extend((folder, child_path) for folder in children)

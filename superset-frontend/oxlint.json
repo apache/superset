@@ -72,8 +72,7 @@
     // Best practices
     "eqeqeq": ["error", "always", { "null": "ignore" }],
     "curly": "off",
-    // TODO: Gradually enforce destructuring patterns
-    "prefer-destructuring": "warn",
+    "prefer-destructuring": "error",
     "prefer-const": [
       "error",
       { "destructuring": "any", "ignoreReadBeforeAssign": true }
@@ -252,7 +251,10 @@
     "unicorn/prefer-array-some": "error",
     "unicorn/throw-new-error": "error",
     "unicorn/prefer-negative-index": "error",
-    "unicorn/prefer-math-trunc": "error",
+    // Off since oxlint 1.95, which also flags parseInt(String(x), 10). Those
+    // calls parse strings on purpose (parseInt("12px") is 12, while
+    // Math.trunc("12px") is NaN), so the suggested fix changes behavior.
+    "unicorn/prefer-math-trunc": "off",
     "unicorn/filename-case": "off",
     "unicorn/no-null": "off",
     "unicorn/no-array-reduce": "off",

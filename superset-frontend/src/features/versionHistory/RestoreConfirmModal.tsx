@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 import { t, tn } from '@apache-superset/core/translation';
 import { Modal } from '@superset-ui/core/components';
 import type { VersionedEntityType } from './types';
@@ -72,6 +72,19 @@ export default function RestoreConfirmModal({
     return null;
   }
   const dateLabel = formatVersionDateTime(target.issuedAt);
+
+  // Let the focused dialog handle Escape before the global popup listeners.
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    }
+  };
   return (
     <Modal
       show
@@ -84,6 +97,7 @@ export default function RestoreConfirmModal({
       disablePrimaryButton={isChecking}
       onHandledPrimaryAction={onConfirm}
       name="restore-version-modal"
+      wrapProps={{ onKeyDown: handleKeyDown }}
     >
       <p>
         {entityType === 'chart'
