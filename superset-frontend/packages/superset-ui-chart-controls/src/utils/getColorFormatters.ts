@@ -69,6 +69,10 @@ export const round = (num: number, precision = 0) =>
 const MIN_OPACITY_BOUNDED = 0.05;
 const MIN_OPACITY_UNBOUNDED = 0;
 const MAX_OPACITY = 1;
+const READABLE_TEXT_COLORS = [
+  { r: 0, g: 0, b: 0 },
+  { r: 255, g: 255, b: 255 },
+];
 
 export const getOpacity = (
   value: number | string | boolean | null,
@@ -672,9 +676,12 @@ export const getReadableTextColor = (
     b: bgB * alpha + surfaceB * (1 - alpha),
   });
 
-  return compositeColor.contrast('#000') >= compositeColor.contrast('#fff')
-    ? 'rgb(0, 0, 0)'
-    : 'rgb(255, 255, 255)';
+  const [black, white] = READABLE_TEXT_COLORS.map(rgb => colord(rgb));
+  return (
+    compositeColor.contrast(black) >= compositeColor.contrast(white)
+      ? black
+      : white
+  ).toRgbString();
 };
 
 export const getNormalizedTextColor = (
