@@ -17,7 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { Link } from 'react-router-dom';
+import { Link, MemoryRouter } from 'react-router-dom';
 import {
   act,
   createStore,
@@ -848,7 +848,14 @@ test('authorizes before loading semantic datasource metadata and retries the cha
     }
     return { result: { dataset: { id: 7 }, form_data: formData } };
   });
-  render(<ChartPage />, { useRouter: true, useRedux: true, useDnd: true });
+  // Keep pending browser-history POP events from the navigation tests out of
+  // this flow: only an OAuth completion should initiate the second request.
+  render(
+    <MemoryRouter initialEntries={['/explore/?slice_id=106']}>
+      <ChartPage />
+    </MemoryRouter>,
+    { useRedux: true, useDnd: true },
+  );
   const link = await screen.findByRole('link', {
     name: 'provide authorization',
   });

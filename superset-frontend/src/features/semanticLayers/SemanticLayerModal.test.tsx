@@ -919,7 +919,12 @@ test('an obsolete Create completion preserves a newly connected draft', async ()
   await waitFor(() =>
     expect(mockedPost).toHaveBeenCalledWith({
       endpoint: '/api/v1/semantic_layer/',
-      jsonPayload: expect.objectContaining({ draft_uuid: 'draft-b' }),
+      jsonPayload: {
+        name: 'Example',
+        type: 'example',
+        configuration: {},
+        draft_uuid: 'draft-b',
+      },
     }),
   );
   open.mockRestore();

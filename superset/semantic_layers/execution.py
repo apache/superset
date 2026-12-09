@@ -241,7 +241,10 @@ def resolve_method(
     """Resolve declared personal OAuth without falling back to shared credentials."""
     from superset.semantic_layers.oauth2_client import oauth_config
 
-    config = oauth_config(registry[layer.type], json.loads(layer.configuration))
+    provider = registry[layer.type]
+    configuration = json.loads(layer.configuration)
+    with provider_code():
+        config = oauth_config(provider, configuration)
     if config is not None:
         if context.is_guest or context.principal_id is None:
             return Refused("personal_authorization_required")

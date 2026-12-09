@@ -1214,6 +1214,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
                     ),
                 },
             )
+        except SemanticLayerInvalidError as ex:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_400(message=str(ex))
         except ValueError:
             # Draft commands commit explicitly; discard failed work before responding.
             db.session.rollback()  # pylint: disable=consider-using-transaction
@@ -1319,6 +1322,9 @@ class SemanticLayerRestApi(BaseSupersetApi):
             else:
                 save_draft(request.get_json() or {}, uuid)
             return self.response(200, result={"uuid": uuid})
+        except SemanticLayerInvalidError as ex:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_400(message=str(ex))
         except ValueError:
             # Draft commands commit explicitly; discard failed work before responding.
             db.session.rollback()  # pylint: disable=consider-using-transaction

@@ -502,6 +502,63 @@ def test_refusal_log_includes_method_and_provider_declarations(
     ) in caplog.text
 
 
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"SEMANTIC_LAYERS": True}}], indirect=True
+)
+def test_discovery_redacts_invalid_stored_configuration(
+    client: Any,
+    full_api_access: None,
+    execution_view: SemanticView,
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Provider configuration validation cannot expose Pydantic input in logs."""
+    from pydantic import BaseModel, ValidationError
+
+    from superset.semantic_layers.exceptions import is_provider_fault
+    from superset.semantic_layers.execution import resolve_method
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    class Configuration(BaseModel):
+        port: int
+
+    layer = execution_view.semantic_layer
+    layer.configuration = '{"port":"private-stored-credential"}'
+    mocker.patch.object(LegacyLayer, "configuration_class", Configuration)
+    mocker.patch.object(SemanticLayer, "raise_for_access")
+    mocker.patch(
+        "superset.semantic_layers.api.SemanticLayerDAO.find_by_uuid",
+        return_value=layer,
+    )
+    response = client.post(f"/api/v1/semantic_layer/{layer.uuid}/views", json={})
+    assert response.status_code == 400
+    assert "error=ValidationError" in caplog.text
+    assert "private-stored-credential" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+    with pytest.raises(ValidationError) as raised:
+        resolve_method(layer, make_execution_context())
+    assert is_provider_fault(raised.value)
+
+
+@pytest.mark.parametrize("failure", ["registry", "json"])
+def test_resolve_method_keeps_host_fault_attribution(
+    execution_view: SemanticView, failure: str
+) -> None:
+    """Host registry and persisted JSON errors remain distinguishable from providers."""
+    from superset.semantic_layers.exceptions import is_provider_fault
+    from superset.semantic_layers.execution import resolve_method
+    from tests.unit_tests.semantic_layers.conftest import make_execution_context
+
+    layer = execution_view.semantic_layer
+    if failure == "registry":
+        layer.type = "missing-provider"
+    else:
+        layer.configuration = "invalid-json"
+    with pytest.raises((KeyError, ValueError)) as raised:
+        resolve_method(layer, make_execution_context())
+    assert not is_provider_fault(raised.value)
+
+
 @pytest.mark.parametrize("theme_fails", [False, True])
 @pytest.mark.usefixtures("enabled_namespace_bootstrap")
 def test_namespace_bootstrap_failure_has_its_own_boundary(

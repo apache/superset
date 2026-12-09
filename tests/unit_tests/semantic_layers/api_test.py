@@ -873,6 +873,29 @@ def test_private_draft_crud_success(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_private_draft_masked_secret_refusal(
+    client: FlaskClient, full_api_access: None, mocker: MockerFixture, method: str
+) -> None:
+    """Invalid masked credentials return actionable validation errors and roll back."""
+    message = "Re-enter the credential before connecting."
+    mocker.patch(
+        "superset.semantic_layers.drafts.save_draft",
+        side_effect=SemanticLayerInvalidError(message),
+    )
+    rollback = mocker.patch("superset.semantic_layers.api.db.session.rollback")
+    route = "/api/v1/semantic_layer/drafts"
+    if method == "PUT":
+        route += f"/{uuid_lib.uuid4()}"
+    response = client.open(
+        route, method=method, json={"type": "personal", "configuration": {}}
+    )
+    assert response.status_code == 400
+    assert response.json["message"] == message
+    rollback.assert_called_once()
+
+
+@SEMANTIC_LAYERS_APP
 @pytest.mark.parametrize(
     "endpoint",
     [
@@ -1426,10 +1449,12 @@ def test_runtime_schema_flag_off_returns_404(
 
 
 @SEMANTIC_LAYERS_APP
+@pytest.mark.parametrize("with_draft", [False, True])
 def test_post_semantic_layer(
     client: Any,
     full_api_access: None,
     mocker: MockerFixture,
+    with_draft: bool,
 ) -> None:
     """Test POST / creates a semantic layer."""
     test_uuid = uuid_lib.uuid4()
@@ -1441,16 +1466,20 @@ def test_post_semantic_layer(
     )
     mock_command.return_value.run.return_value = new_model
 
-    payload = {
+    payload: dict[str, Any] = {
         "name": "My Layer",
         "type": "snowflake",
         "configuration": {"account": "test"},
     }
+    draft_uuid = uuid_lib.uuid4()
+    if with_draft:
+        payload["draft_uuid"] = str(draft_uuid)
     response = client.post("/api/v1/semantic_layer/", json=payload)
 
     assert response.status_code == 201
     assert response.json["result"]["uuid"] == str(test_uuid)
-    mock_command.assert_called_once_with(payload)
+    expected = {**payload, "draft_uuid": draft_uuid} if with_draft else payload
+    mock_command.assert_called_once_with(expected)
 
 
 @SEMANTIC_LAYERS_APP

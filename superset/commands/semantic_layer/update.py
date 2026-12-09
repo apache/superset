@@ -242,14 +242,16 @@ class UpdateSemanticLayerCommand(BaseCommand):
 
             if isinstance(session := object_session(self._model), Session):
                 was_null = self._model.credential_generation is None
-                generation = initialize_generation(self._model, session)
-                if was_null and self._base_generation is None:
+                generation, initialized = initialize_generation(self._model, session)
+                if initialized and self._base_generation is None:
                     self._base_generation = generation
                 if "configuration" in self._properties and not self._check_generation:
                     # API clients without a browser baseline resolve placeholders
                     # against a fresh snapshot, then compare it under the write lock.
-                    session.refresh(self._model)
-                    self._base_generation = self._model.credential_generation
+                    if not was_null:
+                        session.refresh(self._model)
+                        generation = self._model.credential_generation
+                    self._base_generation = generation
                     self._check_generation = True
 
         name = self._properties.get("name")
