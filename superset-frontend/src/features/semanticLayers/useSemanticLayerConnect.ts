@@ -648,8 +648,6 @@ export default function useSemanticLayerConnect({
   );
 
   return {
-    isEditMode,
-    step,
     view,
     created,
     name,

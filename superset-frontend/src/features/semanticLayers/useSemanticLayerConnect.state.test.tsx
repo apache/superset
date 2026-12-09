@@ -511,3 +511,58 @@ test('create mode still clears dependent selections on a real edit after backfil
   });
   await settle();
 });
+
+test('a successful edit save reports the update and closes', async () => {
+  const onUpdated = jest.fn();
+  get.mockImplementation(
+    async ({ endpoint }) =>
+      ({
+        json: {
+          result:
+            endpoint === '/api/v1/semantic_layer/types'
+              ? [{ id: 'example', name: 'Example' }]
+              : {
+                  name: 'Example',
+                  type: 'example',
+                  configuration: { account: 'a', warehouse: 'w' },
+                },
+        },
+      }) as never,
+  );
+  post.mockResolvedValue({ json: { result: schema } } as never);
+  render(<SemanticLayerSetup {...props} onUpdated={onUpdated} />);
+  await settle();
+  await save({ account: 'a', warehouse: 'w' });
+  expect(onUpdated).toHaveBeenCalledTimes(1);
+  expect(props.addSuccessToast).toHaveBeenCalledWith('Semantic layer updated');
+  expect(props.onHide).toHaveBeenCalledTimes(1);
+});
+
+test('a create response without a uuid closes instead of finishing', async () => {
+  get.mockResolvedValue({
+    json: { result: [{ id: 'example', name: 'Example' }] },
+  } as never);
+  post.mockImplementation(
+    async ({ endpoint }) =>
+      ({
+        json:
+          endpoint === '/api/v1/semantic_layer/'
+            ? { result: {} }
+            : { result: schema },
+      }) as never,
+  );
+  render(<SemanticLayerSetup {...props} semanticLayerUuid={undefined} />);
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Example' }));
+  await settle();
+  change('Account', 'a');
+  change('Warehouse', 'w');
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  await settle();
+  expect(props.addSuccessToast).toHaveBeenCalledWith('Semantic layer created');
+  expect(props.onHide).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByText('Semantic layer connected'),
+  ).not.toBeInTheDocument();
+});

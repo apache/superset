@@ -29,6 +29,7 @@ test.each([
   ['connected', false, 'connected'],
   ['type', true, 'edit'],
   ['config', true, 'edit'],
+  ['connected', true, 'connected'],
 ] as const)(
   'step %s with edit mode %s shows the %s view',
   (step, isEditMode, view) => {

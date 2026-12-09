@@ -296,7 +296,7 @@ export default function semanticLayerSteps(
             </>
           ),
         };
-      default:
+      case 'picker':
         // The host renders the picker itself.
         return { header: null, body: null, footer: null };
     }
