@@ -2005,3 +2005,38 @@ test('an in-place palette update inside a locally portalled popup moves one leve
   ).toBe(true);
   expect(sameColor(cascadedValue(outerLink, 'color'), '#ffffff')).toBe(true);
 });
+
+// A tooltip a caller restyles with a background of its own sits on the
+// caller's surface, inside another tooltip's popup as well.
+test('a restyled tooltip inside a corrected one keeps the theme link colors', async () => {
+  const Provider = defaultTheme.SupersetThemeProvider;
+  render(
+    <ConfigProvider getPopupContainer={localPopupContainer}>
+      <Provider>
+        <Tooltip
+          open
+          placement="right"
+          title={
+            <Tooltip
+              open
+              placement="right"
+              title={docsLink}
+              styles={{
+                container: {
+                  backgroundColor: tokens.colorBgContainer,
+                  color: tokens.colorText,
+                },
+              }}
+            >
+              <span>inner trigger</span>
+            </Tooltip>
+          }
+        >
+          <span>outer trigger</span>
+        </Tooltip>
+      </Provider>
+    </ConfigProvider>,
+  );
+  const link = await screen.findByText(LINK_TEXT);
+  expect(sameColor(cascadedValue(link, 'color'), tokens.colorLink)).toBe(true);
+});

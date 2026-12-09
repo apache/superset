@@ -78,6 +78,13 @@ const spotlightLinkStyles = (
     {
       [SPOTLIGHT_OWNER]: 'none',
     },
+  // Nor is a tooltip a caller restyles with a background of its own, which
+  // antd writes as an inline style: the surface is the caller's, not the
+  // theme's. The selector below leaves such a tooltip alone too; this also
+  // covers one of them nested inside this theme's own tooltip.
+  [`& .${prefixCls}-container[style*="background"]`]: {
+    [SPOTLIGHT_OWNER]: 'none',
+  },
   [`@container style(${SPOTLIGHT_OWNER}: theme)`]: {
     [`& .${prefixCls}-container:not([style*="background"]) a`]: {
       color: `var(${SPOTLIGHT_LINK})`,
