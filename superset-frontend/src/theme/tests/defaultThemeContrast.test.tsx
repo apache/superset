@@ -170,23 +170,28 @@ const { theme: tokens } = defaultTheme;
 const stripImportant = (value: string) =>
   value.replace('!important', '').trim();
 
-// Contrast of `foreground` over `background`, flattening translucent colors
-// onto `page` first.
+// `color` composited over the opaque color `base`.
+const flattenOver = (color: string, base: tinycolor.ColorFormats.RGB) => {
+  const { r, g, b, a } = tinycolor(color).toRgb();
+  return tinycolor({
+    r: r * a + base.r * (1 - a),
+    g: g * a + base.g * (1 - a),
+    b: b * a + base.b * (1 - a),
+  });
+};
+
+// Contrast of `foreground` over `background`: the background is composited over
+// `page` when it is translucent, then the foreground over that background.
 const contrast = (
   foreground: string,
   background: string,
   page = tokens.colorBgContainer,
 ) => {
-  const base = tinycolor(page).toRgb();
-  const flatten = (color: string) => {
-    const { r, g, b, a } = tinycolor(color).toRgb();
-    return tinycolor({
-      r: r * a + base.r * (1 - a),
-      g: g * a + base.g * (1 - a),
-      b: b * a + base.b * (1 - a),
-    });
-  };
-  return tinycolor.readability(flatten(foreground), flatten(background));
+  const surface = flattenOver(background, tinycolor(page).toRgb());
+  return tinycolor.readability(
+    flattenOver(foreground, surface.toRgb()),
+    surface,
+  );
 };
 
 const secondaryContrasts = (theme: Theme['theme']) => {
@@ -961,13 +966,51 @@ test.each(spotlightLinks)(
   },
 );
 
+const opener = (name: string): OpenLink => {
+  const entry = spotlightLinks.find(([entryName]) => entryName === name);
+  if (!entry) {
+    throw new Error(`no spotlight link path named ${name}`);
+  }
+  return entry[1];
+};
+
 // A theme whose link color already reads on the dark surface keeps it there.
 test('a link color that reads on the dark surface is kept', async () => {
   const readable = '#8fd0e8';
-  const link = await spotlightLinks[0][1](
+  const link = await opener('Tooltip with a plain anchor')(
     buildTheme({ ...lightSeeds, colorLink: readable }),
   );
   expect(sameColor(cascadedValue(link, 'color'), readable)).toBe(true);
+});
+
+// Translucent colors count over the surface they sit on. A hover color of 50%
+// white scores 3.89:1 on the dark theme's tooltip surface, so it must not be
+// kept just because opaque white would read; the surface's own light text does.
+test('a translucent hover color that does not read on the dark surface is replaced', async () => {
+  const theme = buildTheme(
+    {
+      ...darkSeeds,
+      colorLink: '#ffffff',
+      colorLinkHover: 'rgba(255, 255, 255, 0.5)',
+    },
+    'dark',
+  );
+  const link = await opener('CrossLinksTooltip')(theme);
+  expect(linkOnSurface(theme, link, [':hover'])).toBeGreaterThanOrEqual(
+    LINK_CONTRAST,
+  );
+});
+
+// A theme with a light spotlight surface: replacing its link color with white
+// would make it unreadable, so the theme's own color stays unless the surface's
+// text color is strictly better.
+test('a link on a light spotlight surface is never replaced by something worse', async () => {
+  const surface = '#f5f5f5';
+  const theme = buildTheme({ ...lightSeeds, colorBgSpotlight: surface });
+  const link = await opener('Tooltip with a plain anchor')(theme);
+  expect(linkOnSurface(theme, link)).toBeGreaterThanOrEqual(
+    contrast(theme.theme.colorLink, surface, theme.theme.colorBgContainer),
+  );
 });
 
 // The dark theme's tooltip surface is a lighter grey than the light theme's;
