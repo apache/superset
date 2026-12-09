@@ -818,3 +818,33 @@ test('the real store freezes new tab URL names on save before a later title edit
   expect(getTabUrlNames(store.getState().present)['TAB-new']).toBe('emea');
   expect(layout['TAB-new'].meta).toEqual({ text: 'Tab' });
 });
+
+test('save-time layout normalization does not add undo steps on repeated saves', () => {
+  const store = createStore(undoableLayoutReducer);
+  store.dispatch({
+    type: 'HYDRATE_DASHBOARD',
+    data: {
+      dashboardLayout: {
+        present: {
+          ROOT_ID: {
+            id: 'ROOT_ID',
+            type: DASHBOARD_ROOT_TYPE,
+            children: ['TAB-new'],
+            meta: {},
+          },
+          'TAB-new': {
+            id: 'TAB-new',
+            type: TAB_TYPE,
+            children: [],
+            meta: { text: 'EMEA' },
+          },
+        },
+      },
+    },
+  });
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().present['TAB-new'].meta.urlName).toBe('emea');
+  expect(store.getState().past).toHaveLength(0);
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().past).toHaveLength(0);
+});

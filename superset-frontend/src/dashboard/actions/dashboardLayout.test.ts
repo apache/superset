@@ -488,9 +488,12 @@ test('should dispatch a redux-undo .undo() action', () => {
   expect(dispatch.mock.calls[0][0]).toEqual(UndoActionCreators.undo());
 });
 
-test('should dispatch a setUnsavedChanges(false) action history length is zero', () => {
-  const { getState, dispatch } = setup({
-    dashboardLayout: { past: [] },
+test('should clear unsaved changes when Undo reverts the last layout edit', () => {
+  const { getState, dispatch, state } = setup({
+    dashboardLayout: { past: [], present: {} },
+  });
+  dispatch.mockImplementation(() => {
+    state.dashboardLayout.present = {};
   });
   const thunk = undoLayoutAction();
   thunk(dispatch, getState);

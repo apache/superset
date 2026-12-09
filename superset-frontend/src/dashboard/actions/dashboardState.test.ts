@@ -24,6 +24,13 @@ import {
   getChartMetadataRegistry,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { createStore, applyMiddleware } from 'redux';
+import thunk from 'redux-thunk';
+import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
+import {
+  undoLayoutAction,
+  UPDATE_COMPONENTS_PARENTS_LIST,
+} from 'src/dashboard/actions/dashboardLayout';
 import { waitFor } from 'spec/helpers/testing-library';
 
 import {
@@ -46,7 +53,6 @@ import {
 } from 'src/dashboard/actions/dashboardState';
 import { refreshChart } from 'src/components/Chart/chartAction';
 import undoableLayoutReducer from 'src/dashboard/reducers/undoableDashboardLayout';
-import { UPDATE_COMPONENTS_PARENTS_LIST } from 'src/dashboard/actions/dashboardLayout';
 import { ADD_TOAST } from 'src/components/MessageToasts/actions';
 import { ToastType } from 'src/components/MessageToasts/types';
 import {
@@ -1835,3 +1841,56 @@ test.each([SAVE_TYPE_OVERWRITE, SAVE_TYPE_NEWDASHBOARD])(
     expect(positions['TAB-new'].meta).toEqual({ text: 'EMEA' });
   },
 );
+
+test('Undo after a failed properties-only save preserves unsaved changes', async () => {
+  const positions: DashboardLayout = {
+    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TAB-new'], meta: {} },
+    'TAB-new': {
+      id: 'TAB-new',
+      type: 'TAB',
+      children: [],
+      meta: { text: 'EMEA' },
+    },
+  };
+  const initialState = {
+    ...mockState,
+    dashboardFilters: {},
+    dashboardState: { ...mockState.dashboardState, editMode: true },
+    dashboardLayout: { past: [], present: positions, future: [] },
+  } as unknown as RootState;
+  const store = createStore(
+    (
+      state: RootState = initialState,
+      action: Parameters<typeof dashboardStateReducer>[1],
+    ): RootState => ({
+      ...state,
+      dashboardLayout: undoableLayoutReducer(state.dashboardLayout, action),
+      dashboardState: dashboardStateReducer(
+        state.dashboardState as unknown as Parameters<
+          typeof dashboardStateReducer
+        >[0],
+        action,
+      ) as RootState['dashboardState'],
+    }),
+    applyMiddleware(thunk),
+  );
+  putStub.mockRejectedValue({ statusText: 'Save failed' });
+  await saveDashboardRequest(
+    {
+      ...newDashboardData,
+      css: 'body { color: red; }',
+      positions,
+      metadata: { positions },
+    },
+    1,
+    SAVE_TYPE_OVERWRITE,
+  )(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.editMode).toBe(true);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  undoLayoutAction()(store.dispatch, store.getState);
+  expect(store.getState().dashboardState.hasUnsavedChanges).toBe(true);
+  expect(store.getState().dashboardLayout.present['TAB-new'].meta.urlName).toBe(
+    'emea',
+  );
+  expect(store.getState().dashboardLayout.past).toHaveLength(0);
+});

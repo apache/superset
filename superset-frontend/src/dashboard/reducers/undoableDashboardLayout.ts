@@ -44,7 +44,6 @@ import { DashboardLayout } from '../types';
 const TRACKED_ACTIONS: string[] = [
   HYDRATE_DASHBOARD,
   UPDATE_COMPONENTS,
-  UPDATE_COMPONENTS_PARENTS_LIST,
   DELETE_COMPONENT,
   CREATE_COMPONENT,
   CREATE_TOP_LEVEL_TABS,
@@ -144,6 +143,13 @@ const undoableReducer: Reducer<StateWithHistory<DashboardLayout>, AnyAction> = (
   state,
   action,
 ) => {
+  // Save-time normalization must reach the real layout without becoming an
+  // undoable user edit. Keep redux-undo's baseline in sync for the next edit.
+  if (state && action.type === UPDATE_COMPONENTS_PARENTS_LIST) {
+    const present = dashboardLayout(state.present, action);
+    return { ...state, present, _latestUnfiltered: present };
+  }
+
   const nextState = baseUndoableReducer(state, action);
 
   if (action.type === HYDRATE_DASHBOARD) {
