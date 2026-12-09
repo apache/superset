@@ -2794,7 +2794,9 @@ def _apply_mixed_primary_time_range(
     temporal = [
         f for f in existing.get("adhoc_filters", []) or [] if _is_temporal_filter(f)
     ]
-    subject = existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT) or existing.get("x_axis")
+    subject = existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT) or _physical_axis_name(
+        existing.get("x_axis")
+    )
     matches = [f for f in temporal if f.get("subject") == subject]
     if not matches and len(temporal) == 1:
         matches = temporal

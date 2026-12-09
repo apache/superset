@@ -60,13 +60,24 @@ def candidate(source: dict[str, Any], **changes: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("time_range", ["2024-01-01 : 2024-04-01", None, "No filter"])
 @pytest.mark.parametrize("categorical", [False, True])
+@pytest.mark.parametrize("native_axis", [False, True])
 def test_primary_range_changes_only_built_query_a(
-    app_context: None, time_range: str | None, categorical: bool
+    app_context: None, time_range: str | None, categorical: bool, native_axis: bool
 ) -> None:
     """Inspect post-QueryContextFactory queries, not just the stored comparator."""
     source = mixed_yoy_percentage_form_data()
     if categorical:
         source["x_axis"] = "category"
+    axis_name = source["x_axis"]
+    if native_axis:
+        source["x_axis"] = {
+            "expressionType": "SQL",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": axis_name,
+            "label": axis_name,
+            "isColumnReference": True,
+            "timeGrain": "P1M",
+        }
     extra = {
         **source["adhoc_filters"][0],
         "subject": "created_at",
@@ -76,7 +87,7 @@ def test_primary_range_changes_only_built_query_a(
         source["adhoc_filters"].append(extra)
     before = deepcopy(source)
     changes = {
-        "x": {"name": source["x_axis"]},
+        "x": {"name": axis_name},
         "time_range": time_range,
         "time_grain": "P1D",
     }

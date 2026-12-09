@@ -341,13 +341,17 @@ async def duplicate_chart(  # noqa: C901
                     if validation is not None:
                         return finalize_generate_chart_response(validation)
 
-            elif source_type == DatasourceType.TABLE.value and owner is not None:
+            if (
+                request.config is None
+                and source_type == DatasourceType.TABLE.value
+                and owner is not None
+            ):
                 from superset.daos.dataset import DatasetDAO
                 from superset.mcp_service.chart.validation.dataset_validator import (
                     build_dataset_context_from_orm,
                 )
 
-                # Prepare exact copies once, before either direct save or caching.
+                # Normalize exact and metric-patched copies before saving or caching.
                 # Snapshot consumption must never repair the reviewed settings.
                 normalized = owner.normalize_saved_form_data(
                     candidate,

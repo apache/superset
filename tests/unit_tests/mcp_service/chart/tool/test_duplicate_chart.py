@@ -1289,11 +1289,13 @@ async def test_metric_patch_cannot_certify_stale_semantic_fields(
     env["cache"].assert_not_called()
 
 
-async def test_sunburst_exact_preview_is_normalized_before_snapshot(
+@pytest.mark.parametrize("replace_metric", [False, True])
+async def test_sunburst_preview_is_normalized_before_snapshot(
     snapshot_env: dict[str, Any],
     mocker: MockerFixture,
+    replace_metric: bool,
 ) -> None:
-    """A legacy exact copy can be previewed then saved without a repair loop."""
+    """Legacy exact and metric-patched copies save without a snapshot repair loop."""
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
     from superset.mcp_service.chart.tool.update_chart import (
         _validate_metric_patch_against_target,
@@ -1306,7 +1308,10 @@ async def test_sunburst_exact_preview_is_normalized_before_snapshot(
         table_name="events",
         database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
         columns=[TableColumn(column_name="Region", type="TEXT")],
-        metrics=[SqlMetric(metric_name="Revenue", expression="SUM(sales)")],
+        metrics=[
+            SqlMetric(metric_name=name, expression="SUM(sales)")
+            for name in ("Revenue", "Profit")
+        ],
     )
     mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
     mocker.patch("superset.mcp_service.auth.has_dataset_access", return_value=True)
@@ -1327,13 +1332,21 @@ async def test_sunburst_exact_preview_is_normalized_before_snapshot(
     )
     source_before = env["source"].params
     preview = await module.duplicate_chart(
-        DuplicateChartRequest(identifier=42), AsyncMock()
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=[
+                {"old": "revenue", "new": {"name": "Profit", "saved_metric": True}}
+            ]
+            if replace_metric
+            else None,
+        ),
+        AsyncMock(),
     )
     assert preview.success, preview.error
     cached = deepcopy(env["actual_cache"].get(preview.form_data_key))
     candidate = json.loads(cached["form_data"])
     assert candidate["columns"] == ["Region"]
-    assert candidate["metric"] == "Revenue"
+    assert candidate["metric"] == ("Profit" if replace_metric else "Revenue")
     saved = await module.duplicate_chart(
         DuplicateChartRequest(
             identifier=42,
