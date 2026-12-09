@@ -34,11 +34,50 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid " (async misses priced at the median)"
+msgstr ""
+
+#, python-format
+msgid " The suggestion is capped at %(factor)sx the current timeout; run again after it settles."
+msgstr ""
+
 msgid " across web server processes."
 msgstr ""
 
 #, python-format
+msgid "%(chart)s: %(count)s misses repeat a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time%(priced)s%(unpriced)s; the hit rate would rise from %(rate)s to %(target)s."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(forced)s forced refreshes in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(payloads)s distinct query payloads in %(requests)s requests, so the cache is split across many entries."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: %(total)s misses repeat a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old.%(capped)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: cache hit rate %(rate)s over %(requests)s requests (%(hits)s hits, %(misses)s misses, %(async)s async submitted, %(forced)s forced). %(engine)s"
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s times."
+msgstr ""
+
+#, python-format
+msgid "%(chart)s: misses take p50 %(p50)s ms, p90 %(p90)s ms over %(count)s misses (Superset fetch time, not warehouse time); %(async)s async requests excluded, as they have no query_ms."
+msgstr ""
+
+#, python-format
 msgid "%(coordination)s uses %(kind)s, so whether a cache server's eviction can drop its locks is not checked."
+msgstr ""
+
+#, python-format
+msgid "%(count)s async misses unpriced."
 msgstr ""
 
 #, python-format
@@ -55,6 +94,10 @@ msgstr ""
 
 #, python-format
 msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
+msgstr ""
+
+#, python-format
+msgid "%(name)s (chart %(id)s)"
 msgstr ""
 
 #, python-format
@@ -125,6 +168,18 @@ msgstr ""
 msgid "%(name)s: wrote, read and deleted a test key."
 msgstr ""
 
+#, python-format
+msgid ", capped at the newest %(cap)s log ids"
+msgstr ""
+
+#, python-format
+msgid ", capped at the newest %(limit)s rows"
+msgstr ""
+
+#, python-format
+msgid ", or they are older than the newest %(cap)s log ids."
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -134,16 +189,28 @@ msgstr ""
 msgid "2 (smoother)"
 msgstr ""
 
+#, python-format
+msgid "; %(count)s async misses unpriced"
+msgstr ""
+
 msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
 msgstr ""
 
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
+#, python-format
+msgid "Analyze the %(action)s events in your logger's sink."
+msgstr ""
+
 msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+#, python-format
+msgid "Chart %(id)s"
 msgstr ""
 
 #, python-format
@@ -175,7 +242,17 @@ msgstr ""
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
+#, python-format
+msgid "EVENT_LOGGER is %(logger)s, not DBEventLogger, so chart data events may not reach the logs table and these findings may be incomplete."
+msgstr ""
+
+msgid "Each distinct set of filters is cached separately. Look for filters with many values or relative time ranges that change per request, and give the dashboard default filters that viewers share."
+msgstr ""
+
 msgid "Fetch mode with NullCache: refreshes always query."
+msgstr ""
+
+msgid "Find what passes force=true (a report, a script or users clicking Force refresh) and stop it, or set cache_timeout to how often the data changes so normal reads stay fresh."
 msgstr ""
 
 msgid "GLOBAL_ASYNC_QUERIES has no effect while DATA_CACHE_CONFIG uses NullCache: async is refused and chart requests run synchronously."
@@ -194,7 +271,22 @@ msgstr ""
 msgid "GLOBAL_ASYNC_QUERIES is on with FileSystemCache. Web servers and workers must share its CACHE_DIR."
 msgstr ""
 
+#, python-format
+msgid "Hits saved about %(saved)s of engine time (estimate: %(hits)s hits x median miss %(median)s ms from %(misses)s timed misses); misses spent %(spent)s."
+msgstr ""
+
+#, python-format
+msgid "If data up to %(suggested)s s old is fine for this chart, raise its cache_timeout to %(suggested)s s. Otherwise keep it and warm the cache instead."
+msgstr ""
+
+#, python-format
+msgid "Keep at least %(days)s days of logs to analyze cache usage."
+msgstr ""
+
 msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
+msgstr ""
+
+msgid "Most misses are forced refreshes; see the forced refresh finding."
 msgstr ""
 
 msgid "Mount the same volume on every web server and worker, or use RedisCache."
@@ -210,6 +302,10 @@ msgstr ""
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
+#, python-format
+msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, or no charts were viewed%(older)s"
+msgstr ""
+
 msgid "No Redis cache backend to inspect."
 msgstr ""
 
@@ -217,6 +313,10 @@ msgid "No cache shares Celery's Redis keys."
 msgstr ""
 
 msgid "No cache uses SupersetMetastoreCache."
+msgstr ""
+
+#, python-format
+msgid "No chart needs attention among %(candidates)s of the %(top)s costliest charts with enough requests."
 msgstr ""
 
 msgid "No chart, dataset or database sets 0 or -1."
@@ -230,7 +330,26 @@ msgid "No dashboard refreshes faster than its charts' cache."
 msgstr ""
 
 #, python-format
+msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss, from %(timed)s timed misses on %(charts)s charts) and misses spent %(spent)s. %(avoidable)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s.%(unpriced)s Engine time is Superset fetch time, not warehouse time."
+msgstr ""
+
+#, python-format
+msgid "Raise cache_timeout and %(warm)s so viewers do not wait on the query; if the query itself is slow, filter or pre-aggregate the dataset."
+msgstr ""
+
+#, python-format
 msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
+msgstr ""
+
+#, python-format
+msgid "Raise the chart or dataset cache_timeout above the usual gap between views, or %(warm)s."
+msgstr ""
+
+msgid "Raise the row limit to cover the whole window."
+msgstr ""
+
+#, python-format
+msgid "Read %(count)s %(action)s events from %(start)s to %(end)s UTC (%(covered)s of %(days)s days%(capped)s; %(scanned)s). Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests; %(read_backs)s async read backs are neither hits nor requests. %(async)s async submitted requests count as misses and have no query_ms."
 msgstr ""
 
 msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
@@ -252,6 +371,9 @@ msgstr ""
 msgid "Set a key prefix, or move the cache to its own Redis database."
 msgstr ""
 
+msgid "Set cache_timeout on the chart or its dataset to a positive number of seconds."
+msgstr ""
+
 msgid "Set maxmemory and an eviction policy."
 msgstr ""
 
@@ -261,6 +383,13 @@ msgstr ""
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
+msgid "The cached entry should still have been there: check for evictions in the cache backend (memory limit, or CACHE_THRESHOLD for SimpleCache and FileSystemCache) and per-user cache keys (Jinja user macros, row level security, impersonation). The same query payload stands in for the same cache key, so per-user keys can make some of these unavoidable."
+msgstr ""
+
+#, python-format
+msgid "Too few timed misses (%(count)s, need %(need)s) to estimate the engine time the cache saved."
+msgstr ""
+
 msgid "Turn it off unless you invalidate caches by datasource, or prune the cache_keys table yourself."
 msgstr ""
 
@@ -268,6 +397,9 @@ msgid "Use a shared backend such as RedisCache."
 msgstr ""
 
 msgid "Use an evicting policy such as allkeys-lru."
+msgstr ""
+
+msgid "Users send the same queries but still miss, so the cache key is likely per user: a Jinja macro such as {{ current_username() }} or {{ current_user_id() }} in the dataset SQL, row level security or impersonation. Remove the per-user macro if the data is the same for everyone."
 msgstr ""
 
 msgid "Violin"
@@ -19903,6 +20035,10 @@ msgstr ""
 msgid "chart"
 msgstr ""
 
+#, python-format
+msgid "chart: %(name)s"
+msgstr ""
+
 msgid "charts"
 msgstr ""
 
@@ -19972,6 +20108,10 @@ msgid "dashboard"
 msgstr ""
 
 msgid "dashboards"
+msgstr ""
+
+#, python-format
+msgid "dashboards: %(dashboards)s"
 msgstr ""
 
 msgid "data connection"
@@ -20337,6 +20477,10 @@ msgstr ""
 msgid "log"
 msgstr ""
 
+#, python-format
+msgid "log ids %(first)s-%(last)s"
+msgstr ""
+
 msgid "lower percentile must be greater than 0 and less than 100. Must be lower than upper percentile."
 msgstr ""
 
@@ -20427,6 +20571,9 @@ msgstr ""
 
 #, python-format
 msgid "no SQL validator is configured for %(engine_spec)s"
+msgstr ""
+
+msgid "none"
 msgstr ""
 
 msgid "not containing"
@@ -20756,6 +20903,9 @@ msgid "view instructions"
 msgstr ""
 
 msgid "viz type"
+msgstr ""
+
+msgid "warm it with the cache-warmup task (top_n_dashboards or dashboard_tags strategy in superset/tasks/cache.py)"
 msgstr ""
 
 msgid "was created"
