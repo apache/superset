@@ -65,6 +65,7 @@ import {
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
+import { findPermission } from 'src/utils/findPermission';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PNG,
@@ -435,6 +436,12 @@ export const useExploreAdditionalActionsMenu = (
   // that's gated server-side). Editing properties, however, always PUTs the
   // chart, so it additionally needs the write permission above.
   const canEditProperties = canModifySlice && canWriteChart;
+  // Same permission the dashboard chart menu checks before offering Share.
+  const canShareChart = findPermission(
+    'can_share_chart',
+    'Superset',
+    user?.roles,
+  );
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -1148,12 +1155,14 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    menuItems.push({
-      key: MENU_KEYS.SHARE_SUBMENU,
-      type: 'submenu' as const,
-      label: t('Share'),
-      children: shareChildren,
-    });
+    if (canShareChart) {
+      menuItems.push({
+        key: MENU_KEYS.SHARE_SUBMENU,
+        type: 'submenu' as const,
+        label: t('Share'),
+        children: shareChildren,
+      });
+    }
 
     // Divider
     menuItems.push({ type: 'divider' as const });
@@ -1228,6 +1237,7 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canShareChart,
     copyLink,
     dashboards,
     dashboardMenuItems,
