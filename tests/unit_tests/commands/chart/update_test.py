@@ -523,6 +523,46 @@ def test_update_chart_editor_query_context_follows_datasource_change(
         )
 
 
+@pytest.mark.parametrize(
+    ("query_context_type", "allowed"),
+    [("semantic_view", True), ("table", False)],
+)
+def test_update_chart_editor_query_context_follows_type_only_change(
+    mocker: MockerFixture,
+    query_context_type: str,
+    allowed: bool,
+) -> None:
+    """A type-only change binds the context to the new namespace and existing id."""
+    chart: MagicMock = _editor_update_chart(mocker)
+    datasource: MagicMock = mocker.MagicMock(spec=SemanticView)
+    datasource.name = "my_semantic_view"
+    mocker.patch(
+        "superset.commands.chart.update.get_datasource_by_id",
+        return_value=datasource,
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+    command: UpdateChartCommand = UpdateChartCommand(
+        chart.id,
+        {
+            "datasource_type": "semantic_view",
+            "query_context": json.dumps(
+                {"datasource": {"id": 42, "type": query_context_type}, "queries": []}
+            ),
+        },
+    )
+
+    if allowed:
+        command.validate()
+    else:
+        error: pytest.ExceptionInfo[ChartInvalidError]
+        with pytest.raises(ChartInvalidError) as error:
+            command.validate()
+        assert any(
+            isinstance(ex, ChartQueryContextDatasourceMismatchValidationError)
+            for ex in error.value._exceptions
+        )
+
+
 @pytest.mark.parametrize("datasource_type", ["query", "bogus"])
 def test_update_chart_rejects_repointing_to_non_table_datasource(
     mocker: MockerFixture, datasource_type: str

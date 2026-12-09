@@ -24,6 +24,7 @@ import {
   addSliceToDashboard,
   removeSliceFromDashboard,
   clearAllChartStates,
+  setDirectPathToChild,
 } from 'src/dashboard/actions/dashboardState';
 import { setDatasources } from 'src/dashboard/actions/datasources';
 
@@ -61,6 +62,7 @@ function mapDispatchToProps(dispatch: Dispatch) {
     actions: bindActionCreators(
       {
         setDatasources,
+        setDirectPathToChild,
         clearDataMaskState,
         clearAllChartStates,
         addSliceToDashboard,
