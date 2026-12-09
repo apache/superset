@@ -194,3 +194,9 @@ test('guessFrame treats a configured custom preset as a Common frame', () => {
   // Built-in common ranges are unaffected by the presets
   expect(guessFrame('Last week', presets)).toEqual('Common');
 });
+test.each(['week to date', 'month to date', 'quarter to date', 'year to date'])(
+  'guessFrame returns Current for "%s"',
+  timeRange => {
+    expect(guessFrame(timeRange)).toEqual('Current');
+  },
+);
