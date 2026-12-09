@@ -629,6 +629,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     ): "access-denied text from SemanticView.raise_for_access",
     (
         "sql_lab/tool/execute_sql.py",
+        "_authorize_rendered_sql",
+        "SupersetSecurityException",
+        2,
+    ): "access-denied text from security_manager.raise_for_access",
+    (
+        "sql_lab/tool/execute_sql.py",
         "execute_sql",
         "SupersetSecurityException",
         1,

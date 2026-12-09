@@ -1587,7 +1587,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        already_rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1603,7 +1607,10 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         might be determined by the database itself (like `public` for Postgres).
         """  # noqa: E501
         return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
+            self,
+            query,
+            template_params,
+            already_rendered=already_rendered,
         )
 
     def resolve_query_default_schema(

@@ -270,6 +270,31 @@ def test_get_default_schema_for_query_set_config(mocker: MockerFixture) -> None:
     )
 
 
+def test_get_default_schema_for_query_already_rendered(mocker: MockerFixture) -> None:
+    """Rendered SQL is parsed for a search_path change and not rendered again."""
+    database = mocker.MagicMock()
+    query = mocker.MagicMock()
+    query.schema = "foo"
+    query.sql = "SELECT * FROM kept /*{#*/ UNION SELECT * FROM other /*#}*/"
+    process = mocker.patch(
+        "superset.db_engine_specs.postgres.process_jinja_sql",
+        return_value=mocker.MagicMock(
+            script=mocker.MagicMock(**{"changes_default_schema.return_value": False})
+        ),
+    )
+
+    assert (
+        spec.get_default_schema_for_query(database, query, already_rendered=True)
+        == "foo"
+    )
+    process.assert_called_once_with(
+        query.sql,
+        database,
+        None,
+        already_rendered=True,
+    )
+
+
 def test_adjust_engine_params() -> None:
     """
     Test `adjust_engine_params`.
