@@ -19,7 +19,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -40,6 +40,10 @@ from superset.mcp_service.chart.validation.dataset_validator import (
 from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.models.slice import Slice
 from superset.utils import json
+
+if TYPE_CHECKING:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.mcp_service.chart.plugin import ChartTypePlugin
 
 
 class DuplicatePreview(BaseModel):
@@ -79,20 +83,24 @@ class DuplicateSnapshot:
 
 def load_duplicate_snapshot(key: str, source: Slice) -> DuplicateSnapshot:
     """Resolve a marked snapshot; never fall back to current source configuration."""
-    guidance = "Invalid or expired duplicate preview. Make a fresh duplicate preview."
+    guidance: str = (
+        "Invalid or expired duplicate preview. Make a fresh duplicate preview."
+    )
     try:
-        state = MCPGetFormDataStateCommand(CommandParameters(key=key)).get_state()
+        state: TemporaryExploreState | None = MCPGetFormDataStateCommand(
+            CommandParameters(key=key)
+        ).get_state()
         if not state or not state.get("duplicate_preview"):
             raise MCPValidationError(guidance)
         # JSON validation accepts the serialized dataclass while strict field
         # validation rejects malformed server envelopes without coercing values.
-        metadata = DuplicatePreview.model_validate_json(
+        metadata: DuplicatePreview = DuplicatePreview.model_validate_json(
             json.dumps(state["duplicate_preview"])
         )
-        params = state["form_data"]
-        candidate = json.loads(params)
-        datasource_id = state["datasource_id"]
-        datasource_type = (
+        params: str = state["form_data"]
+        candidate: dict[str, Any] = json.loads(params)
+        datasource_id: int = state["datasource_id"]
+        datasource_type: str = (
             state["datasource_type"].value
             if hasattr(state["datasource_type"], "value")
             else state["datasource_type"]
@@ -112,13 +120,13 @@ def load_duplicate_snapshot(key: str, source: Slice) -> DuplicateSnapshot:
             raise MCPValidationError(guidance)
     except (ValueError, TypeError, KeyError, ValidationError) as ex:
         raise MCPValidationError(guidance) from ex
-    plugin = plugin_for_viz_type(candidate.get("viz_type"))
+    plugin: ChartTypePlugin | None = plugin_for_viz_type(candidate.get("viz_type"))
     if plugin is None or get_registry().get(plugin.chart_type) is None:
         raise MCPValidationError(
             "Snapshot chart type is not enabled for creation. "
             "Make a fresh duplicate preview using an enabled type."
         )
-    target = None
+    target: ChartDatasource | None = None
     if datasource_type == "semantic_view":
         target = resolve_semantic_view(datasource_id)
         if target is None:
@@ -126,12 +134,12 @@ def load_duplicate_snapshot(key: str, source: Slice) -> DuplicateSnapshot:
                 "Snapshot datasource is not accessible. Make a fresh duplicate preview."
             )
     elif datasource_type == "table":
-        dataset = DatasetDAO.find_by_id(datasource_id)
+        dataset: SqlaTable | None = DatasetDAO.find_by_id(datasource_id)
         if dataset is None or not has_dataset_access(dataset):
             raise MCPValidationError(
                 "Snapshot datasource is not accessible. Make a fresh duplicate preview."
             )
-        normalized = plugin.normalize_saved_form_data(
+        normalized: dict[str, Any] | None = plugin.normalize_saved_form_data(
             deepcopy(candidate), lambda: build_dataset_context_from_orm(dataset)
         )
         if normalized is not None and normalized != candidate:

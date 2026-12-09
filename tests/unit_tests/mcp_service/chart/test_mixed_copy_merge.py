@@ -695,3 +695,40 @@ def test_special_axis_names_require_explicit_matching_physical_reference(
     }
     assert _physical_axis_name(axis) == "order date"
     assert _physical_axis_name({**axis, **change}) is None
+
+
+@pytest.mark.parametrize("kind", ["mixed_timeseries", "xy"])
+@pytest.mark.parametrize("change_axis", [False, True])
+@pytest.mark.parametrize("clear_grain", [False, True])
+def test_non_temporal_axis_change_does_not_restore_saved_grain(
+    kind: str, change_axis: bool, clear_grain: bool
+) -> None:
+    """An omitted grain retains old bucketing only when the axis is unchanged."""
+    from superset.mcp_service.chart.schemas import XYChartConfig
+
+    original: dict[str, Any] = mixed_yoy_percentage_form_data()
+    original["time_grain_sqla"] = "P1M"
+    overrides: dict[str, Any] = {
+        "x": {"name": "year" if change_axis else "order_date"},
+    }
+    if clear_grain:
+        overrides["time_grain"] = None
+    config: MixedTimeseriesChartConfig | XYChartConfig
+    if kind == "xy":
+        original["viz_type"] = "echarts_timeseries_line"
+        config = XYChartConfig(
+            y=[{"name": "old_primary", "saved_metric": True}], **overrides
+        )
+    else:
+        config = mixed_yoy_percentage_config(**overrides)
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=not change_axis,
+    ):
+        mapped: dict[str, Any] = map_config_to_form_data(config, 22)
+    if change_axis:
+        assert mapped.get("time_grain_sqla") is None
+    result: dict[str, Any] = merge_form_data_for_update(original, mapped, config)
+    assert result.get("time_grain_sqla") == (
+        None if change_axis or clear_grain else "P1M"
+    )

@@ -18,14 +18,18 @@
 """Exact, simultaneous native metric replacement contracts."""
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, Callable, TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from superset.mcp_service.chart.chart_utils import map_config_to_form_data
-from superset.mcp_service.chart.metric_patch import metric_slots, replace_native_metrics
+from superset.mcp_service.chart.metric_patch import (
+    metric_slots,
+    MetricSlot,
+    replace_native_metrics,
+)
 from superset.mcp_service.chart.registry import get_registry
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
@@ -39,6 +43,10 @@ from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
     mixed_yoy_percentage_form_data,
 )
 
+if TYPE_CHECKING:
+    from superset.mcp_service.chart.plugin import ChartTypePlugin
+    from superset.mcp_service.chart.schemas import GenerateChartResponse
+
 
 def swap(old: str, new: str, query: str | None = None) -> MetricReplacement:
     """Build an explicitly saved-metric replacement."""
@@ -51,15 +59,17 @@ def swap(old: str, new: str, query: str | None = None) -> MetricReplacement:
 @pytest.mark.parametrize("inherited", [False, True])
 def test_mixed_patch_is_copy_on_write(query: str, inherited: bool) -> None:
     """A replacement changes only its requested query's original effective list."""
-    original = mixed_yoy_percentage_form_data()
+    original: dict[str, Any] = mixed_yoy_percentage_form_data()
     if inherited:
         original.pop("metrics_b")
-    before = deepcopy(original)
-    old = "old_primary" if query == "A" or inherited else "old_secondary"
+    before: dict[str, Any] = deepcopy(original)
+    old: str = "old_primary" if query == "A" or inherited else "old_secondary"
+    result: dict[str, Any]
+    warnings: list[str]
     result, warnings = replace_native_metrics(
         original, [swap(old, "replacement", query)]
     )
-    expected = deepcopy(original)
+    expected: dict[str, Any] = deepcopy(original)
     if inherited:
         expected["metrics_b"] = deepcopy(original["metrics"])
     expected["metrics" if query == "A" else "metrics_b"][0] = "replacement"
@@ -70,7 +80,12 @@ def test_mixed_patch_is_copy_on_write(query: str, inherited: bool) -> None:
 @pytest.mark.parametrize("value", [None, []])
 def test_falsey_secondary_does_not_inherit(value: Any) -> None:
     """Explicit empty or null B is not an inherited A metric list."""
-    source = {"viz_type": "mixed_timeseries", "metrics": ["old"], "metrics_b": value}
+    source: dict[str, Any] = {
+        "viz_type": "mixed_timeseries",
+        "metrics": ["old"],
+        "metrics_b": value,
+    }
+    result: dict[str, Any]
     result, _ = replace_native_metrics(source, [swap("old", "new")])
     assert result["metrics_b"] == value
     assert result["metrics"] == ["new"]
@@ -109,7 +124,7 @@ def test_invalid_patch_rejected_before_dedup(
 
 def test_simultaneous_swap_and_reference_warnings() -> None:
     """Chains do not cascade; retained native references and colors are unchanged."""
-    source = {
+    source: dict[str, Any] = {
         "viz_type": "table",
         "query_mode": "aggregate",
         "metrics": ["a", "b"],
@@ -121,6 +136,8 @@ def test_simultaneous_swap_and_reference_warnings() -> None:
         "conditional_formatting": [{"column": "a"}],
         "label_colors": {"a": "red"},
     }
+    result: dict[str, Any]
+    warnings: list[str]
     result, warnings = replace_native_metrics(source, [swap("a", "b"), swap("b", "a")])
     assert result == {**source, "metrics": ["b", "a"]}
     for name in (
@@ -152,6 +169,7 @@ def test_unlabeled_legacy_metric_uses_native_name(
     metric: dict[str, Any], old: str
 ) -> None:
     """Unlabeled SQL and SIMPLE metric selectors use get_metric_name's fallback."""
+    result: dict[str, Any]
     result, _ = replace_native_metrics(
         {"viz_type": "big_number_total", "metric": metric}, [swap(old, "new")]
     )
@@ -160,23 +178,26 @@ def test_unlabeled_legacy_metric_uses_native_name(
 
 def test_registered_plugins_have_patch_coverage() -> None:
     """Every registered example with active metrics supports a narrow replacement."""
-    covered = set()
+    covered: set[str] = set()
     for plugin in get_registry().all_plugins():
         for example in _CHART_EXAMPLES.get(plugin.chart_type, []):
-            config = TypeAdapter(ChartConfig).validate_python(example)
+            config: ChartConfig = TypeAdapter(ChartConfig).validate_python(example)
             with patch(
                 "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
                 return_value=True,
             ):
-                native = map_config_to_form_data(config, None, include_disabled=True)
+                native: dict[str, Any] = map_config_to_form_data(
+                    config, None, include_disabled=True
+                )
             if native["viz_type"] == "mixed_timeseries":
                 continue
-            slots = metric_slots(native)
+            slots: list[MetricSlot] = metric_slots(native)
             if not slots:
                 continue
-            old = get_metric_name(slots[0].metric)
+            old: str = get_metric_name(slots[0].metric)
             if sum(get_metric_name(slot.metric) == old for slot in slots) != 1:
                 continue
+            result: dict[str, Any]
             result, _ = replace_native_metrics(native, [swap(old, "replacement")])
             assert "replacement" in [
                 get_metric_name(slot.metric) for slot in metric_slots(result)
@@ -238,20 +259,23 @@ def test_update_patch_builders_and_rebind(preview: bool) -> None:
     )
     from superset.utils import json
 
-    original = mixed_yoy_percentage_form_data()
-    chart = Mock(
+    original: dict[str, Any] = mixed_yoy_percentage_form_data()
+    chart: Mock = Mock(
         id=42,
         datasource_id=22,
         datasource_type="table",
         params=json.dumps(original),
         slice_name="Mixed",
     )
-    request = UpdateChartRequest(
+    request: UpdateChartRequest = UpdateChartRequest(
         identifier=42, replace_metrics=[swap("old_secondary", "new")]
     )
-    build = _build_preview_form_data if preview else _build_update_payload
-    result = build(request, chart)
-    actual = result if preview else json.loads(result["params"])
+    build: Callable[..., dict[str, Any] | GenerateChartResponse] = (
+        _build_preview_form_data if preview else _build_update_payload
+    )
+    result: dict[str, Any] | GenerateChartResponse = build(request, chart)
+    assert isinstance(result, dict)
+    actual: dict[str, Any] = result if preview else json.loads(result["params"])
     assert actual["metrics_b"] == ["new"]
     assert actual["adhoc_filters_b"] == original["adhoc_filters_b"]
     with pytest.raises(ValueError, match="rebind"):
@@ -274,7 +298,7 @@ def test_patch_validation_checks_new_and_retained_roles(
     )
     from superset.models.core import Database
 
-    dataset = SqlaTable(
+    dataset: SqlaTable = SqlaTable(
         id=3,
         table_name="events",
         database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
@@ -284,16 +308,18 @@ def test_patch_validation_checks_new_and_retained_roles(
         ],
         metrics=[SqlMetric(metric_name="revenue", expression="SUM(sales)")],
     )
-    metric = "missing" if invalid == "new_metric" else "revenue"
-    config = TableChartConfig(columns=[{"name": metric, "saved_metric": True}])
-    native = {
+    metric: str = "missing" if invalid == "new_metric" else "revenue"
+    config: ChartConfig = TableChartConfig(
+        columns=[{"name": metric, "saved_metric": True}]
+    )
+    native: dict[str, Any] = {
         "viz_type": "echarts_timeseries_bar",
         "x_axis": "missing" if invalid == "retained_column" else "category",
         "metrics": [metric],
         "datasource": "3__table",
     }
-    before = deepcopy(native)
-    chart = Mock(id=42, datasource=dataset, datasource_id=3)
+    before: dict[str, Any] = deepcopy(native)
+    chart: Mock = Mock(id=42, datasource=dataset, datasource_id=3)
     with (
         patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset),
         patch(
@@ -301,7 +327,7 @@ def test_patch_validation_checks_new_and_retained_roles(
             return_value=CompileResult(success=True),
         ) as compile_chart,
     ):
-        error = _validate_metric_patch_against_target(
+        error: GenerateChartResponse | None = _validate_metric_patch_against_target(
             config, native, chart, None, "table"
         )
     assert (error is not None) is (invalid is not None)
@@ -320,17 +346,18 @@ def test_patch_validation_checks_new_and_retained_roles(
 )
 def test_geographic_radius_slots(radius: Any) -> None:
     """Only metric-backed radius controls participate, including native legacy refs."""
-    source = {
+    source: dict[str, Any] = {
         "viz_type": "deck_scatter",
         "mcp_geographic": True,
         "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
         "point_radius_fixed": radius,
     }
-    before = deepcopy(source)
-    metric_backed = (
+    before: dict[str, Any] = deepcopy(source)
+    metric_backed: bool = (
         radius == "old" or isinstance(radius, dict) and radius["type"] == "metric"
     )
     if metric_backed:
+        candidate: dict[str, Any]
         candidate, _ = replace_native_metrics(source, [swap("old", "new")])
         assert [slot.metric for slot in metric_slots(candidate)] == ["new"]
     else:
@@ -358,13 +385,14 @@ def test_same_query_ambiguity_guidance() -> None:
 @pytest.mark.parametrize("explicit", [False, True])
 def test_secondary_warning_names_actual_control(explicit: bool) -> None:
     """Inherited controls have no fictional suffixed path in warnings."""
-    source = {
+    source: dict[str, Any] = {
         "viz_type": "mixed_timeseries",
         "metrics": ["old"],
         "series_limit_metric": "old",
     }
     if explicit:
         source["series_limit_metric_b"] = "old"
+    warnings: list[str]
     _, warnings = replace_native_metrics(source, [swap("old", "new", "B")])
     assert any(
         (
@@ -384,6 +412,7 @@ def test_secondary_warning_names_actual_control(explicit: bool) -> None:
     "new",
     [
         {"name": "replacement", "saved_metric": True},
+        {"name": "100", "saved_metric": True},
         {"name": "sales", "aggregate": "SUM"},
         {"sql_expression": "SUM(sales)", "label": "Revenue"},
     ],
@@ -396,26 +425,23 @@ def test_geographic_radius_replacement_encoding(
     from superset.mcp_service.chart.plugins.geographic import DeckScatterChartPlugin
     from superset.mcp_service.chart.registry import plugin_for_viz_type
 
-    source = {
+    source: dict[str, Any] = {
         "viz_type": "deck_scatter",
         "mcp_geographic": True,
         "spatial": {"type": "latlong", "latCol": "latitude", "lonCol": "longitude"},
         "point_radius_fixed": "old" if legacy else {"type": "metric", "value": "old"},
         "unknown_control": {"keep": True},
     }
-    before = deepcopy(source)
-    replacement = MetricReplacement(old="old", new=new)
-    expected = create_metric_object(replacement.new)
+    before: dict[str, Any] = deepcopy(source)
+    replacement: MetricReplacement = MetricReplacement(old="old", new=new)
+    expected: dict[str, Any] | str = create_metric_object(replacement.new)
+    candidate: dict[str, Any]
     candidate, _ = replace_native_metrics(source, [replacement])
-    assert candidate["point_radius_fixed"] == (
-        expected
-        if legacy and isinstance(expected, str)
-        else {"type": "metric", "value": expected}
-    )
-    plugin = plugin_for_viz_type("deck_scatter")
+    assert candidate["point_radius_fixed"] == {"type": "metric", "value": expected}
+    plugin: ChartTypePlugin | None = plugin_for_viz_type("deck_scatter")
     assert isinstance(plugin, DeckScatterChartPlugin)
     assert plugin.result_metrics(candidate) == [expected]
-    queries = plugin.build_query_dicts(
+    queries: list[dict[str, Any]] | None = plugin.build_query_dicts(
         candidate, viz_type="deck_scatter", engine="", row_limit=None, order_desc=None
     )
     assert queries is not None

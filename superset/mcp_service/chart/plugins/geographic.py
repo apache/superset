@@ -791,8 +791,8 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
         ]
 
     def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
-        """Wrap adhoc replacements of legacy scalar radii in the native control."""
-        if path == ("point_radius_fixed",) and isinstance(metric, Mapping):
+        """Encode legacy radius replacements explicitly, including numeric names."""
+        if path == ("point_radius_fixed",):
             return {"type": "metric", "value": metric}
         return metric
 

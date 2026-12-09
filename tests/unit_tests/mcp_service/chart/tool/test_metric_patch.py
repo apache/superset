@@ -18,6 +18,7 @@
 """Metric patches exercise tool normalization and native validation end to end."""
 
 import importlib
+from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -28,7 +29,12 @@ from pytest_mock import MockerFixture
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.chart.compile import CompileResult
-from superset.mcp_service.chart.schemas import DuplicateChartRequest, UpdateChartRequest
+from superset.mcp_service.chart.schemas import (
+    DuplicateChartRequest,
+    GenerateChartResponse,
+    MixedTimeseriesChartConfig,
+    UpdateChartRequest,
+)
 from superset.models.core import Database
 from superset.utils import json
 from tests.unit_tests.mcp_service.conftest import regular_user
@@ -37,7 +43,7 @@ from tests.unit_tests.mcp_service.conftest import regular_user
 @pytest.fixture
 def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
     """Isolate IO only; keep normalization, plugin and reference validation real."""
-    dataset = SqlaTable(
+    dataset: SqlaTable = SqlaTable(
         id=22,
         table_name="events",
         database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
@@ -49,10 +55,10 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
         ],
         metrics=[
             SqlMetric(metric_name=name, expression="SUM(sales)")
-            for name in ("old_primary", "old_secondary", "Revenue")
+            for name in ("old_primary", "old_secondary", "Revenue", "100")
         ],
     )
-    source = Mock(
+    source: Mock = Mock(
         id=42,
         uuid=uuid4(),
         datasource_id=22,
@@ -73,7 +79,7 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
         "superset.mcp_service.auth.check_chart_data_access",
         return_value=DatasetValidationResult(True, 22, "events", []),
     )
-    modules = {
+    modules: dict[str, ModuleType] = {
         name: importlib.import_module(f"superset.mcp_service.chart.tool.{name}_chart")
         for name in ("duplicate", "update")
     }
@@ -87,16 +93,16 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
         "check_chart_data_access",
         return_value=DatasetValidationResult(True, 22, "events", []),
     )
-    cache = mocker.patch.object(modules["duplicate"], "MCPCreateFormDataCommand")
+    cache: Mock = mocker.patch.object(modules["duplicate"], "MCPCreateFormDataCommand")
     cache.return_value.run.return_value = "preview-key"
-    preview = mocker.patch.object(
+    preview: Mock = mocker.patch.object(
         modules["update"],
         "_create_preview_url",
         return_value=("http://localhost/explore/?form_data_key=key", "key", []),
     )
-    create = mocker.patch.object(modules["duplicate"], "CreateChartCommand")
+    create: Mock = mocker.patch.object(modules["duplicate"], "CreateChartCommand")
     create.return_value.run.return_value = source
-    update = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    update: Mock = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
     update.return_value.run.return_value = source
     # An unrelated disabled plugin must not participate in validating a patch.
     mocker.patch(
@@ -127,7 +133,7 @@ async def test_metric_tool_real_validation(
     shape: str,
 ) -> None:
     """Both tools accept query-local labels and normalize refs with Table disabled."""
-    env = metric_tool_env
+    env: dict[str, Any] = metric_tool_env
     native: dict[str, Any] = {
         "datasource": "22__table",
         "viz_type": "echarts_timeseries_line",
@@ -136,7 +142,7 @@ async def test_metric_tool_real_validation(
         "adhoc_filters": [],
         "unknown_control": {"keep": True},
     }
-    replacements = [
+    replacements: list[dict[str, Any]] = [
         {"old": "old_primary", "new": {"name": "revenue", "saved_metric": True}}
     ]
     if shape not in {"xy", "geographic"}:
@@ -167,8 +173,8 @@ async def test_metric_tool_real_validation(
         }
     env["source"].viz_type = native["viz_type"]
     env["source"].params = json.dumps(native)
-    before = env["source"].params
-    request = (
+    before: str = env["source"].params
+    request: DuplicateChartRequest | UpdateChartRequest = (
         DuplicateChartRequest(
             identifier=42,
             replace_metrics=replacements,
@@ -183,12 +189,12 @@ async def test_metric_tool_real_validation(
             preview_formats=[],
         )
     )
-    response = await getattr(env["modules"][tool], f"{tool}_chart")(
-        request, AsyncMock()
-    )
+    response: GenerateChartResponse = await getattr(
+        env["modules"][tool], f"{tool}_chart"
+    )(request, AsyncMock())
     assert response.success, response.error
     if tool == "duplicate":
-        candidate = json.loads(
+        candidate: dict[str, Any] = json.loads(
             env["create"].call_args.args[0]["params"]
             if save
             else env["cache"].call_args.args[0].form_data
@@ -230,7 +236,7 @@ async def test_metric_tool_rejects_invalid_refs(
     ref: dict[str, Any],
 ) -> None:
     """Ordinary ref/aggregation errors happen before cache or persistence."""
-    env = metric_tool_env
+    env: dict[str, Any] = metric_tool_env
     env["source"].viz_type = "echarts_timeseries_line"
     env["source"].params = json.dumps(
         {
@@ -239,8 +245,8 @@ async def test_metric_tool_rejects_invalid_refs(
             "metrics": ["old_primary"],
         }
     )
-    replacements = [{"old": "old_primary", "new": ref}]
-    request = (
+    replacements: list[dict[str, Any]] = [{"old": "old_primary", "new": ref}]
+    request: DuplicateChartRequest | UpdateChartRequest = (
         DuplicateChartRequest(
             identifier=42, replace_metrics=replacements, save_chart=save
         )
@@ -249,10 +255,11 @@ async def test_metric_tool_rejects_invalid_refs(
             identifier=42, replace_metrics=replacements, generate_preview=not save
         )
     )
-    response = await getattr(env["modules"][tool], f"{tool}_chart")(
-        request, AsyncMock()
-    )
+    response: GenerateChartResponse = await getattr(
+        env["modules"][tool], f"{tool}_chart"
+    )(request, AsyncMock())
     assert not response.success
+    assert response.error is not None
     for key in ("cache", "preview", "create", "update"):
         env[key].assert_not_called()
 
@@ -272,8 +279,8 @@ async def test_primary_range_override_refused_before_io(
         mixed_yoy_percentage_form_data,
     )
 
-    env = metric_tool_env
-    source = mixed_yoy_percentage_form_data()
+    env: dict[str, Any] = metric_tool_env
+    source: dict[str, Any] = mixed_yoy_percentage_form_data()
     source["extra_filters"] = [
         {
             "col": override,
@@ -285,16 +292,19 @@ async def test_primary_range_override_refused_before_io(
     ]
     env["source"].viz_type = "mixed_timeseries"
     env["source"].params = json.dumps(source)
-    config = mixed_yoy_percentage_config(time_range="2024-01-01 : 2024-04-01")
-    request = (
+    config: MixedTimeseriesChartConfig = mixed_yoy_percentage_config(
+        time_range="2024-01-01 : 2024-04-01"
+    )
+    request: DuplicateChartRequest | UpdateChartRequest = (
         DuplicateChartRequest(identifier=42, config=config, save_chart=save)
         if tool == "duplicate"
         else UpdateChartRequest(identifier=42, config=config, generate_preview=not save)
     )
-    response = await getattr(env["modules"][tool], f"{tool}_chart")(
-        request, AsyncMock()
-    )
+    response: GenerateChartResponse = await getattr(
+        env["modules"][tool], f"{tool}_chart"
+    )(request, AsyncMock())
     assert not response.success
+    assert response.error is not None
     assert "A-only" in response.error.details or "A-only" in response.error.message
     for key in ("cache", "preview", "create", "update"):
         env[key].assert_not_called()
@@ -306,6 +316,7 @@ async def test_primary_range_override_refused_before_io(
     "new",
     [
         {"name": "Revenue", "saved_metric": True},
+        {"name": "100", "saved_metric": True},
         {"name": "sales", "aggregate": "SUM"},
         {"sql_expression": "SUM(sales)", "label": "Revenue"},
     ],
@@ -318,10 +329,11 @@ async def test_legacy_radius_replacement_through_tool(
 ) -> None:
     """Both tools validate and publish legacy radius edits in their native shape."""
     from superset.mcp_service.chart.chart_utils import create_metric_object
+    from superset.mcp_service.chart.plugins.geographic import DeckScatterChartPlugin
     from superset.mcp_service.chart.schemas import MetricReplacement
 
-    env = metric_tool_env
-    native = {
+    env: dict[str, Any] = metric_tool_env
+    native: dict[str, Any] = {
         "viz_type": "deck_scatter",
         "datasource": "22__table",
         "mcp_geographic": True,
@@ -331,9 +343,9 @@ async def test_legacy_radius_replacement_through_tool(
     }
     env["source"].viz_type = native["viz_type"]
     env["source"].params = json.dumps(native)
-    before = env["source"].params
-    replacement = MetricReplacement(old="old_primary", new=new)
-    request = (
+    before: str = env["source"].params
+    replacement: MetricReplacement = MetricReplacement(old="old_primary", new=new)
+    request: DuplicateChartRequest | UpdateChartRequest = (
         DuplicateChartRequest(
             identifier=42,
             replace_metrics=[replacement],
@@ -348,12 +360,12 @@ async def test_legacy_radius_replacement_through_tool(
             preview_formats=[],
         )
     )
-    response = await getattr(env["modules"][tool], f"{tool}_chart")(
-        request, AsyncMock()
-    )
+    response: GenerateChartResponse = await getattr(
+        env["modules"][tool], f"{tool}_chart"
+    )(request, AsyncMock())
     assert response.success, response.error
     if tool == "duplicate":
-        candidate = json.loads(
+        candidate: dict[str, Any] = json.loads(
             env["create"].call_args.args[0]["params"]
             if save
             else env["cache"].call_args.args[0].form_data
@@ -364,10 +376,15 @@ async def test_legacy_radius_replacement_through_tool(
             if save
             else env["preview"].call_args.args[1]
         )
-    expected = create_metric_object(replacement.new)
-    assert candidate["point_radius_fixed"] == (
-        expected if isinstance(expected, str) else {"type": "metric", "value": expected}
+    expected: dict[str, Any] | str = create_metric_object(replacement.new)
+    assert candidate["point_radius_fixed"] == {"type": "metric", "value": expected}
+    plugin: DeckScatterChartPlugin = DeckScatterChartPlugin()
+    assert plugin.result_metrics(candidate) == [expected]
+    queries: list[dict[str, Any]] | None = plugin.build_query_dicts(
+        candidate, viz_type="deck_scatter", engine="", row_limit=None, order_desc=None
     )
+    assert queries is not None
+    assert queries[0]["metrics"] == [expected]
     assert candidate["spatial"] == native["spatial"]
     assert candidate["unknown_control"] == native["unknown_control"]
     assert env["source"].params == before

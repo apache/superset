@@ -40,7 +40,7 @@ class MCPCreateFormDataCommand(CreateFormDataCommand):
     ) -> None:
         """Accept only server-authored duplicate handoff metadata."""
         super().__init__(cmd_params)
-        self._duplicate_preview = duplicate_preview
+        self._duplicate_preview: dict[str, Any] | None = duplicate_preview
 
     def _prepare_state(self, state: TemporaryExploreState) -> TemporaryExploreState:
         """Keep provenance outside the native Explore form_data."""

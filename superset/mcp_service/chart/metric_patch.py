@@ -20,7 +20,7 @@
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, cast, TYPE_CHECKING
 
 from superset.common.form_data_query_context import (
     build_query_objects_from_form_data,
@@ -37,6 +37,9 @@ from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.superset_typing import AdhocMetric
 from superset.utils import json
 from superset.utils.core import get_metric_name
+
+if TYPE_CHECKING:
+    from superset.mcp_service.chart.plugin import ChartTypePlugin
 
 
 @dataclass(frozen=True)
@@ -56,44 +59,44 @@ def metric_slots(form_data: dict[str, Any]) -> list[MetricSlot]:
     ambiguous slots. Probes never leave this function or touch a datasource.
     Extra roles are the existing table percentage and Gantt tooltip controls.
     """
-    viz_type = str(form_data.get("viz_type") or "")
-    plugin = plugin_for_viz_type(viz_type)
+    viz_type: str = str(form_data.get("viz_type") or "")
+    plugin: ChartTypePlugin | None = plugin_for_viz_type(viz_type)
     if plugin is None:
         raise MCPValidationError(
             "replace_metrics requires a registered owning chart plugin"
         )
-    roles = {
+    roles: set[str] = {
         key for key, role in FORM_DATA_QUERY_FIELD_ALIASES.items() if role == "metrics"
     }
     roles.update(("metrics", "percent_metrics", "tooltip_metrics"))
-    probe = deepcopy(form_data)
+    probe: dict[str, Any] = deepcopy(form_data)
     slots: dict[str, MetricSlot] = {}
     for key in sorted(roles):
-        value = form_data.get(key)
+        value: Any = form_data.get(key)
         if value is None:
             continue
-        values = value if isinstance(value, list) else [value]
-        names = []
+        values: list[Any] = value if isinstance(value, list) else [value]
+        names: list[str] = []
         for index, metric in enumerate(values):
-            name = f"__mcp_metric_slot_{len(slots)}__"
+            name: str = f"__mcp_metric_slot_{len(slots)}__"
             slots[name] = MetricSlot(
                 key, index if isinstance(value, list) else None, metric
             )
             names.append(name)
         probe[key] = names if isinstance(value, list) else names[0]
     for path in plugin.nested_metric_paths(form_data):
-        parent = probe
+        parent: dict[str, Any] = probe
         for part in path[:-1]:
             parent = parent[part]
         name = f"__mcp_metric_slot_{len(slots)}__"
         slots[name] = MetricSlot(path[0], None, parent[path[-1]], path)
         parent[path[-1]] = name
-    queries = plugin.build_query_dicts(
+    queries: list[dict[str, Any]] | None = plugin.build_query_dicts(
         probe, viz_type=viz_type, engine="", row_limit=None, order_desc=None
     )
     if queries is None:
         queries = build_query_objects_from_form_data(probe)
-    active = {
+    active: set[str] = {
         get_metric_name(metric)
         for query in queries
         for metric in query.get("metrics") or []
@@ -103,7 +106,7 @@ def metric_slots(form_data: dict[str, Any]) -> list[MetricSlot]:
 
 def _query_states(form_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Freeze original effective A/B roles, respecting explicit falsey B controls."""
-    states = {"A": deepcopy(form_data)}
+    states: dict[str, dict[str, Any]] = {"A": deepcopy(form_data)}
     if form_data.get("viz_type") == "mixed_timeseries":
         states["B"] = retain_mixed_timeseries_secondary_form_data(deepcopy(form_data))
         # Each side uses the timeseries builder; do not fan out a second time.
@@ -144,7 +147,7 @@ def _reference_warnings(
             else key + " (inherited by Query B)"
         )
 
-    paths = []
+    paths: list[str] = []
     for key in (
         "orderby",
         "order_by_cols",
@@ -171,13 +174,15 @@ def replace_native_metrics(  # noqa: C901
     form_data: dict[str, Any], replacements: list[MetricReplacement]
 ) -> tuple[dict[str, Any], list[str]]:
     """Apply simultaneous exact swaps, rejecting ambiguity and new label collisions."""
-    plugin = plugin_for_viz_type(form_data.get("viz_type"))
+    plugin: ChartTypePlugin | None = plugin_for_viz_type(form_data.get("viz_type"))
     if plugin is None:
         raise MCPValidationError(
             "replace_metrics requires a registered owning chart plugin"
         )
-    states = _query_states(form_data)
-    slots = {query: metric_slots(state) for query, state in states.items()}
+    states: dict[str, dict[str, Any]] = _query_states(form_data)
+    slots: dict[str, list[MetricSlot]] = {
+        query: metric_slots(state) for query, state in states.items()
+    }
     if not any(slots.values()):
         raise MCPValidationError(
             "This chart has no active metric roles for replace_metrics"
@@ -186,7 +191,7 @@ def replace_native_metrics(  # noqa: C901
     for replacement in replacements:
         if replacement.query is not None and replacement.query not in states:
             raise MCPValidationError("Query B is only supported for Mixed charts")
-        matches = [
+        matches: list[tuple[str, MetricSlot]] = [
             (query, slot)
             for query, query_slots in slots.items()
             if replacement.query is None or replacement.query == query
@@ -194,10 +199,10 @@ def replace_native_metrics(  # noqa: C901
             if get_metric_name(slot.metric) == replacement.old
         ]
         if len(matches) != 1:
-            query_disambiguates = len(matches) > 1 and len(
+            query_disambiguates: bool = len(matches) > 1 and len(
                 {query for query, _ in matches}
             ) == len(matches)
-            guidance = (
+            guidance: str = (
                 "specify query A/B to select one query."
                 if query_disambiguates
                 else "use an exact name; use a full config to edit ambiguous "
@@ -207,26 +212,30 @@ def replace_native_metrics(  # noqa: C901
                 f"Metric {replacement.old!r} matched {len(matches)} active slots; "
                 + guidance
             )
+        query: str
+        slot: MetricSlot
         query, slot = matches[0]
-        identity = (query, slot.key, slot.index)
+        identity: tuple[str, str, int | None] = (query, slot.key, slot.index)
         if identity in selected:
             raise MCPValidationError(f"Duplicate replacement target: {replacement.old}")
-        new = create_metric_object(replacement.new)
+        new: dict[str, Any] | str = create_metric_object(replacement.new)
         selected[identity] = (
             slot,
             slot.metric if _same_native_metric(slot.metric, new) else new,
         )
 
     for query, query_slots in slots.items():
-        labels = Counter(get_metric_name(slot.metric) for slot in query_slots)
-        final = [
+        labels: Counter[str] = Counter(
+            get_metric_name(slot.metric) for slot in query_slots
+        )
+        final: list[str] = [
             get_metric_name(
                 selected.get((query, slot.key, slot.index), (slot, slot.metric))[1]
             )
             for slot in query_slots
         ]
         for label, count in Counter(final).items():
-            changed_to_label = any(
+            changed_to_label: bool = any(
                 query == target[0]
                 and get_metric_name(new) == label
                 and new != slot.metric
@@ -238,17 +247,17 @@ def replace_native_metrics(  # noqa: C901
                     f"in Query {query}"
                 )
 
-    candidate = deepcopy(form_data)
-    warnings = []
+    candidate: dict[str, Any] = deepcopy(form_data)
+    warnings: list[str] = []
     for (query, key, index), (slot, new) in selected.items():
         if new == slot.metric:
             continue
-        suffix = "_b" if query == "B" else ""
+        suffix: str = "_b" if query == "B" else ""
         if "B" in states and f"{key}_b" not in candidate:
             candidate[f"{key}_b"] = deepcopy(states["B"].get(key))
-        destination = key + suffix
+        destination: str = key + suffix
         if slot.path:
-            parent = candidate
+            parent: dict[str, Any] = candidate
             for part in slot.path[:-1]:
                 parent = parent[part]
             parent[slot.path[-1]] = deepcopy(

@@ -2753,7 +2753,8 @@ def _retain_axis_time_binding(
             )
         )
     if "time_grain" not in fields:
-        keys.append("time_grain_sqla")
+        if not axis_changed:
+            keys.append("time_grain_sqla")
     elif config.time_grain is None:
         merged.pop("time_grain_sqla", None)
     for key in keys:
