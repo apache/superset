@@ -307,14 +307,36 @@ def undo(record: AppliedChange) -> Any:
     return getattr(_find(dao, suggestion.object_type, obj.id), suggestion.field)
 
 
+def _undoable(change: AppliedChange) -> bool:
+    """
+    Whether undo would accept ``change``: it matches the object's version
+    history and is still the live version. A change edited or restored since
+    is not, so the finding can offer Apply again.
+    """
+    suggestion = change.suggestion
+    try:
+        model, dao, _update, _restore = _target(
+            suggestion.object_type, suggestion.field
+        )
+        obj = _find(dao, suggestion.object_type, suggestion.object_id)
+        _check_pair(model, obj, change)
+    except ActionError:
+        return False
+    return str(obj.uuid) == change.object_uuid and (
+        str(current_live_version_uuid(model, obj.id, obj.uuid))
+        == change.applied_version_uuid
+    )
+
+
 def recent(now: datetime | None = None) -> dict[str, Any]:
     """
     Changes applied from the Doctor page in the last 30 days and not undone
     from it, newest first, one per object and field. Rebuilt from the records
     the apply and undo endpoints add to their event log rows, and each checked
     against the object's version history as undo checks it, so a record that
-    no longer matches is left out. Reads at most ``RECENT_LIMIT`` rows among
-    the newest log ids.
+    no longer matches, or whose change is no longer the live version because
+    the object was edited or restored since, is left out. Reads at most
+    ``RECENT_LIMIT`` rows among the newest log ids.
     """
     now = now or naive_utcnow()
     ids = scan_range()
@@ -364,17 +386,8 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
         seen.add(key)
         if change.applied_version_uuid in undone:
             continue
-        try:
-            model, dao, _update, _restore = _target(
-                suggestion.object_type, suggestion.field
-            )
-            obj = _find(dao, suggestion.object_type, suggestion.object_id)
-            if str(obj.uuid) != change.object_uuid:
-                continue
-            _check_pair(model, obj, change)
-        except ActionError:
-            continue
-        changes.append(asdict(change))
+        if _undoable(change):
+            changes.append(asdict(change))
     return {"changes": changes, "notes": notes}
 
 

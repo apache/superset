@@ -816,6 +816,8 @@ restore commands, so they can only change objects they own.
   on `Doctor`, like apply. It is rebuilt from the records apply and undo add to their `logs` rows,
   reading at most the 100 newest of those rows among the newest `DOCTOR_THRESHOLDS["scan_cap"]` log
   ids, and each record is checked against the object's version history as undo checks it. A
+  change is left out once the object is edited or restored after it, since undo would be refused;
+  the finding then offers **Apply** again. A
   pruned `logs` table or a custom `EVENT_LOGGER` leaves changes out, and `notes` says when the read
   was capped or a custom `EVENT_LOGGER` is in use.
 On the Doctor page, a finding that carries a suggested change has an **Apply** button. It reads

@@ -463,6 +463,7 @@ def applied(logs: Session, mocker: MockerFixture) -> Session:
         "list_versions",
         return_value=history((BASELINE, []), (APPLIED, FIELD_CHANGE)),
     )
+    mocker.patch.object(actions, "current_live_version_uuid", return_value=APPLIED)
     return logs
 
 
@@ -497,6 +498,15 @@ def test_recent_leaves_out_a_change_not_in_the_version_history(
     applied: Session, mocker: MockerFixture
 ) -> None:
     mocker.patch.object(actions, "list_versions", return_value=history((OLDER, [])))
+    add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
+    assert recent(now=NOW)["changes"] == []
+
+
+def test_recent_leaves_out_a_change_edited_since(
+    applied: Session, mocker: MockerFixture
+) -> None:
+    # Edited or restored after the change, so undo would be refused.
+    mocker.patch.object(actions, "current_live_version_uuid", return_value=uuid4())
     add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
     assert recent(now=NOW)["changes"] == []
 
