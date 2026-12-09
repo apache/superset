@@ -840,13 +840,14 @@ describe('Min/Max calculation and axis labels', () => {
     const [legacySeries] = (legacyResult.echartOptions as any).series;
     expect(legacySeries.axisLabel.show).toBe(true);
 
+    const explicitFormData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: true,
+    };
     const explicitProps = new ChartProps({
-      formData: {
-        ...baseFormData,
-        minVal: 0,
-        maxVal: 100,
-        showAxisLabel: true,
-      },
+      formData: explicitFormData,
       width: 800,
       height: 600,
       queriesData,
@@ -858,13 +859,14 @@ describe('Min/Max calculation and axis labels', () => {
     const [explicitSeries] = (explicitResult.echartOptions as any).series;
     expect(explicitSeries.axisLabel.show).toBe(true);
 
+    const undefinedFormData: SqlaFormData = {
+      ...baseFormData,
+      minVal: 0,
+      maxVal: 100,
+      showAxisLabel: undefined,
+    };
     const undefinedProps = new ChartProps({
-      formData: {
-        ...baseFormData,
-        minVal: 0,
-        maxVal: 100,
-        showAxisLabel: undefined,
-      },
+      formData: undefinedFormData,
       width: 800,
       height: 600,
       queriesData,
