@@ -60,6 +60,8 @@ SPLIT_RATIO = 0.5  # distinct query payloads per request
 MIN_FORCES = 10
 FORCE_FACTOR = 3  # forced refreshes per cache expiry in the window
 MAX_SUGGESTED_TIMEOUT = 86400  # seconds; a longer cache timeout is not suggested
+MIN_EXPIRED_MISSES = 5  # expired repeats needed before a timeout is suggested
+MAX_TIMEOUT_FACTOR = 4  # a suggestion is at most this times the current timeout
 TOP_CHARTS = 20  # charts reported, costliest first; names are loaded for these only
 MAX_DASHBOARDS = 5  # dashboards listed per chart
 ID_CHUNK = 500  # ids per IN clause
@@ -276,18 +278,30 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
     return charts, skipped
 
 
+def _expired_gaps(chart: _Chart, timeout: int | None) -> list[float]:
+    """Gaps since the last write of a repeated query that exceed the timeout."""
+    if not timeout or timeout < 0:
+        return []
+    return [gap for gap, _ms, _async in chart.misses_seen if gap and gap > timeout]
+
+
 def _suggested_timeout(chart: _Chart, timeout: int | None) -> int | None:
     """
-    The smallest cache timeout, in seconds, that would have served every repeat
-    of a query the chart missed: the longest gap since the same payload was last
-    written, capped at ``MAX_SUGGESTED_TIMEOUT``. ``None`` when that is no
-    longer than the current timeout, which then was not what caused the misses,
-    or when the cache never expires or is disabled.
+    A cache timeout, in seconds, that would have served most repeats of a query
+    the chart missed after its cached result expired: the 75th percentile of
+    those gaps, rounded up, raised by at most ``max_timeout_factor`` times the
+    current timeout per step and never above ``MAX_SUGGESTED_TIMEOUT``. ``None``
+    with fewer than ``min_expired_misses`` expired misses, when the cap leaves
+    no increase, or when the cache never expires or is disabled.
     """
-    gaps = [gap for gap, _ms, _async in chart.misses_seen if gap is not None]
-    if not timeout or timeout < 0 or not gaps:
+    gaps = _expired_gaps(chart, timeout)
+    if not timeout or len(gaps) < threshold("min_expired_misses", MIN_EXPIRED_MISSES):
         return None
-    needed = min(math.ceil(max(gaps)), MAX_SUGGESTED_TIMEOUT)
+    cap = min(
+        timeout * threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
+        MAX_SUGGESTED_TIMEOUT,
+    )
+    needed = min(math.ceil(_percentile(gaps, 0.75)), cap)
     return needed if needed > timeout else None
 
 
@@ -352,7 +366,11 @@ def _chart_findings(  # noqa: C901
         _("chart: %(name)s", name=name),
         _("dashboards: %(dashboards)s", dashboards=dashboards or _("none")),
     )
-    label = _("Chart %(id)s", id=chart_id)
+    label = (
+        _("Chart %(id)s", id=chart_id)
+        if name == "(deleted)"
+        else _("%(name)s (chart %(id)s)", name=name, id=chart_id)
+    )
     seconds = timeout or _("none")
     warm = _(
         "warm it with the cache-warmup task (top_n_dashboards or dashboard_tags "
@@ -440,23 +458,31 @@ def _chart_findings(  # noqa: C901
 
     suggested = cost["suggested_timeout"]
     if suggested is not None:
-        expired = sum(
-            1
-            for gap, _ms, _async in chart.misses_seen
-            if gap is not None and timeout is not None and timeout < gap <= suggested
+        gaps = _expired_gaps(chart, timeout)
+        served = sum(1 for gap in gaps if gap <= suggested)
+        capped = (
+            _(
+                " The suggestion is capped at %(factor)sx the current timeout; "
+                "run again after it settles.",
+                factor=threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
+            )
+            if math.ceil(_percentile(gaps, 0.75)) > suggested
+            else ""
         )
         findings.append(
             Result(
                 INFO,
                 _(
-                    "%(chart)s: %(count)s misses repeat a query whose cached result "
-                    "had expired (cache timeout %(timeout)s s). A cache timeout of "
-                    "%(suggested)s s would have served them, with data up to "
-                    "%(suggested)s s old.",
+                    "%(chart)s: %(total)s misses repeat a query whose cached "
+                    "result had expired (cache timeout %(timeout)s s). A cache "
+                    "timeout of %(suggested)s s would have served %(served)s of "
+                    "them, with data up to %(suggested)s s old.%(capped)s",
                     chart=label,
-                    count=expired,
+                    total=len(gaps),
+                    served=served,
                     timeout=seconds,
                     suggested=suggested,
+                    capped=capped,
                 ),
                 _(
                     "If data up to %(suggested)s s old is fine for this chart, "
@@ -471,6 +497,7 @@ def _chart_findings(  # noqa: C901
                     "object_id": chart_id,
                     "field": "cache_timeout",
                     "value": suggested,
+                    "current": timeout,
                 },
             )
         )

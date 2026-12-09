@@ -130,7 +130,7 @@ def test_low_hit_rate_and_slow_misses(analyze: Any) -> None:
 
     hit_rate = checks["usage_hit_rate"]
     assert hit_rate.status == WARN
-    assert hit_rate.message.startswith("Chart 1:")
+    assert hit_rate.message.startswith("Sales (chart 1):")
     assert hit_rate.details == ("chart: Sales", "dashboards: 10, 11")
     assert "hit rate 33% over 30 requests" in hit_rate.message
     assert "cache_timeout" in hit_rate.fix
@@ -300,24 +300,51 @@ def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
     )
 
 
-def test_expired_misses_suggest_the_longest_repeat_gap_as_timeout(
+def _gap_rows(gap_minutes: list[int]) -> list[SimpleNamespace]:
+    """Misses of one payload, each ``gap_minutes[i]`` after the previous one."""
+    ago = sum(gap_minutes) + 5
+    rows = [_miss(ms=100.0, minutes_ago=ago)]
+    for gap in gap_minutes:
+        ago -= gap
+        rows.append(_miss(ms=100.0, minutes_ago=ago))
+    return rows[::-1]  # newest first
+
+
+def test_expired_misses_suggest_the_p75_gap_with_current_in_action(
     analyze: Any,
 ) -> None:
     analyze.chart_info.return_value = {1: 600}
-    # 8 repeats 10 minutes apart (within the 600 s timeout, so avoidable), then
-    # one 2,640 s after the last write, which a longer timeout would have served.
-    rows = [_miss(ms=100.0, minutes_ago=10 * i) for i in range(9)]
-    rows.append(_miss(ms=100.0, minutes_ago=90 + 34))
-    findings, _ = analyze(rows)
-    assert _checks(findings)["usage_avoidable_misses"].action is None
+    # Gaps of 660 to 900 s all exceed the 600 s timeout; p75 is 840 s.
+    findings, _ = analyze(_gap_rows([11, 12, 13, 14, 15]))
     expired = _checks(findings)["usage_expired_misses"]
-    assert "1 misses repeat a query whose cached result had expired" in expired.message
+    assert expired.message.startswith("Sales (chart 1): 5 misses repeat")
+    assert "timeout of 840 s would have served 4 of them" in expired.message
+    assert "capped" not in expired.message
     assert expired.action == {
         "object_type": "chart",
         "object_id": 1,
         "field": "cache_timeout",
-        "value": 2640,
+        "value": 840,
+        "current": 600,
     }
+
+
+def test_expired_misses_need_a_minimum_count(analyze: Any) -> None:
+    analyze.chart_info.return_value = {1: 600}
+    findings, summary = analyze(_gap_rows([11, 12, 13, 14]))
+    assert "usage_expired_misses" not in _checks(findings)
+    assert summary["charts"][0]["suggested_timeout"] is None
+
+
+def test_expired_misses_suggestion_is_capped_per_step(analyze: Any) -> None:
+    analyze.chart_info.return_value = {1: 600}
+    findings, _ = analyze(_gap_rows([60] * 5))  # 3600 s gaps, cap is 4 x 600
+    expired = _checks(findings)["usage_expired_misses"]
+    assert expired.action["value"] == 2400
+    assert "would have served 0 of them" in expired.message
+    assert "capped at 4x the current timeout; run again after it settles" in (
+        expired.message
+    )
 
 
 def test_no_action_when_a_longer_timeout_would_not_help(analyze: Any) -> None:
@@ -328,15 +355,16 @@ def test_no_action_when_a_longer_timeout_would_not_help(analyze: Any) -> None:
 
 
 def test_suggested_timeout() -> None:
-    chart = usage._Chart(misses_seen=[(None, 1.0, False), (700.4, 1.0, False)])
-    assert usage._suggested_timeout(chart, 600) == 701
-    assert usage._suggested_timeout(chart, 701) is None  # already long enough
+    gaps = [(g, 1.0, False) for g in (700.4, 710.0, 720.0, 729.5, 740.0)]
+    chart = usage._Chart(misses_seen=[(None, 1.0, False), *gaps])
+    assert usage._suggested_timeout(chart, 600) == 730  # p75, rounded up
+    assert usage._suggested_timeout(chart, 731) is None  # fewer than 5 expired
     assert usage._suggested_timeout(chart, 0) is None  # never expires
     assert usage._suggested_timeout(chart, None) is None
     assert usage._suggested_timeout(chart, -1) is None  # cache disabled
     assert usage._suggested_timeout(usage._Chart(), 600) is None  # no gaps
-    long = usage._Chart(misses_seen=[(10 * DAY, 1.0, False)])
-    assert usage._suggested_timeout(long, 600) == DAY  # capped
+    long = usage._Chart(misses_seen=[(10 * DAY, 1.0, False)] * 5)
+    assert usage._suggested_timeout(long, 40000) == DAY  # capped at one day
     assert usage._suggested_timeout(long, DAY) is None
 
 
@@ -371,9 +399,9 @@ def test_findings_ranked_by_avoidable_engine_time(analyze: Any) -> None:
     findings, summary = analyze(few + many)
     assert [c["chart_id"] for c in summary["charts"]] == [2, 1]
     assert summary["charts"][0]["avoidable_ms"] == 56000.0
-    first = next(f for f in findings if f.message.startswith("Chart"))
+    first = next(f for f in findings if "(chart " in f.message)
     assert first.check == "usage_avoidable_misses"
-    assert first.message.startswith("Chart 2:")
+    assert first.message.startswith("Users (chart 2):")
     assert first.details[0] == "chart: Users"
 
 
