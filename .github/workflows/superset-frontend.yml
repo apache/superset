@@ -154,7 +154,9 @@ jobs:
   # statuses (see .codecov.yml) before every shard had reported.
   report-coverage:
     needs: [frontend-build, sharded-frontend-tests]
-    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' }}
+    # Only when every shard passed: a partial upload (5 of 6 shards) would
+    # let the core-packages statuses go red on incomplete coverage.
+    if: ${{ !cancelled() && needs.frontend-build.outputs.image-uploaded == 'true' && needs.sharded-frontend-tests.result == 'success' }}
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
