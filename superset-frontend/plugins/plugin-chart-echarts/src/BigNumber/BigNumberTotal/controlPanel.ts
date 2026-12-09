@@ -34,13 +34,17 @@ import {
   metricNameFontSizeWithVisibility,
   headerAlignmentControl,
 } from '../sharedControls';
+import {
+  COMPLIANCE_RATIO_COLUMN,
+  DEFAULT_METRIC_SEPARATOR,
+} from '../constants';
 
 export default {
   controlPanelSections: [
     {
       label: t('Query'),
       expanded: true,
-      controlSetRows: [['metric'], ['adhoc_filters']],
+      controlSetRows: [['metric'], ['secondary_metric'], ['adhoc_filters']],
     },
     {
       label: t('Chart Options'),
@@ -51,6 +55,23 @@ export default {
         [subtitleFontSize],
         [showMetricNameControl],
         [metricNameFontSizeWithVisibility],
+        [
+          {
+            name: 'secondary_metric_separator',
+            config: {
+              type: 'TextControl',
+              label: t('Metric separator'),
+              default: DEFAULT_METRIC_SEPARATOR,
+              renderTrigger: true,
+              resetOnHide: false,
+              description: t(
+                'Text displayed between the primary and secondary metrics',
+              ),
+              visibility: ({ controls }) =>
+                Boolean(controls?.secondary_metric?.value),
+            },
+          },
+        ],
         ['y_axis_format'],
         ['currency_format'],
         [
@@ -93,11 +114,21 @@ export default {
                 return true;
               },
               mapStateToProps(explore, _, chart) {
-                const verboseMap = explore?.datasource?.hasOwnProperty(
+                const rawVerboseMap = explore?.datasource?.hasOwnProperty(
                   'verbose_map',
                 )
                   ? (explore?.datasource as Dataset)?.verbose_map
                   : (explore?.datasource?.columns ?? {});
+                const isRawVerboseMapArray = Array.isArray(rawVerboseMap);
+                const verboseMapObject: Record<string, string> =
+                  rawVerboseMap && !isRawVerboseMapArray
+                    ? { ...(rawVerboseMap as Record<string, string>) }
+                    : {};
+                const secondaryMetricValue =
+                  explore?.controls && 'secondary_metric' in explore.controls
+                    ? explore.controls.secondary_metric?.value
+                    : explore?.form_data?.secondary_metric;
+                const hasSecondaryMetric = Boolean(secondaryMetricValue);
                 const { colnames, coltypes } =
                   chart?.queriesResponse?.[0] ?? {};
                 const numericColumns =
@@ -110,15 +141,32 @@ export default {
                         .map((colname: string | number) => ({
                           value: colname,
                           label:
-                            (Array.isArray(verboseMap)
-                              ? verboseMap[colname as number]
-                              : verboseMap[colname as string]) ?? colname,
+                            (isRawVerboseMapArray
+                              ? rawVerboseMap[colname as number]
+                              : rawVerboseMap?.[colname as string]) ?? colname,
                           dataType:
                             colnames && coltypes[colnames?.indexOf(colname)],
                         }))
                     : [];
+                const ratioLabel = t('Ratio (%)');
+                const columnOptions = hasSecondaryMetric
+                  ? [
+                      ...numericColumns,
+                      {
+                        value: COMPLIANCE_RATIO_COLUMN,
+                        label: ratioLabel,
+                        dataType: GenericDataType.Numeric,
+                      },
+                    ]
+                  : numericColumns;
+                const verboseMap = hasSecondaryMetric
+                  ? {
+                      ...verboseMapObject,
+                      [COMPLIANCE_RATIO_COLUMN]: ratioLabel,
+                    }
+                  : verboseMapObject;
                 return {
-                  columnOptions: numericColumns,
+                  columnOptions,
                   verboseMap,
                 };
               },
@@ -130,6 +178,14 @@ export default {
     },
   ],
   controlOverrides: {
+    secondary_metric: {
+      label: t('Secondary Metric'),
+      default: null,
+      validators: [],
+      description: t(
+        'Optional secondary metric displayed alongside the primary metric (X/Y)',
+      ),
+    },
     y_axis_format: {
       label: t('Number format'),
     },
