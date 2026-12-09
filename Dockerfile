@@ -69,10 +69,6 @@ ARG NPM_BUILD_CMD="build"
 # Install system dependencies required for node-gyp
 RUN /app/docker/apt-install.sh build-essential python3 zstd
 
-# Define environment variables for frontend build
-ENV BUILD_CMD=${NPM_BUILD_CMD} \
-    PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-
 # Run the frontend memory monitoring script
 RUN /app/docker/frontend-mem-nag.sh
 
@@ -124,10 +120,10 @@ FROM superset-node-ci AS superset-node
 # Build the frontend if not in dev mode
 RUN --mount=type=cache,target=/root/.npm \
     if [ "${DEV_MODE}" = "false" ]; then \
-        echo "Running 'npm run ${BUILD_CMD}'"; \
-        npm run ${BUILD_CMD}; \
+        echo "Running 'npm run ${NPM_BUILD_CMD}'"; \
+        npm run ${NPM_BUILD_CMD}; \
     else \
-        echo "Skipping 'npm run ${BUILD_CMD}' in dev mode"; \
+        echo "Skipping 'npm run ${NPM_BUILD_CMD}' in dev mode"; \
     fi;
 
 # Copy translation files
