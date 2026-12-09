@@ -16,6 +16,7 @@
 # under the License.
 
 from .delete_chart import delete_chart
+from .duplicate_chart import duplicate_chart
 from .generate_chart import generate_chart
 from .get_chart_data import get_chart_data
 from .get_chart_info import get_chart_info
@@ -36,6 +37,7 @@ __all__ = [
     "delete_chart",
     "get_chart_sql",
     "generate_chart",
+    "duplicate_chart",
     "restore_chart",
     "restore_chart_version",
     "update_chart",
