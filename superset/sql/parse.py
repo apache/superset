@@ -285,6 +285,32 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 
+# Built-in table functions that read only their arguments, per engine, spelled as
+# the engine names them. Matched against the name as written in the SQL (sqlglot
+# parses Snowflake ``FLATTEN`` and ``EXPLODE`` alike), only when unqualified and
+# unquoted: a quoted name is case-sensitive and can be another function. An
+# engine is listed only if a user-defined function cannot take a built-in's name:
+# Snowflake reserves system function names. PostgreSQL and others resolve a
+# function through the search path and its argument types, so a user function or
+# overload can answer to a built-in's name there.
+ARGUMENT_ONLY_TABLE_FUNCTIONS: dict[str, frozenset[str]] = {
+    "snowflake": frozenset(
+        {"FLATTEN", "GENERATOR", "SPLIT_TO_TABLE", "STRTOK_SPLIT_TO_TABLE"}
+    ),
+}
+
+# A name Snowflake ``IDENTIFIER('<name>')`` reads the same way as the name written
+# unquoted in its place: one unquoted identifier, without a dot or quotes.
+_PLAIN_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+
+# ``meta`` key holding the name a function call was written with (see
+# ``_record_function_spellings``).
+_FUNCTION_SPELLING = "superset_spelling"
+
+# Engines whose ``LATERAL VIEW EXPLODE`` is the built-in that reads only its
+# argument.
+LATERAL_VIEW_ENGINES = {"hive", "spark", "databricks"}
+
 # Reserved words that a dialect evaluates as niladic functions when written
 # without parentheses, but that sqlglot parses as plain column references. Each
 # keyword maps to the names of the functions it is equivalent to, so a
@@ -1165,6 +1191,24 @@ def _find_last_token_node(node: exp.Expression) -> exp.Expression:
     return node
 
 
+def _record_function_spellings(
+    statements: list[exp.Expression | None],
+    script: str,
+) -> None:
+    """
+    Keep, in each function call's ``meta``, the name it was written with, quotes
+    included. sqlglot maps several names, and quoted ones, to the same node, while
+    an engine may resolve them to different functions.
+    """
+    for statement in statements:
+        if statement is None:
+            continue
+        for function in statement.find_all(exp.Func):
+            start, end = function.meta.get("start"), function.meta.get("end")
+            if isinstance(start, int) and isinstance(end, int):
+                function.meta[_FUNCTION_SPELLING] = script[start : end + 1]
+
+
 def _collect_sql_statements(
     statements: list[exp.Expression | None],
 ) -> list[exp.Expression]:
@@ -2005,6 +2049,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 message="Unable to parse script",
             ) from ex
 
+        if engine in ARGUMENT_ONLY_TABLE_FUNCTIONS:
+            _record_function_spellings(statements, script)
         return _collect_sql_statements(statements), dialect
 
     @classmethod
@@ -2969,6 +3015,103 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     return True
         return False
 
+    def get_function_table_sources(self) -> list[str]:
+        """
+        Return the FROM, JOIN, ``LATERAL`` and ``APPLY`` sources produced by a
+        function call rather than named as a table, such as Snowflake
+        ``TABLE(<function>(...))``, a PostgreSQL function in FROM or an MSSQL
+        ``CROSS APPLY <function>(...)``.
+
+        ``tables`` does not list what such a function reads, so a caller checking
+        table access cannot see it. Sources that read only the values passed to
+        them are not listed: ``UNNEST``, ``VALUES``, a Hive-style ``LATERAL VIEW
+        EXPLODE`` and, for the engine, the unqualified built-in functions in
+        ``ARGUMENT_ONLY_TABLE_FUNCTIONS``. A function is listed whatever its name
+        when an argument holds a sub-query or a table.
+
+        A table whose name is computed when the query runs, such as Snowflake
+        ``IDENTIFIER('a' || 'b')`` or ``IDENTIFIER($var)``, is listed too: the
+        name ``tables`` gives it is not the table the engine reads. Only
+        ``IDENTIFIER('<name>')`` with a single plain name is read as that table.
+        So is one whose schema or catalog is not a plain name, as in
+        ``IDENTIFIER('hr').t``: ``tables`` leaves that part out.
+        """
+        sources = []
+        for source in self._parsed.find_all(exp.Table, exp.TableFromRows, exp.Lateral):
+            function = source.this
+            if isinstance(source, exp.Table) and _has_computed_qualifier(source):
+                sources.append(source.sql(dialect=self._dialect))
+                continue
+            if isinstance(source, exp.Table) and (
+                isinstance(function, exp.Identifier)
+                or _is_plain_dynamic_identifier(function)
+            ):
+                continue
+            if isinstance(source, exp.Lateral) and isinstance(
+                # A ``TABLE(...)`` source inside ``LATERAL`` is listed on its own.
+                function,
+                (exp.Subquery, exp.Unnest, exp.TableFromRows),
+            ):
+                continue
+            if self._is_argument_only_function(source, function):
+                continue
+            sources.append(source.sql(dialect=self._dialect))
+        return sources
+
+    def _is_argument_only_function(self, source: exp.Expression, function: Any) -> bool:
+        """
+        Whether ``function`` is a built-in table function that reads only its
+        arguments, and those hold no sub-query or table.
+
+        On an engine in ``ARGUMENT_ONLY_TABLE_FUNCTIONS`` that is one of its
+        unqualified functions, written unquoted with the name listed there. On
+        Hive, Spark and Databricks it is an ``EXPLODE`` in ``LATERAL VIEW``.
+        Elsewhere there is none: an ``explode`` there is a user function.
+        """
+        if not isinstance(function, exp.Func) or function.find(exp.Query, exp.Table):
+            return False
+        allowed = ARGUMENT_ONLY_TABLE_FUNCTIONS.get(self.engine)
+        if allowed is None:
+            return (
+                self.engine in LATERAL_VIEW_ENGINES
+                and isinstance(source, exp.Lateral)
+                and bool(source.args.get("view"))
+                and isinstance(function, exp.Explode)
+            )
+        if isinstance(source, exp.Table) and (source.args.get("db") or source.catalog):
+            return False
+        # The spelling keeps any quotes, which never match a listed name.
+        spelling = function.meta.get(_FUNCTION_SPELLING)
+        return isinstance(spelling, str) and spelling.upper() in allowed
+
+    def get_unlisted_tables(self) -> set[Table]:
+        """
+        Return the tables the statement names that ``tables`` lists only partly
+        or not at all, so a check or rule keyed by it cannot reach them.
+
+        That is a table named where sqlglot builds no scope, such as a sub-query
+        passed to a scalar or table function; one whose alias another source of
+        the same query reuses; and, on ClickHouse, a table named as a column, as
+        in ``x IN db.table`` or ``ARRAY JOIN``. A name that resolves to a CTE is
+        left out, except where no scope says so, which errs toward listing it.
+        """
+        dialect = SQLGLOT_DIALECTS.get(self.engine)
+        found = [
+            Table(
+                source.name,
+                source.db if source.db != "" else None,
+                source.catalog if source.catalog != "" else None,
+            )
+            for source in _find_unlisted_table_reads(
+                self._parsed,
+                dialect,
+                cte_forward_references=self.engine in CTE_FORWARD_REFERENCE_ENGINES,
+            )
+        ]
+        if dialect == Dialects.CLICKHOUSE:
+            found.extend(_find_column_table_reads(self._parsed))
+        return set(found)
+
     def is_show_statement(self) -> bool:
         """Return whether this is a SHOW metadata statement."""
         return isinstance(self._parsed, exp.Show)
@@ -3358,6 +3501,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             or bool(self._parsed.find(exp.Subquery))
             or any(
                 select != self._parsed for select in self._parsed.find_all(exp.Select)
+            )
+            # ClickHouse reads a table named as a column in IN or FROM
+            or (
+                SQLGLOT_DIALECTS.get(self.engine) == Dialects.CLICKHOUSE
+                and bool(_find_column_table_reads(self._parsed))
             )
         )
 
@@ -4263,7 +4411,134 @@ def _find_table_sources(
         source
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
+    ] + _find_function_argument_tables(scopes, dialect, cte_forward_references)
+
+
+def _is_plain_dynamic_identifier(node: Any) -> bool:
+    """
+    Whether ``node`` is a Snowflake ``IDENTIFIER()`` whose argument is a single
+    string literal holding one plain name, so the table's parsed name is the one
+    the engine reads. Any other argument (a concatenation, function, variable,
+    bind parameter or sub-query) is evaluated when the query runs.
+    """
+    if not isinstance(node, exp.DynamicIdentifier):
+        return False
+    argument = node.this
+    return (
+        isinstance(argument, exp.Literal)
+        and argument.is_string
+        and _PLAIN_IDENTIFIER.fullmatch(argument.name) is not None
+    )
+
+
+def _has_computed_qualifier(table: exp.Table) -> bool:
+    """
+    Whether the table's schema or catalog is written as something other than a
+    plain name, such as ``IDENTIFIER('hr')`` in ``IDENTIFIER('hr').t``.
+    ``Table.db`` and ``Table.catalog`` read such a part as empty, as they do a
+    quoted empty name (``"".t``). The schema left out of a catalog-only
+    reference (``db..t``), which sqlglot stores as ``""``, is not a part.
+    """
+    for part in (table.args.get("db"), table.args.get("catalog")):
+        if part is None or part == "":
+            continue
+        if not isinstance(part, exp.Identifier) or not part.name:
+            return True
+    return False
+
+
+def _find_unlisted_table_reads(
+    statement: exp.Expression,
+    dialect: DialectType,
+    cte_forward_references: bool = False,
+) -> list[exp.Table]:
+    """
+    Find the table references that scope traversal does not list as a read: in no
+    scope at all, or in a scope's ``tables`` but not its ``sources``, because
+    another source of the scope took the same alias.
+
+    A reference a scope resolves to a CTE is left out. One in no scope is kept
+    even when a CTE has its name, as nothing says that CTE is visible there.
+
+    :param dialect: The statement's sqlglot dialect
+    :param cte_forward_references: See ``is_cte``
+    """
+    try:
+        scopes = traverse_scope(statement)
+    except OptimizeError:
+        # ``_find_table_sources`` then lists every table node.
+        return []
+    listed = {
+        id(source)
+        for scope in scopes
+        for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
+    }
+    scope_of = {id(table): scope for scope in scopes for table in scope.tables}
+    unlisted = []
+    for source in statement.find_all(exp.Table):
+        if id(source) in listed or not (
+            isinstance(source.this, exp.Identifier)
+            or _is_plain_dynamic_identifier(source.this)
+        ):
+            continue
+        scope = scope_of.get(id(source))
+        if scope is not None and is_cte(source, scope, dialect, cte_forward_references):
+            continue
+        unlisted.append(source)
+    return unlisted
+
+
+def _find_column_table_reads(statement: exp.Expression) -> list[Table]:
+    """
+    Find ClickHouse tables written as a column: the right side of ``x IN t`` and
+    a column directly in FROM or JOIN, as in ``ARRAY JOIN``. ClickHouse reads
+    ``x IN t`` as ``x IN (SELECT * FROM t)``.
+    """
+    columns = [
+        node.args["field"]
+        for node in statement.find_all(exp.In)
+        if isinstance(node.args.get("field"), exp.Column)
+    ] + [
+        node.this
+        for node in statement.find_all(exp.From, exp.Join)
+        if isinstance(node.this, exp.Column)
     ]
+    return [
+        Table(column.name, column.table or None, column.args.get("db") and column.db)
+        for column in columns
+    ]
+
+
+def _find_function_argument_tables(
+    scopes: list[Scope],
+    dialect: DialectType,
+    cte_forward_references: bool = False,
+) -> list[exp.Table]:
+    """
+    Find the real tables read in the arguments of a table function that scope
+    traversal does not reach.
+
+    sqlglot builds no scope for a sub-query passed directly to some table
+    functions, such as Snowflake ``TABLE(SPLIT_TO_TABLE((SELECT ...), ','))``, so
+    the tables it reads are in no scope. They are found here under the function's
+    own scope, which resolves CTE names the same way.
+
+    :param scopes: The scopes of the statement, as returned by ``traverse_scope``
+    :param dialect: The statement's sqlglot dialect
+    :param cte_forward_references: See ``is_cte``
+    """
+    seen = {id(table) for scope in scopes for table in scope.tables}
+    found = []
+    for scope in scopes:
+        if scope.scope_type != ScopeType.UDTF:
+            continue
+        for table in scope.expression.find_all(exp.Table):
+            if id(table) in seen:
+                continue
+            seen.add(id(table))
+            if not is_cte(table, scope, dialect, cte_forward_references):
+                found.append(table)
+    return found
 
 
 def _find_scope_table_reads(
@@ -4472,8 +4747,14 @@ def is_cte(
         read any CTE of the same clause, including one defined after it, which
         sqlglot doesn't register as visible there
     """
-    if source.db or source.catalog:
-        # Qualified references are always physical tables, never CTEs.
+    if source.args.get("db") or source.args.get("catalog"):
+        # Qualified references are always physical tables, never CTEs. The
+        # parts are tested, not their text, which is empty for a part such as
+        # ``IDENTIFIER('hr')``.
+        return False
+    if isinstance(source.this, exp.DynamicIdentifier):
+        # Snowflake ``IDENTIFIER('<name>')`` names an object; whether it can
+        # resolve to a CTE is not relied on, so it is reported as a table.
         return False
 
     # the CTEs visible here, by the name sqlglot registers, with their identifier

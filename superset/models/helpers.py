@@ -213,6 +213,7 @@ from superset.utils.dates import (
 )
 from superset.utils.rls import (
     apply_rls,
+    get_catalog_reference_schema,
     get_disallowed_tables,
     get_predicates_for_table,
     get_rls_schema,
@@ -808,12 +809,135 @@ def _unwrap_select_clause(sql: str, engine: str, *, orderby: bool = False) -> st
     )
 
 
+def get_other_tables(
+    tables: Iterable[Table],
+    database: Database,
+    catalog: str | None,
+    schema: RLSSchema,
+    own_table: Table | None,
+) -> list[Table]:
+    """
+    The tables, qualified the way they resolve, other than ``own_table``.
+
+    A table naming a catalog but no schema is read from the schema its catalog
+    gives it (see ``get_catalog_reference_schema``), not from ``schema``. When
+    that is unknown it is left without a schema, and it is never taken for
+    ``own_table``.
+
+    :param catalog: the catalog unqualified tables resolve to, already defaulted
+    :param schema: the schema unqualified tables resolve to (as for RLS)
+    :param own_table: the physical table the request's datasource reads, if any
+    """
+    default_schema = schema if isinstance(schema, str) and schema else None
+    own = (
+        own_table.qualify(catalog=catalog, schema=default_schema) if own_table else None
+    )
+    others = []
+    for table in tables:
+        if table.catalog and not table.schema:
+            qualified = table.qualify(
+                catalog=catalog,
+                schema=get_catalog_reference_schema(database, table.catalog),
+            )
+            if not qualified.schema:
+                others.append(qualified)
+                continue
+        else:
+            qualified = table.qualify(catalog=catalog, schema=default_schema)
+        if qualified != own:
+            others.append(qualified)
+    return others
+
+
+def _refuse_tables(tables: Iterable[Table], message: str) -> None:
+    """
+    Refuse the request, naming ``tables``, with the error type of a table access
+    refusal.
+    """
+    names = sorted({str(table) for table in tables})
+    raise SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message=message % {"tables": ", ".join(names)},
+            level=ErrorLevel.WARNING,
+            extra={"tables": names},
+        )
+    )
+
+
+def authorize_subquery_tables(
+    tables: Iterable[Table],
+    database: Database,
+    catalog: str | None,
+    schema: RLSSchema,
+    own_table: Table | None,
+    function_sources: Iterable[str] | None = None,
+    unlisted_tables: Iterable[Table] = (),
+) -> None:
+    """
+    Check what a sub-query in a request-supplied SQL fragment reads, for an
+    embedded guest.
+
+    Guests hold no per-table grants: their access is to the datasets behind the
+    dashboards in their token, checked against the request's datasource. A
+    sub-query may read only that datasource's own physical table. A source
+    produced by a function reads tables that cannot be listed, and a table named
+    where ``tables`` does not list it is out of reach of row level security, so
+    both are refused too. Other users are not checked here.
+
+    :param tables: the tables the sub-queries read
+    :param schema: the schema unqualified tables resolve to (as for RLS)
+    :param own_table: the physical table the request's datasource reads, or
+        ``None`` for a datasource backed by SQL, whose grant covers its result and
+        not the tables it reads
+    :param function_sources: the sources produced by a function call, as SQL
+        (see ``SQLStatement.get_function_table_sources``). When given, the
+        unnamed tables ``tables`` lists for functions in FROM are left to it.
+    :param unlisted_tables: the tables named where ``tables`` does not list
+        them (see ``SQLStatement.get_unlisted_tables``)
+    :raises SupersetSecurityException: if a table cannot be read
+    """
+    if not security_manager.is_guest_user():
+        return
+    if function_sources:
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+                message=_("Custom SQL cannot read from table functions here."),
+                level=ErrorLevel.WARNING,
+            )
+        )
+    if unlisted := set(unlisted_tables):
+        _refuse_tables(
+            unlisted,
+            _(
+                "Custom SQL can read %(tables)s only from the FROM clause of a "
+                "sub-query."
+            ),
+        )
+    catalog = catalog or database.get_default_catalog()
+    for qualified in get_other_tables(tables, database, catalog, schema, own_table):
+        # An unnamed table is a source that is not a plain name. Every such
+        # source is either in ``function_sources``, refused above, or one of
+        # the built-ins that read only their arguments, which this skips.
+        # ``get_function_table_sources`` keeps that true: it lists every table
+        # source except a name and those built-ins.
+        if not qualified.table and function_sources is not None:
+            continue
+        raise SupersetSecurityException(
+            security_manager.get_table_access_error_object({qualified})
+        )
+
+
 def validate_adhoc_subquery(
     sql: str,
     database: Database,
     catalog: str | None,
     default_schema: str,
     engine: str,
+    *,
+    authorize_tables: bool = False,
+    own_table: Table | None = None,
 ) -> str:
     """
     Check if adhoc SQL contains sub-queries or nested sub-queries with table.
@@ -822,8 +946,12 @@ def validate_adhoc_subquery(
     predicates to it.
 
     :param sql: adhoc sql expression
+    :param authorize_tables: check what sub-queries read against the current user
+        (see ``authorize_subquery_tables``); set for SQL supplied by the request
+    :param own_table: the physical table the request's datasource reads
     :raise SupersetSecurityException if sql contains sub-queries or
-    nested sub-queries with table
+    nested sub-queries with table, or if a sub-query reads a table the user
+    cannot access
     """
     parsed_statement = SQLStatement(sql, engine)
     rls_applied = False
@@ -844,8 +972,19 @@ def validate_adhoc_subquery(
             parsed_statement = SQLStatement(f"SELECT {sql}", engine)
             wrapped = True
 
-        # enforce RLS rules in any relevant tables
         rls_schema = get_rls_schema(database, catalog, default_schema, sql)
+        if authorize_tables:
+            authorize_subquery_tables(
+                parsed_statement.tables,
+                database,
+                catalog,
+                rls_schema,
+                own_table,
+                function_sources=parsed_statement.get_function_table_sources(),
+                unlisted_tables=parsed_statement.get_unlisted_tables(),
+            )
+
+        # enforce RLS rules in any relevant tables
         rls_applied = apply_rls(database, catalog, rls_schema, parsed_statement)
 
     # Only regenerate the SQL if RLS predicates were actually applied;
@@ -2508,6 +2647,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             ) from ex
 
+    def _physical_table(self) -> Table | None:
+        """
+        The physical table this datasource reads, whose access the request was
+        authorized for, or ``None`` for one backed by SQL (a virtual dataset or a
+        SQL Lab query): its grant covers its result, not the tables it reads.
+        """
+        table_name = getattr(self, "table_name", None)
+        if getattr(self, "sql", None) or not table_name:
+            return None
+        return Table(table_name, self.schema or None, self.catalog)
+
     def _process_metric_sql_expression(
         self,
         expression: Optional[str],
@@ -2526,6 +2676,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             self.catalog,
             context.schema,
             context.engine,
+            authorize_tables=True,
+            own_table=self._physical_table(),
         )
         normalized_metric = normalize_custom_metric(
             expression,
@@ -2561,6 +2713,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     self.catalog,
                     context.schema,
                     context.engine,
+                    authorize_tables=True,
+                    own_table=self._physical_table(),
                 )
             source_expression = expression
             try:
@@ -5314,6 +5468,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 if not parsed.has_subquery():
                     continue
+            if security_manager.is_guest_user():
+                # What a guest's sub-query may read is checked when the SQL is
+                # built, which a cache hit skips, so a guest is never served a
+                # result cached for a user with other grants.
+                predicates.add("subquery-read-by-guest")
             # A query root lets scope traversal find tables in scalar expressions
             # and select-list fragments such as DISTINCT (SELECT ...). Execution
             # applies every rule, global guest rules included, to these tables.

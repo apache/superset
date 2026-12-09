@@ -24,6 +24,17 @@ assists people when migrating to a new version.
 
 ## Next
 
+- With `ALLOW_ADHOC_SUBQUERY` enabled, a sub-query in an embedded (guest)
+  user's chart custom SQL (a SQL metric, SQL column, filter, or custom
+  WHERE/HAVING clause) may read only the chart's own dataset table. Other tables,
+  sources produced by table functions (except Snowflake `FLATTEN`,
+  `SPLIT_TO_TABLE`, `STRTOK_SPLIT_TO_TABLE`, `GENERATOR` and Hive or Spark
+  `LATERAL VIEW EXPLODE` over the chart's own data), tables named outside a
+  sub-query's `FROM` clause, and tables whose name is computed when the query
+  runs (such as `IDENTIFIER()` given anything but one plain name, in any part of
+  the table's name) are refused for guests. Embedded charts whose custom
+  SQL reads other tables this way fail with a table access error; move that
+  logic into the dataset. Other users are not affected.
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal
