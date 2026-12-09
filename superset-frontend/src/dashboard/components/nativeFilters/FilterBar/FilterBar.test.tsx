@@ -4129,6 +4129,133 @@ test('an out-of-scope descendant with a default resolves it when its tab returns
   updateDataMaskSpy.mockRestore();
 });
 
+test('a search typed while the re-scoped options load does not decide whether the default survives', async () => {
+  const searchChildId = 'NATIVE_FILTER-cascade-window-city';
+  const searchChild = createFilter({
+    id: searchChildId,
+    name: 'City',
+    filterType: 'filter_select',
+    targets: [{ datasetId: 7, column: { name: 'city' } }],
+    cascadeParentIds: [parentId],
+    controlValues: { searchAllOptions: true, multiSelect: true },
+    defaultDataMask: {
+      filterState: { value: ['London'] },
+      extraFormData: { filters: [{ col: 'city', op: 'IN', val: ['London'] }] },
+    },
+    chartsInScope: [18],
+  });
+
+  // The unsearched UK request is held, so the child is still waiting for its
+  // re-scoped options when the user types.
+  let releaseUkCities: () => void = () => {};
+  const ukCities = new Promise<void>(resolve => {
+    releaseUkCities = resolve;
+  });
+  fetchMock.removeRoutes();
+  fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+    const body = String(options.body);
+    if (!body.includes('"city"')) {
+      return {
+        result: [
+          {
+            data: [{ country: 'USA' }, { country: 'UK' }],
+            colnames: ['country'],
+            coltypes: [1],
+            applied_filters: [],
+          },
+        ],
+      };
+    }
+    const searched = body.includes('%york%');
+    if (!searched && body.includes('"UK"')) {
+      await ukCities;
+    }
+    const cities = searched
+      ? ['New York']
+      : body.includes('"UK"')
+        ? ['London']
+        : ['New York'];
+    return {
+      result: [
+        {
+          data: cities.map(city => ({ city })),
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    };
+  });
+
+  const baseState = createCascadeState();
+  const state = {
+    ...baseState,
+    nativeFilters: {
+      filters: {
+        [parentId]: baseState.nativeFilters.filters[parentId],
+        [searchChildId]: searchChild,
+      },
+      filtersState: {},
+    },
+    dashboardInfo: {
+      ...baseState.dashboardInfo,
+      metadata: {
+        native_filter_configuration: [
+          baseState.dashboardInfo.metadata.native_filter_configuration[0],
+          searchChild,
+        ],
+        chart_configuration: {},
+      },
+    },
+    dataMask: {
+      [parentId]: createDataMask(parentId, ['USA'], {
+        filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+      }),
+      [searchChildId]: createDataMask(searchChildId, ['New York'], {
+        filters: [{ col: 'city', op: 'IN', val: ['New York'] }],
+      }),
+    },
+  };
+
+  const store: Store = createStore(state, reducerIndex);
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  await changeCountryToUk();
+
+  // The child is mid-reload. The user searches it.
+  const cityFormItem = screen
+    .getByText('City')
+    .closest('.ant-form-item') as HTMLElement;
+  await act(async () => {
+    await userEvent.type(within(cityFormItem).getByRole('combobox'), 'york');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  // Let the unsearched response land too.
+  await act(async () => {
+    releaseUkCities();
+    jest.advanceTimersByTime(1000);
+  });
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+
+  // London is a UK city. A search the user ran in the window must not be what
+  // decides the default is gone.
+  await waitFor(() => {
+    expect(
+      (store.getState() as RootState).dataMask[searchChildId]?.filterState
+        ?.value,
+    ).toEqual(['London']);
+  });
+});
+
 test('a search the user ran does not decide whether a dependent default survives its parent', async () => {
   // A server-side search scopes the options the filter is offered. If it is
   // still in place when the parent changes, the re-scoped options are fetched

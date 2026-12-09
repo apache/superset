@@ -557,10 +557,18 @@ const FilterValue: FC<FilterValueProps> = ({
         requestFormDataCustomizer,
       ) &&
       isEqual(loadedFor.ownState, requestInputs.ownState));
+  // Matching the current inputs is not enough on its own, because a search is
+  // one of them: a searched request only returns what the search matched, so a
+  // default judged against its rows can be ruled out by what the user typed
+  // rather than by what the parent now allows. A search entered while these
+  // options reload would do exactly that. Re-initializing publishes an empty
+  // search, so a response to a request without one is always on its way, and
+  // the latch waits for that one.
+  const loadedWithoutSearch = !loadedFor?.ownState?.search;
   // Carries the round through rather than collapsing it to a boolean, so a
   // plugin keys its work on which re-initialization it is answering.
   const resolvedCascadeReinitTrigger =
-    cascadeReinitTrigger && dataMatchesRequest
+    cascadeReinitTrigger && dataMatchesRequest && loadedWithoutSearch
       ? cascadeReinitTrigger
       : undefined;
 

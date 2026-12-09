@@ -1225,30 +1225,14 @@ const forwardedHooks = () =>
     | { cascadeReinitPending?: number; cascadeReinitTrigger?: number }
     | undefined;
 
-test.each([
+test('reports a re-initialization as pending, not resolved, while the parent clauses it depends on have changed and the new rows have not landed', async () => {
+  const change = () => {
+    mockUseFilterDependencies.mockReturnValue({
+      filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+    });
+  };
+  const nextFilter = () => cascadeChild;
   {
-    what: 'the parent clauses it depends on',
-    change: () => {
-      mockUseFilterDependencies.mockReturnValue({
-        filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
-      });
-    },
-    nextFilter: () => cascadeChild,
-  },
-  {
-    what: 'a server-side search it had been scoped by',
-    change: () => {},
-    // What the plugin publishes when it drops the search: the next request is
-    // the unscoped one, and the default has to be judged against that.
-    nextFilter: () =>
-      createMockFilter({
-        ...cascadeChild,
-        dataMask: { ownState: { search: '' } },
-      }),
-  },
-])(
-  'reports a re-initialization as pending, not resolved, while $what has changed and the new rows have not landed',
-  async ({ change, nextFilter }) => {
     mockUseTransitiveParentIds.mockReturnValue([]);
     mockUseFilterDependencies.mockReturnValue({
       filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
@@ -1256,10 +1240,7 @@ test.each([
     mockRequestChartData.mockResolvedValue([{ data: [{ country: 'USA' }] }]);
 
     const { rerender } = renderFilterValue({
-      filter: createMockFilter({
-        ...cascadeChild,
-        dataMask: { ownState: { search: 'ab' } },
-      }),
+      filter: cascadeChild,
       cascadeReinitTrigger: 1,
     });
 
@@ -1308,5 +1289,51 @@ test.each([
     await waitFor(() => {
       expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
     });
-  },
-);
+  }
+});
+
+test('holds a re-initialization while the rows on hand came from a searched request', async () => {
+  // A searched request only returns what the search matched, so its rows
+  // cannot say whether a default is still on offer -- only an unsearched
+  // response can, and dropping the search is what asks for one.
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({
+    filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+  });
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'London' }] }]);
+
+  const { rerender } = renderFilterValue({
+    filter: createMockFilter({
+      ...cascadeChild,
+      dataMask: { ownState: { search: 'ab' } },
+    }),
+    cascadeReinitTrigger: 1,
+  });
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+  // The rows answer the request, but the search is what narrowed them.
+  expect(forwardedHooks()?.cascadeReinitTrigger).toBeUndefined();
+  expect(forwardedHooks()?.cascadeReinitPending).toBe(1);
+
+  // The plugin drops the search, which asks for the unscoped rows.
+  rerender(
+    <Provider store={mockStore(getDefaultStoreState())}>
+      <FilterValue
+        {...({
+          ...defaultProps,
+          filter: createMockFilter({
+            ...cascadeChild,
+            dataMask: { ownState: { search: '' } },
+          }),
+          cascadeReinitTrigger: 1,
+        } as unknown as typeof defaultProps)}
+      />
+    </Provider>,
+  );
+
+  await waitFor(() => {
+    expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
+  });
+});
