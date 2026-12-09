@@ -779,13 +779,14 @@ Datasets are a later step. Apply and undo need `can_write` on `Doctor`; measure 
 you grant `can_write` on `Doctor` to a non-admin role, that user still goes through the ownership
 checks of the update and restore commands, so they can only change charts they own.
 
-- `POST /apply` takes `object_type` (`chart`), `object_id`, `field` (`cache_timeout`), `current`
-  and `proposed`, and optionally `expected`. `current` and `expected` are the chart's own
+- `POST /apply` takes `object_type` (`chart`), `object_id`, `field` (`cache_timeout`), `current`,
+  `proposed`, and optionally `expected` and `effective`. `current` and `expected` are the chart's own
   `cache_timeout` column, where null means the chart has no value of its own and inherits one from
   its dataset, database or the default: `current` as read when the change was confirmed, and
   `expected` as the check saw it when it ran. It is refused with 409 when the stored own value is no
   longer `current`, or, when `expected` is given, no longer `expected`. So a check that reports the
-  inherited value in `expected` gets a 409 for a chart with no own value. The change goes through
+  inherited value in `expected` gets a 409 for a chart with no own value. `effective`, an integer or null, is the value in effect (own or inherited) the finding
+  reported; it is only recorded, so the page can word the change as the confirmation did. The change goes through
   the same update command as an edit in the UI, so ownership checks, version history and the
   activity feed apply. It is refused when version history capture (`ENABLE_VERSIONING_CAPTURE`) is
   off, because the change could not be undone. The response is a record of the change, with
@@ -838,19 +839,21 @@ checks of the update and restore commands, so they can only change charts they o
   rows of the last 30 days inside the newest `scan_cap` log ids (`DOCTOR_THRESHOLDS`), as the
   event scan does, because `action` is not indexed. `capped` is true when older ids were left
   unread, and the page then says older changes may be missing. Each record is checked against the chart's version history as undo checks it. A change
-  is left out once the chart is edited or restored after it, since undo would be refused. A pruned
+  whose chart was edited or restored after it is still listed, with `stale: true`, and undo is
+  refused for it with 409. A pruned
   `logs` table or a custom `EVENT_LOGGER` leaves changes out, and `notes` says when the read was
   capped or a custom `EVENT_LOGGER` is in use.
 
 On the Doctor page, a finding that carries a suggested change has an **Apply** button. It reads
 the chart's own value and opens a confirmation that names the chart, the field and the old and new
 values; when the chart has no own value, the old value shows as the one it inherits, such as
-"inherited 900 s". Confirming calls `POST /apply`, so the change is refused if the value changed in
+"inherited 900 s". The **Applied changes** block words the old value the same way. Confirming calls `POST /apply`, so the change is refused if the value changed in
 between. When the finding reports the own value the check saw (`current`, null allowed), it is sent
 as `expected`, so the change is also refused if the value changed after the checks ran. Applied
 changes are listed in their own **Applied changes** block, with **Undo**, which sends the record to
 `POST /undo`, and **Measure**, which calls `GET /measure` and shows the before and after counts, the
-hit rate change with its interval, or why there is not enough data yet. A warning from apply is
+hit rate change with its interval, or why there is not enough data yet. A stale change is shown
+without **Undo** and with a line saying the chart changed after the change was applied. A warning from apply is
 shown on the page. On load the page reads `GET /recent`. Errors, such as a refused apply or
 undo, show as toasts.
 

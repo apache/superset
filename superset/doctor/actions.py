@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -111,6 +111,12 @@ class AppliedChange:
     # The newest event log id when the change was applied; measure reads the
     # window before the change from here back.
     log_id: int = 0
+    # The value the object had in effect (own or inherited) when it was
+    # applied, None when not known. Only for showing the change.
+    effective: int | None = None
+    # Set by ``recent`` when the object was edited after the change, so it
+    # can no longer be undone.
+    stale: bool = False
 
 
 def _target(object_type: str, field: str) -> tuple[Any, Any, Any, Any]:
@@ -145,12 +151,12 @@ def _validate_timeout(value: Any) -> None:
 
 
 def apply_suggestion(
-    suggestion: Suggestion, expected: Any = NOT_GIVEN
+    suggestion: Suggestion, expected: Any = NOT_GIVEN, effective: int | None = None
 ) -> AppliedChange:
     """
     Apply a suggestion through the object's update command. ``expected`` is
     the value the check saw when it ran; if given, the change is refused when
-    the stored value is no longer that value.
+    the stored value is no longer that value. ``effective`` is recorded as is.
     """
     model, dao, update_command, _restore = _target(
         suggestion.object_type, suggestion.field
@@ -217,6 +223,7 @@ def apply_suggestion(
                 "undone from here. Use the object's version history."
             ),
             log_id=log_id,
+            effective=effective,
         )
     # Undo restores the version directly before the change. That is the one
     # read before the update, or, on the first edit under version history,
@@ -238,6 +245,7 @@ def apply_suggestion(
         if concurrent
         else "",
         log_id=log_id,
+        effective=effective,
     )
 
 
@@ -328,11 +336,12 @@ def _lock(model: Any, obj: Any) -> None:
     db.session.query(model.id).filter(model.id == obj.id).with_for_update().one()
 
 
-def _undoable(change: AppliedChange) -> bool:
+def _undoable(change: AppliedChange) -> bool | None:
     """
     Whether undo would accept ``change``: it matches the object's version
-    history and is still the live version. A change edited or restored since
-    is not, so the finding can offer Apply again.
+    history and is still the live version. False when the object was edited or
+    restored since, so the finding can offer Apply again; None when the record
+    does not match the object at all.
     """
     suggestion = change.suggestion
     try:
@@ -342,7 +351,7 @@ def _undoable(change: AppliedChange) -> bool:
         obj = _find(dao, suggestion.object_type, suggestion.object_id)
         _check_pair(model, obj, change)
     except ActionError:
-        return False
+        return None
     return str(obj.uuid) == change.object_uuid and (
         str(current_live_version_uuid(model, obj.id, obj.uuid))
         == change.applied_version_uuid
@@ -355,8 +364,9 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
     from it, newest first, one per object and field. Rebuilt from the records
     the apply and undo endpoints add to their event log rows, and each checked
     against the object's version history as undo checks it, so a record that
-    no longer matches, or whose change is no longer the live version because
-    the object was edited or restored since, is left out. Reads at most
+    no longer matches is left out, and one whose change is no longer the live
+    version because the object was edited or restored since is listed with
+    ``stale`` true and cannot be undone. Reads at most
     ``RECENT_LIMIT`` apply and undo rows of the last 30 days inside the newest
     ``scan_cap`` log ids, as the event scan does, since ``action`` is not
     indexed. ``capped`` is true when older log ids were left unread.
@@ -410,8 +420,9 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
         seen.add(key)
         if change.applied_version_uuid in undone:
             continue
-        if _undoable(change):
-            changes.append(asdict(change))
+        undoable = _undoable(change)
+        if undoable is not None:
+            changes.append(asdict(replace(change, stale=not undoable)))
     return {"changes": changes, "notes": notes, "capped": capped}
 
 

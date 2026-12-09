@@ -354,7 +354,7 @@ test('Apply to a chart that inherits its timeout sends null as expected', async 
   const applyCall = fetchMock.callHistory.lastCall(
     'glob:*/api/v1/doctor/actions/apply',
   );
-  // The own value, not the inherited one; effective is never sent.
+  // The own value is current and expected; effective is sent to be recorded.
   expect(JSON.parse(applyCall?.options.body as string)).toEqual({
     object_type: 'chart',
     object_id: 12,
@@ -362,6 +362,7 @@ test('Apply to a chart that inherits its timeout sends null as expected', async 
     current: null,
     proposed: 3600,
     expected: null,
+    effective: 900,
   });
 });
 
@@ -459,6 +460,37 @@ test('changes applied before a reload keep Undo and Measure', async () => {
     'glob:*/api/v1/doctor/actions/undo',
   );
   expect(JSON.parse(undoCall?.options.body as string)).toEqual(record);
+});
+
+test('lists a change edited since without Undo and says why', async () => {
+  fetchMock.removeRoutes();
+  mockRecent([
+    {
+      ...record,
+      suggestion: { ...record.suggestion, current: null },
+      effective: 10,
+      stale: true,
+    },
+  ]);
+  fetchMock.get(doctorEndpoint, {
+    generated_at: '2026-12-09T00:00:00+00:00',
+    results: [],
+  });
+  renderDoctor();
+
+  expect(
+    await screen.findByText(
+      /Applied: chart 12 cache_timeout from inherited 10 s to 3600/,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'This chart changed after the change was applied, so Undo is not offered.',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Undo' }),
+  ).not.toBeInTheDocument();
 });
 
 test('a refused apply shows the server message in a toast', async () => {

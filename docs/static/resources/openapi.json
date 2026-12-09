@@ -870,6 +870,11 @@
             "default": false,
             "type": "boolean"
           },
+          "effective": {
+            "default": null,
+            "nullable": true,
+            "type": "integer"
+          },
           "log_id": {
             "default": 0,
             "type": "integer"
@@ -881,6 +886,10 @@
           "restore_version_uuid": {
             "format": "uuid",
             "type": "string"
+          },
+          "stale": {
+            "default": false,
+            "type": "boolean"
           },
           "suggestion": {
             "$ref": "#/components/schemas/SuggestionSchema"
@@ -902,6 +911,10 @@
       "ApplySchema": {
         "properties": {
           "current": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "effective": {
             "nullable": true,
             "type": "integer"
           },
@@ -30289,7 +30302,7 @@
     },
     "/api/v1/doctor/actions/recent": {
       "get": {
-        "description": "Rebuilt from the event log rows of apply and undo of the last 30 days and checked against each object's version history. Reads at most the 100 newest of those rows inside the newest `scan_cap` log ids, as the event scan does; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
+        "description": "Rebuilt from the event log rows of apply and undo of the last 30 days and checked against each object's version history. A change whose object was edited since is listed with `stale` true and cannot be undone. Reads at most the 100 newest of those rows inside the newest `scan_cap` log ids, as the event scan does; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
         "responses": {
           "200": {
             "description": "`changes`, a list of AppliedChangeSchema records, newest first, `notes` on what was not read, and `capped`, true when log ids older than the newest `scan_cap` were not read"
@@ -30309,7 +30322,7 @@
             "api_key": []
           }
         ],
-        "summary": "List recent doctor changes that can still be undone or measured",
+        "summary": "List recent doctor changes",
         "tags": [
           "Doctor"
         ]

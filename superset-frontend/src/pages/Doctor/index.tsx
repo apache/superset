@@ -76,6 +76,10 @@ type AppliedChange = {
   warning?: string;
   // The newest event log id at apply time, which measure reads from.
   log_id?: number;
+  // The value in effect when the change was applied.
+  effective?: number | null;
+  // Set when the chart changed after the change was applied.
+  stale?: boolean;
 };
 
 type MeasureWindow = {
@@ -220,10 +224,13 @@ function ApplyAction({
     SupersetClient.post({
       endpoint: '/api/v1/doctor/actions/apply',
       // null and 0 are values, so only a missing current is left out.
-      jsonPayload:
-        action.current === undefined
-          ? suggestion
-          : { ...suggestion, expected: action.current },
+      jsonPayload: {
+        ...suggestion,
+        ...(action.current === undefined ? {} : { expected: action.current }),
+        ...(action.effective === undefined
+          ? {}
+          : { effective: action.effective }),
+      },
     })
       .then(({ json }) => onRecord(actionKey(action), json.result))
       .catch(async response => {
@@ -319,12 +326,12 @@ function AppliedAction({
             suggestion.object_type,
             suggestion.object_id,
             suggestion.field,
-            showValue(suggestion.current),
+            showFrom(suggestion.current, record.effective),
             showValue(suggestion.proposed),
             record.applied_at,
           )}
         </Typography.Text>
-        {record.applied_version_uuid && (
+        {record.applied_version_uuid && !record.stale && (
           <Button buttonSize="small" buttonStyle="secondary" onClick={undo}>
             {t('Undo')}
           </Button>
@@ -333,6 +340,13 @@ function AppliedAction({
           {t('Measure')}
         </Button>
       </div>
+      {record.stale && (
+        <Typography.Paragraph className="doctor-fix" type="secondary">
+          {t(
+            'This chart changed after the change was applied, so Undo is not offered.',
+          )}
+        </Typography.Paragraph>
+      )}
       {record.warning && (
         <Typography.Paragraph className="doctor-fix" type="warning">
           {record.warning}

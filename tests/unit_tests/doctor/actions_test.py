@@ -174,6 +174,10 @@ def test_apply_records_the_newest_log_id(target: SimpleNamespace) -> None:
     assert apply_suggestion(suggestion()).log_id == 42
 
 
+def test_apply_records_the_effective_value(target: SimpleNamespace) -> None:
+    assert apply_suggestion(suggestion(), effective=10).effective == 10
+
+
 def test_apply_refuses_no_op_change(target: SimpleNamespace) -> None:
     with pytest.raises(ActionError, match="nothing to do"):
         apply_suggestion(suggestion(current=None, proposed=None))
@@ -230,9 +234,14 @@ def test_apply_rejects_other_fields_and_types(target: SimpleNamespace) -> None:
         apply_suggestion(Suggestion("dashboard", 1, "cache_timeout", None, 1))
 
 
-def record() -> AppliedChange:
+def record(stale: bool = False) -> AppliedChange:
     return AppliedChange(
-        suggestion(), str(OBJ_UUID), str(APPLIED), str(BASELINE), "2026-12-09"
+        suggestion(),
+        str(OBJ_UUID),
+        str(APPLIED),
+        str(BASELINE),
+        "2026-12-09",
+        stale=stale,
     )
 
 
@@ -588,13 +597,13 @@ def test_recent_leaves_out_a_change_not_in_the_version_history(
     assert recent(now=NOW)["changes"] == []
 
 
-def test_recent_leaves_out_a_change_edited_since(
+def test_recent_lists_a_change_edited_since_as_stale(
     applied: Session, mocker: MockerFixture
 ) -> None:
     # Edited or restored after the change, so undo would be refused.
     mocker.patch.object(actions, "current_live_version_uuid", return_value=uuid4())
     add_action(applied, actions.APPLY_ACTION, applied=asdict(record()))
-    assert recent(now=NOW)["changes"] == []
+    assert recent(now=NOW)["changes"] == [asdict(record(stale=True))]
 
 
 def test_recent_reports_a_capped_read(applied: Session, mocker: MockerFixture) -> None:
