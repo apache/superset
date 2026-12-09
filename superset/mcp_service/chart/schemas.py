@@ -6645,7 +6645,45 @@ class GenerateChartRequest(
         return self
 
 
+class MetricReplacement(OmittedMeansUnchanged):
+    """Replace exactly one active native metric without remapping other controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: Literal["A", "B"] | None = Field(
+        None, description="Mixed query to search; omit to search both (must be unique)"
+    )
+    old: str = Field(
+        ..., min_length=1, description="Exact effective metric name or label"
+    )
+    new: ColumnRef = Field(
+        ..., description="Replacement saved, aggregate or SQL metric"
+    )
+
+
+class MetricReplacementMixin(BaseModel):
+    """Shared narrow metric replacement input for chart copy and update."""
+
+    replace_metrics: list[MetricReplacement] | None = Field(
+        None,
+        min_length=1,
+        description="Pure metric swaps preserving native controls. Mutually exclusive "
+        "with config; swaps plus style/date/structural edits require full config.",
+    )
+
+    @model_validator(mode="after")
+    def validate_metric_patch(self) -> "MetricReplacementMixin":
+        """Keep replacement, additive and full-configuration edits unambiguous."""
+        if self.replace_metrics is not None and (
+            getattr(self, "config", None) is not None
+            or getattr(self, "add_columns", None) is not None
+        ):
+            raise ValueError("Use replace_metrics without config or add_columns")
+        return self
+
+
 class DuplicateChartRequest(
+    MetricReplacementMixin,
     UnknownFieldCheckMixin,
     ChartRequestNormalizerMixin,
     OmittedMeansUnchanged,
@@ -6717,6 +6755,7 @@ class GenerateExploreLinkRequest(
 
 
 class UpdateChartRequest(
+    MetricReplacementMixin,
     ChartRequestNormalizerMixin,
     OmittedMeansUnchanged,
     QueryCacheControl,

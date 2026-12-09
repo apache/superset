@@ -906,3 +906,56 @@ async def test_mixed_temporal_intent_reaches_queries(
             if case == "native_predicate_b"
             else []
         )
+
+
+@pytest.mark.parametrize("save", [False, True])
+async def test_duplicate_metric_patch_uses_validated_native_candidate(
+    copy_env: dict[str, Any], mocker: MockerFixture, save: bool
+) -> None:
+    """Pure swaps never rebuild unrelated native controls in either product path."""
+    validation = mocker.patch.object(
+        module, "_validate_metric_patch_against_target", return_value=None
+    )
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=[
+                {
+                    "old": "old_secondary",
+                    "new": {"name": "new_secondary", "saved_metric": True},
+                }
+            ],
+            save_chart=save,
+            generate_preview=not save,
+        ),
+        AsyncMock(),
+    )
+    assert response.success, response.error
+    validation.assert_called_once()
+    assert response.form_data["metrics_b"] == ["new_secondary"]
+    assert response.form_data["metrics"] == copy_env["data"]["metrics"]
+    assert response.form_data["comparison_type_b"] == "percentage"
+    assert response.form_data["adhoc_filters"] == copy_env["data"]["adhoc_filters"]
+    assert json.loads(copy_env["source"].params) == copy_env["data"]
+
+
+@pytest.mark.parametrize("save", [False, True])
+async def test_duplicate_invalid_metric_patch_has_no_side_effects(
+    copy_env: dict[str, Any], save: bool
+) -> None:
+    """A collision errors before query extraction can deduplicate metric outputs."""
+    response = await module.duplicate_chart(
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=[
+                {"old": "old_primary", "new": {"name": "sales", "aggregate": "SUM"}}
+            ],
+            save_chart=save,
+            generate_preview=not save,
+        ),
+        AsyncMock(),
+    )
+    assert not response.success
+    assert "duplicate metric label" in response.error.message
+    copy_env["create"].assert_not_called()
+    copy_env["cache"].assert_not_called()

@@ -21,6 +21,7 @@ MCP tool: update_chart
 
 import logging
 import time
+from copy import deepcopy
 from typing import Annotated, Any
 
 from fastmcp import Context
@@ -69,6 +70,7 @@ from superset.mcp_service.chart.datasource_resolver import (
     validate_semantic_view_form_data,
     view_not_found_error,
 )
+from superset.mcp_service.chart.metric_patch import replace_native_metrics
 from superset.mcp_service.chart.plugin import ChartTypePlugin
 from superset.mcp_service.chart.registry import get_registry, plugin_for_viz_type
 from superset.mcp_service.chart.response_preflight import (
@@ -471,6 +473,28 @@ def _build_update_payload(  # noqa: C901
             payload["datasource_type"] = rebind_type
         return payload
 
+    if request.replace_metrics is not None:
+        if is_rebind:
+            raise MCPValidationError(
+                "Cannot combine replace_metrics with a datasource rebind; "
+                "use full config"
+            )
+        patched, _ = replace_native_metrics(
+            _get_existing_form_data(chart), request.replace_metrics
+        )
+        patched = canonicalize_operation_form_data(
+            patched,
+            datasource_id=effective_dataset_id,
+            datasource_type=rebind_type,
+            chart_id=chart.id,
+        )
+        return {
+            "slice_name": request.chart_name or chart.slice_name,
+            "viz_type": patched["viz_type"],
+            "params": json.dumps(patched),
+            "query_context": None,
+        }
+
     if request.add_columns is not None:
         if _is_dataset_rebind(request, chart):
             return _add_columns_rebind_error()
@@ -563,6 +587,13 @@ def _build_preview_form_data(  # noqa: C901
             parsed_config,
             dataset_rebind=dataset_rebind,
         )
+    elif request.replace_metrics is not None:
+        if is_rebind:
+            raise MCPValidationError(
+                "Cannot combine replace_metrics with a datasource rebind; "
+                "use full config"
+            )
+        merged, _ = replace_native_metrics(existing_form_data, request.replace_metrics)
     elif request.add_columns is not None:
         if _is_dataset_rebind(request, chart):
             return _add_columns_rebind_error()
@@ -771,6 +802,10 @@ def _resolve_and_normalize_update_config(
     validation_config = parsed_config
     if request.add_columns is not None:
         validation_config = TableChartConfig(columns=request.add_columns)
+    elif request.replace_metrics is not None:
+        validation_config = TableChartConfig(
+            columns=[entry.new for entry in request.replace_metrics]
+        )
 
     # Normalize column case to match dataset canonical names
     # (mirrors generate_chart pipeline layer 4)
@@ -795,6 +830,19 @@ def _resolve_and_normalize_update_config(
             )
             if parsed_config is not None:
                 parsed_config = validation_config
+            elif request.replace_metrics is not None:
+                request = request.model_copy(
+                    update={
+                        "replace_metrics": [
+                            entry.model_copy(update={"new": column})
+                            for entry, column in zip(
+                                request.replace_metrics,
+                                validation_config.columns or [],
+                                strict=True,
+                            )
+                        ]
+                    }
+                )
             else:
                 request = request.model_copy(
                     update={"add_columns": validation_config.columns}
@@ -819,7 +867,9 @@ def _prepare_semantic_reselection(
     is_rebind: bool,
 ) -> dict[str, Any] | GenerateChartResponse | None:
     """Build one proven candidate when a semantic update needs certification."""
-    if target is None or (request.config is None and not is_rebind):
+    if target is None or (
+        request.config is None and request.replace_metrics is None and not is_rebind
+    ):
         return None
     version: str | None = target.explorable.implementation.selection_identity_version
     if not isinstance(version, str):
@@ -964,6 +1014,59 @@ def _validate_update_against_semantic_view(
             "api_version": "v1",
         }
     )
+
+
+def _validate_metric_patch_against_target(
+    validation_config: ChartConfig | None,
+    form_data: dict[str, Any],
+    chart: Slice,
+    target_id: int | None,
+    target_type: str,
+    run_compile_check: bool = True,
+) -> GenerateChartResponse | None:
+    """Validate new refs and every retained native role without remapping the patch."""
+    error = _validate_update_against_target(
+        validation_config,
+        deepcopy(form_data),
+        chart,
+        target_id,
+        target_type,
+        run_compile_check=False,
+    )
+    if error is not None:
+        return error
+    if target_type == DatasourceType.TABLE.value:
+        from superset.daos.dataset import DatasetDAO
+        from superset.mcp_service.chart.compile import _native_reference_error
+        from superset.mcp_service.chart.validation.dataset_validator import (
+            build_dataset_context_from_orm,
+        )
+
+        dataset = DatasetDAO.find_by_id(target_id or chart.datasource_id)
+        context = build_dataset_context_from_orm(dataset)
+        if dataset is not None and context is not None:
+            native_error = _native_reference_error(
+                form_data, context, dataset.id, strict_all_form_refs=False
+            )
+            if native_error is not None:
+                return GenerateChartResponse(success=False, error=native_error)
+    if run_compile_check:
+        compiled = _compile_chart(
+            deepcopy(form_data),
+            target_id or chart.datasource_id,
+            datasource_type=target_type,
+        )
+        if not compiled.success:
+            return GenerateChartResponse(
+                success=False,
+                error=compiled.error_obj
+                or ChartGenerationError(
+                    error_type="compile_error",
+                    message="Chart metric replacement failed",
+                    details=compiled.error or "Query validation failed",
+                ),
+            )
+    return None
 
 
 def _validate_update_against_target(
@@ -1296,6 +1399,15 @@ async def update_chart(  # noqa: C901
         if isinstance(resolved, GenerateChartResponse):
             return _finalize_response(resolved)
         request, parsed_config, validation_config = resolved
+        if request.replace_metrics is not None:
+            if is_rebind:
+                raise MCPValidationError(
+                    "Cannot combine replace_metrics with a datasource rebind; "
+                    "use full config"
+                )
+            _, warnings = replace_native_metrics(
+                _get_existing_form_data(chart), request.replace_metrics
+            )
 
         prepared_payload: dict[str, Any] | GenerateChartResponse | None = (
             _prepare_semantic_reselection(
@@ -1343,7 +1455,12 @@ async def update_chart(  # noqa: C901
             # form_data is untouched and no rebind is requested.
             if validation_config is not None and new_form_data is not None:
                 with event_logger.log_context(action="mcp.update_chart.validation"):
-                    validation_error = _validate_update_against_target(
+                    validator = (
+                        _validate_metric_patch_against_target
+                        if request.replace_metrics is not None
+                        else _validate_update_against_target
+                    )
+                    validation_error = validator(
                         validation_config,
                         new_form_data,
                         chart,
@@ -1425,7 +1542,12 @@ async def update_chart(  # noqa: C901
             # Validate before caching the form_data — same rationale as above.
             if validation_config is not None:
                 with event_logger.log_context(action="mcp.update_chart.validation"):
-                    validation_error = _validate_update_against_target(
+                    validator = (
+                        _validate_metric_patch_against_target
+                        if request.replace_metrics is not None
+                        else _validate_update_against_target
+                    )
+                    validation_error = validator(
                         validation_config,
                         preview_or_error,
                         chart,
@@ -1468,12 +1590,13 @@ async def update_chart(  # noqa: C901
                 # Save payloads keep the name outside params; previews cache it inside.
                 if prepared_payload is not None and "slice_name" in prepared_payload:
                     preview_or_error["slice_name"] = prepared_payload["slice_name"]
-                explore_url, form_data_key, warnings = _create_preview_url(
+                explore_url, form_data_key, cache_warnings = _create_preview_url(
                     chart,
                     preview_or_error,
                     datasource_id=rebind_id,
                     datasource_type=rebind_type,
                 )
+                warnings.extend(cache_warnings)
             new_form_data = preview_or_error
 
         chart_for_analysis = updated_chart if saved else chart

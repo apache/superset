@@ -43,6 +43,7 @@ from superset.mcp_service.chart.datasource_resolver import (
     resolve_semantic_view,
     view_not_found_error,
 )
+from superset.mcp_service.chart.metric_patch import replace_native_metrics
 from superset.mcp_service.chart.preview_utils import (
     generate_preview_from_form_data,
     SUPPORTED_FORM_DATA_PREVIEW_FORMATS,
@@ -65,6 +66,7 @@ from superset.mcp_service.chart.tool.update_chart import (
     _check_reselection_target,
     _prepare_semantic_reselection,
     _resolve_and_normalize_update_config,
+    _validate_metric_patch_against_target,
     _validate_update_against_target,
 )
 from superset.mcp_service.commands.create_form_data import MCPCreateFormDataCommand
@@ -219,16 +221,23 @@ async def duplicate_chart(  # noqa: C901
         if datasource_id is None:
             return _error("DatasetNotAccessible", "Chart's dataset is not accessible")
         description, cache_timeout = source.description, source.cache_timeout
-        if request.config is not None:
+        if request.config is not None or request.replace_metrics is not None:
             internal = UpdateChartRequest(
-                identifier=request.identifier, config=request.config
+                identifier=request.identifier,
+                config=request.config,
+                replace_metrics=request.replace_metrics,
             )
             resolved = _resolve_and_normalize_update_config(
                 internal, source, None, source_type, False
             )
             if isinstance(resolved, GenerateChartResponse):
                 return finalize_generate_chart_response(resolved)
-            internal, parsed_config, _ = resolved
+            internal, parsed_config, validation_config = resolved
+            if internal.replace_metrics is not None:
+                _, patch_warnings = replace_native_metrics(
+                    candidate, internal.replace_metrics
+                )
+                warnings.extend(patch_warnings)
             temporal_columns = (
                 {
                     column.column_name
@@ -253,8 +262,13 @@ async def duplicate_chart(  # noqa: C901
             )
             if isinstance(candidate, GenerateChartResponse):
                 return finalize_generate_chart_response(candidate)
-            validation = _validate_update_against_target(
-                parsed_config,
+            validator = (
+                _validate_metric_patch_against_target
+                if internal.replace_metrics is not None
+                else _validate_update_against_target
+            )
+            validation = validator(
+                validation_config,
                 candidate,
                 source,
                 None,
