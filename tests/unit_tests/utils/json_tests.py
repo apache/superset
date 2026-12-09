@@ -242,6 +242,19 @@ def test_base_json_conv():
         json.base_json_conv(np.datetime64())
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        ["id"],
+        "users_pkey",
+        {"postgresql_include": []},
+    ],
+)
+def test_base_json_conv_json_native_types(value: Any) -> None:
+    """JSON-native values are returned unchanged."""
+    assert json.base_json_conv(value) == value
+
+
 def test_zlib_compression():
     json_str = '{"test": 1}'
     blob = zlib_compress(json_str)
