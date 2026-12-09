@@ -47,6 +47,7 @@ from superset.charts.data.dashboard_filter_context import (
 from superset.charts.data.form_data import set_form_data
 from superset.charts.data.tree_export import (
     apply_tree_export,
+    is_tree_export,
     resolve_tree_export_parents,
     tree_export_uses_streaming,
 )
@@ -620,6 +621,15 @@ class ChartDataRestApi(ChartRestApi):
                     "Request is incorrect: %(error)s", error=error.normalized_messages()
                 )
             )
+        try:
+            # A Tree table's export rows are constrained to the parent IDs this
+            # resolves, and it collapses the two queries into one. The normal
+            # export does it in _get_data_response; without it here the file
+            # holds rows the chart would not show, and the second query makes
+            # the email claim a secondary query was dropped.
+            resolve_tree_export_parents(query_context)
+        except QueryObjectValidationError as error:
+            return None, self.response_400(message=error.message)
         return query_context, None
 
     @staticmethod
@@ -647,7 +657,7 @@ class ChartDataRestApi(ChartRestApi):
     ) -> dict[str, Any]:
         """What the worker rebuilds the export from."""
         slice_ = query_context.slice_
-        row_limit = self._authored_row_limit(json_body)
+        row_limit = self._authored_row_limit(json_body, query_context)
         payload: dict[str, Any] = {
             "format": export_format,
             "query_context": self._uncapped_query_payload(query_context, row_limit),
@@ -759,7 +769,9 @@ class ChartDataRestApi(ChartRestApi):
         return f"{note} {capped}" if capped else note
 
     @staticmethod
-    def _authored_row_limit(json_body: dict[str, Any]) -> int | None:
+    def _authored_row_limit(
+        json_body: dict[str, Any], query_context: QueryContext | None = None
+    ) -> int | None:
         """The row limit the chart asks for itself, or ``None`` if only the
         server's was in play.
 
@@ -770,8 +782,16 @@ class ChartDataRestApi(ChartRestApi):
         *is* -- a "Top 10" bar chart is ten rows -- so an uncapped export
         keeps it and takes off only the cap.
         """
-        queries = json_body.get("queries") or [{}]
-        authored = queries[0].get("row_limit")
+        if is_tree_export(json_body.get("form_data")):
+            # ``apply_tree_export`` swapped the request's queries for the Tree
+            # table's own flat export query, so the body's ``queries[0]`` is
+            # the on-screen page query and its page size is not a limit anyone
+            # chose for the export. The substituted query carries SQL_MAX_ROW,
+            # which the cap rule below removes.
+            authored = query_context.queries[0].row_limit if query_context else None
+        else:
+            queries = json_body.get("queries") or [{}]
+            authored = queries[0].get("row_limit")
         if not authored:
             # Falsy covers both an absent limit and the explicit 0 that
             # ``apply_max_row_limit`` reads as "the server's default".

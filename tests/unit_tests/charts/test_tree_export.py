@@ -507,3 +507,22 @@ def test_relative_start_and_end_in_extras_are_used(config: None) -> None:
     query["post_processing"][0]["options"]["time_ranges"] = ["Last day"]
     options = step_options(apply_tree_export(make_form(query=query)))
     assert options["bounds"] == [["2020-01-09T00:00:00", "2020-01-10T00:00:00"]]
+
+
+def test_is_tree_export_sees_a_tree_tables_own_export_query() -> None:
+    """``apply_tree_export`` swaps the request's queries for this one, so the
+    body's ``queries[0]`` stops describing what will be exported."""
+    assert tree_export.is_tree_export(make_form()["form_data"]) is True
+
+
+@pytest.mark.parametrize(
+    "form_data",
+    [
+        None,
+        {},
+        make_form(with_export=False)["form_data"],
+        {**make_form()["form_data"], "query_mode": "aggregate"},
+    ],
+)
+def test_is_tree_export_is_false_without_one(form_data: Any) -> None:
+    assert tree_export.is_tree_export(form_data) is False

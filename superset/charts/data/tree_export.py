@@ -229,6 +229,16 @@ def _has_non_date_constraint(query: dict[str, Any]) -> bool:
     )
 
 
+def is_tree_export(form_data: dict[str, Any] | None) -> bool:
+    """Whether this request carries a Tree table's own flat export query.
+
+    When it does, ``apply_tree_export`` replaces the request's queries with
+    that query, so the body's ``queries[0]`` (the on-screen page query)
+    describes something else entirely.
+    """
+    return _tree_export_spec(form_data) is not None
+
+
 def resolve_tree_export_parents(query_context: QueryContext) -> None:
     """Resolve authorized parent IDs and constrain the export rows query."""
     export = _tree_export_spec(query_context.form_data)
