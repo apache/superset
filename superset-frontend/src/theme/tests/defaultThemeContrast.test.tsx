@@ -1502,6 +1502,9 @@ const CALLER_SURFACE = '#fffbe6';
 // be told apart from the caller's classes and removed again; the emotion class
 // that carries the colors shares the `superset-` cache prefix.
 const SPOTLIGHT_LINK_CLASS = 'superset-spotlight-links';
+// The class a theme puts on the tooltips it leaves with the page link color,
+// which is what stops the correction of a theme around it.
+const SPOTLIGHT_RESET_CLASS = 'superset-spotlight-reset';
 const SPOTLIGHT_CLASS_PREFIX = 'superset-';
 
 const callerTooltipConfig = {
@@ -1611,7 +1614,10 @@ test('the link-color class is added next to the caller tooltip classes', async (
 test('a nested Tooltip palette removes the inherited link-color class and keeps the caller classes', async () => {
   withCallerTooltipConfig([defaultTheme, configuredLight], openTooltip);
   const root = tooltipRootOf(await screen.findByText(LINK_TEXT));
-  expect(spotlightClassesOf(root)).toEqual([]);
+  expect(root.classList.contains(SPOTLIGHT_LINK_CLASS)).toBe(false);
+  expect(root.classList.contains(SPOTLIGHT_RESET_CLASS)).toBe(true);
+  // The boundary class and the emotion class that carries its value.
+  expect(spotlightClassesOf(root)).toHaveLength(2);
   expect(root.classList.contains(CALLER_TOOLTIP_CLASS)).toBe(true);
 });
 
@@ -1758,14 +1764,21 @@ test('a caller class prefix still gets the link colors', async () => {
 // theme provider establishes it again for its own subtree, and the tooltips it
 // holds keep working and keep the caller's configuration.
 test("an ancestor's unique tooltip mode keeps working under the theme provider", async () => {
+  // Without a container background of the caller's, so that the correction
+  // applies and a root the class failed to reach would show up.
   render(
-    <ConfigProvider tooltip={{ ...callerTooltipConfig, unique: true }}>
+    <ConfigProvider
+      tooltip={{ className: CALLER_TOOLTIP_CLASS, arrow: false, unique: true }}
+    >
       {nestedProvider([defaultTheme], openTooltip)}
     </ConfigProvider>,
   );
   const link = await screen.findByText(LINK_TEXT);
   expect(tooltipRootOf(link).classList.contains(CALLER_TOOLTIP_CLASS)).toBe(
     true,
+  );
+  expect(linkOnSurface(defaultTheme, link)).toBeGreaterThanOrEqual(
+    LINK_CONTRAST,
   );
 });
 

@@ -24,7 +24,10 @@ import {
 } from 'antd';
 import { ClassNames } from '@emotion/react';
 import type { AntdThemeConfig } from './types';
-import { getSpotlightLinkColors } from './utils/spotlightLinks';
+import {
+  getSpotlightLinkColors,
+  type SpotlightLinkColors,
+} from './utils/spotlightLinks';
 
 type TooltipConfig = NonNullable<ConfigProviderProps['tooltip']>;
 
@@ -33,11 +36,57 @@ type TooltipConfig = NonNullable<ConfigProviderProps['tooltip']>;
 const TOOLTIP_PALETTE_TOKENS = ['colorBgSpotlight', 'colorTextLightSolid'];
 
 /**
- * Names the class this provider adds to antd's Tooltip configuration. The
- * emotion class beside it carries the colors and so changes with the theme;
- * this stable name is what identifies the correction in the DOM.
+ * Names the classes this provider adds to antd's Tooltip configuration: one for
+ * the tooltips it corrects, one for the tooltips it leaves with the page link
+ * color. The emotion class beside either of them carries the values and so
+ * changes with the theme; these stable names are what identify a tooltip's
+ * owner in the DOM.
  */
 const SPOTLIGHT_LINK_CLASS = 'superset-spotlight-links';
+const SPOTLIGHT_RESET_CLASS = 'superset-spotlight-reset';
+
+/**
+ * The custom properties a tooltip root carries for the anchors inside it: which
+ * theme owns them, and the colors to draw them in.
+ *
+ * They are what scopes the correction to the tooltip nearest to an anchor. A
+ * popup container other than the document body (a caller's `getPopupContainer`)
+ * can hold the tooltips rendered inside a tooltip's content in that tooltip's
+ * own DOM, where a descendant selector of the outer root reaches them as well.
+ * Custom properties are inherited instead, so the root nearest to an anchor is
+ * the one that decides, at any nesting depth: the rule applies only where the
+ * nearest root says it owns the anchor (an unnamed style query asks the
+ * element's parent, which inherits the value), and reads the colors from the
+ * same place.
+ */
+const SPOTLIGHT_OWNER = '--superset-spotlight-owner';
+const SPOTLIGHT_LINK = '--superset-spotlight-link';
+const SPOTLIGHT_LINK_HOVER = '--superset-spotlight-link-hover';
+const SPOTLIGHT_LINK_ACTIVE = '--superset-spotlight-link-active';
+
+const spotlightLinkStyles = (
+  prefixCls: string,
+  links: SpotlightLinkColors,
+) => ({
+  [SPOTLIGHT_OWNER]: 'theme',
+  [SPOTLIGHT_LINK]: links.color,
+  [SPOTLIGHT_LINK_HOVER]: links.hover,
+  [SPOTLIGHT_LINK_ACTIVE]: links.active,
+  // A tooltip root inside this one that no Superset theme owns (one configured
+  // below the provider, or rendered outside it) is not this theme's to color.
+  [`& .${prefixCls}:not(.${SPOTLIGHT_LINK_CLASS}):not(.${SPOTLIGHT_RESET_CLASS})`]:
+    {
+      [SPOTLIGHT_OWNER]: 'none',
+    },
+  [`@container style(${SPOTLIGHT_OWNER}: theme)`]: {
+    [`& .${prefixCls}-container:not([style*="background"]) a`]: {
+      color: `var(${SPOTLIGHT_LINK})`,
+      textDecoration: 'underline',
+      '&:hover': { color: `var(${SPOTLIGHT_LINK_HOVER})` },
+      '&:active': { color: `var(${SPOTLIGHT_LINK_ACTIVE})` },
+    },
+  },
+});
 
 /**
  * The classes the enclosing provider added, so that a provider inside it can
@@ -119,28 +168,27 @@ function TooltipLinks({ children }: { children: ReactNode }) {
   const hasOwnPalette = TOOLTIP_PALETTE_TOKENS.some(
     name => tooltipTokens?.[name] !== undefined,
   );
-  // The class prefix a caller can configure, so that the rule matches the
+  // The class prefix a caller can configure, so that the rules match the
   // tooltips antd draws rather than a hard-coded `ant-` name.
   const tooltipPrefixCls = getPrefixCls('tooltip');
-  const linkStyles = useMemo(() => {
-    if (hasOwnPalette) {
-      return undefined;
-    }
-    const links = getSpotlightLinkColors(token);
-    return {
-      [`& .${tooltipPrefixCls}-container:not([style*="background"]) a`]: {
-        color: links.color,
-        textDecoration: 'underline',
-        '&:hover': { color: links.hover },
-        '&:active': { color: links.active },
-      },
-    };
-  }, [hasOwnPalette, token, tooltipPrefixCls]);
+  const linkStyles = useMemo(
+    () =>
+      hasOwnPalette
+        ? // The tooltips of this theme keep the page link color, and say so on
+          // their own root: the correction of a theme around this one stops at
+          // them even when its popup holds them in the DOM.
+          { [SPOTLIGHT_OWNER]: 'none' }
+        : spotlightLinkStyles(tooltipPrefixCls, getSpotlightLinkColors(token)),
+    [hasOwnPalette, token, tooltipPrefixCls],
+  );
+  const markerClass = hasOwnPalette
+    ? SPOTLIGHT_RESET_CLASS
+    : SPOTLIGHT_LINK_CLASS;
   return (
     <ClassNames>
       {({ css }) => (
         <TooltipLinkConfigProvider
-          className={linkStyles && `${SPOTLIGHT_LINK_CLASS} ${css(linkStyles)}`}
+          className={`${markerClass} ${css(linkStyles)}`}
         >
           {children}
         </TooltipLinkConfigProvider>
@@ -160,7 +208,9 @@ function TooltipLinks({ children }: { children: ReactNode }) {
  * resolves for it, so it belongs to the theme that owns the tooltip however
  * providers are nested; a global rule would recolor the tooltips of every
  * theme. Everything else in that configuration is the caller's and is kept
- * (see mergeTooltipConfig).
+ * (see mergeTooltipConfig), and the correction stops at the tooltip root
+ * nearest to an anchor whatever holds that root in the DOM (see
+ * SPOTLIGHT_OWNER).
  *
  * A tooltip a caller restyles with its own background (antd writes it as an
  * inline style) keeps the page link color, as does every tooltip whose theme,
