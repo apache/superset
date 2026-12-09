@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from flask import current_app
-from flask_babel import gettext as _, lazy_gettext as _l
+from flask_babel import gettext as _, lazy_gettext as _l, ngettext
 from sqlalchemy import and_
 
 from superset import db
@@ -359,8 +359,10 @@ def _chart_findings(  # noqa: C901
         f"{d} ({titles[d]})" if d in titles else str(d) for d in listed
     )
     if len(chart.dashboards) > MAX_DASHBOARDS:
-        dashboards += ", " + _(
-            "and %(count)s more", count=len(chart.dashboards) - MAX_DASHBOARDS
+        dashboards = _(
+            "%(dashboards)s, and %(count)s more",
+            dashboards=dashboards,
+            count=len(chart.dashboards) - MAX_DASHBOARDS,
         )
     details = (
         _("chart: %(name)s", name=name),
@@ -400,9 +402,12 @@ def _chart_findings(  # noqa: C901
         findings.append(
             Result(
                 WARN,
-                _(
+                ngettext(
+                    "%(chart)s: caching is disabled (cache timeout %(timeout)s) "
+                    "and the chart missed %(count)s time.",
                     "%(chart)s: caching is disabled (cache timeout %(timeout)s) "
                     "and the chart missed %(count)s times.",
+                    len(chart.misses_seen),
                     chart=label,
                     timeout=timeout,
                     count=len(chart.misses_seen),
@@ -417,31 +422,36 @@ def _chart_findings(  # noqa: C901
         )
 
     if cost["avoidable_misses"] >= min_misses:
-        priced = (
-            _(" (async misses priced at the median)") if chart.async_submitted else ""
+        message = ngettext(
+            "%(chart)s: %(count)s miss repeats a query last written to the "
+            "cache within its timeout (%(timeout)s s), costing about %(cost)s "
+            "of engine time. The hit rate would rise from %(rate)s to "
+            "%(target)s.",
+            "%(chart)s: %(count)s misses repeat a query last written to the "
+            "cache within its timeout (%(timeout)s s), costing about %(cost)s "
+            "of engine time. The hit rate would rise from %(rate)s to "
+            "%(target)s.",
+            cost["avoidable_misses"],
+            chart=label,
+            count=cost["avoidable_misses"],
+            timeout=seconds,
+            cost=_seconds(cost["avoidable_ms"]),
+            rate=f"{chart.hit_rate:.0%}",
+            target=f"{cost['target_hit_rate']:.0%}",
         )
-        unpriced = (
-            _("; %(count)s async misses unpriced", count=cost["unpriced_async"])
-            if cost["unpriced_async"]
-            else ""
-        )
+        if chart.async_submitted:
+            message += " " + _("Async misses are priced at the median.")
+        if cost["unpriced_async"]:
+            message += " " + ngettext(
+                "%(count)s async miss is unpriced.",
+                "%(count)s async misses are unpriced.",
+                cost["unpriced_async"],
+                count=cost["unpriced_async"],
+            )
         findings.append(
             Result(
                 WARN,
-                _(
-                    "%(chart)s: %(count)s misses repeat a query last written to "
-                    "the cache within its timeout (%(timeout)s s), costing about "
-                    "%(cost)s of engine time%(priced)s%(unpriced)s; the hit rate "
-                    "would rise from %(rate)s to %(target)s.",
-                    chart=label,
-                    count=cost["avoidable_misses"],
-                    timeout=seconds,
-                    cost=_seconds(cost["avoidable_ms"]),
-                    priced=priced,
-                    unpriced=unpriced,
-                    rate=f"{chart.hit_rate:.0%}",
-                    target=f"{cost['target_hit_rate']:.0%}",
-                ),
+                message,
                 _(
                     "The cached entry should still have been there: check for "
                     "evictions in the cache backend (memory limit, or "
@@ -460,30 +470,32 @@ def _chart_findings(  # noqa: C901
     if suggested is not None:
         gaps = _expired_gaps(chart, timeout)
         served = sum(1 for gap in gaps if gap <= suggested)
-        capped = (
-            _(
-                " The suggestion is capped at %(factor)sx the current timeout; "
+        message = ngettext(
+            "%(chart)s: %(total)s miss repeats a query whose cached result "
+            "had expired (cache timeout %(timeout)s s). A cache timeout of "
+            "%(suggested)s s would have served %(served)s of them, with data "
+            "up to %(suggested)s s old.",
+            "%(chart)s: %(total)s misses repeat a query whose cached result "
+            "had expired (cache timeout %(timeout)s s). A cache timeout of "
+            "%(suggested)s s would have served %(served)s of them, with data "
+            "up to %(suggested)s s old.",
+            len(gaps),
+            chart=label,
+            total=len(gaps),
+            served=served,
+            timeout=seconds,
+            suggested=suggested,
+        )
+        if math.ceil(_percentile(gaps, 0.75)) > suggested:
+            message += " " + _(
+                "The suggestion is capped at %(factor)sx the current timeout; "
                 "run again after it settles.",
                 factor=threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
             )
-            if math.ceil(_percentile(gaps, 0.75)) > suggested
-            else ""
-        )
         findings.append(
             Result(
                 INFO,
-                _(
-                    "%(chart)s: %(total)s misses repeat a query whose cached "
-                    "result had expired (cache timeout %(timeout)s s). A cache "
-                    "timeout of %(suggested)s s would have served %(served)s of "
-                    "them, with data up to %(suggested)s s old.%(capped)s",
-                    chart=label,
-                    total=len(gaps),
-                    served=served,
-                    timeout=seconds,
-                    suggested=suggested,
-                    capped=capped,
-                ),
+                message,
                 _(
                     "If data up to %(suggested)s s old is fine for this chart, "
                     "raise its cache_timeout to %(suggested)s s. Otherwise keep "
@@ -527,16 +539,17 @@ def _chart_findings(  # noqa: C901
                 _(
                     "%(chart)s: cache hit rate %(rate)s over %(requests)s requests "
                     "(%(hits)s hits, %(misses)s misses, %(async)s async submitted, "
-                    "%(forced)s forced). %(engine)s",
+                    "%(forced)s forced).",
                     chart=label,
                     rate=f"{chart.hit_rate:.0%}",
                     requests=chart.requests,
                     hits=chart.effective_hits,
                     misses=chart.misses,
                     forced=chart.forced,
-                    engine=engine,
                     **{"async": chart.async_submitted},
-                ),
+                )
+                + " "
+                + engine,
                 fix,
                 details,
                 check="usage_hit_rate",
@@ -579,10 +592,14 @@ def _chart_findings(  # noqa: C901
         findings.append(
             Result(
                 INFO,
-                _(
+                ngettext(
+                    "%(chart)s: %(payloads)s distinct query payload in "
+                    "%(requests)s requests, so the cache is split across many "
+                    "entries.",
                     "%(chart)s: %(payloads)s distinct query payloads in "
                     "%(requests)s requests, so the cache is split across many "
                     "entries.",
+                    len(chart.payloads),
                     chart=label,
                     payloads=len(chart.payloads),
                     requests=chart.with_payload,
@@ -607,10 +624,14 @@ def _chart_findings(  # noqa: C901
             findings.append(
                 Result(
                     WARN,
-                    _(
+                    ngettext(
+                        "%(chart)s: %(forced)s forced refresh in %(days)s days, "
+                        "while a cache timeout of %(timeout)s s expires about "
+                        "%(expiries)s times in that window.",
                         "%(chart)s: %(forced)s forced refreshes in %(days)s days, "
                         "while a cache timeout of %(timeout)s s expires about "
                         "%(expiries)s times in that window.",
+                        chart.forced,
                         chart=label,
                         forced=chart.forced,
                         days=f"{covered.total_seconds() / 86400:.1f}",
@@ -709,17 +730,21 @@ def analyze_usage(  # noqa: C901
                 INFO,
                 _(
                     "No %(action)s events in the logs table in the last %(days)s "
-                    "days (%(scanned)s): it is empty, pruned, or no charts were "
-                    "viewed%(older)s",
+                    "days (%(scanned)s): it is empty, pruned, no charts were "
+                    "viewed, or they are older than the newest %(cap)s log ids.",
                     action=events.ACTION,
                     days=days,
                     scanned=scanned,
-                    older=_(
-                        ", or they are older than the newest %(cap)s log ids.",
-                        cap=scan_cap,
-                    )
-                    if id_capped
-                    else ".",
+                    cap=scan_cap,
+                )
+                if id_capped
+                else _(
+                    "No %(action)s events in the logs table in the last %(days)s "
+                    "days (%(scanned)s): it is empty, pruned, or no charts were "
+                    "viewed.",
+                    action=events.ACTION,
+                    days=days,
+                    scanned=scanned,
                 ),
                 _(
                     "Keep at least %(days)s days of logs to analyze cache usage.",
@@ -732,35 +757,45 @@ def analyze_usage(  # noqa: C901
         return findings, summary
 
     charts, skipped = _aggregate(rows)
-    capped = ""
+    message = ngettext(
+        "Read %(count)s %(action)s event from %(start)s to %(end)s UTC "
+        "(%(covered)s of %(days)s days; %(scanned)s).",
+        "Read %(count)s %(action)s events from %(start)s to %(end)s UTC "
+        "(%(covered)s of %(days)s days; %(scanned)s).",
+        len(rows),
+        count=len(rows),
+        action=events.ACTION,
+        start=f"{start:%Y-%m-%d %H:%M}",
+        end=f"{now:%Y-%m-%d %H:%M}",
+        covered=f"{covered.total_seconds() / 86400:.1f}",
+        days=days,
+        scanned=scanned,
+    )
     if len(rows) >= limit:
-        capped = _(", capped at the newest %(limit)s rows", limit=limit)
+        message += " " + _(
+            "The read is capped at the newest %(limit)s rows.", limit=limit
+        )
     elif id_capped:
-        capped = _(", capped at the newest %(cap)s log ids", cap=scan_cap)
+        message += " " + _(
+            "The read is capped at the newest %(cap)s log ids.", cap=scan_cap
+        )
+    message += " " + _(
+        "Skipped %(no_details)s without cache details, %(no_chart)s without a "
+        "saved chart and %(not_data)s non-data requests; %(read_backs)s async "
+        "read backs are neither hits nor requests.",
+        no_details=skipped["no_details"],
+        no_chart=skipped["no_chart"],
+        not_data=skipped["not_data"],
+        read_backs=skipped["read_backs"],
+    )
+    message += " " + _(
+        "%(async)s async submitted requests count as misses and have no query_ms.",
+        **{"async": sum(c.async_submitted for c in charts.values())},
+    )
     findings.append(
         Result(
             INFO,
-            _(
-                "Read %(count)s %(action)s events from %(start)s to %(end)s UTC "
-                "(%(covered)s of %(days)s days%(capped)s; %(scanned)s). Skipped "
-                "%(no_details)s without cache details, %(no_chart)s without a "
-                "saved chart and %(not_data)s non-data requests; %(read_backs)s "
-                "async read backs are neither hits nor requests. %(async)s async "
-                "submitted requests count as misses and have no query_ms.",
-                count=len(rows),
-                action=events.ACTION,
-                start=f"{start:%Y-%m-%d %H:%M}",
-                end=f"{now:%Y-%m-%d %H:%M}",
-                covered=f"{covered.total_seconds() / 86400:.1f}",
-                days=days,
-                capped=capped,
-                scanned=scanned,
-                no_details=skipped["no_details"],
-                no_chart=skipped["no_chart"],
-                not_data=skipped["not_data"],
-                read_backs=skipped["read_backs"],
-                **{"async": sum(c.async_submitted for c in charts.values())},
-            ),
+            message,
             _("Raise the row limit to cover the whole window.") if truncated else "",
             check="usage_coverage",
         )
@@ -776,33 +811,34 @@ def analyze_usage(  # noqa: C901
     }
     totals = _totals(charts, costs)
     if charts:
-        unpriced = (
-            " " + _("%(count)s async misses unpriced.", count=totals["unpriced_async"])
-            if totals["unpriced_async"]
-            else ""
+        message = _(
+            "Over %(days)s days, cache hits saved about %(saved)s of engine time "
+            "(estimate: each chart's hits x its median miss, from %(timed)s "
+            "timed misses on %(charts)s charts) and misses spent %(spent)s. "
+            "%(avoidable)s avoidable misses cost about %(cost)s; without them "
+            "the hit rate would be %(target)s instead of %(rate)s.",
+            days=f"{covered.total_seconds() / 86400:.1f}",
+            saved=_seconds(totals["saved_ms"]),
+            timed=totals["timed_misses"],
+            charts=totals["saved_ms_charts"],
+            spent=_seconds(totals["spent_ms"]),
+            avoidable=totals["avoidable_misses"],
+            cost=_seconds(totals["avoidable_ms"]),
+            target=f"{totals['target_hit_rate']:.0%}",
+            rate=f"{totals['hit_rate']:.0%}",
         )
+        if totals["unpriced_async"]:
+            message += " " + ngettext(
+                "%(count)s async miss is unpriced.",
+                "%(count)s async misses are unpriced.",
+                totals["unpriced_async"],
+                count=totals["unpriced_async"],
+            )
+        message += " " + _("Engine time is Superset fetch time, not warehouse time.")
         findings.append(
             Result(
                 INFO,
-                _(
-                    "Over %(days)s days, cache hits saved about %(saved)s of "
-                    "engine time (estimate: each chart's hits x its median miss, "
-                    "from %(timed)s timed misses on %(charts)s charts) and "
-                    "misses spent %(spent)s. %(avoidable)s avoidable misses cost "
-                    "about %(cost)s; without them the hit rate would be "
-                    "%(target)s instead of %(rate)s.%(unpriced)s Engine time is "
-                    "Superset fetch time, not warehouse time.",
-                    days=f"{covered.total_seconds() / 86400:.1f}",
-                    saved=_seconds(totals["saved_ms"]),
-                    timed=totals["timed_misses"],
-                    charts=totals["saved_ms_charts"],
-                    spent=_seconds(totals["spent_ms"]),
-                    avoidable=totals["avoidable_misses"],
-                    cost=_seconds(totals["avoidable_ms"]),
-                    target=f"{totals['target_hit_rate']:.0%}",
-                    rate=f"{totals['hit_rate']:.0%}",
-                    unpriced=unpriced,
-                ),
+                message,
                 check="usage_cost",
             )
         )

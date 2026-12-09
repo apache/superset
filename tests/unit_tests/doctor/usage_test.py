@@ -292,7 +292,7 @@ def test_avoidable_misses_finding_and_hit_rate_cost(analyze: Any) -> None:
     avoidable = checks["usage_avoidable_misses"]
     assert avoidable.status == WARN
     assert "29 misses repeat a query last written to the cache" in avoidable.message
-    assert "costing about 58.0 s of engine time;" in avoidable.message
+    assert "costing about 58.0 s of engine time." in avoidable.message
     assert "from 0% to 97%" in avoidable.message
     assert "CACHE_THRESHOLD" in avoidable.fix
     assert "median miss 2000 ms from 30 timed misses" in (
@@ -561,7 +561,7 @@ def test_payload_from_form_data_and_non_json_formats(analyze: Any) -> None:
 def test_unpriced_async_and_small_samples(analyze: Any) -> None:
     findings, summary = analyze([_async(minutes_ago=100 + i) for i in range(6)])
     avoidable = _checks(findings)["usage_avoidable_misses"]
-    assert "5 async misses unpriced" in avoidable.message
+    assert "5 async misses are unpriced" in avoidable.message
     chart = summary["charts"][0]
     assert chart["saved_ms"] is None
     assert chart["miss_p90_ms"] is None

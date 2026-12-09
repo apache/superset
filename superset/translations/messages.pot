@@ -34,39 +34,46 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
-msgid " (async misses priced at the median)"
-msgstr ""
-
-#, python-format
-msgid " The suggestion is capped at %(factor)sx the current timeout; run again after it settles."
-msgstr ""
-
 msgid " across web server processes."
 msgstr ""
 
 #, python-format
-msgid "%(chart)s: %(count)s misses repeat a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time%(priced)s%(unpriced)s; the hit rate would rise from %(rate)s to %(target)s."
+msgid "%(async)s async submitted requests count as misses and have no query_ms."
 msgstr ""
 
 #, python-format
-msgid "%(chart)s: %(forced)s forced refreshes in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgid "%(chart)s: %(count)s miss repeats a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
+msgid_plural "%(chart)s: %(count)s misses repeat a query last written to the cache within its timeout (%(timeout)s s), costing about %(cost)s of engine time. The hit rate would rise from %(rate)s to %(target)s."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(forced)s forced refresh in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgid_plural "%(chart)s: %(forced)s forced refreshes in %(days)s days, while a cache timeout of %(timeout)s s expires about %(expiries)s times in that window."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(payloads)s distinct query payload in %(requests)s requests, so the cache is split across many entries."
+msgid_plural "%(chart)s: %(payloads)s distinct query payloads in %(requests)s requests, so the cache is split across many entries."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: %(total)s miss repeats a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old."
+msgid_plural "%(chart)s: %(total)s misses repeat a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%(chart)s: cache hit rate %(rate)s over %(requests)s requests (%(hits)s hits, %(misses)s misses, %(async)s async submitted, %(forced)s forced)."
 msgstr ""
 
 #, python-format
-msgid "%(chart)s: %(payloads)s distinct query payloads in %(requests)s requests, so the cache is split across many entries."
-msgstr ""
-
-#, python-format
-msgid "%(chart)s: %(total)s misses repeat a query whose cached result had expired (cache timeout %(timeout)s s). A cache timeout of %(suggested)s s would have served %(served)s of them, with data up to %(suggested)s s old.%(capped)s"
-msgstr ""
-
-#, python-format
-msgid "%(chart)s: cache hit rate %(rate)s over %(requests)s requests (%(hits)s hits, %(misses)s misses, %(async)s async submitted, %(forced)s forced). %(engine)s"
-msgstr ""
-
-#, python-format
-msgid "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s times."
-msgstr ""
+msgid "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s time."
+msgid_plural "%(chart)s: caching is disabled (cache timeout %(timeout)s) and the chart missed %(count)s times."
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%(chart)s: misses take p50 %(p50)s ms, p90 %(p90)s ms over %(count)s misses (Superset fetch time, not warehouse time); %(async)s async requests excluded, as they have no query_ms."
@@ -77,8 +84,10 @@ msgid "%(coordination)s uses %(kind)s, so whether a cache server's eviction can 
 msgstr ""
 
 #, python-format
-msgid "%(count)s async misses unpriced."
-msgstr ""
+msgid "%(count)s async miss is unpriced."
+msgid_plural "%(count)s async misses are unpriced."
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%(count)s use SupersetMetastoreCache, but prune_key_value is not scheduled, so expired entries stay in the key_value table%(rows)s."
@@ -94,6 +103,10 @@ msgstr ""
 
 #, python-format
 msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
+msgstr ""
+
+#, python-format
+msgid "%(dashboards)s, and %(count)s more"
 msgstr ""
 
 #, python-format
@@ -168,18 +181,6 @@ msgstr ""
 msgid "%(name)s: wrote, read and deleted a test key."
 msgstr ""
 
-#, python-format
-msgid ", capped at the newest %(cap)s log ids"
-msgstr ""
-
-#, python-format
-msgid ", capped at the newest %(limit)s rows"
-msgstr ""
-
-#, python-format
-msgid ", or they are older than the newest %(cap)s log ids."
-msgstr ""
-
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -187,10 +188,6 @@ msgid "1 (default)"
 msgstr ""
 
 msgid "2 (smoother)"
-msgstr ""
-
-#, python-format
-msgid "; %(count)s async misses unpriced"
 msgstr ""
 
 msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
@@ -201,6 +198,9 @@ msgstr ""
 
 #, python-format
 msgid "Analyze the %(action)s events in your logger's sink."
+msgstr ""
+
+msgid "Async misses are priced at the median."
 msgstr ""
 
 msgid "Box"
@@ -247,6 +247,9 @@ msgid "EVENT_LOGGER is %(logger)s, not DBEventLogger, so chart data events may n
 msgstr ""
 
 msgid "Each distinct set of filters is cached separately. Look for filters with many values or relative time ranges that change per request, and give the dashboard default filters that viewers share."
+msgstr ""
+
+msgid "Engine time is Superset fetch time, not warehouse time."
 msgstr ""
 
 msgid "Fetch mode with NullCache: refreshes always query."
@@ -303,7 +306,11 @@ msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give 
 msgstr ""
 
 #, python-format
-msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, or no charts were viewed%(older)s"
+msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, no charts were viewed, or they are older than the newest %(cap)s log ids."
+msgstr ""
+
+#, python-format
+msgid "No %(action)s events in the logs table in the last %(days)s days (%(scanned)s): it is empty, pruned, or no charts were viewed."
 msgstr ""
 
 msgid "No Redis cache backend to inspect."
@@ -330,7 +337,7 @@ msgid "No dashboard refreshes faster than its charts' cache."
 msgstr ""
 
 #, python-format
-msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss, from %(timed)s timed misses on %(charts)s charts) and misses spent %(spent)s. %(avoidable)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s.%(unpriced)s Engine time is Superset fetch time, not warehouse time."
+msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss, from %(timed)s timed misses on %(charts)s charts) and misses spent %(spent)s. %(avoidable)s avoidable misses cost about %(cost)s; without them the hit rate would be %(target)s instead of %(rate)s."
 msgstr ""
 
 #, python-format
@@ -349,8 +356,10 @@ msgid "Raise the row limit to cover the whole window."
 msgstr ""
 
 #, python-format
-msgid "Read %(count)s %(action)s events from %(start)s to %(end)s UTC (%(covered)s of %(days)s days%(capped)s; %(scanned)s). Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests; %(read_backs)s async read backs are neither hits nor requests. %(async)s async submitted requests count as misses and have no query_ms."
-msgstr ""
+msgid "Read %(count)s %(action)s event from %(start)s to %(end)s UTC (%(covered)s of %(days)s days; %(scanned)s)."
+msgid_plural "Read %(count)s %(action)s events from %(start)s to %(end)s UTC (%(covered)s of %(days)s days; %(scanned)s)."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
 msgstr ""
@@ -380,10 +389,26 @@ msgstr ""
 msgid "Show inner box"
 msgstr ""
 
+#, python-format
+msgid "Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests; %(read_backs)s async read backs are neither hits nor requests."
+msgstr ""
+
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
 msgid "The cached entry should still have been there: check for evictions in the cache backend (memory limit, or CACHE_THRESHOLD for SimpleCache and FileSystemCache) and per-user cache keys (Jinja user macros, row level security, impersonation). The same query payload stands in for the same cache key, so per-user keys can make some of these unavoidable."
+msgstr ""
+
+#, python-format
+msgid "The read is capped at the newest %(cap)s log ids."
+msgstr ""
+
+#, python-format
+msgid "The read is capped at the newest %(limit)s rows."
+msgstr ""
+
+#, python-format
+msgid "The suggestion is capped at %(factor)sx the current timeout; run again after it settles."
 msgstr ""
 
 #, python-format
