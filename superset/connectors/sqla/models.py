@@ -3280,7 +3280,7 @@ class SqlaTable(
                 # column's expression instead of this string. The frontend
                 # builds that shape for an ``x_axis`` column reference.
                 expression = column_["sqlExpression"] or ""
-                if _has_jinja_markers(expression):
+                if _has_jinja_markers(expression) or "{#" in expression:
                     # The lookup runs on the rendered expression, so a template
                     # can resolve to any calculated column and render its
                     # expression in place of this string.
@@ -3392,6 +3392,7 @@ class SqlaTable(
                 ):
                     templatable_statements.append(expression)
         if templated_column_lookup:
+            templatable_statements += templated_column_lookup
             templatable_statements += list(calculated_columns.values())
         if self.is_rls_supported:
             templatable_statements += [

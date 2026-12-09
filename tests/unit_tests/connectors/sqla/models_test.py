@@ -2918,6 +2918,67 @@ def test_has_extra_cache_key_calls_scans_columns_a_templated_adhoc_column_can_na
     assert table.has_extra_cache_key_calls(query_obj("other_col")) is False
 
 
+def _templated_adhoc_column_table(
+    mocker: MockerFixture, column_name: str, expression: str
+) -> SqlaTable:
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    return SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name=column_name, type="VARCHAR", expression=expression)
+        ],
+    )
+
+
+def _adhoc_column_query_obj(sql_expression: str) -> QueryObjectDict:
+    return {
+        "metrics": [],
+        "columns": [
+            {  # type: ignore[list-item]
+                "label": "ac",
+                "sqlExpression": sql_expression,
+                "expressionType": "SQL",
+            }
+        ],
+        "extras": {},
+    }
+
+
+def test_templated_adhoc_column_lookup_sees_jinja_comment(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Jinja strips ``{# ... #}`` comments, so ``ca{# x #}lc`` renders to ``calc``
+    and resolves to the calculated column of that name.
+    """
+    table = _templated_adhoc_column_table(mocker, "calc", "{{ current_username() }}")
+    query_obj = _adhoc_column_query_obj("ca{# x #}lc")
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
+
+
+def test_templated_adhoc_column_lookup_sees_raw_expression_named_like_a_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The raw adhoc expression is rendered before the lookup, so it must be
+    scanned even when it equals a calculated column's name.
+    """
+    name = "{{ current_username() }}"
+    table = _templated_adhoc_column_table(mocker, name, "'plain'")
+    query_obj = _adhoc_column_query_obj(name)
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
+
+
 def test_dttm_cols_excludes_column_after_temporal_flag_removed(
     session: Session,
 ) -> None:
