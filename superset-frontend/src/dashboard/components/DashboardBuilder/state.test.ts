@@ -389,3 +389,51 @@ test.each([
     jest.useRealTimers();
   },
 );
+
+test.each([false, true])(
+  'the real hook preserves missing requiredFirst filters after initialization (hidden filters: %s)',
+  hiddenFilters => {
+    const originalUrl = window.location.href;
+    window.history.replaceState({}, '', `?show_filters=${!hiddenFilters}`);
+    const id = 'NATIVE_FILTER-required-first';
+    let dataMask: DataMaskStateWithId = {
+      [id]: {
+        id,
+        filterState: { value: hiddenFilters ? undefined : ['Initial'] },
+      },
+    };
+    const state = {
+      dashboardInfo: {
+        dash_edit_perm: false,
+        metadata: {
+          native_filter_configuration: [
+            {
+              id,
+              name: 'RF',
+              filterType: 'filter_select',
+              requiredFirst: true,
+              controlValues: { defaultToFirstItem: true },
+            },
+          ],
+        },
+      },
+      dashboardState: {},
+      nativeFilters: { filters: {} },
+    };
+    (useSelector as jest.Mock).mockImplementation(
+      (selector: (value: object) => unknown) =>
+        selector({ ...state, dataMask }),
+    );
+    const { result, rerender, unmount } = renderHook(() => useNativeFilters());
+    expect(result.current.showDashboard).toBe(true);
+    dataMask = { [id]: { id, filterState: {} } };
+    rerender();
+    expect(result.current.showDashboard).toBe(true);
+    expect(result.current.missingInitialFilters).toEqual(['RF']);
+    dataMask = { [id]: { id, filterState: { value: ['Loaded'] } } };
+    rerender();
+    expect(result.current.missingInitialFilters).toEqual([]);
+    unmount();
+    window.history.replaceState({}, '', originalUrl);
+  },
+);

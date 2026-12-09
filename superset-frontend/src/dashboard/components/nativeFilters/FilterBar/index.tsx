@@ -436,13 +436,13 @@ const FilterBar: FC<FiltersBarProps> = ({
                 },
               }
             : dataMask;
-          // Completing the initial evaluation is not a viewer applying an
-          // empty required filter. Publish the marker without its 1 = 0
+          // Completing an automatic evaluation, including a pending child
+          // applied before its tab opens, is not a viewer applying an empty
+          // required filter. Publish the settled state without its 1 = 0
           // predicate; keep that predicate staged until Apply is clicked.
           if (
-            isAutoSelectEvaluatedOnLoad &&
-            !isAutoSelectedOnLoad &&
-            !resolvesAppliedReseed
+            (isAutoSelectEvaluatedOnLoad || resolvesAppliedAutoSelect) &&
+            incomingValue === null
           ) {
             dataMaskForRedux.extraFormData =
               appliedDataMask?.extraFormData ?? {};

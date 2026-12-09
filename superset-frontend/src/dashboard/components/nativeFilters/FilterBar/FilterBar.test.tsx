@@ -3227,12 +3227,14 @@ const autoSelectChildId = 'NATIVE_FILTER-cascade-auto-city';
 function setupAutoSelectCascade({
   childValue,
   childAutoSelected = false,
+  childPending = false,
   required = false,
   parentValue = ['USA'],
   citiesByCountry,
 }: {
   childValue: unknown;
   childAutoSelected?: boolean;
+  childPending?: boolean;
   required?: boolean;
   parentValue?: string[];
   citiesByCountry: Record<string, string[] | Promise<string[]>>;
@@ -3292,6 +3294,9 @@ function setupAutoSelectCascade({
   );
   if (childAutoSelected) {
     (childMask.filterState as Record<string, unknown>).autoSelected = true;
+  }
+  if (childPending) {
+    (childMask.filterState as Record<string, unknown>).autoSelectPending = true;
   }
   const state = {
     ...baseState,
@@ -3511,173 +3516,219 @@ test('an auto-select child applied before its options load commits the value it 
   );
 });
 
-test('an out-of-scope auto-select descendant evaluates when its tab returns', async () => {
-  fetchMock.removeRoutes();
-  fetchMock.post('glob:*/api/v1/chart/data', ({ options }) => ({
-    result: [
-      {
-        data: String(options.body).includes('"neighborhood"')
-          ? [{ neighborhood: 'Only neighborhood' }]
-          : [{ country: 'USA' }, { country: 'UK' }],
-        colnames: [],
-        coltypes: [1],
-        applied_filters: [],
-      },
-    ],
-  }));
-  const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
-  const outOfScopeChildId = 'NATIVE_FILTER-cascade-neighborhood';
-  const dashboardLayoutWithTabs = {
-    ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
-    'TABS-1': {
-      id: 'TABS-1',
-      type: 'TABS',
-      children: ['TAB-active', 'TAB-inactive'],
-    },
-    'TAB-active': {
-      id: 'TAB-active',
-      type: 'TAB',
-      children: ['CHART_ROW-1'],
-      meta: { text: 'Active Tab' },
-      parents: ['ROOT_ID', 'TABS-1'],
-    },
-    'TAB-inactive': {
-      id: 'TAB-inactive',
-      type: 'TAB',
-      children: ['CHART_ROW-2'],
-      meta: { text: 'Inactive Tab' },
-      parents: ['ROOT_ID', 'TABS-1'],
-    },
-    'CHART_ROW-1': {
-      id: 'CHART_ROW-1',
-      type: 'CHART',
-      meta: { chartId: 18 },
-      parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
-    },
-    'CHART_ROW-2': {
-      id: 'CHART_ROW-2',
-      type: 'CHART',
-      meta: { chartId: 19 },
-      parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
-    },
-  };
-
-  const outOfScopeChildFilter = createFilter({
-    id: outOfScopeChildId,
-    name: 'Neighborhood',
-    filterType: 'filter_select',
-    targets: [{ datasetId: 7, column: { name: 'neighborhood' } }],
-    cascadeParentIds: [parentId],
-    controlValues: { autoSelectSingleValue: true },
-    chartsInScope: [19],
-  });
-
-  const state = createCascadeState();
-  state.dashboardLayout = {
-    present: dashboardLayoutWithTabs,
-    past: [],
-    future: [],
-  } as unknown as typeof state.dashboardLayout;
-  state.dashboardState = {
-    ...state.dashboardState,
-    activeTabs: ['TAB-active'],
-  };
-  state.nativeFilters = {
-    ...state.nativeFilters,
-    filters: {
-      ...state.nativeFilters.filters,
-      [outOfScopeChildId]: outOfScopeChildFilter,
-    } as typeof state.nativeFilters.filters,
-  };
-  state.dashboardInfo = {
-    ...state.dashboardInfo,
-    metadata: {
-      ...state.dashboardInfo.metadata,
-      native_filter_configuration: [
-        ...state.dashboardInfo.metadata.native_filter_configuration,
-        outOfScopeChildFilter,
+test.each([
+  { required: false, neighborhoods: ['Only neighborhood'] },
+  { required: true, neighborhoods: ['Only neighborhood'] },
+  {
+    required: true,
+    neighborhoods: ['First neighborhood', 'Second neighborhood'],
+  },
+  { required: true, neighborhoods: [] },
+])(
+  'an out-of-scope auto-select descendant evaluates when its tab returns (required: $required, options: $neighborhoods)',
+  async ({ required, neighborhoods }) => {
+    fetchMock.removeRoutes();
+    fetchMock.post('glob:*/api/v1/chart/data', ({ options }) => ({
+      result: [
+        {
+          data: String(options.body).includes('"neighborhood"')
+            ? neighborhoods.map(neighborhood => ({ neighborhood }))
+            : [{ country: 'USA' }, { country: 'UK' }],
+          colnames: [],
+          coltypes: [1],
+          applied_filters: [],
+        },
       ],
-    },
-  };
-  state.dataMask = {
-    ...state.dataMask,
-    [outOfScopeChildId]: createDataMask(outOfScopeChildId, ['Texas'], {
-      filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
-    }),
-  } as typeof state.dataMask;
+    }));
+    const updateDataMaskSpy = jest.spyOn(dataMaskActions, 'updateDataMask');
+    const outOfScopeChildId = 'NATIVE_FILTER-cascade-neighborhood';
+    const dashboardLayoutWithTabs = {
+      ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+      'TABS-1': {
+        id: 'TABS-1',
+        type: 'TABS',
+        children: ['TAB-active', 'TAB-inactive'],
+      },
+      'TAB-active': {
+        id: 'TAB-active',
+        type: 'TAB',
+        children: ['CHART_ROW-1'],
+        meta: { text: 'Active Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'TAB-inactive': {
+        id: 'TAB-inactive',
+        type: 'TAB',
+        children: ['CHART_ROW-2'],
+        meta: { text: 'Inactive Tab' },
+        parents: ['ROOT_ID', 'TABS-1'],
+      },
+      'CHART_ROW-1': {
+        id: 'CHART_ROW-1',
+        type: 'CHART',
+        meta: { chartId: 18 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+      },
+      'CHART_ROW-2': {
+        id: 'CHART_ROW-2',
+        type: 'CHART',
+        meta: { chartId: 19 },
+        parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+      },
+    };
 
-  const store: Store = createStore(state, reducerIndex);
-  const props = createOpenedBarProps();
-  renderFilterBar(props, undefined, store);
+    const outOfScopeChildFilter = createFilter({
+      id: outOfScopeChildId,
+      name: 'Neighborhood',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'neighborhood' } }],
+      cascadeParentIds: [parentId],
+      controlValues: {
+        autoSelectSingleValue: true,
+        enableEmptyFilter: required,
+      },
+      chartsInScope: [19],
+    });
 
-  await act(async () => {
-    jest.advanceTimersByTime(1000);
-  });
+    const state = createCascadeState();
+    state.dashboardLayout = {
+      present: dashboardLayoutWithTabs,
+      past: [],
+      future: [],
+    } as unknown as typeof state.dashboardLayout;
+    state.dashboardState = {
+      ...state.dashboardState,
+      activeTabs: ['TAB-active'],
+    };
+    state.nativeFilters = {
+      ...state.nativeFilters,
+      filters: {
+        ...state.nativeFilters.filters,
+        [outOfScopeChildId]: outOfScopeChildFilter,
+      } as typeof state.nativeFilters.filters,
+    };
+    state.dashboardInfo = {
+      ...state.dashboardInfo,
+      metadata: {
+        ...state.dashboardInfo.metadata,
+        native_filter_configuration: [
+          ...state.dashboardInfo.metadata.native_filter_configuration,
+          outOfScopeChildFilter,
+        ],
+      },
+    };
+    state.dataMask = {
+      ...state.dataMask,
+      [outOfScopeChildId]: createDataMask(outOfScopeChildId, ['Texas'], {
+        filters: [{ col: 'neighborhood', op: 'IN', val: ['Texas'] }],
+      }),
+    } as typeof state.dataMask;
 
-  updateDataMaskSpy.mockClear();
-  // Change the in-scope parent from USA to UK.
-  const parentLabel = await screen.findByText('Country');
-  const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
-  const parentSelect = within(parentFormItem).getByRole('combobox');
-  await act(async () => {
-    await userEvent.click(parentSelect);
-  });
-  const ukOption = await screen.findByText('UK');
-  await act(async () => {
-    await userEvent.click(ukOption);
-  });
+    const store: Store = createStore(state, reducerIndex);
+    const props = createOpenedBarProps();
+    renderFilterBar(props, undefined, store);
 
-  await act(async () => {
-    jest.advanceTimersByTime(1000);
-  });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
 
-  // Apply on the active tab commits the out-of-scope descendant's clear
-  // right away, not only once its tab is visited.
-  const applyBtn = screen.getByTestId(getTestId('apply-button'));
-  expect(applyBtn).not.toBeDisabled();
-  await act(async () => {
-    await userEvent.click(applyBtn);
-  });
-  const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
-    call => call[0] === outOfScopeChildId,
-  );
-  expect(outOfScopeCall).toBeDefined();
-  expect(outOfScopeCall![1]?.filterState?.value).toBeUndefined();
-  expect(outOfScopeCall![1]?.filterState?.autoSelectPending).toBe(true);
-  expect(outOfScopeCall![1]?.extraFormData).toEqual({});
-  expect(
-    (store.getState() as RootState).dataMask[outOfScopeChildId]?.extraFormData,
-  ).toEqual({});
+    updateDataMaskSpy.mockClear();
+    // Change the in-scope parent from USA to UK.
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    const parentSelect = within(parentFormItem).getByRole('combobox');
+    await act(async () => {
+      await userEvent.click(parentSelect);
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
 
-  // Switching to the descendant's tab shows it cleared, and there is no
-  // second staged change left to apply there.
-  await act(async () => {
-    store.dispatch(setActiveTabs(['TAB-inactive']));
-    jest.advanceTimersByTime(1000);
-  });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
 
-  const neighborhoodLabel = await screen.findByText('Neighborhood');
-  const neighborhoodFormItem = neighborhoodLabel.closest(
-    '.ant-form-item',
-  ) as HTMLElement;
-  expect(within(neighborhoodFormItem).queryByText('Texas')).toBeNull();
-  await waitFor(() =>
+    // Apply on the active tab commits the out-of-scope descendant's clear
+    // right away, not only once its tab is visited.
+    const applyBtn = screen.getByTestId(getTestId('apply-button'));
+    expect(applyBtn).not.toBeDisabled();
+    await act(async () => {
+      await userEvent.click(applyBtn);
+    });
+    const outOfScopeCall = updateDataMaskSpy.mock.calls.find(
+      call => call[0] === outOfScopeChildId,
+    );
+    expect(outOfScopeCall).toBeDefined();
+    expect(outOfScopeCall![1]?.filterState?.value).toBeUndefined();
+    expect(outOfScopeCall![1]?.filterState?.autoSelectPending).toBe(true);
+    expect(outOfScopeCall![1]?.extraFormData).toEqual({});
+    expect(
+      (store.getState() as RootState).dataMask[outOfScopeChildId]
+        ?.extraFormData,
+    ).toEqual({});
+
+    // Switching to the descendant's tab shows it cleared, and there is no
+    // second staged change left to apply there.
+    await act(async () => {
+      store.dispatch(setActiveTabs(['TAB-inactive']));
+      jest.advanceTimersByTime(1000);
+    });
+
+    const neighborhoodLabel = await screen.findByText('Neighborhood');
+    const neighborhoodFormItem = neighborhoodLabel.closest(
+      '.ant-form-item',
+    ) as HTMLElement;
+    expect(within(neighborhoodFormItem).queryByText('Texas')).toBeNull();
+    await waitFor(() =>
+      expect(
+        (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
+          ?.autoSelectPending,
+      ).toBeUndefined(),
+    );
     expect(
       (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-        ?.autoSelectPending,
-    ).toBeUndefined(),
-  );
-  expect(
-    (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-      ?.autoSelectEvaluated,
-  ).toBe(true);
+        ?.autoSelectEvaluated,
+    ).toBe(true);
 
-  expect(
-    (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
-      ?.value,
-  ).toEqual(['Only neighborhood']);
-  updateDataMaskSpy.mockRestore();
-});
+    expect(
+      (store.getState() as RootState).dataMask[outOfScopeChildId]?.filterState
+        ?.value,
+    ).toEqual(neighborhoods.length === 1 ? neighborhoods : null);
+    if (neighborhoods.length !== 1) {
+      expect(
+        (store.getState() as RootState).dataMask[outOfScopeChildId]
+          ?.extraFormData,
+      ).toEqual({});
+      expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+    }
+    if (neighborhoods.length > 1) {
+      await act(async () => {
+        await userEvent.click(
+          within(neighborhoodFormItem).getByRole('combobox'),
+        );
+      });
+      const option = await screen.findByText(neighborhoods[0]);
+      await act(async () => {
+        await userEvent.click(option);
+        jest.advanceTimersByTime(1000);
+      });
+      expect(
+        (store.getState() as RootState).dataMask[outOfScopeChildId]
+          ?.extraFormData,
+      ).toEqual({});
+      await act(async () => {
+        await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+        jest.advanceTimersByTime(1000);
+      });
+      expect(
+        (store.getState() as RootState).dataMask[outOfScopeChildId]
+          ?.extraFormData?.filters,
+      ).toEqual([{ col: 'neighborhood', op: 'IN', val: [neighborhoods[0]] }]);
+    }
+    updateDataMaskSpy.mockRestore();
+  },
+);
 
 test.each([[['Champaign', 'Urbana']], [[]]])(
   'an initial auto-select evaluation with %j applies its completion marker',
@@ -3734,3 +3785,27 @@ test('a required auto-select filter with several options stays unfiltered until 
     { col: 'city', op: 'IN', val: ['Champaign'] },
   ]);
 });
+
+test.each([[['London', 'Leeds']], [[]]])(
+  'a required auto-select child restored pending settles unfiltered with %j',
+  async cities => {
+    const store = setupAutoSelectCascade({
+      childValue: undefined,
+      childPending: true,
+      required: true,
+      citiesByCountry: { USA: cities },
+    });
+    await act(async () => jest.advanceTimersByTime(1000));
+    await waitFor(() =>
+      expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
+        true,
+      ),
+    );
+    expect(
+      appliedChildState(store)?.filterState?.autoSelectPending,
+    ).toBeUndefined();
+    expect(appliedChildState(store)?.filterState?.value).toBeNull();
+    expect(appliedChildState(store)?.extraFormData).toEqual({});
+    expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
+  },
+);

@@ -114,16 +114,16 @@ export const useNativeFilters = (): UseNativeFiltersResult => {
 
   const missingInitialFilters = useMemo(
     () =>
-      isInitialized
-        ? []
-        : [
-            ...requiredFirstFilter.filter(
-              ({ id }) => dataMask[id]?.filterState?.value === undefined,
-            ),
-            ...(autoSelectTimedOut ? [] : pendingAutoSelectFilters),
-          ]
-            .map(({ name }) => name)
-            .filter((name): name is string => name !== undefined),
+      [
+        ...requiredFirstFilter.filter(
+          ({ id }) => dataMask[id]?.filterState?.value === undefined,
+        ),
+        ...(isInitialized || autoSelectTimedOut
+          ? []
+          : pendingAutoSelectFilters),
+      ]
+        .map(({ name }) => name)
+        .filter((name): name is string => name !== undefined),
     [
       isInitialized,
       requiredFirstFilter,

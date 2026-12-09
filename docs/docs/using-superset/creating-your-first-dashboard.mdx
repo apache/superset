@@ -241,12 +241,18 @@ is never selected.
   A 30-second fallback releases charts if an option loader does not finish.
   If several options remain, charts stay unfiltered by that filter, including
   when **Filter value is required** is on; its empty required predicate is only
-  applied when the viewer clicks **Apply filters**. Later parent changes and
-  opening another filter tab do not block the dashboard from rendering.
+  applied when the viewer clicks **Apply filters**. Later automatic evaluations,
+  including after parent changes or opening another filter tab, do not block
+  the dashboard from rendering. Missing values for **Select first filter value
+  by default** still retain their load-error message, even if the filter bar
+  is hidden.
 - When a parent filter changes, the value is staged with the parent's change
   and applied by **Apply filters**. If the parent's new value leaves more than
   one option, the automatic selection is cleared. A filter on another tab
-  evaluates its new options when that tab is opened. If an option query fails,
+  evaluates its new options when that tab is opened. If Apply was clicked
+  before that evaluation finishes and no sole option remains, the filter
+  settles unfiltered, even when **Filter value is required** is on. Evaluating
+  options does not apply the empty required predicate. If an option query fails,
   the pending selection is cleared so dependent filters can continue loading.
 - The filter is highlighted and shows **Selected automatically (only option)**.
   A viewer can clear it, and it stays cleared until a parent filter changes.
