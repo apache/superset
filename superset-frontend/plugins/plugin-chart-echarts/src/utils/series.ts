@@ -1625,18 +1625,18 @@ const TOOLTIP_SERIES_KEY = 'seriesId';
 // sorting by metric also receive plain tuples and wrapped points.
 const getTooltipSortValue = (datum: unknown, yIndex: number): number => {
   if (!datum || typeof datum !== 'object') {
-    return Number.NaN;
+    return 0;
   }
   const { data, value } = datum as { data?: unknown; value?: unknown };
   if (data && typeof data === 'object' && !Array.isArray(data)) {
-    const originalValue = (data as { originalValue?: unknown }).originalValue;
+    const { originalValue } = data as { originalValue?: unknown };
     if (typeof originalValue === 'number' && Number.isFinite(originalValue)) {
       return originalValue;
     }
   }
   const tuple = Array.isArray(data) ? data : value;
   const numericValue = Array.isArray(tuple) ? tuple[yIndex] : tuple;
-  return typeof numericValue === 'number' ? numericValue : Number.NaN;
+  return typeof numericValue === 'number' ? numericValue : 0;
 };
 
 export function extractTooltipKeys(
