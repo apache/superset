@@ -89,6 +89,7 @@ class _Chart:
     legacy_hits: int = 0  # hits older than the first marked read back
     legacy_async: int = 0  # async submissions older than the first marked read back
     forced: int = 0
+    hit_times: list[datetime] = field(default_factory=list)
     # When each miss in misses_seen was logged.
     miss_times: list[datetime] = field(default_factory=list)
     # One (seconds since the same payload was last written, query_ms, async) per
@@ -273,6 +274,7 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
         key = (event.slice_id, event.payload)
         if event.kind == "hit":
             chart.hits += 1
+            chart.hit_times.append(event.dttm)
             chart.legacy_hits += legacy  # hits do not extend the cache timeout
         else:
             written = last_write.get(key)  # type: ignore[arg-type]
@@ -312,6 +314,26 @@ def _to_log_clock(changed_on: datetime | None) -> datetime | None:
     return None if changed_on is None else changed_on + _utc_offset()
 
 
+def _since_change(
+    chart: _Chart, since: datetime | None
+) -> tuple[list[tuple[float | None, float | None, bool]], int]:
+    """
+    The misses and hits to classify: those logged after ``since`` (the chart's
+    last change, on the log clock), or all of them without it. A timeout that
+    changed does not apply to older events, so avoidable and expired misses and
+    the hit rate estimate all use this one cut.
+    """
+    if since is None:
+        return chart.misses_seen, chart.effective_hits
+    misses = [
+        miss
+        for miss, logged in zip(chart.misses_seen, chart.miss_times, strict=True)
+        if logged > since
+    ]
+    # Older async replays are not netted out of the hits after a change.
+    return misses, sum(1 for logged in chart.hit_times if logged > since)
+
+
 def _expired_gaps(
     chart: _Chart, timeout: int | None, since: datetime | None = None
 ) -> list[float]:
@@ -321,14 +343,8 @@ def _expired_gaps(
     """
     if not timeout or timeout < 0:
         return []
-    gaps = [gap for gap, _ms, _async in chart.misses_seen]
-    if since is not None:
-        # None for the misses logged before the change
-        gaps = [
-            gap if logged > since else None
-            for gap, logged in zip(gaps, chart.miss_times, strict=True)
-        ]
-    return [gap for gap in gaps if gap and gap > timeout]
+    misses, _hits = _since_change(chart, since)
+    return [gap for gap, _ms, _async in misses if gap and gap > timeout]
 
 
 def _suggested_timeout(
@@ -366,12 +382,15 @@ def _cost(
     a payload last written to the cache within the cache timeout, so the entry
     should still have been cached. Hits do not extend the timeout, forced
     misses are not counted, and a timeout of -1 disables the cache. Async
-    misses have no ``query_ms`` and are priced at the median timed miss.
+    misses have no ``query_ms`` and are priced at the median timed miss. Only
+    events logged after ``changed_on``, the chart's last change, are classified.
     """
     p50 = _percentile(chart.miss_ms, 0.5) if chart.miss_ms else None
     disabled = timeout is not None and timeout < 0
     avoidable: list[float | None] = []
-    for gap, ms, is_async in [] if disabled else chart.misses_seen:
+    scoped, scoped_hits = _since_change(chart, changed_on)
+    requests = chart.requests if changed_on is None else scoped_hits + len(scoped)
+    for gap, ms, is_async in [] if disabled else scoped:
         # A timeout of None or 0 never expires. Async results live at least
         # GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL.
         ttl = max(timeout, min_ttl) if timeout and is_async else timeout
@@ -390,8 +409,10 @@ def _cost(
         "avoidable_misses": len(avoidable),
         "avoidable_ms": sum(timed) + (len(avoidable) - len(timed)) * (p50 or 0.0),
         "unpriced_async": unpriced,
-        "target_hit_rate": (chart.effective_hits + len(avoidable)) / chart.requests
-        if chart.requests
+        "scoped_hit_rate": scoped_hits / requests if requests else 0.0,
+        "scoped_requests": requests,
+        "target_hit_rate": (scoped_hits + len(avoidable)) / requests
+        if requests
         else 0.0,
         "suggested_timeout": _suggested_timeout(chart, timeout, changed_on),
     }
@@ -452,6 +473,17 @@ def _chart_findings(  # noqa: C901
             spent=_seconds(cost["spent_ms"]),
         )
     findings = []
+    classified = ""
+    if info.changed_on is not None and cost["scoped_requests"] < chart.requests:
+        classified = " " + ngettext(
+            "Only the %(count)s request since the chart last changed at "
+            "%(time)s UTC is classified.",
+            "Only the %(count)s requests since the chart last changed at "
+            "%(time)s UTC are classified.",
+            cost["scoped_requests"],
+            count=cost["scoped_requests"],
+            time=f"{info.changed_on:%Y-%m-%d %H:%M}",
+        )
 
     if cost["cache_disabled"] and len(chart.misses_seen) >= min_misses:
         findings.append(
@@ -491,9 +523,10 @@ def _chart_findings(  # noqa: C901
             count=cost["avoidable_misses"],
             timeout=seconds,
             cost=_seconds(cost["avoidable_ms"]),
-            rate=f"{chart.hit_rate:.0%}",
+            rate=f"{cost['scoped_hit_rate']:.0%}",
             target=f"{cost['target_hit_rate']:.0%}",
         )
+        message += classified
         if chart.async_submitted:
             message += " " + _("Async misses are priced at the median.")
         if cost["unpriced_async"]:
@@ -555,6 +588,7 @@ def _chart_findings(  # noqa: C901
                     factor=threshold("max_timeout_factor", MAX_TIMEOUT_FACTOR),
                 )
             )
+        message += classified
         if info.own is None:
             message += " " + _(
                 "The chart inherits %(timeout)s s from its dataset, database or "

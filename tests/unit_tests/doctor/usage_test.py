@@ -364,6 +364,41 @@ def test_only_misses_after_the_last_change_count(analyze: Any) -> None:
     assert "usage_expired_misses" in _checks(analyze(rows)[0])
 
 
+def test_misses_before_the_last_change_are_not_classified(analyze: Any) -> None:
+    # 36 requests 15 to 24 s apart while the timeout was 10 s: all expired, but
+    # they would look avoidable against today's 24 s. Then 35 requests 30 s apart.
+    start = NOW - timedelta(minutes=30)
+    times = [start]
+    for i in range(35):
+        times.append(times[-1] + timedelta(seconds=15 + i % 10))
+    changed_on = times[-1] + timedelta(seconds=5)
+    times.append(changed_on + timedelta(seconds=30))
+    for _ in range(34):
+        times.append(times[-1] + timedelta(seconds=30))
+    rows = []
+    for logged in reversed(times):
+        row = _miss(ms=100.0)
+        row.dttm = logged
+        rows.append(row)
+    analyze.chart_info.return_value = {1: usage._Timeout(24, 24, changed_on)}
+    findings, _ = analyze(rows)
+    checks = _checks(findings)
+    assert "usage_avoidable_misses" not in checks
+    expired = checks["usage_expired_misses"]
+    assert "35 misses repeat a query whose cached result had expired" in (
+        expired.message
+    )
+    assert "Only the 35 requests since the chart last changed at" in expired.message
+
+    # No events after the change: nothing to classify at all.
+    analyze.chart_info.return_value = {
+        1: usage._Timeout(24, 24, NOW + timedelta(minutes=1))
+    }
+    checks = _checks(analyze(rows)[0])
+    assert "usage_avoidable_misses" not in checks
+    assert "usage_expired_misses" not in checks
+
+
 @pytest.mark.parametrize("hours", [9, -5])
 def test_changed_on_is_converted_to_the_log_clock(
     mocker: MockerFixture, hours: int

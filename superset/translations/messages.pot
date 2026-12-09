@@ -363,6 +363,12 @@ msgid "No dashboard refreshes faster than its charts' cache."
 msgstr ""
 
 #, python-format
+msgid "Only the %(count)s request since the chart last changed at %(time)s UTC is classified."
+msgid_plural "Only the %(count)s requests since the chart last changed at %(time)s UTC are classified."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "Over %(days)s days, cache hits saved about %(saved)s of engine time (estimate: each chart's hits x its median miss; timed misses: %(timed)s, on %(charts)s charts) and misses spent %(spent)s."
 msgstr ""
 
