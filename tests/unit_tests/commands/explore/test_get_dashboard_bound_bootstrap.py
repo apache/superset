@@ -306,6 +306,62 @@ def test_chart_data_with_slice_id_only_stays_denied_for_dashboard_viewer(
             )
 
 
+def _arbitrary_chart_data_body(slice_id: int) -> dict[str, Any]:
+    """An arbitrary chart-data query body naming only ``slice_id``."""
+    return {
+        "slice_id": slice_id,
+        "metrics": [
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "COUNT(*)",
+                "label": "arbitrary",
+            }
+        ],
+        "groupby": ["name"],
+        "row_limit": 1000,
+    }
+
+
+def test_chart_data_slice_id_only_denied_for_viewer_with_promiscuous_off(
+    bootstrap_fixtures: SimpleNamespace, promiscuous_off: None
+) -> None:
+    """Promiscuous-off variant of the chart-data case: with
+    ``VIEWER_PROMISCUOUS_MODE`` off, the slice_id-only request gains
+    nothing either — the denial does not depend on promiscuous mode."""
+    from superset import security_manager
+    from superset.exceptions import SupersetSecurityException
+
+    fx = bootstrap_fixtures
+    with acting_as(fx.viewer_user):
+        with pytest.raises(SupersetSecurityException):
+            security_manager.raise_for_access(
+                query_context=_chart_data_request(
+                    fx.table,
+                    _arbitrary_chart_data_body(fx.member_chart.id),
+                )
+            )
+
+
+def test_chart_data_slice_id_only_denied_for_editor_with_promiscuous_off(
+    bootstrap_fixtures: SimpleNamespace, promiscuous_off: None
+) -> None:
+    """Editor variant of the chart-data case with promiscuous mode off:
+    a dashboard editor posting a chart-data request with only the
+    chart's ``slice_id`` and an arbitrary query body is denied too."""
+    from superset import security_manager
+    from superset.exceptions import SupersetSecurityException
+
+    fx = bootstrap_fixtures
+    with acting_as(fx.editor_user):
+        with pytest.raises(SupersetSecurityException):
+            security_manager.raise_for_access(
+                query_context=_chart_data_request(
+                    fx.table,
+                    _arbitrary_chart_data_body(fx.editor_chart.id),
+                )
+            )
+
+
 def test_chart_data_bound_request_still_works_for_dashboard_viewer(
     bootstrap_fixtures: SimpleNamespace, promiscuous: None
 ) -> None:
