@@ -16,7 +16,9 @@
 # under the License.
 from __future__ import annotations
 
+import logging
 import re
+import sys
 from typing import Any
 
 import pytest
@@ -28,6 +30,26 @@ from superset.cli.doctor import doctor
 from superset.doctor import checks
 from superset.doctor.checks import FAIL, INFO, OK, Result as CheckResult, WARN
 from superset.utils import json
+
+
+@pytest.fixture(autouse=True)
+def isolate_logging_and_streams() -> Any:
+    """Keep these CLI tests independent of test order.
+
+    Another test that disables logging or swaps sys.stdout/sys.stderr must not
+    change what CliRunner captures here, and these tests must not leak either.
+    """
+    root = logging.getLogger()
+    saved = (sys.stdout, sys.stderr, root.handlers[:], root.level)
+    disabled = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    try:
+        yield
+    finally:
+        sys.stdout, sys.stderr = saved[0], saved[1]
+        root.handlers[:] = saved[2]
+        root.setLevel(saved[3])
+        logging.disable(disabled)
 
 
 def _invoke(
