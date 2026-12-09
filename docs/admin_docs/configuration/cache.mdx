@@ -175,6 +175,15 @@ value defined in `DATA_CACHE_CONFIG`.
 Note, that by setting the cache timeout to `-1`, caching for charting data can be disabled, either
 per chart, dataset or database, or by default if set in `DATA_CACHE_CONFIG`.
 
+The chart, dataset and database settings take a number of seconds:
+
+| Value | Effect on chart data |
+| --- | --- |
+| Empty | Fall back to the next level in this order: chart, dataset, database, `DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]`, then the top-level `CACHE_DEFAULT_TIMEOUT`. |
+| Positive number | Cache results for that many seconds. |
+| `0` | Cache results with no expiry. |
+| `-1` | Skip the cache. Every request queries the database. |
+
 The datasource column-values and compatibility endpoints skip cache reads and writes when
 their effective timeout is `-1`. They use the datasource timeout (for SQL datasets, falling
 back to the database timeout), then the **top-level** `CACHE_DEFAULT_TIMEOUT` when that value

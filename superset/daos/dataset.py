@@ -22,7 +22,7 @@ from typing import Any, Dict, List
 
 import dateutil.parser
 from sqlalchemy import or_, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, Query
 
 from superset.connectors.sqla.models import (
@@ -265,6 +265,8 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         try:
             database.get_table(table)
             return True
+        except NoSuchTableError:
+            return database.db_engine_spec.has_unreflected_view(database, table)
         except SQLAlchemyError as ex:  # pragma: no cover
             logger.warning("Got an error %s validating table: %s", str(ex), table)
             return False
