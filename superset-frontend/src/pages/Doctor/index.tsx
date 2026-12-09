@@ -64,6 +64,10 @@ const Content = styled.div`
       gap: ${theme.sizeUnit * 2}px;
       align-items: baseline;
     }
+    .doctor-check {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
     .doctor-fix {
       margin: ${theme.sizeUnit}px 0 ${theme.sizeUnit * 3}px;
     }
@@ -154,7 +158,9 @@ function Doctor() {
                       <Label type={STATUS_LABEL[result.status]}>
                         {STATUS_TEXT[result.status]()}
                       </Label>
-                      <Typography.Text code>{result.check}</Typography.Text>
+                      <Typography.Text code className="doctor-check">
+                        {result.check}
+                      </Typography.Text>
                       <Typography.Text>{result.message}</Typography.Text>
                     </div>
                     {result.fix && (
