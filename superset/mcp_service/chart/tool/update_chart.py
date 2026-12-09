@@ -810,10 +810,6 @@ def _resolve_and_normalize_update_config(
     validation_config = parsed_config
     if request.add_columns is not None:
         validation_config = TableChartConfig(columns=request.add_columns)
-    elif request.replace_metrics is not None:
-        validation_config = TableChartConfig(
-            columns=[entry.new for entry in request.replace_metrics]
-        )
 
     # Normalize column case to match dataset canonical names
     # (mirrors generate_chart pipeline layer 4)
@@ -838,19 +834,6 @@ def _resolve_and_normalize_update_config(
             )
             if parsed_config is not None:
                 parsed_config = validation_config
-            elif request.replace_metrics is not None:
-                request = request.model_copy(
-                    update={
-                        "replace_metrics": [
-                            entry.model_copy(update={"new": column})
-                            for entry, column in zip(
-                                request.replace_metrics,
-                                validation_config.columns or [],
-                                strict=True,
-                            )
-                        ]
-                    }
-                )
             else:
                 request = request.model_copy(
                     update={"add_columns": validation_config.columns}
@@ -862,6 +845,25 @@ def _resolve_and_normalize_update_config(
             )
         except NORMALIZATION_EXCEPTIONS as e:
             logger.warning("Column normalization failed for chart %s: %s", chart.id, e)
+
+    if request.replace_metrics is not None and effective_norm_dataset_id is not None:
+        from superset.mcp_service.chart.validation.dataset_validator import (
+            DatasetValidator,
+        )
+
+        refs, error = DatasetValidator.normalize_metric_references(
+            [entry.new for entry in request.replace_metrics], effective_norm_dataset_id
+        )
+        if error is not None:
+            return GenerateChartResponse(success=False, error=error)
+        request = request.model_copy(
+            update={
+                "replace_metrics": [
+                    entry.model_copy(update={"new": ref})
+                    for entry, ref in zip(request.replace_metrics, refs, strict=True)
+                ]
+            }
+        )
 
     return request, parsed_config, validation_config
 
@@ -1462,7 +1464,9 @@ async def update_chart(  # noqa: C901
             # SQL errors so we don't commit a chart that can't be queried.
             # Renames (no parsed_config and no dataset_id) skip validation since
             # form_data is untouched and no rebind is requested.
-            if validation_config is not None and new_form_data is not None:
+            if (
+                validation_config is not None or request.replace_metrics is not None
+            ) and new_form_data is not None:
                 with event_logger.log_context(action="mcp.update_chart.validation"):
                     validator = (
                         _validate_metric_patch_against_target
@@ -1549,7 +1553,7 @@ async def update_chart(  # noqa: C901
                 return _finalize_response(preview_or_error)
 
             # Validate before caching the form_data — same rationale as above.
-            if validation_config is not None:
+            if validation_config is not None or request.replace_metrics is not None:
                 with event_logger.log_context(action="mcp.update_chart.validation"):
                     validator = (
                         _validate_metric_patch_against_target

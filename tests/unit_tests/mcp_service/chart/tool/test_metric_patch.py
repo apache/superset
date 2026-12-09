@@ -1,0 +1,243 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""Metric patches exercise tool normalization and native validation end to end."""
+
+import importlib
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from pytest_mock import MockerFixture
+
+from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.mcp_service.chart.chart_utils import DatasetValidationResult
+from superset.mcp_service.chart.compile import CompileResult
+from superset.mcp_service.chart.schemas import DuplicateChartRequest, UpdateChartRequest
+from superset.models.core import Database
+from superset.utils import json
+from tests.unit_tests.mcp_service.conftest import regular_user
+
+
+@pytest.fixture
+def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
+    """Isolate IO only; keep normalization, plugin and reference validation real."""
+    dataset = SqlaTable(
+        id=22,
+        table_name="events",
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="order_date", type="TIMESTAMP", is_dttm=True),
+            TableColumn(column_name="sales", type="FLOAT"),
+            TableColumn(column_name="latitude", type="FLOAT"),
+            TableColumn(column_name="longitude", type="FLOAT"),
+        ],
+        metrics=[
+            SqlMetric(metric_name=name, expression="SUM(sales)")
+            for name in ("old_primary", "old_secondary", "Revenue")
+        ],
+    )
+    source = Mock(
+        id=42,
+        uuid=uuid4(),
+        datasource_id=22,
+        datasource_type="table",
+        datasource=dataset,
+        slice_name="Metrics",
+        description=None,
+        cache_timeout=None,
+    )
+    mocker.patch(
+        "superset.mcp_service.auth.get_user_from_request",
+        return_value=regular_user(id=1, username="admin"),
+    )
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset)
+    mocker.patch("superset.mcp_service.auth.has_dataset_access", return_value=True)
+    mocker.patch(
+        "superset.mcp_service.auth.check_chart_data_access",
+        return_value=DatasetValidationResult(True, 22, "events", []),
+    )
+    modules = {
+        name: importlib.import_module(f"superset.mcp_service.chart.tool.{name}_chart")
+        for name in ("duplicate", "update")
+    }
+    for module in modules.values():
+        mocker.patch.object(module, "find_chart_by_identifier", return_value=source)
+        mocker.patch.object(
+            module, "_compile_chart", return_value=CompileResult(success=True)
+        )
+    mocker.patch.object(
+        modules["duplicate"],
+        "check_chart_data_access",
+        return_value=DatasetValidationResult(True, 22, "events", []),
+    )
+    cache = mocker.patch.object(modules["duplicate"], "MCPCreateFormDataCommand")
+    cache.return_value.run.return_value = "preview-key"
+    preview = mocker.patch.object(
+        modules["update"],
+        "_create_preview_url",
+        return_value=("http://localhost/explore/?form_data_key=key", "key", []),
+    )
+    create = mocker.patch.object(modules["duplicate"], "CreateChartCommand")
+    create.return_value.run.return_value = source
+    update = mocker.patch("superset.commands.chart.update.UpdateChartCommand")
+    update.return_value.run.return_value = source
+    # An unrelated disabled plugin must not participate in validating a patch.
+    mocker.patch(
+        "superset.mcp_service.chart.registry._filter_config",
+        importlib.import_module(
+            "superset.mcp_service.chart.registry"
+        )._PluginFilterConfig(disabled_plugins=frozenset({"table"})),
+    )
+    return {
+        "source": source,
+        "modules": modules,
+        "cache": cache,
+        "preview": preview,
+        "create": create,
+        "update": update,
+    }
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("shape", ["xy", "mixed", "inherited", "same_label_sql"])
+async def test_metric_tool_real_validation(
+    metric_tool_env: dict[str, Any],
+    tool: str,
+    save: bool,
+    shape: str,
+) -> None:
+    """Both tools accept query-local labels and normalize refs with Table disabled."""
+    env = metric_tool_env
+    native = {
+        "datasource": "22__table",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "order_date",
+        "metrics": ["old_primary"],
+        "adhoc_filters": [],
+        "unknown_control": {"keep": True},
+    }
+    replacements = [
+        {"old": "old_primary", "new": {"name": "revenue", "saved_metric": True}}
+    ]
+    if shape != "xy":
+        native["viz_type"] = "mixed_timeseries"
+        replacements[0]["query"] = "A"
+        if shape != "inherited":
+            native["metrics_b"] = ["old_secondary"]
+        replacements.append(
+            {
+                "query": "B",
+                "old": "old_primary" if shape == "inherited" else "old_secondary",
+                "new": {"name": "revenue", "saved_metric": True},
+            }
+        )
+    if shape == "same_label_sql":
+        for entry, expression in zip(
+            replacements, ["SUM(sales)", "AVG(sales)"], strict=True
+        ):
+            entry["new"] = {"sql_expression": expression, "label": "Value"}
+    env["source"].viz_type = native["viz_type"]
+    env["source"].params = json.dumps(native)
+    before = env["source"].params
+    request = (
+        DuplicateChartRequest(
+            identifier=42,
+            replace_metrics=replacements,
+            save_chart=save,
+            generate_preview=not save,
+        )
+        if tool == "duplicate"
+        else UpdateChartRequest(
+            identifier=42,
+            replace_metrics=replacements,
+            generate_preview=not save,
+            preview_formats=[],
+        )
+    )
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert response.success, response.error
+    if tool == "duplicate":
+        candidate = json.loads(
+            env["create"].call_args.args[0]["params"]
+            if save
+            else env["cache"].call_args.args[0].form_data
+        )
+    else:
+        candidate = (
+            json.loads(env["update"].call_args.args[1]["params"])
+            if save
+            else env["preview"].call_args.args[1]
+        )
+    assert candidate["unknown_control"] == native["unknown_control"]
+    if shape == "same_label_sql":
+        assert candidate["metrics"][0]["sqlExpression"] == "SUM(sales)"
+        assert candidate["metrics_b"][0]["sqlExpression"] == "AVG(sales)"
+    else:
+        assert candidate["metrics"] == ["Revenue"]
+        if shape != "xy":
+            assert candidate["metrics_b"] == ["Revenue"]
+    assert env["source"].params == before
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize(
+    "ref",
+    [
+        {"name": "Revenue", "aggregate": "SUM"},
+        {"name": "missing", "saved_metric": True},
+        {"name": "order_date", "aggregate": "SUM"},
+    ],
+)
+async def test_metric_tool_rejects_invalid_refs(
+    metric_tool_env: dict[str, Any],
+    tool: str,
+    save: bool,
+    ref: dict[str, Any],
+) -> None:
+    """Ordinary ref/aggregation errors happen before cache or persistence."""
+    env = metric_tool_env
+    env["source"].viz_type = "echarts_timeseries_line"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "order_date",
+            "metrics": ["old_primary"],
+        }
+    )
+    replacements = [{"old": "old_primary", "new": ref}]
+    request = (
+        DuplicateChartRequest(
+            identifier=42, replace_metrics=replacements, save_chart=save
+        )
+        if tool == "duplicate"
+        else UpdateChartRequest(
+            identifier=42, replace_metrics=replacements, generate_preview=not save
+        )
+    )
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    for key in ("cache", "preview", "create", "update"):
+        env[key].assert_not_called()

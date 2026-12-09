@@ -85,6 +85,10 @@ def copy_env(mocker: MockerFixture) -> dict[str, Any]:
         "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
         return_value=True,
     )
+    mocker.patch(
+        "superset.mcp_service.chart.validation.dataset_validator.DatasetValidator.normalize_metric_references",
+        side_effect=lambda refs, _: (refs, None),
+    )
     cache = mocker.patch.object(module, "MCPCreateFormDataCommand")
     cache.return_value.run.return_value = "new-cache-key"
     create = mocker.patch.object(module, "CreateChartCommand")
