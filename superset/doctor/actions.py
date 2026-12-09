@@ -548,7 +548,8 @@ def measure(
     if since.tzinfo is not None:
         since = since.astimezone(timezone.utc).replace(tzinfo=None)
     now = now or naive_utcnow()
-    min_samples = threshold("measure_min_samples", MIN_SAMPLES)
+    # At least 1, so a window with no known hit or miss is never compared.
+    min_samples = max(1, threshold("measure_min_samples", MIN_SAMPLES))
     notes = [
         "query_ms is the time Superset spent fetching data, not warehouse time.",
         "Before and after are adjacent windows of the same length, so a "

@@ -494,6 +494,22 @@ def test_measure_reports_not_enough_data(logs: Session) -> None:
     assert result["before"]["requests"] == 5
 
 
+def test_measure_never_compares_windows_without_known_hits_or_misses(
+    logs: Session, mocker: MockerFixture
+) -> None:
+    mocker.patch.dict(
+        current_app.config, {"DOCTOR_THRESHOLDS": {"measure_min_samples": 0}}
+    )
+    add_events(logs, SINCE - timedelta(hours=1), 3, is_cached=[None])
+    log_id = newest_id(logs)
+    add_events(logs, SINCE + timedelta(hours=1), 3, is_cached=[None])
+
+    result = measure("chart", 1, SINCE, log_id, now=NOW)
+
+    assert result["status"] == "not_enough_data"
+    assert "Fewer than 1 " in result["reason"]
+
+
 def test_measure_with_empty_logs(logs: Session) -> None:
     result = measure("chart", 1, SINCE, 0, now=NOW)
     assert result["status"] == "not_enough_data"
