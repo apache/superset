@@ -175,3 +175,82 @@ def test_last_target_flag_wins_when_multiple_are_present() -> None:
         )
         is None
     )
+
+
+PYTHON_313_ONLY_PYPROJECT = """
+[project]
+name = "apache_superset"
+requires-python = ">=3.13,<3.14"
+"""
+
+PYTHON_311_FLOOR_PYPROJECT = """
+[project]
+name = "apache_superset"
+requires-python = ">=3.11"
+"""
+
+
+def _dry_run_with_py_ver(py_ver: str) -> str:
+    return f"docker buildx build --target lean --build-arg PY_VER={py_ver} ."
+
+
+@pytest.mark.parametrize(
+    ("py_ver", "pyproject", "expected"),
+    [
+        # 8.0+ releases: only 3.13 builds.
+        ("3.11-slim-bookworm", PYTHON_313_ONLY_PYPROJECT, False),
+        ("3.12-slim-bookworm", PYTHON_313_ONLY_PYPROJECT, False),
+        (
+            "3.13-slim-trixie@sha256:" + "0" * 64,
+            PYTHON_313_ONLY_PYPROJECT,
+            True,
+        ),
+        ("3.14-slim-trixie", PYTHON_313_ONLY_PYPROJECT, False),
+        # 7.0 and earlier: the py311/py312 presets still publish.
+        ("3.11-slim-bookworm", PYTHON_311_FLOOR_PYPROJECT, True),
+        ("3.12-slim-bookworm", PYTHON_311_FLOOR_PYPROJECT, True),
+        ("3.10-slim-bookworm", PYTHON_311_FLOOR_PYPROJECT, False),
+    ],
+)
+def test_python_supported_follows_release_requires_python(
+    py_ver: str, pyproject: str, expected: bool
+) -> None:
+    assert (
+        docker_release_target.python_supported(_dry_run_with_py_ver(py_ver), pyproject)
+        is expected
+    )
+
+
+def test_python_supported_uses_the_last_py_ver_build_arg() -> None:
+    """buildx keeps the last value of a repeated --build-arg, so an earlier
+    PY_VER that a later one overrides must not decide."""
+    dry_run_output = (
+        "--build-arg PY_VER=3.11-slim-bookworm --build-arg PY_VER=3.13-slim-trixie"
+    )
+    assert docker_release_target.python_supported(
+        dry_run_output, PYTHON_313_ONLY_PYPROJECT
+    )
+
+
+@pytest.mark.parametrize(
+    ("dry_run_output", "pyproject"),
+    [
+        # No PY_VER on the command line: nothing to check.
+        ("docker buildx build --target lean .", PYTHON_313_ONLY_PYPROJECT),
+        # Releases without pyproject.toml or requires-python build as before.
+        (_dry_run_with_py_ver("3.11-slim-bookworm"), None),
+        (_dry_run_with_py_ver("3.11-slim-bookworm"), '[project]\nname = "x"\n'),
+    ],
+)
+def test_python_supported_defaults_to_building(
+    dry_run_output: str, pyproject: str | None
+) -> None:
+    assert docker_release_target.python_supported(dry_run_output, pyproject)
+
+
+def test_python_supported_refuses_unknown_operators() -> None:
+    pyproject = '[project]\nrequires-python = "~=3.13"\n'
+    with pytest.raises(ValueError, match="Refusing to guess"):
+        docker_release_target.python_supported(
+            _dry_run_with_py_ver("3.13-slim-trixie"), pyproject
+        )

@@ -55,6 +55,9 @@ jobs:
       contents: write
     strategy:
       matrix:
+        # Superset 8.0 and later require Python 3.13. "py311"/"py312" stay so
+        # a manual run for a 7.0 release still publishes them; the build step
+        # skips them for a release whose requires-python excludes their Python.
         build_preset: ["superset", "dev", "lean", "py311", "py312"]
       fail-fast: false
     steps:
@@ -136,6 +139,20 @@ jobs:
             --extra-flags "$EXTRA_FLAGS" \
             --platform linux/amd64 \
             --dry-run)"
+
+          # Skip a preset whose Python the checked-out release does not
+          # support, e.g. "py311" for 8.0 and later (Python 3.13 only).
+          PY_STATUS=0
+          printf '%s\n' "$DRY_RUN_CMD" |
+            python3 "$RUNNER_TEMP/docker_release_target.py" --python-supported "$BUILD_PRESET" ||
+            PY_STATUS=$?
+          if [ "$PY_STATUS" -eq 3 ]; then
+            git checkout master
+            exit 0
+          elif [ "$PY_STATUS" -ne 0 ]; then
+            exit "$PY_STATUS"
+          fi
+
           TARGET_OVERRIDE="$(
             printf '%s\n' "$DRY_RUN_CMD" |
               python3 "$RUNNER_TEMP/docker_release_target.py" "$BUILD_PRESET"

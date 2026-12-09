@@ -58,7 +58,7 @@ Everything you need to contribute to the Apache Superset project. This section i
 
 ### Prerequisites
 
-- **Python**: 3.11 or 3.12
+- **Python**: 3.13
 - **Node.js**: 18.x or 20.x
 - **npm**: 9.x or 10.x
 - **Git**: Basic understanding

@@ -84,8 +84,8 @@ If Docker is not available, you can set up manually:
 git clone https://github.com/apache/superset.git
 cd superset
 
-# 2. Set up Python environment (Python 3.11 or 3.12 required)
-python3 -m venv venv
+# 2. Set up Python environment (Python 3.13 required)
+python3.13 -m venv venv
 source venv/bin/activate
 
 # 3. Install dependencies

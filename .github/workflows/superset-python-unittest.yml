@@ -62,9 +62,8 @@ jobs:
       id-token: write
     strategy:
       matrix:
-        # Just "current" here, on both push and PR — the "next" Python minor is
-        # exercised separately by the nightly canary (python-nightly-canary.yml)
-        # so cross-version breaks don't cost a runner on every push/PR.
+        # Superset supports a single Python minor, the "current" one that
+        # setup-backend resolves; the matrix keeps the "(current)" check name.
         python-version: ["current"]
     env:
       PYTHONPATH: ${{ github.workspace }}

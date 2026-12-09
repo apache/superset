@@ -63,8 +63,8 @@ def _require_msgcat() -> None:
 
     A local ``pytest`` run without gettext skips these tests. On CI (``CI``
     set), a missing msgcat fails them instead: CI is a controlled environment,
-    and the Python-Unit and Python-Nightly-Canary workflows install gettext,
-    so a skip there would hide a misconfigured job.
+    and the Python-Unit workflow installs gettext, so a skip there would hide
+    a misconfigured job.
     """
     if shutil.which("msgcat"):
         return

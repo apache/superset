@@ -30,16 +30,29 @@ their plain tags built from the pre-existing `lean` stage, so that's the
 correct substitute for `superset` on those releases, not a guess -- see
 `docs/admin_docs/installation/docker-builds.mdx` as of #44100 for the plain
 tag's pre-split source.
+
+With `--python-supported <preset>`, it instead decides whether that release
+supports the Python version the preset builds (see `python_supported`), so
+`tag-release.yml` can skip a preset such as "py311" for a release that
+requires a newer Python.
 """
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 # Matches the value of a `--target <stage>` flag on an assembled buildx
 # command line. Restricted to Docker's own legal stage-name characters so an
 # unrelated `--target` elsewhere in the output can't smuggle in a bogus value.
 _TARGET_FLAG_RE = re.compile(r"--target\s+([A-Za-z0-9_.-]+)")
+_PY_VER_ARG_RE = re.compile(r"--build-arg\s+PY_VER=(\d+)\.(\d+)")
+_REQUIRES_PYTHON_CLAUSE_RE = re.compile(
+    r"^(>=|<=|==|!=|>|<)\s*(\d+)\.(\d+)(?:\.(?:\d+|\*))*$"
+)
+# Exit status of `--python-supported` when the release does not support the
+# preset's Python, so the caller can tell "skip this preset" from an error.
+PYTHON_UNSUPPORTED_EXIT = 3
 
 
 def _stage_exists(dockerfile_text: str, stage: str) -> bool:
@@ -105,9 +118,96 @@ def resolve_extra_flags(
     )
 
 
+def _requires_python(pyproject_text: str | None) -> str | None:
+    """Returns `[project] requires-python` from a release's pyproject.toml."""
+    if not pyproject_text:
+        return None
+    project = tomllib.loads(pyproject_text).get("project", {})
+    requires_python = project.get("requires-python")
+    return requires_python if isinstance(requires_python, str) else None
+
+
+def python_supported(dry_run_output: str, pyproject_text: str | None) -> bool:
+    """Whether the checked-out release supports the Python a preset builds.
+
+    `tag-release.yml`'s matrix comes from the revision that runs it (master,
+    for a manual run), so it can list presets such as "py311"/"py312" that
+    the release being built no longer supports: Superset 8.0 and later
+    require Python 3.13. The preset's Python is the last `PY_VER` build-arg
+    in supersetbot's `--dry-run` output (buildx keeps the last value of a
+    repeated flag); the release's `requires-python` decides.
+
+    Compares at minor-version granularity, which is all a Docker `PY_VER`
+    line (e.g. `3.11-slim-bookworm`) carries. A dry run without `PY_VER`, or
+    a release without `requires-python`, is treated as supported, which
+    keeps the behavior from before this check existed.
+
+    Raises:
+        ValueError: `requires-python` uses an operator this check does not
+            evaluate (e.g. `~=`); refusing to guess, as above.
+    """
+    matches = _PY_VER_ARG_RE.findall(dry_run_output)
+    requires_python = _requires_python(pyproject_text)
+    if not matches or not requires_python:
+        return True
+    python = (int(matches[-1][0]), int(matches[-1][1]))
+
+    for clause in requires_python.split(","):
+        match = _REQUIRES_PYTHON_CLAUSE_RE.match(clause.strip())
+        if match is None:
+            raise ValueError(
+                f"Cannot evaluate requires-python clause {clause.strip()!r} "
+                f"from {requires_python!r}. Refusing to guess whether this "
+                "release supports the preset's Python."
+            )
+        operator, major, minor = (
+            match.group(1),
+            int(match.group(2)),
+            int(match.group(3)),
+        )
+        bound = (major, minor)
+        satisfied = {
+            ">=": python >= bound,
+            ">": python > bound,
+            "<=": python <= bound,
+            "<": python < bound,
+            "==": python == bound,
+            "!=": python != bound,
+        }[operator]
+        if not satisfied:
+            return False
+    return True
+
+
+def _python_supported_cli(build_preset: str) -> None:
+    pyproject = Path("pyproject.toml")
+    try:
+        supported = python_supported(
+            sys.stdin.read(),
+            pyproject.read_text() if pyproject.exists() else None,
+        )
+    except ValueError as ex:
+        print(f"::error::{ex}", file=sys.stderr)
+        sys.exit(1)
+    if not supported:
+        print(
+            f"::notice::Skipping preset '{build_preset}': this release's "
+            "requires-python excludes the Python version it builds.",
+            file=sys.stderr,
+        )
+        sys.exit(PYTHON_UNSUPPORTED_EXIT)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--python-supported":
+        _python_supported_cli(sys.argv[2])
+        sys.exit(0)
+
     if len(sys.argv) != 2:
-        print("Usage: docker_release_target.py <build_preset>", file=sys.stderr)
+        print(
+            "Usage: docker_release_target.py [--python-supported] <build_preset>",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     try:

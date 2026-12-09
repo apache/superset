@@ -50,8 +50,9 @@ body:
     attributes:
       label: Python version
       options:
-        - "3.11"
-        - "3.12"
+        - "3.13"
+        - "3.12 (7.0 and earlier)"
+        - "3.11 (7.0 and earlier)"
         - Not applicable
         - I don't know
     validations:
