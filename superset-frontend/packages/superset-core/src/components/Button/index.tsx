@@ -16,8 +16,15 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Children, ReactElement, Fragment, forwardRef, Ref } from 'react';
-import { Button as AntdButton } from 'antd';
+import {
+  Children,
+  ReactElement,
+  Fragment,
+  forwardRef,
+  Ref,
+  useContext,
+} from 'react';
+import { Button as AntdButton, ConfigProvider, theme as antdTheme } from 'antd';
 import tinycolor from 'tinycolor2';
 import { useTheme } from '../../theme';
 import {
@@ -162,6 +169,16 @@ function ButtonInner(props: ButtonProps, ref: Ref<HTMLElement>) {
 
   const theme = useTheme();
   const { fontWeightStrong } = theme;
+  // antd draws the keyboard-focus outline in colorPrimaryBorder, a pale tint
+  // that antd also uses as the pressed fill of filled and text buttons, so
+  // overriding that token would change their pressed state too. The outline is
+  // recolored in the focus-visible state alone instead. A theme that sets
+  // colorPrimaryBorder, globally or for Button, keeps its own ring.
+  const { theme: configuredTheme } = useContext(ConfigProvider.ConfigContext);
+  const { token: antdToken } = antdTheme.useToken();
+  const themeSetsRing =
+    configuredTheme?.token?.colorPrimaryBorder !== undefined ||
+    configuredTheme?.components?.Button?.colorPrimaryBorder !== undefined;
   const btnFontSize = theme.buttonFontSize ?? theme.fontSizeSM;
 
   const resolvedStyleMap: Record<ButtonStyle, ButtonStyleMapping> =
@@ -266,6 +283,14 @@ function ButtonInner(props: ButtonProps, ref: Ref<HTMLElement>) {
         '& > span > :first-of-type': {
           marginRight: firstChildMargin,
         },
+        // Keyboard-focus ring. The extra class and :not(:disabled) match antd's
+        // own selector and give this rule the higher specificity, so no
+        // !important is needed.
+        ...(!themeSetsRing && {
+          '&.superset-button:not(:disabled):focus-visible': {
+            outlineColor: antdToken.colorPrimary,
+          },
+        }),
         // Secondary button hover/active states via CSS
         ...(effectiveButtonStyle === 'secondary' &&
           !disabled &&
