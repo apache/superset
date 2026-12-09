@@ -153,6 +153,9 @@ def test_the_download_serves_the_file_under_its_own_name(
     assert response.data == b"a\n1"
     assert 'filename="Sales.csv"' in response.headers["Content-Disposition"]
     assert response.headers["Content-Type"].startswith("text/csv")
+    # Passed as mimetype=, werkzeug appends a second charset to a type that
+    # already carries one ("text/csv; charset=utf-8-sig; charset=utf-8").
+    assert response.headers["Content-Type"].count("charset=") == 1
     # A declared length makes a stream that dies midway a failed download in
     # the browser rather than a truncated file saved as complete.
     assert response.headers["Content-Length"] == "3"
