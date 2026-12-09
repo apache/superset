@@ -54,6 +54,43 @@ def test_boxplot_tukey():
     assert len(df) == 5
 
 
+def test_boxplot_tukey_whiskers_never_cross_with_zero_iqr():
+    """With a zero IQR the Tukey fences collapse to one value no
+    observation equals, so the one-sided whisker selections cross
+    (max < min) and every observation is flagged an outlier. The
+    whiskers must clamp to the quartiles instead."""
+    df = boxplot(
+        df=DataFrame({"g": ["x", "x"], "m": [1.0, 2.0]}),
+        groupby=["g"],
+        whisker_type=PostProcessingBoxplotWhiskerType.TUKEY,
+        metrics=["m"],
+    )
+    row = df.iloc[0]
+    assert row["m__q1"] == 1.5
+    assert row["m__q3"] == 1.5
+    assert row["m__max"] == 1.5
+    assert row["m__min"] == 1.5
+    assert row["m__max"] >= row["m__min"]
+    assert sorted(row["m__outliers"]) == [1.0, 2.0]
+
+
+def test_boxplot_tukey_constant_group_keeps_equal_whiskers():
+    """A constant group already has whiskers equal to the quartiles;
+    the clamp must not change it, and nothing is an outlier."""
+    df = boxplot(
+        df=DataFrame({"g": ["x", "x", "x"], "m": [5.0, 5.0, 5.0]}),
+        groupby=["g"],
+        whisker_type=PostProcessingBoxplotWhiskerType.TUKEY,
+        metrics=["m"],
+    )
+    row = df.iloc[0]
+    assert row["m__q1"] == 5.0
+    assert row["m__q3"] == 5.0
+    assert row["m__max"] == 5.0
+    assert row["m__min"] == 5.0
+    assert row["m__outliers"] == []
+
+
 def test_boxplot_mean_median_no_future_warning():
     """mean/median must be passed as strings (not np.mean/np.median) to
     GroupBy.agg, else pandas raises a FutureWarning. Also verify the values
