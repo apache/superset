@@ -88,6 +88,7 @@ const TagModal: FC<TagModalProps> = ({
   const theme = useTheme();
 
   const isEditMode = !!editTag;
+  const disableSave = tagName.trim().length === 0;
 
   const clearResources = () => {
     setDashboardsToTag([]);
@@ -101,6 +102,11 @@ const TagModal: FC<TagModalProps> = ({
     setDashboardsToTag([]);
     setChartsToTag([]);
     setSavedQueriesToTag([]);
+  };
+
+  const handleHide = () => {
+    if (clearOnHide) clearTagForm();
+    onHide();
   };
 
   useEffect(() => {
@@ -158,6 +164,7 @@ const TagModal: FC<TagModalProps> = ({
         },
       ],
       page,
+      page_size: pageSize,
       order_column: orderColumn,
     });
 
@@ -225,6 +232,8 @@ const TagModal: FC<TagModalProps> = ({
     setDescription(ev.target.value);
 
   const onSave = () => {
+    if (disableSave) return;
+
     const dashboards = dashboardsToTag.map(dash => ['dashboard', dash.value]);
     const charts = chartsToTag.map(chart => ['chart', chart.value]);
     const savedQueries = savedQueriesToTag.map(q => ['query', q.value]);
@@ -275,23 +284,21 @@ const TagModal: FC<TagModalProps> = ({
           title={isEditMode ? t('Edit Tag') : t('Create Tag')}
         />
       }
-      onHide={() => {
-        if (clearOnHide) clearTagForm();
-        onHide();
-      }}
+      onHide={handleHide}
       show={show}
       footer={
         <div>
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="secondary"
-            onClick={onHide}
+            onClick={handleHide}
           >
             {t('Cancel')}
           </Button>
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="primary"
+            disabled={disableSave}
             onClick={onSave}
           >
             {t('Save')}
@@ -301,12 +308,15 @@ const TagModal: FC<TagModalProps> = ({
     >
       <StyledModalBody>
         <Flex vertical gap={theme.sizeUnit}>
-          <FormLabel htmlFor="tag-name">{t('Tag name')}</FormLabel>
+          <FormLabel htmlFor="tag-name" required>
+            {t('Tag name')}
+          </FormLabel>
           <Input
             id="tag-name"
             className="tag-input"
             onChange={handleTagNameChange}
             placeholder={t('Name of your tag')}
+            required
             value={tagName}
           />
         </Flex>

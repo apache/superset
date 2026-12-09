@@ -116,7 +116,7 @@ let query: any;
 
 function setupQueryEditors() {
   newState = { ...initialState };
-  defaultQueryEditor = newState.queryEditors[0];
+  [defaultQueryEditor] = newState.queryEditors;
   const action = {
     type: actions.ADD_QUERY_EDITOR,
     queryEditor: { ...initialState.queryEditors[0], id: 'abcd' },
@@ -164,7 +164,7 @@ test('should remove a query editor', () => {
 });
 test('should select the latest query editor when tabHistory is empty', () => {
   setupQueryEditors();
-  const currentQE = newState.queryEditors[0];
+  const [currentQE] = newState.queryEditors;
   newState = {
     ...initialState,
     tabHistory: [initialState.queryEditors[0].id],
@@ -454,7 +454,7 @@ function setupTables() {
     table: newTable,
   };
   newState = sqlLabReducer(initialState, action);
-  newTable = newState.tables[0];
+  [newTable] = newState.tables;
 }
 test('should add a table', () => {
   setupTables();
