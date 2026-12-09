@@ -20,7 +20,8 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { ElementType, Key, ReactElement } from 'react';
 import tinycolor from 'tinycolor2';
-import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { render, screen } from '@testing-library/react';
 import { userEvent } from '@superset-ui/core/spec';
 import { Theme } from '@apache-superset/core/theme';
 import { Button } from '@apache-superset/core/components';
@@ -30,12 +31,19 @@ import {
 } from '@apache-superset/core/components/Button';
 import {
   DatePicker,
+  InfoTooltip,
   Input,
   InputNumber,
+  Popover,
+  RawAntdTooltip,
   Select,
   Switch,
   TimePicker,
+  Tooltip,
 } from '@superset-ui/core/components';
+import CrossLinksTooltip from 'src/components/ListView/CrossLinksTooltip';
+import ToastPresenter from 'src/components/MessageToasts/ToastPresenter';
+import { ToastType } from 'src/components/MessageToasts/types';
 
 type CreateElement = (
   type: ElementType,
@@ -229,14 +237,37 @@ const ruleDeclaration = (selectorPattern: RegExp, property: string) =>
     .map(rule => rule.style.getPropertyValue(property))
     .find(Boolean) ?? '';
 
-// A CSS variable's value on `root`, following var() references to a color.
-const resolveCssVar = (root: HTMLElement, name: string, depth = 0): string => {
-  const value = cssVar(root, name);
-  const reference = value.match(/^var\((--[\w-]+)\)$/);
+// A CSS variable's value on `root` or the nearest ancestor that declares it.
+const lookupCssVar = (root: HTMLElement, name: string) => {
+  for (
+    let element: HTMLElement | null = root;
+    element;
+    element = element.parentElement
+  ) {
+    const value = cssVar(element, name);
+    if (value) {
+      return value;
+    }
+  }
+  return '';
+};
+
+// `value` with its var() references (and their fallbacks) resolved.
+const resolveValue = (root: HTMLElement, value: string, depth = 0): string => {
+  const reference = value
+    .trim()
+    .match(/^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/);
   return reference && depth < 10
-    ? resolveCssVar(root, reference[1], depth + 1)
+    ? resolveValue(
+        root,
+        lookupCssVar(root, reference[1]) || reference[2] || '',
+        depth + 1,
+      )
     : value;
 };
+
+const resolveCssVar = (root: HTMLElement, name: string) =>
+  resolveValue(root, `var(${name})`);
 
 const splitSelectors = (selectorText: string) =>
   selectorText.split(/,(?![^(]*\))/).map(selector => selector.trim());
@@ -253,33 +284,83 @@ const selectorRank = (selector: string) => {
   return ids * 1e6 + classes * 1e3 + types;
 };
 
-const declaredOutlineColor = (style: CSSStyleDeclaration) =>
-  style.getPropertyValue('outline-color') ||
-  style
-    .getPropertyValue('outline')
-    .match(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}|var\(--[\w-]+\))\s*$/)?.[1] ||
-  '';
+const COLOR_VALUE = /(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}|var\(--[\w-]+\))/;
 
-// The color of the outline `root` paints while keyboard-focused: the outline
-// declaration of the matching `:focus-visible` rule that wins the cascade
-// (importance, then specificity, then order), with var() resolved on `root`.
-// jsdom cannot evaluate `:focus-visible`, so the pseudo-class is dropped before
-// matching the element.
-const focusOutlineColor = (root: HTMLElement) => {
+type CascadeProperty = 'color' | 'background' | 'outline' | 'text-decoration';
+
+// The value a style declaration gives `property`; for the color-bearing
+// shorthands only the color part.
+const declaredValue = (
+  style: CSSStyleDeclaration,
+  property: CascadeProperty,
+) => {
+  if (property === 'outline') {
+    return (
+      style.getPropertyValue('outline-color') ||
+      style
+        .getPropertyValue('outline')
+        .match(new RegExp(`${COLOR_VALUE.source}\\s*$`))?.[1] ||
+      ''
+    );
+  }
+  if (property === 'background') {
+    return (
+      style.getPropertyValue('background-color') ||
+      style.getPropertyValue('background').match(COLOR_VALUE)?.[1] ||
+      ''
+    );
+  }
+  if (property === 'text-decoration') {
+    return (
+      style.getPropertyValue('text-decoration') ||
+      style.getPropertyValue('text-decoration-line')
+    );
+  }
+  return style.getPropertyValue(property);
+};
+
+const STATE_PSEUDOS = [
+  ':focus-visible',
+  ':focus',
+  ':hover',
+  ':active',
+  ':visited',
+];
+const statesOf = (selector: string) =>
+  STATE_PSEUDOS.filter(state =>
+    new RegExp(`${state}(?![\\w-])`).test(selector),
+  );
+
+// The value `root` ends up with for `property` while the pseudo-classes in
+// `states` hold: the declaration of the matching rule that wins the cascade
+// (importance, then specificity, then order), with var() resolved on the
+// element and `inherit` / an unset color followed up the tree. jsdom cannot
+// evaluate state pseudo-classes, so the ones in `states` are dropped before
+// matching the element and rules naming any other state are ignored.
+// `:where(x)` adds no specificity but still has to match, so it is matched as `x`.
+const cascadedValue = (
+  root: HTMLElement,
+  property: CascadeProperty,
+  states: string[] = [],
+): string => {
   const candidates = styleRules().flatMap((rule, order) => {
-    const declared = declaredOutlineColor(rule.style);
+    const declared = declaredValue(rule.style, property);
     if (!declared) {
       return [];
     }
-    const important =
-      rule.style.getPropertyPriority('outline-color') === 'important' ||
-      rule.style.getPropertyPriority('outline') === 'important';
+    const important = ['', '-color', '-line'].some(
+      suffix =>
+        rule.style.getPropertyPriority(`${property}${suffix}`) === 'important',
+    );
     return splitSelectors(rule.selectorText ?? '')
-      .filter(selector => selector.includes(':focus-visible'))
+      .filter(selector => statesOf(selector).every(s => states.includes(s)))
       .filter(selector => {
-        const target = selector
-          .replace(/:where\([^)]*\)/g, '')
-          .replace(/:focus-visible/g, '')
+        const target = statesOf(selector)
+          .reduce(
+            (text, state) =>
+              text.replace(new RegExp(`${state}(?![\\w-])`, 'g'), ''),
+            selector.replace(/:where\(([^)]*)\)/g, '$1'),
+          )
           .trim();
         try {
           return root.matches(target || '*');
@@ -291,9 +372,7 @@ const focusOutlineColor = (root: HTMLElement) => {
         important,
         rank: selectorRank(selector),
         order,
-        color: declared.startsWith('var(')
-          ? resolveCssVar(root, declared.slice(4, -1))
-          : declared,
+        value: declared,
       }));
   });
   candidates.sort(
@@ -302,8 +381,19 @@ const focusOutlineColor = (root: HTMLElement) => {
       a.rank - b.rank ||
       a.order - b.order,
   );
-  return candidates.pop()?.color ?? '';
+  const winner = candidates.pop()?.value ?? '';
+  const inheritsColor =
+    property === 'color' &&
+    (!winner || /^(inherit|currentcolor)$/i.test(winner));
+  if ((winner === 'inherit' || inheritsColor) && root.parentElement) {
+    return cascadedValue(root.parentElement, property);
+  }
+  return resolveValue(root, winner);
 };
+
+// The color of the outline `root` paints while keyboard-focused.
+const focusOutlineColor = (root: HTMLElement) =>
+  cascadedValue(root, 'outline', [':focus-visible']);
 
 // Selectors of the style rules that read the CSS variable `name`.
 const variableReaders = (name: string) =>
@@ -706,3 +796,248 @@ test('dark theme hover foregrounds of outlined and ghost buttons keep their cont
     ),
   ).toBeGreaterThanOrEqual(5.2);
 });
+
+// Links on the dark surfaces. antd's Tooltip and Superset's toasts draw
+// colorBgSpotlight, a dark surface even in the light theme, and links there
+// inherit the page's link color unless something says otherwise.
+const LINK_TEXT = 'Read more';
+const LINK_CONTRAST = 4.5;
+
+type OpenLink = (theme: Theme) => Promise<HTMLElement>;
+
+const withProvider = (theme: Theme, ui: ReactElement) =>
+  render(<theme.SupersetThemeProvider>{ui}</theme.SupersetThemeProvider>);
+
+const docsLink = <a href="#docs">{LINK_TEXT}</a>;
+
+// Each entry renders a real path that puts an anchor on a spotlight surface.
+// Markdown tooltips (WarningIconWithTooltip, ColumnOption, MetricOption) end up
+// as the plain-anchor case: react-markdown cannot load under this jest setup
+// (the tooltip keeps the raw source), so the anchor it renders is stood in for.
+const spotlightLinks: [string, OpenLink][] = [
+  [
+    'Tooltip with a plain anchor',
+    async theme => {
+      withProvider(
+        theme,
+        <Tooltip open title={docsLink}>
+          <span>trigger</span>
+        </Tooltip>,
+      );
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'raw antd Tooltip',
+    async theme => {
+      withProvider(
+        theme,
+        <RawAntdTooltip open title={docsLink}>
+          <span>trigger</span>
+        </RawAntdTooltip>,
+      );
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'InfoTooltip',
+    async theme => {
+      withProvider(theme, <InfoTooltip tooltip={docsLink} />);
+      await userEvent.hover(screen.getByRole('button'));
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'CrossLinksTooltip',
+    async theme => {
+      withProvider(
+        theme,
+        <MemoryRouter>
+          <CrossLinksTooltip
+            show
+            crossLinks={[{ to: '/dashboard/1', title: LINK_TEXT }]}
+          >
+            <span>trigger</span>
+          </CrossLinksTooltip>
+        </MemoryRouter>,
+      );
+      await userEvent.hover(screen.getByText('trigger'));
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'HTML toast',
+    async theme => {
+      withProvider(
+        theme,
+        <ToastPresenter
+          removeToast={() => undefined}
+          toasts={[
+            {
+              id: 'archived',
+              toastType: ToastType.Success,
+              text: `Archived <a href="/archived/">${LINK_TEXT}</a>`,
+              duration: 0,
+              allowHtml: true,
+            },
+          ]}
+        />,
+      );
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+];
+
+const SPOTLIGHT_SURFACE = '.ant-tooltip-container, .toast';
+const surfaceOf = (link: HTMLElement) =>
+  link.closest<HTMLElement>(SPOTLIGHT_SURFACE) as HTMLElement;
+
+// Contrast of the link's color in `states` against the surface it sits on.
+const linkOnSurface = (
+  theme: Theme,
+  link: HTMLElement,
+  states: string[] = [],
+) =>
+  contrast(
+    cascadedValue(link, 'color', states),
+    cascadedValue(surfaceOf(link), 'background'),
+    theme.theme.colorBgContainer,
+  );
+
+test.each(spotlightLinks)(
+  '%s link meets 4.5:1 on the dark surface',
+  async (_name, open) => {
+    const link = await open(defaultTheme);
+    expect(linkOnSurface(defaultTheme, link)).toBeGreaterThanOrEqual(
+      LINK_CONTRAST,
+    );
+  },
+);
+
+test.each(spotlightLinks)(
+  '%s link keeps 4.5:1 on the dark surface while hovered',
+  async (_name, open) => {
+    const link = await open(defaultTheme);
+    expect(
+      linkOnSurface(defaultTheme, link, [':hover']),
+    ).toBeGreaterThanOrEqual(LINK_CONTRAST);
+  },
+);
+
+// antd draws a focus ring for links inside its components, which includes
+// tooltips; a toast is outside them and keeps the browser's default ring.
+test.each(spotlightLinks.filter(([name]) => name !== 'HTML toast'))(
+  '%s link keeps a 3:1 focus ring on the dark surface',
+  async (_name, open) => {
+    const link = await open(defaultTheme);
+    expect(
+      contrast(
+        focusOutlineColor(link),
+        cascadedValue(surfaceOf(link), 'background'),
+        tokens.colorBgContainer,
+      ),
+    ).toBeGreaterThanOrEqual(FOCUS_INDICATOR_CONTRAST);
+  },
+);
+
+// Without a link color that differs from the surrounding text, the link needs
+// an underline to be told apart (WCAG 2.2 SC 1.4.1).
+test.each(spotlightLinks)(
+  '%s link stays distinguishable from the text around it',
+  async (_name, open) => {
+    const link = await open(defaultTheme);
+    const surface = surfaceOf(link);
+    const underlined = cascadedValue(link, 'text-decoration').includes(
+      'underline',
+    );
+    const colorDifference = contrast(
+      cascadedValue(link, 'color'),
+      cascadedValue(surface, 'color'),
+      tokens.colorBgContainer,
+    );
+    expect(underlined || colorDifference >= FOCUS_INDICATOR_CONTRAST).toBe(
+      true,
+    );
+  },
+);
+
+// A theme whose link color already reads on the dark surface keeps it there.
+test('a link color that reads on the dark surface is kept', async () => {
+  const readable = '#8fd0e8';
+  const link = await spotlightLinks[0][1](
+    buildTheme({ ...lightSeeds, colorLink: readable }),
+  );
+  expect(sameColor(cascadedValue(link, 'color'), readable)).toBe(true);
+});
+
+// The dark theme's tooltip surface is a lighter grey than the light theme's;
+// links there must not get less readable than the 2.83:1 they have on it with
+// the shipped dark seeds.
+test.each(spotlightLinks)(
+  '%s link does not regress on the dark theme surface',
+  async (_name, open) => {
+    const link = await open(darkTheme);
+    expect(linkOnSurface(darkTheme, link)).toBeGreaterThanOrEqual(2.83);
+  },
+);
+
+// Links on light surfaces keep the theme's link colors: the page, a Popover,
+// and a tooltip a caller restyles to a light surface of its own.
+const lightSurfaceLinks: [string, OpenLink][] = [
+  [
+    'page',
+    async theme => {
+      withProvider(theme, docsLink);
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'Popover',
+    async theme => {
+      withProvider(
+        theme,
+        <Popover open content={docsLink}>
+          <span>trigger</span>
+        </Popover>,
+      );
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+  [
+    'Tooltip restyled to a light surface',
+    async theme => {
+      withProvider(
+        theme,
+        <Tooltip
+          open
+          title={docsLink}
+          styles={{
+            container: {
+              backgroundColor: theme.theme.colorBgContainer,
+              color: theme.theme.colorText,
+            },
+          }}
+        >
+          <span>trigger</span>
+        </Tooltip>,
+      );
+      return screen.findByText(LINK_TEXT);
+    },
+  ],
+];
+
+test.each(lightSurfaceLinks)(
+  'link on a light surface (%s) keeps the theme link colors',
+  async (_name, open) => {
+    const link = await open(defaultTheme);
+    expect(sameColor(cascadedValue(link, 'color'), tokens.colorLink)).toBe(
+      true,
+    );
+    // Hover is the theme's hover color where antd styles the link, else unchanged.
+    const hover = cascadedValue(link, 'color', [':hover']);
+    expect(
+      sameColor(hover, tokens.colorLinkHover) ||
+        sameColor(hover, tokens.colorLink),
+    ).toBe(true);
+  },
+);
