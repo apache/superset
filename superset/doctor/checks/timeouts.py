@@ -59,7 +59,8 @@ def check_cache_timeouts() -> list[Result]:
     }
     results = []
     for timeout, (meaning, fix) in meanings.items():
-        counts, details = [], []
+        counts: list[str] = []
+        details: list[str] = []
         for noun, model, column, name in sources:
             # The filtered count is cheap; only the first MAX_DETAILS rows are read.
             count = (
