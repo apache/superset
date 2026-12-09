@@ -2798,18 +2798,10 @@ class FilterSelectSpec(BaseNewFilterSpec):
         ..., description="Discriminator - must be 'filter_select'"
     )
     dataset_id: int = Field(..., description="ID of the dataset to filter on")
-    column: str = Field(
-        ..., min_length=1, description="Name of the dataset column to filter on"
-    )
-    multi_select: bool = Field(
-        True, description="Allow selecting multiple values (default True)"
-    )
-    default_to_first_item: bool = Field(
-        False, description="Default the filter to the first item in the list"
-    )
-    auto_select_single_value: bool = Field(
-        False, description="Select the only available value (filter_select only)"
-    )
+    column: str = Field(..., min_length=1, description="Dataset column name")
+    multi_select: bool = Field(True, description="Allow multiple values")
+    default_to_first_item: bool = Field(False, description="Default to first option")
+    auto_select_single_value: bool = Field(False, description="Select sole option")
     enable_empty_filter: bool = Field(
         False, description="Require a value before the filter is applied"
     )
@@ -2973,7 +2965,7 @@ class NativeFilterUpdateSpec(BaseModel):
         None, description="Default to first item (filter_select only)"
     )
     auto_select_single_value: bool | None = Field(
-        None, description="Select the only available value (filter_select only)"
+        None, description="Select sole option (filter_select only)"
     )
     enable_empty_filter: bool | None = Field(
         None,
