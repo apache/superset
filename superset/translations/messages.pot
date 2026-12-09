@@ -16676,10 +16676,6 @@ msgid "These are the datasets this filter will be applied to."
 msgstr ""
 
 #, python-format
-msgid "These filters need a value before the changes can be applied: %s"
-msgstr ""
-
-#, python-format
 msgid "This %(schedule)s executes as another user. Only admins can change its content; set the Run As field to your own account to make this change."
 msgstr ""
 
@@ -16987,6 +16983,12 @@ msgstr ""
 #, python-format
 msgid "This filter might be incompatible with current %s"
 msgstr ""
+
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "This folder is currently empty"
 msgstr ""
