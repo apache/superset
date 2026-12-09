@@ -28,6 +28,7 @@ from typing import Any
 import pandas as pd
 from fastmcp import Context
 from jinja2.exceptions import TemplateError
+from sqlalchemy.exc import SQLAlchemyError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset_core.queries.types import (
     CacheOptions,
@@ -36,6 +37,7 @@ from superset_core.queries.types import (
     QueryStatus,
 )
 
+from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     OAuth2Error,
@@ -56,7 +58,10 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
-from superset.mcp_service.utils.tool_errors import report_tool_error
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
 from superset.sql.parse import SQLScript
 
 logger = logging.getLogger(__name__)
@@ -283,6 +288,26 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             query_id=ex.query_id,
             error=OAUTH2_CONFIG_ERROR_MESSAGE,
             error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR.value,
+        )
+    except (SQLAlchemyError, SupersetDBAPIError) as db_error:
+        # A query-shaped failure (bad SQL, missing column, constraint
+        # violation, etc.) is the caller's SQL, not a Superset bug -- report
+        # it as a typed response instead of an unhandled exception/Sentry
+        # event, matching get_chart_data's handling of the same error shapes.
+        await report_tool_error(
+            ctx,
+            "SQL execution failed",
+            db_error,
+            query=True,
+            database_id=request.database_id,
+        )
+        return internal_error_response(
+            ExecuteSqlResponse,
+            "SQL execution failed",
+            db_error,
+            log=False,
+            query=True,
+            success=False,
         )
     except Exception as e:
         await report_tool_error(
