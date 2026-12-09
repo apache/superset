@@ -55,6 +55,39 @@ export type SemanticLayerStep = 'type' | 'config' | 'connected';
 export type SemanticLayerTypeStatus = 'loading' | 'success' | 'error';
 type ValidationMode = 'ValidateAndHide' | 'ValidateAndShow';
 
+/**
+ * What the flow shows, whether or not a request is loading: the provider
+ * picker, a new layer's form, an existing layer's edit form, or the finish
+ * step. Going back from the finish step re-opens the new layer's form.
+ */
+export type SemanticLayerView = 'picker' | 'create' | 'edit' | 'connected';
+
+export function semanticLayerView(
+  step: SemanticLayerStep,
+  isEditMode: boolean,
+): SemanticLayerView {
+  if (step === 'connected') return 'connected';
+  if (isEditMode) return 'edit';
+  return step === 'config' ? 'create' : 'picker';
+}
+
+/** The message a failed save shows in the form. */
+export function describeSaveError(
+  reason: string | undefined,
+  provider: SemanticLayerType | undefined,
+  isUpdate: boolean,
+): string {
+  if (!reason)
+    return isUpdate
+      ? t('An error occurred while updating the semantic layer')
+      : t('An error occurred while creating the semantic layer');
+  if (!provider) return reason;
+  return t("Couldn't connect to %(name)s: %(reason)s", {
+    name: providerLabel(provider),
+    reason,
+  });
+}
+
 const configurationErrorMessage = () =>
   t(
     'Could not refresh metadata. Check the connection details and your permissions.',
@@ -102,8 +135,12 @@ export default function useSemanticLayerConnect({
   const [created, setCreated] = useState<{ uuid: string; name: string } | null>(
     null,
   );
+  // Back from the finish step re-opens the new layer's form; saving it then
+  // updates that layer instead of creating another.
+  const isEditingCreated = !isEditMode && !!created;
   const layerUuid = semanticLayerUuid ?? created?.uuid;
   const [step, setStep] = useState<SemanticLayerStep>('type');
+  const view = semanticLayerView(step, isEditMode);
   const [name, setName] = useState('');
   const [selectedType, setSelectedType] = useState<string | null>(null);
   const [types, setTypes] = useState<SemanticLayerType[]>([]);
@@ -421,69 +458,67 @@ export default function useSemanticLayerConnect({
     if (created) fetchExistingLayer(created.uuid);
   };
 
-  const handleCreate = async () => {
+  /** POSTs a new layer, then shows the finish step. */
+  const createLayer = async (request: number) => {
+    const { json } = await SupersetClient.post({
+      endpoint: '/api/v1/semantic_layer/',
+      jsonPayload: { name, type: selectedType, configuration: formData },
+    });
+    // The server created the layer even if this dialog was closed. Only
+    // the parent may refresh the picker; stale dialog UI remains ignored.
+    onCreatedRef.current?.();
+    if (request !== saveRequestRef.current) return;
+    addSuccessToast(t('Semantic layer created'));
+    const uuid =
+      isRecord(json) && isRecord(json.result) ? json.result.uuid : undefined;
+    if (typeof uuid !== 'string') {
+      // Without the new layer's id there is nothing to finish with.
+      onHide();
+      return;
+    }
+    setCreated({ uuid, name });
+    leaveForm('connected');
+  };
+
+  /**
+   * PUTs an existing layer. Edit mode closes; re-editing a layer this
+   * dialog created returns to its finish step.
+   */
+  const updateLayer = async (uuid: string, request: number) => {
+    await SupersetClient.put({
+      endpoint: `/api/v1/semantic_layer/${uuid}`,
+      jsonPayload: { name, configuration: formData },
+    });
+    // The parent refreshes even if this dialog was closed meanwhile.
+    onUpdatedRef.current?.();
+    if (request !== saveRequestRef.current) return;
+    if (isEditingCreated) {
+      setCreated({ uuid, name });
+      leaveForm('connected');
+      return;
+    }
+    addSuccessToast(t('Semantic layer updated'));
+    onHide();
+  };
+
+  const saveLayer = async () => {
     saveRequestRef.current += 1;
     const request = saveRequestRef.current;
     setSaving(true);
     setSaveError(null);
     try {
-      if (layerUuid) {
-        await SupersetClient.put({
-          endpoint: `/api/v1/semantic_layer/${layerUuid}`,
-          jsonPayload: { name, configuration: formData },
-        });
-        if (request !== saveRequestRef.current) {
-          // Cancel refreshed the parent before the update committed.
-          onUpdatedRef.current?.();
-          return;
-        }
-        onUpdatedRef.current?.();
-        if (isEditMode) {
-          addSuccessToast(t('Semantic layer updated'));
-          onHide();
-        } else {
-          setCreated({ uuid: layerUuid, name });
-          leaveForm('connected');
-        }
-      } else {
-        const { json } = await SupersetClient.post({
-          endpoint: '/api/v1/semantic_layer/',
-          jsonPayload: { name, type: selectedType, configuration: formData },
-        });
-        // The server created the layer even if this dialog was closed. Only
-        // the parent may refresh the picker; stale dialog UI remains ignored.
-        onCreatedRef.current?.();
-        if (request !== saveRequestRef.current) return;
-        addSuccessToast(t('Semantic layer created'));
-        const uuid =
-          isRecord(json) && isRecord(json.result)
-            ? json.result.uuid
-            : undefined;
-        if (typeof uuid !== 'string') {
-          // Without the new layer's id there is nothing to finish with.
-          onHide();
-          return;
-        }
-        setCreated({ uuid, name });
-        leaveForm('connected');
-      }
+      if (layerUuid) await updateLayer(layerUuid, request);
+      else await createLayer(request);
     } catch (error) {
       if (request !== saveRequestRef.current) return;
       const clientError = await getClientErrorObject(error);
       if (request !== saveRequestRef.current) return;
-      const provider = types.find(type => type.id === selectedType);
-      const reason = clientError.error;
       setSaveError(
-        reason
-          ? provider
-            ? t("Couldn't connect to %(name)s: %(reason)s", {
-                name: providerLabel(provider),
-                reason,
-              })
-            : reason
-          : layerUuid
-            ? t('An error occurred while updating the semantic layer')
-            : t('An error occurred while creating the semantic layer'),
+        describeSaveError(
+          clientError.error,
+          types.find(type => type.id === selectedType),
+          !!layerUuid,
+        ),
       );
     } finally {
       if (request === saveRequestRef.current) setSaving(false);
@@ -494,7 +529,7 @@ export default function useSemanticLayerConnect({
     // Trigger validation UI and submit only from explicit save action.
     setValidationMode('ValidateAndShow');
     if (errorsRef.current.length === 0) {
-      handleCreate();
+      saveLayer();
     }
   };
 
@@ -615,6 +650,7 @@ export default function useSemanticLayerConnect({
   return {
     isEditMode,
     step,
+    view,
     created,
     name,
     setName: changeName,

@@ -2102,8 +2102,6 @@ const DatasetList: FunctionComponent<DatasetListProps> = ({
       {semanticSetup === 'layer' && (
         <DatabaseModal
           kind="semantic_layer"
-          databaseId={undefined}
-          dbEngine={undefined}
           show
           onHide={() => setSemanticSetup('view')}
           onSemanticLayerChange={() =>

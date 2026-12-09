@@ -1255,8 +1255,6 @@ function DatabaseList({
       />
       <DatabaseModal
         kind="semantic_layer"
-        databaseId={undefined}
-        dbEngine={undefined}
         show={semanticLayerModalOpen}
         onSemanticLayerChange={refreshData}
         onHide={() => {
@@ -1266,8 +1264,6 @@ function DatabaseList({
       />
       <DatabaseModal
         kind="semantic_layer"
-        databaseId={undefined}
-        dbEngine={undefined}
         show={!!slCurrentlyEditing}
         onSemanticLayerChange={refreshData}
         onHide={() => {

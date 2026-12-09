@@ -146,19 +146,31 @@ const SSHTunnelContainer = styled.div`
   `};
 `;
 
-export interface DatabaseModalProps {
+interface ConnectionModalProps {
   addDangerToast: (msg: string) => void;
   addSuccessToast: (msg: string) => void;
-  onDatabaseAdd?: (database?: DatabaseObject) => void;
   onHide: () => void;
   show: boolean;
+}
+
+/** Connects a new database, or edits one. */
+export interface DatabaseConnectionProps extends ConnectionModalProps {
+  kind?: 'database';
+  onDatabaseAdd?: (database?: DatabaseObject) => void;
   databaseId: number | undefined; // If included, will go into edit mode
   dbEngine: string | undefined; // if included goto step 2 with engine already set
-  /** What the modal connects. Defaults to a database. */
-  kind?: ConnectionKind;
-  /** With `kind="semantic_layer"`, opens directly on this provider's form. */
+  initialType?: never;
+  semanticLayerUuid?: never;
+  onSemanticLayerChange?: never;
+  onSemanticLayerConnected?: never;
+}
+
+/** Connects a new semantic layer, or edits one. */
+export interface SemanticLayerConnectionProps extends ConnectionModalProps {
+  kind: 'semantic_layer';
+  /** Opens directly on this provider's form. */
   initialType?: string;
-  /** Edits this semantic layer instead of a database. */
+  /** Edits this semantic layer instead of connecting a new one. */
   semanticLayerUuid?: string;
   /** A semantic layer was created or updated, even after the modal closed. */
   onSemanticLayerChange?: () => void;
@@ -168,9 +180,16 @@ export interface DatabaseModalProps {
    * list with the new semantic view dialog.
    */
   onSemanticLayerConnected?: (layerUuid: string) => void;
+  onDatabaseAdd?: never;
+  databaseId?: never;
+  dbEngine?: never;
 }
 
-export type ConnectionKind = 'database' | 'semantic_layer';
+export type DatabaseModalProps =
+  | DatabaseConnectionProps
+  | SemanticLayerConnectionProps;
+
+export type ConnectionKind = NonNullable<DatabaseModalProps['kind']>;
 
 export enum ActionType {
   AddTableCatalogSheet,
@@ -733,8 +752,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   onSemanticLayerChange,
   onSemanticLayerConnected,
 }) => {
-  const isSemanticLayer =
-    !databaseId && (kind === 'semantic_layer' || !!semanticLayerUuid);
+  // An untyped host may pass only the layer to edit.
+  const isSemanticLayer = kind === 'semantic_layer' || !!semanticLayerUuid;
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);

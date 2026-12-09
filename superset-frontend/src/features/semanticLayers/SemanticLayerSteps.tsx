@@ -101,8 +101,7 @@ export default function semanticLayerSteps(
   { onHide, onAddViews, onFinish }: SemanticLayerStepsOptions,
 ): SemanticLayerSteps {
   const {
-    isEditMode,
-    step,
+    view,
     created,
     name,
     setName,
@@ -144,34 +143,6 @@ export default function semanticLayerSteps(
       </StyledFormHeader>
     </StyledStickyHeader>
   );
-
-  let header: ReactNode = null;
-  if (loading) header = null;
-  else if (step === 'connected')
-    header = stepHeader(
-      3,
-      t('Semantic layer connected'),
-      t('Add semantic views to chart its metrics and dimensions.'),
-    );
-  else if (isEditMode)
-    header = (
-      <StyledFormHeader>
-        <EditHeaderTitle>{provider?.name}</EditHeaderTitle>
-        <EditHeaderSubtitle>{name}</EditHeaderSubtitle>
-      </StyledFormHeader>
-    );
-  else if (step === 'config')
-    header = stepHeader(
-      2,
-      t('Enter your %(provider)s connection details', {
-        provider: provider ? providerLabel(provider) : '',
-      }),
-      docsUrl && (
-        <a href={docsUrl} target="_blank" rel="noopener noreferrer">
-          {t('Semantic layer setup guide')}
-        </a>
-      ),
-    );
 
   const description = provider?.description;
   const form = (
@@ -217,26 +188,17 @@ export default function semanticLayerSteps(
     </StepContent>
   );
 
-  let body: ReactNode;
-  if (loading)
-    body = (
-      <Flex justify="center" align="center" style={{ minHeight: 200 }}>
-        <Loading position="normal" />
-      </Flex>
-    );
-  else if (step === 'connected')
-    body = (
-      <StepContent>
-        <Button
-          buttonStyle="secondary"
-          disabled={!created}
-          onClick={() => created && onAddViews(created.uuid)}
-        >
-          {t('Add semantic views')}
-        </Button>
-      </StepContent>
-    );
-  else body = form;
+  const finish = (
+    <StepContent>
+      <Button
+        buttonStyle="secondary"
+        disabled={!created}
+        onClick={() => created && onAddViews(created.uuid)}
+      >
+        {t('Add semantic views')}
+      </Button>
+    </StepContent>
+  );
 
   const saveButton = (label: string) => (
     <StyledFooterButton
@@ -250,58 +212,96 @@ export default function semanticLayerSteps(
     </StyledFooterButton>
   );
 
-  let footer: ReactNode = null;
-  if (step === 'connected')
-    footer = (
-      <>
-        <StyledFooterButton
-          key="back"
-          buttonStyle="secondary"
-          disabled={loading || saving}
-          onClick={editCreated}
-        >
-          {t('Back')}
-        </StyledFooterButton>
-        <StyledFooterButton
-          key="finish"
-          buttonStyle="primary"
-          disabled={loading}
-          onClick={() =>
-            created && onFinish ? onFinish(created.uuid) : onHide()
-          }
-        >
-          {t('Finish')}
-        </StyledFooterButton>
-      </>
-    );
-  else if (isEditMode)
-    footer = (
-      <>
-        <StyledFooterButton
-          key="close"
-          buttonStyle="secondary"
-          onClick={onHide}
-        >
-          {t('Close')}
-        </StyledFooterButton>
-        {saveButton(t('Save'))}
-      </>
-    );
-  else if (step === 'config')
-    footer = (
-      <>
-        <StyledFooterButton
-          key="back"
-          buttonStyle="secondary"
-          // A save in flight finishes on the step it started from.
-          disabled={saving}
-          onClick={handleBack}
-        >
-          {t('Back')}
-        </StyledFooterButton>
-        {saveButton(t('Connect'))}
-      </>
-    );
+  const pieces = (): Pick<SemanticLayerSteps, 'header' | 'body' | 'footer'> => {
+    switch (view) {
+      case 'connected':
+        return {
+          header: stepHeader(
+            3,
+            t('Semantic layer connected'),
+            t('Add semantic views to chart its metrics and dimensions.'),
+          ),
+          body: finish,
+          footer: (
+            <>
+              <StyledFooterButton
+                key="back"
+                buttonStyle="secondary"
+                disabled={loading || saving}
+                onClick={editCreated}
+              >
+                {t('Back')}
+              </StyledFooterButton>
+              <StyledFooterButton
+                key="finish"
+                buttonStyle="primary"
+                disabled={loading}
+                onClick={() =>
+                  created && onFinish ? onFinish(created.uuid) : onHide()
+                }
+              >
+                {t('Finish')}
+              </StyledFooterButton>
+            </>
+          ),
+        };
+      case 'edit':
+        return {
+          header: (
+            <StyledFormHeader>
+              <EditHeaderTitle>{provider?.name}</EditHeaderTitle>
+              <EditHeaderSubtitle>{name}</EditHeaderSubtitle>
+            </StyledFormHeader>
+          ),
+          body: form,
+          footer: (
+            <>
+              <StyledFooterButton
+                key="close"
+                buttonStyle="secondary"
+                onClick={onHide}
+              >
+                {t('Close')}
+              </StyledFooterButton>
+              {saveButton(t('Save'))}
+            </>
+          ),
+        };
+      case 'create':
+        return {
+          header: stepHeader(
+            2,
+            t('Enter your %(provider)s connection details', {
+              provider: provider ? providerLabel(provider) : '',
+            }),
+            docsUrl && (
+              <a href={docsUrl} target="_blank" rel="noopener noreferrer">
+                {t('Semantic layer setup guide')}
+              </a>
+            ),
+          ),
+          body: form,
+          footer: (
+            <>
+              <StyledFooterButton
+                key="back"
+                buttonStyle="secondary"
+                // A save in flight finishes on the step it started from.
+                disabled={saving}
+                onClick={handleBack}
+              >
+                {t('Back')}
+              </StyledFooterButton>
+              {saveButton(t('Connect'))}
+            </>
+          ),
+        };
+      default:
+        // The host renders the picker itself.
+        return { header: null, body: null, footer: null };
+    }
+  };
+  const { header, body, footer } = pieces();
 
   const reloadMetadata = (
     <StepContent>
@@ -322,14 +322,23 @@ export default function semanticLayerSteps(
   );
 
   return {
-    active: isEditMode || step !== 'type' || loading,
-    title: isEditMode
-      ? t('Edit semantic layer')
-      : t('Connect a semantic layer'),
-    header,
-    body,
+    active: view !== 'picker' || loading,
+    title:
+      view === 'edit'
+        ? t('Edit semantic layer')
+        : t('Connect a semantic layer'),
+    // While a request loads, the step shows a spinner and keeps its footer.
+    header: loading ? null : header,
+    body: loading ? (
+      <Flex justify="center" align="center" style={{ minHeight: 200 }}>
+        <Loading position="normal" />
+      </Flex>
+    ) : (
+      body
+    ),
     footer,
+    // Once the edit form has loaded, like Edit database.
     advanced:
-      isEditMode && !loading && step === 'config' ? reloadMetadata : null,
+      view === 'edit' && !loading && configSchema ? reloadMetadata : null,
   };
 }
