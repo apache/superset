@@ -49,6 +49,7 @@ from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
 )
+from superset.commands.security.utils import raise_for_datasource_access
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
@@ -58,6 +59,7 @@ from superset.connectors.sqla.partition_mapping import (
 )
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.daos.dataset import DatasetDAO
+from superset.daos.security import RLSDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.models.helpers import (
@@ -549,11 +551,18 @@ def import_dataset(
 
     :raises ImportFailedError: if a named rule does not exist, or the user may
         not change row level security rules
+    :raises RLSDatasourceForbiddenError: if the user cannot access the dataset
+        or the tables a rule it is added to already applies to
     """
     rls_filters = _find_rls_filters(config, ignore_permissions)
     dataset = _import_dataset(config, overwrite, force_data, ignore_permissions)
     for rls_filter in rls_filters:
         if dataset not in rls_filter.tables:
+            if not ignore_permissions:
+                # The same checks as adding a table to the rule through the RLS
+                # API. An existing dataset matched without ``overwrite`` is
+                # returned without any access check of its own.
+                raise_for_datasource_access([dataset, *RLSDAO.get_tables(rls_filter)])
             rls_filter.tables.append(dataset)
     return dataset
 
