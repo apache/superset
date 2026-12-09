@@ -120,14 +120,25 @@ export const getIntervalBoundsAndColors = (
 
 const CENTER_Y_PERCENT = 55;
 
-const getMaxDownwardFactor = (startAngle: number, endAngle: number): number => {
-  const start = Number(startAngle);
-  const end = Number(endAngle);
+const parseAngle = (angle: number | string | null | undefined): number => {
+  if (angle == null || (typeof angle === 'string' && angle.trim() === '')) {
+    return NaN;
+  }
+  return Number(angle);
+};
+
+const getMaxDownwardFactor = (
+  startAngle: number | string | null | undefined,
+  endAngle: number | string | null | undefined,
+): number => {
+  const start = parseAngle(startAngle);
+  const end = parseAngle(endAngle);
   if (!Number.isFinite(start) || !Number.isFinite(end)) {
     return 1;
   }
   // ECharts Gauge sweeps clockwise by default from startAngle down to effectiveEnd.
-  const effectiveEnd = end <= start ? end : end - 360;
+  const effectiveEnd =
+    end <= start ? end : end - 360 * Math.ceil((end - start) / 360);
   const crossesBottom =
     Math.ceil((effectiveEnd - 270) / 360) <= Math.floor((start - 270) / 360);
   if (crossesBottom) {

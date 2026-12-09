@@ -1215,6 +1215,65 @@ describe('Gauge radius and Outer Margin when showAxisLabel is toggled', () => {
 
     expect(series.radius).toBe(290);
   });
+
+  test('falls back conservatively to bottom-clearance cap for blank or null TextControl angles', () => {
+    const blankSeries = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: '' as unknown as number,
+      endAngle: 0,
+    });
+    const nullSeries = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: null as unknown as number,
+      endAngle: 0,
+    });
+
+    expect(blankSeries.radius).toBe(260);
+    expect(nullSeries.radius).toBe(260);
+  });
+
+  test('caps radius to bottom edge for multi-turn wrap (0 to 400) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 0,
+      endAngle: 400,
+    });
+
+    expect(series.radius).toBe(260);
+  });
+
+  test('caps radius to bottom edge for single-turn clockwise wrap (45 to 135) when showAxisLabel is false', () => {
+    const series = getGaugeSeries({
+      showAxisLabel: false,
+      showSplitLine: false,
+      showAxisTick: false,
+      startAngle: 45,
+      endAngle: 135,
+    });
+
+    expect(series.radius).toBe(260);
+  });
+
+  test('remains width-bound for bottom-crossing arc (270 to -90) in a portrait container when showAxisLabel is false', () => {
+    const series = getGaugeSeries(
+      {
+        showAxisLabel: false,
+        showSplitLine: false,
+        showAxisTick: false,
+        startAngle: 270,
+        endAngle: -90,
+      },
+      { width: 300, height: 600 },
+    );
+
+    expect(series.radius).toBe(140);
+  });
 });
 
 describe('getIntervalBoundsAndColors', () => {
