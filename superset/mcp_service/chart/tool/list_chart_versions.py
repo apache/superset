@@ -62,7 +62,7 @@ async def list_chart_versions(
         "Listing chart versions: identifier=%s page=%s"
         % (request.identifier, request.page)
     )
-    response = list_object_versions(
+    response: VersionListResponse = list_object_versions(
         chart_versions(), request.identifier, request.page, request.page_size
     )
     if response.permission_denied:

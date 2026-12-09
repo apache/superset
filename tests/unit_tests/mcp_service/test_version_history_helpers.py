@@ -18,7 +18,7 @@
 """Pure tests for the version-history summariser used by the MCP tools."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 import pytest
@@ -29,6 +29,13 @@ from superset.mcp_service.version_history import (
     MAX_VALUE_CHARS,
     summarise_versions,
 )
+
+if TYPE_CHECKING:
+    from superset.mcp_service.common.version_schemas import (
+        VersionChange,
+        VersionSummary,
+    )
+    from superset.mcp_service.version_history import VersionPage
 
 
 def _uuid(n: int) -> UUID:
@@ -69,7 +76,7 @@ def _rows(count: int) -> list[dict[str, Any]]:
 
 
 def test_versions_are_listed_newest_first() -> None:
-    page = summarise_versions(_rows(3), page=1, page_size=20)
+    page: VersionPage = summarise_versions(_rows(3), page=1, page_size=20)
 
     assert [v.version_number for v in page.versions] == [2, 1, 0]
     assert page.total_count == 3
@@ -77,15 +84,15 @@ def test_versions_are_listed_newest_first() -> None:
 
 
 def test_only_the_newest_version_is_current() -> None:
-    page = summarise_versions(_rows(3), page=1, page_size=20)
+    page: VersionPage = summarise_versions(_rows(3), page=1, page_size=20)
 
     assert [v.is_current for v in page.versions] == [True, False, False]
 
 
 def test_second_page_continues_with_older_versions() -> None:
-    first = summarise_versions(_rows(5), page=1, page_size=2)
-    second = summarise_versions(_rows(5), page=2, page_size=2)
-    last = summarise_versions(_rows(5), page=3, page_size=2)
+    first: VersionPage = summarise_versions(_rows(5), page=1, page_size=2)
+    second: VersionPage = summarise_versions(_rows(5), page=2, page_size=2)
+    last: VersionPage = summarise_versions(_rows(5), page=3, page_size=2)
 
     assert [v.version_number for v in first.versions] == [4, 3]
     assert first.has_more is True
@@ -97,14 +104,16 @@ def test_second_page_continues_with_older_versions() -> None:
 
 
 def test_page_past_the_end_is_empty() -> None:
-    page = summarise_versions(_rows(2), page=3, page_size=2)
+    page: VersionPage = summarise_versions(_rows(2), page=3, page_size=2)
 
     assert page.versions == []
     assert page.has_more is False
 
 
 def test_page_size_is_capped() -> None:
-    page = summarise_versions(_rows(MAX_PAGE_SIZE + 10), page=1, page_size=500)
+    page: VersionPage = summarise_versions(
+        _rows(MAX_PAGE_SIZE + 10), page=1, page_size=500
+    )
 
     assert MAX_PAGE_SIZE == 50
     assert len(page.versions) == MAX_PAGE_SIZE
@@ -112,7 +121,7 @@ def test_page_size_is_capped() -> None:
 
 
 def test_previous_version_uuid_crosses_a_page_boundary() -> None:
-    page = summarise_versions(_rows(4), page=1, page_size=2)
+    page: VersionPage = summarise_versions(_rows(4), page=1, page_size=2)
 
     # Newest-first page holds versions 3 and 2; version 2's predecessor (1)
     # is on the next page but must still be named.
@@ -121,33 +130,41 @@ def test_previous_version_uuid_crosses_a_page_boundary() -> None:
 
 
 def test_oldest_version_has_no_previous() -> None:
-    page = summarise_versions(_rows(2), page=1, page_size=20)
+    page: VersionPage = summarise_versions(_rows(2), page=1, page_size=20)
 
     assert page.versions[-1].previous_version_uuid is None
 
 
 def test_changes_are_capped_and_counted() -> None:
-    changes = [_change(f"p{i}", i, i + 1) for i in range(MAX_CHANGES_PER_VERSION + 3)]
-    page = summarise_versions([_row(0, changes=changes)], page=1, page_size=20)
+    changes: list[dict[str, Any]] = [
+        _change(f"p{i}", i, i + 1) for i in range(MAX_CHANGES_PER_VERSION + 3)
+    ]
+    page: VersionPage = summarise_versions(
+        [_row(0, changes=changes)], page=1, page_size=20
+    )
 
-    version = page.versions[0]
+    version: VersionSummary = page.versions[0]
     assert MAX_CHANGES_PER_VERSION == 10
     assert len(version.changes) == MAX_CHANGES_PER_VERSION
     assert version.changes_omitted == 3
 
 
 def test_values_are_compact_json() -> None:
-    change = _change("adhoc_filters", "CA", {"op": "IN", "values": [1, 2]})
-    page = summarise_versions([_row(0, changes=[change])], page=1, page_size=20)
+    change: dict[str, Any] = _change(
+        "adhoc_filters", "CA", {"op": "IN", "values": [1, 2]}
+    )
+    page: VersionPage = summarise_versions(
+        [_row(0, changes=[change])], page=1, page_size=20
+    )
 
-    rendered = page.versions[0].changes[0]
+    rendered: VersionChange = page.versions[0].changes[0]
     assert rendered.from_value == '"CA"'
     assert rendered.to_value == '{"op":"IN","values":[1,2]}'
     assert rendered.path == ["params", "adhoc_filters"]
 
 
 def test_null_values_stay_null() -> None:
-    page = summarise_versions(
+    page: VersionPage = summarise_versions(
         [_row(0, changes=[_change("x", None, 1)])], page=1, page_size=20
     )
 
@@ -155,10 +172,12 @@ def test_null_values_stay_null() -> None:
 
 
 def test_long_values_are_truncated_with_an_ellipsis() -> None:
-    change = _change("sql", "a" * 1000, "b")
-    page = summarise_versions([_row(0, changes=[change])], page=1, page_size=20)
+    change: dict[str, Any] = _change("sql", "a" * 1000, "b")
+    page: VersionPage = summarise_versions(
+        [_row(0, changes=[change])], page=1, page_size=20
+    )
 
-    value = page.versions[0].changes[0].from_value
+    value: str | None = page.versions[0].changes[0].from_value
     assert value is not None
     assert len(value) == MAX_VALUE_CHARS
     assert MAX_VALUE_CHARS == 200
@@ -166,17 +185,20 @@ def test_long_values_are_truncated_with_an_ellipsis() -> None:
 
 
 def test_restore_headline_becomes_restored_from() -> None:
-    meta = {
+    meta: dict[str, Any] = {
         "kind": "__meta__",
         "operation": "announce",
         "path": ["__meta__"],
         "from_value": None,
         "to_value": {"version_uuid": str(_uuid(0)), "version_number": 0},
     }
-    rows = [_row(0), _row(1, changes=[meta, _change("viz_type", "bar", "line")])]
-    page = summarise_versions(rows, page=1, page_size=20)
+    rows: list[dict[str, Any]] = [
+        _row(0),
+        _row(1, changes=[meta, _change("viz_type", "bar", "line")]),
+    ]
+    page: VersionPage = summarise_versions(rows, page=1, page_size=20)
 
-    newest = page.versions[0]
+    newest: VersionSummary = page.versions[0]
     assert newest.restored_from is not None
     assert newest.restored_from.version_uuid == str(_uuid(0))
     assert newest.restored_from.version_number == 0
@@ -186,14 +208,16 @@ def test_restore_headline_becomes_restored_from() -> None:
 
 
 def test_headline_without_restore_payload_is_dropped_not_surfaced() -> None:
-    meta = {
+    meta: dict[str, Any] = {
         "kind": "__meta__",
         "operation": "announce",
         "path": ["__meta__"],
         "from_value": None,
         "to_value": {"source": "import"},
     }
-    page = summarise_versions([_row(0, changes=[meta])], page=1, page_size=20)
+    page: VersionPage = summarise_versions(
+        [_row(0, changes=[meta])], page=1, page_size=20
+    )
 
     assert page.versions[0].restored_from is None
     assert page.versions[0].changes == []
@@ -211,29 +235,31 @@ def test_headline_without_restore_payload_is_dropped_not_surfaced() -> None:
 def test_changed_by_is_a_display_name_only(
     changed_by: dict[str, Any] | None, expected: str | None
 ) -> None:
-    page = summarise_versions([_row(0, changed_by=changed_by)], page=1, page_size=20)
+    page: VersionPage = summarise_versions(
+        [_row(0, changed_by=changed_by)], page=1, page_size=20
+    )
 
     assert page.versions[0].changed_by == expected
 
 
 def test_version_fields_are_carried_over() -> None:
-    page = summarise_versions(
+    page: VersionPage = summarise_versions(
         [_row(0, operation_type="baseline")], page=1, page_size=20
     )
 
-    version = page.versions[0]
+    version: VersionSummary = page.versions[0]
     assert version.version_uuid == str(_uuid(0))
     assert version.operation_type == "baseline"
     assert version.issued_at == datetime(2026, 12, 1, 12, 0)
 
 
 def test_redaction_keeps_only_the_kind_and_operation() -> None:
-    change = _change("adhoc_filters", "CA", "US")
-    page = summarise_versions(
+    change: dict[str, Any] = _change("adhoc_filters", "CA", "US")
+    page: VersionPage = summarise_versions(
         [_row(0, changes=[change])], page=1, page_size=20, redact_data_model=True
     )
 
-    rendered = page.versions[0].changes[0]
+    rendered: VersionChange = page.versions[0].changes[0]
     assert rendered.kind == "field"
     assert rendered.operation == "edit"
     assert rendered.path == []
@@ -242,14 +268,14 @@ def test_redaction_keeps_only_the_kind_and_operation() -> None:
 
 
 def test_redaction_drops_user_written_layout_ids_from_paths() -> None:
-    change = {
+    change: dict[str, Any] = {
         "kind": "chart",
         "operation": "add",
         "path": ["private_dataset.salary_column", "children"],
         "from_value": None,
         "to_value": "CHART-1",
     }
-    page = summarise_versions(
+    page: VersionPage = summarise_versions(
         [_row(0, changes=[change])], page=1, page_size=20, redact_data_model=True
     )
 

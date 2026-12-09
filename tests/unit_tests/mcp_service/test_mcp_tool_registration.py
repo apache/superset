@@ -975,7 +975,7 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
     assert set(re.findall(r"`(list_\w+)`", statement[1])) == supported
 
 
-VERSION_HISTORY_TOOLS = {
+VERSION_HISTORY_TOOLS: set[str] = {
     "list_chart_versions",
     "list_dashboard_versions",
     "restore_chart_version",
@@ -992,10 +992,10 @@ async def test_version_history_tools_are_registered_and_closed_to_guests() -> No
         MCP_GUEST_ALLOWED_TOOLS,
     )
 
-    names = {tool.name for tool in await mcp.list_tools()}
+    names: set[str] = {tool.name for tool in await mcp.list_tools()}
     assert VERSION_HISTORY_TOOLS <= names
     assert VERSION_HISTORY_TOOLS.isdisjoint(MCP_GUEST_ALLOWED_TOOLS)
     assert VERSION_HISTORY_TOOLS <= set(MCP_CACHE_CONFIG["excluded_tools"])
-    instructions = get_default_instructions()
+    instructions: str = get_default_instructions()
     for name in VERSION_HISTORY_TOOLS:
         assert name in instructions

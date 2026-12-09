@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TYPE_CHECKING
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -59,14 +59,18 @@ from superset.mcp_service.common.version_schemas import (
 from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.utils import json
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from superset.versioning.api_helpers import EntityVersionInfo
+    from superset.versioning.restore import RestoreResult
 
-MAX_PAGE_SIZE = 50
-MAX_CHANGES_PER_VERSION = 10
-MAX_VALUE_CHARS = 200
-_ELLIPSIS = "…"
-_META_KIND = "__meta__"
-_MAX_ECHOED_IDENTIFIER_CHARS = 200
+logger: logging.Logger = logging.getLogger(__name__)
+
+MAX_PAGE_SIZE: int = 50
+MAX_CHANGES_PER_VERSION: int = 10
+MAX_VALUE_CHARS: int = 200
+_ELLIPSIS: str = "…"
+_META_KIND: str = "__meta__"
+_MAX_ECHOED_IDENTIFIER_CHARS: int = 200
 
 
 @dataclass(frozen=True)
@@ -190,9 +194,9 @@ def resolve_editable(obj: VersionedObject, identifier: int | str) -> Refusal | A
     """
     from superset import security_manager
 
-    display_id = str(identifier)[:_MAX_ECHOED_IDENTIFIER_CHARS]
+    display_id: str = str(identifier)[:_MAX_ECHOED_IDENTIFIER_CHARS]
     try:
-        entity = obj.dao.find_by_id_or_uuid(str(identifier))
+        entity: Any = obj.dao.find_by_id_or_uuid(str(identifier))
         if entity is None:
             return Refusal(
                 "NotFound", f"No {obj.noun} found with identifier: {display_id}."
@@ -215,6 +219,7 @@ def resolve_editable(obj: VersionedObject, identifier: int | str) -> Refusal | A
 
 
 def _gate_and_resolve(obj: VersionedObject, identifier: int | str) -> Refusal | Any:
+    refusal: Refusal | None
     if refusal := version_history_gate():
         return refusal
     return resolve_editable(obj, identifier)
@@ -236,7 +241,7 @@ class VersionPage(NamedTuple):
 def _compact(value: Any) -> str | None:
     if value is None:
         return None
-    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    text: str = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
     if len(text) > MAX_VALUE_CHARS:
         return text[: MAX_VALUE_CHARS - len(_ELLIPSIS)] + _ELLIPSIS
     return text
@@ -245,17 +250,17 @@ def _compact(value: Any) -> str | None:
 def _display_name(changed_by: dict[str, Any] | None) -> str | None:
     if not changed_by:
         return None
-    first = changed_by.get("first_name") or ""
-    last = changed_by.get("last_name") or ""
+    first: str = changed_by.get("first_name") or ""
+    last: str = changed_by.get("last_name") or ""
     return f"{first} {last}".strip() or None
 
 
 def _restored_from(record: dict[str, Any]) -> VersionRef | None:
-    payload = record.get("to_value")
+    payload: object = record.get("to_value")
     if not isinstance(payload, dict):
         return None
-    version_uuid = payload.get("version_uuid")
-    version_number = payload.get("version_number")
+    version_uuid: object = payload.get("version_uuid")
+    version_number: object = payload.get("version_number")
     if version_uuid is None or not isinstance(version_number, int):
         return None
     return VersionRef(version_uuid=str(version_uuid), version_number=version_number)
@@ -276,7 +281,7 @@ def _change(record: dict[str, Any], redact_data_model: bool) -> VersionChange:
     operation, failing closed for every change. The path goes too: even its
     first segment can be user-written (a dashboard layout component id).
     """
-    path = _path(record.get("path"))
+    path: list[str | int] = _path(record.get("path"))
     return VersionChange(
         kind=record.get("kind") or "field",
         operation=record.get("operation") or "edit",
@@ -333,10 +338,12 @@ def summarise_versions(
     """
     page = max(1, page)
     page_size = max(1, min(page_size, MAX_PAGE_SIZE))
-    total = len(rows)
-    start = (page - 1) * page_size
-    newest_first = range(total - 1 - start, max(-1, total - 1 - start - page_size), -1)
-    versions = [
+    total: int = len(rows)
+    start: int = (page - 1) * page_size
+    newest_first: range = range(
+        total - 1 - start, max(-1, total - 1 - start - page_size), -1
+    )
+    versions: list[VersionSummary] = [
         _summarise(
             rows[index],
             str(rows[index - 1]["version_uuid"]) if index > 0 else None,
@@ -360,13 +367,15 @@ def list_object_versions(
     """List one page of an object's versions for an editor."""
     from superset.daos.version import VersionDAO
 
-    resolved = _gate_and_resolve(obj, identifier)
+    resolved: Refusal | Any = _gate_and_resolve(obj, identifier)
     if isinstance(resolved, Refusal):
         return resolved.list_response()
-    entity = resolved
+    entity: Any = resolved
 
     try:
-        rows = VersionDAO.list_versions(obj.model_cls, entity.uuid, entity=entity)
+        rows: list[dict[str, Any]] | None = VersionDAO.list_versions(
+            obj.model_cls, entity.uuid, entity=entity
+        )
     except SQLAlchemyError:
         _rollback()
         logger.exception("Version list failed for %s id=%s", obj.noun, entity.id)
@@ -377,10 +386,12 @@ def list_object_versions(
         )
     from superset.mcp_service.privacy import user_can_view_data_model_metadata
 
-    redact = not user_can_view_data_model_metadata()
+    redact: bool = not user_can_view_data_model_metadata()
     # ``None`` only means "no entity", and the entity is passed in.
-    result = summarise_versions(rows or [], page, page_size, redact_data_model=redact)
-    message = None
+    result: VersionPage = summarise_versions(
+        rows or [], page, page_size, redact_data_model=redact
+    )
+    message: str | None = None
     if redact:
         message = (
             "Change values and field details are hidden because your role "
@@ -426,7 +437,7 @@ def _chart_ids_on(dashboard_id: int) -> set[int]:
 def _membership_message(
     removed: list[int], reattached: list[int], skipped: list[int]
 ) -> str:
-    text = f" {len(removed)} chart(s) removed, {len(reattached)} re-attached"
+    text: str = f" {len(removed)} chart(s) removed, {len(reattached)} re-attached"
     if skipped:
         text += (
             f"; {len(skipped)} chart(s) from that version no longer exist or are "
@@ -463,7 +474,7 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
         )
-    refused = (
+    refused: tuple[type[Exception], ...] = (
         MissingDatasourceError,
         PrunedChildHistoryError,
         RecycledChildIdentityError,
@@ -472,7 +483,7 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
         return None
     # The restore engine writes these messages for users (the REST API
     # returns them too); they carry no database or driver text.
-    user_message = str(ex)
+    user_message: str = str(ex)
     if isinstance(ex, ChartPurgedDuringRestoreError):
         return Refusal("RetryableConflict", user_message, retryable=True)
     return Refusal("RestoreRefused", user_message)
@@ -499,7 +510,7 @@ def _plan_restore(
     from superset.daos.version import VersionDAO
     from superset.versioning.utils import capture_enabled
 
-    noun = obj.noun
+    noun: str = obj.noun
     try:
         target_uuid: UUID | None = UUID(str(version_uuid))
     except ValueError:
@@ -511,7 +522,7 @@ def _plan_restore(
                 "Version history is read-only while change capture is off; "
                 "versions cannot be restored right now.",
             )
-        target = (
+        target: tuple[int, int] | None = (
             VersionDAO.resolve_version(
                 obj.model_cls, entity.uuid, target_uuid, entity=entity
             )
@@ -519,24 +530,28 @@ def _plan_restore(
             else None
         )
         if target is None or target_uuid is None:
-            echoed = str(version_uuid)[:_MAX_ECHOED_IDENTIFIER_CHARS]
+            echoed: str = str(version_uuid)[:_MAX_ECHOED_IDENTIFIER_CHARS]
             return Refusal(
                 "VersionNotFound",
                 f"Version {echoed} was not found for {noun} id={entity.id}. "
                 f"Use a version_uuid from {obj.list_tool}.",
             )
+        target_number: int
+        target_transaction: int
         target_number, target_transaction = target
-        live_transaction = VersionDAO.current_live_transaction_id(
+        live_transaction: int | None = VersionDAO.current_live_transaction_id(
             obj.model_cls, entity.id, entity.uuid
         )
-        name_before = getattr(entity, obj.name_attr)
+        name_before: str | None = getattr(entity, obj.name_attr)
         if live_transaction == target_transaction:
             return Refusal(
                 "AlreadyCurrent",
                 f"Version {target_number} is already the current version of "
                 f"{noun} '{name_before}'; nothing was changed.",
             )
-        members_before = _chart_ids_on(entity.id) if obj.tracks_membership else set()
+        members_before: set[int] = (
+            _chart_ids_on(entity.id) if obj.tracks_membership else set()
+        )
     except SQLAlchemyError:
         _rollback()
         logger.exception("Pre-restore read failed for %s id=%s", noun, entity.id)
@@ -564,13 +579,13 @@ def _describe_committed_restore(
     # pylint: disable=import-outside-toplevel
     from superset.versioning.api_helpers import current_entity_version_info
 
-    entity_id = response.object_id
+    entity_id: int | None = response.object_id
     response.object_name = plan.name_before
     try:
         response.object_name = getattr(result.entity, obj.name_attr, None) or (
             plan.name_before
         )
-        info = current_entity_version_info(
+        info: EntityVersionInfo = current_entity_version_info(
             obj.model_cls, entity_id, UUID(str(response.object_uuid))
         )
         if info.version_uuid is not None and info.version is not None:
@@ -578,11 +593,11 @@ def _describe_committed_restore(
                 version_uuid=info.version_uuid, version_number=info.version
             )
         if obj.tracks_membership and entity_id is not None:
-            members_after = _chart_ids_on(entity_id)
+            members_after: set[int] = _chart_ids_on(entity_id)
             response.removed_chart_ids = sorted(plan.members_before - members_after)
             response.reattached_chart_ids = sorted(members_after - plan.members_before)
             response.skipped_chart_ids = sorted(result.skipped_slice_ids)
-        detail = ""
+        detail: str = ""
         if response.skipped_chart_ids is not None:
             detail = _membership_message(
                 response.removed_chart_ids or [],
@@ -607,19 +622,19 @@ def restore_object_version(
     # pylint: disable=import-outside-toplevel
     from superset.extensions import event_logger
 
-    resolved = _gate_and_resolve(obj, identifier)
+    resolved: Refusal | Any = _gate_and_resolve(obj, identifier)
     if isinstance(resolved, Refusal):
         return resolved.restore_response()
-    entity = resolved
+    entity: Any = resolved
     identity: dict[str, Any] = {
         "object_id": entity.id,
         "object_uuid": str(entity.uuid),
     }
 
-    plan = _plan_restore(obj, entity, version_uuid)
+    plan: _RestorePlan | Refusal = _plan_restore(obj, entity, version_uuid)
     if isinstance(plan, Refusal):
         return plan.restore_response(**identity)
-    restored_to = VersionRef(
+    restored_to: VersionRef = VersionRef(
         version_uuid=str(plan.target_uuid), version_number=plan.target_number
     )
 
@@ -631,8 +646,9 @@ def restore_object_version(
         action=f"mcp.restore_{obj.noun}_version", best_effort=True
     ):
         try:
-            result = obj.command_cls(entity.uuid, plan.target_uuid).run()
+            result: RestoreResult = obj.command_cls(entity.uuid, plan.target_uuid).run()
         except Exception as ex:  # pylint: disable=broad-except
+            refusal: Refusal | None
             if refusal := _restore_refusal(obj, ex):
                 return refusal.restore_response(**identity, restored_to=restored_to)
             _rollback()
@@ -646,5 +662,7 @@ def restore_object_version(
                 **identity,
             )
 
-    response = RestoreVersionResponse(success=True, **identity, restored_to=restored_to)
+    response: RestoreVersionResponse = RestoreVersionResponse(
+        success=True, **identity, restored_to=restored_to
+    )
     return _describe_committed_restore(obj, response, plan, result)

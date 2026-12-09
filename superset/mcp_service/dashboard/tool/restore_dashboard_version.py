@@ -65,7 +65,7 @@ async def restore_dashboard_version(
         "Restoring dashboard version: identifier=%s version_uuid=%s"
         % (request.identifier, request.version_uuid)
     )
-    response = restore_object_version(
+    response: RestoreVersionResponse = restore_object_version(
         dashboard_versions(), request.identifier, request.version_uuid
     )
     if response.permission_denied:

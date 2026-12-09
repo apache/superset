@@ -65,7 +65,7 @@ async def list_dashboard_versions(
         "Listing dashboard versions: identifier=%s page=%s"
         % (request.identifier, request.page)
     )
-    response = list_object_versions(
+    response: VersionListResponse = list_object_versions(
         dashboard_versions(), request.identifier, request.page, request.page_size
     )
     if response.permission_denied:

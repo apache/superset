@@ -19,7 +19,7 @@
 
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -29,14 +29,17 @@ from fastmcp import Client
 from superset.mcp_service.app import mcp
 from tests.unit_tests.mcp_service.conftest import regular_user
 
-_FIND = "superset.daos.chart.ChartDAO.find_by_id_or_uuid"
-_LIST = "superset.daos.version.VersionDAO.list_versions"
-_FLAG = "superset.mcp_service.version_history.is_feature_enabled"
-_IS_EDITOR = "superset.security_manager.is_editor"
-_IS_GUEST = "superset.security_manager.is_guest_user"
-_DATA_MODEL = "superset.mcp_service.privacy.user_can_view_data_model_metadata"
+if TYPE_CHECKING:
+    from fastmcp.client.client import CallToolResult
 
-_UUID = UUID("11111111-2222-3333-4444-555555555555")
+_FIND: str = "superset.daos.chart.ChartDAO.find_by_id_or_uuid"
+_LIST: str = "superset.daos.version.VersionDAO.list_versions"
+_FLAG: str = "superset.mcp_service.version_history.is_feature_enabled"
+_IS_EDITOR: str = "superset.security_manager.is_editor"
+_IS_GUEST: str = "superset.security_manager.is_guest_user"
+_DATA_MODEL: str = "superset.mcp_service.privacy.user_can_view_data_model_metadata"
+
+_UUID: UUID = UUID("11111111-2222-3333-4444-555555555555")
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +67,7 @@ def gates() -> Iterator[dict[str, Mock]]:
 
 
 def _chart() -> Mock:
-    chart = Mock()
+    chart: Mock = Mock()
     chart.id = 10
     chart.uuid = _UUID
     chart.slice_name = "Revenue by region"
@@ -93,7 +96,9 @@ def _row(n: int) -> dict[str, Any]:
 
 async def _call(request: dict[str, Any]) -> dict[str, Any]:
     async with Client(mcp) as client:
-        result = await client.call_tool("list_chart_versions", {"request": request})
+        result: CallToolResult = await client.call_tool(
+            "list_chart_versions", {"request": request}
+        )
     return result.structured_content
 
 
@@ -103,14 +108,14 @@ async def test_editor_gets_newest_first_history(gates: dict[str, Mock]) -> None:
         patch(_FIND, return_value=_chart()),
         patch(_LIST, return_value=[_row(0), _row(1)]) as list_versions,
     ):
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is True
     assert content["object_id"] == 10
     assert content["object_uuid"] == str(_UUID)
     assert content["object_name"] == "Revenue by region"
     assert content["total_count"] == 2
-    newest = content["versions"][0]
+    newest: dict[str, Any] = content["versions"][0]
     assert newest["version_number"] == 1
     assert newest["is_current"] is True
     assert newest["changed_by"] == "Jane Doe"
@@ -127,7 +132,7 @@ async def test_lookup_by_uuid_uses_rbac_filtered_dao(gates: dict[str, Mock]) -> 
         patch(_FIND, return_value=_chart()) as find,
         patch(_LIST, return_value=[_row(0)]),
     ):
-        content = await _call({"identifier": str(_UUID)})
+        content: dict[str, Any] = await _call({"identifier": str(_UUID)})
 
     assert content["success"] is True
     # No bypass flags: soft-deleted and RBAC-hidden charts are out of scope.
@@ -139,7 +144,7 @@ async def test_empty_history_explains_when_versions_appear(
     gates: dict[str, Mock],
 ) -> None:
     with patch(_FIND, return_value=_chart()), patch(_LIST, return_value=[]):
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is True
     assert content["total_count"] == 0
@@ -156,7 +161,7 @@ async def test_viewer_who_is_not_editor_is_refused_without_history(
         patch(_FIND, return_value=_chart()),
         patch(_LIST) as list_versions,
     ):
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "Forbidden"
@@ -170,7 +175,7 @@ async def test_viewer_who_is_not_editor_is_refused_without_history(
 @pytest.mark.asyncio
 async def test_hidden_or_missing_chart_is_not_found(gates: dict[str, Mock]) -> None:
     with patch(_FIND, return_value=None) as find, patch(_LIST) as list_versions:
-        content = await _call({"identifier": 999})
+        content: dict[str, Any] = await _call({"identifier": 999})
 
     assert content["success"] is False
     assert content["error_type"] == "NotFound"
@@ -184,7 +189,7 @@ async def test_hidden_or_missing_chart_is_not_found(gates: dict[str, Mock]) -> N
 async def test_guest_is_refused_before_any_lookup(gates: dict[str, Mock]) -> None:
     gates["guest"].return_value = True
     with patch(_FIND) as find:
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "GuestNotAllowed"
@@ -195,7 +200,7 @@ async def test_guest_is_refused_before_any_lookup(gates: dict[str, Mock]) -> Non
 async def test_flag_off_is_refused_before_any_lookup(gates: dict[str, Mock]) -> None:
     gates["flag"].return_value = False
     with patch(_FIND) as find:
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "VersionHistoryDisabled"
@@ -214,7 +219,7 @@ async def test_database_error_during_lookup_is_reported(
         patch(_FIND, side_effect=OperationalError("x", {}, Exception("boom"))),
         patch("superset.db.session.rollback") as rollback,
     ):
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "LookupFailed"
@@ -224,9 +229,11 @@ async def test_database_error_during_lookup_is_reported(
 
 @pytest.mark.asyncio
 async def test_paging_is_passed_through(gates: dict[str, Mock]) -> None:
-    rows = [_row(n) for n in range(5)]
+    rows: list[dict[str, Any]] = [_row(n) for n in range(5)]
     with patch(_FIND, return_value=_chart()), patch(_LIST, return_value=rows):
-        content = await _call({"identifier": 10, "page": 2, "page_size": 2})
+        content: dict[str, Any] = await _call(
+            {"identifier": 10, "page": 2, "page_size": 2}
+        )
 
     assert [v["version_number"] for v in content["versions"]] == [2, 1]
     assert content["page"] == 2
@@ -252,9 +259,9 @@ async def test_values_are_hidden_without_data_model_access(
 ) -> None:
     gates["data_model"].return_value = False
     with patch(_FIND, return_value=_chart()), patch(_LIST, return_value=[_row(0)]):
-        content = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call({"identifier": 10})
 
-    change = content["versions"][0]["changes"][0]
+    change: dict[str, Any] = content["versions"][0]["changes"][0]
     assert content["success"] is True
     assert change["path"] == []
     assert change["from_value"] is None

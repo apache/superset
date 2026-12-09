@@ -18,7 +18,7 @@
 """Unit tests for the restore_dashboard_version MCP tool."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
@@ -39,21 +39,26 @@ from superset.versioning.restore import (
 )
 from tests.unit_tests.mcp_service.conftest import regular_user
 
-_FIND = "superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid"
-_FLAG = "superset.mcp_service.version_history.is_feature_enabled"
-_IS_EDITOR = "superset.security_manager.is_editor"
-_IS_GUEST = "superset.security_manager.is_guest_user"
-_CAPTURE = "superset.versioning.utils.capture_enabled"
-_RESOLVE = "superset.daos.version.VersionDAO.resolve_version"
-_LIVE = "superset.daos.version.VersionDAO.current_live_transaction_id"
-_COMMAND = "superset.commands.dashboard.restore_version.RestoreDashboardVersionCommand"
-_VERSION_INFO = "superset.versioning.api_helpers.current_entity_version_info"
-_MEMBERS = "superset.mcp_service.version_history._chart_ids_on"
-_ROLLBACK = "superset.mcp_service.version_history._rollback"
+if TYPE_CHECKING:
+    from fastmcp.client.client import CallToolResult
 
-_DASHBOARD_UUID = UUID("11111111-2222-3333-4444-555555555555")
-_TARGET = UUID("aaaaaaaa-0000-0000-0000-000000000003")
-_NEW = "bbbbbbbb-0000-0000-0000-000000000007"
+_FIND: str = "superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid"
+_FLAG: str = "superset.mcp_service.version_history.is_feature_enabled"
+_IS_EDITOR: str = "superset.security_manager.is_editor"
+_IS_GUEST: str = "superset.security_manager.is_guest_user"
+_CAPTURE: str = "superset.versioning.utils.capture_enabled"
+_RESOLVE: str = "superset.daos.version.VersionDAO.resolve_version"
+_LIVE: str = "superset.daos.version.VersionDAO.current_live_transaction_id"
+_COMMAND: str = (
+    "superset.commands.dashboard.restore_version.RestoreDashboardVersionCommand"
+)
+_VERSION_INFO: str = "superset.versioning.api_helpers.current_entity_version_info"
+_MEMBERS: str = "superset.mcp_service.version_history._chart_ids_on"
+_ROLLBACK: str = "superset.mcp_service.version_history._rollback"
+
+_DASHBOARD_UUID: UUID = UUID("11111111-2222-3333-4444-555555555555")
+_TARGET: UUID = UUID("aaaaaaaa-0000-0000-0000-000000000003")
+_NEW: str = "bbbbbbbb-0000-0000-0000-000000000007"
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +69,7 @@ def mock_auth() -> Iterator[Mock]:
 
 
 def _dashboard(title: str = "Sales overview") -> Mock:
-    dashboard = Mock()
+    dashboard: Mock = Mock()
     dashboard.id = 42
     dashboard.uuid = _DASHBOARD_UUID
     dashboard.dashboard_title = title
@@ -79,7 +84,7 @@ def env() -> Iterator[dict[str, Mock]]:
     and 30 are (41 was added after version 3, 30 removed after it). Chart 9
     was in version 3 but no longer exists.
     """
-    command = MagicMock()
+    command: MagicMock = MagicMock()
     command.not_found_exc = DashboardNotFoundError
     command.forbidden_exc = DashboardForbiddenError
     command.failed_exc = DashboardUpdateFailedError
@@ -118,7 +123,7 @@ def env() -> Iterator[dict[str, Mock]]:
 
 async def _call(identifier: Any = 42) -> dict[str, Any]:
     async with Client(mcp) as client:
-        result = await client.call_tool(
+        result: CallToolResult = await client.call_tool(
             "restore_dashboard_version",
             {"request": {"identifier": identifier, "version_uuid": str(_TARGET)}},
         )
@@ -130,7 +135,7 @@ async def test_restore_reports_chart_membership_changes(
     env: dict[str, Mock],
 ) -> None:
     with patch("superset.extensions.event_logger.log_context") as log_context:
-        content = await _call()
+        content: dict[str, Any] = await _call()
 
     assert content["success"] is True
     assert content["object_id"] == 42
@@ -161,7 +166,7 @@ async def test_message_omits_skipped_clause_when_none_skipped(
     )
     env["members"].side_effect = [{12}, {12}]
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["skipped_chart_ids"] == []
     assert content["message"] == (
@@ -174,7 +179,7 @@ async def test_message_omits_skipped_clause_when_none_skipped(
 async def test_viewer_who_is_not_editor_is_refused(env: dict[str, Mock]) -> None:
     env["editor"].return_value = False
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "Forbidden"
     assert content["permission_denied"] is True
@@ -187,7 +192,7 @@ async def test_viewer_who_is_not_editor_is_refused(env: dict[str, Mock]) -> None
 async def test_hidden_dashboard_is_not_found(env: dict[str, Mock]) -> None:
     env["find"].return_value = None
 
-    content = await _call(identifier=str(_DASHBOARD_UUID))
+    content: dict[str, Any] = await _call(identifier=str(_DASHBOARD_UUID))
 
     assert content["error_type"] == "NotFound"
     env["find"].assert_called_once_with(str(_DASHBOARD_UUID))
@@ -211,7 +216,7 @@ async def test_current_version_is_refused_without_writing(
 ) -> None:
     env["live"].return_value = 103
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "AlreadyCurrent"
     env["command"].assert_not_called()
@@ -221,7 +226,7 @@ async def test_current_version_is_refused_without_writing(
 async def test_purge_race_is_retryable(env: dict[str, Mock]) -> None:
     env["command"].return_value.run.side_effect = ChartPurgedDuringRestoreError([5])
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == "RetryableConflict"
@@ -235,7 +240,7 @@ async def test_externally_managed_dashboard_is_forbidden(
 ) -> None:
     env["command"].return_value.run.side_effect = DashboardForbiddenError()
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "Forbidden"
     assert content["permission_denied"] is True
@@ -247,7 +252,7 @@ async def test_membership_read_failure_before_restore_rolls_back(
 ) -> None:
     env["members"].side_effect = OperationalError("x", {}, Exception("boom"))
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "LookupFailed"
     env["rollback"].assert_called_once()

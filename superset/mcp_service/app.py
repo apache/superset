@@ -80,7 +80,7 @@ _SNIPPET_CONNECT_GUIDANCE = (
     "\nWhen you first connect, call get_instance_info to learn the user's identity.\n"
     "Greet them by their first name (from current_user) and offer to help.\n"
 )
-_SNIPPET_VERSION_AUTHOR_EXCEPTION = (
+_SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
     "  user asks about that specific chart's or dashboard's history (only\n"
@@ -132,12 +132,12 @@ def get_default_instructions(
     )
     # Built from the enabled version tools only, so the disabled-tool line
     # filter below never leaves a half-sentence of this privacy exception.
-    _version_tools = "/".join(
+    _version_tools: str = "/".join(
         tool
         for tool in ("list_chart_versions", "list_dashboard_versions")
         if tool not in _disabled
     )
-    _version_author_bullet = (
+    _version_author_bullet: str = (
         _SNIPPET_VERSION_AUTHOR_EXCEPTION.format(tools=_version_tools)
         if _version_tools
         else ""

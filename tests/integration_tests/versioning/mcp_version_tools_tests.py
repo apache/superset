@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import patch
 
 from flask_appbuilder.security.sqla.models import User
@@ -39,6 +40,7 @@ from superset.connectors.sqla.models import SqlaTable
 from superset.mcp_service.common.version_schemas import (
     RestoreVersionResponse,
     VersionListResponse,
+    VersionSummary,
 )
 from superset.mcp_service.version_history import (
     chart_versions,
@@ -53,7 +55,7 @@ from superset.models.slice import Slice
 from superset.utils.core import override_user
 from tests.integration_tests.base_tests import SupersetTestCase
 
-_PREFIX = "mcp_version_tools"
+_PREFIX: str = "mcp_version_tools"
 
 
 class TestMcpVersionTools(SupersetTestCase):
@@ -64,7 +66,7 @@ class TestMcpVersionTools(SupersetTestCase):
     def tearDown(self) -> None:
         db.session.rollback()
         for obj in reversed(self._created):
-            merged = db.session.merge(obj)
+            merged: object = db.session.merge(obj)
             db.session.delete(merged)
         db.session.commit()
         super().tearDown()
@@ -88,7 +90,7 @@ class TestMcpVersionTools(SupersetTestCase):
         return obj
 
     def _dataset(self) -> SqlaTable:
-        database = self._add(
+        database: object = self._add(
             Database(database_name=f"{_PREFIX}_db", sqlalchemy_uri="sqlite://")
         )
         return self._add(  # type: ignore[return-value]
@@ -123,34 +125,38 @@ class TestMcpVersionTools(SupersetTestCase):
 
     def _chart_with_two_edits(self) -> tuple[Slice, str]:
         """A chart saved as v1 then v2; returns it and the v1 version uuid."""
-        chart = self._chart(self._dataset(), f"{_PREFIX} chart")
+        chart: Slice = self._chart(self._dataset(), f"{_PREFIX} chart")
         chart.description = "v1"
         db.session.commit()
         chart.description = "v2"
         db.session.commit()
-        history = self._list(chart_versions, chart.id)
+        history: VersionListResponse = self._list(chart_versions, chart.id)
         assert history.success, history.error
         assert history.versions[0].is_current
-        target = history.versions[1]
+        target: VersionSummary = history.versions[1]
         return chart, target.version_uuid
 
     def test_chart_restore_records_a_restore_version(self) -> None:
+        chart: Slice
+        target_uuid: str
         chart, target_uuid = self._chart_with_two_edits()
-        before = self._list(chart_versions, chart.id)
-        target_number = next(
+        before: VersionListResponse = self._list(chart_versions, chart.id)
+        target_number: int = next(
             v.version_number for v in before.versions if v.version_uuid == target_uuid
         )
 
-        result = self._restore(chart_versions, chart.id, target_uuid)
+        result: RestoreVersionResponse = self._restore(
+            chart_versions, chart.id, target_uuid
+        )
 
         assert result.success, result.error
         assert result.restored_to is not None
         assert result.restored_to.version_number == target_number
         db.session.expire_all()
         assert db.session.get(Slice, chart.id).description == "v1"
-        after = self._list(chart_versions, chart.id)
+        after: VersionListResponse = self._list(chart_versions, chart.id)
         assert after.total_count == before.total_count + 1
-        newest = after.versions[0]
+        newest: VersionSummary = after.versions[0]
         assert newest.restored_from is not None
         assert newest.restored_from.version_uuid == target_uuid
         assert newest.restored_from.version_number == target_number
@@ -158,10 +164,11 @@ class TestMcpVersionTools(SupersetTestCase):
         assert result.new_version.version_uuid == newest.version_uuid
 
     def test_restoring_the_current_version_writes_nothing(self) -> None:
+        chart: Slice
         chart, _ = self._chart_with_two_edits()
-        before = self._list(chart_versions, chart.id)
+        before: VersionListResponse = self._list(chart_versions, chart.id)
 
-        result = self._restore(
+        result: RestoreVersionResponse = self._restore(
             chart_versions, chart.id, before.versions[0].version_uuid
         )
 
@@ -169,43 +176,51 @@ class TestMcpVersionTools(SupersetTestCase):
         assert self._list(chart_versions, chart.id).total_count == before.total_count
 
     def test_capture_off_refuses_the_restore(self) -> None:
+        chart: Slice
+        target_uuid: str
         chart, target_uuid = self._chart_with_two_edits()
 
         with patch("superset.versioning.utils.capture_enabled", return_value=False):
-            result = self._restore(chart_versions, chart.id, target_uuid)
+            result: RestoreVersionResponse = self._restore(
+                chart_versions, chart.id, target_uuid
+            )
 
         assert result.error_type == "CaptureDisabled"
         db.session.expire_all()
         assert db.session.get(Slice, chart.id).description == "v2"
 
     def test_missing_datasource_is_refused_and_nothing_changes(self) -> None:
-        database = self._add(
+        database: object = self._add(
             Database(database_name=f"{_PREFIX}_db", sqlalchemy_uri="sqlite://")
         )
         working: SqlaTable = self._add(  # type: ignore[assignment]
             SqlaTable(table_name=f"{_PREFIX}_working", database=database)
         )
-        doomed = SqlaTable(table_name=f"{_PREFIX}_doomed", database=database)
+        doomed: SqlaTable = SqlaTable(table_name=f"{_PREFIX}_doomed", database=database)
         db.session.add(doomed)
         db.session.commit()
-        chart = self._chart(doomed, f"{_PREFIX} rebound")
+        chart: Slice = self._chart(doomed, f"{_PREFIX} rebound")
         chart.description = "on the doomed dataset"
         db.session.commit()
-        doomed_version = self._list(chart_versions, chart.id).versions[0].version_uuid
+        doomed_version: str = (
+            self._list(chart_versions, chart.id).versions[0].version_uuid
+        )
         chart.datasource_id = working.id
         chart.description = "working"
         db.session.commit()
         db.session.delete(doomed)
         db.session.commit()
-        before = self._list(chart_versions, chart.id)
+        before: VersionListResponse = self._list(chart_versions, chart.id)
 
-        result = self._restore(chart_versions, chart.id, doomed_version)
+        result: RestoreVersionResponse = self._restore(
+            chart_versions, chart.id, doomed_version
+        )
 
         assert result.success is False
         assert result.error_type == "RestoreRefused"
         assert result.error
         db.session.expire_all()
-        restored = db.session.get(Slice, chart.id)
+        restored: Any = db.session.get(Slice, chart.id)
         assert (restored.datasource_type, restored.datasource_id) == (
             "table",
             working.id,
@@ -214,10 +229,10 @@ class TestMcpVersionTools(SupersetTestCase):
         assert self._list(chart_versions, chart.id).total_count == before.total_count
 
     def test_dashboard_restore_reports_chart_membership(self) -> None:
-        dataset = self._dataset()
-        kept = self._chart(dataset, f"{_PREFIX} kept")
-        unlinked = self._chart(dataset, f"{_PREFIX} unlinked later")
-        deleted = Slice(
+        dataset: SqlaTable = self._dataset()
+        kept: Slice = self._chart(dataset, f"{_PREFIX} kept")
+        unlinked: Slice = self._chart(dataset, f"{_PREFIX} unlinked later")
+        deleted: Slice = Slice(
             slice_name=f"{_PREFIX} deleted later",
             datasource_type="table",
             datasource_id=dataset.id,
@@ -232,30 +247,34 @@ class TestMcpVersionTools(SupersetTestCase):
         dashboard.slices = [kept, unlinked, deleted]
         dashboard.dashboard_title = f"{_PREFIX} dashboard v1"
         db.session.commit()
-        target_uuid = (
+        target_uuid: str = (
             self._list(dashboard_versions, dashboard.id).versions[0].version_uuid
         )
 
-        added = self._chart(dataset, f"{_PREFIX} added later")
+        added: Slice = self._chart(dataset, f"{_PREFIX} added later")
         dashboard.slices = [kept, added]
         dashboard.dashboard_title = f"{_PREFIX} dashboard v2"
         db.session.commit()
-        deleted_id = deleted.id
+        deleted_id: int = deleted.id
         db.session.delete(deleted)
         db.session.commit()
 
-        result = self._restore(dashboard_versions, dashboard.id, target_uuid)
+        result: RestoreVersionResponse = self._restore(
+            dashboard_versions, dashboard.id, target_uuid
+        )
 
         assert result.success, result.error
         assert result.removed_chart_ids == [added.id]
         assert result.reattached_chart_ids == [unlinked.id]
         assert result.skipped_chart_ids == [deleted_id]
         assert result.object_name == f"{_PREFIX} dashboard v1"
-        newest = self._list(dashboard_versions, dashboard.id).versions[0]
+        newest: VersionSummary = self._list(dashboard_versions, dashboard.id).versions[
+            0
+        ]
         assert newest.restored_from is not None
         assert newest.restored_from.version_uuid == target_uuid
         db.session.expire_all()
-        restored = db.session.get(Dashboard, dashboard.id)
+        restored: Any = db.session.get(Dashboard, dashboard.id)
         assert {c.id for c in restored.slices} == {kept.id, unlinked.id}
         restored.slices = []
         db.session.commit()
@@ -266,14 +285,24 @@ class TestMcpVersionTools(SupersetTestCase):
         """The real RBAC filter and editorship check, not mocks: Alpha sees
         every chart but edits none it does not own; Gamma has no access to
         this dataset, so the chart reads exactly like a missing id."""
+        chart: Slice
+        target_uuid: str
         chart, target_uuid = self._chart_with_two_edits()
 
         with self._as_user("alpha"):
-            listed = list_object_versions(chart_versions(), chart.id, 1, 20)
-            restored = restore_object_version(chart_versions(), chart.id, target_uuid)
+            listed: VersionListResponse = list_object_versions(
+                chart_versions(), chart.id, 1, 20
+            )
+            restored: Any = restore_object_version(
+                chart_versions(), chart.id, target_uuid
+            )
         with self._as_user("gamma"):
-            hidden = list_object_versions(chart_versions(), chart.id, 1, 20)
-            missing = list_object_versions(chart_versions(), 987654321, 1, 20)
+            hidden: VersionListResponse = list_object_versions(
+                chart_versions(), chart.id, 1, 20
+            )
+            missing: VersionListResponse = list_object_versions(
+                chart_versions(), 987654321, 1, 20
+            )
 
         for refused in (listed, restored):
             assert refused.error_type == "Forbidden"

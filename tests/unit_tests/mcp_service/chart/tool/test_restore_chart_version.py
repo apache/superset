@@ -18,7 +18,7 @@
 """Unit tests for the restore_chart_version MCP tool."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
@@ -42,20 +42,23 @@ from superset.versioning.restore import (
 )
 from tests.unit_tests.mcp_service.conftest import regular_user
 
-_FIND = "superset.daos.chart.ChartDAO.find_by_id_or_uuid"
-_FLAG = "superset.mcp_service.version_history.is_feature_enabled"
-_IS_EDITOR = "superset.security_manager.is_editor"
-_IS_GUEST = "superset.security_manager.is_guest_user"
-_CAPTURE = "superset.versioning.utils.capture_enabled"
-_RESOLVE = "superset.daos.version.VersionDAO.resolve_version"
-_LIVE = "superset.daos.version.VersionDAO.current_live_transaction_id"
-_COMMAND = "superset.commands.chart.restore_version.RestoreChartVersionCommand"
-_VERSION_INFO = "superset.versioning.api_helpers.current_entity_version_info"
-_ROLLBACK = "superset.mcp_service.version_history._rollback"
+if TYPE_CHECKING:
+    from fastmcp.client.client import CallToolResult
 
-_CHART_UUID = UUID("11111111-2222-3333-4444-555555555555")
-_TARGET = UUID("aaaaaaaa-0000-0000-0000-000000000003")
-_NEW = "bbbbbbbb-0000-0000-0000-000000000007"
+_FIND: str = "superset.daos.chart.ChartDAO.find_by_id_or_uuid"
+_FLAG: str = "superset.mcp_service.version_history.is_feature_enabled"
+_IS_EDITOR: str = "superset.security_manager.is_editor"
+_IS_GUEST: str = "superset.security_manager.is_guest_user"
+_CAPTURE: str = "superset.versioning.utils.capture_enabled"
+_RESOLVE: str = "superset.daos.version.VersionDAO.resolve_version"
+_LIVE: str = "superset.daos.version.VersionDAO.current_live_transaction_id"
+_COMMAND: str = "superset.commands.chart.restore_version.RestoreChartVersionCommand"
+_VERSION_INFO: str = "superset.versioning.api_helpers.current_entity_version_info"
+_ROLLBACK: str = "superset.mcp_service.version_history._rollback"
+
+_CHART_UUID: UUID = UUID("11111111-2222-3333-4444-555555555555")
+_TARGET: UUID = UUID("aaaaaaaa-0000-0000-0000-000000000003")
+_NEW: str = "bbbbbbbb-0000-0000-0000-000000000007"
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +69,7 @@ def mock_auth() -> Iterator[Mock]:
 
 
 def _chart() -> Mock:
-    chart = Mock()
+    chart: Mock = Mock()
     chart.id = 10
     chart.uuid = _CHART_UUID
     chart.slice_name = "Revenue by region"
@@ -75,7 +78,7 @@ def _chart() -> Mock:
 
 def _command_cls() -> MagicMock:
     """The command class, keeping its real exception ClassVars."""
-    command = MagicMock()
+    command: MagicMock = MagicMock()
     command.not_found_exc = ChartNotFoundError
     command.forbidden_exc = ChartForbiddenError
     command.failed_exc = ChartUpdateFailedError
@@ -86,7 +89,7 @@ def _command_cls() -> MagicMock:
 @pytest.fixture
 def env() -> Iterator[dict[str, Mock]]:
     """Flag on, editor, capture on, version 3 resolvable, live version 6."""
-    command = _command_cls()
+    command: MagicMock = _command_cls()
     with (
         patch(_FLAG, return_value=True) as flag,
         patch(_IS_GUEST, return_value=False) as guest,
@@ -122,7 +125,7 @@ async def _call(
     identifier: Any = 10, version_uuid: str = str(_TARGET)
 ) -> dict[str, Any]:
     async with Client(mcp) as client:
-        result = await client.call_tool(
+        result: CallToolResult = await client.call_tool(
             "restore_chart_version",
             {"request": {"identifier": identifier, "version_uuid": version_uuid}},
         )
@@ -134,7 +137,7 @@ async def test_restore_runs_the_command_and_reports_the_new_version(
     env: dict[str, Mock],
 ) -> None:
     with patch("superset.extensions.event_logger.log_context") as log_context:
-        content = await _call()
+        content: dict[str, Any] = await _call()
 
     assert content["success"] is True
     assert content["object_id"] == 10
@@ -158,7 +161,7 @@ async def test_restore_runs_the_command_and_reports_the_new_version(
 async def test_viewer_who_is_not_editor_is_refused(env: dict[str, Mock]) -> None:
     env["editor"].return_value = False
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == "Forbidden"
@@ -172,7 +175,7 @@ async def test_viewer_who_is_not_editor_is_refused(env: dict[str, Mock]) -> None
 async def test_hidden_chart_is_not_found(env: dict[str, Mock]) -> None:
     env["find"].return_value = None
 
-    content = await _call(identifier=999)
+    content: dict[str, Any] = await _call(identifier=999)
 
     assert content["success"] is False
     assert content["error_type"] == "NotFound"
@@ -184,7 +187,7 @@ async def test_hidden_chart_is_not_found(env: dict[str, Mock]) -> None:
 async def test_guest_is_refused_before_lookup(env: dict[str, Mock]) -> None:
     env["guest"].return_value = True
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "GuestNotAllowed"
     env["find"].assert_not_called()
@@ -195,7 +198,7 @@ async def test_guest_is_refused_before_lookup(env: dict[str, Mock]) -> None:
 async def test_flag_off_is_refused_before_lookup(env: dict[str, Mock]) -> None:
     env["flag"].return_value = False
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "VersionHistoryDisabled"
     env["find"].assert_not_called()
@@ -206,7 +209,7 @@ async def test_flag_off_is_refused_before_lookup(env: dict[str, Mock]) -> None:
 async def test_capture_off_is_reported_explicitly(env: dict[str, Mock]) -> None:
     env["capture"].return_value = False
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == "CaptureDisabled"
@@ -221,7 +224,7 @@ async def test_malformed_or_foreign_version_is_not_found(
 ) -> None:
     env["resolve"].return_value = None
 
-    content = await _call(version_uuid=version_uuid)
+    content: dict[str, Any] = await _call(version_uuid=version_uuid)
 
     assert content["success"] is False
     assert content["error_type"] == "VersionNotFound"
@@ -235,7 +238,7 @@ async def test_current_version_is_refused_without_writing(
 ) -> None:
     env["live"].return_value = 103
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == "AlreadyCurrent"
@@ -246,7 +249,7 @@ async def test_current_version_is_refused_without_writing(
 async def test_externally_managed_chart_is_forbidden(env: dict[str, Mock]) -> None:
     env["command"].return_value.run.side_effect = ChartForbiddenError()
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == "Forbidden"
@@ -293,7 +296,7 @@ async def test_command_failures_map_to_stable_error_types(
 ) -> None:
     env["command"].return_value.run.side_effect = raised
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is False
     assert content["error_type"] == error_type
@@ -312,7 +315,7 @@ async def test_database_error_before_restore_rolls_back(
 ) -> None:
     env["resolve"].side_effect = OperationalError("x", {}, Exception("boom"))
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["error_type"] == "LookupFailed"
     assert "boom" not in content["error"]
@@ -326,7 +329,7 @@ async def test_failed_read_after_commit_still_reports_success(
 ) -> None:
     env["info"].side_effect = OperationalError("x", {}, Exception("boom"))
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is True
     assert content["new_version"] is None
@@ -347,7 +350,7 @@ async def test_failed_name_reload_after_commit_still_reports_success(
 ) -> None:
     env["command"].return_value.run.return_value = RestoreResult(entity=_ExpiredChart())
 
-    content = await _call()
+    content: dict[str, Any] = await _call()
 
     assert content["success"] is True
     assert content["object_name"] == "Revenue by region"
@@ -363,7 +366,7 @@ async def test_event_log_failure_after_commit_still_reports_success(
         "superset.extensions.event_logger.log_with_context",
         side_effect=RuntimeError("log sink down"),
     ):
-        content = await _call()
+        content: dict[str, Any] = await _call()
 
     assert content["success"] is True
     env["command"].return_value.run.assert_called_once()

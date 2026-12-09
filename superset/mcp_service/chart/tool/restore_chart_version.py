@@ -63,7 +63,7 @@ async def restore_chart_version(
         "Restoring chart version: identifier=%s version_uuid=%s"
         % (request.identifier, request.version_uuid)
     )
-    response = restore_object_version(
+    response: RestoreVersionResponse = restore_object_version(
         chart_versions(), request.identifier, request.version_uuid
     )
     if response.permission_denied:

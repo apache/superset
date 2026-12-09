@@ -108,7 +108,7 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
     assert "direct them to their workspace admin" in instructions
 
 
-_VERSION_AUTHOR_LIMITS = (
+_VERSION_AUTHOR_LIMITS: str = (
     "next to that version, when the user asks about that specific chart's or "
     "dashboard's history (only editors can read it). Do NOT use version authors "
     "to answer who owns, edits, or can access X, do NOT aggregate them across "
@@ -119,7 +119,7 @@ _VERSION_AUTHOR_LIMITS = (
 
 def test_get_default_instructions_allow_version_authors_only_for_history() -> None:
     """Version authors are a narrow exception that does not answer access."""
-    flat = " ".join(get_default_instructions().split())
+    flat: str = " ".join(get_default_instructions().split())
 
     assert (
         "you may show the author name and time that "
@@ -145,7 +145,7 @@ def test_version_author_exception_stays_whole_when_one_tool_disabled(
     disabled: str, remaining: str
 ) -> None:
     """Disabling one version tool must not leave a half-sentence exception."""
-    flat = " ".join(get_default_instructions(disabled_tools={disabled}).split())
+    flat: str = " ".join(get_default_instructions(disabled_tools={disabled}).split())
 
     assert (
         f"author name and time that {remaining} return for each version, "
@@ -156,7 +156,7 @@ def test_version_author_exception_stays_whole_when_one_tool_disabled(
 
 def test_version_author_exception_absent_when_both_tools_disabled() -> None:
     """No version tools means no version-author exception at all."""
-    instructions = get_default_instructions(
+    instructions: str = get_default_instructions(
         disabled_tools={"list_chart_versions", "list_dashboard_versions"}
     )
 
