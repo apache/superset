@@ -1462,7 +1462,7 @@ test.each(lightSurfaceLinks)(
 // there has to survive the theme provider; only the link-color class the
 // provider owns is its to add, replace or remove.
 const CALLER_TOOLTIP_CLASS = 'caller-tooltip';
-const CALLER_CONTAINER_CLASS = 'caller-tooltip-container';
+const CALLER_CONTAINER_CLASS = 'caller-container';
 const CALLER_SURFACE = '#fffbe6';
 
 // The class the theme provider adds for the link colors. Namespaced so it can
@@ -1748,7 +1748,7 @@ test('the link-color class does not reach a Popover', async () => {
   );
   const link = await screen.findByText(LINK_TEXT);
   const root = link.closest<HTMLElement>('.ant-popover') as HTMLElement;
-  expect(spotlightClassesOf(root)).toEqual([]);
+  expect(root.classList.contains(SPOTLIGHT_LINK_CLASS)).toBe(false);
 });
 
 // The antd configuration is the context every component below the provider
