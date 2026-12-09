@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 
 from flask import current_app
@@ -199,7 +199,15 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
         default = config.get("CACHE_DEFAULT_TIMEOUT")
     timeouts: dict[int, _Timeout] = {}
     for start in range(0, len(chart_ids), ID_CHUNK):
-        for chart_id, own, changed_on, table_timeout, database_timeout in (
+        for (
+            chart_id,
+            own,
+            changed_on,
+            table_timeout,
+            database_timeout,
+            table_changed,
+            database_changed,
+        ) in (
             db.session.query(
                 Slice.id,
                 Slice.cache_timeout,
@@ -207,6 +215,8 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
                 # SqlaTable.cache_timeout is a property; the column is private
                 SqlaTable._cache_timeout,  # noqa: SLF001
                 Database.cache_timeout,
+                SqlaTable.changed_on,
+                Database.changed_on,
             )
             .outerjoin(
                 SqlaTable,
@@ -222,6 +232,19 @@ def _chart_timeouts(chart_ids: list[int]) -> dict[int, _Timeout]:
                 (t for t in (own, table_timeout, database_timeout) if t is not None),
                 default,
             )
+            # A chart that inherits its timeout also changes when the dataset or
+            # database that supplies it changes, so the scope window starts at the
+            # latest of those changes. A chart with its own timeout ignores them.
+            if own is None:
+                source_changed = (
+                    table_changed
+                    if table_timeout is not None
+                    else (database_changed if database_timeout is not None else None)
+                )
+                if source_changed is not None and (
+                    changed_on is None or source_changed > changed_on
+                ):
+                    changed_on = source_changed
             timeouts[chart_id] = _Timeout(own, effective, _to_log_clock(changed_on))
     return timeouts
 
@@ -302,19 +325,17 @@ def _aggregate(events: list[_Event]) -> tuple[dict[int, _Chart], dict[str, int]]
     return charts, skipped
 
 
-def _utc_offset() -> timedelta:
-    """UTC minus this process's local time, rounded to whole minutes."""
-    delta = naive_utcnow() - datetime.now()  # noqa: DTZ005
-    return timedelta(minutes=round(delta.total_seconds() / 60))
-
-
 def _to_log_clock(changed_on: datetime | None) -> datetime | None:
     """
-    ``Slice.changed_on`` is written with local time (``datetime.now``) while
-    ``Log.dttm`` uses naive UTC, so convert it to the log clock before comparing
-    them, using the offset of this process.
+    ``changed_on`` is written with local time (``datetime.now``) while
+    ``Log.dttm`` uses naive UTC, so convert it to the log clock before comparing.
+    ``astimezone()`` applies the offset in force at that instant, so a change made
+    across a DST boundary is converted correctly. Residual assumption: the
+    server's local zone is the one the row was written in (it is not changed).
     """
-    return None if changed_on is None else changed_on + _utc_offset()
+    if changed_on is None:
+        return None
+    return changed_on.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _since_change(

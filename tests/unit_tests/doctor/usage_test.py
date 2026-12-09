@@ -424,27 +424,36 @@ def test_misses_before_the_last_change_are_not_classified(analyze: Any) -> None:
     assert "usage_expired_misses" not in checks
 
 
-@pytest.mark.parametrize("hours", [9, -5])
-def test_changed_on_is_converted_to_the_log_clock(
-    mocker: MockerFixture, hours: int
+@pytest.fixture
+def local_zone(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Run with a fixed local zone, restoring the process zone afterwards."""
+    import time
+
+    def use(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield use
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("zone", "local", "utc"),
+    [
+        ("Asia/Seoul", datetime(2026, 5, 1, 9), datetime(2026, 5, 1, 0)),
+        # Spring forward 2026-03-08 02:00 EST: before it UTC-5, after it UTC-4.
+        ("US/Eastern", datetime(2026, 3, 1, 12), datetime(2026, 3, 1, 17)),
+        ("US/Eastern", datetime(2026, 3, 20, 12), datetime(2026, 3, 20, 16)),
+    ],
+)
+def test_changed_on_is_converted_with_the_offset_of_its_own_date(
+    local_zone: Any, zone: str, local: datetime, utc: datetime
 ) -> None:
-    # Local time is UTC+hours, so UTC minus local is -hours.
-    mocker.patch.object(usage, "_utc_offset", return_value=-timedelta(hours=hours))
-    changed_utc = NOW - timedelta(hours=1)
-    changed_local = changed_utc + timedelta(hours=hours)
-    converted = usage._to_log_clock(changed_local)
-    assert converted == changed_utc
-    assert changed_utc + timedelta(minutes=1) > converted
-    assert not changed_utc - timedelta(minutes=1) > converted
+    # The offset is taken at changed_on, not now, so DST does not shift it.
+    local_zone(zone)
+    assert usage._to_log_clock(local) == utc
     assert usage._to_log_clock(None) is None
-
-
-def test_utc_offset_is_whole_minutes(mocker: MockerFixture) -> None:
-    mocker.patch.object(usage, "naive_utcnow", return_value=datetime(2026, 1, 1, 3))
-    mocker.patch.object(usage, "datetime", wraps=datetime).now.return_value = datetime(
-        2026, 1, 1, 12, 0, 20
-    )
-    assert usage._utc_offset() == -timedelta(hours=9)
 
 
 def test_hard_cap_is_named_in_the_message(analyze: Any, mocker: MockerFixture) -> None:
@@ -587,16 +596,17 @@ def test_read_events_newest_first_within_window(
 
 
 def test_chart_timeouts_resolve_chart_dataset_database_then_default(
-    mocker: MockerFixture,
+    mocker: MockerFixture, local_zone: Any
 ) -> None:
     query = mocker.patch.object(usage.db.session, "query")
-    mocker.patch.object(usage, "_utc_offset", return_value=timedelta(0))
     changed = NOW - timedelta(days=2)
+    # Naive local changed_on equals UTC only when the process zone is UTC.
+    local_zone("UTC")
     query.return_value.outerjoin.return_value.outerjoin.return_value.filter.return_value = [  # noqa: E501
-        (1, 60, changed, None, 500),
-        (2, None, changed, 120, 500),
-        (3, None, changed, None, None),
-        (4, None, changed, None, 500),
+        (1, 60, changed, None, 500, None, None),
+        (2, None, changed, 120, 500, None, None),
+        (3, None, changed, None, None, None, None),
+        (4, None, changed, None, 500, None, None),
     ]
     mocker.patch.dict(
         current_app.config,
@@ -735,3 +745,26 @@ def test_usage_module_does_not_import_models_at_import_time() -> None:
     assert not [
         m for m in top_level if m.startswith(("superset.models", "superset.connectors"))
     ]
+
+
+def test_inherited_timeout_scope_starts_at_the_source_change(
+    mocker: MockerFixture, local_zone: Any
+) -> None:
+    local_zone("UTC")
+    query = mocker.patch.object(usage.db.session, "query")
+    chart = NOW - timedelta(days=5)
+    table = NOW - timedelta(days=2)
+    database = NOW - timedelta(days=1)
+    old = NOW - timedelta(days=9)
+    query.return_value.outerjoin.return_value.outerjoin.return_value.filter.return_value = [  # noqa: E501
+        (1, None, chart, 120, 500, table, database),  # dataset supplies it
+        (2, None, chart, None, 500, table, database),  # database supplies it
+        (3, 60, chart, 120, 500, table, database),  # own timeout: chart only
+        (4, None, chart, None, None, table, database),  # default: chart only
+        (5, None, chart, 120, None, old, None),  # source older than the chart
+    ]
+    mocker.patch.dict(current_app.config, {"DATA_CACHE_CONFIG": {}})
+    changed = {
+        k: v.changed_on for k, v in usage._chart_timeouts([1, 2, 3, 4, 5]).items()
+    }
+    assert changed == {1: table, 2: database, 3: chart, 4: chart, 5: chart}

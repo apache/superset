@@ -321,9 +321,12 @@ query payload before it, rounded up. It appears only with at least `min_expired_
 one hour); the message says which cap applied and how many of the expired repeats the
 suggestion would have served. Only misses logged after the chart's last change
 (`changed_on`) count, so data from before an applied change does not drive the next
-suggestion. `changed_on` is stored in server local time and the event log in UTC, so
-the doctor shifts `changed_on` by this process's UTC offset, to whole minutes, before
-comparing. The timeout in effect is resolved as core does: the chart, then its dataset,
+suggestion. For a chart that inherits its timeout, the last change is the latest of the
+chart's `changed_on` and that of the dataset (if it sets a timeout) or else the database
+(if it sets one), because changing either changes the timeout in force. `changed_on` is
+stored in server local time and the event log in UTC, so the doctor converts it using the
+UTC offset in force at that moment, which stays correct across a daylight saving change
+as long as the server's local zone has not been changed. The timeout in effect is resolved as core does: the chart, then its dataset,
 then its database, then the `DATA_CACHE_CONFIG` default. The action's `current` is the
 chart's own `cache_timeout` column, which is empty when the chart inherits, so the apply
 step can refuse if it changed; `effective` is the timeout in force, for display. For an
