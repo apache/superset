@@ -144,17 +144,18 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 #### Migrating from per-grain dimension variants
 
-The 0.2.0 host chose a variant for omitted grouping grains, filters and column
-metadata with one preference: the raw variant (`grain=None`) first, then the
-first of `PT1S`, `PT1M`, `PT1H`, `P1D`, `P1W`, `P1M`, `P3M`, `P1Y` the member
-offered, then other representations in lexical order. Declare one `Dimension`
+The 0.2.0 host chose a column-metadata variant with one preference: the raw
+variant (`grain=None`) first, then the first of `PT1S`, `PT1M`, `PT1H`, `P1D`,
+`P1W`, `P1M`, `P3M`, `P1Y` the member offered, then other representations in
+lexical order. Its grouping and filter fallbacks did not follow a declared
+order, so declare the defaults you want explicitly. Declare one `Dimension`
 per `name` instead:
 
 | 0.2.0 catalog shape | New declaration |
 | --- | --- |
 | One raw variant only | `grains=frozenset()`; keep the defaults `allows_default_grain=True`, `omitted_grain=NATIVE` and `ungrained_filter=NATIVE`. |
 | A raw variant plus grain variants G1…Gn | `grains=frozenset({G1, …, Gn})`, `allows_default_grain=True`, `omitted_grain=NATIVE`, `ungrained_filter=NATIVE`. This matches the old preference, which picked the raw variant. |
-| Grain variants G1…Gn, no raw variant | `grains=frozenset({G1, …, Gn})`, `allows_default_grain=False`, and set `omitted_grain` and `ungrained_filter` explicitly. The grain the old preference above picked keeps the old fallback. `REJECT` makes callers choose a grouping grain, but as `ungrained_filter` it also refuses every chart with a time range or series-limit bound on the member, which the 0.2.0 host filtered. The `NATIVE` defaults are invalid here and `Dimension` raises `ValueError`. Range filters still compare raw values. |
+| Grain variants G1…Gn, no raw variant | `grains=frozenset({G1, …, Gn})`, `allows_default_grain=False`, and set `omitted_grain` and `ungrained_filter` explicitly. The grain the preference above picked keeps the old column metadata. `REJECT` makes callers choose a grouping grain, but as `ungrained_filter` it also refuses every chart with a time range or series-limit bound on the member, which the 0.2.0 host filtered, as well as value lookups and filters on the member that name no grain. The `NATIVE` defaults are invalid here and `Dimension` raises `ValueError`. Range filters still compare raw values. |
 | One provider ID per variant | One `id` per member; map the selected `grain` to your own native member when rendering. |
 | A `Dimension` variant used as a query, filter, order, group-limit or value operand | `DimensionSelection(dimension, grain)`, bound with `catalog_selection`; `grain=None` is the native value. |
 | Saved view configuration that lists per-grain IDs | Refuse it with re-selection guidance or convert it on read. If a member `name` changes meaning, bump `selection_identity_version`. |

@@ -159,7 +159,7 @@ dictionary. Stored-view reads and import/export do not call it.
 | `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
 | `allows_default_grain` | Every native operand: grouping, ordering and ranking by the native value, native filter leaves and native value lookups | `True` or `False` |
 | `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
-| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. On the catalog member, `REJECT` refuses every chart with a time range or series-limit bound on it; range filters always take the catalog's value. |
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. On the catalog member, `REJECT` refuses every chart with a time range or series-limit bound on it, and value lookups and filters on it that name no grain; range filters always take the catalog's value. |
 
 Filter semantics:
 
@@ -202,7 +202,7 @@ Providers bind every operand with `catalog_selection(selection, dimensions)`:
   against the full catalog, so a time range stays valid on a dimension whose
   grains the metrics narrow. A range the host adds without a grain therefore
   takes the catalog member's `ungrained_filter`; a narrowed `ungrained_filter`
-  governs only value lists and non-range filters. When the query's metrics
+  governs only non-range filters (value lists use the catalog member). When the query's metrics
   answer a member only by whole periods, refuse a range bound inside a period
   with `UNALIGNED_TIME_RANGE`, judged from the metrics, whatever grain the
   leaf carries.

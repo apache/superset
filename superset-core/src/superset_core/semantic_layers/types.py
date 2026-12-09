@@ -158,8 +158,8 @@ class Dimension:
       without a grain, such as dashboard time ranges and series-limit bounds,
       and of value lists: NATIVE (only when ``allows_default_grain``), REJECT
       or an allowed grain. Range filters take it from the catalog member, so
-      a value narrowed by ``get_compatible_dimensions`` governs only value
-      lists and equality or membership filters. A provider whose metrics
+      a value narrowed by ``get_compatible_dimensions`` governs only
+      non-range filters; value lists use the catalog member. A provider whose metrics
       answer a member only by whole periods refuses a range bound inside a
       period with ``UNALIGNED_TIME_RANGE``, judged from the query's metrics,
       whatever grain the range leaf carries.

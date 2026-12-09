@@ -481,6 +481,7 @@ class SemanticProviderConformance:
                 where: str = f"{dimension.name} narrowed by {metric.name}"
                 declared: Dimension | None = catalog.get(dimension.name)
                 assert declared is not None, f"{where} is not a catalog member"
+                assert dimension.id == declared.id, f"{where}: changes its id"
                 assert dimension.grains <= declared.grains, (
                     f"{where}: grains widen the catalog"
                 )

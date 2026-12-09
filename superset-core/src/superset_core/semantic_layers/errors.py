@@ -105,7 +105,9 @@ class SemanticViewConfigurationError(ValueError):
     """Signal a saved view format that requires explicit field re-selection.
 
     This is a finite recovery signal, not a wrapper for provider diagnostics.
-    Hosts must supply their own fixed, localized message.
+    Hosts must supply their own fixed, localized message. Subclasses must keep
+    the no-argument constructor and must not set ``args``, so the error still
+    survives pickling and copying.
     """
 
     def __init__(self) -> None:
