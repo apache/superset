@@ -22,6 +22,7 @@ from typing import Any, cast, Literal
 
 from flask import current_app
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import selectinload
 
 from superset.daos.base import BaseDAO, ColumnOperator, ColumnOperatorEnum
@@ -320,11 +321,19 @@ class ReportScheduleDAO(BaseDAO[ReportSchedule]):
         """
         Find all active reports.
         """
-        return (
-            db.session.query(ReportSchedule)
-            .filter(ReportSchedule.active.is_(True))
-            .all()
-        )
+        try:
+            return (
+                db.session.query(ReportSchedule)
+                .filter(ReportSchedule.active.is_(True))
+                .all()
+            )
+        except ProgrammingError as ex:
+            logger.warning(
+                "Failed to query report_schedule, likely due to a missing "
+                "table or insufficient database grants: %s",
+                ex,
+            )
+            return []
 
     @staticmethod
     def find_last_success_log(
