@@ -882,7 +882,7 @@ class SQLExecutor:
             unqualified tables resolve to (see ``get_unqualified_table_schemas``)
         """
         # 1. Render Jinja2 templates
-        rendered_sql = self._render_sql_template(sql, opts.template_params)
+        rendered_sql = self._render_sql_template(sql, opts)
 
         # 2. Parse SQL with SQLScript - this is the ORIGINAL script
         original_script = SQLScript(rendered_sql, self.database.db_engine_spec.engine)
@@ -905,6 +905,9 @@ class SQLExecutor:
         # Resolve unconditionally, even when an explicit schema is supplied, so
         # the engine's per-query security gate always runs (parity with the
         # estimate path); the explicit schema still wins as the effective target.
+        # The resolver checks a render of the source, so the rendered script,
+        # which is what runs, is checked too.
+        self.database.db_engine_spec.raise_for_default_schema_change(original_script)
         resolved_schema = self._resolve_query_schema(sql, opts, catalog)
         schema = opts.schema or resolved_schema
 
@@ -1320,25 +1323,28 @@ class SQLExecutor:
             total_execution_time_ms=(time.time() - start_time) * 1000,
         )
 
-    def _render_sql_template(
-        self, sql: str, template_params: dict[str, Any] | None
-    ) -> str:
+    def _render_sql_template(self, sql: str, opts: QueryOptions) -> str:
         """
         Render Jinja2 template with params.
 
+        Partition macros resolve unqualified table names against the
+        request's catalog and schema, the same ones the access check
+        qualifies them with.
+
         :param sql: SQL string potentially containing Jinja2 templates
-        :param template_params: Parameters to pass to the template
+        :param opts: Query options (supplies template params, catalog, schema)
         :returns: Rendered SQL string
         :raises SupersetTemplateException: if the template fails to render
         """
-        if template_params is None:
+        if opts.template_params is None:
             return sql
 
         from superset.jinja_context import get_template_processor
 
         tp = get_template_processor(database=self.database)
+        tp.set_default_location(opts.catalog, opts.schema)
         try:
-            return tp.process_template(sql, **template_params)
+            return tp.process_template(sql, **opts.template_params)
         except TemplateError as ex:
             raise SupersetTemplateException(str(ex)) from ex
 
@@ -1391,11 +1397,9 @@ class SQLExecutor:
         :param script: Parsed SQL script
         :returns: Set of disallowed functions found, or None if none found
         """
-        disallowed_config = app.config.get("DISALLOWED_SQL_FUNCTIONS", {})
-        engine_name = self.database.db_engine_spec.engine
-
-        # Get disallowed functions for this engine
-        engine_disallowed = disallowed_config.get(engine_name, set())
+        # Resolve through the engine-spec hierarchy so a subclass spec also picks
+        # up the functions configured for the engines it inherits from
+        engine_disallowed = self.database.db_engine_spec.get_disallowed_sql_functions()
         if not engine_disallowed:
             return None
 
@@ -1693,6 +1697,10 @@ class SQLExecutor:
             opts.schema or "",
             str(opts.limit) if opts.limit is not None else "",
         ]
+
+        engine_spec = self.database.db_engine_spec
+        if engine_spec.has_fetch_memory_cap():
+            key_parts.append(f"fetch_memory_cap:{engine_spec.get_fetch_memory_cap()}")
 
         if self._connection_carries_user_identity():
             user_id = utils.get_user_id()

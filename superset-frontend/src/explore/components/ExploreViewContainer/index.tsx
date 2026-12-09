@@ -29,7 +29,8 @@ import {
 } from 'react';
 import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,
@@ -166,6 +167,7 @@ const ExplorePanelContainer = styled.div`
       justify-content: space-between;
       .horizontal-text {
         font-size: ${theme.fontSize}px;
+        font-weight: ${theme.fontWeightStrong};
         line-height: 1.5;
         display: inline-block;
         height: auto;

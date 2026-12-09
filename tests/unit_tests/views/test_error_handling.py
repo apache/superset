@@ -40,6 +40,10 @@ from werkzeug.exceptions import (
     Unauthorized,
 )
 
+from superset.commands.database.exceptions import (
+    DatabaseTestConnectionFailedError,
+    DatabaseTestConnectionUnexpectedError,
+)
 from superset.commands.exceptions import CommandInvalidError, UpdateFailedError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -362,6 +366,54 @@ class TestShowCommandErrors:
 
         assert response.status_code == 500
         assert response.content_type.startswith("application/json")
+
+
+class TestShowUnexpectedExceptionTestConnectionLogging:
+    """
+    Expected test-connection failures log at DEBUG; the unexpected catch-all
+    keeps its WARNING and traceback.
+    """
+
+    @staticmethod
+    def _errors() -> list[SupersetError]:
+        return [
+            SupersetError(
+                message="boom",
+                error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ]
+
+    @staticmethod
+    def _run(error: Exception, caplog: pytest.LogCaptureFixture) -> list[Any]:
+        test_app = Flask(__name__)
+        test_app.config["DEBUG"] = False
+        Babel(test_app)
+        set_app_error_handlers(test_app)
+
+        @test_app.route("/err")
+        def err_view() -> FlaskResponse:
+            raise error
+
+        with caplog.at_level(logging.DEBUG, logger="superset.views.error_handling"):
+            test_app.test_client().get("/err")
+        return [r for r in caplog.records if r.name == "superset.views.error_handling"]
+
+    def test_failed_error_logs_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        records = self._run(DatabaseTestConnectionFailedError(self._errors()), caplog)
+        assert records
+        assert all(r.levelno == logging.DEBUG for r in records)
+
+    def test_unexpected_error_keeps_warning_with_traceback(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        try:
+            raise DatabaseTestConnectionUnexpectedError(self._errors())
+        except DatabaseTestConnectionUnexpectedError as ex:
+            records = self._run(ex, caplog)
+        assert any(
+            r.levelno == logging.WARNING and r.exc_info is not None for r in records
+        )
 
 
 class TestShowHttpException:
@@ -1074,3 +1126,36 @@ class TestRefreshCsrfToken:
         payload = json.loads(response.data)
         assert payload["errors"][0]["error_type"] == SupersetErrorType.CSRF_ERROR.value
         assert "expired" in payload["errors"][0]["message"]
+
+
+def test_handle_metadata_db_error_hides_sql_and_rolls_back() -> None:
+    """
+    A metadata-database schema error is a generic 500 that never echoes the SQL,
+    and the session is rolled back.
+    """
+    from unittest.mock import MagicMock
+
+    from superset.views.error_handling import handle_metadata_db_error
+
+    class Api:
+        response_500 = staticmethod(lambda message: {"status": 500, "message": message})
+
+        @handle_metadata_db_error
+        def get(self) -> Any:
+            raise ProgrammingError(
+                "SELECT tables.new_col FROM tables", {"p": 1}, Exception("no column")
+            )
+
+        @handle_metadata_db_error
+        def boom(self) -> Any:
+            raise KeyError("unrelated")
+
+    with patch("superset.db") as mock_db:
+        mock_db.session = MagicMock()
+        result = Api().get()
+        mock_db.session.rollback.assert_called_once()
+
+    assert result == {"status": 500, "message": "Fatal error"}
+    assert "SELECT" not in str(result)
+    with pytest.raises(KeyError):
+        Api().boom()

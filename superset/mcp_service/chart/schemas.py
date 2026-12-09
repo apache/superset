@@ -2978,6 +2978,67 @@ class BubbleChartConfig(BaseChartConfig):
         return self
 
 
+class HeatmapChartConfig(BaseChartConfig):
+    """Config for heatmap charts (viz_type ``heatmap_v2``).
+
+    Matches the frontend Heatmap buildQuery contract: an ``x_axis`` column, a
+    single ``groupby`` column for the Y axis, and one ``metric`` colouring each
+    cell. ``normalize_across`` drives the server-side rank normalization
+    (whole heatmap, per-x, or per-y).
+    """
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    chart_type: Literal["heatmap_v2"] = "heatmap_v2"
+    x_axis: ColumnRef = Field(
+        ...,
+        description="Column along the X axis",
+    )
+    y_axis: ColumnRef = Field(
+        ...,
+        description="Column along the Y axis (form_data 'groupby'; single-select)",
+        validation_alias=AliasChoices("y_axis", "groupby"),
+    )
+    metric: ColumnRef = Field(
+        ...,
+        description="Value metric colouring each cell (use aggregate e.g. SUM, "
+        "COUNT for ad-hoc, or set saved_metric=True for a saved dataset metric)",
+    )
+    normalize_across: Literal["heatmap", "x", "y"] = Field(
+        "heatmap",
+        description="Range the cell colour is normalized against: the whole "
+        "'heatmap', each 'x' column, or each 'y' row (frontend default: "
+        "'heatmap'). Only takes effect when normalized=true.",
+    )
+    normalized: bool = Field(
+        False,
+        description="Colour cells by rank within 'normalize_across' rather than "
+        "the raw metric value. When false (the default) 'normalize_across' has "
+        "no visual effect.",
+    )
+    row_limit: int = Field(
+        10000, description="Max rows queried (cells = X × Y)", ge=1, le=100000
+    )
+    filters: List[FilterConfig] | None = Field(
+        None,
+        description="Structured filters (column/op/value). "
+        "Do NOT use adhoc_filters or raw SQL expressions.",
+    )
+
+    @model_validator(mode="after")
+    def reject_metric_style_dimensions(self) -> "HeatmapChartConfig":
+        """x_axis and y_axis are dimensions, not metrics."""
+        for col, name in ((self.x_axis, "x_axis"), (self.y_axis, "y_axis")):
+            _reject_sql_expression_on_dimension(col, name)
+            if col and col.is_metric:
+                raise ValueError(
+                    f"{name} must be a plain column, not a metric; drop "
+                    "'aggregate'/'saved_metric' (metrics belong in the 'metric' "
+                    "field)"
+                )
+        return self
+
+
 class RadarChartConfig(BaseChartConfig):
     """Config for radar charts (viz_type ``radar``).
 
@@ -6058,6 +6119,7 @@ ChartConfig = Annotated[
     | GaugeChartConfig
     | TreemapChartConfig
     | BubbleChartConfig
+    | HeatmapChartConfig
     | RadarChartConfig
     | PivotTableChartConfig
     | InteractivePivotChartConfig
@@ -6075,7 +6137,8 @@ ChartConfig = Annotated[
         discriminator=CHART_TYPE_DISCRIMINATOR,
         description=(
             "Chart configuration - specify chart_type as 'xy', 'bullet', 'table', "
-            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'radar', "
+            "'pie', 'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', "
+            "'radar', "
             "'pivot_table', "
             "'interactive_pivot', 'mixed_timeseries', 'handlebars', "
             "'big_number', 'histogram', 'box_plot', 'waterfall', or 'gantt'"
@@ -6574,6 +6637,60 @@ class GenerateChartRequest(
     @model_validator(mode="after")
     def validate_save_or_preview(self) -> "GenerateChartRequest":
         """Ensure at least one of save_chart or generate_preview is enabled."""
+        if not self.save_chart and not self.generate_preview:
+            raise ValueError(
+                "At least one of 'save_chart' or 'generate_preview' must be True. "
+                "A request with both set to False would be a no-op."
+            )
+        return self
+
+
+class DuplicateChartRequest(
+    UnknownFieldCheckMixin,
+    ChartRequestNormalizerMixin,
+    OmittedMeansUnchanged,
+    ChartNameMixin,
+):
+    """Copy a saved chart, optionally applying update-style configuration."""
+
+    model_config = ConfigDict(populate_by_name=True, loc_by_alias=False)
+
+    identifier: int | str = Field(
+        ...,
+        description="Source chart UUID (preferred) or legacy numeric ID; not a title",
+        validation_alias=AliasChoices("identifier", "id", "chart_id"),
+    )
+    config: Annotated[
+        ChartConfig | TreemapChartUpdateConfig | None,
+        chart_config_reference_schema(nullable=True),
+    ] = Field(
+        None,
+        description=(
+            f"{CHART_CONFIG_DESCRIPTION} Omit for an exact saved-state copy. "
+            "Overrides merge like update_chart on the same datasource. Mixed "
+            "requires x and complete y/y_secondary arrays, including untouched "
+            "metrics. Use saved_metric=true for dataset metrics. Omit unchanged "
+            "optional controls. Semantic overrides follow update reselection rules."
+        ),
+    )
+    save_chart: bool = Field(
+        False,
+        description="Persist a new standalone chart only when explicitly requested",
+    )
+    generate_preview: bool = Field(
+        True, description="Generate preview output; does not control persistence"
+    )
+    preview_formats: List[Literal["url", "ascii", "vega_lite", "table"]] = Field(
+        default_factory=lambda: ["url"],
+        description=(
+            "Preview representations. URL shows the full chart; Mixed non-URL "
+            "renderers may show only Query A."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_save_or_preview(self) -> "DuplicateChartRequest":
+        """Require output or persistence, as for generate_chart."""
         if not self.save_chart and not self.generate_preview:
             raise ValueError(
                 "At least one of 'save_chart' or 'generate_preview' must be True. "

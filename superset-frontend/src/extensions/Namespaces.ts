@@ -29,6 +29,7 @@
 import type {
   authentication,
   canvas,
+  charts,
   chat,
   commands,
   core,
@@ -39,6 +40,7 @@ import type {
   menus,
   navigation,
   sqlLab,
+  theme,
   views,
 } from 'src/core';
 
@@ -47,6 +49,7 @@ export interface Namespaces {
   authentication: typeof authentication;
   canvas: typeof canvas;
   core: typeof core;
+  charts: typeof charts;
   chat: typeof chat;
   commands: typeof commands;
   dashboard: typeof dashboard;
@@ -56,6 +59,7 @@ export interface Namespaces {
   menus: typeof menus;
   navigation: typeof navigation;
   sqlLab: typeof sqlLab;
+  theme: typeof theme;
   views: typeof views;
 }
 

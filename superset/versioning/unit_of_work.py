@@ -16,19 +16,23 @@
 # under the License.
 """Runtime capture suppression at Continuum's transaction-scoped write boundary."""
 
+from collections import defaultdict
 from copy import copy
 from dataclasses import dataclass
 from itertools import chain
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy.engine import Connection
-from sqlalchemy.orm import Session
-from sqlalchemy_continuum import versioning_manager
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import object_session, Session
+from sqlalchemy_continuum import version_class, versioning_manager
 from sqlalchemy_continuum.operation import Operation, Operations
 from sqlalchemy_continuum.unit_of_work import UnitOfWork
-from sqlalchemy_continuum.utils import is_versioned
+from sqlalchemy_continuum.utils import is_modified, is_versioned
 
 from superset.versioning.utils import capture_enabled
+from superset.versioning.written_row import written_row
 
 INITIAL_STATES_KEY: str = "_version_changes_initial_states"
 
@@ -51,6 +55,109 @@ def capture_for_write(session: Session) -> bool:
             return False
         unit = versioning_manager.unit_of_work(session)
     return unit.capture_if_needed(session)
+
+
+class VersionOrderConflictError(SQLAlchemyError):
+    """A concurrent save versioned this row after this transaction's id.
+
+    Continuum orders versions by transaction id. An id allocated in an earlier
+    flush can predate a save another transaction committed to a row this
+    transaction only now changes; writing would place this version before
+    that one. The transaction is rolled back so the save can be retried.
+    """
+
+
+_TABLE_RANKS: dict[int, dict[str, float]] = {}
+
+# Dependencies the foreign keys don't declare: a chart's datasource is a
+# polymorphic reference, and chart restore locks the dataset before the chart.
+_LOCK_AFTER: dict[str, str] = {"slices": "tables"}
+
+
+def _table_rank(table: sa.Table) -> float:
+    """Rank tables parents first: the order the ORM writes them and the order
+    the existing explicit locks take (conditional dataset saves lock the
+    dataset before its columns; chart restore locks the dataset before the
+    chart)."""
+    metadata: sa.MetaData = table.metadata
+    ranks: dict[str, float] | None = _TABLE_RANKS.get(id(metadata))
+    if ranks is None or table.name not in ranks:
+        ranks = {
+            sorted_table.name: float(rank)
+            for rank, sorted_table in enumerate(metadata.sorted_tables)
+        }
+        for child, parent in _LOCK_AFTER.items():
+            if child in ranks and parent in ranks:
+                ranks[child] = max(ranks[child], ranks[parent] + 0.5)
+        _TABLE_RANKS[id(metadata)] = ranks
+    return ranks.get(table.name, float(len(ranks)))
+
+
+def _lock_key(target: Any) -> tuple[float, str, tuple[Any, ...]]:
+    """Order row locks by table dependency, then primary key."""
+    state: Any = sa.inspect(target)
+    table: sa.Table = state.mapper.local_table
+    return (_table_rank(table), table.name, tuple(state.identity))
+
+
+def _changed_versioned_rows(session: Session) -> list[Any]:
+    """Persistent versioned objects this flush will version: deletes, and
+    updates of versioned columns or relationships (including parents the
+    baseline listener force-flags for child changes). Objects that are merely
+    in ``session.dirty`` with no versioned change are left alone."""
+    deleted: set[Any] = set(session.deleted)
+    return sorted(
+        (
+            obj
+            for obj in chain(session.dirty, session.deleted)
+            if is_versioned(obj)
+            and sa.inspect(obj).identity is not None
+            and (obj in deleted or is_modified(obj))
+        ),
+        key=_lock_key,
+    )
+
+
+def lock_statement(
+    mapper: Any, identities: list[tuple[Any, ...]], *, deleting: bool = False
+) -> sa.Select[Any]:
+    """Lock rows by primary key in key order.
+
+    Updates use ``key_share``, which renders ``FOR NO KEY UPDATE`` on
+    PostgreSQL: it does not conflict with the ``FOR KEY SHARE`` lock a
+    foreign-key check takes when another transaction inserts a membership
+    row. Deletes take the full ``FOR UPDATE`` the DELETE itself needs, so the
+    lock is not upgraded later. MySQL renders ``FOR UPDATE``; SQLite renders
+    nothing.
+    """
+    primary_key: Any = mapper.primary_key
+    match: Any = (
+        primary_key[0].in_([identity[0] for identity in identities])
+        if len(primary_key) == 1
+        else sa.tuple_(*primary_key).in_(identities)
+    )
+    return (
+        sa.select(*primary_key)
+        .where(match)
+        .order_by(*primary_key)
+        .with_for_update(key_share=not deleting)
+    )
+
+
+def _association_version_tables(table: sa.Table) -> list[tuple[sa.Table, Any]]:
+    """Versioned association tables with a foreign key to *table*."""
+    found: list[tuple[sa.Table, Any]] = []
+    association: sa.Table
+    for association in versioning_manager.association_tables:
+        version_table: sa.Table | None = association.metadata.tables.get(
+            f"{association.name}_version"
+        )
+        if version_table is None:
+            continue
+        for foreign_key in association.foreign_keys:
+            if foreign_key.column.table is table:
+                found.append((version_table, version_table.c[foreign_key.parent.name]))
+    return found
 
 
 @dataclass
@@ -76,6 +183,8 @@ class CaptureUnitOfWork(UnitOfWork):
         """Clear the transaction's capture decision with Continuum's state."""
         super().reset(session)
         self._capture_allowed: bool | None = None
+        self._written_rows: dict[tuple[Any, ...], dict[str, Any] | None] = {}
+        self._locked: set[tuple[Any, ...]] = set()
 
     def _capture_enabled(self, session: Session) -> bool:
         """Use one decision for every session sharing this connection's unit."""
@@ -99,9 +208,150 @@ class CaptureUnitOfWork(UnitOfWork):
         """Decide before Continuum creates its transaction or version session."""
         if not self.capture_if_needed(session):
             return
+        self._written_rows = {}
+        if self.is_modified(session):
+            self.lock_changed_rows(session)
         if self.version_session is None and self.is_modified(session):
             self._ensure_version_session(session)
         super().process_before_flush(session)
+
+    def lock_changed_rows(self, session: Session) -> None:
+        """Serialize writers of each versioned row before its version is ordered.
+
+        Taking the row locks before Continuum allocates this transaction's id
+        makes id order follow write order: a concurrent save of the same row
+        waits here, then allocates a later id. PostgreSQL uses ``FOR NO KEY
+        UPDATE``, which a foreign-key check from a membership insert does not
+        block on; MySQL uses ``FOR UPDATE``; SQLite already serializes writers
+        and renders no lock clause.
+
+        A row first changed after this transaction's id exists cannot be
+        ordered by the lock, so its newest version is checked instead.
+
+        The ordering guarantee assumes READ COMMITTED, which Superset
+        configures for PostgreSQL and MySQL by default. Under REPEATABLE READ,
+        baseline counting and Continuum's predecessor lookup are plain
+        snapshot reads that a waiting writer can see stale.
+        """
+        targets: list[Any] = _changed_versioned_rows(session)
+        if not targets:
+            return
+        connection: Connection = session.connection()
+        deleted: set[Any] = set(session.deleted)
+        # One statement per table, rows in key order, so every writer takes
+        # locks in the same global order. A table with any delete takes the
+        # full lock for all its rows rather than splitting the key order.
+        groups: dict[Any, list[Any]] = defaultdict(list)
+        for target in targets:
+            lock_id: tuple[Any, ...] = (_lock_key(target), target in deleted)
+            if lock_id in self._locked:
+                continue
+            self._locked.add(lock_id)
+            groups[sa.inspect(target).mapper].append(target)
+        for mapper in sorted(groups, key=lambda item: _lock_key(groups[item][0])[:2]):
+            rows: list[Any] = groups[mapper]
+            identities: list[tuple[Any, ...]] = [
+                tuple(sa.inspect(target).identity) for target in rows
+            ]
+            connection.execute(
+                lock_statement(
+                    mapper,
+                    identities,
+                    deleting=any(target in deleted for target in rows),
+                )
+            ).all()
+        if self.current_transaction is not None:
+            self._refuse_newer_versions(connection, targets)
+
+    def _refuse_newer_versions(
+        self, connection: Connection, targets: list[Any]
+    ) -> None:
+        """Fail closed when another save versioned a row after our id.
+
+        Rows already versioned under this transaction were ordered when they
+        were first locked. The history reads are locking reads, so they see
+        committed versions even under MySQL REPEATABLE READ. Baseline rows that
+        the baseline listener mints in this transaction (``action_kind =
+        'baseline'``) record pre-existing state, not a concurrent save; any
+        other later version, including a creation or a membership change,
+        refuses the save.
+        """
+        own_id: Any = self.current_transaction.id
+        tx_table: sa.Table = versioning_manager.transaction_cls.__table__
+        # pylint: disable=import-outside-toplevel
+        from superset.versioning.changes import ACTION_KIND_BASELINE
+
+        for target in targets:
+            identity: tuple[Any, ...] = tuple(sa.inspect(target).identity)
+            version_cls: Any = version_class(type(target))
+            if (version_cls, identity + (own_id,)) in self.version_objs:
+                continue
+            tx_column: str = versioning_manager.option(
+                target, "transaction_column_name"
+            )
+            mapper: Any = sa.inspect(target).mapper
+            version_table: sa.Table = version_cls.__table__
+            checks: list[tuple[sa.Table, list[Any]]] = [
+                (
+                    version_table,
+                    [
+                        version_table.c[column.key] == value
+                        for column, value in zip(
+                            mapper.primary_key, identity, strict=True
+                        )
+                    ],
+                )
+            ]
+            if len(mapper.primary_key) == 1:
+                checks.extend(
+                    (association, [column == identity[0]])
+                    for association, column in _association_version_tables(
+                        mapper.local_table
+                    )
+                )
+            for table, match in checks:
+                newest: Any = connection.execute(
+                    sa.select(table.c[tx_column])
+                    .join(tx_table, tx_table.c.id == table.c[tx_column])
+                    .where(
+                        *match,
+                        table.c[tx_column] > own_id,
+                        sa.or_(
+                            tx_table.c.action_kind.is_(None),
+                            tx_table.c.action_kind != ACTION_KIND_BASELINE,
+                        ),
+                    )
+                    .limit(1)
+                    .with_for_update(read=True, of=table)
+                ).first()
+                if newest is not None:
+                    raise VersionOrderConflictError(
+                        "This object was saved concurrently; retry the save."
+                    )
+
+    def assign_attributes(self, parent_obj: Any, version_obj: Any) -> None:
+        """Copy an updated row's version from the row the flush wrote."""
+        super().assign_attributes(parent_obj, version_obj)
+        if version_obj.operation_type != Operation.UPDATE:
+            return
+        session: Session | None = object_session(parent_obj)
+        if session is None:
+            return
+        row: dict[str, Any] | None = self.written_row(parent_obj, session)
+        if row is None:
+            return
+        key: str
+        value: Any
+        for key, value in row.items():
+            setattr(version_obj, key, value)
+
+    def written_row(self, target: Any, session: Session) -> dict[str, Any] | None:
+        """Read *target*'s written row once per flush, for every caller."""
+        cache: dict[tuple[Any, ...], dict[str, Any] | None] = self._written_rows
+        key: tuple[Any, ...] = (type(target), tuple(sa.inspect(target).identity or ()))
+        if key not in cache:
+            cache[key] = written_row(target, session.connection())
+        return cache[key]
 
     def _ensure_version_session(self, session: Session) -> None:
         """Join caller-owned work and reattach surviving cached versions."""
@@ -140,6 +390,8 @@ class CaptureUnitOfWork(UnitOfWork):
 
     def restore_checkpoint(self, checkpoint: CaptureCheckpoint | None) -> None:
         """Discard savepoint-local state while preserving the capture decision."""
+        # Rolling back a savepoint releases row locks taken after it.
+        self._locked = set()
         self.release_version_session()
         self.current_transaction = checkpoint.transaction if checkpoint else None
         self.operations = checkpoint.operations if checkpoint else Operations()

@@ -70,6 +70,98 @@ class SemanticLayerDeleteFailedError(DeleteFailedError):
     message = _("Semantic layer could not be deleted.")
 
 
+class SemanticLayerDeleteViewsExistFailedError(SemanticLayerDeleteFailedError):
+    """A semantic layer still contains semantic views, so it cannot be deleted."""
+
+    status = 422
+
+    def __init__(
+        self, view_count: int | None = None, message: str | None = None
+    ) -> None:
+        if message is not None:
+            super().__init__(message)
+            return
+        super().__init__(
+            ngettext(
+                "This semantic layer still contains %(count)s semantic view. "
+                "Delete it before deleting the semantic layer.",
+                "This semantic layer still contains %(count)s semantic views. "
+                "Delete them before deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
+            if view_count is not None
+            else _(
+                "This semantic layer still contains semantic views. "
+                "Delete them before deleting the semantic layer."
+            )
+        )
+
+
+class SemanticLayerDeleteSoftDeletedViewsExistFailedError(
+    SemanticLayerDeleteViewsExistFailedError
+):
+    """Only archived semantic views remain in the layer.
+
+    Subclasses the live-views error so the API maps both to the same 422; only
+    the guidance differs, because the archived views are not in the views list.
+    """
+
+    def __init__(self, view_count: int, soft_delete_enabled: bool) -> None:
+        super().__init__(
+            message=ngettext(
+                "This semantic layer still contains %(count)s archived semantic "
+                "view. Open Recently Archived and delete it permanently before "
+                "deleting the semantic layer.",
+                "This semantic layer still contains %(count)s archived semantic "
+                "views. Open Recently Archived and delete them permanently before "
+                "deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
+            if soft_delete_enabled
+            else ngettext(
+                "This semantic layer still contains %(count)s archived semantic "
+                "view. Turn soft delete back on to delete it permanently from "
+                "Recently Archived before deleting the semantic layer.",
+                "This semantic layer still contains %(count)s archived semantic "
+                "views. Turn soft delete back on to delete them permanently from "
+                "Recently Archived before deleting the semantic layer.",
+                view_count,
+                count=view_count,
+            )
+        )
+
+
+class SemanticViewRestoreFailedError(CommandException):
+    status = 422
+    message = _("Semantic view could not be restored.")
+
+
+class SemanticViewLogicalDuplicateError(CommandException):
+    """Restoring would create a second live view with the same definition."""
+
+    status = 422
+    message = _(
+        "A semantic view with the same name and definition already exists in "
+        "this semantic layer. Delete or rename it before restoring this one."
+    )
+
+
+class SemanticViewSoftDeletedTwinExistsError(SemanticViewInvalidError):
+    """An archived view the caller may restore holds this name and definition."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            str(
+                _(
+                    "An archived semantic view has the same name and definition. "
+                    "Restore it from Recently Archived, or delete it permanently."
+                )
+            )
+        )
+
+
 class SemanticViewCreateFailedError(CreateFailedError):
     message = _("Semantic view could not be created.")
 
