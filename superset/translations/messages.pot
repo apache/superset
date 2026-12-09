@@ -58,6 +58,14 @@ msgid "%(counts)s with cache_timeout %(timeout)s (%(meaning)s)."
 msgstr ""
 
 #, python-format
+msgid "%(field)s changed since the check ran: now %(now)r, was %(was)r. Not applied; run the checks again."
+msgstr ""
+
+#, python-format
+msgid "%(field)s is now %(now)r, not %(was)r as when the suggestion was made. Not applied."
+msgstr ""
+
+#, python-format
 msgid "%(name)s has an empty key prefix on Redis %(server)s db %(db)s, which also holds the Celery %(labels)s. If anything calls clear() on this cache (a shell, a script or an extension), it runs FLUSHDB and also drops %(data)s."
 msgstr ""
 
@@ -125,6 +133,18 @@ msgstr ""
 msgid "%(name)s: wrote, read and deleted a test key."
 msgstr ""
 
+#, python-format
+msgid "%(t)s %(i)s changed after the change was applied. Not undone; restore a version from its history."
+msgstr ""
+
+#, python-format
+msgid "%(t)s %(i)s not found"
+msgstr ""
+
+#, python-format
+msgid "%s: %s hits, %s misses, median miss time %s"
+msgstr ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -140,10 +160,30 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
+msgid "Another edit was saved while this change was applied, so it was applied on top of that edit. Undo keeps that edit; check the object's version history."
+msgstr ""
+
+msgid "Applied changes"
+msgstr ""
+
+msgid "Applied, but no new version was recorded, so it cannot be undone from here. Use the object's version history."
+msgstr ""
+
+#, python-format
+msgid "Applied: %s %s %s from %s to %s at %s UTC."
+msgstr ""
+
+msgid "Apply this change?"
+msgstr ""
+
 msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+#, python-format
+msgid "Change %s of %s %s from %s to %s. You can undo it from this page."
 msgstr ""
 
 #, python-format
@@ -161,7 +201,19 @@ msgid "Clear the timeout to inherit the default unless caching must be off."
 msgstr ""
 
 #, python-format
+msgid "Could not apply the change: %s"
+msgstr ""
+
+#, python-format
 msgid "Could not export the report: %s"
+msgstr ""
+
+#, python-format
+msgid "Could not load the recently applied changes: %s"
+msgstr ""
+
+#, python-format
+msgid "Could not measure the change: %s"
 msgstr ""
 
 #, python-format
@@ -169,13 +221,25 @@ msgid "Could not parse Celery %(label)s %(url)s."
 msgstr ""
 
 #, python-format
+msgid "Could not read the current value: %s"
+msgstr ""
+
+#, python-format
 msgid "Could not run the checks: %s"
+msgstr ""
+
+#, python-format
+msgid "Could not undo the change: %s"
 msgstr ""
 
 msgid "Curve smoothness"
 msgstr ""
 
 msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
+msgstr ""
+
+#, python-format
+msgid "Data served from the cache is at most %s seconds old, by construction of cache_timeout %s."
 msgstr ""
 
 msgid "Density requires numeric values"
@@ -223,6 +287,9 @@ msgstr ""
 msgid "Lower those charts' cache timeout to the refresh interval, or refresh less often."
 msgstr ""
 
+msgid "Measure"
+msgstr ""
+
 msgid "Mount the same volume on every web server and worker, or use RedisCache."
 msgstr ""
 
@@ -256,6 +323,10 @@ msgid "No dashboard refreshes faster than its charts' cache."
 msgstr ""
 
 #, python-format
+msgid "Not enough data: %s"
+msgstr ""
+
+#, python-format
 msgid "Raise refresh_frequency to %(seconds)s seconds or more, or set DASHBOARD_AUTO_REFRESH_MODE = \"fetch\"."
 msgstr ""
 
@@ -263,6 +334,13 @@ msgid "Refresh"
 msgstr ""
 
 msgid "Remove the setting to use the default SupersetMetastoreCache, or use a shared backend such as RedisCache."
+msgstr ""
+
+#, python-format
+msgid "Restored %s to %s"
+msgstr ""
+
+msgid "Restored, but the object was edited while the undo ran and that edit was reverted too. Check its version history."
 msgstr ""
 
 msgid "STORE_CACHE_KEYS_IN_METADATA_DB is off."
@@ -290,13 +368,38 @@ msgstr ""
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
+#, python-format
+msgid "The dataset has more than %(n)s saved charts; measure one of its charts instead."
+msgstr ""
+
+msgid "The proposed value is the current value; nothing to do."
+msgstr ""
+
+msgid "The record does not match the object's versions."
+msgstr ""
+
+#, python-format
+msgid "The record is not the version before a change to %(field)s alone. Not undone; restore a version from the object's history."
+msgstr ""
+
 msgid "Turn it off unless you invalidate caches by datasource, or prune the cache_keys table yourself."
+msgstr ""
+
+#, python-format
+msgid "Unsupported field: %(f)s"
+msgstr ""
+
+#, python-format
+msgid "Unsupported object type: %(t)s"
 msgstr ""
 
 msgid "Use a shared backend such as RedisCache."
 msgstr ""
 
 msgid "Use an evicting policy such as allkeys-lru."
+msgstr ""
+
+msgid "Version history capture is off, so the change could not be undone. Not applied."
 msgstr ""
 
 msgid "Violin"
@@ -19908,6 +20011,13 @@ msgid "bypasses the cache, so every load queries the database"
 msgstr ""
 
 #, python-format
+msgid "cache_timeout is %s, so it sets no bound of its own on the age of data served from the cache."
+msgstr ""
+
+msgid "cache_timeout must be null or an integer >= -1"
+msgstr ""
+
+#, python-format
 msgid "cannot be deleted because %s dataset is still attached to it."
 msgid_plural "cannot be deleted because %s datasets are still attached to it."
 msgstr[0] ""
@@ -20467,6 +20577,9 @@ msgstr ""
 msgid "not containing"
 msgstr ""
 
+msgid "not set"
+msgstr ""
+
 msgid "numeric"
 msgstr ""
 
@@ -20655,6 +20768,10 @@ msgstr ""
 
 #, python-format
 msgid "show_values_as is only supported for additive aggregates (sum, count); got non-additive operator(s) for: %(metrics)s."
+msgstr ""
+
+#, python-format
+msgid "since is more than %(d)s days ago."
 msgstr ""
 
 #. do-not-translate

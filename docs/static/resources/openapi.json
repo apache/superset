@@ -859,14 +859,22 @@
       },
       "AppliedChangeSchema": {
         "properties": {
-          "suggestion": {
-            "$ref": "#/components/schemas/SuggestionSchema"
-          },
-          "object_uuid": {
-            "format": "uuid",
+          "applied_at": {
             "type": "string"
           },
           "applied_version_uuid": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "concurrent_edit": {
+            "default": false,
+            "type": "boolean"
+          },
+          "message": {
+            "default": "",
+            "type": "string"
+          },
+          "object_uuid": {
             "format": "uuid",
             "type": "string"
           },
@@ -874,8 +882,8 @@
             "format": "uuid",
             "type": "string"
           },
-          "applied_at": {
-            "type": "string"
+          "suggestion": {
+            "$ref": "#/components/schemas/SuggestionSchema"
           }
         },
         "required": [
@@ -884,6 +892,54 @@
           "object_uuid",
           "restore_version_uuid",
           "suggestion"
+        ],
+        "type": "object"
+      },
+      "ApplySchema": {
+        "properties": {
+          "current": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "expected": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "field": {
+            "enum": [
+              "cache_timeout"
+            ],
+            "type": "string"
+          },
+          "finding_id": {
+            "default": "",
+            "type": "string"
+          },
+          "object_id": {
+            "type": "integer"
+          },
+          "object_type": {
+            "enum": [
+              "chart",
+              "dataset"
+            ],
+            "type": "string"
+          },
+          "proposed": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "reason": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "field",
+          "object_id",
+          "object_type",
+          "proposed"
         ],
         "type": "object"
       },
@@ -13435,14 +13491,8 @@
       },
       "SuggestionSchema": {
         "properties": {
-          "object_type": {
-            "enum": [
-              "chart",
-              "dataset"
-            ],
-            "type": "string"
-          },
-          "object_id": {
+          "current": {
+            "nullable": true,
             "type": "integer"
           },
           "field": {
@@ -13451,19 +13501,25 @@
             ],
             "type": "string"
           },
-          "current": {
-            "nullable": true,
+          "finding_id": {
+            "default": "",
+            "type": "string"
+          },
+          "object_id": {
             "type": "integer"
+          },
+          "object_type": {
+            "enum": [
+              "chart",
+              "dataset"
+            ],
+            "type": "string"
           },
           "proposed": {
             "nullable": true,
             "type": "integer"
           },
           "reason": {
-            "default": "",
-            "type": "string"
-          },
-          "finding_id": {
             "default": "",
             "type": "string"
           }
@@ -30116,7 +30172,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SuggestionSchema"
+                "$ref": "#/components/schemas/ApplySchema"
               }
             }
           },
@@ -30124,14 +30180,14 @@
         },
         "responses": {
           "200": {
-            "description": "The applied change, to pass to undo",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AppliedChangeSchema"
                 }
               }
-            }
+            },
+            "description": "The applied change, to pass to undo"
           },
           "400": {
             "$ref": "#/components/responses/400"
@@ -30143,7 +30199,7 @@
             "$ref": "#/components/responses/404"
           },
           "409": {
-            "description": "The value changed since the suggestion was made"
+            "description": "The stored value is not `expected` (it changed since the check ran) or not `current` (it changed since the confirmation)"
           },
           "422": {
             "$ref": "#/components/responses/422"
@@ -30215,6 +30271,34 @@
           }
         ],
         "summary": "Measure the effect of a change from the event log",
+        "tags": [
+          "Doctor"
+        ]
+      }
+    },
+    "/api/v1/doctor/actions/recent": {
+      "get": {
+        "description": "Rebuilt from the event log rows of apply and undo and checked against each object's version history. Reads at most 100 of the newest apply and undo events; a custom EVENT_LOGGER that does not write to the logs table leaves it empty.",
+        "responses": {
+          "200": {
+            "description": "`changes`, a list of AppliedChangeSchema records, newest first, and `notes` on what was not read"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List recent doctor changes that can still be undone or measured",
         "tags": [
           "Doctor"
         ]

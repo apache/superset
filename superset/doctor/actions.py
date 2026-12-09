@@ -354,7 +354,7 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
         if ids
         else []
     )
-    notes = []
+    notes: list[str] = []
     if len(rows) >= RECENT_LIMIT:
         notes.append(f"Only the newest {RECENT_LIMIT} apply and undo events were read.")
     if not isinstance(event_logger, DBEventLogger):
@@ -364,7 +364,7 @@ def recent(now: datetime | None = None) -> dict[str, Any]:
         )
     undone: set[str] = set()
     seen: set[tuple[str, int, str]] = set()
-    changes = []
+    changes: list[dict[str, Any]] = []
     # Newest first, so an undo is read before the apply it undid.
     for action, raw in rows:
         payload = _record(raw)
