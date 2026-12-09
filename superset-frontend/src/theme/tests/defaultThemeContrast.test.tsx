@@ -16,8 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
 import {
   ContextType,
   ElementType,
@@ -135,35 +133,28 @@ const DARK_FLOOR = {
   secondaryActive: 3.41,
 };
 
-const CONFIG_PATH = resolve(__dirname, '../../../../superset/config.py');
-
-// The seed colors are read from the backend config, their only definition,
-// so this test cannot drift from what the built-in themes actually ship.
-const readSeedTokens = (startMarker: string, endMarker: string) => {
-  const source = readFileSync(CONFIG_PATH, 'utf8');
-  const block = source.slice(
-    source.indexOf(startMarker),
-    source.indexOf(endMarker),
-  );
-  return Object.fromEntries(
-    [...block.matchAll(/^\s*"(color\w+)":\s*"(#[0-9a-fA-F]{6})"/gm)].map(
-      ([, name, hex]) => [name, hex],
-    ),
-  );
+// The seed colors of the built-in themes, mirroring `_THEME_DEFAULT_BASE` and
+// `_THEME_DARK_BASE` in `superset/config.py`, their only definition. They are
+// written out here rather than read from that file because the frontend test
+// image holds only the frontend tree; `test_theme_seed_colors_are_pinned` in
+// `tests/unit_tests/config_test.py` pins the config to these same values, so a
+// change on either side without the other turns that test red.
+const lightSeeds = {
+  colorPrimary: '#227e9a',
+  colorLink: '#227e9a',
+  colorError: '#d72338',
+  colorWarning: '#fcc700',
+  colorSuccess: '#5ac189',
+  colorInfo: '#66bcfe',
+  colorEditorSelection: '#fff5cf',
 };
-
-const lightSeeds = readSeedTokens(
-  '_THEME_DEFAULT_BASE: Theme = {',
-  'THEME_DEFAULT: Theme = _THEME_DEFAULT_BASE',
-);
-// The dark base spreads the default tokens, so only explicit pins appear in
-// its own block.
+// The dark base spreads the default tokens and pins its own brand colors.
 const darkSeeds = {
   ...lightSeeds,
-  ...readSeedTokens(
-    '_THEME_DARK_BASE: Theme = {',
-    'THEME_DARK: Optional[Theme]',
-  ),
+  colorPrimary: '#2893B3',
+  colorLink: '#2893B3',
+  colorError: '#e04355',
+  colorEditorSelection: '#5c4d1a',
 };
 
 const buildTheme = (
@@ -460,10 +451,13 @@ const ringElements: [string, ReactElement, string][] = [
   ['TimePicker', <TimePicker key="time" />, '--ant-date-picker-active-shadow'],
 ];
 
-test('reads the seed colors from the backend config', () => {
-  expect(Object.keys(lightSeeds)).toEqual(
-    expect.arrayContaining(['colorPrimary', 'colorLink', 'colorError']),
-  );
+test('the built-in seed colors reach the resolved theme tokens', () => {
+  expect(tokens.colorPrimary).toBe(lightSeeds.colorPrimary);
+  expect(tokens.colorLink).toBe(lightSeeds.colorLink);
+  expect(tokens.colorError).toBe(lightSeeds.colorError);
+  expect(darkTheme.theme.colorPrimary).toBe(darkSeeds.colorPrimary);
+  expect(darkTheme.theme.colorLink).toBe(darkSeeds.colorLink);
+  expect(darkTheme.theme.colorError).toBe(darkSeeds.colorError);
 });
 
 test('primary button label meets 4.5:1 against colorPrimary', () => {
