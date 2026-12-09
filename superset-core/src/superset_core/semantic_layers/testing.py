@@ -29,6 +29,7 @@ from itertools import count
 from typing import NoReturn, TypeAlias, TypeVar
 from unittest.mock import create_autospec, MagicMock
 
+import isodate
 import pyarrow as pa
 import pytest
 from pydantic import BaseModel
@@ -798,11 +799,17 @@ def _assert_late_bound_trims_bucket(
     """Without a native reference, bound in the first bucket's last unit.
 
     Comparing raw values drops or shrinks the first bucket; comparing bucket
-    starts (truncating both sides) keeps it whole, which fails.
+    starts (truncating both sides) keeps it whole, which fails. The bucket's end
+    comes from its grain, so a fixture that skips a period cannot place the bound
+    in the gap.
     """
+    assert query.metrics, "range_raw: the grain fixture must select a metric"
+    assert target.grain is not None  # callers pass the grained target
     first: date = starts[0]
-    late: date = starts[1] - (
-        timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1)
+    late: date = (
+        first
+        + isodate.parse_duration(target.grain.representation)
+        - (timedelta(days=1) if pa.types.is_date(target.type) else timedelta(seconds=1))
     )
     leaf: Filter = Filter(
         PredicateType.WHERE, target, Operator.GREATER_THAN_OR_EQUAL, late

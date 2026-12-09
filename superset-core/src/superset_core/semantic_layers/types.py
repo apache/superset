@@ -157,7 +157,12 @@ class Dimension:
     * ``ungrained_filter`` resolves the operand of filters the host adds
       without a grain, such as dashboard time ranges and series-limit bounds,
       and of value lists: NATIVE (only when ``allows_default_grain``), REJECT
-      or an allowed grain.
+      or an allowed grain. Range filters take it from the catalog member, so
+      a value narrowed by ``get_compatible_dimensions`` governs only value
+      lists and equality or membership filters. A provider whose metrics
+      answer a member only by whole periods refuses a range bound inside a
+      period with ``UNALIGNED_TIME_RANGE``, judged from the query's metrics,
+      whatever grain the range leaf carries.
 
     Filter semantics:
 
@@ -266,8 +271,9 @@ def catalog_selection(
     narrowed for the query's metrics (``get_compatible_dimensions``). Bind
     range filter operands (``>``, ``>=``, ``<``, ``<=``), which compare raw
     values, against the full catalog: a time range stays valid on a dimension
-    whose grains the metrics narrow. Grained equality and membership operands
-    compare buckets, so bind them like grouping operands.
+    whose grains the metrics narrow. Every other filter operand, native or
+    grained (equality, membership, pattern and null checks), binds like
+    grouping operands.
 
     Every refusal (unknown or ambiguous member, unsupported grain, native
     operand where native selection is not allowed) raises

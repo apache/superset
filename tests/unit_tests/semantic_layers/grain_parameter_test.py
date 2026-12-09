@@ -211,7 +211,10 @@ def _month_only_context(view: GrainView) -> None:
 @pytest.mark.parametrize(
     "filter_",
     [
-        {"col": "event_time", "op": ">=", "val": "2026-01-15", "grain": "P1D"},
+        *(
+            {"col": "event_time", "op": op, "val": "2026-01-15", "grain": "P1D"}
+            for op in (">", ">=", "<", "<=")
+        ),
         {
             "col": "event_time",
             "op": "TEMPORAL_RANGE",
@@ -239,6 +242,23 @@ def test_range_filters_bind_against_the_full_catalog(
     assert {f.column for f in mapped.filters or set() if isinstance(f, Filter)} == {
         DimensionSelection(dimension, Grains.DAY)
     }
+
+
+def test_compatibility_member_outside_the_catalog_does_not_break_mapping() -> None:
+    """An extra member in the provider's answer stays harmless, as before."""
+    dimension: Dimension = time_dimension()
+    view: GrainView = GrainView(dimension)
+    view.contextual = {dimension, Dimension("extra", "extra", pa.string())}
+    mapped: SemanticQuery = map_query_object(
+        ValidatedQueryObject(
+            datasource=datasource(view),
+            columns=["event_time"],
+            metrics=[],
+            extras={"time_grain_sqla": "P1M"},
+            filters=[{"col": "event_time", "op": ">=", "val": "2026-01-15"}],
+        )
+    )[0]
+    assert mapped.dimensions == [DimensionSelection(dimension, Grains.MONTH)]
 
 
 def test_chart_time_bounds_use_the_catalog_filter_default() -> None:

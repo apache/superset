@@ -106,7 +106,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 - Range filter operators compare a member's raw value whatever grain the leaf
   carries, so a dashboard time range on a grain-only member keeps mid-period
   rows. Equality and membership on a grained leaf compare bucket labels (the
-  bucket start).
+  bucket start). Range operands bind to the catalog member, so a range the
+  host adds without a grain takes the catalog's `ungrained_filter`, and a
+  provider whose metrics answer a member only by whole periods must refuse a
+  bound inside a period with `UNALIGNED_TIME_RANGE`, judged from the metrics.
 - A grain's identity is its whole `representation` string. Unprefixed values
   are ISO 8601 durations. The `<kind>:<name>` form (for example
   `calendar:fiscal_year`) is reserved for named calendars and other bucket

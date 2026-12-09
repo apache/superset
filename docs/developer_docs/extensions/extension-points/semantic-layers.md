@@ -159,7 +159,7 @@ dictionary. Stored-view reads and import/export do not call it.
 | `grains` | Explicit buckets a caller may select | Any set of `Grain`, possibly empty |
 | `allows_default_grain` | Every native operand: grouping, ordering and ranking by the native value, native filter leaves and native value lookups | `True` or `False` |
 | `omitted_grain` | A grouping request that names no grain | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT` |
-| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. `REJECT` refuses every chart with a time range or series-limit bound on the member. |
+| `ungrained_filter` | The operand of filters the host adds without a grain (dashboard time ranges, series-limit bounds) and of value lists | `NATIVE` (only if native grouping is allowed), an allowed `Grain`, or `REJECT`. On the catalog member, `REJECT` refuses every chart with a time range or series-limit bound on it; range filters always take the catalog's value. |
 
 Filter semantics:
 
@@ -195,12 +195,17 @@ defined.
 
 Providers bind every operand with `catalog_selection(selection, dimensions)`:
 
-- grouping, ordering and ranking operands, and grained equality and
-  membership filter operands (which compare buckets), against the dimensions
-  narrowed for the query's metrics (`get_compatible_dimensions`);
+- grouping, ordering and ranking operands, and every non-range filter operand,
+  native or grained (equality, membership, pattern and null checks), against
+  the dimensions narrowed for the query's metrics (`get_compatible_dimensions`);
 - range filter operands (`>`, `>=`, `<`, `<=`), which compare raw values,
   against the full catalog, so a time range stays valid on a dimension whose
-  grains the metrics narrow.
+  grains the metrics narrow. A range the host adds without a grain therefore
+  takes the catalog member's `ungrained_filter`; a narrowed `ungrained_filter`
+  governs only value lists and non-range filters. When the query's metrics
+  answer a member only by whole periods, refuse a range bound inside a period
+  with `UNALIGNED_TIME_RANGE`, judged from the metrics, whatever grain the
+  leaf carries.
 
 The host calls `get_compatible_dimensions` while mapping every chart query that
 groups, orders or filters on a dimension, so the hook is part of the execution
@@ -228,9 +233,11 @@ caller-widened grain, a forged native operand and a grain the metrics narrow
 out. From the `grain` fixture it also checks that a grained `>=` with a bound
 inside the first bucket returns what the same bound on the native leaf returns
 (so it compares raw values, neither dropping nor keeping the whole bucket).
-Where the metrics allow no native operand, it instead checks that a bound in
-the first bucket's last second (last day) drops or changes that bucket, so a
-provider that keeps the whole bucket fails. A provider may instead refuse
+When it cannot probe the native member (the metrics allow no native operand,
+or the provider refuses the native probe or native range), it instead checks
+that a bound in the first bucket's last second (last day), computed from the
+grain, drops or changes that bucket, so a provider that keeps the whole bucket
+fails. A provider may instead refuse
 either bound with `UNSUPPORTED_QUERY` or `UNALIGNED_TIME_RANGE`. The kit also
 checks that grained `=` and `IN` on bucket starts keep exactly those buckets (a
 provider may instead refuse them with `UNSUPPORTED_QUERY`), and that declared

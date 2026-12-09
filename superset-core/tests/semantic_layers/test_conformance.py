@@ -1207,3 +1207,53 @@ def test_range_raw_rejects_whole_bucket_retention_without_native_reference(
         SemanticProviderConformance().test_grained_filter_semantics(
             "range_raw", semantic_view, semantic_query_cases
         )
+
+
+def test_late_bound_uses_the_first_bucket_end_when_buckets_are_sparse() -> None:
+    """January and March buckets: the bound must fall in January, not February."""
+    from superset_core.semantic_layers import testing
+
+    occurred: Dimension = Dimension(
+        "private-day", "occurred", pa.date32(), grains=frozenset({Grains.MONTH})
+    )
+    month: DimensionSelection = DimensionSelection(occurred, Grains.MONTH)
+    total: Metric = Metric("total", "total", pa.int64(), definition="SUM(amount)")
+    query: SemanticQuery = SemanticQuery([total], [month])
+    expected: pa.Table = pa.table(
+        {
+            "occurred": pa.array(
+                [date(2026, 1, 1), date(2026, 3, 1)], type=pa.date32()
+            ),
+            "total": [9, 20],
+        }
+    )
+
+    class Truncating:
+        """Compares month starts on both sides, so it keeps January whole."""
+
+        def get_table(self, query: SemanticQuery) -> SemanticResult:
+            (leaf,) = [
+                item for item in query.filters or set() if isinstance(item, Filter)
+            ]
+            assert isinstance(leaf.value, date)
+            bound: date = leaf.value.replace(day=1)
+            return SemanticResult(
+                requests=[],
+                results=expected.filter(
+                    pa.array(
+                        [
+                            start >= bound
+                            for start in [date(2026, 1, 1), date(2026, 3, 1)]
+                        ]
+                    )
+                ),
+            )
+
+    with pytest.raises(AssertionError, match="range_raw"):
+        testing._assert_late_bound_trims_bucket(
+            Truncating(),
+            query,
+            expected,
+            month,
+            [date(2026, 1, 1), date(2026, 3, 1)],
+        )

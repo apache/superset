@@ -716,7 +716,8 @@ def _map_query_object(
     # Range operands compare raw values, so they bind against the catalog's
     # definition of each field the context keeps, not its narrowed grains.
     range_dimensions: dict[str, Dimension] = {
-        name: all_dimensions[name] for name in contextual_dimensions
+        name: all_dimensions.get(name, dimension)
+        for name, dimension in contextual_dimensions.items()
     }
     all_dimensions = contextual_dimensions
     # Time bounds on an excluded time column refuse, whoever supplied them.
