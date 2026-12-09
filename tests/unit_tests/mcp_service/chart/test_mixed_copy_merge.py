@@ -342,3 +342,58 @@ def test_mixed_explicit_native_temporal_filter_wins(comparator: str) -> None:
     result = merge_form_data_for_update(original, mapped, config)
     assert result["adhoc_filters_b"] == [replacement]
     assert result["adhoc_filters"] == original["adhoc_filters"]
+
+
+@pytest.mark.parametrize(
+    "axis, native, alias",
+    [
+        ("x_axis", "x_axis_title", "xAxisTitle"),
+        ("y_axis", "y_axis_title", "yAxisTitle"),
+        ("y_axis_secondary", "yAxisTitleSecondary", "yAxisTitleSecondary"),
+    ],
+)
+@pytest.mark.parametrize("title", ["Replacement", "", None])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mixed_explicit_axis_title_replaces_aliases(
+    axis: str, native: str, alias: str, title: str | None, reverse: bool
+) -> None:
+    """Explore hydrates native controls and ChartProps has no competing alias."""
+    original = mixed_yoy_percentage_form_data()
+    titles = {native: "Native title", alias: "Legacy title"}
+    original.update(dict(reversed(list(titles.items()))) if reverse else titles)
+    config = mixed_yoy_percentage_config(**{axis: {"title": title}})
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    result = merge_form_data_for_update(original, mapped, config)
+    assert result.get(native) == title
+    if alias != native:
+        assert alias not in result
+    assert result["yAxisIndex"] == 1
+    assert result["yAxisIndexB"] == 0
+    # The creation mapper uses the same native Explore controls.
+    assert mapped.get(native) == title
+
+
+@pytest.mark.parametrize("axis", ["x_axis", "y_axis", "y_axis_secondary"])
+def test_mixed_format_only_retains_native_title(axis: str) -> None:
+    """Changing a format must not set, clear or normalize an omitted title."""
+    original = mixed_yoy_percentage_form_data()
+    original.update(xAxisTitle="legacy x", yAxisTitle="legacy y")
+    config = mixed_yoy_percentage_config(**{axis: {"format": ".2f"}})
+    with patch(
+        "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
+        return_value=True,
+    ):
+        mapped = map_config_to_form_data(config, 22)
+    result = merge_form_data_for_update(original, mapped, config)
+    for key in (
+        "x_axis_title",
+        "y_axis_title",
+        "xAxisTitle",
+        "yAxisTitle",
+        "yAxisTitleSecondary",
+    ):
+        assert (key in result, result.get(key)) == (key in original, original.get(key))

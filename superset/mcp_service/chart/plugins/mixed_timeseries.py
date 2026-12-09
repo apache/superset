@@ -194,8 +194,11 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
             ),
             suggestions=[
                 "Ensure 'x' field has 'name' for the time axis column",
-                "Ensure 'y' is an array of primary-axis metrics",
-                "Ensure 'y_secondary' is an array of secondary-axis metrics",
+                "Ensure 'y' is an array of Query A metrics",
+                "Ensure 'y_secondary' is an array of Query B metrics",
+                "Use y_axis.title and y_axis_secondary.title for left/right axis "
+                "titles, not raw y_axis_title. Query A/B axis assignments "
+                "are separate.",
                 "Example: {'chart_type': 'mixed_timeseries', "
                 "'x': {'name': 'order_date'}, "
                 "'y': [{'name': 'revenue', 'aggregate': 'SUM'}], "
@@ -236,10 +239,14 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
     ) -> dict[str, Any]:
         """Share native B replacement and simplified-filter retention semantics."""
         from superset.mcp_service.chart.chart_utils import (
+            _model_path_was_set,
             finalize_mixed_timeseries_update_form_data,
         )
 
         if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            for axis, alias in (("x_axis", "xAxisTitle"), ("y_axis", "yAxisTitle")):
+                if _model_path_was_set(config, (axis, "title")):
+                    merged.pop(alias, None)
             return finalize_mixed_timeseries_update_form_data(
                 existing_form_data, new_form_data, merged, config
             )

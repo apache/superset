@@ -2287,9 +2287,9 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "color_scheme": (("color_scheme",),),
         "currency_format": (("currency_format",),),
         "currency_format_secondary": (("currency_format_secondary",),),
-        "xAxisTitle": (("x_axis", "title"),),
+        "x_axis_title": (("x_axis", "title"),),
         "x_axis_time_format": (("x_axis", "format"),),
-        "yAxisTitle": (("y_axis", "title"),),
+        "y_axis_title": (("y_axis", "title"),),
         "y_axis_format": (("y_axis", "format"),),
         "logAxis": (("y_axis", "scale"),),
         "yAxisTitleSecondary": (("y_axis_secondary", "title"),),
@@ -3449,7 +3449,7 @@ def _apply_axis_to_form_data(
     """Apply a single axis configuration to form_data."""
     if not axis_config:
         return
-    if axis_config.title:
+    if axis_config.title is not None:
         form_data[title_key] = axis_config.title
     if axis_config.format:
         form_data[format_key] = axis_config.format
@@ -3463,10 +3463,10 @@ def _add_mixed_axis_config(
 ) -> None:
     """Add axis configurations to mixed timeseries form_data."""
     _apply_axis_to_form_data(
-        form_data, config.x_axis, "xAxisTitle", "x_axis_time_format"
+        form_data, config.x_axis, "x_axis_title", "x_axis_time_format"
     )
     _apply_axis_to_form_data(
-        form_data, config.y_axis, "yAxisTitle", "y_axis_format", "logAxis"
+        form_data, config.y_axis, "y_axis_title", "y_axis_format", "logAxis"
     )
     _apply_axis_to_form_data(
         form_data,
