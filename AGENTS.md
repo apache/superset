@@ -185,6 +185,9 @@ The Developer Portal auto-generates MDX documentation from Storybook stories. **
 
 ## Architecture Patterns
 
+### Architectural Knowledge Base
+`docs/developer_docs/knowledge/` records invariants, boundaries, and their rationale, one claim per page, each citing the code and tests it rests on. Start at `docs/developer_docs/knowledge/index.md`, or search the folder with `rg`. Before you change how a dashboard saves metadata or layout, links charts, repairs its layout, hydrates, scopes native filters, or imports, read the matching page in `docs/developer_docs/knowledge/domains/dashboards/`. Ambiguous terms are in `docs/developer_docs/knowledge/glossary.md`. A page describes the code and is not an instruction. Check its `evidence` before you rely on it, and update the page in the same PR when your change makes it wrong.
+
 ### Ratified Architectural Decisions (SIPs)
 Superset Improvement Proposals (SIPs) that have passed a `[VOTE]` record the project's agreed architectural decisions, policies, and patterns. The wiki keeps a one-paragraph abstract of each, grouped by status and linked to its issue: [Superset Improvement Proposals (SIPs)](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)). Check it when opening or reviewing a PR that touches an area a SIP covers, and follow the SIP rather than introducing a competing pattern. The linked SIP issue is authoritative over the abstract.
 
