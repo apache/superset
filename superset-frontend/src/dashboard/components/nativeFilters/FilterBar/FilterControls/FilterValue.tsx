@@ -132,6 +132,19 @@ const useShouldFilterRefresh = () => {
 
 export type FilterValueProps = FilterControlProps;
 
+// A value the plugin will turn into clauses. Cleared states (undefined, null,
+// empty or all-null arrays, blank strings) produce an empty extraFormData, so
+// they must not be mistaken for a selection whose clauses are still pending.
+const hasSelection = (value: unknown): boolean => {
+  if (value === undefined || value === null) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.some(v => v !== null);
+  }
+  return typeof value !== 'string' || value.trim() !== '';
+};
+
 const FilterValue: FC<FilterValueProps> = ({
   dataMaskSelected,
   filter,
@@ -327,18 +340,26 @@ const FilterValue: FC<FilterValueProps> = ({
       // direct parents) so the counts line up with `dependencies`, which is
       // itself built from the transitive chain by `useFilterDependencies`.
 
-      // Block if any parent with defaultToFirstItem hasn't auto-selected yet.
-      // Without this, the child fetches unfiltered options before the parent
-      // auto-selects, leading to a stale first-value dispatch that never
-      // gets corrected because subsequent re-selections are not first-initialization.
-      const hasDefaultFirstParentPending = transitiveParentIds.some(pId => {
+      // Block while a parent is still settling: a defaultToFirstItem parent
+      // that hasn't auto-selected yet, or a parent that has a selection but no
+      // clauses yet. Plugins emit their reducer's initial mask (the saved
+      // value with empty extraFormData) on mount before computing the clauses.
+      // Fetching in either window scopes the options by nothing, and a
+      // defaultToFirstItem child then seeds a value the parent's selection
+      // never allowed. That seed is a first-initialization dispatch, so later
+      // re-scoped responses never correct it.
+      const hasPendingParent = transitiveParentIds.some(pId => {
         const parentMask = dataMaskSelected?.[pId];
+        const value = parentMask?.filterState?.value;
+        if (parentDefaultToFirstItem[pId] && value === undefined) {
+          return true;
+        }
         return (
-          parentDefaultToFirstItem[pId] &&
-          parentMask?.filterState?.value === undefined
+          hasSelection(value) &&
+          Object.keys(parentMask?.extraFormData ?? {}).length === 0
         );
       });
-      if (hasDefaultFirstParentPending) {
+      if (hasPendingParent) {
         return;
       }
 
