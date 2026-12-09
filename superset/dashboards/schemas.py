@@ -130,6 +130,8 @@ def validate_json_metadata(value: Union[bytes, bytearray, str]) -> None:
         value_obj = json.loads(value)
     except json.JSONDecodeError as ex:
         raise ValidationError("JSON not valid") from ex
+    if not isinstance(value_obj, dict):
+        raise ValidationError("JSON metadata must be an object")
     errors = DashboardJSONMetadataSchema().validate(value_obj, partial=False)
     if errors:
         raise ValidationError(errors)
