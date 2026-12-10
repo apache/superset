@@ -252,10 +252,12 @@ def test_global_scope_follows_cache_query_by_user(
     app: Flask,
     mocker: MockerFixture,
 ) -> None:
-    """``CACHE_QUERY_BY_USER`` means nothing cached is shared between users,
-    so the global containment bucket is partitioned like the result cache.
-    Guests share one partition and anonymous requests share another; with the
-    flag off every caller keeps the unpartitioned ``{"scope": "global"}`` key."""
+    """GLOBAL containment follows the ``CACHE_QUERY_BY_USER`` partition.
+
+    With the flag on, each logged-in user gets their own bucket, guests share
+    one partition and anonymous requests share another. With the flag off every
+    caller keeps the unpartitioned ``{"scope": "global"}`` key.
+    """
     from superset.extensions import feature_flag_manager
 
     cache_by_user: dict[str, bool] = {"enabled": False}
@@ -272,8 +274,11 @@ def test_global_scope_follows_cache_query_by_user(
     )
     datasource: MagicMock = _datasource()
 
-    def scope_identity_for(user: MagicMock) -> SemanticCacheScopeIdentity:
-        with app.test_request_context():
+    def scope_identity_for(
+        user: MagicMock, in_request: bool = True
+    ) -> SemanticCacheScopeIdentity:
+        # ``in_request=False`` resolves it as a background worker would.
+        with app.test_request_context() if in_request else app.app_context():
             g.user = user
             configuration: tuple[ViewMeta, ContainmentCapabilities] | None = (
                 build_cache_configuration(datasource)
@@ -300,6 +305,7 @@ def test_global_scope_follows_cache_query_by_user(
     anonymous_key: SemanticCacheScopeIdentity = scope_identity_for(anonymous)
     assert scope_identity_for(other_guest) == guest_key
     assert scope_identity_for(alice) == alice_key
+    assert scope_identity_for(alice, in_request=False) == alice_key
     assert len({shared, alice_key, bob_key, guest_key, anonymous_key}) == 5
 
 

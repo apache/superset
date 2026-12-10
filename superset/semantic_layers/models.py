@@ -918,18 +918,9 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             and not query_obj.get("series_limit_metric")
         ):
             keys.append("semantic-series-rank-first-metric-v1")
-        if (partition := self.user_cache_partition()) is not None:
+        if (partition := user_cache_partition()) is not None:
             keys.append(partition)
         return keys
-
-    @staticmethod
-    def user_cache_partition() -> tuple[str, str | None] | None:
-        """Partition cached results by user when ``CACHE_QUERY_BY_USER`` is on.
-
-        Delegates to :func:`superset.semantic_layers.execution.user_cache_partition`,
-        which holds the rule shared by every semantic-view cache.
-        """
-        return user_cache_partition()
 
     @property
     def catalog_perm(self) -> str | None:

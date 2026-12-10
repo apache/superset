@@ -197,9 +197,9 @@ def _scope_material(
             # not vary by principal; Superset-side row-level security is a
             # per-principal variation the provider cannot see, so it wins.
             return None
-        # ``CACHE_QUERY_BY_USER`` partitions every semantic cache by user, so
-        # global reuse follows the same partition as the result cache; with
-        # the flag off the material is unchanged.
+        # ``CACHE_QUERY_BY_USER`` partitions the semantic result caches by
+        # user, so global reuse follows the same partition as the result
+        # cache; with the flag off the material is unchanged.
         material: dict[str, object] = {"scope": "global"}
         if (partition := user_cache_partition()) is not None:
             material["user"] = partition

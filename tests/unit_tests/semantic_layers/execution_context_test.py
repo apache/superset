@@ -1197,7 +1197,9 @@ def test_chart_keys_honor_cache_query_by_user(
     )
     alice: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
     bob: MagicMock = MagicMock(id=8, is_anonymous=False, is_guest_user=False)
-    with patch.object(SemanticView, "user_cache_partition", return_value=None):
+    with patch(
+        "superset.semantic_layers.models.user_cache_partition", return_value=None
+    ):
         unpartitioned_key: str = _chart_key_for(app, execution_view, alice)
     alice_key: str = _chart_key_for(app, execution_view, alice)
     bob_key: str = _chart_key_for(app, execution_view, bob)
