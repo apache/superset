@@ -1636,6 +1636,10 @@ def _bound_cursor(engine: Any) -> Mock:
     A DB-API cursor of a connection that ``engine`` opened. clickhouse-connect
     gives each DB-API connection its own client, shared by its cursors.
     """
+    # A real first connection runs SQLAlchemy's one-time dialect setup, which
+    # a mock DB-API connection can't answer; later connect events skip it.
+    with engine.connect():
+        pass
     dbapi_connection = Mock()
     dbapi_connection.client.server_settings = {}
     engine.pool.dispatch.connect(dbapi_connection, Mock())
