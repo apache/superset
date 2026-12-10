@@ -32,8 +32,12 @@ from pytest_mock import MockerFixture
 from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.postgresql import dialect
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm.exc import MultipleResultsFound
 
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.connectors.sqla.models import (
     RowLevelSecurityFilter,
     SqlaTable,
@@ -44,6 +48,7 @@ from superset.exceptions import QueryObjectValidationError, SupersetTemplateExce
 from superset.jinja_context import (
     dataset_macro,
     ExtraCache,
+    get_dataset_id_macro,
     get_template_processor,
     JinjaTemplateProcessor,
     JsonValue,
@@ -60,6 +65,7 @@ from superset.jinja_context import (
 )
 from superset.models.core import Database
 from superset.models.slice import Slice
+from superset.sql.parse import Table
 from superset.utils import json
 from tests.unit_tests.conftest import with_feature_flags
 
@@ -1452,15 +1458,59 @@ def test_to_datetime_raises(value: str, format: str | None, match: str) -> None:
         )
 
 
+def test_get_dataset_id_macro(mocker: MockerFixture) -> None:
+    """
+    Test the ``get_dataset_id_macro`` macro.
+    """
+    database = Database(id=1)
+    dataset = SqlaTable(id=2, database=database, table_name="my_dataset")
+
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.get_table_by_catalog_schema_and_name.return_value = dataset
+
+    # Assert successful dataset ID retrieval
+    assert get_dataset_id_macro(database, "my_dataset") == 2
+
+    # Assert qualifier propagation and parameter forwarding
+    get_dataset_id_macro(database, "my_dataset")
+    get_dataset_id_macro(database, "my_dataset", None, None)
+    get_dataset_id_macro(database, "my_dataset", "my_schema", "my_catalog")
+
+    DatasetDAO.get_table_by_catalog_schema_and_name.assert_has_calls(
+        [
+            mocker.call(database_id=1, table_name="my_dataset"),
+            mocker.call(
+                database_id=1, table_name="my_dataset", schema=None, catalog=None
+            ),
+            mocker.call(
+                database_id=1,
+                table_name="my_dataset",
+                schema="my_schema",
+                catalog="my_catalog",
+            ),
+        ],
+        any_order=False,
+    )
+
+    # Assert None -> DatasetNotFoundError translation
+    DatasetDAO.get_table_by_catalog_schema_and_name.return_value = None
+    with pytest.raises(DatasetNotFoundError) as excinfo:
+        get_dataset_id_macro(database, "my_dataset")
+    assert "No dataset named 'my_dataset' matches the criteria" in str(excinfo.value)
+
+    # Assert MultipleResultsFound -> DatasetInvalidError translation
+    DatasetDAO.get_table_by_catalog_schema_and_name.side_effect = MultipleResultsFound
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        get_dataset_id_macro(database, "my_dataset")
+    assert "Multiple datasets named 'my_dataset' match the criteria" in str(
+        excinfo.value
+    )
+
+
 def test_dataset_macro(mocker: MockerFixture) -> None:
     """
     Test the ``dataset_macro`` macro.
     """
-    mocker.patch(
-        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
-        return_value=[],
-    )
-
     columns = [
         TableColumn(column_name="ds", is_dttm=1, type="TIMESTAMP"),
         TableColumn(column_name="num_boys", type="INTEGER"),
@@ -1475,6 +1525,7 @@ def test_dataset_macro(mocker: MockerFixture) -> None:
     ]
 
     dataset = SqlaTable(
+        id=1,
         table_name="old_dataset",
         columns=columns,
         metrics=metrics,
@@ -1520,6 +1571,14 @@ FROM my_schema.old_dataset
     )
 
     assert (
+        dataset_macro(1, alias="my_alias")
+        == f"""(
+SELECT ds AS ds, num_boys AS num_boys, revenue AS revenue, expenses AS expenses, (revenue-expenses) AS profit{space}
+FROM my_schema.old_dataset
+) AS my_alias"""  # noqa: S608, E501
+    )
+
+    assert (
         dataset_macro(1, include_metrics=True)
         == f"""(
 SELECT ds AS ds, num_boys AS num_boys, revenue AS revenue, expenses AS expenses, (revenue-expenses) AS profit, COUNT(*) AS cnt{space}
@@ -1541,6 +1600,42 @@ FROM my_schema.old_dataset GROUP BY ds
     assert str(excinfo.value) == "Dataset 1 not found!"
 
 
+@pytest.mark.parametrize(
+    "sqlalchemy_uri, alias, expected_suffix",
+    [
+        ("oracle://user:pass@host/db", None, ") dataset_1"),
+        ("oracle+oracledb://user:pass@host/db", "my_alias", ") my_alias"),
+        ("postgresql://user:pass@host/db", None, ") AS dataset_1"),
+        ("postgresql://user:pass@host/db", "my_alias", ") AS my_alias"),
+    ],
+)
+def test_dataset_macro_alias_follows_dialect(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    alias: str | None,
+    expected_suffix: str,
+) -> None:
+    """
+    ``dataset_macro`` renders the subquery alias the way the dataset's database
+    dialect does: Oracle rejects ``AS`` before a table alias, so it is omitted
+    there and kept everywhere else.
+    """
+    dataset = SqlaTable(
+        id=1,
+        table_name="old_dataset",
+        database=Database(database_name="my_database", sqlalchemy_uri=sqlalchemy_uri),
+    )
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql="SELECT 1 FROM dual"),
+    )
+    DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
+    DatasetDAO.find_by_id.return_value = dataset
+
+    assert dataset_macro(1, alias=alias) == f"(\nSELECT 1 FROM dual\n{expected_suffix}"
+
+
 def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
     """
     Test ``dataset_macro`` when the mutator adds comment.
@@ -1552,8 +1647,15 @@ def test_dataset_macro_mutator_with_comments(mocker: MockerFixture) -> None:
         """
         return f"-- begin\n{sql}\n-- end"
 
+    dataset: SqlaTable = SqlaTable(id=1)
+    mocker.patch.object(
+        dataset,
+        "get_query_str_extended",
+        return_value=mocker.MagicMock(sql=mutator("SELECT 1")),
+    )
+
     DatasetDAO = mocker.patch("superset.daos.dataset.DatasetDAO")  # noqa: N806
-    DatasetDAO.find_by_id().get_query_str_extended().sql = mutator("SELECT 1")
+    DatasetDAO.find_by_id.return_value = dataset
     assert (
         dataset_macro(1)
         == """(
@@ -4295,3 +4397,78 @@ def test_template_param_does_not_unbind_the_i18n_macro(mocker: MockerFixture) ->
     processor.set_context(i18n="a template param, not a function")
 
     assert processor.process_template("{{ i18n('Sales') }}") == "translated:Sales"
+
+
+@pytest.mark.parametrize(
+    "template, method, table",
+    [
+        (
+            "{{ presto.latest_partition('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partitions('t') }}",
+            "latest_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_sub_partition('t', ds='x') }}",
+            "latest_sub_partition",
+            Table("t", "selected", "warehouse"),
+        ),
+        (
+            "{{ presto.latest_partition('other.t') }}",
+            "latest_partition",
+            Table("t", "other", "warehouse"),
+        ),
+    ],
+)
+def test_partition_macros_read_the_default_location(
+    mocker: MockerFixture, template: str, method: str, table: Table
+) -> None:
+    """
+    Partition macros resolve a table name against the catalog and schema set
+    with ``set_default_location``, not the connection's default schema.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    database.db_engine_spec.latest_sub_partition.return_value = "2024-01-01"
+    processor = PrestoTemplateProcessor(database=database)
+    processor.set_default_location("warehouse", "selected")
+
+    processor.process_template(template)
+
+    getattr(database.db_engine_spec, method).assert_called_once()
+    assert getattr(database.db_engine_spec, method).call_args.kwargs["table"] == table
+
+
+def test_partition_macros_read_the_query_location(mocker: MockerFixture) -> None:
+    """A SQL Lab query's catalog and schema are the default location."""
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    query = mocker.MagicMock(catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, query=query)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )
+
+
+def test_partition_macros_read_the_dataset_location(mocker: MockerFixture) -> None:
+    """
+    A dataset's catalog and schema are the default location, since its query
+    runs there.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.latest_partition.return_value = (["ds"], ["2024-01-01"])
+    table = SqlaTable(table_name="dataset", catalog="warehouse", schema="selected")
+    processor = PrestoTemplateProcessor(database=database, table=table)
+
+    processor.process_template("{{ presto.latest_partition('t') }}")
+
+    assert database.db_engine_spec.latest_partition.call_args.kwargs["table"] == Table(
+        "t", "selected", "warehouse"
+    )

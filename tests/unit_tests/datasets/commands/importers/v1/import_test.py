@@ -1395,6 +1395,44 @@ def test_import_dataset_schema_accepts_a_valid_default_time_filter() -> None:
     }
 
 
+@pytest.mark.parametrize("offset", ["3.5", 3.5])
+def test_import_dataset_schema_accepts_fractional_offset(offset: str | float) -> None:
+    """A fractional Hours offset is loaded as a float, not rejected or rounded."""
+    config = {
+        **_dataset_config_with_children(metrics=[], columns=[]),
+        "offset": offset,
+    }
+
+    assert ImportV1DatasetSchema().load(config)["offset"] == 3.5
+
+
+def test_import_dataset_keeps_fractional_offset(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """Importing a dataset with a fractional Hours offset stores it unchanged."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+
+    config = {
+        "table_name": "my_table",
+        "offset": 3.5,
+        "uuid": uuid.uuid4(),
+        "metrics": [],
+        "columns": [],
+        "database_id": database.id,
+    }
+
+    sqla_table = import_dataset(config)
+
+    assert sqla_table.offset == 3.5
+
+
 def test_import_dataset_schema_allows_distinct_and_missing_child_uuids() -> None:
     """
     Distinct UUIDs — and children with no UUID at all — remain valid.
@@ -2916,6 +2954,21 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
     # Should not raise
     validate_data_uri(uri_in_examples)
+
+
+def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
+    """``DatasetForbiddenDataURI`` is raised when the forbidden-data-URI
+    security control correctly rejects a payload during dataset import.
+    That rejection must surface to the REST client as a 400 (bad/forbidden
+    input), not escape as an unhandled 500 — it inherits from
+    ``ImportRefusedError`` (not the base ``ImportFailedError``, whose
+    default ``status`` is 500) precisely so the REST layer's generic
+    ``CommandException``-to-response handling picks the right status."""
+    from superset.commands.exceptions import ImportRefusedError
+
+    exc = DatasetForbiddenDataURI()
+    assert isinstance(exc, ImportRefusedError)
+    assert exc.status == 400
 
 
 def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:

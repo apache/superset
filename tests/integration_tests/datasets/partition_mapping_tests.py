@@ -27,6 +27,9 @@ longer has the partition column, the preview endpoint's role checks, and the
 mirror verdict the dataset API reads back from the Redis-backed cache.
 
 PostgreSQL only: the examples database must support declarative partitioning.
+PostgreSQL does not advertise ``supports_partition_filter_mapping``, so the
+module opts it in for its own duration; the engine gate itself is covered by the
+unit tests.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from sqlalchemy.engine import Connection
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import SqlaTable
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.extensions import cache_manager
 from superset.models.core import Database
 from superset.utils import json
@@ -226,6 +230,31 @@ def require_postgres_examples() -> None:
     with app.app_context():
         if backend() != "postgresql":
             pytest.skip("Native partitioning is exercised on PostgreSQL only")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def postgres_supports_partition_filter_mapping(
+    require_postgres_examples: None,
+) -> Iterator[None]:
+    """
+    Opt PostgreSQL into partition filter mapping for this module only.
+
+    The query path, the dataset summary and the preview all decline a mapping on
+    an engine that does not set ``supports_partition_filter_mapping``, which
+    PostgreSQL does not. These tests use PostgreSQL for its native partitions
+    and planner, not to test that gate, so they open it, and close it again when
+    the module finishes so no other test sees the change.
+    """
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            PostgresEngineSpec, "supports_partition_filter_mapping", True
+        )
+        with app.app_context():
+            engine_spec = get_example_database().db_engine_spec
+        assert engine_spec.supports_partition_filter_mapping, (
+            f"{engine_spec.__name__} is not opted into partition filter mapping"
+        )
+        yield
 
 
 @pytest.fixture(scope="module")

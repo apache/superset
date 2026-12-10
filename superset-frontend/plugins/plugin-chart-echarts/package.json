@@ -28,8 +28,8 @@
   },
   "dependencies": {
     "@types/d3-array": "^3.2.2",
-    "@types/react-redux": "^7.1.34",
     "acorn": "^8.19.0",
+    "colord": "^2.14.0",
     "d3-array": "^3.2.5",
     "lodash": "^4.18.1",
     "lodash-es": "^4.18.1",
@@ -42,6 +42,7 @@
     "dayjs": "^1.11.21",
     "echarts": "*",
     "memoize-one": "*",
-    "react": "^18.3.0"
+    "react": "^18.3.0",
+    "react-redux": "*"
   }
 }

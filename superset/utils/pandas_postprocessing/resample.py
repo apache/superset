@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import re
 from datetime import datetime, tzinfo
 from typing import Any, Optional, Union
 
@@ -31,6 +32,62 @@ from superset.utils.pandas_postprocessing.utils import RESAMPLE_METHOD
 MAX_RESAMPLE_ROWS = 1_000_000
 
 TimeBound = Union[datetime, str]
+
+# Frequency aliases that pandas deprecated in 2.2 and removed in 3.0, mapped to
+# their replacements. Saved charts and the Resample control carry the legacy
+# forms (``1T``, ``1H``, ``1M``, ``1AS``, ``1A``), so they are translated before
+# reaching pandas. Matching is on the whole, case-sensitive unit, so valid
+# aliases such as ``MS``, ``ME`` or ``min`` pass through untouched.
+LEGACY_FREQ_ALIASES = {
+    "T": "min",
+    "H": "h",
+    "S": "s",
+    "L": "ms",
+    "U": "us",
+    "N": "ns",
+    "BH": "bh",
+    "CBH": "cbh",
+    "M": "ME",
+    "BM": "BME",
+    "CBM": "CBME",
+    "SM": "SME",
+    "Q": "QE",
+    "BQ": "BQE",
+    "A": "YE",
+    "Y": "YE",
+    "BA": "BYE",
+    "BY": "BYE",
+    "AS": "YS",
+    "BAS": "BYS",
+}
+
+# optional sign and multiplier, the unit, then an optional ``-ANCHOR`` suffix
+# (``2A-DEC``, ``Q-JAN``, ``SM-15``)
+_FREQ_RULE_PATTERN = re.compile(
+    r"^(?P<multiplier>\s*[+-]?\d*)(?P<unit>[A-Za-z]+)(?P<anchor>-[A-Za-z0-9]+)?$"
+)
+
+
+def normalize_resample_rule(rule: str) -> str:
+    """
+    Translate legacy pandas frequency aliases into their pandas 3 names.
+
+    The multiplier and any anchor suffix are kept, so ``2A-DEC`` becomes
+    ``2YE-DEC``. Rules that do not use a legacy alias, including compound rules
+    such as ``1D2h``, are returned unchanged.
+
+    :param rule: A pandas offset alias, e.g. ``1T`` or ``1MS``.
+    :return: The equivalent rule pandas 3 accepts.
+    """
+    if not isinstance(rule, str):
+        return rule
+    match = _FREQ_RULE_PATTERN.match(rule)
+    if match is None:
+        return rule
+    unit = LEGACY_FREQ_ALIASES.get(match.group("unit"))
+    if unit is None:
+        return rule
+    return f"{match.group('multiplier')}{unit}{match.group('anchor') or ''}"
 
 
 def _coerce_bound(
@@ -57,7 +114,7 @@ def _coerce_bound(
         return timestamp if tz is None else timestamp.tz_localize(tz)
     # an index and a boundary in different timezones would append into an
     # object-dtype index that ``resample`` cannot bin
-    return timestamp.tz_localize(None) if tz is None else timestamp.tz_convert(tz)
+    return timestamp.tz_convert(None) if tz is None else timestamp.tz_convert(tz)
 
 
 def _pad_to_time_range(
@@ -225,6 +282,7 @@ def resample(  # pylint: disable=too-many-arguments
             _("Resample method should be in ") + ", ".join(RESAMPLE_METHOD) + "."
         )
 
+    rule = normalize_resample_rule(rule)
     tz = df.index.tz
     df = _pad_to_time_range(
         df,

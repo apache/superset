@@ -230,7 +230,7 @@ function SavedQueryList({
           placement="bottomRight"
           data-test="import-tooltip-test"
         >
-          <Icons.DownloadOutlined
+          <Icons.Import
             data-test="import-icon"
             iconSize="l"
             aria-label={t('Import queries')}
@@ -625,6 +625,7 @@ function SavedQueryList({
               key: 'tags',
               input: 'select',
               operator: FilterOperator.SavedQueryTagById,
+              selectMode: 'multiple',
               fetchSelects: loadTags,
             },
           ]

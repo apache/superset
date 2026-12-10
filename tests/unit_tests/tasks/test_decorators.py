@@ -427,6 +427,50 @@ class TestTaskWrapperCall:
         assert ran == [7]  # the body executed
         mock_mark.assert_called_once()  # and completion was marked afterwards
 
+    @patch("superset.tasks.context.TaskContext.mark_execution_completed")
+    @patch("superset.commands.tasks.internal_update.InternalStatusTransitionCommand")
+    @patch("superset.daos.tasks.TaskDAO.find_one_or_none")
+    @patch("superset.commands.tasks.submit.SubmitTaskCommand.run_with_info")
+    def test_call_reaches_terminal_status_when_cancelled_after_body(
+        self, mock_submit, mock_find, mock_transition, mock_mark
+    ):
+        """A cancel that moves the task to ABORTING after the inline body returned
+        (but before completion is written) still leaves the task terminal."""
+        stored = {"status": "pending"}
+
+        def transition(*, new_status, expected_status, **kwargs):
+            expected = (
+                expected_status
+                if isinstance(expected_status, list)
+                else [expected_status]
+            )
+            command = MagicMock()
+            if stored["status"] in {status.value for status in expected}:
+                stored["status"] = new_status.value
+                command.run.return_value = True
+            else:
+                command.run.return_value = False
+            return command
+
+        def cancel_lands():
+            stored["status"] = "aborting"
+
+        task_obj = MagicMock()
+        task_obj.uuid = TEST_UUID
+        task_obj.status = "pending"
+        mock_submit.return_value = (task_obj, True)  # new task → executes inline
+        mock_find.return_value = task_obj
+        mock_transition.side_effect = transition
+        mock_mark.side_effect = cancel_lands
+
+        @task(name="test_cancel_after_body_unique")
+        def call_task() -> None:
+            pass
+
+        call_task()
+
+        assert stored["status"] == "success"
+
     @patch("superset.commands.tasks.update.UpdateTaskCommand.run")
     @patch("superset.daos.tasks.TaskDAO.find_one_or_none")
     @patch("superset.commands.tasks.submit.SubmitTaskCommand.run_with_info")
