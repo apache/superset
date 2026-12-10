@@ -730,7 +730,7 @@ def diff_json_field(
     for key in sorted(set(from_p) | set(to_p)):
         if key in exclude_keys:
             continue
-        if _is_absent_to_default(key, from_p, to_p, absent_defaults):
+        if is_absent_to_default(key, from_p, to_p, absent_defaults):
             continue
         records.extend(
             _recursive_leaf_diff(
@@ -805,12 +805,14 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
 #     which the save payload spreads back;
 #   ``DashboardDAO.set_dash_metadata`` in superset/daos/dashboard.py (the
 #     same server defaults).
-# ``color_scheme`` is not listed: its "" default already matches an absent
-# value in :func:`_values_equivalent`. ``color_scheme_domain`` is not listed
-# either: it is an audit key, never compared.
+# ``color_scheme``'s "" default would also match an absent value in
+# :func:`_values_equivalent`; it is listed for the version skip check, which
+# tells a missing key from a present one. ``color_scheme_domain`` is not
+# listed: it is an audit key, never compared.
 DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
     {
         "chart_customization_config": [],
+        "color_scheme": "",
         "cross_filters_enabled": True,
         "default_filters": "{}",
         "expand_all_slices": False,
@@ -823,7 +825,7 @@ DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyTy
 )
 
 
-def _is_absent_to_default(
+def is_absent_to_default(
     key: str,
     from_p: Mapping[str, Any],
     to_p: Mapping[str, Any],

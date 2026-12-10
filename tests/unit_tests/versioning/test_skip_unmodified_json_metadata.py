@@ -52,6 +52,11 @@ def test_unrecorded_metadata_changes_match(pre: Any, post: Any) -> None:
         ("not json", "also not json"),
         ("[1]", "[2]"),
         ("not json", None),
+        # A missing key and null differ in stored state: a missing
+        # cross_filters_enabled is enabled, null is disabled.
+        (json.dumps({}), json.dumps({"cross_filters_enabled": None})),
+        (json.dumps({"cross_filters_enabled": None}), json.dumps({})),
+        (json.dumps({"label_colors": {}}), json.dumps({})),
     ],
 )
 def test_recorded_or_unparsed_changes_do_not_match(pre: Any, post: Any) -> None:

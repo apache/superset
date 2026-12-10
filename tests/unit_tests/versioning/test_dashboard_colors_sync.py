@@ -31,6 +31,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 from sqlalchemy_continuum import version_class
 
+from superset.commands.dashboard.update import UpdateDashboardColorsConfigCommand
 from superset.daos.dashboard import DashboardDAO
 from superset.models.dashboard import Dashboard
 from superset.utils import json
@@ -41,6 +42,15 @@ pytestmark: pytest.MarkDecorator = pytest.mark.parametrize(
 )
 
 SCHEME_DOMAIN: list[str] = ["#1FA8C9", "#454E7C", "#5AC189"]
+
+#: What the page sends on the first view of a dashboard whose metadata has no
+#: color keys yet.
+FIRST_VIEW_BODY: dict[str, Any] = {
+    "color_scheme_domain": [],
+    "shared_label_colors": [],
+    "map_label_colors": {"East": "#1FA8C9"},
+    "label_colors": {},
+}
 
 
 def _saved_dashboard(session: Session, metadata: dict[str, Any]) -> Dashboard:
@@ -73,6 +83,28 @@ def _metadata_paths(session: Session, dashboard: Dashboard) -> list[list[Any]]:
     ]
 
 
+def _record_transactions_without_version(
+    session: Session, dashboard: Dashboard
+) -> set[int]:
+    shadow: Any = version_class(Dashboard)
+    versioned: set[int] = {
+        row.transaction_id
+        for row in session.query(shadow.transaction_id).filter(
+            shadow.id == dashboard.id
+        )
+    }
+    recorded: set[int] = {
+        row.transaction_id
+        for row in session.execute(
+            sa.select(version_changes_table.c.transaction_id).where(
+                version_changes_table.c.entity_kind == "dashboard",
+                version_changes_table.c.entity_id == dashboard.id,
+            )
+        )
+    }
+    return recorded - versioned
+
+
 def _sync_colors(session: Session, dashboard: Dashboard, body: dict[str, Any]) -> None:
     """Apply a colors PUT body the way the colors endpoint stores it."""
     DashboardDAO.update_colors_config(dashboard, body)
@@ -84,18 +116,48 @@ def test_first_view_colors_sync_stores_no_version(capture_session: Session) -> N
     with the save-path defaults and a fresh label map on its first view."""
     dashboard: Dashboard = _saved_dashboard(capture_session, {})
 
-    _sync_colors(
-        capture_session,
-        dashboard,
-        {
-            "color_scheme_domain": [],
-            "shared_label_colors": [],
-            "map_label_colors": {"East": "#1FA8C9"},
-            "label_colors": {},
-        },
-    )
+    _sync_colors(capture_session, dashboard, dict(FIRST_VIEW_BODY))
 
     assert _version_count(capture_session, dashboard) == 2
+
+
+def test_colors_endpoint_command_without_mark_updated_stores_no_version(
+    capture_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command behind ``PUT .../colors?mark_updated=false`` commits, then
+    restores ``changed_on`` and commits again; neither stores a version."""
+    dashboard: Dashboard = _saved_dashboard(capture_session, {})
+
+    def validate(command: UpdateDashboardColorsConfigCommand) -> None:
+        command._model = capture_session.get(Dashboard, dashboard.id)
+
+    monkeypatch.setattr(UpdateDashboardColorsConfigCommand, "validate", validate)
+
+    UpdateDashboardColorsConfigCommand(
+        dashboard.id, dict(FIRST_VIEW_BODY), mark_updated=False
+    ).run()
+
+    assert _version_count(capture_session, dashboard) == 2
+    assert _metadata_paths(capture_session, dashboard) == []
+
+
+def test_dropping_a_default_after_a_view_stores_a_version_with_its_record(
+    capture_session: Session,
+) -> None:
+    """After a view stored ``label_colors: {}`` without a version, a raw
+    overwrite that drops the key (an import, a restore) is recorded, so it
+    must also store the version that record belongs to."""
+    dashboard: Dashboard = _saved_dashboard(capture_session, {})
+    _sync_colors(capture_session, dashboard, dict(FIRST_VIEW_BODY))
+
+    dashboard.json_metadata = json.dumps({})
+    capture_session.commit()
+
+    assert _version_count(capture_session, dashboard) == 3
+    assert _metadata_paths(capture_session, dashboard) == [
+        ["json_metadata", "label_colors"]
+    ]
+    assert _record_transactions_without_version(capture_session, dashboard) == set()
 
 
 def test_view_refreshing_the_scheme_domain_stores_no_version(
@@ -168,3 +230,26 @@ def test_a_real_color_edit_still_stores_a_version(
 
     assert _version_count(capture_session, dashboard) == 3
     assert _metadata_paths(capture_session, dashboard) == [recorded]
+
+
+def test_the_next_real_edit_stores_the_view_written_metadata(
+    capture_session: Session,
+) -> None:
+    """A skipped view leaves the live metadata ahead of the last version; the
+    next stored version carries it without recording the view's keys."""
+    dashboard: Dashboard = _saved_dashboard(capture_session, {})
+    _sync_colors(capture_session, dashboard, dict(FIRST_VIEW_BODY))
+
+    dashboard.dashboard_title = "Sales by region"
+    capture_session.commit()
+
+    shadow: Any = version_class(Dashboard)
+    latest: Any = (
+        capture_session.query(shadow)
+        .filter(shadow.id == dashboard.id)
+        .order_by(shadow.transaction_id.desc())
+        .first()
+    )
+    assert _version_count(capture_session, dashboard) == 3
+    assert latest.json_metadata == dashboard.json_metadata
+    assert _metadata_paths(capture_session, dashboard) == []

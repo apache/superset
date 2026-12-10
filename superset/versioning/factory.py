@@ -34,6 +34,7 @@ from superset.versioning.diff import (
     DASHBOARD_JSON_METADATA_AUDIT_KEYS,
     DASHBOARD_JSON_METADATA_SAVE_DEFAULTS,
     diff_json_field,
+    is_absent_to_default,
 )
 from superset.versioning.written_row import written_row
 
@@ -64,16 +65,29 @@ def _dashboard_json_metadata_matches(pre: Any, post: Any) -> bool:
     ``superset-frontend/src/dashboard/actions/dashboardState.ts``). The
     change log ignores these (``DASHBOARD_JSON_METADATA_AUDIT_KEYS`` and
     ``DASHBOARD_JSON_METADATA_SAVE_DEFAULTS`` in
-    ``superset/versioning/diff.py``). Asking the same diff keeps the two in
-    step: a version is stored exactly when its metadata change is recorded.
-    A value that is not a JSON object is compared as stored.
+    ``superset/versioning/diff.py``), so the skip check asks the same diff.
+
+    The diff also reads a missing key as ``null``, but the stored state does
+    not: a missing ``cross_filters_enabled`` means enabled and ``null`` means
+    disabled. So a top-level key that appears or disappears keeps the
+    version, unless it is an audit key or a save-path default being filled
+    in. A value that is not a JSON object is compared as stored.
     """
-    if _parse_json_object(pre) is None or _parse_json_object(post) is None:
+    pre_object: dict[str, Any] | None = _parse_json_object(pre)
+    post_object: dict[str, Any] | None = _parse_json_object(post)
+    if pre_object is None or post_object is None:
         return pre == post
+    for key in (pre_object.keys() ^ post_object.keys()) - (
+        DASHBOARD_JSON_METADATA_AUDIT_KEYS
+    ):
+        if not is_absent_to_default(
+            key, pre_object, post_object, DASHBOARD_JSON_METADATA_SAVE_DEFAULTS
+        ):
+            return False
     return not diff_json_field(
         "json_metadata",
-        pre,
-        post,
+        pre_object,
+        post_object,
         exclude_keys=DASHBOARD_JSON_METADATA_AUDIT_KEYS,
         absent_defaults=DASHBOARD_JSON_METADATA_SAVE_DEFAULTS,
     )
@@ -94,6 +108,38 @@ def _column_matches(target: Any, col_name: str, pre: Any, post: Any) -> bool:
     *pre*, using any comparison registered in ``_COLUMN_COMPARATORS``."""
     comparator = _COLUMN_COMPARATORS.get((type(target).__name__, col_name))
     return comparator(pre, post) if comparator is not None else pre == post
+
+
+def _matches_live_pre_state(target: Any, session: Any, written: dict[str, Any]) -> bool:
+    """Whether the columns with a registered comparison also leave nothing
+    the change log would record against the row as it was before this flush.
+
+    The change log diffs the live row before the flush, while the skip check
+    diffs the previous version row. The two differ on exactly these columns
+    after a skipped save (e.g. a view stored ``label_colors: {}`` without a
+    version). Requiring both to match keeps a recorded change from landing on
+    a transaction with no version row. Without a captured pre-state (capture
+    off for this session) the version-row comparison decides alone.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.versioning.changes.table import ENTITY_KIND_BY_CLASS_NAME
+    from superset.versioning.unit_of_work import INITIAL_STATES_KEY
+
+    class_name: str = type(target).__name__
+    entity_kind: str | None = ENTITY_KIND_BY_CLASS_NAME.get(class_name)
+    captured: Any = session.info.get(INITIAL_STATES_KEY, {}).get(
+        (entity_kind, target.id)
+    )
+    if captured is None:
+        return True
+    _obj, pre_state = captured
+    return all(
+        _column_matches(
+            target, col_name, pre_state.get(col_name), written.get(col_name)
+        )
+        for (comparator_class, col_name) in _COLUMN_COMPARATORS
+        if comparator_class == class_name and col_name in pre_state
+    )
 
 
 def _has_dirty_versioned_children(
@@ -338,4 +384,4 @@ class SkipUnmodifiedPlugin(Plugin):
         return all(
             _column_matches(target, col_name, prev_value, written.get(col_name))
             for col_name, prev_value in zip(col_keys, row, strict=False)
-        )
+        ) and _matches_live_pre_state(target, session, written)
