@@ -22,8 +22,7 @@ description: null
 params:
   adhoc_filters: []
   annotation_layers: []
-  bar_stacked: true
-  bottom_margin: auto
+  stack: Stack
   color_scheme: supersetColors
   comparison_type: null
   datasource: 23__table
@@ -40,8 +39,6 @@ params:
     Trains: '#3CCCCB'
     Trucks and Buses: '#E04355'
     Vintage Cars: '#FF7F44'
-  left_margin: auto
-  line_interpolation: linear
   metrics:
   - aggregate: SUM
     column:
@@ -69,8 +66,6 @@ params:
   rich_tooltip: true
   rolling_type: null
   row_limit: 10000
-  show_brush: auto
-  show_controls: false
   show_legend: true
   slice_id: 2806
   time_compare: null
@@ -78,14 +73,14 @@ params:
   time_range: No filter
   url_params: {}
   viz_type: echarts_timeseries_bar
-  x_axis_format: '%m/%d/%Y'
-  x_axis_label: Quarter starting
-  x_ticks_layout: 45°
+  x_axis_title: Quarter starting
+  xAxisLabelRotation: 35
+  x_axis_title_margin: 50
   y_axis_bounds:
   - null
   - null
   y_axis_format: null
-  y_axis_label: Revenue ($)
+  y_axis_title: Revenue ($)
 query_context: null
 slice_name: Quarterly Sales (By Product Line)
 uuid: db9609e4-9b78-4a32-87a7-4d9e19d51cd8
