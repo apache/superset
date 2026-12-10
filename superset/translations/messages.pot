@@ -2531,6 +2531,9 @@ msgstr ""
 msgid "Apply another dashboard filter"
 msgstr ""
 
+msgid "Apply changes instantly"
+msgstr ""
+
 msgid "Apply conditional color formatting to columns"
 msgstr ""
 
@@ -2556,6 +2559,9 @@ msgid "Apply metrics on"
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
+
+msgid "Apply the selected time range right away, without clicking Apply in the filter bar"
 msgstr ""
 
 msgid "April"
