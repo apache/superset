@@ -100,19 +100,24 @@ def _lock_key(target: Any) -> tuple[float, str, tuple[Any, ...]]:
     return (_table_rank(table), table.name, tuple(state.identity))
 
 
-def _changed_versioned_rows(session: Session) -> list[Any]:
+def _changed_versioned_rows(session: Session, operations: Operations) -> list[Any]:
     """Persistent versioned objects this flush will version: deletes, and
     updates of versioned columns or relationships (including parents the
-    baseline listener force-flags for child changes). Objects that are merely
+    baseline listener queues for child changes). Objects that are merely
     in ``session.dirty`` with no versioned change are left alone."""
     deleted: set[Any] = set(session.deleted)
+    pending: set[Any] = {
+        operation.target
+        for _, operation in operations.items()
+        if not operation.processed
+    }
     return sorted(
         (
             obj
-            for obj in chain(session.dirty, session.deleted)
+            for obj in set(chain(session.dirty, session.deleted, pending))
             if is_versioned(obj)
             and sa.inspect(obj).identity is not None
-            and (obj in deleted or is_modified(obj))
+            and (obj in deleted or obj in pending or is_modified(obj))
         ),
         key=_lock_key,
     )
@@ -233,7 +238,7 @@ class CaptureUnitOfWork(UnitOfWork):
         baseline counting and Continuum's predecessor lookup are plain
         snapshot reads that a waiting writer can see stale.
         """
-        targets: list[Any] = _changed_versioned_rows(session)
+        targets: list[Any] = _changed_versioned_rows(session, self.operations)
         if not targets:
             return
         connection: Connection = session.connection()

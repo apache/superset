@@ -23,6 +23,7 @@ the session's object, the lock is taken before the history transaction, and
 the lock statement's dialect rendering.
 """
 
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -33,6 +34,8 @@ from sqlalchemy_continuum import version_class
 
 from superset.app import SupersetApp
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.daos.dataset import DatasetDAO
+from superset.extensions import db
 from superset.models.core import Database
 from superset.models.slice import Slice
 from superset.versioning.changes.table import version_changes_table
@@ -235,3 +238,144 @@ def test_locks_parents_before_children(app: SupersetApp) -> None:
     assert parent < _table_rank(TableColumn.__table__)
     assert parent < _table_rank(SqlMetric.__table__)
     assert parent < _table_rank(Slice.__table__)
+
+
+@pytest.mark.parametrize("child_kind", ["metric", "column"])
+@pytest.mark.parametrize("operation", ["update", "insert", "delete"])
+def test_child_save_preserves_concurrent_parent_edit(
+    capture_session: Session, app: SupersetApp, child_kind: str, operation: str
+) -> None:
+    """A stale child editor must not replay the parent's description or audit data."""
+    dataset: SqlaTable = SqlaTable(
+        table_name="concurrent_children",
+        database=Database(database_name="children", sqlalchemy_uri="sqlite://"),
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        columns=[TableColumn(column_name="amount", type="INTEGER")],
+    )
+    capture_session.add(dataset)
+    capture_session.commit()
+    dataset_id: int = dataset.id
+    child: SqlMetric | TableColumn = (
+        dataset.metrics[0] if child_kind == "metric" else dataset.columns[0]
+    )
+    assert dataset.description is None
+
+    other: Session
+    with db.session.session_factory() as other:
+        edited: SqlaTable = other.query(SqlaTable).filter_by(id=dataset_id).one()
+        edited.description = "Net regional sales"
+        other.commit()
+        saved_changed_on: datetime = edited.changed_on
+        previous_transaction: int = (
+            other.query(version_class(SqlaTable))
+            .filter_by(id=dataset_id)
+            .order_by(version_class(SqlaTable).transaction_id.desc())
+            .first()
+            .transaction_id
+        )
+    assert dataset.description is None
+
+    if operation == "update":
+        child.description = "child edited"
+    elif operation == "delete":
+        capture_session.delete(child)
+    elif child_kind == "metric":
+        capture_session.add(
+            SqlMetric(table_id=dataset_id, metric_name="sum", expression="SUM(amount)")
+        )
+    else:
+        capture_session.add(
+            TableColumn(table_id=dataset_id, column_name="added", type="INTEGER")
+        )
+    statements: list[str] = []
+
+    def record(
+        conn: Any, cursor: Any, statement: str, *args: Any, **kwargs: Any
+    ) -> None:
+        """Capture writes and lock queries for the stale editor's flush."""
+        statements.append(" ".join(statement.split()).lower())
+
+    engine: Any = capture_session.get_bind()
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        capture_session.commit()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    capture_session.expire_all()
+
+    assert not any(
+        statement.startswith("update tables set") for statement in statements
+    )
+    lock: int = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("select tables.id from tables where tables.id in")
+    )
+    transaction: int = next(
+        index
+        for index, statement in enumerate(statements)
+        if statement.startswith("insert into version_transaction")
+    )
+    assert lock < transaction
+    assert dataset.description == "Net regional sales"
+    assert dataset.changed_on == saved_changed_on
+    latest: Any = (
+        capture_session.query(version_class(SqlaTable))
+        .filter_by(id=dataset_id)
+        .order_by(version_class(SqlaTable).transaction_id.desc())
+        .first()
+    )
+    assert latest.transaction_id > previous_transaction
+    assert latest.description == "Net regional sales"
+    changes: list[dict[str, Any]] = _field_changes(
+        capture_session, latest.transaction_id
+    )
+    assert changes
+    assert all(change["path"][0] == f"{child_kind}s" for change in changes)
+
+
+def test_dataset_dao_does_not_replay_unchanged_parent_fields(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """The PUT's DAO preserves another save even if it echoes a loaded scalar."""
+    dataset: SqlaTable = SqlaTable(
+        table_name="concurrent_dao",
+        database=Database(database_name="dao", sqlalchemy_uri="sqlite://"),
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    capture_session.add(dataset)
+    capture_session.commit()
+    dataset_id: int = dataset.id
+    metric_id: int = dataset.metrics[0].id
+    assert dataset.description is None
+    other: Session
+    with db.session.session_factory() as other:
+        edited: SqlaTable = other.query(SqlaTable).filter_by(id=dataset_id).one()
+        edited.description = "Net regional sales"
+        other.commit()
+    assert dataset.description is None
+
+    DatasetDAO.update(
+        dataset,
+        {
+            "description": None,
+            "metrics": [
+                {"id": metric_id, "metric_name": "count", "expression": "COUNT(amount)"}
+            ],
+        },
+    )
+    capture_session.commit()
+    capture_session.expire_all()
+    assert dataset.description == "Net regional sales"
+    assert dataset.metrics[0].expression == "COUNT(amount)"
+    latest: Any = (
+        capture_session.query(version_class(SqlaTable))
+        .filter_by(id=dataset_id)
+        .order_by(version_class(SqlaTable).transaction_id.desc())
+        .first()
+    )
+    assert latest.description == "Net regional sales"
+    changes: list[dict[str, Any]] = _field_changes(
+        capture_session, latest.transaction_id
+    )
+    assert [change["path"] for change in changes] == [["metrics", "count"]]
