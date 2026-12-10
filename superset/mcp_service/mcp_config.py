@@ -106,10 +106,12 @@ MCP_DATASET_ROLE_ALLOWLIST: "dict[str, list[str]] | DatasetScopeResolver | None"
 # to stop all capture work.
 MCP_PNG_PREVIEW_ENABLED: bool = False
 
-# Hard wall-clock budget for one capture, in seconds, cut to end before the
-# tool call's own deadline. On expiry (or when the client cancels, or the tool
-# call is abandoned) the capture's browser processes are killed, which frees the
-# worker immediately instead of waiting for Playwright's own timeouts.
+# Positive, finite wall-clock budget for one capture, in seconds, cut to end
+# before the tool call's own deadline. On expiry (or when the client cancels,
+# or the tool call is abandoned) the capture's browser processes are killed,
+# freeing the worker instead of waiting for Playwright's own timeouts.
+# The tool deadline defaults to SQLLAB_TIMEOUT (30 seconds), leaving about 29
+# seconds for capture; raise that deadline too to allow the full 60-second budget.
 MCP_PNG_PREVIEW_TIMEOUT_SECONDS: float = 60
 
 # Maximum simultaneous captures per MCP process; also the capture pool size,

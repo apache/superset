@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import threading
 import time
@@ -79,7 +80,11 @@ def png_preview_enabled() -> bool:
 
 
 def capture_timeout_seconds() -> float:
-    return float(_config("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+    """Read a valid capture budget before reserving any capture resources."""
+    timeout = float(_config("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("PNG capture timeout must be positive and finite")
+    return timeout
 
 
 def capture_budget(timeout: float, remaining: float | None) -> float:

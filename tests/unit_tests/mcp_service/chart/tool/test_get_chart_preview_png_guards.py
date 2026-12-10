@@ -946,3 +946,52 @@ def test_transport_without_a_driver_pid_is_refused_not_crashed() -> None:
         pytest.raises(RuntimeError, match="Playwright driver process"),
     ):
         manager.get_browser([])
+
+
+@pytest.mark.asyncio
+async def test_invalid_timeout_does_not_leak_admission(
+    png_preview_enabled: Any,
+) -> None:
+    """A malformed operator setting must not strand the only capture slot."""
+    g.user = SimpleNamespace(id=11)
+    with patch.dict(
+        png_preview_enabled.config,
+        {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": "abc", "MCP_PNG_PREVIEW_MAX_CONCURRENT": 1},
+    ):
+        # Tolerate the old conversion error to pin the leaked slot itself.
+        try:
+            await module._generate_png_preview(104, request())
+        except ValueError:
+            pass
+        active_after_failure = png_capture.admission._active
+        png_preview_enabled.config["MCP_PNG_PREVIEW_TIMEOUT_SECONDS"] = 60
+        with capture_environment(lambda manager: PNG.getvalue()):
+            following = await module._generate_png_preview(104, request())
+        assert active_after_failure == 0
+        assert not isinstance(following, ChartError), following
+        assert following.width == 80
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", [0, -1])
+@pytest.mark.parametrize("inside_tool_call", [False, True])
+async def test_nonpositive_timeout_is_configuration_error(
+    png_preview_enabled: Any, timeout: float, inside_tool_call: bool
+) -> None:
+    """Invalid server budgets are not blamed on the caller's tool lifecycle."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.dict(
+            png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": timeout}
+        ),
+        capture_environment(lambda manager: PNG.getvalue()),
+    ):
+        result = (
+            await preview_through_auth_hook()
+            if inside_tool_call
+            else await module._generate_png_preview(104, request())
+        )
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ConfigurationError"
+    assert "MCP_PNG_PREVIEW_TIMEOUT_SECONDS" in result.error
+    assert png_capture.admission._active == 0

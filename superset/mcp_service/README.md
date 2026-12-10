@@ -839,10 +839,12 @@ Operational limits, all in `superset_config.py`:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch. |
-| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Hard budget per capture, cut to end before the tool call's own deadline. On expiry the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. A client cancellation or an expired tool call also kills them. |
+| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Positive, finite hard budget per capture, cut to end before the tool call's own deadline. On expiry the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. A client cancellation or an expired tool call also kills them. |
 | `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). There is no queue: a request over the cap returns `ServerBusy` immediately. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER` | `10` | Admitted captures per user per window; the next returns `RateLimited` with a retry hint. `0` disables. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window for the per-user limit. |
+
+The tool call deadline defaults to `SQLLAB_TIMEOUT` (30 seconds), so the default effective capture budget is about 29 seconds, including time already spent in the tool. To allow the full 60-second PNG budget, raise the tool deadline as well; capture teardown and the reply also need time before that deadline.
 
 The concurrency cap and the rate limit are counted per MCP process, so with
 several replicas the effective limits are multiplied by the replica count. Each

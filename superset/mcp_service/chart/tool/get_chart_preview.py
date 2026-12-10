@@ -1385,6 +1385,13 @@ async def _generate_png_preview(
     user_id: int = g.user.id
     width = 800 if request.width is None else request.width
     height = 600 if request.height is None else request.height
+    try:
+        timeout = png_capture.capture_timeout_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return ChartError(
+            error="MCP_PNG_PREVIEW_TIMEOUT_SECONDS must be a positive, finite number.",
+            error_type="ConfigurationError",
+        )
     if (denied := png_capture.admission.acquire(user_id)) is not None:
         return denied.error
     handle = png_capture.CaptureHandle()
@@ -1452,7 +1459,7 @@ async def _generate_png_preview(
     return await _run_png_render(
         render,
         handle=handle,
-        timeout=png_capture.capture_timeout_seconds(),
+        timeout=timeout,
         on_done=png_capture.admission.release,
     )
 
