@@ -82,6 +82,12 @@
         "description": "Enable granular export controls (can_export_data, can_export_image, can_copy_clipboard) instead of the single can_csv permission"
       },
       {
+        "name": "GRANULAR_SHARE_CONTROLS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Enable granular chart share controls (can_copy_chart_permalink, can_share_chart_email, can_embed_chart) on top of can_share_chart"
+      },
+      {
         "name": "MATRIXIFY",
         "default": false,
         "lifecycle": "development",
