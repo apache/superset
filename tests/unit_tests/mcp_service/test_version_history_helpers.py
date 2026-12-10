@@ -23,10 +23,12 @@ from uuid import UUID
 
 import pytest
 
+from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from superset.mcp_service.version_history import (
     MAX_CHANGES_PER_VERSION,
     MAX_PAGE_SIZE,
     MAX_VALUE_CHARS,
+    MAX_VERSION_PAGE_BYTES,
     summarise_versions,
 )
 
@@ -280,3 +282,50 @@ def test_redaction_drops_user_written_layout_ids_from_paths() -> None:
     )
 
     assert "salary" not in page.versions[0].model_dump_json()
+
+
+def test_individually_oversized_version_keeps_handles_and_counts_omitted_changes() -> (
+    None
+):
+    """A huge change path must not block progress through the history."""
+    rows: list[dict[str, Any]] = [
+        _row(0),
+        _row(1, changes=[_change("small"), _change("界" * 50_000)]),
+    ]
+    page: VersionPage = summarise_versions(rows, page=1, page_size=20)
+    version: VersionSummary = page.versions[0]
+
+    assert page.truncated is True
+    assert version.version_uuid == str(_uuid(1))
+    assert version.previous_version_uuid == str(_uuid(0))
+    assert version.changes_omitted == 1
+    assert [change.path for change in version.changes] == [["params", "small"]]
+    assert (
+        get_response_size_bytes([v.model_dump() for v in page.versions])
+        <= MAX_VERSION_PAGE_BYTES
+    )
+    assert [v.version_number for v in page.versions] == [1, 0]
+    assert page.has_more is False
+    assert page.next_offset is None
+
+
+def test_offset_overrides_page_and_preserves_boundary_handles() -> None:
+    """Continuation resumes at the first unreturned version."""
+    page: VersionPage = summarise_versions(_rows(5), page=99, page_size=2, offset=1)
+
+    assert [v.version_number for v in page.versions] == [3, 2]
+    assert page.versions[-1].previous_version_uuid == str(_uuid(1))
+    assert page.has_more is True
+    assert page.next_offset == 3
+    assert page.truncated is False
+
+
+@pytest.mark.parametrize("offset", [0, 10])
+def test_empty_offset_page_has_no_continuation(offset: int) -> None:
+    """Empty history and past-end cursors terminate."""
+    page: VersionPage = summarise_versions([], page=1, page_size=20, offset=offset)
+
+    assert page.versions == []
+    assert page.next_offset is None
+    assert page.has_more is False
+    assert page.truncated is False

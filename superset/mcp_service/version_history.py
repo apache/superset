@@ -56,6 +56,7 @@ from superset.mcp_service.common.version_schemas import (
     VersionRef,
     VersionSummary,
 )
+from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
 from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.utils import json
 
@@ -65,6 +66,8 @@ if TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
+# Leave 10 KB of the default 50 KB guard for object identity and paging fields.
+MAX_VERSION_PAGE_BYTES: int = 40_000
 MAX_PAGE_SIZE: int = 50
 MAX_CHANGES_PER_VERSION: int = 10
 MAX_VALUE_CHARS: int = 200
@@ -236,6 +239,8 @@ class VersionPage(NamedTuple):
     has_more: bool
     page: int
     page_size: int
+    truncated: bool
+    next_offset: int | None
 
 
 def _compact(value: Any) -> str | None:
@@ -328,41 +333,65 @@ def summarise_versions(
     page_size: int,
     *,
     redact_data_model: bool = False,
+    offset: int | None = None,
 ) -> VersionPage:
     """Page ``VersionDAO.list_versions`` rows (oldest first) newest first.
 
     ``previous_version_uuid`` is taken from the full list, so it is right at
     page boundaries. Only the requested page is summarised. With
     ``redact_data_model`` each change keeps its kind and operation only
-    (see :func:`_change`).
+    (see :func:`_change`). A byte-limited page resumes at ``next_offset``,
+    not the next fixed-size page. Only an individually oversized first
+    version loses change details, counted in ``changes_omitted``.
     """
     page = max(1, page)
     page_size = max(1, min(page_size, MAX_PAGE_SIZE))
     total: int = len(rows)
-    start: int = (page - 1) * page_size
+    start: int = max(0, offset) if offset is not None else (page - 1) * page_size
     newest_first: range = range(
         total - 1 - start, max(-1, total - 1 - start - page_size), -1
     )
-    versions: list[VersionSummary] = [
-        _summarise(
+    versions: list[VersionSummary] = []
+    used_bytes: int = 2  # JSON list brackets.
+    truncated: bool = False
+    for index in newest_first:
+        version: VersionSummary = _summarise(
             rows[index],
             str(rows[index - 1]["version_uuid"]) if index > 0 else None,
             is_current=index == total - 1,
             redact_data_model=redact_data_model,
         )
-        for index in newest_first
-    ]
+        size: int = get_response_size_bytes(version)
+        if versions and used_bytes + 2 + size > MAX_VERSION_PAGE_BYTES:
+            truncated = True
+            break
+        # Always make progress, even when one version's paths are very large.
+        while used_bytes + size > MAX_VERSION_PAGE_BYTES and version.changes:
+            version.changes.pop()
+            version.changes_omitted += 1
+            truncated = True
+            size = get_response_size_bytes(version)
+        used_bytes += size + (2 if versions else 0)
+        versions.append(version)
+    end: int = start + len(versions)
     return VersionPage(
         versions=versions,
         total_count=total,
-        has_more=start + page_size < total,
+        has_more=end < total,
         page=page,
         page_size=page_size,
+        truncated=truncated,
+        next_offset=end if end < total else None,
     )
 
 
 def list_object_versions(
-    obj: VersionedObject, identifier: int | str, page: int, page_size: int
+    obj: VersionedObject,
+    identifier: int | str,
+    page: int,
+    page_size: int,
+    *,
+    offset: int | None = None,
 ) -> VersionListResponse:
     """List one page of an object's versions for an editor."""
     from superset.daos.version import VersionDAO
@@ -389,7 +418,7 @@ def list_object_versions(
     redact: bool = not user_can_view_data_model_metadata()
     # ``None`` only means "no entity", and the entity is passed in.
     result: VersionPage = summarise_versions(
-        rows or [], page, page_size, redact_data_model=redact
+        rows or [], page, page_size, redact_data_model=redact, offset=offset
     )
     message: str | None = None
     if redact:
@@ -397,6 +426,12 @@ def list_object_versions(
             "Change values and field details are hidden because your role "
             "cannot view dataset details."
         )
+    if result.truncated and result.next_offset is not None:
+        continuation: str = (
+            "Response shortened to fit the byte budget; "
+            f"continue with offset={result.next_offset}, not page+1."
+        )
+        message = f"{message} {continuation}" if message else continuation
     if result.total_count == 0:
         message = (
             f"This {obj.noun} has no saved versions yet; versions appear after "
@@ -411,6 +446,9 @@ def list_object_versions(
         page=result.page,
         page_size=result.page_size,
         has_more=result.has_more,
+        returned_count=len(result.versions),
+        truncated=result.truncated,
+        next_offset=result.next_offset,
         versions=result.versions,
         message=message,
     )
