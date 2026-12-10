@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from functools import cache, partial
 from typing import Any, TypedDict
 
 from flask import current_app as app
@@ -41,7 +42,12 @@ from superset.jinja_context import get_template_processor
 from superset.models.core import Database
 from superset.sql.parse import SQLScript
 from superset.utils import core as utils, json
-from superset.utils.rls import apply_rls
+from superset.utils.rls import (
+    apply_rls,
+    get_disallowed_tables,
+    get_unqualified_table_schemas,
+    has_qualified_table_entry,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,10 +112,7 @@ class QueryEstimationCommand(BaseCommand):
         db_engine_spec = self._database.db_engine_spec
         parsed_script = SQLScript(sql, engine=db_engine_spec.engine)
 
-        disallowed_functions = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-            db_engine_spec.engine,
-            set(),
-        )
+        disallowed_functions = db_engine_spec.get_disallowed_sql_functions()
         if disallowed_functions and parsed_script.check_functions_present(
             disallowed_functions
         ):
@@ -132,6 +135,9 @@ class QueryEstimationCommand(BaseCommand):
         catalog: str | None = None
         effective_schema = ""
         if disallowed_tables or rls_enabled:
+            # The resolver below checks a render of the source; also check the
+            # text that is estimated.
+            db_engine_spec.raise_for_default_schema_change(parsed_script)
             catalog = self._catalog or self._database.get_default_catalog()
             resolved_schema = self._database.resolve_query_default_schema(
                 self._sql, self._schema, catalog, self._template_params
@@ -140,12 +146,32 @@ class QueryEstimationCommand(BaseCommand):
             # fall back to the runtime-resolved default.
             effective_schema = self._schema or resolved_schema or ""
 
+        # A query without a schema still reads unqualified tables through the
+        # connection's search path, so RLS and schema-qualified denylist entries
+        # match each against the schema it's read from there. Looking that up
+        # connects to the database, so it runs at most once and only when a
+        # control needs it.
+        table_schemas = cache(
+            partial(
+                get_unqualified_table_schemas,
+                self._database,
+                catalog,
+                effective_schema,
+                parsed_script.statements,
+            )
+        )
+
         if disallowed_tables:
             # Honors schema-qualified denylist entries (e.g.
             # ``information_schema.tables``) and reports only the tables
             # actually referenced by the query.
-            found_tables = parsed_script.get_disallowed_tables(
-                disallowed_tables, effective_schema
+            found_tables = get_disallowed_tables(
+                self._database,
+                parsed_script,
+                disallowed_tables,
+                table_schemas()
+                if has_qualified_table_entry(disallowed_tables)
+                else effective_schema,
             )
             if found_tables:
                 raise SupersetDisallowedSQLTableException(found_tables)
@@ -159,7 +185,7 @@ class QueryEstimationCommand(BaseCommand):
 
         if rls_enabled:
             for statement in parsed_script.statements:
-                apply_rls(self._database, catalog, effective_schema, statement)
+                apply_rls(self._database, catalog, table_schemas(), statement)
             return parsed_script.format()
 
         return sql
@@ -173,6 +199,7 @@ class QueryEstimationCommand(BaseCommand):
         if self._template_params:
             # Access is already checked in validate() before any rendering.
             template_processor = get_template_processor(self._database)
+            template_processor.set_default_location(self._catalog, self._schema or None)
             try:
                 sql = template_processor.process_template(sql, **self._template_params)
             except TemplateError as ex:

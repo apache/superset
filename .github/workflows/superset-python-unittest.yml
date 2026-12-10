@@ -14,17 +14,24 @@ on:
   pull_request:
     types: [synchronize, opened, reopened, ready_for_review]
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
@@ -38,14 +45,20 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
   unit-tests:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-26.04
-    # Leave time for setup, the full suite, scoped coverage gates, and uploads.
-    timeout-minutes: 45
+    # The full suite takes about 42 minutes on two-worker runners. Leave
+    # headroom for setup, scoped coverage gates, uploads, and runner variance.
+    timeout-minutes: 60
     permissions:
+      # Declaring any permission drops the defaults, and checkout and `$/` actions
+      # need read access wherever the repository is not public.
+      contents: read
       id-token: write
     strategy:
       matrix:
@@ -65,6 +78,10 @@ jobs:
         uses: $/.github/actions/setup-backend/
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Verify Teams SDK is available for authentication and delivery tests
+        run: python -c "import microsoft_teams.apps"
+      - name: Install HiveServer2 transport test dependencies
+        run: uv pip install --system -e ".[hive,impala]"
       - name: SDK unit tests
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
@@ -74,7 +91,7 @@ jobs:
       # The babel_update.sh tests run the script's msgcat step and fail on CI
       # when gettext is missing (tests/unit_tests/scripts/translations).
       - name: Install gettext tools
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
         with:
           packages: gettext
           version: 1.0
@@ -154,17 +171,15 @@ jobs:
   # and fails only on a real failure.
   unit-tests-required:
     needs: [changes, unit-tests]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read
     steps:
-      - uses: Kesin11/actions-timeline@57fc93f20c6da7fbc14063c6d24a2a5627c799ad # v3.2.0
-        with:
-          expand-composite-actions: true
-
       - name: Check unit-tests result
         env:
           RESULT: ${{ needs.unit-tests.result }}

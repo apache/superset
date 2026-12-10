@@ -13,7 +13,7 @@ import d3tip from 'd3-tip';
 import { t } from '@apache-superset/core/translation';
 import { getContrastingColor } from '@superset-ui/core';
 import { CALENDAR_TOOLTIP_CLASS } from '../tooltip';
-import { escapeHtml } from '../utils';
+import { convertUTCTimestampToLocal, escapeHtml } from '../utils';
 
 var d3 = typeof require === 'function' ? require('d3') : window.d3;
 
@@ -305,11 +305,12 @@ var CalHeatMap = function () {
     // Takes the fetched "data" object as argument, must return a json object
     // formatted like {timestamp:count, timestamp2:count2},
     afterLoadData: function (timestamps) {
-      // Use the DST-aware timezone offset for each individual timestamp so that
-      // every data point is shifted by its own local offset (not a fixed
-      // standard-time offset). This prevents data from landing in phantom hours
-      // during DST transitions and keeps the offset consistent with what
-      // getFormattedUTCTime undoes when formatting the tooltip.
+      // Shift each data point with the same conversion used for the start
+      // anchor: the local instant whose wall-clock fields equal the point's
+      // UTC fields. A fixed or per-instant offset can land a point off its
+      // cell on DST transition days, and the result keeps the offset
+      // consistent with what getFormattedUTCTime undoes when formatting the
+      // tooltip.
       //
       // Around DST transitions two distinct UTC timestamps can shift to the
       // same adjusted key (e.g. the "spring forward" hour that doesn't exist
@@ -319,8 +320,7 @@ var CalHeatMap = function () {
       for (let timestamp in timestamps) {
         const value = timestamps[timestamp];
         const ts = parseInt(timestamp, 10);
-        const offset = new Date(ts * 1000).getTimezoneOffset() * 60;
-        const adjustedTs = ts + offset;
+        const adjustedTs = convertUTCTimestampToLocal(ts * 1000) / 1000;
         results[adjustedTs] = (results[adjustedTs] || 0) + value;
       }
       return results;

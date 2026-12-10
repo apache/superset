@@ -35,10 +35,13 @@ from jinja2.sandbox import safe_range, SandboxedEnvironment
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.expression import bindparam
-from sqlalchemy.types import String
+from sqlalchemy.types import Date, DateTime, String
 
 from superset import db, security_manager
-from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -50,6 +53,7 @@ from superset.extensions import feature_flag_manager
 from superset.sql.parse import Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
+from superset.utils.class_utils import _Unset
 from superset.utils.core import (
     AdhocFilterClause,
     convert_legacy_filters_into_adhoc,
@@ -59,6 +63,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -89,6 +94,11 @@ ALLOWED_TYPES = (
     "tuple",
     "set",
     "TimeFilter",
+    # SQLSafeList is a list subclass returned by the value macros when a
+    # dialect is configured. It is intentionally kept out of COLLECTION_TYPES
+    # below so it bypasses the json round-trip, which would otherwise rebuild
+    # it as a plain list and discard its whole-container rendering.
+    "SQLSafeList",
 )
 COLLECTION_TYPES = ("list", "dict", "tuple", "set")
 
@@ -167,9 +177,9 @@ class SQLSafeDict(dict[Any, Any]):  # noqa: FURB189
 
 
 def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
-    """Correct a PostgreSQL dialect instance's ``_backslash_escapes`` default
-    in place so backslashes round-trip unchanged when the dialect is used to
-    render literals without a live connection.
+    """Correct a dialect instance's ``_backslash_escapes`` default in place so
+    backslashes round-trip unchanged when the dialect is used to render
+    literals without a live connection.
 
     A dialect built without a live connection (as ``Database.get_dialect()``
     does) defaults ``_backslash_escapes`` to ``True``, which would double
@@ -177,11 +187,19 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     the backslash as a plain character by default
     (``standard_conforming_strings`` has been on since PostgreSQL 9.1). Left
     uncorrected, a value like ``C:\\Users`` would be rewritten to
-    ``C:\\\\Users`` and silently fail to match the original value. Other
-    dialects (for example MySQL/MariaDB, which do treat the backslash as an
-    escape character) are left untouched.
+    ``C:\\\\Users`` and silently fail to match the original value.
+
+    DuckDB is in the same boat for a different reason: duckdb-engine
+    subclasses the psycopg2 PostgreSQL dialect and inherits the class-level
+    ``_backslash_escapes = True``, but unlike PostgreSQL it has no
+    ``standard_conforming_strings`` knob, so the initialize-time probe that
+    would turn the flag off never runs. DuckDB has no escape character at
+    all, so the inherited default is simply wrong.
+
+    Other dialects (for example MySQL/MariaDB, which do treat the backslash
+    as an escape character) are left untouched.
     """
-    if dialect.name == "postgresql":
+    if dialect.name in {"postgresql", "duckdb"}:
         dialect._backslash_escapes = False
 
 
@@ -202,7 +220,8 @@ class ExtraCache:
         r"current_user_roles\([^)]*\)|"
         r"cache_key_wrapper\([^)]*\)|"
         r"url_param\([^)]*\)|"
-        r"get_guest_user_attribute\([^)]*\)"
+        r"get_guest_user_attribute\([^)]*\)|"
+        r"i18n\([^)]*\)"
         r")"
         r"[^{}]*?(\}\}|\%\})"
     )
@@ -475,7 +494,11 @@ class ExtraCache:
         return result
 
     def filter_values(
-        self, column: str, default: str | None = None, remove_filter: bool = False
+        self,
+        column: str,
+        default: str | None = None,
+        remove_filter: bool = False,
+        escape_result: bool = False,
     ) -> list[Any]:
         """Gets a values for a particular filter as a list
 
@@ -485,12 +508,12 @@ class ExtraCache:
             - you want to have the ability for filter inside the main query for speed
             purposes
 
-        Usage example::
+        For list membership, pipe the result through the ``where_in`` filter,
+        which renders the values with the dialect's own quoting::
 
             SELECT action, count(*) as times
             FROM logs
-            WHERE
-                action in ({{ "'" + "','".join(filter_values('action_type')) + "'" }})
+            WHERE action IN {{ filter_values('action_type') | where_in }}
             GROUP BY action
 
         :param column: column/filter name to lookup
@@ -498,6 +521,16 @@ class ExtraCache:
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query
+        :param escape_result: Render each returned value through the database
+            dialect's literal processor so it is safe to interpolate directly
+            into the SQL text, mirroring the sibling value macros
+            (``current_username``, ``get_guest_user_attribute``, and the
+            ``escaped_val`` companion on ``get_filters``). Disabled by default:
+            the documented list-membership pattern pipes the raw values through
+            the ``where_in`` filter, which applies its own dialect-safe quoting,
+            so leaving escaping on would quote every value twice. Enable it only
+            when interpolating the values manually, where the template author is
+            otherwise responsible for quoting.
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
@@ -513,6 +546,15 @@ class ExtraCache:
             # If no values are found, return the default provided.
             return_val = [default]
 
+        if escape_result:
+            # Opt-in path for manual interpolation: render through the dialect's
+            # literal processor, consistent with the sibling value macros.
+            # _escape_value returns a SQLSafeList so the whole container also
+            # renders without re-introducing raw delimiters; without a
+            # configured dialect it returns the raw list unchanged. Off by
+            # default so the documented ``| where_in`` pattern (which quotes on
+            # its own) is not rendered twice.
+            return self._escape_value(return_val)
         return return_val
 
     def _escape_value(self, val: Any) -> Any:
@@ -727,6 +769,43 @@ class ExtraCache:
         return filters
 
     # pylint: disable=too-many-arguments
+    def _normalize_time_filter_bounds(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        column: str | None,
+        target_type: str | None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Normalize explicit offsets while retaining the macro's naive bounds."""
+        if self.table:
+            time_col = next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == (column or self.table.main_dttm_col)
+                ),
+                None,
+            )
+            adjusted = self.table.adjust_time_bounds(
+                start, end, time_col, target_type=target_type
+            )
+            return (
+                adjusted[0]
+                if start is not None and start.utcoffset() is not None
+                else start,
+                adjusted[1] if end is not None and end.utcoffset() is not None else end,
+            )
+        sql_type = (
+            self.database.db_engine_spec.get_sqla_column_type(target_type)
+            if self.database and target_type
+            else None
+        )
+        is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        return (
+            normalize_time_bound(start, is_date=is_date) if start is not None else None,
+            normalize_time_bound(end, is_date=is_date) if end is not None else None,
+        )
+
     def get_time_filter(
         self,
         column: str | None = None,
@@ -767,8 +846,11 @@ class ExtraCache:
                 (
                     flt
                     for flt in form_data.get("adhoc_filters", [])
-                    if flt["operator"] == FilterOperator.TEMPORAL_RANGE
-                    and flt["subject"] == column
+                    # ``.get`` rather than subscripting, as ``get_filters``
+                    # above does: a custom-SQL filter carries neither key, and
+                    # ``AdhocFilterClause`` marks both optional.
+                    if flt.get("operator") == FilterOperator.TEMPORAL_RANGE
+                    and flt.get("subject") == column
                 ),
                 None,
             )
@@ -786,7 +868,10 @@ class ExtraCache:
         time_range = time_range or NO_TIME_RANGE
         if time_range == NO_TIME_RANGE and default:
             time_range = default
-        from_expr, to_expr = get_since_until_from_time_range(time_range)
+        from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._normalize_time_filter_bounds(
+            from_expr, to_expr, column, target_type
+        )
 
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
@@ -802,6 +887,18 @@ class ExtraCache:
             to_expr=_format_dttm(to_expr),
             time_range=time_range,
         )
+
+    @staticmethod
+    def _resolve_since_until(
+        time_range: str,
+    ) -> tuple[datetime | None, datetime | None]:
+        # A ValueError from the date parser (e.g. a deeply nested expression)
+        # must surface as a handled template error instead of escaping the
+        # render as a 500.
+        try:
+            return get_since_until_from_time_range(time_range)
+        except ValueError as ex:
+            raise SupersetTemplateException(str(ex)) from ex
 
 
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -1148,6 +1245,11 @@ class BaseTemplateProcessor:
             self._schema = query.schema
         elif table:
             self._schema = table.schema
+        self._catalog = None
+        if query and query.catalog:
+            self._catalog = query.catalog
+        elif table:
+            self._catalog = table.catalog
         self._table = table
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
@@ -1163,6 +1265,22 @@ class BaseTemplateProcessor:
     def set_context(self, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
+
+    def set_default_location(self, catalog: str | None, schema: str | None) -> None:
+        """
+        Set the catalog and schema that macros resolve unqualified table names
+        against (e.g. ``latest_partition('t')``).
+
+        Callers without a ``Query`` pass the catalog and schema the request runs
+        in, so a macro reads the same table the access check qualified. These
+        are not constructor arguments because constructor keyword arguments are
+        template variables.
+
+        :param catalog: The catalog the request runs in
+        :param schema: The schema the request runs in
+        """
+        self._catalog = catalog
+        self._schema = schema
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1267,6 +1385,39 @@ class BaseTemplateProcessor:
             ):
                 raise UndefinedTemplateFunctionException(str(ex)) from ex
             raise
+        except (ArithmeticError, TypeError, ValueError) as ex:
+            # Evaluating the template's own expressions can fail on the shape
+            # of the values they are given, and such a failure is the
+            # template's, not the server's. ``{{ ('abc'|int(default=none)) + 1
+            # }}`` is the documented way to coerce a filter value, and the
+            # ``None`` arrives whenever that filter is absent. It is raised as
+            # the same exception a failing macro raises, with the message
+            # format the compile step above uses, because a raw Python
+            # exception out of here is one no caller expects and every caller
+            # passes on as a 500.
+            #
+            # Only these three families are translated, because only they mean
+            # "an expression was given the wrong kind of value". A macro's own
+            # typed failure, jinja's own errors and the worker's time limit
+            # are none of them, so they keep their meaning and their status.
+            error_msg = str(ex)
+            exception_type = type(ex).__name__
+
+            message = f"Jinja2 template error ({exception_type}): {error_msg}"
+
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": error_msg,
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": exception_type,
+                },
+                exc_info=False,
+            )
+
+            raise SupersetTemplateException(message) from ex
 
     def render_for_discovery(self, sql: str) -> str:
         """Render as ``process_template`` would, without running any macro.
@@ -1318,6 +1469,26 @@ class BaseTemplateProcessor:
 
 
 class JinjaTemplateProcessor(BaseTemplateProcessor):
+    # Macros registered below in ``set_context`` whose value is derived from the
+    # live request (URL/POST args, dashboard/query-context filters, or the
+    # embedded guest token), so a caller can steer what they expand to. Kept
+    # here, next to the registration, so a newly added request-controllable
+    # macro is classified in the same place it is wired up. Consumers that need
+    # to distinguish caller-steerable expansion from identity/author-baked
+    # macros (e.g. authorizing tables a request value resolves in a virtual
+    # dataset) read this set. Everything not listed (the ``current_user*``
+    # identity macros, ``cache_key_wrapper``, ``dataset``/``metric``, engine
+    # namespaces, and ``JINJA_CONTEXT_ADDONS``) is not caller-steerable.
+    REQUEST_CONTROLLABLE_MACROS = frozenset(
+        {
+            "url_param",
+            "filter_values",
+            "get_filters",
+            "get_time_filter",
+            "get_guest_user_attribute",
+        }
+    )
+
     def set_context(self, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
@@ -1355,6 +1526,22 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             }
         )
 
+        def i18n_with_cache_key(default_text: str) -> str:
+            # The rendered value varies by locale, so it has to vary the query
+            # cache key too -- otherwise one viewer's translated SQL result is
+            # served to a viewer in another locale within the cache timeout.
+            # Keyed on the resolved text rather than the locale so locales that
+            # resolve alike still share a cache entry.
+            return extra_cache.cache_key_wrapper(i18n_macro(default_text))
+
+        # Yields to JINJA_CONTEXT_ADDONS only. The macro is new, so an addon
+        # bound to this name predates it and has to keep working across the
+        # upgrade. Testing the whole context instead would also let a dataset
+        # template_param called ``i18n`` -- merged into the same dict before
+        # this runs -- unbind the macro and leave a non-callable in its place.
+        if "i18n" not in context_addons():
+            self._context["i18n"] = partial(safe_proxy, i18n_with_cache_key)
+
         # The `metric` filter needs the env and full context to expand other
         # filters. Bind them through a closure rather than positional args so the
         # template environment is not reachable via the macro's public
@@ -1363,6 +1550,25 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
             return metric_macro(self.env, self._context, metric_key, dataset_id)
 
         self._context["metric"] = partial(safe_proxy, metric_with_context)
+
+        # The `get_dataset_id` macro needs the current database context to look up
+        # the dataset. Bind it through a closure so the template environment
+        # only needs to provide the dataset name and optional location qualifiers.
+        def get_dataset_id_with_context(
+            dataset_name: str,
+            schema: str | type[_Unset] | None = _Unset,
+            catalog: str | type[_Unset] | None = _Unset,
+        ) -> int:
+            return get_dataset_id_macro(
+                database=self._database,
+                dataset_name=dataset_name,
+                schema=schema,
+                catalog=catalog,
+            )
+
+        self._context["get_dataset_id"] = partial(
+            safe_proxy, get_dataset_id_with_context
+        )
 
 
 class NoOpTemplateProcessor(BaseTemplateProcessor):
@@ -1397,11 +1603,15 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             "latest_partition": partial(safe_proxy, self.latest_partition),
         }
 
-    @staticmethod
-    def _schema_table(table_name: str, schema: str | None) -> tuple[str, str | None]:
+    def _partition_table(self, table_name: str) -> Table:
+        """
+        The table a partition macro reads: ``schema.table`` as given, or an
+        unqualified name in the processor's catalog and schema.
+        """
+        schema = self._schema
         if "." in table_name:
             schema, table_name = table_name.split(".")
-        return table_name, schema
+        return Table(table_name, schema, self._catalog)
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """
@@ -1426,21 +1636,20 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
-        table_name, schema = self._schema_table(table_name, self._schema)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
-            database=self._database, table=Table(table_name, schema)
+            database=self._database, table=self._partition_table(table_name)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
-        table_name, schema = self._schema_table(table_name, self._schema)
-
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
         return cast(
             PrestoEngineSpec, self._database.db_engine_spec
         ).latest_sub_partition(
-            database=self._database, table=Table(table_name, schema), **kwargs
+            database=self._database,
+            table=self._partition_table(table_name),
+            **kwargs,
         )
 
     latest_partition = first_latest_partition
@@ -1504,16 +1713,44 @@ def get_template_processor(
     return template_processor(database=database, table=table, query=query, **kwargs)
 
 
+def i18n_macro(default_text: str) -> str:
+    """Jinja macro for translating asset metadata into the viewer's locale.
+
+    Usage in SQL-templated content (e.g. virtual dataset SQL or a metric expression)::
+
+        {{ i18n('Sales') }}
+
+    Resolution is delegated to the configured ``TRANSLATION_HOOK`` and gated by
+    the ``ENABLE_I18N_ASSET_TRANSLATIONS`` feature flag; when the feature is off
+    or no translation exists, the original text is returned unchanged. See
+    ``superset.utils.i18n`` and SIP-161.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.utils.i18n import translate
+
+    # ``or default_text`` rather than ``or ""``: translate() already promises to
+    # return the original text on every fallback path, and mirroring that promise
+    # here means a future change to it cannot blank out a label.
+    return (
+        translate(default_text, model_name="template", field_name="i18n")
+        or default_text
+    )
+
+
 def dataset_macro(
     dataset_id: int,
     include_metrics: bool = False,
     columns: list[str] | None = None,
+    alias: str | None = None,
 ) -> str:
     """
     Given a dataset ID, return the SQL that represents it.
 
     The generated SQL includes all columns (including computed) by default. Optionally
     the user can also request metrics to be included, and columns to group by.
+
+    The ``alias`` parameter allows the user to specify an explicit alias for the
+    returned subquery.
     """
     # pylint: disable=import-outside-toplevel
     from superset.daos.dataset import DatasetDAO
@@ -1534,7 +1771,26 @@ def dataset_macro(
     }
     sqla_query = dataset.get_query_str_extended(query_obj, mutate=False)
     sql = sqla_query.sql
-    return f"(\n{sql}\n) AS dataset_{dataset_id}"
+
+    if alias:
+        safe_alias = dataset.database.quote_identifier(alias)
+    else:
+        safe_alias = f"dataset_{dataset.id}"
+
+    return f"(\n{sql}\n){_subquery_alias_suffix(dataset.database, safe_alias)}"
+
+
+def _subquery_alias_suffix(database: Database | None, alias: str) -> str:
+    """
+    Render the alias that follows a subquery the way the database's SQLAlchemy
+    dialect does for its own subqueries: `` AS alias`` on most engines, but
+    `` alias`` on dialects that reject ``AS`` before a table alias (Oracle).
+    """
+    if database is None:
+        return f" AS {alias}"
+    dialect = database.get_dialect()
+    compiler = dialect.statement_compiler(dialect, None)
+    return compiler.get_render_as_alias_suffix(alias)
 
 
 def get_dataset_id_from_context(metric_key: str) -> int:
@@ -1663,3 +1919,55 @@ def metric_macro(
     definition = template.render(context)
 
     return definition
+
+
+def get_dataset_id_macro(
+    database: Database,
+    dataset_name: str,
+    schema: str | type[_Unset] | None = _Unset,
+    catalog: str | type[_Unset] | None = _Unset,
+) -> int:
+    """
+    Given a dataset name and context criteria, return its internal ID.
+
+    The dataset is looked up based on its name, the current database, and optional
+    qualifiers like schema and catalog. If multiple datasets match or if no dataset
+    is found, an explicit error is raised to help disambiguate the context.
+    """
+    # pylint: disable=import-outside-toplevel
+    from sqlalchemy.orm.exc import MultipleResultsFound
+
+    from superset.daos.dataset import DatasetDAO
+
+    criteria = {
+        key: value
+        for key, value in {
+            "database_id": database.id,
+            "catalog": catalog,
+            "schema": schema,
+        }.items()
+        if value is not _Unset
+    }
+
+    def dump_criteria() -> str:
+        return ", ".join(f"{key}={value!r}" for key, value in criteria.items())
+
+    try:
+        dataset = DatasetDAO.get_table_by_catalog_schema_and_name(
+            table_name=dataset_name,
+            **criteria,
+        )
+    except MultipleResultsFound as ex:
+        raise DatasetInvalidError(
+            f"Multiple datasets named '{dataset_name}' match the"
+            f" criteria ({dump_criteria()}). Please add more qualifiers"
+            " (schema or catalog) to disambiguate."
+        ) from ex
+
+    if dataset is None:
+        raise DatasetNotFoundError(
+            f"No dataset named '{dataset_name}' matches the criteria"
+            f" ({dump_criteria()})."
+        )
+
+    return dataset.id

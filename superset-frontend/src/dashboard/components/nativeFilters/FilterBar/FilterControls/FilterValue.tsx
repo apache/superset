@@ -34,6 +34,7 @@ import {
   Behavior,
   DataMask,
   DatasourceType,
+  ExtraFormData,
   getChartMetadataRegistry,
   JsonObject,
   QueryFormData,
@@ -42,10 +43,13 @@ import {
   getClientErrorObject,
   getSemanticSelectionSources,
   isChartCustomization,
+  isGrainOnlyExtraFormData,
 } from '@superset-ui/core';
 import { styled, SupersetTheme } from '@apache-superset/core/theme';
 import { useTheme } from '@emotion/react';
-import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import { isEqual, isEqualWith } from 'lodash-es';
 import { requestChartDataResolved } from 'src/components/Chart/chartAction';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
@@ -56,6 +60,7 @@ import {
   onFiltersRefreshSuccess,
   setDirectPathToChild,
 } from 'src/dashboard/actions/dashboardState';
+import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import {
   setHoveredChartCustomization,
   unsetHoveredChartCustomization,
@@ -64,7 +69,11 @@ import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
-import { getFormData } from '../../utils';
+import {
+  getFormData,
+  isSelectionFreeGrainControlMask,
+  withNativeFilterProvenance,
+} from '../../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
 import { useFilterOutlined } from '../useFilterOutlined';
 
@@ -86,7 +95,29 @@ const StyledDiv = styled.div<{
   }
 `;
 
+const ReselectActionButton = styled(Button)`
+  max-width: 100%;
+  height: auto;
+  min-height: ${({ theme }) => theme.controlHeight}px;
+  padding-block: ${({ theme }) => theme.sizeUnit}px;
+  white-space: normal;
+`;
+
 const queriesDataPlaceholder = [{ data: [{}] }];
+
+/**
+ * Resolve the granularity_sqla a filter should send. A filter's own
+ * granularity_sqla always wins. Otherwise, when a Date Range parent filter is
+ * cascading a time_range down, fall back to the datasource's main_dttm_col so
+ * the temporal WHERE clause can be applied.
+ */
+export const resolveGranularitySqla = (
+  granularitySqla: string | undefined,
+  hasTimeRangeDependency: boolean,
+  datasourceMainDttmCol: string | undefined,
+): string | undefined =>
+  granularitySqla ||
+  (hasTimeRangeDependency ? datasourceMainDttmCol : undefined);
 
 const useShouldFilterRefresh = () => {
   const isDashboardRefreshing = useSelector<RootState, boolean>(
@@ -102,6 +133,38 @@ const useShouldFilterRefresh = () => {
 
 export type FilterValueProps = FilterControlProps;
 
+// A value the plugin will turn into clauses. Cleared states (undefined, null,
+// empty arrays, blank strings, a range of two nulls) produce an empty
+// extraFormData, so they must not be mistaken for a selection whose clauses
+// are still pending. [null] in a select is a selected NULL, not a cleared
+// value.
+const hasSelection = (value: unknown, filterType?: string): boolean => {
+  if (value === undefined || value === null) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return false;
+    }
+    return filterType !== 'filter_range' || value.some(v => v !== null);
+  }
+  return typeof value !== 'string' || value.trim() !== '';
+};
+
+// Provenance is stamped onto every semantic-view mask, cleared ones included,
+// so it does not count as a clause.
+const hasClauses = (extraFormData: ExtraFormData = {}): boolean =>
+  Object.entries(extraFormData).some(
+    ([key, value]) =>
+      key !== 'semantic_selection_sources' && value !== undefined,
+  );
+
+// How long a dependent filter waits for a parent with a selection to publish
+// its clauses. A mounted plugin does so within one render; a parent that
+// never mounts (stale saved state, failed options query) never will, so the
+// child falls back to fetching with the clauses it has.
+const PARENT_CLAUSES_WAIT_MS = 1000;
+
 const FilterValue: FC<FilterValueProps> = ({
   dataMaskSelected,
   filter,
@@ -115,6 +178,8 @@ const FilterValue: FC<FilterValueProps> = ({
   validateStatus,
   clearAllTrigger,
   onClearAllComplete,
+  cascadeClearTrigger,
+  onCascadeClearComplete,
 }) => {
   const theme = useTheme() as SupersetTheme;
   const { id, targets, filterType } = filter;
@@ -126,8 +191,14 @@ const FilterValue: FC<FilterValueProps> = ({
   const dependencies = useFilterDependencies(id, dataMaskSelected);
   const transitiveParentIds = useTransitiveParentIds(id);
   const shouldRefresh = useShouldFilterRefresh();
+  // A dashboard refresh passes its own `force` on to the filters, so an
+  // auto-refresh in fetch mode reads filter options from the cache like the
+  // charts do.
+  const isFilterRefreshForced = useSelector<RootState, boolean>(
+    state => state.dashboardState.isFiltersRefreshForced ?? true,
+  );
 
-  // Derive only the defaultToFirstItem flag per filter to avoid re-renders
+  // Derive only what the parent gate needs per filter to avoid re-renders
   // when unrelated filter config fields change.
   const parentDefaultToFirstItem = useSelector(
     (state: RootState) =>
@@ -135,6 +206,16 @@ const FilterValue: FC<FilterValueProps> = ({
         Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
           fId,
           Boolean(f.controlValues?.defaultToFirstItem),
+        ]),
+      ),
+    shallowEqual,
+  );
+  const parentFilterTypes = useSelector(
+    (state: RootState) =>
+      Object.fromEntries(
+        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+          fId,
+          f.filterType,
         ]),
       ),
     shallowEqual,
@@ -156,6 +237,10 @@ const FilterValue: FC<FilterValueProps> = ({
   // (force on/off) as the dashboard's charts.
   const asyncModeOverride = useAsyncModeOverride();
 
+  const requestTimeout = useSelector<RootState, number>(
+    state => (state.common?.conf.SUPERSET_WEBSERVER_TIMEOUT ?? 0) * 1000,
+  );
+  const [retryRequested, setRetryRequested] = useState(false);
   const [error, setError] = useState<ClientErrorObject>();
   const [isNetworkError, setIsNetworkError] = useState(false);
   const [formData, setFormData] = useState<Partial<QueryFormData>>({
@@ -166,9 +251,18 @@ const FilterValue: FC<FilterValueProps> = ({
     'requiredFirst' in filter &&
     filter.requiredFirst === true &&
     filter.filterType !== 'filter_time';
+  // A saved value whose clauses were never computed (a defaultDataMask or
+  // restored state without extraFormData) loads even when off-screen, so the
+  // plugin mounts and emits the clauses dependent filters wait for.
+  const awaitsOwnClauses =
+    !isCustomization &&
+    hasSelection(filter.dataMask?.filterState?.value, filter.filterType) &&
+    !hasClauses(filter.dataMask?.extraFormData);
   const [inViewFirstTime, setInViewFirstTime] = useState(
-    inView || isRequiredFirst,
+    inView || isRequiredFirst || awaitsOwnClauses,
   );
+  const [parentClausesWaitExpired, setParentClausesWaitExpired] =
+    useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [target] = targets || [];
   const {
@@ -186,7 +280,57 @@ const FilterValue: FC<FilterValueProps> = ({
   const hasDataSource = !!datasetId;
   const [isLoading, setIsLoading] = useState<boolean>(hasDataSource);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const dispatch = useDispatch();
+  const retryFilter = useCallback(() => {
+    setError(undefined);
+    setIsLoading(true);
+    setRetryRequested(true);
+  }, []);
+  const dispatch = useDispatch<AppDispatch>();
+
+  // When a Date Range parent filter is active and the filter has no
+  // granularity_sqla of its own, the request needs one to apply the temporal
+  // WHERE clause. Fall back to the dataset's main_dttm_col from the Redux
+  // datasource cache.
+  //
+  // The dashboard datasets API (/api/v1/dashboard/:id/datasets) only returns
+  // datasets used by chart slices, so native-filter-only datasets are never
+  // in state.datasources. Fetch their metadata when the fallback is needed
+  // and it is not already cached.
+  const hasTimeRangeDependency = Boolean(dependencies.time_range);
+  const tableDatasourceKey =
+    datasetId != null &&
+    (datasourceType === undefined || datasourceType === DatasourceType.Table)
+      ? `${datasetId}__${DatasourceType.Table}`
+      : undefined;
+  const datasourceMainDttmCol = useSelector<RootState, string | undefined>(
+    state =>
+      tableDatasourceKey
+        ? state.datasources?.[tableDatasourceKey]?.main_dttm_col
+        : undefined,
+  );
+  const isDatasourceCached = useSelector<RootState, boolean>(state =>
+    tableDatasourceKey ? !!state.datasources?.[tableDatasourceKey] : false,
+  );
+  const needsDatasourceMetadata =
+    !!tableDatasourceKey &&
+    !granularitySqla &&
+    hasTimeRangeDependency &&
+    !isDatasourceCached;
+
+  useEffect(() => {
+    if (!needsDatasourceMetadata || !tableDatasourceKey) {
+      return;
+    }
+    // Best-effort prime of the datasource cache for the granularity_sqla
+    // fallback. A failure here is non-fatal (the filter still works, just
+    // without the time-range cascade fallback), so catch both synchronous
+    // throws and rejections instead of letting them escape the effect.
+    Promise.resolve()
+      .then(() => dispatch(fetchDatasourceMetadata(tableDatasourceKey)))
+      .catch(error =>
+        logging.warn('Failed to fetch filter datasource metadata', error),
+      );
+  }, [needsDatasourceMetadata, tableDatasourceKey, dispatch]);
 
   const { outlinedFilterId, lastUpdated } = useFilterOutlined();
 
@@ -203,10 +347,58 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [hasDeps]);
 
   useEffect(() => {
-    if (!inViewFirstTime && (inView || isRequiredFirst)) {
+    if (!inViewFirstTime && (inView || isRequiredFirst || awaitsOwnClauses)) {
       setInViewFirstTime(true);
     }
-  }, [inView, inViewFirstTime, setInViewFirstTime, isRequiredFirst]);
+  }, [
+    inView,
+    inViewFirstTime,
+    setInViewFirstTime,
+    isRequiredFirst,
+    awaitsOwnClauses,
+  ]);
+
+  // Block while a parent is still settling: a defaultToFirstItem parent that
+  // hasn't auto-selected yet, or a parent that has a selection but no clauses
+  // yet. Plugins emit their reducer's initial mask (the saved value with empty
+  // extraFormData) on mount before computing the clauses. Fetching in either
+  // window scopes the options by nothing, and a defaultToFirstItem child then
+  // seeds a value the parent's selection never allowed. That seed is a
+  // first-initialization dispatch, so later re-scoped responses never correct
+  // it.
+  const hasPendingParent = useMemo(
+    () =>
+      transitiveParentIds.some(pId => {
+        const parentMask = dataMaskSelected?.[pId];
+        const value = parentMask?.filterState?.value;
+        if (parentDefaultToFirstItem[pId] && value === undefined) {
+          return true;
+        }
+        return (
+          !parentClausesWaitExpired &&
+          hasSelection(value, parentFilterTypes[pId]) &&
+          !hasClauses(parentMask?.extraFormData)
+        );
+      }),
+    [
+      transitiveParentIds,
+      dataMaskSelected,
+      parentDefaultToFirstItem,
+      parentFilterTypes,
+      parentClausesWaitExpired,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hasPendingParent || parentClausesWaitExpired) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setParentClausesWaitExpired(true),
+      PARENT_CLAUSES_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [hasPendingParent, parentClausesWaitExpired]);
 
   useEffect(() => {
     if (!inViewFirstTime) {
@@ -221,7 +413,11 @@ const FilterValue: FC<FilterValueProps> = ({
       groupby,
       adhoc_filters: adhocFilters,
       time_range: timeRange,
-      granularity_sqla: granularitySqla,
+      granularity_sqla: resolveGranularitySqla(
+        granularitySqla,
+        hasTimeRangeDependency,
+        datasourceMainDttmCol,
+      ),
       dashboardId,
     });
     const filterOwnState = filter.dataMask?.ownState || {};
@@ -231,18 +427,7 @@ const FilterValue: FC<FilterValueProps> = ({
       // direct parents) so the counts line up with `dependencies`, which is
       // itself built from the transitive chain by `useFilterDependencies`.
 
-      // Block if any parent with defaultToFirstItem hasn't auto-selected yet.
-      // Without this, the child fetches unfiltered options before the parent
-      // auto-selects, leading to a stale first-value dispatch that never
-      // gets corrected because subsequent re-selections are not first-initialization.
-      const hasDefaultFirstParentPending = transitiveParentIds.some(pId => {
-        const parentMask = dataMaskSelected?.[pId];
-        return (
-          parentDefaultToFirstItem[pId] &&
-          parentMask?.filterState?.value === undefined
-        );
-      });
-      if (hasDefaultFirstParentPending) {
+      if (hasPendingParent) {
         return;
       }
 
@@ -285,7 +470,8 @@ const FilterValue: FC<FilterValueProps> = ({
       !isRefreshing &&
       (!isEqualWith(formData, newFormData, customizer) ||
         !isEqual(ownState, filterOwnState) ||
-        shouldRefresh)
+        shouldRefresh ||
+        retryRequested)
     ) {
       setFormData(newFormData);
       setOwnState(filterOwnState);
@@ -293,13 +479,17 @@ const FilterValue: FC<FilterValueProps> = ({
         return;
       }
       setIsRefreshing(true);
+      setRetryRequested(false);
       const query = isSemanticRange(newFormData)
         ? Promise.resolve(queriesDataPlaceholder)
         : requestChartDataResolved({
             formData: newFormData,
-            force: shouldRefresh,
+            force: shouldRefresh && isFilterRefreshForced,
             ownState: filterOwnState,
-            requestParams: { async_mode_override: asyncModeOverride },
+            requestParams: {
+              async_mode_override: asyncModeOverride,
+              timeout: requestTimeout,
+            },
           });
       query
         .then(queriesResponse => {
@@ -333,11 +523,15 @@ const FilterValue: FC<FilterValueProps> = ({
     hasDataSource,
     isRefreshing,
     shouldRefresh,
+    isFilterRefreshForced,
     dataMaskSelected,
     setHasDepsFilterValue,
+    hasPendingParent,
     transitiveParentIds,
-    parentDefaultToFirstItem,
+    datasourceMainDttmCol,
     asyncModeOverride,
+    requestTimeout,
+    retryRequested,
   ]);
 
   useEffect(() => {
@@ -355,20 +549,11 @@ const FilterValue: FC<FilterValueProps> = ({
     (dataMask: DataMask) =>
       onFilterSelectionChange(
         filter,
-        datasourceType === DatasourceType.SemanticView
-          ? {
-              ...dataMask,
-              extraFormData: {
-                ...dataMask.extraFormData,
-                semantic_selection_sources: [
-                  {
-                    datasource: `${datasetId}__${datasourceType || DatasourceType.Table}`,
-                    version: semantic_selection_version ?? null,
-                  },
-                ],
-              },
-            }
-          : dataMask,
+        withNativeFilterProvenance(dataMask, filter.filterType, {
+          datasetId,
+          datasourceType,
+          semantic_selection_version,
+        }),
       ),
     [
       filter,
@@ -424,6 +609,8 @@ const FilterValue: FC<FilterValueProps> = ({
       setFilterActive,
       clearAllTrigger,
       onClearAllComplete,
+      cascadeClearTrigger,
+      onCascadeClearComplete,
     }),
     [
       setDataMask,
@@ -434,6 +621,8 @@ const FilterValue: FC<FilterValueProps> = ({
       unsetFocusedFilter,
       clearAllTrigger,
       onClearAllComplete,
+      cascadeClearTrigger,
+      onCascadeClearComplete,
     ],
   );
 
@@ -456,12 +645,31 @@ const FilterValue: FC<FilterValueProps> = ({
   const selectionSources = getSemanticSelectionSources(
     filter.dataMask?.extraFormData,
   );
+  const selectedValue = filter.dataMask?.filterState?.value;
+  const hasEmptyValue =
+    selectedValue === undefined ||
+    selectedValue === null ||
+    (Array.isArray(selectedValue) &&
+      (selectedValue.length === 0 ||
+        (filter.filterType === 'filter_range' &&
+          selectedValue.length === 2 &&
+          selectedValue.every(value => value === null))));
+  // An empty display value must not hide stale provenance or member predicates.
+  // In particular, [null] in a select is a selected NULL, not a cleared value.
   const hasSavedSelection =
-    filter.dataMask?.filterState?.value !== undefined ||
-    selectionSources.length > 0;
+    !hasEmptyValue ||
+    selectionSources.length > 0 ||
+    Object.values(filter.dataMask?.extraFormData ?? {}).some(
+      value => value !== undefined,
+    );
   const staleSelection =
     semantic_selection_version &&
     hasSavedSelection &&
+    !isGrainOnlyExtraFormData(filter.dataMask?.extraFormData) &&
+    !isSelectionFreeGrainControlMask(
+      filter.filterType,
+      filter.dataMask?.extraFormData,
+    ) &&
     (selectionSources.length === 0 ||
       selectionSources.some(
         source =>
@@ -472,18 +680,29 @@ const FilterValue: FC<FilterValueProps> = ({
     return (
       <Alert
         type="warning"
+        styles={{
+          root: { flexWrap: 'wrap', rowGap: theme.sizeUnit * 2 },
+          section: { flex: '1 1 0%', minWidth: 0 },
+          actions: {
+            marginInlineStart: 0,
+            minWidth: 0,
+            maxWidth: '100%',
+            flexBasis: '100%',
+            order: 1,
+          },
+        }}
         message={t('Reselect saved filter values')}
         description={t(
           'This saved filter state predates the member-ID format. Reset it and explicitly choose its values again.',
         )}
         action={
-          <Button
+          <ReselectActionButton
             onClick={() =>
               setDataMask({ filterState: {}, ownState: {}, extraFormData: {} })
             }
           >
             {t('Reset and reselect values')}
-          </Button>
+          </ReselectActionButton>
         }
       />
     );
@@ -493,24 +712,29 @@ const FilterValue: FC<FilterValueProps> = ({
     // Errors without a registered `error_type` are rendered by the fallback.
     // Server error text can expose database internals, so it is not shown.
     return (
-      <ErrorMessageWithStackTrace
-        error={error.errors?.[0]}
-        compact
-        fallback={
-          <ErrorAlert
-            errorType={
-              isNetworkError ? t('Network error') : t('Cannot load filter')
-            }
-            message={
-              isNetworkError
-                ? t('Network error while attempting to fetch resource')
-                : t('Sorry, something went wrong. Try again later.')
-            }
-            type="error"
-            compact
-          />
-        }
-      />
+      <Flex vertical align="flex-start" gap="small">
+        <ErrorMessageWithStackTrace
+          error={error.errors?.[0]}
+          compact
+          fallback={
+            <ErrorAlert
+              errorType={
+                isNetworkError ? t('Network error') : t('Cannot load filter')
+              }
+              message={
+                isNetworkError
+                  ? t('Network error while attempting to fetch resource')
+                  : t('Sorry, something went wrong. Try again later.')
+              }
+              type="error"
+              compact
+            />
+          }
+        />
+        <Button buttonStyle="link" onClick={retryFilter}>
+          {t('Retry filter')}
+        </Button>
+      </Flex>
     );
   }
 

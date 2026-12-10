@@ -55,6 +55,14 @@ Also, on CentOS, you may need to upgrade pip for the install to work:
 pip3 install --upgrade pip
 ```
 
+**SLES and openSUSE**
+
+Install the following packages using the `zypper` package manager:
+
+```bash
+sudo zypper install gcc gcc-c++ libffi-devel python3-devel python3-pip python3-wheel libopenssl-devel cyrus-sasl-devel openldap2-devel
+```
+
 **Mac OS X**
 
 If you're not on the latest version of OS X, we recommend upgrading because we've found that many
@@ -125,6 +133,20 @@ First, start by installing `apache_superset`:
 ```bash
 pip install apache_superset
 ```
+
+When installing from a source checkout instead of PyPI, first build the frontend
+assets, which a checkout does not include:
+`(cd superset-frontend && npm ci && npm run build)`. Then install the core package
+from the same checkout together with Superset. From the repository root, run:
+
+```bash
+python -m pip install ./superset-core .
+```
+
+This keeps the application's core APIs and dependency requirements aligned with
+the source revision. The published core package may belong to a different release.
+For an editable development installation, see the
+[development setup](/developer-docs/contributing/development-setup#flask-server).
 
 Then, define mandatory configurations, SECRET_KEY and FLASK_APP:
 

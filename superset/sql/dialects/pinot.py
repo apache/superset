@@ -53,7 +53,14 @@ class Pinot(MySQL):
 
     class Parser(MySQL.Parser):
         FUNCTIONS = {
-            **MySQL.Parser.FUNCTIONS,
+            **{
+                name: func
+                for name, func in MySQL.Parser.FUNCTIONS.items()
+                # MySQL's TIMESTAMPADD(unit, n, ts) is generated back as
+                # DATE_ADD(ts, INTERVAL n unit), which Pinot does not accept;
+                # leaving it anonymous keeps Pinot's own call shape.
+                if name != "TIMESTAMPADD"
+            },
             "DATE_ADD": lambda args: exp.DateAdd(
                 this=seq_get(args, 2),
                 expression=seq_get(args, 1),
@@ -63,6 +70,18 @@ class Pinot(MySQL):
                 this=seq_get(args, 2),
                 expression=seq_get(args, 1),
                 unit=seq_get(args, 0),
+            ),
+            # Pinot's DATEDIFF(unit, start, end) returns end - start. MySQL's
+            # two-argument parser would read the unit as the first timestamp
+            # and drop the end timestamp.
+            "DATEDIFF": lambda args: (
+                exp.DateDiff(
+                    this=seq_get(args, 2),
+                    expression=seq_get(args, 1),
+                    unit=seq_get(args, 0),
+                )
+                if len(args) == 3
+                else exp.DateDiff(this=seq_get(args, 0), expression=seq_get(args, 1))
             ),
         }
 
@@ -106,6 +125,16 @@ class Pinot(MySQL):
                 "DATE_SUB",
                 exp.Literal.string(str(e.args.get("unit").name)),
                 e.args.get("expression"),
+                e.this,
+            ),
+            # Pinot only accepts the three-argument form; a DATEDIFF without
+            # a unit (e.g. MySQL's) counts days.
+            exp.DateDiff: lambda self, e: self.func(
+                "DATEDIFF",
+                exp.Literal.string(
+                    str(e.args["unit"].name) if e.args.get("unit") else "DAY"
+                ),
+                e.expression,
                 e.this,
             ),
             exp.Substring: lambda self, e: self.func(

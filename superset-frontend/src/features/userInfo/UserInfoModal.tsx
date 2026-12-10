@@ -28,6 +28,91 @@ export interface UserInfoModalProps extends BaseUserListModalProps {
   user?: User;
 }
 
+// Same reason as OptionWrapper: keeps the field identity across renders.
+
+function EditModeFields() {
+  return (
+    <>
+      <FormItem
+        name="first_name"
+        label={t('First name')}
+        rules={[{ required: true, message: t('First name is required') }]}
+      >
+        <Input
+          name="first_name"
+          autoComplete="given-name"
+          placeholder={t("Enter the user's first name")}
+        />
+      </FormItem>
+      <FormItem
+        name="last_name"
+        label={t('Last name')}
+        rules={[{ required: true, message: t('Last name is required') }]}
+      >
+        <Input
+          name="last_name"
+          autoComplete="family-name"
+          placeholder={t("Enter the user's last name")}
+        />
+      </FormItem>
+    </>
+  );
+}
+
+function ResetPasswordFields() {
+  return (
+    <>
+      <FormItem
+        name="current_password"
+        label={t('Current password')}
+        extra={t('Required if your account already has a password')}
+      >
+        <Input.Password
+          name="current_password"
+          autoComplete="current-password"
+          placeholder={t('Enter your current password')}
+        />
+      </FormItem>
+      <FormItem
+        name="password"
+        label={t('New password')}
+        rules={[{ required: true, message: t('Password is required') }]}
+      >
+        <Input.Password
+          name="password"
+          autoComplete="new-password"
+          placeholder={t("Enter the user's password")}
+        />
+      </FormItem>
+      <FormItem
+        name="confirm_password"
+        label={t('Confirm Password')}
+        dependencies={['password']}
+        rules={[
+          {
+            required: true,
+            message: t('Please confirm your password'),
+          },
+          ({ getFieldValue }) => ({
+            validator(_, value) {
+              if (!value || getFieldValue('password') === value) {
+                return Promise.resolve();
+              }
+              return Promise.reject(new Error(t('Passwords do not match!')));
+            },
+          }),
+        ]}
+      >
+        <Input.Password
+          name="confirm_password"
+          autoComplete="new-password"
+          placeholder={t("Confirm the user's password")}
+        />
+      </FormItem>
+    </>
+  );
+}
+
 function UserInfoModal({
   show,
   onHide,
@@ -76,77 +161,6 @@ function UserInfoModal({
       throw response;
     }
   };
-
-  const EditModeFields = () => (
-    <>
-      <FormItem
-        name="first_name"
-        label={t('First name')}
-        rules={[{ required: true, message: t('First name is required') }]}
-      >
-        <Input
-          name="first_name"
-          placeholder={t("Enter the user's first name")}
-        />
-      </FormItem>
-      <FormItem
-        name="last_name"
-        label={t('Last name')}
-        rules={[{ required: true, message: t('Last name is required') }]}
-      >
-        <Input name="last_name" placeholder={t("Enter the user's last name")} />
-      </FormItem>
-    </>
-  );
-
-  const ResetPasswordFields = () => (
-    <>
-      <FormItem
-        name="current_password"
-        label={t('Current password')}
-        extra={t('Required if your account already has a password')}
-      >
-        <Input.Password
-          name="current_password"
-          placeholder={t('Enter your current password')}
-        />
-      </FormItem>
-      <FormItem
-        name="password"
-        label={t('New password')}
-        rules={[{ required: true, message: t('Password is required') }]}
-      >
-        <Input.Password
-          name="password"
-          placeholder={t("Enter the user's password")}
-        />
-      </FormItem>
-      <FormItem
-        name="confirm_password"
-        label={t('Confirm Password')}
-        dependencies={['password']}
-        rules={[
-          {
-            required: true,
-            message: t('Please confirm your password'),
-          },
-          ({ getFieldValue }) => ({
-            validator(_, value) {
-              if (!value || getFieldValue('password') === value) {
-                return Promise.resolve();
-              }
-              return Promise.reject(new Error(t('Passwords do not match!')));
-            },
-          }),
-        ]}
-      >
-        <Input.Password
-          name="confirm_password"
-          placeholder={t("Confirm the user's password")}
-        />
-      </FormItem>
-    </>
-  );
 
   return (
     <FormModal

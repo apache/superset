@@ -25,6 +25,7 @@ import type {
   CurrencyFormatter,
   Currency,
   DatasourceType,
+  DataRecord,
   DataRecordValue,
   JsonObject,
   JsonValue,
@@ -139,6 +140,14 @@ export interface PartitionFilterMapping {
    */
   literal_resolution?: 'full' | 'second' | 'day';
   /**
+   * Whether the engine compares the mapped column as a date or timestamp.
+   * There a value the server cannot read as an instant is declined at every
+   * resolution -- see `hasMirrorableValue`. A `TIMESTAMP` and a text column
+   * both report `full` resolution, so `literal_resolution` cannot tell them
+   * apart.
+   */
+  mapped_column_is_temporal?: boolean;
+  /**
    * Characters this database's driver and engine do not spell the same way in
    * a string literal, so a filter value carrying one is declined server-side
    * -- see `hasMirrorableValue`. Computed server-side because it is a property
@@ -156,6 +165,7 @@ export interface ControlPanelState {
   controls: ControlStateMapping;
   common: JsonObject;
   metadata?: JsonObject | null;
+  initialTimeRange?: string | null;
 }
 
 /**
@@ -220,6 +230,7 @@ export type InternalControlType =
   | 'HeaderGroupsControl'
   | 'HiddenControl'
   | 'JSEditorControl'
+  | 'LevelsControl'
   | 'SelectAsyncControl'
   | 'SelectControl'
   | 'SliderControl'
@@ -557,6 +568,21 @@ export enum PercentDenominator {
   Max = 'max',
 }
 
+// How the main condition and the additional condition are combined
+export enum ConditionJoin {
+  And = 'AND',
+  Or = 'OR',
+}
+
+// One comparison, same fields as the main condition of a rule
+export type FormattingCondition = {
+  column?: string;
+  operator?: Comparator;
+  targetValue?: number | string;
+  targetValueLeft?: number;
+  targetValueRight?: number;
+};
+
 export type ConditionalFormattingConfig = {
   operator?: Comparator;
   targetValue?: number | string;
@@ -577,6 +603,8 @@ export type ConditionalFormattingConfig = {
   highColor?: RGBColor | string;
   boundUnit?: BoundUnit;
   percentDenominator?: PercentDenominator;
+  additionalCondition?: FormattingCondition;
+  conditionJoin?: ConditionJoin;
 };
 
 export type ColorFormatters = {
@@ -588,6 +616,8 @@ export type ColorFormatters = {
   getColorFromValue: (
     value: number | string | boolean | null,
   ) => string | undefined;
+  // Color for a whole row, used by rules with an additional condition
+  getColorFromRow?: (row: DataRecord) => string | undefined;
 }[];
 
 export type ResolvedColorFormatterResult = {

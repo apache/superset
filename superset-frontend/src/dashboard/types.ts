@@ -122,6 +122,7 @@ export type DashboardState = {
   fullSizeChartId: number | null;
   isRefreshing: boolean;
   isFiltersRefreshing: boolean;
+  isFiltersRefreshForced?: boolean;
   hasUnsavedChanges: boolean;
   dashboardIsSaving: boolean;
   lastModifiedTime?: number;
@@ -165,6 +166,13 @@ export type DashboardState = {
   expandAllSlices?: boolean;
   refreshFrequency: number;
   shouldPersistRefreshFrequency?: boolean;
+  // Display-only localized dashboard title (read-only; canonical title is in
+  // the header layout meta). Mirrors the canonical title when translation is
+  // off or no translation exists, so it is never a signal that one was found.
+  localizedTitle?: string | null;
+  // The canonical title `localizedTitle` was resolved for; the translation is
+  // only displayed while the live title still matches it.
+  localizedTitleFor?: string | null;
   colorNamespace?: string;
   isStarred?: boolean;
   lastRefreshTime?: number;
@@ -196,6 +204,7 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;
@@ -207,6 +216,7 @@ export type DashboardInfo = {
   changed_by?: User;
   created_by?: User;
   editors: Subject[];
+  viewers?: Subject[];
   chartCustomizationData?: { [itemId: string]: ColumnOption[] };
   chartCustomizationLoading?: { [itemId: string]: boolean };
   pendingChartCustomizations?: Record<string, ChartCustomization>;
@@ -365,6 +375,7 @@ export type EmbeddedDashboard = {
 export type Slice = {
   slice_id: number;
   slice_name: string;
+  localized_name?: string | null;
   description: string;
   description_markdown: string;
   form_data: any;

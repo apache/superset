@@ -20,7 +20,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from marshmallow import Schema
+from flask_babel import gettext as _
+from marshmallow import Schema, ValidationError
 from sqlalchemy.orm import Session  # noqa: F401
 from sqlalchemy.sql import select
 
@@ -43,9 +44,15 @@ from superset.commands.dashboard.importers.v1.utils import (
 )
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
-from superset.commands.exceptions import CommandException
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.utils import import_tag
+from superset.commands.importers.v1.errors import (
+    import_error_context,
+    ImportBundleError,
+)
+from superset.commands.importers.v1.utils import (
+    find_existing_for_import,
+    import_tag,
+)
 from superset.commands.theme.import_themes import import_theme
 from superset.commands.utils import update_chart_config_dataset
 from superset.daos.dashboard import DashboardDAO
@@ -79,7 +86,9 @@ class ImportDashboardsCommand(ImportModelsCommand):
         "charts/": ImportV1ChartSchema(),
         "dashboards/": ImportV1DashboardSchema(),
         "datasets/": ImportV1DatasetSchema(),
-        "databases/": ImportV1DatabaseSchema(),
+        # Related databases are reused rather than overwritten, unless
+        # `overwrite_all` is set (see `__init__`).
+        "databases/": ImportV1DatabaseSchema(overwrites_existing=False),
         "themes/": ImportV1ThemeSchema(),
     }
     import_error = DashboardImportError
@@ -87,6 +96,68 @@ class ImportDashboardsCommand(ImportModelsCommand):
     def __init__(self, contents: dict[str, str], *args: Any, **kwargs: Any) -> None:
         self.overwrite_all = kwargs.pop("overwrite_all", False)
         super().__init__(contents, *args, **kwargs)
+        # With both flags set, `_import` overwrites related databases, so their
+        # schema must ask for any secret the stored connection cannot reveal.
+        self.schemas = {
+            **self.schemas,
+            "databases/": ImportV1DatabaseSchema(
+                overwrites_existing=self.overwrite and self.overwrite_all
+            ),
+        }
+
+    def _prevent_overwrite_existing_model(  # pylint: disable=invalid-name
+        self, exceptions: list[ValidationError]
+    ) -> None:
+        """Dashboards are also identified by ``slug`` on import.
+
+        ``import_dashboard()`` resolves a config carrying a fresh UUID but a
+        slug owned by an existing *active* dashboard onto that row, so the
+        overwrite gate must treat that collision like a UUID match: without
+        ``overwrite`` the import would silently merge the bundle's charts
+        into the slug-owning dashboard, and with ``overwrite`` it would
+        replace a dashboard the user never saw in the confirmation prompt
+        (which lists files, not UUIDs). The message matches the UUID branch
+        verbatim so the ImportModal's ``already exists`` detection keeps
+        working; soft-deleted owners are left to the restore path.
+
+        A config whose UUID already matches a row (live or soft-deleted) is
+        skipped: a live match is flagged by the base UUID check, and a
+        soft-deleted match takes the restore path in ``import_dashboard()``,
+        which runs its own slug-twin check and raises a specific error.
+        Flagging it here would only send the user through an OVERWRITE prompt
+        that dead-ends on that restore error.
+        """
+        super()._prevent_overwrite_existing_model(exceptions)
+        if self.overwrite:
+            return
+        for file_name, config in self._configs.items():
+            slug = config.get("slug")
+            # ``slug is None`` rather than ``not slug``: ``import_dashboard()``
+            # resolves a slug collision with ``is not None``, so an empty-string
+            # slug is an identity value there and must be gated here too.
+            if slug is None or not file_name.startswith(self.prefix):
+                continue
+            if find_existing_for_import(Dashboard, config["uuid"]) is not None:
+                continue
+            owner = (
+                db.session.query(Dashboard)
+                .filter(
+                    Dashboard.slug == slug,
+                    Dashboard.deleted_at.is_(None),
+                )
+                .one_or_none()
+            )
+            if owner is not None and str(owner.uuid) != config["uuid"]:
+                exceptions.append(
+                    ValidationError(
+                        {
+                            file_name: (
+                                f"{self.model_name.title()} already exists "
+                                "and `overwrite=true` was not passed"
+                            ),
+                        }
+                    )
+                )
 
     # not sure if overriding run is the best approach here
     # it works fine and is better than a global variable imo
@@ -95,17 +166,13 @@ class ImportDashboardsCommand(ImportModelsCommand):
     def run(self) -> None:
         self.validate()
 
-        try:
+        with import_error_context("dashboard bundle"):
             self._import(
                 self._configs,
                 self.overwrite,
                 self.contents,
                 overwrite_all=self.overwrite_all,
             )
-        except CommandException:
-            raise
-        except Exception as ex:
-            raise self.import_error() from ex
 
     # TODO (betodealmeida): refactor to use code from other commands
     # pylint: disable=too-many-branches, too-many-locals, too-many-statements
@@ -165,6 +232,35 @@ class ImportDashboardsCommand(ImportModelsCommand):
             if file_name.startswith("datasets/") and config["uuid"] in dataset_uuids:
                 database_uuids.add(config["database_uuid"])
 
+        # Layout and native-filter UUIDs can outlive their exported assets.
+        # Only require dependencies of files that will actually be imported.
+        required_datasets = {
+            config["dataset_uuid"]
+            for name, config in configs.items()
+            if name.startswith("charts/")
+            and config["uuid"] in chart_uuids
+            and "dataset_uuid" in config
+        }
+        for prefix, required, asset_type in (
+            ("datasets/", required_datasets, _("dataset")),
+            ("databases/", database_uuids, _("database")),
+        ):
+            supplied = {
+                str(config["uuid"])
+                for name, config in configs.items()
+                if name.startswith(prefix)
+            }
+            if required - supplied:
+                raise ImportBundleError(
+                    _(
+                        "The bundle is missing a %(asset_type)s required by an "
+                        "imported "
+                        "asset. Re-export the dashboard with its dependencies from a "
+                        "compatible Superset version, then retry.",
+                        asset_type=asset_type,
+                    )
+                )
+
         # assets inside dashboard databases, datasets and charts
         # should be overwritten only if both flags are set to True
         overwrite_assets = overwrite and kwargs.get("overwrite_all", False)
@@ -179,10 +275,20 @@ class ImportDashboardsCommand(ImportModelsCommand):
 
         # import related databases
         database_ids: dict[str, int] = {}
+        database_configs: dict[str, dict[str, Any]] = {}
         for file_name, config in configs.items():
             if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                database = import_database(config, overwrite=overwrite_assets)
+                # Keep engine metadata after import_database consumes the config.
+                database_config = config.copy()
+                # Dashboard bundles carry only some Secure Extra blocks.
+                with import_error_context(
+                    file_name, database_config, use_existing=not overwrite_assets
+                ):
+                    database = import_database(
+                        config, overwrite=overwrite_assets, partial_secure_extra=True
+                    )
                 database_ids[str(database.uuid)] = database.id
+                database_configs[str(database.uuid)] = database_config
 
         # import datasets with the correct parent ref
         dataset_info: dict[str, dict[str, Any]] = {}
@@ -192,7 +298,10 @@ class ImportDashboardsCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["database_id"] = database_ids[config["database_uuid"]]
-                dataset = import_dataset(config, overwrite=overwrite_assets)
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    dataset = import_dataset(config, overwrite=overwrite_assets)
                 # Key on the bundle's own uuid, which is what the bundle's
                 # charts reference. An import that resolves onto an existing
                 # dataset by physical identity returns a row whose uuid
@@ -283,9 +392,10 @@ class ImportDashboardsCommand(ImportModelsCommand):
                     # Theme not found, set to None for graceful fallback
                     config["theme_id"] = None
                     del config["theme_uuid"]
-                dashboard = import_dashboard(
-                    config, overwrite=overwrite, default_viewers=default_viewers
-                )
+                with import_error_context(file_name):
+                    dashboard = import_dashboard(
+                        config, overwrite=overwrite, default_viewers=default_viewers
+                    )
                 dashboards.append(dashboard)
 
                 # Resolve the dashboard's chart membership from the imported

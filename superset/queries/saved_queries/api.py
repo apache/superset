@@ -24,6 +24,7 @@ from flask import g, request, Response
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
+from sqlalchemy import inspect
 
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
@@ -36,13 +37,15 @@ from superset.commands.importers.v1.utils import (
 from superset.commands.query.delete import DeleteSavedQueryCommand
 from superset.commands.query.exceptions import (
     SavedQueryDeleteFailedError,
+    SavedQueryLabelDuplicateError,
     SavedQueryNotFoundError,
 )
 from superset.commands.query.export import ExportSavedQueriesCommand
 from superset.commands.query.importers.dispatcher import ImportSavedQueriesCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.daos.query import SavedQueryDAO
 from superset.databases.filters import DatabaseFilter
-from superset.extensions import event_logger
+from superset.extensions import db, event_logger
 from superset.models.sql_lab import SavedQuery
 from superset.queries.saved_queries.filters import (
     SavedQueryAllTextFilter,
@@ -57,7 +60,11 @@ from superset.queries.saved_queries.schemas import (
     openapi_spec_methods_override,
     validate_label,
 )
-from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     parse_json_form_field,
@@ -203,6 +210,31 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         item.user = g.user
         if item.label:
             item.label = item.label.strip()
+        self._validate_label_uniqueness(item)
+
+    def _validate_label_uniqueness(self, item: SavedQuery) -> None:
+        """
+        Reject a label already used by another saved query of the same owner on
+        the same database. Updates that leave the label and database untouched
+        are not checked, so pre-existing duplicates remain editable.
+        """
+        if not item.label:
+            return
+        attrs = inspect(item).attrs
+        if item.id is not None and not (
+            attrs.label.history.has_changes() or attrs.db_id.history.has_changes()
+        ):
+            return
+        with db.session.no_autoflush:
+            is_unique = SavedQueryDAO.validate_label_uniqueness(
+                item.label, g.user.id, item.db_id, item.id
+            )
+        if not is_unique:
+            # The loaded item already carries the rejected values; discard them so
+            # a later commit on this session (e.g. event logging) cannot persist
+            # the rename.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise SavedQueryLabelDuplicateError()
 
     def pre_update(self, item: SavedQuery) -> None:
         self.pre_add(item)
@@ -319,6 +351,8 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
         log_to_statsd=False,
+        # The form carries secrets.
+        include_request_data=False,
     )
     @requires_form_data
     def import_(self) -> Response:
@@ -372,6 +406,18 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
                         the private_key should be provided in the following format:
                         `{"databases/MyDatabase.yaml": "my_private_key_password"}`.
                       type: string
+                    encrypted_extra_secrets:
+                      description: >-
+                        JSON map of sensitive values for masked_encrypted_extra fields
+                        of featured databases. Keys are file paths (e.g.,
+                        "databases/db.yaml") and values are JSON objects mapping
+                        JSONPath expressions to secrets.
+                      type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Saved Query import result
@@ -382,6 +428,13 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -404,19 +457,25 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
             "ssh_tunnel_private_key_passwords"
         )
+        encrypted_extra_secrets = parse_json_form_field("encrypted_extra_secrets")
 
         command = ImportSavedQueriesCommand(
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
+            encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)

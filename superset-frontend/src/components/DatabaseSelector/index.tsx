@@ -43,6 +43,10 @@ import {
   LabeledValue as AntdLabeledValue,
   Button,
   Icons,
+  EmptyState,
+  Flex,
+  Popover,
+  Typography,
 } from '@superset-ui/core/components';
 
 import { ErrorMessageWithStackTrace } from 'src/components';
@@ -194,7 +198,9 @@ export function DatabaseSelector({
   compactMode = false,
   sqlLabMode = false,
   filterBySqlLab = false,
+  showSchema = true,
   onOpenModal,
+  onLoadingChange,
 }: DatabaseSelectorProps) {
   const showCatalogSelector = !!db?.allow_multi_catalog;
   const [currentDb, setCurrentDb] = useState<DatabaseValue | undefined>();
@@ -207,7 +213,9 @@ export function DatabaseSelector({
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const [currentSchema, setCurrentSchema] = useState<SchemaOption | undefined>(
-    schema ? { label: schema, value: schema, title: schema } : undefined,
+    schema != null
+      ? { label: schema, value: schema, title: schema }
+      : undefined,
   );
   const schemaRef = useRef(schema);
   schemaRef.current = schema;
@@ -257,26 +265,38 @@ export function DatabaseSelector({
             if (onEmptyResults) onEmptyResults(search);
           }
 
-          const options = result.map((row: DatabaseObject, order: number) => ({
-            label: (
-              <SelectLabel
-                backend={row.backend}
-                databaseName={row.database_name}
-              />
-            ),
-            value: row.id,
-            id: `${row.backend}-${row.database_name}-${row.id}`,
-            database_name: row.database_name,
-            backend: row.backend,
-            allow_multi_catalog: row.allow_multi_catalog,
-            supports_schemas:
-              (
-                row as DatabaseObject & {
-                  engine_information?: { supports_schemas?: boolean };
-                }
-              ).engine_information?.supports_schemas !== false,
-            order,
-          }));
+          const options = result.map((row: DatabaseObject, order: number) => {
+            const engineInformation = (
+              row as DatabaseObject & {
+                engine_information?: {
+                  supports_schemas?: boolean;
+                  supports_partition_filter_mapping?: boolean;
+                  partition_value_transform_default?: string | null;
+                };
+              }
+            ).engine_information;
+            return {
+              label: (
+                <SelectLabel
+                  backend={row.backend}
+                  databaseName={row.database_name}
+                />
+              ),
+              value: row.id,
+              id: `${row.backend}-${row.database_name}-${row.id}`,
+              database_name: row.database_name,
+              backend: row.backend,
+              allow_multi_catalog: row.allow_multi_catalog,
+              supports_schemas: engineInformation?.supports_schemas !== false,
+              // Engine capabilities the dataset editor re-derives from when a
+              // dataset is pointed at another database.
+              supports_partition_filter_mapping:
+                engineInformation?.supports_partition_filter_mapping,
+              partition_value_transform_default:
+                engineInformation?.partition_value_transform_default,
+              order,
+            };
+          });
 
           return {
             data: options,
@@ -322,12 +342,16 @@ export function DatabaseSelector({
     catalog: currentCatalog?.value,
     onSuccess: (schemas, isFetched) => {
       setErrorPayload(null);
-      if (schemas.length === 1) {
-        changeSchema(schemas[0]);
-      } else if (
-        !schemas.some(schemaOption => schemaRef.current === schemaOption.value)
-      ) {
-        changeSchema(undefined);
+      if (currentDb?.supports_schemas !== false) {
+        if (schemas.length === 1) {
+          changeSchema(schemas[0]);
+        } else if (
+          !schemas.some(
+            schemaOption => schemaRef.current === schemaOption.value,
+          )
+        ) {
+          changeSchema(undefined);
+        }
       }
 
       if (isFetched) {
@@ -399,10 +423,26 @@ export function DatabaseSelector({
     : currentCatalog;
   const sqlLabCompactMode = sqlLabMode && compactMode;
 
+  useEffect(() => {
+    onLoadingChange?.(
+      (showCatalogSelector && loadingCatalogs) ||
+        (showSchemaSelector && loadingSchemas),
+    );
+  }, [
+    onLoadingChange,
+    showCatalogSelector,
+    showSchemaSelector,
+    loadingCatalogs,
+    loadingSchemas,
+  ]);
+
   function changeDatabase(
-    value: { label: string; value: number },
-    database: DatabaseValue,
+    value: { label: string; value: number } | undefined,
+    database: DatabaseValue | undefined,
   ) {
+    if (!database) {
+      return;
+    }
     // the database id is actually stored in the value property; the ID is used
     // for the DOM, so it can't be an integer
     const databaseWithId = { ...database, id: database.value };
@@ -621,8 +661,137 @@ export function DatabaseSelector({
       {renderDatabaseSelect()}
       {renderError()}
       {!sqlLabCompactMode && showCatalogSelector && renderCatalogSelect()}
-      {!sqlLabCompactMode && showSchemaSelector && renderSchemaSelect()}
+      {showSchema &&
+        !sqlLabCompactMode &&
+        showSchemaSelector &&
+        renderSchemaSelect()}
     </DatabaseSelectorWrapper>
+  );
+}
+
+/** Render SQL Lab's connection/schema summary with a staged selection popover. */
+export function DatabaseSelectorPopover({
+  db,
+  catalog,
+  schema,
+  onDbChange,
+  onCatalogChange,
+  onSchemaChange,
+  compactMode,
+  ...selectorProps
+}: Omit<DatabaseSelectorProps, 'sqlLabMode' | 'onOpenModal'>) {
+  const [open, setOpen] = useState(false);
+  const [selectionSession, setSelectionSession] = useState(0);
+  const [draftDb, setDraftDb] = useState<DatabaseObject>();
+  const [draftCatalog, setDraftCatalog] = useState<string>();
+  const [draftSchema, setDraftSchema] = useState<string>();
+  const [loading, setLoading] = useState(false);
+
+  const openSelector = () => {
+    setSelectionSession(session => session + 1);
+    setDraftDb(db ?? undefined);
+    setDraftCatalog(catalog ?? undefined);
+    setDraftSchema(schema);
+    setLoading(false);
+    setOpen(true);
+  };
+
+  const applySelection = () => {
+    const databaseChanged = draftDb?.id !== db?.id;
+    const catalogChanged = draftCatalog !== (catalog ?? undefined);
+    if (draftDb && databaseChanged) onDbChange?.(draftDb);
+    if (databaseChanged || catalogChanged) onCatalogChange?.(draftCatalog);
+    if (databaseChanged || catalogChanged || draftSchema !== schema) {
+      onSchemaChange?.(draftSchema);
+    }
+    setOpen(false);
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={nextOpen => {
+        if (nextOpen) openSelector();
+        else setOpen(false);
+      }}
+      placement="bottomLeft"
+      trigger="click"
+      content={
+        <Flex
+          vertical
+          gap="middle"
+          component="fieldset"
+          aria-label={t('Select Database and Schema')}
+          style={{
+            border: 0,
+            margin: 0,
+            padding: 0,
+            width: 500,
+            maxWidth: 'calc(100vw - 32px)',
+          }}
+        >
+          <Typography.Title level={5} style={{ margin: 0 }}>
+            {t('Select Database and Schema')}
+          </Typography.Title>
+          <DatabaseSelector
+            {...selectorProps}
+            key={`${selectionSession}:${draftDb?.id ?? 'no-db'}:${draftCatalog ?? ''}`}
+            db={draftDb}
+            catalog={draftCatalog}
+            schema={draftSchema}
+            emptyState={<EmptyState />}
+            onDbChange={nextDb => {
+              setDraftDb(nextDb);
+              setDraftCatalog(undefined);
+              setDraftSchema(undefined);
+            }}
+            onCatalogChange={nextCatalog => {
+              setDraftCatalog(nextCatalog);
+              setDraftSchema(undefined);
+            }}
+            onSchemaChange={setDraftSchema}
+            onLoadingChange={setLoading}
+          />
+          <Flex justify="flex-end" gap="small">
+            <Button
+              buttonStyle="tertiary"
+              onClick={event => {
+                event?.stopPropagation();
+                setOpen(false);
+              }}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              type="primary"
+              disabled={!draftDb || loading}
+              onClick={event => {
+                event?.stopPropagation();
+                applySelection();
+              }}
+            >
+              {t('Select')}
+            </Button>
+          </Flex>
+        </Flex>
+      }
+    >
+      <span data-test="database-selector-trigger">
+        <DatabaseSelector
+          {...selectorProps}
+          key={`${db?.id ?? 'no-db'}:${catalog ?? ''}:${schema ?? ''}`}
+          db={db}
+          catalog={catalog}
+          schema={schema}
+          onDbChange={onDbChange}
+          onCatalogChange={onCatalogChange}
+          onSchemaChange={onSchemaChange}
+          sqlLabMode
+          compactMode={compactMode}
+          onOpenModal={openSelector}
+        />
+      </span>
+    </Popover>
   );
 }
 

@@ -28,6 +28,10 @@ import {
   useState,
 } from 'react';
 import { useSelector } from 'react-redux';
+import { ensureIsArray } from '@superset-ui/core';
+import { useNonTextContrastColor } from '@superset-ui/core/components';
+import type GlobalModel from 'echarts/types/src/model/Global';
+import type CartesianAxisModel from 'echarts/types/src/coord/cartesian/AxisModel';
 
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { use, init, EChartsType, registerLocale } from 'echarts/core';
@@ -74,6 +78,7 @@ import {
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
 import { loadLocale } from './echartsLocale';
+import type { SpacedXAxisFormatter } from '../utils/formatters';
 
 // Define this interface here to avoid creating a dependency back to superset-frontend,
 // TODO: to move the type to @superset-ui/core
@@ -165,6 +170,7 @@ function Echart(
   ref: Ref<EchartsHandler>,
 ) {
   const theme = useTheme();
+  const axisLineColor = useNonTextContrastColor('colorSplit');
   const divRef = useRef<HTMLDivElement>(null);
   if (refs) {
     // eslint-disable-next-line no-param-reassign
@@ -273,30 +279,36 @@ function Echart(
             label: { color: antdTheme.colorText },
           },
         } as any;
-        if (options?.xAxis) {
-          echartsTheme.xAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
-        if (options?.yAxis) {
-          echartsTheme.yAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
+        const axisDefaults = {
+          axisLine: { lineStyle: { color: axisLineColor } },
+          axisLabel: { color: antdTheme.colorTextSecondary },
+          splitLine: { lineStyle: { color: axisLineColor } },
+          minorSplitLine: {
+            lineStyle: { color: antdTheme.colorBorderSecondary },
+          },
+        };
+        if (options?.xAxis) echartsTheme.xAxis = axisDefaults;
+        if (options?.yAxis) echartsTheme.yAxis = axisDefaults;
         return echartsTheme;
       };
 
       const baseTheme = getEchartsTheme(echartOptions);
+      // Array-shaped axes (e.g. dual y-axis) replace an object-shaped theme
+      // default wholesale when merged, so lay the defaults under each axis
+      // entry first; the chart's explicit axis settings still win.
+      const withPerAxisDefaults = (axisKey: 'xAxis' | 'yAxis') => {
+        const axes = echartOptions?.[axisKey];
+        if (!Array.isArray(axes) || !baseTheme[axisKey]) return {};
+        return {
+          [axisKey]: axes.map(axis =>
+            mergeEchartsThemeOverrides(baseTheme[axisKey], axis),
+          ),
+        };
+      };
+      const themedAxisOptions = {
+        ...withPerAxisDefaults('xAxis'),
+        ...withPerAxisDefaults('yAxis'),
+      };
       const globalOverrides = theme.echartsOptionsOverrides || {};
       const chartOverrides = vizType
         ? theme.echartsOptionsOverridesByChartType?.[vizType] || {}
@@ -322,12 +334,48 @@ function Echart(
         ariaDefault,
         baseTheme,
         echartOptions,
+        themedAxisOptions,
         globalOverrides,
         chartOverrides,
         animationOverride,
       );
 
       const notMerge = !isDashboardRefreshing;
+      const xAxes = ensureIsArray(themedEchartOptions.xAxis) as {
+        axisLabel?: { formatter?: unknown };
+      }[];
+      xAxes.forEach((axis, index) => {
+        const formatter = axis?.axisLabel?.formatter;
+        if (typeof formatter === 'function' && 'getAxisLayout' in formatter) {
+          (formatter as SpacedXAxisFormatter).getAxisLayout = () => {
+            const chart = chartRef.current as unknown as
+              | {
+                  getModel: () => GlobalModel | undefined;
+                }
+              | undefined;
+            const model = chart?.getModel()?.getComponent('xAxis', index) as
+              | CartesianAxisModel
+              | undefined;
+            if (!model?.axis) return undefined;
+            const [domainMin, domainMax] = model.axis.scale.getExtent();
+            const [start, end] = model.axis.getExtent();
+            const customValues =
+              model.axis.getLabelModel().option?.customValues;
+            const ticks = customValues
+              ? customValues
+                  .map(value => model.axis.scale.parse(value))
+                  .filter(value => value >= domainMin && value <= domainMax)
+              : model.axis.scale.getTicks().map(tick => tick.value);
+            return {
+              domainMin,
+              domainMax,
+              plotWidthPx: Math.abs(end - start),
+              minLabelValue: ticks[0],
+              maxLabelValue: ticks.at(-1),
+            };
+          };
+        }
+      });
       chartRef.current?.dispatchAction({ type: 'hideTip' });
       // setOption(notMerge:true) replaces the dataZoom config, dropping any
       // range the user has engaged. Preserve it across the call.
@@ -394,6 +442,7 @@ function Echart(
     queryEventHandlers,
     zrEventHandlers,
     theme,
+    axisLineColor,
     vizType,
   ]);
 
