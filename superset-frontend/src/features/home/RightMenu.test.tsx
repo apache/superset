@@ -68,11 +68,13 @@ jest.mock('src/features/databases/DatabaseModal', () => {
     kind,
     canConnectDatabase,
     canConnectSemanticLayer,
+    onSemanticLayerChange,
   }: {
     show: boolean;
     kind?: string;
     canConnectDatabase?: boolean;
     canConnectSemanticLayer?: boolean;
+    onSemanticLayerChange?: () => void;
   }) =>
     show ? (
       <span
@@ -80,7 +82,11 @@ jest.mock('src/features/databases/DatabaseModal', () => {
         data-kind={kind}
         data-databases={String(canConnectDatabase)}
         data-semantic-layers={String(canConnectSemanticLayer)}
-      />
+      >
+        <button type="button" onClick={onSemanticLayerChange}>
+          layer connected
+        </button>
+      </span>
     ) : null;
   DatabaseModal.displayName = 'DatabaseModal';
   return DatabaseModal;
@@ -230,7 +236,10 @@ afterEach(() => fetchMock.clearHistory().removeRoutes());
 // times RightMenu (re-)renders — e.g. from async DB-permission effects or
 // the mobile drawer's click-triggered re-render — instead of relying on
 // tests to predict and pre-queue an exact render count.
-const resetUseSelectorMock = (extraPermissions: string[][] = []) => {
+const resetUseSelectorMock = (
+  extraPermissions: string[][] = [],
+  canWriteDatabase = true,
+) => {
   const mockState = {
     user: {
       createdOn: '2021-04-27T18:12:38.952304',
@@ -242,7 +251,7 @@ const resetUseSelectorMock = (extraPermissions: string[][] = []) => {
       roles: {
         Admin: [
           ['can_upload', 'Database'], // So we can upload data (CSV, Excel, Columnar)
-          ['can_write', 'Database'], // So we can write DBs
+          ...(canWriteDatabase ? [['can_write', 'Database']] : []), // So we can write DBs
           ['can_write', 'Dataset'], // So we can write Datasets
           ['can_write', 'Chart'], // So we can write Datasets
           ...extraPermissions,
@@ -372,6 +381,33 @@ test('with semantic layers on, "+ > Data > Connect data" opens the shared picker
   expect(modal).toHaveAttribute('data-kind', 'connection');
   expect(modal).toHaveAttribute('data-databases', 'true');
   expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('a semantic-layer-only writer gets "Connect data" with only semantic layers', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([['can_write', 'SemanticLayer']], false);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-databases', 'false');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('a semantic layer connected from the navbar refreshes the Data connections list', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  await userEvent.click(await screen.findByText('layer connected'));
+  await waitFor(() =>
+    expect(window.location.search).toContain('databaseAdded=1'),
+  );
 });
 
 test('"Connect data" stays available once databases exist, for semantic layers', async () => {

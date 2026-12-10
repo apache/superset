@@ -231,4 +231,5 @@ test('?connect=<type> is ignored without the flag', async () => {
   renderList([...DATABASE_WRITER, ...LAYER_WRITER]);
   await screen.findByTestId('btn-create-database');
   expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
+  expect(window.location.search).toContain('connect=acme');
 });

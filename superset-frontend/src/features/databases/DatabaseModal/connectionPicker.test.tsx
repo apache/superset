@@ -41,32 +41,40 @@ const AVAILABLE_DB_ENDPOINT = 'glob:*/api/v1/database/available*';
 
 beforeEach(() => {
   fetchMock.clearHistory().removeRoutes();
-  fetchMock.get(TYPES_ENDPOINT, {
-    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
-  });
+  fetchMock.get(
+    TYPES_ENDPOINT,
+    {
+      result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+    },
+    { name: TYPES_ENDPOINT },
+  );
   fetchMock.post(SCHEMA_ENDPOINT, {
     result: { type: 'object', properties: {} },
   });
-  fetchMock.get(AVAILABLE_DB_ENDPOINT, {
-    databases: [
-      {
-        engine: 'postgresql',
-        name: 'PostgreSQL',
-        preferred: true,
-        available_drivers: ['psycopg2'],
-        default_driver: 'psycopg2',
-        parameters: {
-          properties: { host: { description: 'Hostname', type: 'string' } },
-          required: ['host'],
-          type: 'object',
+  fetchMock.get(
+    AVAILABLE_DB_ENDPOINT,
+    {
+      databases: [
+        {
+          engine: 'postgresql',
+          name: 'PostgreSQL',
+          preferred: true,
+          available_drivers: ['psycopg2'],
+          default_driver: 'psycopg2',
+          parameters: {
+            properties: { host: { description: 'Hostname', type: 'string' } },
+            required: ['host'],
+            type: 'object',
+          },
+          engine_information: {
+            supports_file_upload: true,
+            disable_ssh_tunneling: false,
+          },
         },
-        engine_information: {
-          supports_file_upload: true,
-          disable_ssh_tunneling: false,
-        },
-      },
-    ],
-  });
+      ],
+    },
+    { name: AVAILABLE_DB_ENDPOINT },
+  );
 });
 
 const renderPicker = (props: Record<string, unknown> = {}) =>
@@ -179,4 +187,58 @@ test('semantic layer tiles sit right under the database tiles, above the full da
     semanticLayers.compareDocumentPosition(allDatabases) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+test('a failed database list still offers semantic layers', async () => {
+  fetchMock.removeRoute(AVAILABLE_DB_ENDPOINT);
+  fetchMock.get(AVAILABLE_DB_ENDPOINT, 500);
+  renderPicker();
+  expect(
+    await screen.findByRole('button', { name: 'Acme' }),
+  ).toBeInTheDocument();
+});
+
+test('opening a database engine directly does not list semantic layer types', async () => {
+  renderPicker({ dbEngine: 'PostgreSQL' });
+  expect(
+    await screen.findByText(
+      'Enter your PostgreSQL database connection details',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Connect a database')).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
+});
+
+test('after picking a database the title names the database flow', async () => {
+  renderPicker();
+  fireEvent.click(await screen.findByRole('button', { name: 'PostgreSQL' }));
+  await screen.findByText('Enter your PostgreSQL database connection details');
+  expect(screen.getByText('Connect a database')).toBeInTheDocument();
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
+});
+
+test('with initialType the picker waits for semantic layer types, so a database pick cannot be replaced', async () => {
+  let resolveTypes!: (value: object) => void;
+  fetchMock.removeRoute(TYPES_ENDPOINT);
+  fetchMock.get(
+    TYPES_ENDPOINT,
+    () =>
+      new Promise(resolve => {
+        resolveTypes = resolve;
+      }),
+  );
+  renderPicker({ initialType: 'acme' });
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(AVAILABLE_DB_ENDPOINT)).toHaveLength(1),
+  );
+  await waitFor(() => expect(resolveTypes).toBeDefined());
+  expect(
+    screen.queryByRole('button', { name: 'PostgreSQL' }),
+  ).not.toBeInTheDocument();
+  resolveTypes({
+    result: [{ id: 'acme', name: 'Acme semantic layer', short_name: 'Acme' }],
+  });
+  expect(
+    await screen.findByText('Enter your Acme connection details'),
+  ).toBeInTheDocument();
 });
