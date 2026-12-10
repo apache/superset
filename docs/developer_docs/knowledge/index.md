@@ -39,7 +39,7 @@ Each knowledge page makes one claim. Its front matter has these fields:
 | `status` | How much authority the page has. One of `implemented`, `accepted`, `strategic-direction`, `under-discussion`, or `superseded`. |
 | `superseded_by` | Required when `status` is `superseded`, and used only then. The repository-relative path of the page that replaces this one. |
 | `scope` | The areas and components the claim covers. |
-| `evidence` | The code, tests, and public records the claim rests on. Each entry has a repository-relative `path` or a public `url`. A `path` entry may add a `symbol` and a pinned `revision`. A `path` without a `revision` refers to the current checkout. |
+| `evidence` | The code, tests, and public records the claim rests on. Each entry has a repository-relative `path` or a public `url`. A `path` entry may add a `symbol` and a pinned `revision`. A `path` without a `revision` refers to the current checkout. A `symbol` names a declaration in that file, written as `Outer.member` when the declaration sits directly in the body of a class, interface, enum, or object literal named `Outer`; an inherited member does not count. |
 
 The body has two sections. `## Statement` says what the page claims. `## Rationale` says why it matters to someone changing the code.
 

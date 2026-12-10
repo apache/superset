@@ -17,9 +17,9 @@ evidence:
   - path: superset-frontend/src/dashboard/actions/dashboardState.ts
     symbol: saveDashboardRequest
   - path: tests/integration_tests/dashboards/api_tests.py
-    symbol: test_update_dashboard_json_metadata_positions_supersede_raw_position_json
+    symbol: TestDashboardApi.test_update_dashboard_json_metadata_positions_supersede_raw_position_json
   - path: tests/integration_tests/dashboards/api_tests.py
-    symbol: test_update_dashboard_null_metadata_positions_reconciles_raw_field
+    symbol: TestDashboardApi.test_update_dashboard_null_metadata_positions_reconciles_raw_field
 ---
 
 <!--

@@ -15,9 +15,9 @@ evidence:
   - path: superset/daos/dashboard.py
     symbol: _SET_DASH_METADATA_SPECIAL_KEYS
   - path: tests/integration_tests/dashboards/api_tests.py
-    symbol: test_update_dashboard_preserves_unsent_json_metadata_fields
+    symbol: TestDashboardApi.test_update_dashboard_preserves_unsent_json_metadata_fields
   - path: tests/integration_tests/dashboards/api_tests.py
-    symbol: test_update_dashboard_persists_metadata_fields_without_dedicated_handling
+    symbol: TestDashboardApi.test_update_dashboard_persists_metadata_fields_without_dedicated_handling
   - path: tests/unit_tests/dao/dashboard_test.py
     symbol: test_set_dash_metadata_preserves_refresh_frequency
 ---

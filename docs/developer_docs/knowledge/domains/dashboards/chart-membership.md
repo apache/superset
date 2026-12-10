@@ -27,7 +27,7 @@ evidence:
   - path: tests/unit_tests/dao/dashboard_test.py
     symbol: test_set_dash_metadata_preserves_archived_member_missing_from_layout
   - path: tests/integration_tests/dashboards/api_tests.py
-    symbol: test_copy_dashboard_layout_chart_access
+    symbol: TestDashboardApi.test_copy_dashboard_layout_chart_access
   - url: https://github.com/apache/superset/issues/39464
 ---
 
