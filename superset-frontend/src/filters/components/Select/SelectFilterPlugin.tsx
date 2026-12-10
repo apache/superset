@@ -274,6 +274,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // Bumped whenever the plugin's selection is reset (clear-all or cascade), so
   // the Select remounts and drops any stale search text still held inside it.
   const [resetToken, setResetToken] = useState(0);
+  const [republishToken, setRepublishToken] = useState(0);
 
   useEffect(() => {
     const externalValue =
@@ -746,7 +747,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
 
   useEffect(() => {
     setDataMask(dataMask);
-  }, [stringifyWithBigInt(dataMask)]);
+  }, [stringifyWithBigInt(dataMask), republishToken]);
 
   // Drops the local value, so the clauses this filter contributes go with it.
   const clearFilterState = useCallback(() => {
@@ -874,6 +875,9 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
         clearedAutoPickRef.current && !singleOptionValue && data.length > 1,
       );
       clearedAutoPickRef.current = false;
+      // An unchanged result still completes this cascade. Publish it so the
+      // bar drops its pending marker before Apply can commit that marker.
+      setRepublishToken(token => token + 1);
       onCascadeReinitComplete?.(formData.nativeFilterId);
       return;
     }

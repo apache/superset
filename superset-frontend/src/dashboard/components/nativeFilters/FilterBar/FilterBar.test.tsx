@@ -4412,7 +4412,7 @@ function setupAutoSelectCascade({
   childAutoSelected?: boolean;
   childPending?: boolean;
   required?: boolean;
-  parentValue?: string[];
+  parentValue?: string[] | null;
   citiesByCountry: Record<string, string[] | Promise<string[]>>;
 }) {
   fetchMock.removeRoutes();
@@ -4431,9 +4431,10 @@ function setupAutoSelectCascade({
       };
     }
     const country =
-      Object.keys(citiesByCountry).find(name => body.includes(`"${name}"`)) ??
-      'USA';
-    const cities = await citiesByCountry[country];
+      Object.keys(citiesByCountry).find(
+        name => name && body.includes(`"${name}"`),
+      ) ?? '';
+    const cities = await (citiesByCountry[country] ?? citiesByCountry.USA);
     return {
       result: [
         {
@@ -4491,9 +4492,13 @@ function setupAutoSelectCascade({
       },
     },
     dataMask: {
-      [parentId]: createDataMask(parentId, parentValue, {
-        filters: [{ col: 'country', op: 'IN', val: parentValue }],
-      }),
+      [parentId]: createDataMask(
+        parentId,
+        parentValue,
+        parentValue?.length
+          ? { filters: [{ col: 'country', op: 'IN', val: parentValue }] }
+          : {},
+      ),
       [autoSelectChildId]: childMask,
     },
   };
@@ -5018,3 +5023,55 @@ test.each([[['London', 'Leeds']], [[]]])(
     expect(screen.getByTestId(getTestId('apply-button'))).toBeDisabled();
   },
 );
+
+test('an initially unset parent keeps a later sole-option cascade staged after an unchanged empty evaluation', async () => {
+  const store = setupAutoSelectCascade({
+    parentValue: null,
+    childValue: undefined,
+    citiesByCountry: {
+      '': ['London', 'Leeds', 'Champaign'],
+      UK: ['London', 'Leeds'],
+      USA: ['Champaign'],
+    },
+  });
+  await act(async () => jest.advanceTimersByTime(1000));
+  await waitFor(() =>
+    expect(appliedChildState(store)?.filterState?.autoSelectEvaluated).toBe(
+      true,
+    ),
+  );
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+
+  await selectParentCountry('UK');
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+    jest.advanceTimersByTime(1000);
+  });
+  expect(
+    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
+  ).toEqual(['UK']);
+  expect(appliedChildState(store)?.extraFormData).toEqual({});
+
+  await selectParentCountry('USA');
+  await screen.findByText('Champaign');
+  // The charts retain the applied parent and empty child until Apply.
+  expect(
+    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
+  ).toEqual(['UK']);
+  expect(appliedChildState(store)?.filterState?.value).toBeNull();
+  expect(appliedChildState(store)?.extraFormData).toEqual({});
+
+  await act(async () => {
+    await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+  });
+  expect(
+    (store.getState() as RootState).dataMask[parentId]?.filterState?.value,
+  ).toEqual(['USA']);
+  expect(appliedChildState(store)?.filterState?.value).toEqual(['Champaign']);
+  expect(
+    appliedChildState(store)?.filterState?.autoSelectPending,
+  ).toBeUndefined();
+  expect(appliedChildState(store)?.extraFormData?.filters).toEqual([
+    { col: 'city', op: 'IN', val: ['Champaign'] },
+  ]);
+});

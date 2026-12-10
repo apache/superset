@@ -252,7 +252,9 @@ may be incomplete, so it does not trigger automatic selection.
   is hidden.
 - When a parent filter changes, the value is staged with the parent's change
   and applied by **Apply filters**. If the parent's new value leaves more than
-  one option, the automatic selection is cleared. A filter on another tab
+  one option, the automatic selection is cleared. An evaluation that leaves
+  the filter empty still completes that parent change; a later automatic pick
+  waits for **Apply filters** again. A filter on another tab
   evaluates its new options when that tab is opened, or earlier if descendants
   need its automatic selection. If Apply was clicked
   before that evaluation finishes and no sole option remains, the filter
