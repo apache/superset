@@ -123,6 +123,7 @@ from superset.mcp_service.dashboard.constants import (
     GRID_MAX_ROW_UNITS,
     GRID_MIN_ROW_UNITS,
 )
+from superset.mcp_service.dashboard.layout_placement import grid_units
 from superset.mcp_service.privacy import (
     filter_user_directory_fields,
     strip_user_directory_fields_from_schema,
@@ -2221,16 +2222,14 @@ def _record_chart(
     raw_chart_id = meta.get("chartId")
     chart_id = raw_chart_id if isinstance(raw_chart_id, int) else None
     display_name = meta.get("sliceNameOverride") or meta.get("sliceName")
-    raw_width = meta.get("width")
-    raw_height = meta.get("height")
     charts.append(
         ChartPosition(
             chart_id=chart_id,
             slice_name=display_name if isinstance(display_name, str) else None,
             tab_id=tab_ancestry[-1] if tab_ancestry else None,
             tab_path=[tabs_by_id[t].name or t for t in tab_ancestry if t in tabs_by_id],
-            width=raw_width if isinstance(raw_width, int) else None,
-            height=raw_height if isinstance(raw_height, int) else None,
+            width=grid_units(meta.get("width")),
+            height=grid_units(meta.get("height")),
         )
     )
     if chart_id is None:

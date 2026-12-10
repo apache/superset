@@ -121,6 +121,36 @@ async def test_read_integral_float_sizes(mcp_server: FastMCP) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "width,height,expected",
+    [
+        (4.0, 50.0, (4, 50)),
+        ("4", "50", (4, 50)),
+        (8.5, 8.5, (None, None)),
+        ("invalid", "invalid", (None, None)),
+        (True, False, (None, None)),
+    ],
+)
+async def test_read_chart_and_component_sizes_agree(
+    mcp_server: FastMCP,
+    width: object,
+    height: object,
+    expected: tuple[int | None, int | None],
+) -> None:
+    """Chart and component discovery share integral-size normalization."""
+    layout = _layout()
+    layout["CHART-1"]["meta"].update(width=width, height=height)
+    dashboard = _mock_dashboard(layout=layout)
+    dashboard.uuid = None
+    with patch(DAO_READ, return_value=dashboard):
+        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+    component = next(c for c in data["components"] if c["id"] == "CHART-1")
+    chart = next(c for c in data["charts"] if c["chart_id"] == 10)
+    assert (component["width"], component["height"]) == expected
+    assert (chart["width"], chart["height"]) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "scope,expected",
     [
         ({"tabs_only": True}, []),
