@@ -1904,6 +1904,36 @@ def test_query_context_modified_singular_metric_param(
     assert not query_context_modified(query_context)
 
 
+def test_query_context_modified_tooltip_metrics_param(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A timeseries chart with tooltip-only metrics queries them alongside its
+    plotted metrics; replaying the chart's saved tooltip metric is not
+    tampering, even when the chart has no stored query context, while a
+    metric the chart never saved still is.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "metrics": ["count"],
+        "tooltip_metrics": ["sum__num"],
+        "groupby": [],
+    }
+
+    query_context.form_data = {
+        "slice_id": 42,
+        "metrics": ["count"],
+        "tooltip_metrics": ["sum__num"],
+    }
+    query_context.queries = [QueryObject(metrics=["count", "sum__num"])]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [QueryObject(metrics=["count", "max__num"])]
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_control_specific_column_params(
     mocker: MockerFixture,
 ) -> None:
@@ -5884,6 +5914,26 @@ def test_gamma_receives_no_semantic_write_pvm() -> None:
     assert not sm._is_gamma_pvm(_pvm("can_write", "SemanticView"))
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticLayer"))
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticView"))
+
+
+def test_export_as_example_is_admin_only() -> None:
+    """``can_export_as_example on Dashboard`` stays off Alpha and Gamma.
+
+    ``sync_role_definitions`` builds those roles from ``_is_alpha_pvm`` and
+    ``_is_gamma_pvm``, which are denylists: a Dashboard permission that is not
+    classified admin-only reaches both. The plain dashboard export is
+    unaffected.
+    """
+    sm = _classifier()
+    as_example = _pvm("can_export_as_example", "Dashboard")
+    assert sm._is_admin_only(as_example)
+    assert not sm._is_alpha_pvm(as_example)
+    assert not sm._is_gamma_pvm(as_example)
+
+    plain_export = _pvm("can_export", "Dashboard")
+    assert not sm._is_admin_only(plain_export)
+    assert sm._is_alpha_pvm(plain_export)
+    assert sm._is_gamma_pvm(plain_export)
 
 
 def test_skip_legacy_fab_password_view_registration_refuses_reset_views(
