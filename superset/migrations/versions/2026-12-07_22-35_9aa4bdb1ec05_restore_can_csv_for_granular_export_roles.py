@@ -17,14 +17,14 @@
 """restore can_csv for roles with granular export permissions
 
 Revision ID: 9aa4bdb1ec05
-Revises: e399e0f6519e
+Revises: 13b4f8cd7ce7
 Create Date: 2026-12-07 22:35:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = "9aa4bdb1ec05"
-down_revision = "e399e0f6519e"
+down_revision = "13b4f8cd7ce7"
 
 from alembic import op  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
