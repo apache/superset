@@ -467,6 +467,7 @@ def _log_async_query_event(
     result: "QueryAcquisitionResult",
     query_index: int | None = None,
     is_totals_prerequisite: bool = False,
+    dashboard_id: int | None = None,
 ) -> None:
     """Record async miss latency in the event log (the 202 request row has none).
 
@@ -488,7 +489,7 @@ def _log_async_query_event(
             include_request_data=False,
             job_id=str(get_context().task_uuid),
             slice_id=slice_.id if slice_ else None,
-            dashboard_id=get_query_log_context().get("dashboard_id"),
+            dashboard_id=dashboard_id or get_query_log_context().get("dashboard_id"),
             query_index=query_index,
             is_totals_prerequisite=is_totals_prerequisite,
             query_ms=query_ms,
@@ -596,6 +597,7 @@ def execute_chart_query(
             result,
             serialized_query.get("query_index"),
             is_totals_prerequisite,
+            serialized_query.get("dashboard_id"),
         )
 
 
@@ -653,11 +655,15 @@ def submit_chart_data_query_tasks(
     # helper so it can't sit after a same-second change under the metastore's
     # ``changed_on`` precision (see floored_status_cursor).
     poll_cursor = floored_status_cursor()
+    request_log_context = get_query_log_context()
     query_log_context = (
-        get_query_log_context()
-        if current_app.config["QUERY_LOG_COMMENT_FUNC"]
-        else None
+        request_log_context if current_app.config["QUERY_LOG_COMMENT_FUNC"] else None
     )
+    # Carried in the serialized query so the worker's event row has the id the
+    # request resolved (URL ``dashboard_id`` argument or body), which never
+    # reaches the worker's ``g.form_data``, whether or not QUERY_LOG_COMMENT_FUNC
+    # forwards the log context.
+    dashboard_id = request_log_context.get("dashboard_id")
 
     queries = query_context.queries
     # Contribution queries normalize against a shared totals row. Identify the coupling
@@ -669,7 +675,8 @@ def submit_chart_data_query_tasks(
         _query_task_cache_key(query_context, index) for index in range(len(queries))
     ]
     serialized_queries = [
-        serialize_query(query_context, index) for index in range(len(queries))
+        serialize_query(query_context, index, dashboard_id)
+        for index in range(len(queries))
     ]
 
     def _needs_prerequisite_totals(index: int) -> bool:

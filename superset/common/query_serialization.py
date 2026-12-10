@@ -61,6 +61,7 @@ class SerializedQuery(TypedDict):
     custom_cache_timeout: int | None
     preserve_null_row_limit: NotRequired[bool]
     query_index: NotRequired[int]
+    dashboard_id: NotRequired[int]
 
 
 def _preserve_null_row_limit(
@@ -75,7 +76,11 @@ def _preserve_null_row_limit(
     )
 
 
-def serialize_query(query_context: "QueryContext", query_index: int) -> SerializedQuery:
+def serialize_query(
+    query_context: "QueryContext",
+    query_index: int,
+    dashboard_id: int | None = None,
+) -> SerializedQuery:
     """Serialize the query at ``query_index`` into a JSON-safe payload.
 
     Reads the *raw* query dict from ``cache_values`` (not the processed
@@ -87,6 +92,7 @@ def serialize_query(query_context: "QueryContext", query_index: int) -> Serializ
 
     :param query_context: the source query context
     :param query_index: index of the query within ``query_context.queries``
+    :param dashboard_id: the dashboard the request resolved, omitted when ``None``
     :returns: a JSON-safe :class:`SerializedQuery`
     """
     cache_values = query_context.cache_values
@@ -103,6 +109,8 @@ def serialize_query(query_context: "QueryContext", query_index: int) -> Serializ
     )
     if _preserve_null_row_limit(query_context, query_index):
         payload["preserve_null_row_limit"] = True
+    if dashboard_id is not None:
+        payload["dashboard_id"] = dashboard_id
     return payload
 
 

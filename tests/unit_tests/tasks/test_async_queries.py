@@ -36,6 +36,12 @@ if TYPE_CHECKING:
     from superset_core.tasks.types import TaskProperties
 
 
+@pytest.fixture
+def skip_async_query_event(mocker: MockerFixture) -> None:
+    """Entrypoint tests use MagicMock timing, which the real event helper rejects."""
+    mocker.patch("superset.tasks.async_queries._log_async_query_event")
+
+
 def _fake_query_context(
     num_queries: int,
     contribution_idx: int | None = None,
@@ -85,7 +91,10 @@ def _patch_schedule(mocker: MockerFixture):
     )
     mocker.patch(
         "superset.tasks.async_queries.serialize_query",
-        side_effect=lambda ctx, index: {"query": index},
+        side_effect=lambda ctx, index, dashboard_id=None: {
+            "query": index,
+            **({} if dashboard_id is None else {"dashboard_id": dashboard_id}),
+        },
     )
     guest = mocker.patch("superset.tasks.async_queries.security_manager")
     # Force a sync return (a bare patched method resolves to an AsyncMock whose
@@ -131,6 +140,44 @@ def test_fan_out_carries_query_log_context(mocker: MockerFixture) -> None:
             "chart_id": 1,
             "report_id": 9,
         }
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": None})
+def test_fan_out_carries_dashboard_id_in_the_serialized_query(
+    mocker: MockerFixture,
+) -> None:
+    """The id must not depend on QUERY_LOG_COMMENT_FUNC forwarding the context."""
+    from superset.tasks.async_queries import submit_chart_data_query_tasks
+
+    scheduled = _patch_schedule(mocker)
+    mocker.patch(
+        "superset.tasks.async_queries.get_query_log_context",
+        return_value={"dashboard_id": 5},
+    )
+
+    submit_chart_data_query_tasks(_fake_query_context(2), user_id=7)
+
+    for call in scheduled:
+        assert call["args"][0]["dashboard_id"] == 5
+        assert "query_log_context" not in call["kwargs"]
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": None})
+def test_fan_out_omits_dashboard_id_when_request_has_none(
+    mocker: MockerFixture,
+) -> None:
+    from superset.tasks.async_queries import submit_chart_data_query_tasks
+
+    scheduled = _patch_schedule(mocker)
+    mocker.patch(
+        "superset.tasks.async_queries.get_query_log_context",
+        return_value={},
+    )
+
+    submit_chart_data_query_tasks(_fake_query_context(2), user_id=7)
+
+    for call in scheduled:
+        assert "dashboard_id" not in call["args"][0]
 
 
 @with_config({"QUERY_LOG_COMMENT_FUNC": None})
@@ -184,6 +231,7 @@ def test_contribution_query_without_totals_runs_locally(
     assert scheduled[0]["args"][3] is False  # requires_totals
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_failed_non_totals_sql_query_preserves_readback(
     mocker: MockerFixture,
 ) -> None:
@@ -314,6 +362,7 @@ def test_chart_worker_scheduler_records_validation_failure(
         )
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_execute_chart_query_publishes_cache_key_payload(
     mocker: MockerFixture,
 ) -> None:
@@ -349,6 +398,7 @@ def test_execute_chart_query_publishes_cache_key_payload(
     )
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_execute_chart_query_restores_query_log_context(
     mocker: MockerFixture,
 ) -> None:
@@ -385,6 +435,7 @@ def test_execute_chart_query_restores_query_log_context(
     assert g.get("query_log_context") is None
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_execute_chart_query_reestablishes_form_data(
     mocker: MockerFixture,
 ) -> None:
@@ -428,6 +479,7 @@ def test_execute_chart_query_reestablishes_form_data(
     manager.set_fd.assert_called_once_with(query_context, 5, "table")
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_execute_chart_query_form_data_has_body_shape(
     mocker: MockerFixture,
 ) -> None:
@@ -470,6 +522,7 @@ def test_execute_chart_query_form_data_has_body_shape(
     assert g.form_data["queries"][0]["filters"] == query.filter
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 def test_execute_chart_query_reads_totals_key_from_dependency_payload(
     mocker: MockerFixture,
 ) -> None:
@@ -736,6 +789,7 @@ def test_inject_contribution_totals_includes_decimal_metrics(
     assert "label" not in totals
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 @pytest.mark.parametrize("enabled", [False, True])
 def test_execute_semantic_query_refuses_disabled_worker(
     mocker: MockerFixture, enabled: bool
@@ -767,6 +821,7 @@ def test_execute_semantic_query_refuses_disabled_worker(
     execute.assert_not_called()
 
 
+@pytest.mark.usefixtures("skip_async_query_event")
 @pytest.mark.parametrize("reason", ["incomplete", "unverified", None])
 def test_completeness_failure_does_not_publish_task_success(
     mocker: MockerFixture,
@@ -995,7 +1050,9 @@ def test_log_async_query_event_without_request_context(
     logged: list[dict[str, Any]] = []
 
     class StubLogger(AbstractEventLogger):
-        def log(self, user_id, action, *args, **kwargs):
+        def log(
+            self, user_id: int | None, action: str, *args: Any, **kwargs: Any
+        ) -> None:
             logged.append({"action": action, **kwargs})
 
     stub = StubLogger()
@@ -1007,7 +1064,6 @@ def test_log_async_query_event_without_request_context(
         return_value=mocker.MagicMock(task_uuid=task_uuid),
     )
     mocker.patch("superset.tasks.async_queries.get_query_log_context", return_value={})
-    mocker.patch("superset.views.core.get_form_data", return_value=(None, None))
     query_context = mocker.MagicMock()
     query_context.slice_.id = 12
 
@@ -1034,7 +1090,13 @@ def test_log_async_query_event_without_request_context(
     stats.instance.incr.assert_not_called()
 
 
-def _run_execute_chart_query(mocker: MockerFixture, query_context: Any, **kwargs: Any):
+def _run_execute_chart_query(
+    mocker: MockerFixture,
+    query_context: Any,
+    serialized: dict[str, Any] | None = None,
+    task_context: Any = None,
+    **kwargs: Any,
+) -> None:
     from superset.tasks.async_queries import execute_chart_query
 
     mocker.patch(
@@ -1045,10 +1107,20 @@ def _run_execute_chart_query(mocker: MockerFixture, query_context: Any, **kwargs
         "superset.tasks.async_queries.load_serialized_query",
         return_value=query_context,
     )
-    task_context = mocker.MagicMock()
-    mocker.patch("superset.tasks.async_queries.get_context", return_value=task_context)
-    execute_chart_query.func(_serialized_query(), user_id=7, **kwargs)
-    return task_context
+    mocker.patch(
+        "superset.tasks.async_queries.get_context",
+        return_value=task_context or mocker.MagicMock(task_uuid=uuid4()),
+    )
+    execute_chart_query.func(
+        {**_serialized_query(), **(serialized or {})}, user_id=7, **kwargs
+    )
+
+
+def _query_context_returning(mocker: MockerFixture, result: Any) -> Any:
+    query_context = mocker.MagicMock()
+    query_context.queries = [mocker.MagicMock()]
+    query_context.get_df_payload_result.return_value = result
+    return query_context
 
 
 def test_execute_chart_query_logs_event_after_cache_key_publish(
@@ -1063,58 +1135,89 @@ def test_execute_chart_query_logs_event_after_cache_key_publish(
         "superset.tasks.async_queries._log_async_query_event",
         side_effect=lambda *a: order.log(),
     )
-    mocker.patch(
-        "superset.tasks.async_queries.get_context",
-        return_value=mocker.MagicMock(
-            update_task=mocker.MagicMock(side_effect=lambda **kw: order.update())
-        ),
+    task_context = mocker.MagicMock(
+        update_task=mocker.MagicMock(side_effect=lambda **kw: order.update())
     )
-    mocker.patch(
-        "superset.tasks.async_queries._resolve_user", return_value=mocker.MagicMock()
-    )
-    mocker.patch("superset.tasks.async_queries.override_user")
-    mocker.patch(
-        "superset.tasks.async_queries.load_serialized_query",
-        return_value=query_context,
-    )
-    from superset.tasks.async_queries import execute_chart_query
 
-    execute_chart_query.func({**_serialized_query(), "query_index": 3}, user_id=7)
+    _run_execute_chart_query(
+        mocker, query_context, {"query_index": 3}, task_context=task_context
+    )
 
-    log_event.assert_called_once_with(query_context, result, 3, False)
+    log_event.assert_called_once_with(query_context, result, 3, False, None)
     assert [c[0] for c in order.method_calls] == ["update", "log"]
 
 
 def test_execute_chart_query_logs_none_index_for_old_payload(
     mocker: MockerFixture,
 ) -> None:
-    from superset.tasks.async_queries import execute_chart_query
-
     query_context = mocker.MagicMock()
     query_context.queries = [mocker.MagicMock()]
     result = query_context.get_df_payload_result.return_value
     result.payload = {"cache_key": "k"}
     log_event = mocker.patch("superset.tasks.async_queries._log_async_query_event")
-    mocker.patch(
-        "superset.tasks.async_queries.get_context", return_value=mocker.MagicMock()
+
+    _run_execute_chart_query(mocker, query_context)  # no query_index key
+
+    log_event.assert_called_once_with(query_context, result, None, False, None)
+
+
+def test_execute_chart_query_logs_failed_query_with_status(
+    mocker: MockerFixture,
+) -> None:
+    event_logger = mocker.patch(
+        "superset.tasks.async_queries.event_logger", new=mocker.MagicMock()
     )
-    mocker.patch(
-        "superset.tasks.async_queries._resolve_user", return_value=mocker.MagicMock()
-    )
-    mocker.patch("superset.tasks.async_queries.override_user")
-    mocker.patch(
-        "superset.tasks.async_queries.load_serialized_query",
-        return_value=query_context,
+    warning = mocker.patch("superset.tasks.async_queries.logger.warning")
+    mocker.patch("superset.tasks.async_queries.get_query_log_context", return_value={})
+    query_context = _query_context_returning(
+        mocker, _miss_result(status=QueryStatus.FAILED)
     )
 
-    execute_chart_query.func(_serialized_query(), user_id=7)  # no query_index key
+    _run_execute_chart_query(mocker, query_context)
 
-    log_event.assert_called_once_with(query_context, result, None, False)
+    kwargs = event_logger.log_with_context.call_args.kwargs
+    assert kwargs["status"] == "failed"
+    warning.assert_not_called()
+
+
+def test_execute_chart_query_logs_dashboard_id_without_query_log_context(
+    mocker: MockerFixture,
+) -> None:
+    """The id travels in the serialized query, not the log-comment context."""
+    event_logger = mocker.patch(
+        "superset.tasks.async_queries.event_logger", new=mocker.MagicMock()
+    )
+    mocker.patch("superset.tasks.async_queries.get_query_log_context", return_value={})
+    query_context = _query_context_returning(mocker, _miss_result())
+
+    _run_execute_chart_query(mocker, query_context, {"dashboard_id": 9})
+
+    assert event_logger.log_with_context.call_args.kwargs["dashboard_id"] == 9
+
+
+def test_execute_chart_query_falls_back_to_query_log_context_dashboard_id(
+    mocker: MockerFixture,
+) -> None:
+    """A task queued by an older web process has no dashboard_id key."""
+    event_logger = mocker.patch(
+        "superset.tasks.async_queries.event_logger", new=mocker.MagicMock()
+    )
+    mocker.patch(
+        "superset.tasks.async_queries.get_query_log_context",
+        return_value={"dashboard_id": 4},
+    )
+    query_context = _query_context_returning(mocker, _miss_result())
+
+    _run_execute_chart_query(mocker, query_context)
+
+    assert event_logger.log_with_context.call_args.kwargs["dashboard_id"] == 4
 
 
 def test_execute_chart_query_does_not_log_when_it_raises(
     mocker: MockerFixture,
 ) -> None:
+    from superset.exceptions import SupersetException
+
     query_context = mocker.MagicMock()
     query_context.queries = [mocker.MagicMock()]
     query_context.get_df_payload_result.return_value.payload = {
@@ -1123,7 +1226,7 @@ def test_execute_chart_query_does_not_log_when_it_raises(
     }
     log_event = mocker.patch("superset.tasks.async_queries._log_async_query_event")
 
-    with pytest.raises(Exception, match="boom"):
+    with pytest.raises(SupersetException, match="boom"):
         _run_execute_chart_query(mocker, query_context, is_totals_prerequisite=True)
 
     log_event.assert_not_called()
