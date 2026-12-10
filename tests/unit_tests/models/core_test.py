@@ -50,7 +50,10 @@ from sqlalchemy.pool import QueuePool, SingletonThreadPool, StaticPool
 from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
-from superset.databases.error_provenance import mark_database_engine_error
+from superset.databases.error_provenance import (
+    is_database_engine_error,
+    mark_database_engine_error,
+)
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     LockAlreadyHeldException,
@@ -5284,6 +5287,31 @@ def test_default_schema_private_engine_is_not_shared(
     with pytest.raises(ConnectionError) as raised:
         database.get_default_schema_from_engine(None)
     assert raised.value is error
+
+
+def test_default_schema_from_engine_marks_connect_failure(
+    shared_default_schema_cache: Cache, mocker: MockerFixture
+) -> None:
+    """A connection failure raised while inspecting the engine for the default
+    schema is marked as a Database engine error.
+
+    This is the cache-key collection path (``ChartDataRestApi.data`` ->
+    ``query_cache_key`` -> ``get_default_schema``), which never routes through
+    a SQLAlchemy ``Connection``, so the ``handle_error`` event that normally
+    marks errors via ``mark_database_engine_error`` is never dispatched: the
+    first DBAPI connection attempt fails directly inside the pool. Without an
+    explicit mark here, ``ChartDataRestApi._get_data_response`` re-raises this
+    as an unhandled 500 instead of the intended 422 (customer DB unreachable).
+    """
+    database = Database(id=987654, database_name="analytic", sqlalchemy_uri="sqlite://")
+    with database.get_sqla_engine() as engine:
+        assert engine.dialect.default_schema_name is None
+        error = ConnectionError("database unreachable")
+        mocker.patch.object(engine, "raw_connection", side_effect=error)
+    with pytest.raises(ConnectionError) as raised:
+        database.get_default_schema_from_engine(None)
+    assert raised.value is error
+    assert is_database_engine_error(raised.value)
 
 
 @pytest.mark.parametrize("already_discovered", [False, True])
