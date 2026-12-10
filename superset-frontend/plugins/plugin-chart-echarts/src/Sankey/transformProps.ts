@@ -34,9 +34,9 @@ import { OpacityEnum } from '../constants';
 import { getDefaultTooltip } from '../utils/tooltip';
 import { getPercentFormatter } from '../utils/formatters';
 import { getColtypesMapping, sanitizeHtml } from '../utils/series';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
   getSankeyHighlight,
-  getSelectedSankeyKeys,
   sankeyEndpointKey,
   SankeyFilterColumn,
   SankeyLinkDatum,
@@ -75,7 +75,7 @@ export default function transformProps(
   } = chartProps;
   const { onContextMenu, onLegendStateChanged, setDataMask } = hooks;
   const { colorScheme, metric, source, target, sliceId } = formData;
-  const { data } = queriesData[0];
+  const [{ data }] = queriesData;
   const coltypeMapping = getColtypesMapping(queriesData[0]);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
   const metricLabel = getMetricLabel(metric);
@@ -83,7 +83,7 @@ export default function transformProps(
   const targetLabel = getColumnLabel(target);
   const valueFormatter = getNumberFormatter(NumberFormats.FLOAT_2_POINT);
   const percentFormatter = getPercentFormatter(NumberFormats.PERCENT_2_POINT);
-  const selectedKeys = getSelectedSankeyKeys(filterState?.selectedValues);
+  const selectedKeys = getSelectedCrossFilterKeys(filterState?.selectedValues);
 
   const links: SankeyLinkDatum[] = [];
   // One ECharts node per value id. The same id in both columns keeps the

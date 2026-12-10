@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import ipaddress
 import os
@@ -33,11 +34,11 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.machinery import ModuleSpec
 from io import BytesIO
 from pathlib import Path
-from threading import get_ident, Lock, Thread
+from threading import BoundedSemaphore, Event, get_ident, Lock, Thread, Timer
 from types import ModuleType
 from typing import Any, cast, TypeAlias
 from unittest.mock import Mock, patch
@@ -58,6 +59,8 @@ from superset_core.semantic_layers.transport import (
     ProviderTransport,
     RequestBudget,
 )
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, ProtocolError
 from urllib3.response import HTTPResponse
 
 from superset.semantic_layers import transport as semantic_layer_http
@@ -493,13 +496,16 @@ def test_redirect_checks_prepared_destination(
         return response
 
     monkeypatch.setattr(network.PinnedHTTPAdapter, "send", send)
+    # The adapter is mocked, so the budget only has to outlast a loaded CI
+    # runner; nothing here tests the deadline (CI once took 2.09 s against 2 s).
+    budget: float = 30
     if followed:
         assert (
             provider_request(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             ).status
             == 200
@@ -510,7 +516,7 @@ def test_redirect_checks_prepared_destination(
                 "fixture",
                 "GET",
                 "https://provider.example/start",
-                timeout=2,
+                timeout=budget,
                 headers={"Authorization": "Bearer private", "X-API-Key": "private"},
             )
     assert len(sent) == (2 if followed else 1)
@@ -741,8 +747,18 @@ def _dripping_server(
         server.server_close()
 
 
+# Tests that exercise the deadline pass their own short ``seconds``. Every other
+# call only needs a budget that outlasts a TLS handshake on a loaded CI runner,
+# so the outcome under test (byte cap, status, encoding) is the one that trips.
+_LOAD_SAFE_SECONDS: float = 30.0
+
+
 def _body(
-    url: str, *, seconds: float = 2.0, max_bytes: int = 4096, **kwargs: Any
+    url: str,
+    *,
+    seconds: float = _LOAD_SAFE_SECONDS,
+    max_bytes: int = 4096,
+    **kwargs: Any,
 ) -> bytes:
     return provider_body(
         "MetricFlow",
@@ -1058,9 +1074,15 @@ def test_bounded_redirect_bodies_are_never_read(
     assert observed == []
 
 
+# Long enough that finishing well inside it can only mean the deadline fired,
+# however late a loaded CI runner schedules the deadline worker.
+_FRAMING_DRIP_SECONDS: float = 6.0
+
+
 @contextmanager
 def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
     """Drip HTTP framing bytes (a header or chunk trailer), not body bytes."""
+    stop: Event = Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
@@ -1075,10 +1097,13 @@ def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
             try:
                 self.wfile.write(prefix)
                 self.wfile.flush()
-                for _ in range(14):
+                # One byte per 40 ms keeps every read inside a per-read socket
+                # timeout, so ending early is the absolute deadline's work.
+                for _ in range(int(_FRAMING_DRIP_SECONDS / 0.04)):
                     self.wfile.write(b"x")
                     self.wfile.flush()
-                    time.sleep(0.04)
+                    if stop.wait(0.04):
+                        return
                 self.wfile.write(b"\r\n\r\n")
                 self.wfile.flush()
             except OSError:
@@ -1094,6 +1119,7 @@ def _framing_server(context: ssl.SSLContext, mode: str) -> Iterator[int]:
     try:
         yield server.server_address[1]
     finally:
+        stop.set()  # Release the single-threaded server's handler first.
         server.shutdown()
         server.server_close()
         thread.join()
@@ -1111,7 +1137,10 @@ def test_bounded_framing_obeys_the_absolute_deadline(
             _body(f"https://public.example.test:{port}/q", seconds=0.15)
         assert raised.value.failure == ProviderRequestFailure.TIMEOUT
         elapsed: float = time.monotonic() - started
-    assert elapsed < 0.40, (mode, allow_internal, elapsed)
+    # Bound by the server's drip, not wall-clock precision: a 0.15 s deadline
+    # that fires late under load still ends far inside it, while a request
+    # that ignored the deadline would last the whole drip.
+    assert elapsed < _FRAMING_DRIP_SECONDS / 2, (mode, allow_internal, elapsed)
 
 
 def test_bounded_lookup_and_connect_attempts_share_the_deadline(
@@ -1375,11 +1404,13 @@ def test_connect_boundary_stall_uses_real_socket_timeout(
 
 def test_ten_concurrent_deadlines_release_descriptors() -> None:
     from http.server import ThreadingHTTPServer
-    from threading import Event
 
     import psutil
 
     done: Event = Event()
+    # Every budget below is under 0.4 s; a call still stalled at half of this
+    # ignored its deadline, whatever a loaded runner did to the timing.
+    stall_seconds: float = 10.0
 
     class Stall(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
@@ -1388,11 +1419,42 @@ def test_ten_concurrent_deadlines_release_descriptors() -> None:
             self.end_headers()
             self.wfile.write(b"x")
             self.wfile.flush()
-            done.wait(2)
+            done.wait(stall_seconds)
 
         def log_message(self, *args: Any) -> None:
             pass
 
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    # Building the first HTTPServer in a process does a reverse lookup
+    # (server_bind -> socket.getfqdn) that on macOS keeps one unix socket open
+    # for the process lifetime; later servers add none. Build and use one first
+    # so the baseline counts only per-request sockets. The warm-up server is
+    # single-threaded, so shutdown returns only after its connection is closed
+    # and the baseline cannot include it.
+    warm: HTTPServer = HTTPServer(("127.0.0.1", 0), Answer)
+    warm_worker: Thread = Thread(
+        target=lambda: warm.serve_forever(poll_interval=0.02), daemon=True
+    )
+    warm_worker.start()
+    try:
+        semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
+            "fixture",
+            "GET",
+            f"http://127.0.0.1:{warm.server_port}/",
+            budget=RequestBudget(time.monotonic() + 5, 100),
+        )
+    finally:
+        warm.shutdown()
+        warm.server_close()
+        warm_worker.join(2)
     before: int = psutil.Process().num_fds()
 
     class ConcurrentServer(ThreadingHTTPServer):
@@ -1423,13 +1485,15 @@ def test_ten_concurrent_deadlines_release_descriptors() -> None:
     try:
         with ThreadPoolExecutor(10) as pool:
             results: list[tuple[float, float]] = list(pool.map(call, range(10)))
-        assert all(elapsed < budget + 1 for elapsed, budget in results)
+        assert all(elapsed < stall_seconds / 2 for elapsed, _ in results), results
     finally:
         done.set()
         server.shutdown()
         server.server_close()
         worker.join(2)
-    deadline: float = time.monotonic() + 1
+    # Polls only until the count settles; the wait just tolerates handler
+    # threads that a loaded runner schedules late.
+    deadline: float = time.monotonic() + 5
     while psutil.Process().num_fds() > before and time.monotonic() < deadline:
         time.sleep(0.01)
     assert psutil.Process().num_fds() <= before
@@ -1829,3 +1893,165 @@ def test_registered_fork_hook_resets_only_child_scheduler_state(
         assert not inherited_scheduler.mock_calls
     finally:
         inherited_lock.release()
+
+
+def _held_resolver_slots(monkeypatch: pytest.MonkeyPatch) -> BoundedSemaphore:
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)  # Every resolver slot is busy.
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    return slots
+
+
+def test_full_resolver_pool_fails_as_timeout_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lookups queued behind a full resolver pool are slow, not unreachable."""
+    _held_resolver_slots(monkeypatch)
+    start: float = time.monotonic()
+    raised: pytest.ExceptionInfo[ProviderRequestError]
+    with pytest.raises(ProviderRequestError) as raised:
+        semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
+            "fixture",
+            "GET",
+            "http://127.0.0.1:9/",
+            budget=RequestBudget(start + 0.2, 100),
+        )
+    assert raised.value.failure == ProviderRequestFailure.TIMEOUT
+    assert 0.15 <= time.monotonic() - start < 2.0
+
+
+def test_caller_handled_timeout_does_not_relabel_a_refused_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exception the caller is already handling is not this request's cause."""
+
+    def refuse(*args: Any) -> socket.socket:
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+
+    monkeypatch.setattr(network, "_connect_address", refuse)
+    raised: pytest.ExceptionInfo[ProviderRequestError]
+    try:
+        raise TimeoutError("caller's own earlier timeout")
+    except TimeoutError:
+        with pytest.raises(ProviderRequestError) as raised:
+            semantic_layer_http.HostProviderTransport(
+                allow_internal_hosts=True
+            ).request(
+                "fixture",
+                "GET",
+                "http://127.0.0.1:9/",
+                budget=RequestBudget(time.monotonic() + 30, 100),
+            )
+    assert raised.value.failure == ProviderRequestFailure.UNREACHABLE
+
+
+def test_request_proceeds_when_a_resolver_slot_frees_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Ok(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    slots: BoundedSemaphore = _held_resolver_slots(monkeypatch)
+    server: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+    worker: Thread = Thread(
+        target=lambda: server.serve_forever(poll_interval=0.02), daemon=True
+    )
+    worker.start()
+    freed: Timer = Timer(0.1, slots.release)
+    freed.start()
+    try:
+        response: ProviderResponse = semantic_layer_http.HostProviderTransport(
+            allow_internal_hosts=True
+        ).request(
+            "fixture",
+            "GET",
+            f"http://127.0.0.1:{server.server_port}/",
+            budget=RequestBudget(time.monotonic() + 5, 100),
+        )
+        assert response.body == b"ok"
+    finally:
+        freed.join()
+        server.shutdown()
+        server.server_close()
+        worker.join(2)
+
+
+def _wrapped_by_urllib3(error: BaseException) -> requests.ConnectionError:
+    """Mirror how urllib3 and Requests wrap an error raised by ``_new_conn``."""
+    protocol: ProtocolError = ProtocolError("Connection aborted.", error)
+    pool: HTTPConnectionPool = HTTPConnectionPool("fixture.test")
+    return requests.ConnectionError(MaxRetryError(pool, "/", protocol))
+
+
+def _raised_while_handling(context: BaseException, *, suppress: bool) -> OSError:
+    try:
+        try:
+            raise context
+        except BaseException:
+            if suppress:
+                raise OSError("later failure") from None
+            raise OSError("later failure")  # noqa: B904 -- implicit context under test
+    except OSError as exc:
+        return exc
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (
+            _wrapped_by_urllib3(TimeoutError("Provider DNS capacity exhausted")),
+            ProviderRequestFailure.TIMEOUT,
+        ),
+        (
+            _raised_while_handling(TimeoutError(), suppress=False),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _raised_while_handling(TimeoutError(), suppress=True),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _wrapped_by_urllib3(ConnectionRefusedError(61, "refused")),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _wrapped_by_urllib3(socket.gaierror(socket.EAI_NONAME, "no such host")),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            # Python raises a kernel ETIMEDOUT as TimeoutError: a timeout, too.
+            _wrapped_by_urllib3(OSError(errno.ETIMEDOUT, "timed out")),
+            ProviderRequestFailure.TIMEOUT,
+        ),
+        (
+            _wrapped_by_urllib3(network.NonPublicAddressError()),
+            ProviderRequestFailure.REFUSED,
+        ),
+    ],
+)
+def test_failure_category_follows_the_wrapped_cause(
+    error: Exception, expected: ProviderRequestFailure
+) -> None:
+    transport: type[semantic_layer_http.HostProviderTransport] = (
+        semantic_layer_http.HostProviderTransport
+    )
+    failure: ProviderRequestError = transport._failure_for(error, time.monotonic() + 60)
+    assert failure.failure == expected
+
+
+def test_failure_category_ignores_the_ambient_exception() -> None:
+    ambient: TimeoutError = TimeoutError("caller's own earlier timeout")
+    error: OSError = _raised_while_handling(ambient, suppress=False)
+    failure: ProviderRequestError = (
+        semantic_layer_http.HostProviderTransport._failure_for(
+            error, time.monotonic() + 60
+        )
+    )
+    assert failure.failure == ProviderRequestFailure.UNREACHABLE

@@ -363,3 +363,45 @@ test('shows null values as N/A instead of 0', () => {
   expect(betaCells[1]).toHaveTextContent(/^0$/);
   expect(betaCells[2]).toHaveTextContent(/^0\.00$/);
 });
+
+const groupedProps = {
+  ...defaultProps,
+  rowType: 'column' as const,
+  rows: [{ label: 'low' }, { label: 'high' }],
+  columnConfigs: [
+    {
+      key: 'latest',
+      label: 'Latest',
+      colType: 'time',
+      comparisonType: 'value',
+      timeLag: 0,
+      d3format: '',
+      bounds: [null, null],
+    },
+  ],
+  data: {
+    '2004-01-01 00:00:00': { low: 1, high: 20 },
+    '2005-01-01 00:00:00': { low: 2, high: 30 },
+  },
+};
+
+const firstRowLabel = () =>
+  within(screen.getAllByRole('row')[1]).getByText(/low|high/).textContent;
+
+test('should sort grouped rows descending by default', () => {
+  render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+});
+
+test('should sort grouped rows ascending when orderDesc is false', () => {
+  render(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
+});
+
+test('should re-sort grouped rows when orderDesc changes without a remount', () => {
+  const { rerender } = render(<TimeTable {...groupedProps} />);
+  expect(firstRowLabel()).toBe('high');
+
+  rerender(<TimeTable {...groupedProps} orderDesc={false} />);
+  expect(firstRowLabel()).toBe('low');
+});

@@ -45,7 +45,7 @@ test('creates and edits an inactive Teams alert and preserves unavailable destin
     destinations.length === 0,
     'Configure at least one approved Teams destination',
   );
-  const destination = destinations[0];
+  const [destination] = destinations;
   let removed = false;
   let alertId: number | undefined;
   let executionRequests = 0;
