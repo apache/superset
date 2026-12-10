@@ -28,9 +28,7 @@ import {
   useMemo,
 } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
-import type { AnyAction } from 'redux';
-import type { ThunkDispatch } from 'redux-thunk';
+import { useSelector } from 'react-redux';
 import {
   DataMaskStateWithId,
   DataMaskWithId,
@@ -43,6 +41,7 @@ import {
   NativeFilterTarget,
   ChartCustomization,
   ChartCustomizationDivider,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
@@ -61,7 +60,7 @@ import { URL_PARAMS } from 'src/constants';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
-import { useAppSelector } from 'src/views/store';
+import { useAppDispatch, useAppSelector } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
@@ -175,7 +174,7 @@ const publishDataMask = debounce(
     });
 
     const nativeFiltersCacheKey = getUrlParam(URL_PARAMS.nativeFiltersKey);
-    const dataMask = JSON.stringify(dataMaskSelected);
+    const dataMask = stringifyWithBigInt(dataMaskSelected);
 
     // The key of a shared link whose state could not be loaded is never
     // updated in place; a new key is created so the link keeps its state.
@@ -277,7 +276,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       ) as DataMaskStateWithId,
     [dataMaskApplied, hiddenCustomizationIds],
   );
-  const dispatch = useDispatch<ThunkDispatch<RootState, null, AnyAction>>();
+  const dispatch = useAppDispatch();
   const [updateKey, setUpdateKey] = useState(0);
   const tabId = useTabId();
   const filters = useFilters();
@@ -608,7 +607,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     }
   }, [dashboardId, filters, previousDashboardId, setDataMaskSelected]);
 
-  const dataMaskAppliedText = JSON.stringify(dataMaskApplied);
+  const dataMaskAppliedText = stringifyWithBigInt(dataMaskApplied);
   const prevDataMaskAppliedRef = useRef(dataMaskApplied);
 
   useEffect(() => {

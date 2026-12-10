@@ -384,6 +384,53 @@ test('Select big int value', async () => {
   ).toBeInTheDocument();
 });
 
+test('Selecting a big int value updates the data mask without throwing', async () => {
+  const bigValue = 284093548321816582n;
+  const setBigIntDataMask = jest.fn();
+  render(
+    // @ts-expect-error
+    <SelectFilterPlugin
+      // @ts-expect-error
+      {...transformProps({
+        ...selectMultipleProps,
+        formData: { ...selectMultipleProps.formData, groupby: 'bval' },
+      })}
+      coltypeMap={{ bval: 1 }}
+      data={[{ bval: bigValue }]}
+      setDataMask={setBigIntDataMask}
+      showOverflow={false}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        nativeFilters: {
+          filters: { 'test-filter': { name: 'Test Filter' } },
+        },
+        dataMask: {
+          'test-filter': {
+            extraFormData: {},
+            filterState: { value: [], label: '', excludeFilterValues: true },
+          },
+        },
+      },
+    },
+  );
+  await userEvent.click(screen.getAllByRole('combobox')[0]);
+  await userEvent.click(
+    await screen.findByRole('option', { name: String(bigValue) }),
+  );
+
+  await waitFor(() =>
+    expect(setBigIntDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: expect.arrayContaining([bigValue]),
+        }),
+      }),
+    ),
+  );
+});
+
 test('Is/Is Not select is visible when inverseSelection is true', () => {
   getWrapper({ inverseSelection: true });
   expect(screen.getByText('is not')).toBeInTheDocument();
@@ -3101,6 +3148,35 @@ const renderMultiValueSelect = (
     },
   });
 };
+
+test('an orientation-only remount still publishes the clauses of the saved value', () => {
+  const setDataMaskMock = jest.fn();
+  const renderWithOrientation = (orientation?: FilterBarOrientation) =>
+    render(
+      <SelectFilterPlugin
+        {...buildSelectFilterProps({
+          filterState: { value: ['boy'] },
+          filterBarOrientation: orientation,
+          setDataMask: setDataMaskMock,
+        })}
+      />,
+      { useRedux: true },
+    );
+
+  renderWithOrientation(FilterBarOrientation.Vertical).unmount();
+  setDataMaskMock.mockClear();
+
+  // The config modal mounts the plugin without an orientation, which reads
+  // as an orientation change for this filter id.
+  renderWithOrientation(undefined);
+
+  expect(setDataMaskMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: { filters: [{ col: 'gender', op: 'IN', val: ['boy'] }] },
+      filterState: expect.objectContaining({ value: ['boy'] }),
+    }),
+  );
+});
 
 test('horizontal filter bar collapses multiple selected values to an overflow indicator', () => {
   renderMultiValueSelect(FilterBarOrientation.Horizontal);

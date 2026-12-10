@@ -34,6 +34,7 @@ import {
   getColumnLabel,
   JsonObject,
   finestTemporalGrainFormatter,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -83,13 +84,14 @@ function reducer(draft: DataMask, action: DataMaskAction) {
       return draft;
     case 'filterState':
       if (
-        JSON.stringify(draft.extraFormData) !==
-        JSON.stringify(action.extraFormData)
+        stringifyWithBigInt(draft.extraFormData) !==
+        stringifyWithBigInt(action.extraFormData)
       ) {
         draft.extraFormData = action.extraFormData;
       }
       if (
-        JSON.stringify(draft.filterState) !== JSON.stringify(action.filterState)
+        stringifyWithBigInt(draft.filterState) !==
+        stringifyWithBigInt(action.filterState)
       ) {
         draft.filterState = { ...draft.filterState, ...action.filterState };
       }
@@ -321,7 +323,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       inverseSelection,
       excludeFilterValues,
       operatorType,
-      JSON.stringify(filterState),
+      stringifyWithBigInt(filterState),
       labelFormatter,
     ],
   );
@@ -515,8 +517,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // & shouldnt run when the component is remounted on change of
   // orientation of filter bar
   useEffect(() => {
-    // Skip if only orientation changed
+    // Skip defaulting if only orientation changed, but still derive the
+    // clauses of the value on hand: the remounted reducer starts with an
+    // empty extraFormData.
     if (hasOnlyOrientationChanged.current) {
+      if (!isDisabled && filterState.value != null) {
+        updateDataMask(filterState.value);
+      }
       return;
     }
 
@@ -617,13 +624,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     updateDataMask,
     formData,
     data,
-    JSON.stringify(filterState.value),
+    stringifyWithBigInt(filterState.value),
     clearAllTrigger,
   ]);
 
   useEffect(() => {
     setDataMask(dataMask);
-  }, [JSON.stringify(dataMask)]);
+  }, [stringifyWithBigInt(dataMask)]);
 
   // Drops the local value, so the clauses this filter contributes go with it.
   const clearFilterState = useCallback(() => {
