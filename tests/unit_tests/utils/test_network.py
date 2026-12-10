@@ -410,8 +410,8 @@ def test_resolver_bounds_timed_out_queued_submissions(
 
     One lookup is held inside getaddrinfo and a second waits behind it in the
     queue. Both callers time out, and neither slot comes back until the test
-    releases the worker. The test waits for the worker to enter getaddrinfo
-    instead of assuming it starts within a short deadline.
+    releases the worker. The test waits for the worker to enter getaddrinfo;
+    each slot-holding lookup gets a generous 0.5 s to start, not 10 ms.
     """
     from concurrent.futures import Future, ThreadPoolExecutor
     from threading import BoundedSemaphore, Event
