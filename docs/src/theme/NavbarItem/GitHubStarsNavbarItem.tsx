@@ -16,21 +16,20 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-declare module 'dom-to-pdf' {
-  interface Image {
-    type: string;
-    quality: number;
-  }
+import GitHubButton from 'react-github-btn';
+import '../../styles/main.css';
 
-  interface Options {
-    margin: number;
-    filename: string;
-    image: Image;
-    html2canvas: object;
-    excludeClassNames?: string[];
-  }
-
-  function domToPdf(elementToPrint: Element, options?: Options): Promise<any>;
-
-  export default domToPdf;
+export default function GitHubStarsNavbarItem() {
+  return (
+    <span className="navbar-github-stars">
+      <GitHubButton
+        href="https://github.com/apache/superset"
+        data-size="large"
+        data-show-count="true"
+        aria-label="Star apache/superset on GitHub"
+      >
+        Star
+      </GitHubButton>
+    </span>
+  );
 }

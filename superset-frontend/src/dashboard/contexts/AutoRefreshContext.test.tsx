@@ -178,6 +178,20 @@ test('endAutoRefresh clears autoRefreshingChartIds', () => {
   expect(result.current.autoRefreshingChartIds).toEqual([]);
 });
 
+test('removeAutoRefreshChart drops one chart from the in-flight batch', () => {
+  const { result } = renderHook(() => useAutoRefreshContext(), { wrapper });
+
+  act(() => {
+    result.current.startAutoRefresh([1, 2, 3]);
+  });
+  act(() => {
+    result.current.removeAutoRefreshChart(2);
+  });
+
+  expect(result.current.isAutoRefreshing).toBe(true);
+  expect(result.current.autoRefreshingChartIds).toEqual([1, 3]);
+});
+
 test('useIsChartAutoRefreshing only reports true for charts in the in-flight batch', () => {
   const { result } = renderHook(
     () => ({

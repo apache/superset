@@ -94,3 +94,47 @@ test('resolves a multi-value timeseriesLimitMetric to its first entry', () => {
   expect(result.metrics).toEqual(['sum__num', 'count']);
   expect(result.orderby).toEqual([['count', true]]);
 });
+
+test('does not add an unselected sort metric on a semantic view, but keeps the ordering', () => {
+  // A semantic-layer provider may combine metrics with a full outer join, so
+  // an extra metric can change which rows come back. The ordering stays, so a
+  // provider that cannot sort by an unselected metric refuses the query.
+  const result = buildSortMetricOrderby({
+    metrics: ['sum__num'],
+    timeseriesLimitMetric: 'count',
+    order_desc: true,
+    datasource: '7__semantic_view',
+  });
+  expect(result.metrics).toEqual(['sum__num']);
+  expect(result.orderby).toEqual([['count', false]]);
+});
+
+test('drops an unselected sort metric on a semantic view when not ordering', () => {
+  const result = buildSortMetricOrderby({
+    metrics: ['sum__num'],
+    timeseriesLimitMetric: 'count',
+    order_desc: false,
+    orderOnlyWhenDesc: true,
+    datasource: '7__semantic_view',
+  });
+  expect(result).toEqual({ metrics: ['sum__num'], orderby: [] });
+});
+
+test('still appends the sort metric on a dataset', () => {
+  const result = buildSortMetricOrderby({
+    metrics: ['sum__num'],
+    timeseriesLimitMetric: 'count',
+    datasource: '7__table',
+  });
+  expect(result.metrics).toEqual(['sum__num', 'count']);
+  expect(result.orderby).toEqual([['count', true]]);
+});
+
+test('treats a non-string datasource as a dataset', () => {
+  const result = buildSortMetricOrderby({
+    metrics: ['sum__num'],
+    timeseriesLimitMetric: 'count',
+    datasource: { id: 7, type: 'table' } as unknown as string,
+  });
+  expect(result.metrics).toEqual(['sum__num', 'count']);
+});
