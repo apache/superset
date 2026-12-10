@@ -1023,6 +1023,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         defaults so taking the lock creates neither an edit nor a version.
         Pending values belong to this transaction (including copy/create
         seeding and repeated merges) and must not be discarded by refresh.
+        See docs/decisions/dashboard-metadata-merge-locking.md for the invariant.
         """
         state: InstanceState[Dashboard] | None = sa_inspect(dashboard, raiseerr=False)
         if state is None or not state.persistent:

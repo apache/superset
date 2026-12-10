@@ -659,17 +659,16 @@ Charts can display a "Last queried at" timestamp showing when the chart data was
 
 When saving or adding a chart to a dashboard from Explore, you can select which tab it should land on using the tab tree-select dropdown in the "Add to dashboard" modal.
 
+### Concurrent Dashboard Color Updates
+
+Background color synchronization preserves unrelated settings when it runs
+alongside a dashboard properties or layout save. Keys omitted by the later
+request are retained; when both requests specify the same setting, the later
+write takes precedence. Saving dashboard properties can still reset derived
+color mappings so that they are recomputed for the selected color scheme.
+
 :::resources
 
 - [Dashboard Customization](https://docs.preset.io/docs/dashboard-customization) - Advanced dashboard styling and layout options
 - [Blog: BI Dashboard Best Practices](https://preset.io/blog/bi-dashboard-best-practices/)
   :::
-
-
-### Concurrent Dashboard Color Updates
-
-Background color synchronization preserves unrelated dashboard settings when it
-runs alongside a dashboard save. Updates to different color settings are merged;
-when two requests change the same setting, the later write takes precedence.
-Saving dashboard properties can still reset derived color mappings so that they
-are recomputed for the selected color scheme.
