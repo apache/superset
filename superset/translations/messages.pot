@@ -34,6 +34,73 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
+msgid "2 (smoother)"
+msgstr ""
+
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
+msgid "Box"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "Cached %s, expires %s"
+msgstr ""
+
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Cached data: up to %s old"
+msgstr ""
+
+msgid "Curve smoothness"
+msgstr ""
+
+msgid "Density requires numeric values"
+msgstr ""
+
+msgid "Distribution style"
+msgstr ""
+
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+msgid "Show inner box"
+msgstr ""
+
 #, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
 msgstr ""
@@ -768,12 +835,6 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -872,9 +933,6 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
-msgstr ""
-
-msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -1978,9 +2036,6 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr ""
 
@@ -2993,13 +3048,7 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
-msgid "Box"
-msgstr ""
-
 msgid "Box Plot"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -3165,14 +3214,6 @@ msgstr ""
 
 #, python-format
 msgid "Cached %s"
-msgstr ""
-
-#, python-format
-msgid "Cached %s, expires %s"
-msgstr ""
-
-#, python-format
-msgid "Cached %s, no expiry set"
 msgstr ""
 
 msgid "Calculate contribution per series or row"
@@ -4943,9 +4984,6 @@ msgstr ""
 msgid "Currently rendered: %s"
 msgstr ""
 
-msgid "Curve smoothness"
-msgstr ""
-
 msgid "Custom"
 msgstr ""
 
@@ -5103,6 +5141,11 @@ msgid "Dark Cyan"
 msgstr ""
 
 msgid "Dark mode"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -5946,9 +5989,6 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
-msgid "Density requires numeric values"
-msgstr ""
-
 msgid "Dependencies"
 msgstr ""
 
@@ -6180,9 +6220,6 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
-msgid "Distribution style"
-msgstr ""
-
 msgid "Divider"
 msgstr ""
 
@@ -6287,9 +6324,6 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
 msgid "Drill by"
 msgstr ""
 
@@ -6379,12 +6413,6 @@ msgid "Duration"
 msgstr ""
 
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
@@ -10272,10 +10300,6 @@ msgid "Multiplier"
 msgstr ""
 
 msgid "Multiplier for hexagon elevation"
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
@@ -14321,9 +14345,6 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr ""
 
-msgid "Show inner box"
-msgstr ""
-
 msgid "Show label"
 msgstr ""
 
@@ -16061,6 +16082,12 @@ msgid "The query associated with the results was deleted."
 msgstr ""
 
 msgid "The query associated with these results could not be found. You need to re-run the original query."
+msgstr ""
+
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid "The query contains no executable statements. Please write a query and try again."
 msgstr ""
 
 msgid "The query contains one or more malformed template parameters."
