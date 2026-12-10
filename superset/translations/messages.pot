@@ -17798,6 +17798,10 @@ msgstr ""
 msgid "Unable to find such a holiday: [%(holiday)s]"
 msgstr ""
 
+#, python-format
+msgid "Unable to format time filter value as a date: %(value)s"
+msgstr ""
+
 msgid "Unable to generate download payload"
 msgstr ""
 
