@@ -12,8 +12,12 @@ name: Python-Nightly-Canary
 # that pin is ever moved, without paying for a second full Python version
 # on every push/PR.
 #
-# Runs the unit-test suite only, not the full integration matrix or
-# coverage gates -- this is a compatibility signal, not a release gate.
+# Runs the unit-test suite on both Pythons, plus the PostgreSQL integration
+# suite and the superset-extensions-cli package tests on "next" only. These
+# "next" legs used to run on every push to master and release branches; they
+# live here so each merge doesn't spend runner slots on them. Not the full
+# integration matrix, and no coverage gates -- this is a compatibility
+# signal, not a release gate.
 
 permissions:
   contents: read
@@ -79,6 +83,95 @@ jobs:
         run: |
           pytest -n auto --dist loadfile --durations=0 --durations-min=0.5 ./tests/common ./tests/unit_tests --cache-clear --maxfail=50
 
+  # The PostgreSQL leg of Python-Integration on "next". Otherwise the same
+  # settings as `test-postgres` in superset-python-integrationtest.yml, minus
+  # the Codecov upload: coverage is measured on "current" there.
+  test-postgres:
+    if: github.event_name != 'schedule' || github.repository == 'apache/superset'
+    strategy:
+      matrix:
+        python-version: ["next"]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      SUPERSET_CONFIG: tests.integration_tests.superset_test_config
+      REDIS_PORT: 16379
+      SUPERSET__SQLALCHEMY_DATABASE_URI: postgresql+psycopg2://superset:superset@127.0.0.1:15432/superset
+    services:
+      postgres:
+        image: ghcr.io/apache/superset/ci/postgres:17-alpine
+        env:
+          POSTGRES_USER: superset
+          POSTGRES_PASSWORD: superset
+        ports:
+          # Custom ports, so the tests never reach the runner's own
+          # PostgreSQL or Redis by accident.
+          - 15432:5432
+      redis:
+        image: ghcr.io/apache/superset/ci/redis:7-alpine
+        ports:
+          - 16379:6379
+    steps:
+      - name: "Checkout master (${{ github.sha }})"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Setup Python (${{ matrix.python-version }})
+        uses: $/.github/actions/setup-backend/
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Setup Postgres
+        # cached-dependencies is a git submodule, which the $/ syntax can't
+        # resolve; see the same step in superset-python-integrationtest.yml.
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        with:
+          run: |
+            setup-postgres
+      - name: Start Celery worker
+        uses: ./.github/actions/cached-dependencies # zizmor: ignore[self-repository] - $/ cannot resolve an action that lives in a submodule; ./ is required here
+        with:
+          run: celery-worker
+      # A step timeout under the job's, so a hang fails the job and
+      # notify-on-failure fires (see the unit-tests step). --no-cov turns
+      # off the coverage python_tests.sh collects, which nothing reads here.
+      - name: Python integration tests (PostgreSQL)
+        timeout-minutes: 38
+        run: |
+          ./scripts/python_tests.sh --no-cov
+
+  # superset-extensions-cli's package tests on "next". Otherwise the same as
+  # superset-extensions-cli.yml, without its change detection (a nightly run
+  # checks everything) and without the coverage uploads.
+  extensions-cli:
+    if: github.event_name != 'schedule' || github.repository == 'apache/superset'
+    strategy:
+      matrix:
+        python-version: ["next"]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: superset-extensions-cli
+    steps:
+      - name: "Checkout master (${{ github.sha }})"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Setup Python (${{ matrix.python-version }})
+        uses: $/.github/actions/setup-backend/
+        with:
+          python-version: ${{ matrix.python-version }}
+          requirements-type: dev
+      # Same step timeout reasoning as above; --no-cov overrides the
+      # package's coverage `addopts`.
+      - name: Run pytest
+        timeout-minutes: 20
+        run: |
+          pytest -v --tb=short --no-cov
+
   # The whole point of this cron is finding 3.13 breakage before it's a
   # blocker on a real PY_VER bump (and 3.11 breakage before a release ships
   # it), so a silent failure defeats the purpose --
@@ -88,7 +181,7 @@ jobs:
   # spam the issue board on a multi-night break. Each Python version gets its
   # own issue, found from which matrix job failed.
   notify-on-failure:
-    needs: unit-tests
+    needs: [unit-tests, test-postgres, extensions-cli]
     if: failure()
     runs-on: ubuntu-slim
     permissions:
@@ -130,7 +223,8 @@ jobs:
             fi
           }
 
-          if grep -Fq "unit-tests (next)" <<<"$FAILED_JOBS"; then
+          # Every "next" job reports to the one 3.13 issue.
+          if grep -Fq "(next)" <<<"$FAILED_JOBS"; then
             notify "Python nightly canary (3.13) is failing" \
               "The nightly Python-next (3.13) canary is failing against \`master\`. This tracks compatibility work ahead of bumping the base image's PY_VER off the 3.12 line. Further failures get commented here rather than filing new issues."
           fi

@@ -2461,6 +2461,12 @@ function DatasourceEditor({
             />
           }
         />
+        <EditorsSelector
+          datasource={datasource}
+          onChange={newEditors => {
+            onDatasourcePropChange('editors', newEditors);
+          }}
+        />
         <Field
           fieldKey="default_endpoint"
           label={t('Default URL')}
@@ -2502,12 +2508,6 @@ function DatasourceEditor({
             }
           />
         )}
-        <EditorsSelector
-          datasource={datasource}
-          onChange={newEditors => {
-            onDatasourcePropChange('editors', newEditors);
-          }}
-        />
         {isSqla && (
           <Field
             fieldKey="extra"
