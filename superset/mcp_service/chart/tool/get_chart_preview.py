@@ -1283,8 +1283,8 @@ async def _run_png_render(
     the call's deadline.
 
     Chart-level access denials raised inside render() surface as Forbidden,
-    not as a rendering failure. Browser errors may contain URLs or page data,
-    so those stay server-side.
+    not as a rendering failure. Browser errors may contain credentials or page data,
+    so only sanitized diagnostics are logged.
     """
     timeout, forget, call_ended = _bind_to_tool_call(handle, timeout)
 
@@ -1320,8 +1320,12 @@ async def _run_png_render(
     except SupersetSecurityException:
         return ChartError(error="Chart access denied", error_type="Forbidden")
     except Exception as ex:
-        logger.exception("PNG chart rendering failed")
-        return png_capture.capture_failure_error(ex)
+        error = png_capture.capture_failure_error(ex)
+        # Playwright tracebacks include navigation URLs, including credentials.
+        logger.error(
+            "PNG chart rendering failed (%s): %s", type(ex).__name__, error.error
+        )
+        return error
 
 
 async def _stop_timed_out_capture(

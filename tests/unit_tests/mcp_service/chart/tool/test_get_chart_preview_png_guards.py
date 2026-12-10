@@ -1140,3 +1140,79 @@ async def test_reachable_wildcard_webdriver_baseurl_is_allowed(
     ):
         result = await module._generate_png_preview(104, request())
     assert result.width == 80
+
+
+@pytest.mark.asyncio
+async def test_navigation_error_logs_redact_configured_url_secrets(
+    png_preview_enabled: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Navigation diagnostics must not expose credentials, even in tracebacks."""
+    from superset.utils.webdriver import PlaywrightError
+
+    g.user = SimpleNamespace(id=11)
+    password = "s3cr3tpw"  # noqa: S105
+    base_url = f"http://vuser:{password}@127.0.0.1:18999/"
+
+    def navigate(manager: Any) -> bytes | None:
+        """Simulate Playwright including the navigation URL in its call log."""
+        raise PlaywrightError(
+            f"Page.goto: net::ERR_CONNECTION_REFUSED\n"
+            f'Call log:\n  - navigating to "{base_url}superset/slice/104/"'
+        )
+
+    with (
+        patch.dict(png_preview_enabled.config, {"WEBDRIVER_BASEURL": base_url}),
+        capture_environment(navigate),
+    ):
+        result = await module._generate_png_preview(104, request())
+
+    assert result.error_type == "ConfigurationError"
+    assert caplog.records
+    for record in caplog.records:
+        # Formatting populates exc_text from exc_info, just as a log handler does.
+        logged = caplog.handler.format(record)
+        assert password not in logged
+        assert "vuser:" not in logged
+        assert password not in (record.exc_text or "")
+        assert "vuser:" not in (record.exc_text or "")
+    assert f"({PlaywrightError.__name__})" in caplog.text
+    assert "http://127.0.0.1:18999/" in caplog.text
+
+
+@pytest.mark.parametrize("navigation_timeout", [False, True])
+def test_screenshot_navigation_logs_redact_configured_url_secrets(
+    png_preview_enabled: Any,
+    caplog: pytest.LogCaptureFixture,
+    navigation_timeout: bool,
+) -> None:
+    """The screenshot utility must sanitize timeout and subsequent debug logs."""
+    import logging
+
+    from superset.utils import webdriver
+
+    password = "s3cr3tpw"  # noqa: S105
+    url = f"http://vuser:{password}@127.0.0.1:18999/?token=hidden#fragment"
+    manager = MagicMock()
+    page = (
+        manager.get_browser.return_value.new_context.return_value.new_page.return_value
+    )
+    if navigation_timeout:
+        page.goto.side_effect = webdriver.PlaywrightTimeout(
+            f'Page.goto: Timeout exceeded navigating to "{url}"'
+        )
+    page.locator.side_effect = RuntimeError("stop after navigation diagnostics")
+    driver = webdriver.WebDriverPlaywright("", (80, 60), browser_manager=manager)
+    caplog.set_level(logging.DEBUG, logger=webdriver.__name__)
+    with (
+        patch.object(webdriver, "PLAYWRIGHT_AVAILABLE", True),
+        pytest.raises(RuntimeError, match="stop after navigation diagnostics"),
+    ):
+        driver.get_screenshot(url, "chart-container")
+
+    assert page.goto.call_args.args[0] == url
+    assert "http://127.0.0.1:18999/" in caplog.text
+    for record in caplog.records:
+        logged = caplog.handler.format(record)
+        for sensitive in (password, "vuser:", "token=hidden", "#fragment"):
+            assert sensitive not in logged
+            assert sensitive not in (record.exc_text or "")

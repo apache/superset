@@ -839,7 +839,9 @@ be resolved, the preview returns `ConfigurationError` naming `WEBDRIVER_BASEURL`
 and the configured URL (without credentials or query parameters). Other navigation
 failures return `NavigationError`; page or chart readiness timeouts return `Timeout`.
 The default `http://0.0.0.0:8080/` is not a reachability check: configure a URL the
-MCP host's browser can actually reach.
+MCP host's browser can actually reach. Capture failures log the exception class and
+sanitized diagnostic message, not the raw browser traceback. Navigation diagnostics
+omit URL credentials, query parameters and fragments.
 
 Operational limits, all in `superset_config.py`:
 

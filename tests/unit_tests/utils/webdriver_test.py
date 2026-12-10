@@ -703,8 +703,8 @@ class TestWebDriverPlaywrightFallback:
     @patch("superset.utils.webdriver._browser_manager")
     @patch("superset.utils.webdriver.logger")
     def test_get_screenshot_handles_playwright_timeout(
-        self, mock_logger, mock_browser_manager
-    ):
+        self, mock_logger: MagicMock, mock_browser_manager: MagicMock
+    ) -> None:
         """Test WebDriverPlaywright handles PlaywrightTimeout gracefully."""
         from superset.utils.webdriver import PlaywrightTimeout
 
@@ -747,9 +747,13 @@ class TestWebDriverPlaywrightFallback:
         # continues to the element waits, which succeed here, so a screenshot
         # is taken and returned (not None).
         assert result is not None
-        mock_logger.exception.assert_called()
-        exception_call = mock_logger.exception.call_args[0][0]
-        assert "Web event %s not detected" in exception_call
+        mock_logger.exception.assert_not_called()
+        mock_logger.warning.assert_any_call(
+            "Web event %s not detected. Page %s might not have been fully loaded%s",
+            "networkidle",
+            "http://example.com",
+            "",
+        )
 
 
 class TestWebDriverConstantsWithImportError:

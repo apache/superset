@@ -49,6 +49,7 @@ from superset.utils.screenshot_utils import (
     ScreenshotCaptureTimeoutError,
     ScreenshotTaskBudgetExceededError,
 )
+from superset.utils.urls import sanitize_url_for_logging
 from superset.utils.webdriver import _PlaywrightBrowserManager, PlaywrightTimeout
 
 logger = logging.getLogger(__name__)
@@ -195,10 +196,7 @@ def capture_failure_error(ex: BaseException) -> ChartError:
     if "page.goto:" in text:
         # Report the configured destination, never an exception's page URL,
         # credentials, query parameters, or page content.
-        parsed = urlparse(_config("WEBDRIVER_BASEURL", ""))
-        base_url = parsed._replace(
-            netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
-        ).geturl()
+        base_url = sanitize_url_for_logging(_config("WEBDRIVER_BASEURL", ""))
         unreachable = any(marker in text for marker in _UNREACHABLE_HOST_MARKERS)
         action = "reach" if unreachable else "navigate to"
         return ChartError(
