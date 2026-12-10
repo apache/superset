@@ -518,10 +518,12 @@ def test_the_export_runs_inside_a_request_context(
 
     seen: list[bool] = []
     source = worker["source"]
-    mocker.patch(
-        f"{MODULE}.resolve_source",
-        side_effect=lambda *a, **k: (seen.append(has_request_context()), source)[1],
-    )
+
+    def resolve(*args: Any, **kwargs: Any) -> Any:
+        seen.append(has_request_context())
+        return source
+
+    mocker.patch(f"{MODULE}.resolve_source", side_effect=resolve)
 
     _run()
 
