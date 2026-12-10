@@ -73,27 +73,6 @@ const Page = styled.div`
   `}
 `;
 
-/**
- * The box the page's spinner waits in, filling the height the shell grants
- * and centring on both axes. `Loading`'s own `floating` position centres
- * against the nearest positioned ancestor, which on a page-scrolling route
- * is not the content area -- so the spinner lands wherever that ancestor
- * happens to be rather than in the middle of the page.
- */
-const Pending = styled.div`
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-`;
-
-const pending = (
-  <Pending>
-    <Loading position="normal" />
-  </Pending>
-);
-
 const Header = styled.header`
   ${({ theme }) => css`
     display: flex;
@@ -303,7 +282,7 @@ function CanvasContent({ id }: { id: number }) {
     metadata.status === ResourceStatus.Loading ||
     state.status === 'loading'
   ) {
-    return pending;
+    return <Loading />;
   }
 
   const { preview } = history;
@@ -394,7 +373,7 @@ export default function CanvasPage() {
   const { idOrSlug } = useParams<{ idOrSlug: string }>();
   const canvasId = useCanvasId(idOrSlug);
   if (canvasId.status === 'error') return notFound;
-  if (canvasId.status === 'loading') return pending;
+  if (canvasId.status === 'loading') return <Loading />;
   // Keyed: another canvas is another thing. Without this the SPA reuses the
   // instance, so per-canvas state and refs -- filter values, the chosen
   // version, whether the mount event has fired -- survive the move and the

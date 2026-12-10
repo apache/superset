@@ -44,6 +44,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1806,7 +1807,10 @@ export default function CanvasGridSurface({
   const cornerChild = childIds.find(childId =>
     stepsAside(depth, placements[childId], columns, chromeAbove),
   );
-  useEffect(() => {
+  // Before the browser paints, unlike the extent above: what reads this
+  // decides whether a mark is drawn, and a frame drawn before the answer
+  // arrived is the duplicate label this reports in order to prevent.
+  useLayoutEffect(() => {
     if (onCornerChild === undefined) return undefined;
     onCornerChild(parentId, cornerChild);
     return () => onCornerChild(parentId, undefined);
