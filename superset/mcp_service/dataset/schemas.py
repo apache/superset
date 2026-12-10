@@ -90,11 +90,14 @@ class DatasetFilter(ColumnOperator):
         "editor",
         "created_by_fk",
         "changed_by_fk",
+        "certified",
     ] = Field(
         ...,
         description="Filter column; see get_schema(model_type='dataset'). "
         "For people, resolve names to IDs with find_users; filter by "
-        "created_by_fk or changed_by_fk with that integer ID.",
+        "created_by_fk or changed_by_fk with that integer ID. "
+        "'certified' is a boolean flag (eq with true or false) for datasets "
+        "whose extra JSON carries a certification block.",
     )
     opr: ColumnOperatorEnum = Field(
         ...,
@@ -104,6 +107,26 @@ class DatasetFilter(ColumnOperator):
     value: str | int | float | bool | List[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
+
+    @model_validator(mode="after")
+    def certified_values_must_be_booleans(self) -> "DatasetFilter":
+        """Reject unsupported ``certified`` filters with caller-facing guidance.
+
+        Validating here, rather than in the DAO, keeps the message visible to
+        MCP callers instead of being sanitized into a generic error.
+        """
+        if self.col != "certified":
+            return self
+        if self.opr != ColumnOperatorEnum.eq:
+            raise ValueError(
+                f"Filter 'certified' only supports 'eq', got {self.opr.value!r}."
+            )
+        if not isinstance(self.value, bool):
+            raise ValueError(
+                "Filter value for 'certified' must be true or false, "
+                f"got {self.value!r}."
+            )
+        return self
 
     @model_validator(mode="after")
     def uuid_values_must_be_uuids(self) -> "DatasetFilter":

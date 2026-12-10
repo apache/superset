@@ -3077,3 +3077,59 @@ async def test_tool_errors_report_superset_message_to_signed_in_users_only(
         assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
     else:
         assert all(f"{summary}: {_LEAK_MARKER}" in text for text in reported)
+
+
+class TestDatasetCertificationFilters:
+    """certified is advertised, forwarded, and validated as a filter column."""
+
+    def test_filterable_columns_advertise_certification_fields(self):
+        from superset.daos.dataset import DATASET_CUSTOM_FIELDS, DatasetDAO
+
+        filterable = DatasetDAO.get_filterable_columns_and_operators()
+
+        assert filterable["certified"] == ["eq"]
+        assert "certified_by" not in filterable
+        assert DATASET_CUSTOM_FIELDS["certified"] == ["eq"]
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_passes_certified_filters_to_dao(
+        self, mock_list, mcp_server
+    ):
+        mock_list.return_value = ([create_mock_dataset(1, "Certified")], 1)
+
+        request = ListDatasetsRequest(
+            filters=[{"col": "certified", "opr": "eq", "value": True}]
+        )
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "list_datasets", {"request": request.model_dump(mode="json")}
+            )
+
+        operators = mock_list.call_args.kwargs["column_operators"]
+        assert len(operators) == 1
+        assert operators[0].col == "certified"
+        assert operators[0].opr == "eq"
+        assert operators[0].value is True
+
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_list_datasets_reports_invalid_certified_filter(
+        self, mock_list, mcp_server
+    ):
+        """Validation guidance reaches the caller instead of a generic error."""
+        async with Client(mcp_server) as client:
+            with pytest.raises(ToolError) as excinfo:
+                await client.call_tool(
+                    "list_datasets",
+                    {
+                        "request": {
+                            "filters": [
+                                {"col": "certified", "opr": "eq", "value": "yes"}
+                            ]
+                        }
+                    },
+                )
+
+        assert "must be true or false" in str(excinfo.value)
+        mock_list.assert_not_called()
