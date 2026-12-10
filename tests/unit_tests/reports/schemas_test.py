@@ -143,6 +143,29 @@ def test_report_recipient_schema_email_valid() -> None:
     assert result["recipient_config_json"]["target"] == "user@example.com"
 
 
+@pytest.mark.parametrize("address", ["me@localmailserver", "me@192.168.6.7"])
+def test_report_recipient_schema_email_accepts_dotless_and_ip_hosts(
+    address: str,
+) -> None:
+    """Addresses on a single-label host or an IPv4 host are accepted."""
+    schema = ReportRecipientSchema()
+    result = schema.load(
+        {
+            "type": "Email",
+            "recipient_config_json": {
+                "target": address,
+                "ccTarget": address,
+                "bccTarget": address,
+            },
+        }
+    )
+    assert result["recipient_config_json"] == {
+        "target": address,
+        "ccTarget": address,
+        "bccTarget": address,
+    }
+
+
 def test_report_recipient_schema_email_invalid_target() -> None:
     """Invalid email address in target field raises a validation error."""
     schema = ReportRecipientSchema()
