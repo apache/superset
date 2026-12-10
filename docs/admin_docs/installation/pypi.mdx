@@ -52,8 +52,9 @@ generated requirement files remain tied to the existing Python 3.11 deployment
 baseline and are not Python 3.15 lock files.
 
 When building the repository's `lean` or `superset` Docker target with a Python
-3.15 base image, the application dependency stage installs both local packages
-from their metadata instead of applying the Python 3.11 pins. Older interpreters
+3.15 base image, the dependency stage reads `pyproject.toml` and installs the local
+`superset-core` package instead of applying the Python 3.11 pins. This cached stage
+does not mount or build the main application source. Older interpreters
 retain the requirements-based installation. This does not change the default
 image's Python version or establish Python 3.15 support for every Docker target;
 the development target still uses its generated development requirements.

@@ -340,8 +340,8 @@ COPY --from=superset-node /app/superset/translations superset/translations
 COPY --from=python-translation-compiler /app/translations_mo superset/translations
 
 # Install the superset package itself. --no-deps because its dependencies
-# were already installed from requirements/base.txt above, so this layer
-# stays fast even though the source copy above changes on every edit.
+# were already installed above, so this layer stays fast even though the
+# source copy above changes on every edit.
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
     uv pip install -e . --no-deps
 RUN python -m compileall /app/superset
