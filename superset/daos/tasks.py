@@ -934,6 +934,7 @@ class TaskDAO(BaseDAO[Task]):
         set_started_at: bool = False,
         set_ended_at: bool = False,
         require_unclaimed: bool = False,
+        set_heartbeat: bool = False,
     ) -> bool:
         """
         Atomically update task status only if current status matches expected.
@@ -956,6 +957,7 @@ class TaskDAO(BaseDAO[Task]):
         :param set_ended_at: If True, also set ended_at to current timestamp
         :param require_unclaimed: If True, also require that no worker has claimed
             the task: a NULL heartbeat and no Celery id in its properties
+        :param set_heartbeat: If True, also stamp last_heartbeat (database clock)
         :returns: True if status was updated (expected matched), False otherwise
         """
         # Normalize status values
@@ -992,6 +994,12 @@ class TaskDAO(BaseDAO[Task]):
 
         if set_ended_at:
             update_values["ended_at"] = naive_utcnow()
+
+        if set_heartbeat:
+            expr = cls._db_utcnow_sql()
+            update_values["last_heartbeat"] = (
+                sa.literal_column(expr) if expr is not None else naive_utcnow()
+            )
 
         # Update dedup_key if transitioning to terminal state
         if new_status_val in TERMINAL_STATES:

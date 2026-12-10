@@ -132,14 +132,22 @@ import {
   transformTimeseriesAnnotation,
 } from './transformers';
 import {
+  NULL_STRING,
   OpacityEnum,
   StackControlsValue,
   TIMEGRAIN_TO_TIMESTAMP,
   TIMESERIES_CONSTANTS,
 } from '../constants';
-import { getDefaultTooltip } from '../utils/tooltip';
+import {
+  createTooltipMetricSpecs,
+  getTooltipMetricRows,
+  hasNonZeroTooltipValue,
+  type TooltipValues,
+} from './tooltipMetricRows';
+import { getDefaultTooltip, getTooltipOnlyMetrics } from '../utils/tooltip';
 import {
   createDedupXAxisFormatter,
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getZoomLabelOptions,
@@ -371,24 +379,12 @@ function getMaxStackedValueByStack(
   return max;
 }
 
-// A plain integer (optionally signed) is only exactly representable as a JS
-// number up to Number.MAX_SAFE_INTEGER (2^53 - 1); beyond that, Number()
-// can silently collapse distinct values to the same float, e.g.
-// "9007199254740993" and "9007199254740992" - so the integer mode below
-// switches such pairs to BigInt comparison instead.
 const INTEGER_LIKE = /^-?\d+$/;
 
 type NaturalSortMode = 'integer' | 'numeric' | 'lexicographic';
 
-// Picking a comparison strategy per pair (BigInt, then Number, then
-// localeCompare) isn't transitive across a mixed column: "2" < "10" as
-// integers, "10" < "15x" lexicographically (neither parses as a plain
-// number), and "15x" < "2" lexicographically too - a 3-way cycle.
-// Array.prototype.sort has no defined result for a non-transitive
-// comparator. Classifying the whole column once, up front, and running
-// every pair through that single strategy keeps naturalCompare a real
-// total order: BigInt, Number, and localeCompare are each transitive on
-// their own as long as they aren't mixed mid-sort.
+// Use one comparison mode per column to keep the sort transitive.
+// See docs/decisions/echarts-category-axis-ordering.md.
 function classifyNaturalSortMode(values: unknown[]): NaturalSortMode {
   let allInteger = true;
   let allNumeric = true;
@@ -407,14 +403,10 @@ function classifyNaturalSortMode(values: unknown[]): NaturalSortMode {
   return 'lexicographic';
 }
 
-// ----- natural sort helper -----
-// Compares under whichever mode classifyNaturalSortMode picked for the
-// whole column, instead of guessing a strategy per pair.
 function naturalCompare(a: any, b: any, mode: NaturalSortMode): number {
   const sa = a === undefined || a === null ? '' : String(a);
   const sb = b === undefined || b === null ? '' : String(b);
 
-  // Handle empty strings explicitly so they are not treated as 0
   if (sa === '' && sb === '') return 0;
   if (sa === '') return -1;
   if (sb === '') return 1;
@@ -514,6 +506,7 @@ export default function transformProps(
     timeShiftColor,
     stack,
     tooltipTimeFormat,
+    tooltipMetrics,
     tooltipSortByMetric,
     showTooltipTotal,
     showTooltipPercentage,
@@ -552,6 +545,15 @@ export default function transformProps(
   // derived comparison row from a base row whose dimension value happens to read like
   // the offset, and it is gone from `labelMap` by the time the formatters run.
   const derivedComparisonSeries = new Set<string>();
+  // Metrics picked for the tooltip that aren't plotted. Their columns are
+  // queried alongside the plotted metrics, but are only shown in the tooltip.
+  // Raw labels are kept because they match the data's column names and the
+  // keys of the tooltip value lookup.
+  const tooltipOnlyMetrics = getTooltipOnlyMetrics({
+    plottedMetrics: metrics,
+    tooltipMetrics,
+  });
+  const tooltipOnlyMetricLabels = tooltipOnlyMetrics.map(getMetricLabel);
   // The `<metric>, <offset>` labels `renameOperator` generates when more than one
   // metric (displayed or sort-only) is pivoted with an actual-values comparison.
   const sortOnlyMetrics = extractExtraMetrics(chartProps.rawFormData);
@@ -577,35 +579,42 @@ export default function transformProps(
       }),
     ),
   );
-  const labelMap: { [key: string]: string[] } = Object.entries(
-    label_map,
-  ).reduce((acc, entry) => {
-    if (
-      entry[1].length > groupBy.length &&
-      Array.isArray(timeCompare) &&
-      // a sort-only metric means more than one metric is pivoted, so the
-      // offset never leads the entry; a leading offset-like part is then a
-      // hidden metric that happens to share the offset's label
-      sortOnlyMetrics.length === 0 &&
-      timeCompare.includes(entry[1][0])
-    ) {
-      derivedComparisonSeries.add(entry[0]);
-      entry[1].shift();
-    } else if (
-      entry[1].length > groupBy.length &&
-      Array.isArray(timeCompare) &&
-      (metricOffsetLabels.has(entry[1][0]) ||
-        // without dimensions the flat `<metric>, <offset>` label is split
-        // into a tuple, so the whole label is the key
-        (groupBy.length === 0 && metricOffsetLabels.has(entry[0])))
-    ) {
-      // `renameOperator` emits `<metric>, <offset>` as the leading part when more
-      // than one metric is pivoted (including a hidden sort-only metric), so the
-      // offset trails the metric instead of leading the entry.
-      derivedComparisonSeries.add(entry[0]);
-    }
-    return { ...acc, [entry[0]]: entry[1] };
-  }, {});
+  // Each entry is copied before the offset is shifted off it: `label_map` is
+  // part of the query response, which is transformed again on every re-render,
+  // and a shifted entry would no longer be recognised as a comparison series.
+  const labelMap: { [key: string]: string[] } = Object.entries(label_map)
+    .map(([key, parts]): [string, string[]] => [key, [...parts]])
+    .reduce((acc, entry) => {
+      if (
+        entry[1].length > groupBy.length &&
+        Array.isArray(timeCompare) &&
+        // a sort-only metric means more than one metric is pivoted, so the
+        // offset never leads the entry; a leading offset-like part is then a
+        // hidden metric that happens to share the offset's label
+        sortOnlyMetrics.length === 0 &&
+        timeCompare.includes(entry[1][0]) &&
+        // a tooltip-only metric labelled like the offset keeps its own label:
+        // `renameOperator` never renames a comparison column to a label that
+        // collides with a metric's, so the entry is that metric's own column
+        !tooltipOnlyMetricLabels.includes(entry[1][0])
+      ) {
+        derivedComparisonSeries.add(entry[0]);
+        entry[1].shift();
+      } else if (
+        entry[1].length > groupBy.length &&
+        Array.isArray(timeCompare) &&
+        (metricOffsetLabels.has(entry[1][0]) ||
+          // without dimensions the flat `<metric>, <offset>` label is split
+          // into a tuple, so the whole label is the key
+          (groupBy.length === 0 && metricOffsetLabels.has(entry[0])))
+      ) {
+        // `renameOperator` emits `<metric>, <offset>` as the leading part when more
+        // than one metric is pivoted (including a hidden sort-only metric), so the
+        // offset trails the metric instead of leading the entry.
+        derivedComparisonSeries.add(entry[0]);
+      }
+      return { ...acc, [entry[0]]: entry[1] };
+    }, {});
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
   const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
@@ -626,43 +635,11 @@ export default function transformProps(
   const isHorizontal = orientation === OrientationType.Horizontal;
   const rawXAxisDataType = dataTypes?.[xAxisLabel] ?? dataTypes?.[xAxisOrig];
 
-  // A dashboard-level time grain override (e.g. via a filter or the temporal
-  // range control) is delivered in extraFormData and should take precedence
-  // over the chart's own time grain when formatting temporal axes/tooltips.
   const resolvedTimeGrain =
     formData.extraFormData?.time_grain_sqla ?? timeGrainSqla;
 
-  // `coltypes` on the query response can fail to mark the designated x-axis
-  // column Temporal for reasons unrelated to what the column actually is (a
-  // missing entry, or a raw SQL-type string instead of a GenericDataType
-  // member) — the ticket's actual bug shape is exactly this: the dataset's
-  // own column metadata correctly says the column is temporal, but that
-  // particular query response's `coltypes` is malformed. Cross-reference
-  // the datasource's own column definition for the x-axis column
-  // (`is_dttm`/`type_generic`, set once at the dataset/schema level,
-  // independent of any given query response) instead of a resolved time
-  // grain: a chart's x-axis column identity is fixed regardless of which
-  // filters happen to be active, whereas a resolved `time_grain_sqla` can
-  // come from an unrelated dashboard-level cross-filter that applies to
-  // every chart on a dashboard, including ones whose x-axis has nothing to
-  // do with time — trusting grain-presence alone would wrongly coerce a
-  // genuinely non-temporal x-axis (e.g. `price`) in that case.
-  //
-  // The x-axis column identifier used to look it up mirrors
-  // getXAxisColumn's own precedence exactly (@superset-ui/core's
-  // query/getXAxis.ts): `isXAxisSet` (= isQueryFormColumn(x_axis), true for
-  // EITHER a physical column string OR a valid ad-hoc/computed column) is
-  // what decides whether `x_axis` is "the selected axis" — granularity_sqla
-  // is only the fallback when x_axis isn't set at all, not merely whenever
-  // the selected x_axis happens to be non-physical. An ad-hoc x_axis (e.g.
-  // a computed `double_price` expression) is still "selected" and must not
-  // fall through to an unrelated granularity_sqla column's metadata; it
-  // simply has no datasource.columns entry to look up by name (it isn't a
-  // physical dataset column at all), so the lookup below correctly finds
-  // nothing and leaves it uncoerced. (xAxisLabel/xAxisOrig can't be reused
-  // for this lookup either way — for a legacy, non-Generic-X-Axis chart
-  // they resolve to the DTTM_ALIAS query-response key, not the real
-  // underlying column name that datasource.columns indexes by.)
+  // Recover a temporal axis type using the query's axis selection rules.
+  // See docs/decisions/echarts-category-axis-ordering.md.
   const rawXAxisDataTypeIsUsable = typeof rawXAxisDataType === 'number';
   const rawXAxisColumnName = isXAxisSet(chartProps.rawFormData)
     ? isPhysicalColumn(chartProps.rawFormData.x_axis)
@@ -686,15 +663,7 @@ export default function transformProps(
     xAxisDataType,
     seriesType,
   );
-  // sortOperator (buildQuery.ts) already orders the backend rows, for every
-  // series type here (not just Bar), whenever x_axis_sort/x_axis_sort_asc
-  // are both set, groupby is empty, and x_axis_sort names either a metric
-  // or the x-axis column itself - the latter via `is_sort_index`, honoring
-  // x_axis_sort_asc's direction. Natural-sorting by x-value on top of
-  // either of those would silently discard that explicit choice (including
-  // an explicit descending order on the x-axis column itself), so skip it
-  // under the exact same condition sortOperator uses to decide whether it
-  // applied a sort.
+  // Match sortOperator so the chart preserves an explicit backend sort.
   const xAxisSortAppliedByBackend =
     isDefined(xAxisSort) &&
     isDefined(xAxisSortAsc) &&
@@ -704,38 +673,17 @@ export default function transformProps(
       ...ensureIsArray(metrics).map(getMetricLabel),
       ...extractExtraMetrics(chartProps.rawFormData).map(getMetricLabel),
     ].includes(xAxisSort);
-  // Cumulative sums and rolling windows are computed by the backend over its
-  // own row order, so re-ordering rows afterwards would leave a running total
-  // that no longer matches the displayed neighbors.
+  // Cumulative and rolling values depend on backend row order.
   const rollingType = (
     chartProps.rawFormData as { rolling_type?: string } | undefined
   )?.rolling_type;
   const hasOrderDependentPostProcessing =
     Boolean(rollingType) && rollingType !== 'None';
-  // extractSeries orders a multi-series chart's rows itself when x_axis_sort
-  // is set (see xAxisSortSeries below), and imputes stacked-area neighbor
-  // zeros by indexing the rows it was given, so the rows must keep the order
-  // that sort expects.
+  // Preserve row order for series sorting and stacked-area gap filling.
   const hasSeriesNameSort =
     isDefined(xAxisSort) && (groupBy.length > 0 || metrics?.length > 1);
-  // A category axis renders points in data-array order, not by sorted
-  // x-value: the backend can return string (and numeric-like-string, e.g.
-  // "202401") dimensions in an arbitrary order, which drew line segments
-  // that jumped between non-adjacent categories (#35853). Natural-sorting
-  // here, before extractSeries builds any per-series data and before
-  // rebaseToPercentChange below picks its baseline row, is the single
-  // point of truth for every consumer downstream (series data in every
-  // shape extractSeries/transformSeries can produce, stacked totals, the
-  // legend, and the percent-change baseline) rather than re-sorting each
-  // series' already-shaped data separately later. Time axes are
-  // unaffected: they already carry a meaningful numeric order and
-  // getAxisType never returns Category for them.
-  // Bar is excluded: discrete bars have no line-connection artifact to fix,
-  // and Bar's category order is already a deliberate, source-preserving
-  // contract independent of legend display sorting (see "should preserve
-  // source order for color-by-primary-axis legends when label sorting is
-  // enabled" in Bar/transformProps.test.ts) - forcing a natural sort here
-  // would silently override that.
+  // Sort the shared rows before building series or choosing the baseline.
+  // See docs/decisions/echarts-category-axis-ordering.md.
   const shouldNaturalSort =
     xAxisType === AxisType.Category &&
     seriesType !== EchartsTimeseriesSeriesType.Bar &&
@@ -750,12 +698,6 @@ export default function transformProps(
         naturalCompare(row1[xAxisLabel], row2[xAxisLabel], naturalSortMode),
       )
     : forecastRebasedData;
-  // rebaseToPercentChange picks each series' 0%-baseline as its first row
-  // in whatever order it receives - running it after the natural sort
-  // above means that baseline matches the sorted, on-screen leftmost
-  // category, consistent with the interactive drag-to-rebase
-  // (rebaseSeriesData in this plugin's percentChange.ts), which rebases
-  // from the displayed x-position too.
   const rebasedData = rebasePercentChange
     ? // the same temporal-alias fallback extractSeries applies, so a chart
       // with no explicit x-axis cannot have its x column rebased as data
@@ -816,6 +758,46 @@ export default function transformProps(
       ? getMetricLabel(size)
       : undefined;
   const extraMetrics = extractExtraMetrics(chartProps.rawFormData);
+  const timeCompareOffsets = ensureIsArray(timeCompare).map(String);
+  // Whether a data column holds values of the metric with the given raw
+  // label: its own column (renamed to its verbose name when one is set, see
+  // rebaseForecastDatum) or, with dimensions, a pivoted `<metric>, <dims>`
+  // column; a time-shifted `<metric>__<offset>` column; or a forecast column
+  // of any of those. With dimensions the column is resolved through
+  // `label_map` so a displayed series whose dimension value reads like the
+  // metric label is never mistaken for one of the metric's columns.
+  const belongsToMetric = (column: string, rawLabel: string): boolean => {
+    const { name } = extractForecastSeriesContext(column);
+    const metricParts = [
+      rawLabel,
+      ...timeCompareOffsets.map(offset => `${rawLabel}__${offset}`),
+    ];
+    if (groupBy.length === 0) {
+      return (
+        name === (verboseMap[rawLabel] ?? rawLabel) ||
+        metricParts.includes(name)
+      );
+    }
+    const parts = labelMap[column];
+    return (
+      parts?.length === groupBy.length + 1 && metricParts.includes(parts[0])
+    );
+  };
+  // Tooltip-only columns are never plotted: listing them with the hidden
+  // sort-only columns keeps them out of the series, legend, stacking and
+  // totals. A tooltip metric that also sizes scatter dots stays in the
+  // extracted series, since the size lookup reads it from there.
+  const tooltipOnlyColumns = (
+    tooltipOnlyMetricLabels.length
+      ? [...new Set(rebasedData.flatMap(row => Object.keys(row)))]
+      : []
+  ).filter(
+    column =>
+      column !== xAxisLabel &&
+      tooltipOnlyMetricLabels.some(
+        label => label !== sizeMetricLabel && belongsToMetric(column, label),
+      ),
+  );
   const extraMetricLabels = extraMetrics.map(getMetricLabel).flatMap(label =>
     label === sizeMetricLabel
       ? []
@@ -833,6 +815,7 @@ export default function transformProps(
           ...pivotedColumnsOf(label, { includeForecast: true }),
         ],
   );
+  extraMetricLabels.push(...tooltipOnlyColumns);
   const { totalStackedValues, thresholdValues } = extractDataTotalValues(
     rebasedData,
     {
@@ -1012,21 +995,23 @@ export default function transformProps(
   const sizeIsValueMetric = isDefined(sizeSeriesLabel)
     ? valueMetricLabels.includes(sizeSeriesLabel!)
     : false;
-  // Time-comparison series keep the raw metric label with an `__<offset>`
-  // suffix (verbose mapping only applies to base columns, see
-  // rebaseForecastDatum), so a metric's series can be named `<label>`,
-  // `<label>, <dims>`, `<raw label>__<offset>` or
+  // Verbose mapping only applies to a metric's exact base column (see
+  // rebaseForecastDatum), so pivoted and time-comparison series keep the raw
+  // metric label: a metric's series can be named `<verbose label>`,
+  // `<raw label>, <dims>`, `<raw label>__<offset>` or
   // `<raw label>__<offset>, <dims>`. Given a raw metric label, return the
   // `<offset>|<dims>` key for a series name belonging to that metric, or
   // undefined if the name doesn't belong to it. Keying by offset pairs each
-  // comparison value series with the size series from the same offset.
-  const timeCompareOffsets = ensureIsArray(timeCompare).map(String);
+  // comparison value series with the size series and the tooltip-only values
+  // from the same offset.
   const matchSeriesKey = (
     name: string,
     rawLabel: string,
   ): string | undefined => {
+    const verboseLabel = verboseMap[rawLabel] ?? rawLabel;
     const candidates = [
-      { label: verboseMap[rawLabel] ?? rawLabel, offset: '' },
+      { label: verboseLabel, offset: '' },
+      ...(verboseLabel !== rawLabel ? [{ label: rawLabel, offset: '' }] : []),
       ...timeCompareOffsets.map(offset => ({
         label: `${rawLabel}__${offset}`,
         offset,
@@ -1112,10 +1097,50 @@ export default function transformProps(
       sizeExtent = [sizeMin, sizeMax];
     }
   }
+  // The dimension values of a series, read from its `label_map` tuple, whose
+  // trailing parts are always the dimension values.
+  const getSeriesDims = (name: string): string[] =>
+    groupBy.length > 0 ? (labelMap[name] ?? []).slice(-groupBy.length) : [];
+  // `renameOperator` renames a plotted metric's comparison series to
+  // `<offset>[, <dims>]` when a single metric is plotted, and to
+  // `<metric>, <offset>[, <dims>]` when several are, so neither carries the
+  // `<metric>__<offset>` form matchSeriesKey reads. Return the offset of such
+  // a renamed comparison series, or undefined for any other series. Only
+  // series recorded in `derivedComparisonSeries` are considered, so a base
+  // series whose dimension value reads like an offset is never mistaken for
+  // one.
+  const getRenamedComparisonOffset = (name: string): string | undefined => {
+    if (!derivedComparisonSeries.has(name)) {
+      return undefined;
+    }
+    const dims = getSeriesDims(name);
+    const dimsSuffix = dims.length ? `, ${dims.join(', ')}` : '';
+    const leading =
+      dimsSuffix && name.endsWith(dimsSuffix)
+        ? name.slice(0, -dimsSuffix.length)
+        : name;
+    // longest first, so an offset that ends another offset's label can't
+    // shadow it
+    return [...timeCompareOffsets]
+      .sort((a, b) => b.length - a.length)
+      .find(
+        offset =>
+          leading === offset ||
+          leading.endsWith(`, ${offset}`) ||
+          // a renamed label that would collide with a metric's own label keeps
+          // the `<metric>__<offset>` column name instead
+          leading.endsWith(`__${offset}`),
+      );
+  };
   // Strips the metric label off a series name, leaving the `<offset>|<dims>`
-  // key used to match a value series with its size series.
+  // key used to match a value series with its size series and with the
+  // tooltip-only values of the same dimensions and time offset.
   const rawValueMetricLabels = ensureIsArray(metrics).map(getMetricLabel);
   const getSeriesDimsKey = (name: string): string => {
+    const renamedOffset = getRenamedComparisonOffset(name);
+    if (renamedOffset !== undefined) {
+      return `${renamedOffset}|${getSeriesDims(name).join(', ')}`;
+    }
     for (const rawLabel of rawValueMetricLabels) {
       const key = matchSeriesKey(name, rawLabel);
       if (key !== undefined) {
@@ -1124,6 +1149,77 @@ export default function transformProps(
     }
     return `|${name}`;
   };
+  // A Difference, Percentage or Ratio comparison drops the base columns, so
+  // its only plotted series is the derived one, which stands for the current
+  // period compared with the prior one. Its tooltip rows show the tooltip
+  // metric's current-period values, under the metric's plain label. A Values
+  // comparison plots both periods, so each series keeps its own offset.
+  const showsCurrentPeriodTooltip =
+    timeCompareOffsets.length > 0 &&
+    !!comparisonType &&
+    comparisonType !== ComparisonType.Values;
+  const getTooltipSeriesKey = (name: string): string => {
+    const key = getSeriesDimsKey(name);
+    return showsCurrentPeriodTooltip ? key.slice(key.indexOf('|')) : key;
+  };
+  // The original value of every tooltip-only metric, looked up by raw metric
+  // label, then `<offset>|<dims>` series key (see getSeriesDimsKey), then
+  // `String(<x-axis value>)`. Values are read before the percent-change
+  // rebase, so the tooltip always shows the metric's own numbers. Forecast
+  // trend and bounds are left out, and null and non-finite values are
+  // skipped while zeros are kept.
+  const tooltipXAxisColumn = xAxisLabel || DTTM_ALIAS;
+  const tooltipColumnKeys = new Map<
+    string,
+    { label: string; seriesKey: string }
+  >();
+  new Set(
+    tooltipOnlyMetricLabels.length
+      ? forecastRebasedData.flatMap(row => Object.keys(row))
+      : [],
+  ).forEach(column => {
+    if (
+      column === tooltipXAxisColumn ||
+      extractForecastSeriesContext(column).type !==
+        ForecastSeriesEnum.Observation
+    ) {
+      return;
+    }
+    const label = tooltipOnlyMetricLabels.find(candidate =>
+      belongsToMetric(column, candidate),
+    );
+    const seriesKey =
+      label === undefined ? undefined : matchSeriesKey(column, label);
+    if (label !== undefined && seriesKey !== undefined) {
+      tooltipColumnKeys.set(column, { label, seriesKey });
+    }
+  });
+  const tooltipValues: TooltipValues = new Map();
+  (tooltipColumnKeys.size ? forecastRebasedData : []).forEach(row => {
+    const rawXValue = row[tooltipXAxisColumn];
+    // a null category is plotted as NULL_STRING (see extractSeries), so the
+    // tooltip reports that as its axis value
+    const xKey = String(
+      rawXValue === null && xAxisType === AxisType.Category
+        ? NULL_STRING
+        : rawXValue,
+    );
+    tooltipColumnKeys.forEach(({ label, seriesKey }, column) => {
+      const rawValue = row[column];
+      const value = typeof rawValue === 'bigint' ? Number(rawValue) : rawValue;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return;
+      }
+      if (!tooltipValues.has(label)) {
+        tooltipValues.set(label, new Map());
+      }
+      const bySeries = tooltipValues.get(label)!;
+      if (!bySeries.has(seriesKey)) {
+        bySeries.set(seriesKey, new Map());
+      }
+      bySeries.get(seriesKey)!.set(xKey, value);
+    });
+  });
   // Normalize the configured dot size range so an inverted min/max still
   // scales larger metric values to larger dots.
   const markerSizeRange: [number, number] =
@@ -1243,6 +1339,19 @@ export default function transformProps(
     data,
     currencyCodeColumn,
   );
+  // Display label and formatter of each tooltip-only metric, built once since
+  // the tooltip formatter runs on every mousemove. Each metric keeps its own
+  // format, even when the plotted values are shown as percentages.
+  const tooltipMetricSpecs = createTooltipMetricSpecs({
+    tooltipMetrics: tooltipOnlyMetrics,
+    verboseMap,
+    columnFormats,
+    currencyFormats,
+    tooltipTruncation,
+    backendDetectedCurrency,
+    data,
+    currencyCodeColumn,
+  });
 
   const array = ensureIsArray(chartProps.rawFormData?.time_compare);
   const inverted = invert(verboseMap);
@@ -1761,8 +1870,6 @@ export default function transformProps(
     xAxisDataType === GenericDataType.Temporal
       ? getTooltipTimeFormatter(tooltipTimeFormat, resolvedTimeGrain)
       : String;
-  // For temporal x-axis, keep the existing time formatter behavior.
-  // For numeric x-axis use a number formatter. Default to SMART_NUMBER if none set.
   let xAxisFormatter:
     | ((...args: any[]) => string)
     | StringConstructor
@@ -1771,13 +1878,6 @@ export default function transformProps(
   if (xAxisDataType === GenericDataType.Temporal) {
     xAxisFormatter = getXAxisFormatter(xAxisTimeFormat, resolvedTimeGrain);
   } else if (xAxisDataType === GenericDataType.Numeric) {
-    // use provided xAxisNumberFormat, fall back to SMART_NUMBER. Every
-    // NumberFormatter (registered or freshly created by getNumberFormatter)
-    // already carries a non-empty .id from its own constructor - it's a
-    // required config field there - so there's nothing to backfill, and
-    // this must never assign onto it: registered formats like SMART_NUMBER
-    // are shared singletons cached in the registry, reused by every other
-    // chart requesting that same format.
     xAxisFormatter = getNumberFormatter(
       xAxisNumberFormat ?? NumberFormats.SMART_NUMBER,
     );
@@ -1955,25 +2055,33 @@ export default function transformProps(
   // spacing check below (which blanks labels that would otherwise visually
   // collide) has to be bypassed too, not just ECharts' own hideOverlap.
   const showAllLabels = xAxisLabelInterval === '0';
-  const xAxisDomain = getXAxisDomain(
-    [rebasedData as Record<string, unknown>[]],
-    xAxisLabel,
-  );
+  const xAxisDomain: [number | undefined, number | undefined] =
+    xAxisType === AxisType.Time
+      ? getXAxisDomain([rebasedData as Record<string, unknown>[]], xAxisLabel)
+      : [undefined, undefined];
   const boundaryFormatter = getBoundaryTimeFormatter(
     xAxisTimeFormat,
     resolvedTimeGrain,
   );
+  const paddedExtentFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(xAxisFormatter, ...xAxisDomain)
+      : xAxisFormatter;
+  const paddedExtentBoundaryFormatter =
+    xAxisType === AxisType.Time
+      ? createPaddedExtentFloorFormatter(boundaryFormatter, ...xAxisDomain)
+      : boundaryFormatter;
   const deduplicatedFormatter = showMaxLabel
     ? isHorizontal
-      ? createDedupXAxisFormatter(xAxisFormatter)
+      ? createDedupXAxisFormatter(paddedExtentFormatter)
       : createSpacedXAxisFormatter(
-          xAxisFormatter,
+          paddedExtentFormatter,
           ...xAxisDomain,
           Math.max(width - padding.left - padding.right, 0),
           showAllLabels,
-          boundaryFormatter,
+          paddedExtentBoundaryFormatter,
         )
-    : xAxisFormatter;
+    : paddedExtentFormatter;
 
   const temporalTickValues = resolveTemporalTickValues(
     rebasedData,
@@ -2206,7 +2314,6 @@ export default function transformProps(
           ? percentFormatter
           : (getCustomFormatter(customFormatters, metrics) ?? defaultFormatter);
 
-        const rows: string[][] = [];
         const total = Object.values(filteredForecastValues).reduce(
           (acc, value) =>
             value.observation !== undefined ? acc + value.observation : acc,
@@ -2216,12 +2323,27 @@ export default function transformProps(
         const showPercentage =
           allowTotal && !forcePercentFormatter && showTooltipPercentage;
         const keys = Object.keys(forecastValues);
-        let focusedRow;
+        // Each plotted row is grouped with the tooltip-only rows shown
+        // directly beneath it.
+        const rowGroups: string[][][] = [];
+        let focusedGroup: number | undefined;
         sortedKeys
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
-            if (value.observation === 0 && stack) {
+            const seriesDimsKey = getTooltipSeriesKey(key);
+            // A zero-valued series is left out of a stacked tooltip, unless
+            // it carries non-zero tooltip-only values.
+            if (
+              value.observation === 0 &&
+              stack &&
+              !hasNonZeroTooltipValue(
+                tooltipMetricSpecs,
+                tooltipValues,
+                seriesDimsKey,
+                xValue,
+              )
+            ) {
               return;
             }
             const row = formatForecastTooltipSeries({
@@ -2245,17 +2367,38 @@ export default function transformProps(
                 percentFormatter.format(value.observation / (total || 1)),
               );
             }
-            rows.push(row);
+            rowGroups.push([
+              row,
+              ...(annotationRow
+                ? []
+                : getTooltipMetricRows(
+                    tooltipMetricSpecs,
+                    tooltipValues,
+                    seriesDimsKey,
+                    xValue,
+                  )),
+            ]);
             if (key === focusedSeries) {
-              focusedRow = rows.length - 1;
+              focusedGroup = rowGroups.length - 1;
             }
           });
+        // Stacked charts list the topmost series first. Whole groups are
+        // reversed, not single rows, so tooltip-only rows stay beneath their
+        // plotted row.
         if (stack) {
-          rows.reverse();
-          if (focusedRow !== undefined) {
-            focusedRow = rows.length - focusedRow - 1;
+          rowGroups.reverse();
+          if (focusedGroup !== undefined) {
+            focusedGroup = rowGroups.length - focusedGroup - 1;
           }
         }
+        const rows: string[][] = [];
+        let focusedRow: number | undefined;
+        rowGroups.forEach((group, groupIndex) => {
+          if (groupIndex === focusedGroup) {
+            focusedRow = rows.length;
+          }
+          rows.push(...group);
+        });
         if (allowTotal && showTooltipTotal) {
           const totalRow = [t('Total'), formatter.format(total)];
           if (showPercentage) {
