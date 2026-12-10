@@ -385,7 +385,7 @@ def save_widgets(
         by_uuid = {UUID(widget_id): widget_id for widget_id in saved}
         rows = {
             by_uuid[UUID(str(row.uuid))]: row
-            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))
+            for row in db.session.query(Widget).filter(Widget.uuid.in_(by_uuid))  # type: ignore[attr-defined,unused-ignore]
         }
     # A conflict first: a stale copy may also fail its type's check, and the
     # fix for a conflict is a fresh draft, not a fix to the widget.

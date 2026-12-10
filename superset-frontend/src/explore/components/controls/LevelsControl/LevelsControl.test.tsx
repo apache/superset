@@ -440,6 +440,57 @@ test('picking an ID column calls onChange, then sets the three mirrors', async (
   ]);
 });
 
+test.each([
+  ['level-1_id_column', 'ID column'],
+  ['level-2_parent_column', 'Linked to Session by'],
+  ['level-1_time_column', 'Time column'],
+  ['level-1_columns', 'Columns'],
+  ['level-1_detail_fields', 'Detail fields'],
+])('the %s picker is titled %j', async (field, title) => {
+  setup({ value: [{ ...emptyLevels[0], name: 'Session' }, emptyLevels[1]] });
+  await userEvent.click(
+    within(screen.getByTestId(field)).getByText(/^Drop .* click$/),
+  );
+  const tooltip = await screen.findByRole('tooltip');
+  expect(within(tooltip).getByText(title)).toBeInTheDocument();
+  expect(
+    within(tooltip).queryByText('Tooltip contents'),
+  ).not.toBeInTheDocument();
+  expect(
+    within(tooltip).getByRole('tab', { name: 'Saved' }),
+  ).not.toHaveAttribute('aria-disabled', 'true');
+  expect(
+    within(tooltip).getByRole('tab', { name: 'Custom SQL' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a saved calculated column can be picked as a level column', async () => {
+  const { onChange } = setup({
+    columnOptions: [
+      ...columns,
+      { column_name: 'session_key', expression: "id || '-' || channel" },
+    ],
+  });
+  await userEvent.click(
+    within(screen.getByTestId('level-1_id_column')).getByText(
+      'Drop a column here or click',
+    ),
+  );
+  await userEvent.click(await screen.findByRole('tab', { name: 'Saved' }));
+  await userEvent.click(
+    await screen.findByRole('combobox', { name: 'Saved expressions' }),
+  );
+  const dropdown = document.querySelector<HTMLElement>(
+    '.ant-select-dropdown:not(.ant-select-dropdown-hidden)',
+  )!;
+  await userEvent.click(await within(dropdown).findByText('session_key'));
+  const save = await screen.findByTestId('ColumnEdit#save');
+  await waitFor(() => expect(save).toBeEnabled());
+  await userEvent.click(save);
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+  expect(lastLevels(onChange)[0].id_column).toBe('session_key');
+});
+
 test('Add level appends a child level with its defaults', async () => {
   const { onChange } = setup({ value: [session, step] });
   await userEvent.click(screen.getByRole('button', { name: 'Add level' }));

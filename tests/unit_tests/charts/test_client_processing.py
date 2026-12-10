@@ -415,6 +415,38 @@ def test_pivot_df_rows_total_keeps_nan_text_in_non_numeric_metric() -> None:
     assert pivoted.to_csv().splitlines()[1] == "boy,NULL,nan,"
 
 
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        pytest.param(object, id="object"),
+        pytest.param("str", id="default-str"),
+        pytest.param(pd.StringDtype(), id="string"),
+    ],
+)
+def test_pivot_df_sums_text_metric_numerically(dtype: Any) -> None:
+    """
+    A metric column holding only text is summed as numbers, whatever dtype
+    pandas gives it: pandas 3 stores plain strings as ``str`` rather than
+    ``object``, and an object-only guard let ``"1" + "2"`` concatenate.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": pd.Series(["boy", "boy", "girl"], dtype=dtype),
+            "SUM(num)": pd.Series(["1", "2", "NULL"], dtype=dtype),
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender"],
+        columns=[],
+        metrics=["SUM(num)"],
+        aggfunc="Sum",
+    )
+
+    assert pivoted.loc[("boy",), ("SUM(num)",)] == 3
+
+
 def test_pivot_df_no_cols_no_rows_two_metrics():
     """
     Pivot table when no cols/rows and 2 metrics are selected.
@@ -997,6 +1029,48 @@ def test_pivot_df_single_row_null_mix_values_strings():
 | ('Total (Sum)', '')  | nan                |
     """.strip()
     )
+
+
+def test_pivot_df_aggregates_duplicate_group_with_mixed_string_metric():
+    """https://preset-inc.sentry.io/issues/7874953952/ (SUPERSET-PYTHON-1D8M)
+
+    A literal "NULL" string alongside real numbers in the same metric column
+    is harmless as long as every pivot cell has at most one source row: the
+    pass-through "no-op" sum above keeps it as-is (see
+    ``test_pivot_df_single_row_null_mix_values_strings``). It stops being a
+    no-op the moment two source rows land in the same (row, column) cell --
+    pandas then genuinely reduces the group, and object-dtype sum/min/max
+    combine values pairwise with +/</>, raising ``TypeError: can only
+    concatenate str ... to str`` the moment it reaches past the leading
+    string to add a number. Coercing the metric column before aggregating
+    keeps this from reaching ``pivot_table`` at all.
+    """
+    df = pd.DataFrame(
+        {
+            "gender": ["girl", "girl", "boy"],
+            "state": ["CA", "CA", "CA"],
+            "SUM(num)": ["NULL", 100, 50],
+            "MAX(num)": [5, 6, 7],
+        }
+    )
+
+    pivoted = pivot_df(
+        df,
+        rows=["gender", "state"],
+        columns=[],
+        metrics=["SUM(num)", "MAX(num)"],
+        aggfunc="Sum",
+        transpose_pivot=False,
+        combine_metrics=False,
+        show_rows_total=False,
+        show_columns_total=False,
+        apply_metrics_on_rows=False,
+    )
+
+    # the "NULL" literal is coerced to missing and skipped, not summed with 0
+    assert pivoted.loc[("girl", "CA"), ("SUM(num)",)] == 100
+    assert pivoted.loc[("girl", "CA"), ("MAX(num)",)] == 11
+    assert pivoted.loc[("boy", "CA"), ("SUM(num)",)] == 50
 
 
 def test_pivot_df_single_row_null_mix_values_numbers():

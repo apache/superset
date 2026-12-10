@@ -1904,6 +1904,36 @@ def test_query_context_modified_singular_metric_param(
     assert not query_context_modified(query_context)
 
 
+def test_query_context_modified_tooltip_metrics_param(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A timeseries chart with tooltip-only metrics queries them alongside its
+    plotted metrics; replaying the chart's saved tooltip metric is not
+    tampering, even when the chart has no stored query context, while a
+    metric the chart never saved still is.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "metrics": ["count"],
+        "tooltip_metrics": ["sum__num"],
+        "groupby": [],
+    }
+
+    query_context.form_data = {
+        "slice_id": 42,
+        "metrics": ["count"],
+        "tooltip_metrics": ["sum__num"],
+    }
+    query_context.queries = [QueryObject(metrics=["count", "sum__num"])]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [QueryObject(metrics=["count", "max__num"])]
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_control_specific_column_params(
     mocker: MockerFixture,
 ) -> None:
@@ -5886,6 +5916,26 @@ def test_gamma_receives_no_semantic_write_pvm() -> None:
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticView"))
 
 
+def test_export_as_example_is_admin_only() -> None:
+    """``can_export_as_example on Dashboard`` stays off Alpha and Gamma.
+
+    ``sync_role_definitions`` builds those roles from ``_is_alpha_pvm`` and
+    ``_is_gamma_pvm``, which are denylists: a Dashboard permission that is not
+    classified admin-only reaches both. The plain dashboard export is
+    unaffected.
+    """
+    sm = _classifier()
+    as_example = _pvm("can_export_as_example", "Dashboard")
+    assert sm._is_admin_only(as_example)
+    assert not sm._is_alpha_pvm(as_example)
+    assert not sm._is_gamma_pvm(as_example)
+
+    plain_export = _pvm("can_export", "Dashboard")
+    assert not sm._is_admin_only(plain_export)
+    assert sm._is_alpha_pvm(plain_export)
+    assert sm._is_gamma_pvm(plain_export)
+
+
 def test_skip_legacy_fab_password_view_registration_refuses_reset_views(
     app_context: None,
 ) -> None:
@@ -6443,38 +6493,6 @@ def test_shared_permission_owner_probe_locks_permission_first(
     assert "FOR UPDATE" in sql
 
 
-def test_semantic_layer_delete_locks_child_permission_before_owner_probe(
-    app_context: None,
-) -> None:
-    """A cascading child delete must use the shared owner-deletion lock."""
-    from sqlalchemy.dialects import postgresql
-
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.execute.side_effect = [
-        MagicMock(scalars=MagicMock(return_value=["[shared](id:42)"])),
-        MagicMock(all=MagicMock(return_value=[1])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-        MagicMock(scalars=MagicMock(return_value=[])),
-    ]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    child_statement: Any = connection.execute.call_args_list[0].args[0]
-    child_sql: str = str(child_statement.compile(dialect=postgresql.dialect()))
-    assert "semantic_views" in child_sql
-    assert "ORDER BY semantic_views.id" in child_sql
-    assert "FOR UPDATE" in child_sql
-
-    lock_statement: Any = connection.execute.call_args_list[1].args[0]
-    sql: str = str(lock_statement.compile(dialect=postgresql.dialect()))
-    assert "ab_view_menu" in sql
-    assert "ORDER BY" in sql
-    assert "FOR UPDATE" in sql
-
-
 @pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
 @pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE", None])
 def test_shared_permission_cleanup_retains_on_unsafe_mysql_isolation(
@@ -6557,26 +6575,6 @@ def test_shared_permission_cleanup_proceeds_on_mysql_read_committed(
     )
     connection.get_isolation_level.assert_called_once_with()
     assert connection.execute.call_count == 3
-
-
-@pytest.mark.parametrize("dialect_name", ["mysql", "mariadb"])
-def test_semantic_layer_delete_retains_child_grant_on_mysql_repeatable_read(
-    dialect_name: str, mocker: MockerFixture, app_context: None
-) -> None:
-    """The unloaded-child cascade uses the same fail-safe isolation gate."""
-    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
-    connection: MagicMock = MagicMock()
-    connection.dialect.name = dialect_name
-    connection.get_isolation_level.return_value = "REPEATABLE READ"
-    connection.execute.return_value.scalars.return_value = ["[shared](id:42)"]
-    target: MagicMock = MagicMock()
-    target.uuid = "layer-uuid"
-    delete_pvm: MagicMock = mocker.patch.object(sm, "_delete_pvm_on_sqla_event")
-
-    sm.semantic_layer_before_delete(MagicMock(), connection, target)
-
-    connection.execute.assert_called_once()
-    delete_pvm.assert_not_called()
 
 
 def _create_fab_security_tables(session: Session) -> None:

@@ -31,7 +31,9 @@ import {
   FormulaAnnotationLayer,
   IntervalAnnotationLayer,
   SqlaFormData,
+  getNumberFormatterRegistry,
   getTimeFormatterRegistry,
+  NumberFormatter,
   SMART_DATE_ID,
   TimeseriesAnnotationLayer,
   ChartDataResponseResult,
@@ -62,6 +64,7 @@ import {
 } from '../../src/types';
 import { DEFAULT_FORM_DATA } from '../../src/Timeseries/constants';
 import { getTimeseriesLegendMaxWidth } from '../../src/Timeseries/EchartsTimeseries';
+import * as formatters from '../../src/utils/formatters';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
 import { BASE_TIMESTAMP, createTestData } from './helpers';
 
@@ -365,7 +368,7 @@ describe('EchartsTimeseries transformProps', () => {
     const data = series.data as [number, number][];
     expect(Array.isArray(data)).toBe(true);
     expect(data.length).toBeGreaterThan(0);
-    const firstDataPoint = data[0];
+    const [firstDataPoint] = data;
     expect(firstDataPoint).toBeDefined();
     expect(firstDataPoint[1]).toBe(firstDataPoint[0] * 2);
   });
@@ -446,7 +449,7 @@ describe('EchartsTimeseries transformProps', () => {
     expect(formulaSeries).toBeDefined();
     const series = formulaSeries as SeriesOption;
     const data = series.data as [number, number][];
-    const firstDataPoint = data[0];
+    const [firstDataPoint] = data;
     expect(firstDataPoint).toBeDefined();
     expect(firstDataPoint[0]).toBe(firstDataPoint[1] * 2);
   });
@@ -3039,6 +3042,73 @@ test('x-axis does not force showMaxLabel when no time grain is set', () => {
   expect(xAxisResult.axisLabel.showMinLabel).not.toBe(true);
 });
 
+test.each([
+  [true, AxisType.Category, 0],
+  [false, AxisType.Time, 1],
+])(
+  'with xAxisForceCategorical=%s, uses a %s axis and scans the extent %d times',
+  (xAxisForceCategorical, axisType, scans) => {
+    const chartProps = createTestChartProps({
+      formData: { x_axis: '__timestamp', xAxisForceCategorical },
+      queriesData: [
+        createTestQueryData([{ __timestamp: BASE_TIMESTAMP, sales: 100 }], {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        }),
+      ],
+    });
+    const getXAxisDomainSpy = jest.spyOn(formatters, 'getXAxisDomain');
+    try {
+      const { echartOptions } = transformProps(chartProps);
+      expect(echartOptions.xAxis).toMatchObject({ type: axisType });
+      // Only the time axis uses the result of scanning every row.
+      expect(getXAxisDomainSpy).toHaveBeenCalledTimes(scans);
+    } finally {
+      getXAxisDomainSpy.mockRestore();
+    }
+  },
+);
+
+test('floors a forced boundary beyond the chart data extent', () => {
+  const min = Date.UTC(2004, 0, 1);
+  const max = Date.UTC(2008, 0, 1);
+  const chartProps = createTestChartProps({
+    formData: {
+      granularity_sqla: 'ds',
+      timeGrainSqla: TimeGranularity.DAY,
+      xAxisTimeFormat: '%Y.%L',
+    },
+    queriesData: [
+      createTestQueryData(
+        [min, max].map(__timestamp => ({ __timestamp, sales: 100 })),
+        {
+          colnames: ['__timestamp', 'sales'],
+          coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+        },
+      ),
+    ],
+  });
+  const xAxis = transformProps(chartProps).echartOptions.xAxis as {
+    axisLabel: {
+      formatter: ReturnType<typeof formatters.createSpacedXAxisFormatter>;
+    };
+  };
+  const { formatter } = xAxis.axisLabel;
+  // The renderer supplies the padded extent, and %L exposes any milliseconds
+  // that reach the separate boundary formatter.
+  const paddedMax = Date.UTC(2009, 0, 1) + 943;
+  formatter.getAxisLayout = () => ({
+    domainMin: min,
+    domainMax: paddedMax,
+    plotWidthPx: 800,
+    minLabelValue: min,
+    maxLabelValue: paddedMax,
+  });
+
+  expect(formatter(min)).toBe('2004.000');
+  expect(formatter(paddedMax)).toBe('2009.000');
+});
+
 test('x-axis forces showMinLabel for time grains so the beginning date stays visible', () => {
   // When the first data point is not on a coarse boundary (e.g. a mid-year
   // month), ECharts places its first label on the next "nice" tick and leaves
@@ -3068,21 +3138,17 @@ test('x-axis forces showMinLabel for time grains so the beginning date stays vis
   expect(xAxisResult.axisLabel.showMinLabel).toBe(true);
 });
 
-test('numeric x coltype routes through the number formatter (not the time formatter)', () => {
-  // Regression guard for echarts-timeseries-epoch-x-axis-labels investigation.
-  // When the query reports a Numeric x-axis coltype (including epoch-ms-like
-  // values), Timeseries transformProps must pick the Value axis and run the
-  // label through getNumberFormatter, not the time formatter. If this ever
-  // changes, epoch-ms values that arrive as Numeric would suddenly be treated
-  // as Date instances and could render "NaN" — the symptom that prompted this
-  // investigation.
+test('formats numeric x values with a shared number formatter', () => {
+  // Epoch-looking values still use numeric formatting when typed Numeric.
   const ts1 = 1745784000000;
   const ts2 = 1745870400000;
+  const formatId = 'timeseries-test-number-format';
   const chartProps = createTestChartProps({
     formData: {
       metrics: ['metric'],
       granularity_sqla: 'ds',
       x_axis: '__timestamp',
+      xAxisNumberFormat: formatId,
     },
     queriesData: [
       createTestQueryData(
@@ -3098,16 +3164,26 @@ test('numeric x coltype routes through the number formatter (not the time format
     ],
   });
 
-  const { echartOptions } = transformProps(chartProps);
-  const xAxis = echartOptions.xAxis as {
-    type: string;
-    axisLabel: { formatter: (v: number) => string };
-  };
-
-  expect(xAxis.type).toBe(AxisType.Value);
-  const label = xAxis.axisLabel.formatter(ts1);
-  expect(typeof label).toBe('string');
-  expect(label).not.toMatch(/NaN/);
+  // Freeze the shared instance to catch any attempt to assign its ID.
+  const formatter = Object.freeze(
+    new NumberFormatter({
+      id: formatId,
+      formatFunc: value => `value ${value}`,
+    }),
+  );
+  const registry = getNumberFormatterRegistry();
+  registry.registerValue(formatId, formatter);
+  try {
+    const { echartOptions } = transformProps(chartProps);
+    const xAxis = echartOptions.xAxis as {
+      type: AxisType;
+      axisLabel: { formatter: (value: number) => string };
+    };
+    expect(xAxis.type).toBe(AxisType.Value);
+    expect(xAxis.axisLabel.formatter(ts1)).toBe(`value ${ts1}`);
+  } finally {
+    registry.remove(formatId);
+  }
 });
 
 test('xAxisForceCategorical forces Category axis regardless of Numeric coltype', () => {
@@ -5081,6 +5157,259 @@ test('tooltip keeps the metric format on a Difference time comparison', () => {
   expect(result).toContain('$ 25');
 });
 
+// See docs/decisions/echarts-category-axis-ordering.md.
+describe('natural sort of a category x-axis (#35853)', () => {
+  function categoryChartProps(
+    records: { dim: string; metric: number }[],
+    formDataOverrides: Partial<EchartsTimeseriesFormData> = {},
+  ) {
+    return createTestChartProps({
+      formData: {
+        metrics: ['metric'],
+        groupby: [],
+        x_axis: 'dim',
+        ...formDataOverrides,
+      },
+      queriesData: [
+        createTestQueryData(records, {
+          colnames: ['dim', 'metric'],
+          coltypes: [GenericDataType.String, GenericDataType.Numeric],
+        }),
+      ],
+    });
+  }
+
+  test('reorders numeric-like string dimension values numerically, not lexicographically', () => {
+    const chartProps = categoryChartProps([
+      { dim: '10', metric: 4 },
+      { dim: '2', metric: 2 },
+      { dim: '1', metric: 1 },
+    ]);
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['1', '2', '10']);
+    expect(data.map(row => row[1])).toEqual([1, 2, 4]);
+  });
+
+  test('still sorts when colorByPrimaryAxis wraps points as {value, itemStyle} objects', () => {
+    const chartProps = categoryChartProps(
+      [
+        { dim: '202410', metric: 4 },
+        { dim: '202401', metric: 1 },
+        { dim: '202402', metric: 2 },
+      ],
+      { colorByPrimaryAxis: true },
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as { value: [string, number] }[];
+
+    expect(data.map(row => row.value[0])).toEqual([
+      '202401',
+      '202402',
+      '202410',
+    ]);
+  });
+
+  test('keeps distinct dimension values distinct beyond Number.MAX_SAFE_INTEGER', () => {
+    // These two strings convert to the same Number.
+    const chartProps = categoryChartProps([
+      { dim: '9007199254740993', metric: 2 },
+      { dim: '9007199254740992', metric: 1 },
+    ]);
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual([
+      '9007199254740992',
+      '9007199254740993',
+    ]);
+  });
+
+  function sortedDims(dims: string[]): string[] {
+    const chartProps = categoryChartProps(
+      dims.map((dim, i) => ({ dim, metric: i })),
+    );
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    return (series[0].data as [string, number][]).map(row => row[0]);
+  }
+
+  test('sorts decimal dimension values numerically (numeric mode)', () => {
+    expect(sortedDims(['10.25', '2', '1.5'])).toEqual(['1.5', '2', '10.25']);
+  });
+
+  test('sorts an empty category before numeric categories', () => {
+    // Number('') is zero, which would place the empty label after -1.5.
+    expect(sortedDims(['0', '', '-1.5'])).toEqual(['', '-1.5', '0']);
+  });
+
+  test('sorts negative integer dimension values numerically', () => {
+    expect(sortedDims(['-1', '-2', '-10'])).toEqual(['-10', '-2', '-1']);
+  });
+
+  test('sorts negative decimal dimension values numerically (numeric mode)', () => {
+    expect(sortedDims(['2', '-1.5', '-3'])).toEqual(['-3', '-1.5', '2']);
+  });
+
+  test('sorts a column mixing signs, integers and decimals numerically', () => {
+    expect(sortedDims(['10', '-2.5', '0.75', '-10', '3'])).toEqual([
+      '-10',
+      '-2.5',
+      '0.75',
+      '3',
+      '10',
+    ]);
+  });
+
+  test('falls back to lexicographic order when a decimal column has a non-numeric value', () => {
+    expect(sortedDims(['2', 'n/a', '10.5'])).toEqual(['10.5', '2', 'n/a']);
+  });
+
+  test('does not reorder a temporal x-axis', () => {
+    const ts1 = 1745784000000;
+    const ts2 = 1745870400000;
+    const chartProps = createTestChartProps({
+      formData: {
+        metrics: ['metric'],
+        granularity_sqla: 'ds',
+        x_axis: '__timestamp',
+      },
+      queriesData: [
+        createTestQueryData(
+          [
+            { __timestamp: ts2, metric: 20 },
+            { __timestamp: ts1, metric: 10 },
+          ],
+          {
+            colnames: ['__timestamp', 'metric'],
+            coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+          },
+        ),
+      ],
+    });
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [number, number][];
+
+    expect(data.map(row => row[0])).toEqual([ts2, ts1]);
+  });
+
+  test('does not reorder a Bar series category axis', () => {
+    const chartProps = categoryChartProps(
+      [
+        { dim: '202410', metric: 4 },
+        { dim: '202401', metric: 1 },
+        { dim: '202402', metric: 2 },
+      ],
+      { seriesType: EchartsTimeseriesSeriesType.Bar },
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['202410', '202401', '202402']);
+  });
+
+  test('keeps a consistent (lexicographic) order across a column mixing numeric-like and non-numeric strings', () => {
+    // Mixing numeric and text comparisons by pair can create a cycle.
+    // 2 precedes 10 numerically, while 10 precedes 15x and 15x precedes 2 as text.
+    const expected = ['10', '15x', '2'];
+    expect(sortedDims(['2', '15x', '10'])).toEqual(expected);
+    expect(sortedDims(['15x', '10', '2'])).toEqual(expected);
+  });
+
+  test('computes the percent-change baseline from the sorted, on-screen order', () => {
+    // The first query row arrives last on screen and must not set the baseline.
+    const chartProps = categoryChartProps(
+      [
+        { dim: '202410', metric: 4 },
+        { dim: '202401', metric: 1 },
+        { dim: '202402', metric: 2 },
+      ],
+      {
+        rebasePercentChange: true,
+      } as unknown as Partial<EchartsTimeseriesFormData>,
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['202401', '202402', '202410']);
+    expect(data.map(row => row[1])).toEqual([0, 1, 3]);
+  });
+
+  test('skips the natural sort when a cumulative/rolling operator is active', () => {
+    const chartProps = categoryChartProps(
+      [
+        { dim: '1', metric: 1 },
+        { dim: '10', metric: 2 },
+        { dim: '2', metric: 3 },
+      ],
+      {
+        rolling_type: 'cumsum',
+      } as unknown as Partial<EchartsTimeseriesFormData>,
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['1', '10', '2']);
+  });
+
+  test('skips the natural sort when x_axis_sort already orders categories by a metric', () => {
+    // Simulate the backend returning rows ordered by metric.
+    const chartProps = categoryChartProps(
+      [
+        { dim: '202402', metric: 1 },
+        { dim: '202401', metric: 5 },
+        { dim: '202410', metric: 10 },
+      ],
+      {
+        xAxisSort: 'metric',
+        xAxisSortAsc: true,
+      } as unknown as Partial<EchartsTimeseriesFormData>,
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['202402', '202401', '202410']);
+  });
+
+  test('skips the natural sort when x_axis_sort explicitly orders the x-axis column itself, descending', () => {
+    // Simulate the backend returning rows ordered by category descending.
+    const chartProps = categoryChartProps(
+      [
+        { dim: '202410', metric: 3 },
+        { dim: '202402', metric: 2 },
+        { dim: '202401', metric: 1 },
+      ],
+      {
+        xAxisSort: 'dim',
+        xAxisSortAsc: false,
+      } as unknown as Partial<EchartsTimeseriesFormData>,
+    );
+
+    const { echartOptions } = transformProps(chartProps);
+    const series = echartOptions.series as SeriesOption[];
+    const data = series[0].data as [string, number][];
+
+    expect(data.map(row => row[0])).toEqual(['202410', '202402', '202401']);
+  });
+});
+
 test('uses authorized chart display labels in timeseries legends and tooltips', () => {
   const datasource = withChartDisplayLabels(
     { chart_display_labels: { '12': { sum__num: 'Population' } } },
@@ -5423,3 +5752,71 @@ test.each([0, 30])(
     ]);
   },
 );
+
+describe('stack total labels with forecast confidence bands', () => {
+  const rows = [
+    {
+      __timestamp: BASE_TIMESTAMP,
+      a: 1,
+      a__yhat: null,
+      a__yhat_lower: 0.5,
+      a__yhat_upper: 1.5,
+      b: 2,
+    },
+    {
+      __timestamp: BASE_TIMESTAMP + 300000000,
+      a: 3,
+      a__yhat: null,
+      a__yhat_lower: 2.5,
+      a__yhat_upper: 3.5,
+      b: 4,
+    },
+  ];
+
+  const totalLabels = (formData: Partial<EchartsTimeseriesFormData>) => {
+    const chartProps = createTestChartProps({
+      formData: {
+        x_axis: '__timestamp',
+        metrics: ['a', 'b'],
+        groupby: [],
+        stack: StackControlsValue.Stack,
+        showValue: true,
+        onlyTotal: true,
+        ...formData,
+      } as Partial<EchartsTimeseriesFormData>,
+      queriesData: [createTestQueryData(rows)],
+    });
+    const series = transformProps(chartProps).echartOptions.series as {
+      id?: string;
+      label?: { formatter?: (params: unknown) => string };
+      data: unknown[];
+    }[];
+    // ECharts passes each series' position in the rendered series array.
+    return rows.map((_, dataIndex) =>
+      series
+        .map((entry, seriesIndex) => ({
+          id: entry.id,
+          label: entry.label?.formatter?.({
+            value: entry.data[dataIndex],
+            dataIndex,
+            seriesIndex,
+          }),
+        }))
+        .filter(({ label }) => label !== '' && label !== undefined),
+    );
+  };
+
+  test('puts the stack total on the topmost series, not on one shifted by the dropped bands', () => {
+    expect(totalLabels({})).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+
+  test('keeps the total when the stacked chart is also an area', () => {
+    expect(totalLabels({ area: true })).toEqual([
+      [{ id: 'a', label: '3' }],
+      [{ id: 'a', label: '7' }],
+    ]);
+  });
+});

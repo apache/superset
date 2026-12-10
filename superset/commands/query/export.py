@@ -27,7 +27,10 @@ from superset.commands.export.models import ExportModelsCommand
 from superset.models.sql_lab import SavedQuery
 from superset.commands.query.exceptions import SavedQueryNotFoundError
 from superset.daos.query import SavedQueryDAO
-from superset.utils.dict_import_export import EXPORT_VERSION
+from superset.utils.dict_import_export import (
+    drop_unset_database_fields,
+    EXPORT_VERSION,
+)
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -91,6 +94,7 @@ class ExportSavedQueriesCommand(ExportModelsCommand):
                     include_defaults=True,
                     export_uuids=True,
                 )
+                drop_unset_database_fields(payload)
                 # TODO (betodealmeida): move this logic to export_to_dict once this
                 # becomes the default export endpoint
                 if "extra" in payload:
