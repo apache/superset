@@ -99,6 +99,12 @@ from superset.mcp_service.utils.oauth2_utils import (
     build_oauth2_redirect_message,
     OAUTH2_CONFIG_ERROR_MESSAGE,
 )
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    MCPValidationError,
+    safe_error,
+    tool_error_message,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.models.slice import Slice
 from superset.semantic_layers.access import SemanticLayersDisabledError
@@ -116,7 +122,7 @@ def _finalize_response(payload: object) -> GenerateChartResponse:
 
 
 def _get_existing_form_data(chart: Any) -> dict[str, Any]:
-    """Return saved form data with a chart-level visualization fallback."""
+    """Return saved form data with the authoritative chart visualization type."""
     parsed: dict[str, Any] = {}
     if getattr(chart, "params", None):
         try:
@@ -129,9 +135,7 @@ def _get_existing_form_data(chart: Any) -> dict[str, Any]:
             logger.warning(
                 "Failed to parse existing chart.params for chart %s", chart.id
             )
-    if not parsed.get("viz_type") and isinstance(
-        viz_type := getattr(chart, "viz_type", None), str
-    ):
+    if isinstance(viz_type := getattr(chart, "viz_type", None), str):
         parsed["viz_type"] = viz_type
     return parsed
 
@@ -288,7 +292,7 @@ def _chart_datasource_type(chart: Slice) -> str:
         DatasourceType.QUERY.value,
         DatasourceType.SAVEDQUERY.value,
     ):
-        raise ValueError(f"Unsupported chart datasource type: {value}")
+        raise MCPValidationError(f"Unsupported chart datasource type: {value}")
     return value
 
 
@@ -731,6 +735,81 @@ def _validate_update_against_dataset(  # noqa: C901
     )
 
 
+def _resolve_and_normalize_update_config(
+    request: UpdateChartRequest,
+    chart: Slice,
+    rebind_id: int | None,
+    rebind_type: str,
+    is_rebind: bool,
+) -> (
+    tuple[UpdateChartRequest, ChartConfig | None, ChartConfig | None]
+    | GenerateChartResponse
+):
+    """Resolve partial updates and normalize columns against the authorized target."""
+    # config is already a typed ChartConfig | None (validated by Pydantic)
+    try:
+        config_plugin = (
+            get_registry().get(request.config.chart_type, include_disabled=True)
+            if request.config is not None
+            else None
+        )
+        parsed_config = (
+            config_plugin.resolve_update_config(
+                request.config,
+                _get_existing_form_data(chart),
+                dataset_rebind=is_rebind,
+            )
+            if config_plugin is not None
+            else request.config
+        )
+    except ValueError as ex:
+        return _validation_error_response(
+            f"Invalid {config_plugin.display_name if config_plugin else 'chart'} "
+            "update configuration",
+            str(ex),
+        )
+    validation_config = parsed_config
+    if request.add_columns is not None:
+        validation_config = TableChartConfig(columns=request.add_columns)
+
+    # Normalize column case to match dataset canonical names
+    # (mirrors generate_chart pipeline layer 4)
+    # When rebinding to a new dataset, normalize against the target dataset —
+    # not the chart's current datasource — so canonical names are resolved
+    # against the schema that will actually be used after the update.
+    # Semantic views have no dataset columns to normalize against.
+    effective_norm_dataset_id: int | None = (
+        rebind_id if rebind_id is not None else getattr(chart, "datasource_id", None)
+    )
+    if rebind_type != DatasourceType.TABLE.value:
+        effective_norm_dataset_id = None
+    if validation_config is not None and effective_norm_dataset_id is not None:
+        from superset.mcp_service.chart.validation.dataset_validator import (
+            DatasetValidator,
+            NORMALIZATION_EXCEPTIONS,
+        )
+
+        try:
+            validation_config = DatasetValidator.normalize_column_names(
+                validation_config, effective_norm_dataset_id
+            )
+            if parsed_config is not None:
+                parsed_config = validation_config
+            else:
+                request = request.model_copy(
+                    update={"add_columns": validation_config.columns}
+                )
+        except GanttSemanticNormalizationError as ex:
+            return _validation_error_response(
+                message="Gantt chart column roles are invalid",
+                details=str(ex),
+            )
+        except NORMALIZATION_EXCEPTIONS as e:
+            logger.warning("Column normalization failed for chart %s: %s", chart.id, e)
+
+    return request, parsed_config, validation_config
+
+
 def _prepare_semantic_reselection(
     request: UpdateChartRequest,
     chart: Slice,
@@ -905,7 +984,7 @@ def _validate_update_against_target(
             run_compile_check=run_compile_check,
         )
     if target_type != DatasourceType.TABLE.value:
-        raise ValueError(f"Unsupported chart datasource type: {target_type}")
+        raise MCPValidationError(f"Unsupported chart datasource type: {target_type}")
     if _chart_datasource_type(chart) == DatasourceType.SEMANTIC_VIEW.value:
         target_access: DatasetValidationResult = validate_chart_dataset(
             target_id, check_access=True
@@ -1211,70 +1290,12 @@ async def update_chart(  # noqa: C901
         saved = False
         new_form_data: dict[str, Any] | None = None
 
-        # config is already a typed ChartConfig | None (validated by Pydantic)
-        try:
-            config_plugin = (
-                get_registry().get(request.config.chart_type, include_disabled=True)
-                if request.config is not None
-                else None
-            )
-            parsed_config = (
-                config_plugin.resolve_update_config(
-                    request.config,
-                    _get_existing_form_data(chart),
-                    dataset_rebind=is_rebind,
-                )
-                if config_plugin is not None
-                else request.config
-            )
-        except ValueError as ex:
-            return _validation_error_response(
-                f"Invalid {config_plugin.display_name if config_plugin else 'chart'} "
-                "update configuration",
-                str(ex),
-            )
-        validation_config = parsed_config
-        if request.add_columns is not None:
-            validation_config = TableChartConfig(columns=request.add_columns)
-
-        # Normalize column case to match dataset canonical names
-        # (mirrors generate_chart pipeline layer 4)
-        # When rebinding to a new dataset, normalize against the target dataset —
-        # not the chart's current datasource — so canonical names are resolved
-        # against the schema that will actually be used after the update.
-        # Semantic views have no dataset columns to normalize against.
-        effective_norm_dataset_id: int | None = (
-            rebind_id
-            if rebind_id is not None
-            else getattr(chart, "datasource_id", None)
+        resolved = _resolve_and_normalize_update_config(
+            request, chart, rebind_id, rebind_type, is_rebind
         )
-        if rebind_type != DatasourceType.TABLE.value:
-            effective_norm_dataset_id = None
-        if validation_config is not None and effective_norm_dataset_id is not None:
-            from superset.mcp_service.chart.validation.dataset_validator import (
-                DatasetValidator,
-                NORMALIZATION_EXCEPTIONS,
-            )
-
-            try:
-                validation_config = DatasetValidator.normalize_column_names(
-                    validation_config, effective_norm_dataset_id
-                )
-                if parsed_config is not None:
-                    parsed_config = validation_config
-                else:
-                    request = request.model_copy(
-                        update={"add_columns": validation_config.columns}
-                    )
-            except GanttSemanticNormalizationError as ex:
-                return _validation_error_response(
-                    message="Gantt chart column roles are invalid",
-                    details=str(ex),
-                )
-            except NORMALIZATION_EXCEPTIONS as e:
-                logger.warning(
-                    "Column normalization failed for chart %s: %s", chart.id, e
-                )
+        if isinstance(resolved, GenerateChartResponse):
+            return _finalize_response(resolved)
+        request, parsed_config, validation_config = resolved
 
         prepared_payload: dict[str, Any] | GenerateChartResponse | None = (
             _prepare_semantic_reselection(
@@ -1642,13 +1663,15 @@ async def update_chart(  # noqa: C901
                 "Database rollback failed during error handling", exc_info=True
             )
         execution_time = int((time.time() - start_time) * 1000)
+        log_tool_exception("Chart update failed", e, identifier=request.identifier)
+        client_error = safe_error(e)
         return _finalize_response(
             {
                 "chart": None,
                 "error": {
-                    "error_type": type(e).__name__,
-                    "message": f"Chart update failed: {e}",
-                    "details": str(e),
+                    "error_type": client_error.code,
+                    "message": tool_error_message("Chart update failed", e),
+                    "details": client_error.message,
                 },
                 "performance": {
                     "query_duration_ms": execution_time,

@@ -20,6 +20,7 @@ import copy
 import logging
 import re
 import time
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
 
@@ -95,6 +96,7 @@ from superset.utils.core import (
     is_adhoc_column,
     is_adhoc_metric,
 )
+from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
 from superset.utils.timing_metrics import (
     elapsed_ms,
@@ -617,7 +619,14 @@ class QueryContextProcessor:
             "cache_key": cache_key,
             "cached_dttm": cache.cache_dttm,
             "queried_dttm": cache.queried_dttm,
-            "cache_timeout": self.get_cache_timeout(),
+            # The TTL the served value was stored with; it can differ from the
+            # timeout resolved for this request (async floor, per-request TTL,
+            # settings changed since the write).
+            "cache_timeout": (
+                cache.cache_timeout
+                if cache.cache_timeout is not None
+                else self.get_cache_timeout()
+            ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
             "applied_filter_columns": cache.applied_filter_columns,
@@ -722,6 +731,13 @@ class QueryContextProcessor:
                 emit_timing(key, value)
         emit_timing("chart_data.query.total", elapsed_ms(started_ns))
 
+    def _is_download(self) -> bool:
+        """Whether the result is downloaded rather than rendered."""
+        return (
+            self._query_context.result_format in ChartDataResultFormat.table_like()
+            or getattr(self._query_context, "is_download", False) is True
+        )
+
     def query_cache_key(self, query_obj: QueryObject, **kwargs: Any) -> str | None:
         """
         Returns a QueryObject cache key for objects in self.queries
@@ -735,6 +751,18 @@ class QueryContextProcessor:
         # key must also bind the annotation sources' security context.
         if query_obj and query_obj.annotation_layers:
             kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
+
+        # Downloads fetch past an engine's memory cap (see
+        # ``_execute_query_object``), so key them apart: a capped on-screen
+        # result must not be served as an export, and an uncapped export must
+        # not reach the browser. Rendered results also bind the configured
+        # budget so changing it cannot reuse results fetched under another cap.
+        database = getattr(datasource, "database", None)
+        db_engine_spec = getattr(database, "db_engine_spec", None)
+        if db_engine_spec and db_engine_spec.has_fetch_memory_cap():
+            kwargs["fetch_memory_cap"] = (
+                False if self._is_download() else db_engine_spec.get_fetch_memory_cap()
+            )
 
         cache_key = (
             query_obj.cache_key(
@@ -816,6 +844,10 @@ class QueryContextProcessor:
             "semantic_filter_protocol": "semantic-null-filters-v2",
             "source_versions": metadata_versions,
         }
+        if metadata_versions:
+            # Semantic sources with an empty Sort by now rank series by the first
+            # metric; keep annotations cached before that change apart.
+            context["semantic_series_rank"] = "first-metric-v1"
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
@@ -953,7 +985,8 @@ class QueryContextProcessor:
         """
         if chart_query_cancel_requested(self._query_context.client_id):
             return self._stopped_query_result()
-        result = self._qc_datasource.get_query_result(query_object)
+        with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
+            result = self._qc_datasource.get_query_result(query_object)
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached.
@@ -982,6 +1015,16 @@ class QueryContextProcessor:
             self._qc_datasource, "db_engine_spec", None
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
+
+    @staticmethod
+    def _limit_level_by_series(sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the same top series as the native GROUPING SETS
+        query, whose series-limit join sits under every level, so totals agree
+        across engines even for levels that do not select the series columns.
+        """
+        if sub_query.series_limit and sub_query.series_columns:
+            sub_query.extras = {**sub_query.extras, "series_limit_all_levels": True}
 
     def _grouping_sets_fallback(self, query_object: QueryObject) -> QueryResult:
         """
@@ -1037,6 +1080,7 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
