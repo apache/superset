@@ -2815,6 +2815,35 @@ const renderMultiValueSelect = (
   });
 };
 
+test('an orientation-only remount still publishes the clauses of the saved value', () => {
+  const setDataMaskMock = jest.fn();
+  const renderWithOrientation = (orientation?: FilterBarOrientation) =>
+    render(
+      <SelectFilterPlugin
+        {...buildSelectFilterProps({
+          filterState: { value: ['boy'] },
+          filterBarOrientation: orientation,
+          setDataMask: setDataMaskMock,
+        })}
+      />,
+      { useRedux: true },
+    );
+
+  renderWithOrientation(FilterBarOrientation.Vertical).unmount();
+  setDataMaskMock.mockClear();
+
+  // The config modal mounts the plugin without an orientation, which reads
+  // as an orientation change for this filter id.
+  renderWithOrientation(undefined);
+
+  expect(setDataMaskMock).toHaveBeenCalledWith(
+    expect.objectContaining({
+      extraFormData: { filters: [{ col: 'gender', op: 'IN', val: ['boy'] }] },
+      filterState: expect.objectContaining({ value: ['boy'] }),
+    }),
+  );
+});
+
 test('horizontal filter bar collapses multiple selected values to an overflow indicator', () => {
   renderMultiValueSelect(FilterBarOrientation.Horizontal);
 
