@@ -406,29 +406,44 @@ def test_pinned_connect_applies_socket_options_before_connect(
 def test_resolver_bounds_timed_out_queued_submissions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Timeouts retain their slots until workers drain the submitted lookups."""
-    from concurrent.futures import ThreadPoolExecutor
+    """Timeouts retain their slots until workers drain the submitted lookups.
+
+    One lookup is held inside getaddrinfo and a second waits behind it in the
+    queue, so neither slot can come back until the test releases the worker,
+    however late the runner schedules the worker thread.
+    """
+    from concurrent.futures import Future, ThreadPoolExecutor
     from threading import BoundedSemaphore, Event
 
     from superset.utils import network
 
+    entered: Event = Event()
     release: Event = Event()
     slots: BoundedSemaphore = BoundedSemaphore(2)
     monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots, raising=False)
 
     def resolve(*args: object) -> list[tuple[None, None, None, None, tuple[str, int]]]:
+        entered.set()
         assert release.wait(5)
         return [(None, None, None, None, ("8.8.8.8", 443))]
 
     monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
     executor: ThreadPoolExecutor
-    with ThreadPoolExecutor(1) as executor:
+    caller: ThreadPoolExecutor
+    with ThreadPoolExecutor(1) as executor, ThreadPoolExecutor(1) as caller:
         monkeypatch.setattr(network, "_RESOLVER", executor)
         submit: MagicMock
         with patch.object(executor, "submit", wraps=executor.submit) as submit:
             try:
+                running: Future[list[str]] = caller.submit(
+                    network.resolve_public_addresses, "fixture.test", 443, timeout=5
+                )
+                assert entered.wait(5)  # The only worker is busy resolving.
+                # Queued behind the running lookup, then abandoned by its caller.
+                with pytest.raises(TimeoutError):
+                    network.resolve_public_addresses("fixture.test", 443, timeout=0.2)
                 _attempt: int
-                for _attempt in range(10):
+                for _attempt in range(8):
                     with pytest.raises(TimeoutError):
                         network.resolve_public_addresses(
                             "fixture.test", 443, timeout=0.01
@@ -436,6 +451,7 @@ def test_resolver_bounds_timed_out_queued_submissions(
                 assert submit.call_count == 2
             finally:
                 release.set()
+        assert running.result(timeout=5) == ["8.8.8.8"]
         executor.shutdown(wait=True)
     # Completion, not the caller timeout, returned both slots.
     assert slots.acquire(blocking=False)
