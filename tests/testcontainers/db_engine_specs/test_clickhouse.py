@@ -45,6 +45,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -85,7 +86,10 @@ HTTP_PORT = 8123
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with ClickHouseContainer("clickhouse/clickhouse-server:latest") as container:
+    # Access management lets the impersonation tests create users and row policies.
+    with ClickHouseContainer("clickhouse/clickhouse-server:latest").with_env(
+        "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1"
+    ) as container:
         host = container.get_container_host_ip()
         port = container.get_exposed_port(HTTP_PORT)
         yield create_engine(
@@ -549,3 +553,196 @@ def test_log_comment_tags_sqllab_queries_next_to_query_id(engine: Engine) -> Non
         ).scalar_one()
     assert query_id == query.extra["cancel_query"]
     assert json.loads(_logged_comment(engine, marker)) == {"sqllab_query_id": 42}
+
+
+# User impersonation with ``EXECUTE AS``
+#
+# Two tenants in one table, each Superset user limited to theirs by a row
+# policy, and a connection user that may act as them but has no SELECT of its
+# own. Whatever path a statement takes, it must return the logged-in user's
+# rows and nobody else's.
+
+IMPERSONATION_PASSWORD = uuid.uuid4().hex
+IMPERSONATION_ROWS = {
+    "imp_alice": [("acme", 10), ("acme", 20)],
+    "imp_bob": [("globex", 30)],
+    # A user name that has to be quoted.
+    "imp.dave": [("acme", 10), ("acme", 20)],
+}
+
+
+@pytest.fixture(scope="module")
+def impersonation(engine: Engine) -> Iterator[Engine]:
+    """
+    Create the tenants, users and row policies; yield the admin engine.
+    """
+    database = engine.url.database
+    statements = [
+        "CREATE TABLE imp_sales (tenant String, amount UInt32) "
+        "ENGINE = MergeTree ORDER BY tenant",
+        "INSERT INTO imp_sales VALUES ('acme', 10), ('acme', 20), ('globex', 30)",
+        "CREATE USER imp_connection IDENTIFIED WITH sha256_password "
+        f"BY '{IMPERSONATION_PASSWORD}'",
+        f"GRANT SHOW TABLES, SHOW COLUMNS ON {database}.* TO imp_connection",
+    ]
+    for user, rows in IMPERSONATION_ROWS.items():
+        tenant = rows[0][0]
+        statements += [
+            f"CREATE USER `{user}` IDENTIFIED WITH sha256_password "
+            f"BY '{uuid.uuid4().hex}'",
+            f"GRANT SELECT ON {database}.imp_sales TO `{user}`",
+            f"CREATE ROW POLICY `imp_policy_{user}` ON {database}.imp_sales "
+            f"USING tenant = '{tenant}' TO `{user}`",
+            f"GRANT IMPERSONATE ON `{user}` TO imp_connection",
+        ]
+    cleanup = [
+        *(
+            f"DROP ROW POLICY IF EXISTS `imp_policy_{user}` ON {database}.imp_sales"
+            for user in IMPERSONATION_ROWS
+        ),
+        *(f"DROP USER IF EXISTS `{user}`" for user in IMPERSONATION_ROWS),
+        "DROP USER IF EXISTS imp_connection",
+        "DROP TABLE IF EXISTS imp_sales",
+    ]
+    with engine.connect() as conn:
+        for statement in statements:
+            conn.execute(text(statement))
+    try:
+        yield engine
+    finally:
+        with engine.connect() as conn:
+            for statement in cleanup:
+                conn.execute(text(statement))
+
+
+def _spec() -> type:
+    from tests.integration_tests.test_app import app
+
+    with app.app_context():
+        from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+
+    return ClickHouseConnectEngineSpec
+
+
+def _engine_as(admin: Engine, username: str | None) -> Engine:
+    """
+    The engine ``Database._get_sqla_engine`` builds for ``username`` on a
+    connection that signs in as ``imp_connection`` with impersonation on.
+    """
+    spec = _spec()
+    url = admin.url.set(username="imp_connection", password=IMPERSONATION_PASSWORD)
+    url, engine_kwargs = spec.impersonate_user(MagicMock(), username, None, url, {})
+    impersonating = create_engine(url, **engine_kwargs)
+    spec.register_engine_events(impersonating)
+    return impersonating
+
+
+def _rows_via_sqlalchemy(engine: Engine, sql: str) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(text(sql))]
+
+
+def _rows_via_cursor(engine: Engine, sql: str) -> list[tuple]:
+    from tests.integration_tests.test_app import app
+
+    raw = engine.raw_connection()
+    try:
+        cursor = raw.cursor()
+        with app.app_context():
+            _spec().execute(cursor, sql, MagicMock())
+        return [tuple(row) for row in cursor.fetchall()]
+    finally:
+        raw.close()
+
+
+@pytest.mark.parametrize("read", [_rows_via_sqlalchemy, _rows_via_cursor])
+@pytest.mark.parametrize("user", list(IMPERSONATION_ROWS))
+def test_impersonation_reads_only_the_users_rows(
+    impersonation: Engine, read: Any, user: str
+) -> None:
+    """
+    Both execution paths -- SQLAlchemy connections (filter values, validation)
+    and raw cursors (chart data, SQL Lab) -- run as the user.
+    """
+    engine = _engine_as(impersonation, user)
+    expected = IMPERSONATION_ROWS[user]
+
+    assert (
+        read(engine, "SELECT tenant, amount FROM imp_sales ORDER BY amount")
+        == expected
+    )
+    # The query behind dashboard filter values.
+    assert read(engine, "SELECT DISTINCT tenant FROM imp_sales") == [
+        (expected[0][0],)
+    ]
+    assert read(engine, "SELECT currentUser(), authenticatedUser()") == [
+        (user, "imp_connection")
+    ]
+
+
+@pytest.mark.parametrize("read", [_rows_via_sqlalchemy, _rows_via_cursor])
+def test_impersonation_without_a_user_reads_nothing(
+    impersonation: Engine, read: Any
+) -> None:
+    """
+    Without a logged-in user statements run as the connection, which has no
+    SELECT: the query fails rather than returning anyone's rows.
+    """
+    engine = _engine_as(impersonation, None)
+
+    with pytest.raises(Exception, match="ACCESS_DENIED"):
+        read(engine, "SELECT tenant, amount FROM imp_sales")
+
+
+@pytest.mark.parametrize("read", [_rows_via_sqlalchemy, _rows_via_cursor])
+def test_impersonation_ignores_a_typed_execute_as(
+    impersonation: Engine, read: Any
+) -> None:
+    """
+    A user can't pick another identity by typing ``EXECUTE AS`` themselves.
+    """
+    engine = _engine_as(impersonation, "imp_alice")
+
+    with pytest.raises(Exception, match="SYNTAX_ERROR|Syntax error"):
+        read(engine, "EXECUTE AS imp_bob SELECT tenant, amount FROM imp_sales")
+
+
+def test_impersonation_inspector_runs_as_the_user(impersonation: Engine) -> None:
+    engine = _engine_as(impersonation, "imp_alice")
+    inspector = inspect(engine)
+
+    assert "imp_sales" in inspector.get_table_names()
+    assert {col["name"] for col in inspector.get_columns("imp_sales")} == {
+        "tenant",
+        "amount",
+    }
+
+
+def test_impersonation_keeps_concurrent_users_apart(impersonation: Engine) -> None:
+    """
+    Users querying at the same time, each on their own engine, never get each
+    other's rows on either path.
+    """
+    engines = {user: _engine_as(impersonation, user) for user in IMPERSONATION_ROWS}
+    mismatches: list[str] = []
+
+    def work(user: str) -> None:
+        for i in range(10):
+            read = _rows_via_sqlalchemy if i % 2 else _rows_via_cursor
+            rows = read(
+                engines[user], "SELECT tenant, amount FROM imp_sales ORDER BY amount"
+            )
+            if rows != IMPERSONATION_ROWS[user]:
+                mismatches.append(f"{user}: {rows}")
+
+    threads = [
+        threading.Thread(target=work, args=(user,))
+        for user in IMPERSONATION_ROWS
+        for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert mismatches == []
