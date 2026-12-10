@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import click
 import pytest
 from click.testing import CliRunner, Result
 from flask import current_app
@@ -28,6 +29,18 @@ from superset.cli.doctor import doctor
 from superset.doctor import checks
 from superset.doctor.checks import FAIL, INFO, OK, Result as CheckResult, WARN
 from superset.utils import json
+
+
+@pytest.fixture(autouse=True)
+def click_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use click's own echo and secho, whatever ran before in this process.
+
+    Importing superset.mcp_service.__main__ without FASTMCP_TRANSPORT replaces
+    click.echo and click.secho, for the whole process, with versions that write
+    to stderr. CliRunner then shows an empty stdout here.
+    """
+    monkeypatch.setattr(click, "echo", click.utils.echo)
+    monkeypatch.setattr(click, "secho", click.termui.secho)
 
 
 def _invoke(
