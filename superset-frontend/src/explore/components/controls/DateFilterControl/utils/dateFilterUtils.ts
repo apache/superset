@@ -30,11 +30,16 @@ import {
   COMMON_RANGE_VALUES_SET,
   CALENDAR_RANGE_VALUES_SET,
   CURRENT_RANGE_VALUES_SET,
+  INCLUDE_TODAY_EXTENSION,
 } from '.';
 import { FrameType } from '../types';
 
 export const guessFrame = (timeRange: string): FrameType => {
-  if (COMMON_RANGE_VALUES_SET.has(timeRange)) {
+  // A common range can carry the "(include today)" marker, e.g.
+  // "Last week (include today)"; strip it before matching the base range.
+  if (
+    COMMON_RANGE_VALUES_SET.has(timeRange.replace(INCLUDE_TODAY_EXTENSION, ''))
+  ) {
     return 'Common';
   }
   if (CALENDAR_RANGE_VALUES_SET.has(timeRange)) {

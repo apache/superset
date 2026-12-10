@@ -322,6 +322,53 @@ def test_get_since_until() -> None:
         get_since_until(time_range="tomorrow : yesterday")
 
 
+@freezegun.freeze_time("2023-06-15")
+@pytest.mark.parametrize(
+    "time_range",
+    ["Last day", "Last week", "Last month", "Last quarter", "Last year"],
+)
+def test_get_since_until_include_today_last(time_range: str) -> None:
+    """
+    The ``(include today)`` marker moves the end of a "Last ..." range from today
+    (midnight) to tomorrow (midnight), so the current day is part of the range.
+    """
+    since, until = get_since_until(time_range)
+    incl_since, incl_until = get_since_until(f"{time_range} (include today)")
+
+    assert until == datetime(2023, 6, 15)
+    assert incl_since == since
+    assert incl_until == datetime(2023, 6, 16)
+
+    # Chart queries always pass the configured relative anchors (the "today"
+    # defaults of DEFAULT_RELATIVE_START_TIME / DEFAULT_RELATIVE_END_TIME); the
+    # marker must still win over them.
+    anchors = {"relative_start": "today", "relative_end": "today"}
+    assert get_since_until(time_range, **anchors) == (since, until)
+    assert get_since_until(f"{time_range} (include today)", **anchors) == (
+        since,
+        datetime(2023, 6, 16),
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_marker_is_stripped() -> None:
+    """The marker is removed before parsing, regardless of surrounding spaces."""
+    expected = get_since_until("Last week (include today)")
+
+    assert get_since_until("Last week(include today)") == expected
+    assert get_since_until("Last week  (include today) ") == expected
+    # Without the marker nothing changes.
+    assert get_since_until("Last week") == (
+        datetime(2023, 6, 8),
+        datetime(2023, 6, 15),
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_keeps_no_filter() -> None:
+    assert get_since_until("No filter (include today)") == (None, None)
+
+
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
 def test_get_since_until_instant_time_comparison_enabled() -> None:

@@ -17,24 +17,38 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { styled } from '@apache-superset/core/theme';
+import { Checkbox } from '@superset-ui/core/components';
+import { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
 import { Radio } from '@superset-ui/core/components/Radio';
 import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_SET,
   DateFilterTestKey,
+  INCLUDE_TODAY_EXTENSION,
 } from 'src/explore/components/controls/DateFilterControl/utils';
 import {
   CommonRangeType,
   FrameComponentProps,
 } from 'src/explore/components/controls/DateFilterControl/types';
 
+const IncludeTodayWrapper = styled.div`
+  margin-top: ${({ theme }) => theme.sizeUnit * 3}px;
+`;
+
 export function CommonFrame(props: FrameComponentProps) {
+  const includeToday = props.value.includes(INCLUDE_TODAY_EXTENSION);
+  const strippedValue = props.value.replace(INCLUDE_TODAY_EXTENSION, '');
+
   let commonRange = 'Last week';
-  if (COMMON_RANGE_SET.has(props.value as CommonRangeType)) {
-    commonRange = props.value;
+  if (COMMON_RANGE_SET.has(strippedValue as CommonRangeType)) {
+    commonRange = strippedValue;
   } else {
     props.onChange(commonRange);
   }
+
+  const emitChange = (range: string, withToday: boolean) =>
+    props.onChange(range + (withToday ? INCLUDE_TODAY_EXTENSION : ''));
 
   return (
     <>
@@ -50,9 +64,19 @@ export function CommonFrame(props: FrameComponentProps) {
         }}
         size="large"
         value={commonRange}
-        onChange={(e: any) => props.onChange(e.target.value)}
+        onChange={(e: any) => emitChange(e.target.value, includeToday)}
         options={COMMON_RANGE_OPTIONS}
       />
+      <IncludeTodayWrapper>
+        <Checkbox
+          checked={includeToday}
+          onChange={(e: CheckboxChangeEvent) =>
+            emitChange(commonRange, e.target.checked)
+          }
+        >
+          {t('Include today')}
+        </Checkbox>
+      </IncludeTodayWrapper>
     </>
   );
 }

@@ -54,6 +54,9 @@ export const COMMON_RANGE_OPTIONS: CheckboxOptionType[] = [
 export const COMMON_RANGE_VALUES_SET = new Set(
   COMMON_RANGE_OPTIONS.map(value => value.value),
 );
+// Appended to a common range (e.g. "Last week (include today)") to make the
+// range cover the current day too. Handled by `get_since_until` in the backend.
+export const INCLUDE_TODAY_EXTENSION = ' (include today)';
 
 export const CALENDAR_RANGE_OPTIONS: CheckboxOptionType[] = [
   { value: PreviousCalendarWeek, label: t('previous calendar week') },
