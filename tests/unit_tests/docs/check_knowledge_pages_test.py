@@ -919,7 +919,7 @@ def test_main_with_files_fails_on_a_broken_citation(
     assert ckp.main(["--root", str(repo), "--", "src/app.py"]) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"ERROR {PAGE}: evidence entry 1 (path src/app.py, ")
-    assert out[-1] == "knowledge pages: 1 changed files; 1 errors"
+    assert out[-1] == "knowledge pages: 1 files; 1 errors"
 
 
 def test_file_names_that_start_with_a_dash_are_files(

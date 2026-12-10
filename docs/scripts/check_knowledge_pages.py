@@ -1197,7 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.files:
         findings = check_files(root, args.files)
-        summary = f"{len(args.files)} changed files"
+        summary = f"{len(args.files)} files"
     else:
         pages = find_pages(root)
         findings = check(root)

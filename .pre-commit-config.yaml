@@ -229,6 +229,7 @@ repos:
         language: python
         additional_dependencies: [pyyaml==6.0.3]
         files: ^docs/developer_docs/knowledge/.*\.mdx?$|\.py$
+        require_serial: true
       - id: knowledge-pages-cited
         name: knowledge pages citing changed files (advisory)
         entry: python docs/scripts/check_knowledge_pages.py --changed --
