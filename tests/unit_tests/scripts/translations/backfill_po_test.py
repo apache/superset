@@ -429,6 +429,97 @@ def test_apply_translation_plural_cldr_keys_without_a_mapping_use_category_order
     assert entry.msgstr_plural == {0: "plik", 1: "pliki", 2: "plików"}
 
 
+_TWO_FORMS = "nplurals=2; plural=(n != 1);"
+_CS_PLURAL_FORMS = "nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;"
+
+
+def _apply_cldr_response(
+    lang: str, plural_forms: str, nplurals: int, response: dict[str, str]
+) -> dict[int, str]:
+    entry = _make_plural_entry_with(nplurals)
+    backfill_po._apply_translation(
+        entry,
+        json.dumps(response),
+        _item(),
+        model="claude-test",
+        mark_fuzzy=True,
+        plural_categories=backfill_po._plural_categories(lang, plural_forms),
+        plural_tags=backfill_po._plural_rule_tags(lang),
+    )
+    return entry.msgstr_plural
+
+
+def test_plural_categories_pt_keeps_the_plural_index_on_other() -> None:
+    """pt's catalog sends 0 to index 1, which CLDR counts as "one"; the index
+    still holds the plural form."""
+    assert backfill_po._plural_categories("pt", _TWO_FORMS) == {0: "one", 1: "other"}
+    assert _apply_cldr_response(
+        "pt", _TWO_FORMS, 2, {"one": "arquivo", "other": "arquivos"}
+    ) == {0: "arquivo", 1: "arquivos"}
+
+
+@pytest.mark.parametrize("lang", ["es", "fr", "it", "pt"])
+def test_apply_translation_plural_drops_a_category_no_index_selects(
+    lang: str,
+) -> None:
+    """The "many" (millions) form has no gettext slot, so it can't displace
+    "other"."""
+    assert _apply_cldr_response(
+        lang,
+        _TWO_FORMS,
+        2,
+        {"one": "uno", "many": "de millones", "other": "varios"},
+    ) == {0: "uno", 1: "varios"}
+
+
+@pytest.mark.parametrize("lang", ["cs", "sk"])
+def test_apply_translation_plural_drops_a_fraction_only_category(lang: str) -> None:
+    assert _apply_cldr_response(
+        lang,
+        _CS_PLURAL_FORMS,
+        3,
+        {"one": "soubor", "few": "soubory", "many": "souboru", "other": "souborů"},
+    ) == {0: "soubor", 1: "soubory", 2: "souborů"}
+
+
+def test_apply_translation_plural_keeps_category_order_for_undefined_keys() -> None:
+    """mi defines no categories, so "one" isn't dropped and order decides."""
+    assert _apply_cldr_response(
+        "mi", _TWO_FORMS, 2, {"other": "ngā kōnae", "one": "kōnae"}
+    ) == {0: "kōnae", 1: "ngā kōnae"}
+
+
+def test_apply_translation_plural_empty_mapping_raises() -> None:
+    entry = _make_plural_entry()
+    with pytest.raises(ValueError, match="empty plural mapping"):
+        backfill_po._apply_translation(
+            entry, "{}", _item(), model="claude-test", mark_fuzzy=True
+        )
+    assert entry.msgstr_plural == {0: "", 1: ""}
+    assert "fuzzy" not in entry.flags
+
+
+def test_process_batches_leaves_an_empty_mapping_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _make_plural_entry()
+    monkeypatch.setattr(backfill_po, "_resilient_translate", lambda *_a: {0: "{}"})
+
+    translated, failed = backfill_po._process_batches(
+        [entry],
+        index={},
+        lang="fr",
+        batch_size=50,
+        model="claude-test",
+        dry_run=False,
+        mark_fuzzy=True,
+    )
+
+    assert (translated, failed) == (0, 1)
+    assert entry.msgstr_plural == {0: "", 1: ""}
+    assert not entry.tcomment
+
+
 def test_process_batches_skips_a_bad_entry_and_keeps_the_language(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1087,19 +1178,78 @@ def test_normalize_catalog_keeps_python_format_on_real_placeholders(
     assert "no-python-format" not in entry.flags
 
 
+def _copy_committed_catalog(tmp_path: Path, lang: str) -> tuple[Path, Path]:
+    source = backfill_po.TRANSLATIONS_DIR / lang / "LC_MESSAGES" / "messages.po"
+    po = tmp_path / lang / "LC_MESSAGES" / "messages.po"
+    po.parent.mkdir(parents=True)
+    po.write_bytes(source.read_bytes())
+    return source, po
+
+
 @pytest.mark.parametrize("lang", ["de", "ru", "uk"])
 def test_normalize_catalog_leaves_a_committed_catalog_byte_identical(
     tmp_path: Path, lang: str
 ) -> None:
     """An untouched catalog written by babel_update.sh round-trips with no diff."""
-    source = backfill_po.TRANSLATIONS_DIR / lang / "LC_MESSAGES" / "messages.po"
-    po = tmp_path / lang / "LC_MESSAGES" / "messages.po"
-    po.parent.mkdir(parents=True)
-    po.write_bytes(source.read_bytes())
+    source, po = _copy_committed_catalog(tmp_path, lang)
 
     backfill_po.normalize_catalog(po)
 
     assert po.read_bytes() == source.read_bytes()
+
+
+# ja holds entries outside Babel's wrapping, and one Babel would flag
+# python-format; the baseline keeps them as committed.
+@pytest.mark.parametrize("lang", ["de", "ja", "ru", "uk"])
+def test_normalize_catalog_restores_a_polib_save_byte_identical(
+    tmp_path: Path, lang: str
+) -> None:
+    source, po = _copy_committed_catalog(tmp_path, lang)
+    baseline = po.read_text(encoding="utf-8")
+    polib.pofile(str(po)).save()
+
+    backfill_po.normalize_catalog(po, baseline)
+
+    assert po.read_bytes() == source.read_bytes()
+
+
+def test_process_batches_on_ja_only_changes_the_filled_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, po = _copy_committed_catalog(tmp_path, "ja")
+    cat = polib.pofile(str(po))
+    target = next(
+        e
+        for e in cat
+        if e.msgstr and not e.msgid_plural and not e.obsolete and "\n" not in e.msgid
+    )
+    target.msgstr = ""
+    cat.save()
+    backfill_po.normalize_catalog(po, source.read_text(encoding="utf-8"))
+    before = po.read_text(encoding="utf-8").splitlines()
+    cat = polib.pofile(str(po))
+    monkeypatch.setattr(backfill_po, "_resilient_translate", lambda *_a: {0: "訳"})
+
+    backfill_po._process_batches(
+        [cat.find(target.msgid, msgctxt=target.msgctxt)],
+        index={},
+        lang="ja",
+        batch_size=50,
+        model="claude-test",
+        dry_run=False,
+        mark_fuzzy=True,
+        cat=cat,
+        po_path=po,
+    )
+
+    after = po.read_text(encoding="utf-8").splitlines()
+    diff = list(difflib.ndiff(before, after))
+    removed = [line[2:] for line in diff if line.startswith("- ")]
+    added = [line[2:] for line in diff if line.startswith("+ ")]
+    assert removed == ['msgstr ""']
+    assert added[-1] == 'msgstr "訳"'
+    assert "# Machine-translated via backfill_po.py (claude-test) [no refs]" in added
+    assert len(added) <= 4
 
 
 def test_process_batches_save_only_changes_the_filled_entry(
