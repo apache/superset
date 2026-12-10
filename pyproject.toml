@@ -619,6 +619,7 @@ authorized_licenses = [
     "bsd",
     "bsd-2-clause",
     "bsd-3-clause",
+    "isc",
     "isc license (iscl)",
     "isc license",
     "mit",

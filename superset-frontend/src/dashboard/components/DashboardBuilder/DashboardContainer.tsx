@@ -29,6 +29,7 @@ import {
   useState,
 } from 'react';
 import { useDispatch, useSelector, shallowEqual } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import { createSelector } from '@reduxjs/toolkit';
 import { isEqual } from 'lodash-es';
 import {
@@ -141,7 +142,7 @@ const useRenderedChartIds = () => {
 const TOP_OF_PAGE_RANGE = 220;
 
 const DashboardContainer: FC<DashboardContainerProps> = ({ topLevelTabs }) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
 
   const dashboardLayout = useSelector<RootState, DashboardLayout>(
     state => state.dashboardLayout.present,
