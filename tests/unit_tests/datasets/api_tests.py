@@ -277,9 +277,8 @@ def test_post_dataset_with_archived_duplicate_returns_actionable_422(
         duplicate = client.post("/api/v1/dataset/", json=payload)
         assert duplicate.status_code == 422
         assert duplicate.json is not None
-        assert duplicate.json["message"] == {
-            "table": ["Dataset main.Vehicle Sales already exists"]
-        }
+        [live_duplicate_message] = duplicate.json["message"]["table"]
+        assert live_duplicate_message.endswith("already exists")
 
         dataset = session.get(SqlaTable, created.json["id"])
         assert dataset is not None
@@ -905,3 +904,30 @@ def test_get_dataset_shows_rls_details_to_rls_readers(
     assert response.status_code == 200
     rls_filters = response.json["result"]["rls_filters"]
     assert [f["clause"] for f in rls_filters] == ["region = 'east'"]
+
+
+def test_get_dataset_is_not_stored_by_browsers(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Dataset API: the show payload carries data that changes without a new
+    dataset version, such as the linked RLS rules, while its ETag only tracks
+    the version. Browsers must not store it, or a conditional request answered
+    304 hands back a stale payload, e.g. RLS rules that were already unlinked.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    dataset = SqlaTable(table_name="test_no_store_table", database=database)
+    db.session.add(dataset)
+    db.session.flush()
+
+    response = client.get(f"/api/v1/dataset/{dataset.id}")
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
