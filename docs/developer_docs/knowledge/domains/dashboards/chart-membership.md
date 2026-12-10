@@ -18,6 +18,8 @@ evidence:
     symbol: SupersetSecurityManager.has_promiscuous_dashboard_access
   - path: superset/daos/dashboard.py
     symbol: DashboardDAO.copy_dashboard
+  - path: superset/daos/dashboard.py
+    symbol: _raise_for_unreadable_copy_content
   - path: tests/unit_tests/dao/dashboard_test.py
     symbol: test_set_dash_metadata_unreadable_chart_saves_like_a_missing_one
   - path: tests/unit_tests/dao/dashboard_test.py
@@ -56,6 +58,8 @@ A dashboard's charts are the rows of the `dashboard_slices` table. When `Dashboa
 - A chart that the layout adds becomes a member only if it is already a member, the caller is an admin, or the caller can read it (`security_manager.can_access_chart`). When a copy duplicates charts, the new clones also count as allowed.
 - When the layout adds a chart that is neither a member nor a new clone of the copy being saved, and the caller cannot read that chart, the chart stays unlinked and its tile is saved as the missing-chart placeholder, exactly like the tile of a chart that does not exist.
 - A soft-deleted member stays a member, even when the layout omits it.
+
+`DashboardDAO.copy_dashboard` refuses a copy whose layout carries a live source chart that the caller cannot read.
 
 ## Rationale
 

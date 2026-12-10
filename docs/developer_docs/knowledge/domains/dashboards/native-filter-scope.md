@@ -11,6 +11,8 @@ evidence:
     symbol: derive_json_metadata
   - path: superset/dashboards/filter_scope.py
     symbol: get_chart_ids_in_scope
+  - path: superset/dashboards/filter_scope.py
+    symbol: _derive_cross_filter_scopes
   - path: superset/dashboards/api.py
     symbol: DashboardRestApi.get
   - path: superset-frontend/src/dashboard/components/DashboardBuilder/DashboardContainer.tsx
@@ -48,7 +50,7 @@ under the License.
 
 ## Statement
 
-Each filter in `json_metadata.native_filter_configuration` has a `scope` with a `rootPath` of layout components and a list of `excluded` chart ids. That `scope`, read against the layout, is the authoritative scope. The `chartsInScope` and `tabsInScope` fields on the filter, and the `chartsInScope` lists in `chart_configuration` and `global_chart_configuration`, are caches derived from it. The caches are written when a dashboard is saved. Import, export, and a copy that duplicates charts carry the caches over with their chart ids translated, and none of them derives the caches again from the layout.
+Each filter in `json_metadata.native_filter_configuration` has a `scope` with a `rootPath` of layout components and a list of `excluded` chart ids. That `scope`, read against the layout, is the authoritative scope. The `chartsInScope` and `tabsInScope` fields on a native filter are caches derived from that filter's scope. The `chartsInScope` lists in `chart_configuration` and `global_chart_configuration` are caches too, each derived from its own cross-filter scope: the global list from `global_chart_configuration.scope`, and each chart's list from its `crossFilters.scope`, or from the global list when it has none. The caches are written when a dashboard is saved. Import, export, and a copy that duplicates charts carry the caches over with their chart ids translated, and none of them derives the caches again from the layout.
 
 The dashboard page and `GET /api/v1/dashboard/<id_or_slug>` compute the chart lists instead of trusting the stored caches. `DashboardContainer` runs `calculateScopes` against the live layout and writes the result to the `nativeFilters` slice. The API passes `json_metadata` through `derive_json_metadata` in `superset/dashboards/filter_scope.py`.
 
