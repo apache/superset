@@ -322,8 +322,12 @@ jobs need to run without interruption.
 
 The executor accepts modeled relational queries, including read-only CTEs and
 set operations. It rejects writes, unrecognized syntax and opaque function
-calls. Use a read-only warehouse role to enforce privileges on the objects
-behind a query, including views.
+calls. This check uses the statement text. On some engines, the database can
+resolve a column reference or an overloaded function name to a user-defined
+routine. Connect with a read-only warehouse role so the database enforces
+read-only access to tables and views. Limit the role's `EXECUTE` privilege to
+routines that are safe for it to call, since `SECURITY DEFINER` functions run
+with their owner's privileges.
 
 ### Row-Level Security (RLS)
 
