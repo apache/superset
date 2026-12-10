@@ -341,6 +341,18 @@ export default function CanvasGrid({
    * recoloured and then nudged is still a chart whose numbers changed, and
    * marking it "Moved" would hide that. Within a kind the newest wins, and
    * the list arrives newest first.
+   *
+   * The innermost widget wins a shared corner, as its handles already do
+   * (see `stepsAside`). A container with no chrome of its own begins where
+   * its first row of children does, so a child in that row reaching its last
+   * column wears its mark in the same corner the container wears its own --
+   * two marks a reader cannot tell apart, side by side, reading as one
+   * widget labelled twice. That child's handles step aside far enough to
+   * clear the container's handles but not its mark, so hovering it paints
+   * them over the container's mark as well. Dropping the outer one leaves the
+   * corner saying what it already said; the banner still lists the
+   * container's own change, which is where a change that cannot be seen on
+   * the canvas is named.
    */
   const marks = useMemo(() => {
     const found: Record<string, DraftChange['kind']> = {};
@@ -349,8 +361,36 @@ export default function CanvasGrid({
       if (held && (CONTENT.has(held) || !CONTENT.has(kind))) return;
       found[nodeId] = kind;
     });
+    /** Whether this node is drawn with a mark of its own at all. */
+    const wearsMark = (nodeId: string) =>
+      found[nodeId] !== undefined &&
+      found[nodeId] !== 'removed' &&
+      !removed.has(nodeId) &&
+      definition.nodes[nodeId] !== undefined;
+    // Read off `found` as it stands, then drop: a container whose own mark
+    // goes must still count towards its container's corner, which a chain of
+    // containers sharing one corner otherwise leaves marked twice over.
+    Object.keys(found)
+      .filter(nodeId => {
+        const containerColumns = gridColumns[nodeId];
+        if (containerColumns === undefined) return false;
+        const children =
+          childOrder?.[nodeId] ?? definition.nodes[nodeId]?.children ?? [];
+        return children.some(child => {
+          const placed = fitted[child];
+          return (
+            wearsMark(child) &&
+            placed !== undefined &&
+            placed.row === 1 &&
+            placed.col + placed.colSpan - 1 === containerColumns
+          );
+        });
+      })
+      .forEach(nodeId => {
+        delete found[nodeId];
+      });
     return found;
-  }, [changes]);
+  }, [changes, childOrder, definition.nodes, fitted, gridColumns, removed]);
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),

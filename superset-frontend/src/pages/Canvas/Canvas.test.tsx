@@ -140,6 +140,24 @@ test('reloads the definition when this canvas changes', async () => {
   expect(fetchMock.callHistory.calls(definitionEndpoint)).toHaveLength(2);
 });
 
+test('a canvas still loading spins in the middle of the page', async () => {
+  // A definition request that never settles, so the page stays on its
+  // loading state: the spinner is placed by the page, not by whichever
+  // ancestor happens to be positioned above it.
+  fetchMock.get(definitionEndpoint, () => new Promise(() => {}));
+
+  render(<CanvasPage />, { useRedux: true, useRouter: true });
+
+  const box = (await screen.findByTestId('loading-indicator'))
+    .parentElement as HTMLElement;
+  const style = getComputedStyle(box);
+
+  expect(style.display).toBe('flex');
+  expect(style.alignItems).toBe('center');
+  expect(style.justifyContent).toBe('center');
+  expect(style.flex).toContain('1');
+});
+
 test('explains when the canvas cannot be opened', async () => {
   fetchMock.get(definitionEndpoint, 404);
 
