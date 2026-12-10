@@ -24,6 +24,7 @@ from typing import IO, Optional
 from zipfile import BadZipFile, ZipFile
 
 import nh3
+from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app
 from flask_babel import gettext as __
 from pytz import timezone
@@ -477,5 +478,7 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
             raise NotificationError(
                 ";".join([error.message for error in ex.errors])
             ) from ex
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as ex:
             raise NotificationError(str(ex)) from ex

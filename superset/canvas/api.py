@@ -1163,6 +1163,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                       type: array
                       items:
                         type: object
+                        required: [datasetId, column]
+                        oneOf:
+                          - required: [values]
+                          - required: [timeRange]
                         properties:
                           datasetId:
                             type: integer
@@ -1171,6 +1175,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                           values:
                             type: array
                             items: {}
+                          timeRange:
+                            type: string
           responses:
             200:
               description: The placement's datasets

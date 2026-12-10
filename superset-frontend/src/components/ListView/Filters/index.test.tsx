@@ -468,7 +468,202 @@ test('numerical_range onClear calls updateFilterValue with undefined directly', 
   expect(updateFilterValue).toHaveBeenCalledWith(0, undefined);
 });
 
-test('renders only the first search filter when multiple search filters are configured', () => {
+const globalSearch = {
+  Header: 'Search',
+  key: 'search',
+  id: 'username',
+  input: 'search' as const,
+  operator: ListViewFilterOperator.UserAllText,
+  placeholder: 'Search users',
+  toolTipDescription: 'Searches first name, last name, username and email',
+};
+
+const emailFilter = {
+  Header: 'Email',
+  key: 'email',
+  id: 'email',
+  input: 'text' as const,
+  operator: ListViewFilterOperator.Contains,
+};
+
+const dashboardIdFilter = {
+  Header: 'Dashboard Id',
+  key: 'dashboard_id',
+  id: 'dashboard_id',
+  input: 'text' as const,
+  operator: ListViewFilterOperator.Equals,
+};
+
+test('global search renders inline with its placeholder, name and scope', async () => {
+  render(
+    <UIFilters
+      filters={[emailFilter, globalSearch]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  const input = screen.getByRole('textbox', { name: 'Search' });
+  expect(input).toHaveAttribute('placeholder', 'Search users');
+  // The global search leads the bar even when declared after a pill.
+  expect(
+    input.compareDocumentPosition(
+      screen.getByRole('button', { name: 'Email' }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  await userEvent.hover(screen.getByTestId('info-tooltip-icon'));
+  expect(
+    await screen.findByText(
+      'Searches first name, last name, username and email',
+    ),
+  ).toBeInTheDocument();
+});
+
+test('global search edits a numeric value restored from the URL as text', async () => {
+  render(
+    <UIFilters
+      filters={[globalSearch]}
+      internalFilters={[
+        { id: 'username', operator: 'user_all_text', value: 123 },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  const input = screen.getByRole('textbox', { name: 'Search' });
+  expect(input).toHaveValue('123');
+  await userEvent.type(input, '{Enter}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '123');
+});
+
+test('a list without a search filter renders no search box, only labelled pills', () => {
+  render(
+    <UIFilters
+      filters={[dashboardIdFilter, emailFilter]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  expect(screen.queryByTestId('filters-search')).not.toBeInTheDocument();
+  const pills = screen.getAllByTestId('compact-filter-pill');
+  expect(pills.map(pill => pill.textContent)).toEqual([
+    'Dashboard Id',
+    'Email',
+  ]);
+  pills.forEach(pill =>
+    expect(pill).toHaveAttribute('aria-haspopup', 'dialog'),
+  );
+});
+
+test('text pill opens a focused input for its field and submits on Enter', async () => {
+  render(
+    <UIFilters
+      filters={[globalSearch, emailFilter]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Email' }));
+  const input = await screen.findByRole('textbox', { name: 'Email' });
+  await waitFor(() => expect(input).toHaveFocus());
+
+  await userEvent.type(input, ' jane@example.com {Enter}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(1, 'jane@example.com');
+  expect(mockUpdateFilterValue).not.toHaveBeenCalledWith(0, expect.anything());
+});
+
+test('text pill commits the typed value when Apply is clicked', async () => {
+  render(
+    <UIFilters
+      filters={[dashboardIdFilter]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Dashboard Id' }));
+  await userEvent.type(
+    await screen.findByRole('textbox', { name: 'Dashboard Id' }),
+    '42',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '42');
+});
+
+test('text pill shows its active value, including a numeric one restored from the URL', async () => {
+  render(
+    <UIFilters
+      filters={[dashboardIdFilter, emailFilter]}
+      internalFilters={[
+        { id: 'dashboard_id', operator: 'eq', value: 42 },
+        { id: 'email', operator: 'ct', value: undefined },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  expect(
+    screen.getByRole('button', { name: /clear dashboard id filter/i }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /clear email filter/i }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Dashboard Id' }));
+  const input = await screen.findByRole('textbox', { name: 'Dashboard Id' });
+  expect(input).toHaveValue('42');
+
+  await userEvent.type(input, '{Enter}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '42');
+});
+
+test('clearing a text pill leaves the global search untouched', async () => {
+  render(
+    <UIFilters
+      filters={[globalSearch, emailFilter]}
+      internalFilters={[
+        { id: 'username', operator: 'user_all_text', value: 'smith' },
+        { id: 'email', operator: 'ct', value: 'example.com' },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: /clear email filter/i }),
+  );
+
+  expect(mockUpdateFilterValue).toHaveBeenCalledTimes(1);
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(1, undefined);
+  expect(screen.getByRole('textbox', { name: 'Search' })).toHaveValue('smith');
+});
+
+test('clearing the global search leaves the field filters untouched', async () => {
+  render(
+    <UIFilters
+      filters={[globalSearch, emailFilter]}
+      internalFilters={[
+        { id: 'username', operator: 'user_all_text', value: 'smith' },
+        { id: 'email', operator: 'ct', value: 'example.com' },
+      ]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.clear(screen.getByRole('textbox', { name: 'Search' }));
+
+  expect(mockUpdateFilterValue).toHaveBeenCalledTimes(1);
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, '');
+  expect(
+    screen.getByRole('button', { name: /clear email filter/i }),
+  ).toBeInTheDocument();
+});
+
+test('a second search filter renders as a pill instead of being dropped', async () => {
   const filters = [
     {
       Header: 'Name',
@@ -484,7 +679,6 @@ test('renders only the first search filter when multiple search filters are conf
       id: 'description',
       input: 'search' as const,
       operator: ListViewFilterOperator.Contains,
-      // No inputName - should use id
     },
   ];
 
@@ -496,8 +690,78 @@ test('renders only the first search filter when multiple search filters are conf
     />,
   );
 
-  // Only the first search filter renders — one search box per page
   const inputs = screen.getAllByTestId('filters-search') as HTMLInputElement[];
   expect(inputs).toHaveLength(1);
   expect(inputs[0].name).toBe('filter_name_search');
+
+  await userEvent.click(screen.getByRole('button', { name: 'Description' }));
+  const description = await screen.findByRole('textbox', {
+    name: 'Description',
+  });
+  expect(description).toHaveAttribute('name', 'description');
+  await userEvent.type(description, 'smith{Enter}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(1, 'smith');
+});
+
+test('a multiple select filter applies once, when its panel closes', async () => {
+  render(
+    <UIFilters
+      filters={[
+        {
+          Header: 'Tag',
+          key: 'tag',
+          id: 'tags',
+          input: 'select' as const,
+          selectMode: 'multiple' as const,
+          operator: ListViewFilterOperator.Contains,
+          selects: [
+            { label: 'finance', value: 1 },
+            { label: 'weekly', value: 2 },
+          ],
+        },
+      ]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+  const pill = screen.getByTestId('compact-filter-pill');
+
+  await userEvent.click(pill);
+  await userEvent.click(await screen.findByText('finance'));
+  await userEvent.click(screen.getByText('weekly'));
+  expect(mockUpdateFilterValue).not.toHaveBeenCalled();
+
+  await userEvent.click(pill);
+  expect(mockUpdateFilterValue).toHaveBeenCalledTimes(1);
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
+    { label: 'finance', value: 1 },
+    { label: 'weekly', value: 2 },
+  ]);
+});
+
+test('a multiple select filter applies the picks when Escape closes it', async () => {
+  render(
+    <UIFilters
+      filters={[
+        {
+          Header: 'Tag',
+          key: 'tag',
+          id: 'tags',
+          input: 'select' as const,
+          selectMode: 'multiple' as const,
+          operator: ListViewFilterOperator.Contains,
+          selects: [{ label: 'finance', value: 1 }],
+        },
+      ]}
+      internalFilters={[]}
+      updateFilterValue={mockUpdateFilterValue}
+    />,
+  );
+
+  await userEvent.click(screen.getByTestId('compact-filter-pill'));
+  await userEvent.click(await screen.findByText('finance'));
+  await userEvent.keyboard('{Escape}');
+  expect(mockUpdateFilterValue).toHaveBeenCalledWith(0, [
+    { label: 'finance', value: 1 },
+  ]);
 });
