@@ -9,6 +9,15 @@ on:
 permissions:
   contents: read
 
+# One group per branch without cancelling: the running report always
+# finishes, and GitHub keeps only the newest pending run, so commits that
+# merged while the queue was backed up collapse into one run. The report
+# scans the tree at the pushed commit, so the surviving run covers the
+# replaced pushes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   generate-foss-report:
     runs-on: ubuntu-slim
