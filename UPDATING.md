@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [43536](https://github.com/apache/superset/pull/43536): The Settings > Info
+  profile page (`/user_info/`) is gated by `can_userinfo` on `UserInfo`
+  instead of `can_read` on `user`, so Alpha and Gamma users can open it.
+  `superset init` grants the new permission to the built-in roles, and the
+  `f3aeb46c8210` migration adds it to any custom role that held `can_read` on
+  `user`; the old permission is not removed. Role definitions managed outside
+  Superset (scripts, exported roles) should grant `can_userinfo` on `UserInfo`
+  for profile access.
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
