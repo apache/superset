@@ -677,7 +677,12 @@ test('explains that only successful runs count toward consecutive runs', async (
     useRedux: true,
   });
   await userEvent.click(screen.getByTestId('alert-condition-panel'));
-  await userEvent.hover(screen.getByTestId('info-tooltip-icon'));
+  const consecutiveRunsLabel = screen.getByText('Consecutive runs');
+  await userEvent.hover(
+    within(consecutiveRunsLabel.parentElement as HTMLElement).getByTestId(
+      'info-tooltip-icon',
+    ),
+  );
 
   expect(
     await screen.findByText(
