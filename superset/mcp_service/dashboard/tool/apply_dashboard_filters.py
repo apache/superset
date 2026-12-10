@@ -300,11 +300,17 @@ def _column_values(
     authorizes the dataset before this runs. Searches are cached too, under
     the API's short search-term timeout.
 
-    If a complete cached list lacks an expected selection, refresh it once
-    before establishing absence. With no expected selections, reuse the cache;
-    ``force`` explicitly bypasses the cached read.
+    If a complete cached list lacks an expected selection, refresh it at most
+    once per short cache window before establishing absence. If that refresh
+    fails, retain the cached evidence. With no expected selections, reuse the
+    cache; ``force`` explicitly bypasses the cached read.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import (
+        _column_values_cache_key,
+        cache_manager,
+        get_cached_column_values,
+        SEARCH_CACHE_TIMEOUT,
+    )
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
@@ -332,7 +338,32 @@ def _column_values(
         and complete
         and any(_match_value(value, candidates) is _NOT_FOUND for value in expected)
     ):
-        return _column_values(dataset, column, search, expected=expected, force=True)
+        # Use the full value-query key so refresh budgets share its identity,
+        # RLS and search partitions. Failed refreshes consume the budget too.
+        refresh_key = "col_values_refreshed:" + _column_values_cache_key(
+            dataset,
+            {
+                "col": column,
+                "limit": limit,
+                "denorm": not dataset.normalize_columns,
+                "elements": False,
+                "q": search or None,
+            },
+        )
+        try:
+            if cache_manager.data_cache.get(refresh_key) is None:
+                cache_manager.data_cache.set(
+                    refresh_key, True, timeout=SEARCH_CACHE_TIMEOUT
+                )
+                return _column_values(dataset, column, search, force=True)
+        except Exception:  # noqa: BLE001 pylint: disable=broad-except
+            # A failed optional refresh does not invalidate a complete list.
+            # Initial reads retain their existing exception handling.
+            logger.warning(
+                "Could not refresh values of column %s; using cached values",
+                column,
+                exc_info=True,
+            )
     return candidates, complete
 
 

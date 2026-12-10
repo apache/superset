@@ -367,7 +367,9 @@ def test_column_values_cache_key_tracks_oauth_identity(
         "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
     )
     query = {"col": "region", "limit": 100, "q": None}
-    g.user = SimpleNamespace(id=101)
+    mocker.patch.object(
+        g._get_current_object(), "user", SimpleNamespace(id=101), create=True
+    )
     first = _column_values_cache_key(datasource, query)
     assert _column_values_cache_key(datasource, dict(query)) == first
     g.user = SimpleNamespace(id=102)

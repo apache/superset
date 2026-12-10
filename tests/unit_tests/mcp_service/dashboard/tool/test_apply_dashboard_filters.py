@@ -4382,7 +4382,8 @@ async def test_cached_values_are_not_shared_across_different_rls(
         assert "Available values: 'APAC' (1 in total)." in data["error"]
     # One query per RLS scope, plus a refresh before repeating a cached denial.
     assert dataset.values_for_column.call_count == 4
-    assert len(data_cache.entries) == 3
+    # Refresh markers are separate from the three RLS-partitioned value lists.
+    assert sum(key.startswith("col_values:") for key in data_cache.entries) == 3
 
 
 @pytest.mark.asyncio
@@ -4815,3 +4816,84 @@ def test_column_values_cache_miss_does_not_retry(data_cache: _FakeDataCache) -> 
     dataset = _mock_values_dataset(["APAC"])
     assert _column_values(dataset, "region", expected=["EMEA"]) == (["APAC"], True)
     dataset.values_for_column.assert_called_once()
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.asyncio
+async def test_repeated_invalid_selection_refreshes_once_per_window(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool
+) -> None:
+    """Repeated typos reuse a complete denial, including narrowed searches."""
+    dataset = _mock_values_dataset(["APAC"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=1 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="LATAM"), [], timeout=60)
+        for _ in range(5):
+            data = await _apply_region(mcp_server, ["LATAM"], dataset, {})
+            assert "has no value 'LATAM'" in data["error"]
+    assert dataset.values_for_column.call_count == 1
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.parametrize("oauth", [False, True])
+@pytest.mark.asyncio
+async def test_failed_refresh_preserves_cached_denial(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool, oauth: bool
+) -> None:
+    """An optional refresh failure cannot discard a complete cached denial."""
+    from superset.exceptions import OAuth2RedirectError
+
+    dataset = _mock_values_dataset(["APAC"])
+    dataset.values_for_column.side_effect = (
+        OAuth2RedirectError("https://example.invalid", "tab", "https://example.invalid")
+        if oauth
+        else RuntimeError("offline")
+    )
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=1 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="LATAM"), [], timeout=60)
+        for _ in range(2):
+            data = await _apply_region(mcp_server, ["LATAM"], dataset, {})
+            assert "has no value 'LATAM'" in data["error"]
+    assert dataset.values_for_column.call_count == 1
+
+
+def test_column_values_refresh_window_expires(data_cache: _FakeDataCache) -> None:
+    """The refresh marker uses the search TTL and permits a later retry."""
+    from superset.datasource.api import SEARCH_CACHE_TIMEOUT
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+    for _ in range(2):
+        assert _column_values(dataset, "region", expected=["LATAM"]) == (["APAC"], True)
+    assert dataset.values_for_column.call_count == 1
+    marker = "col_values_refreshed:" + _column_values_key(dataset)
+    assert data_cache.timeouts[marker] == SEARCH_CACHE_TIMEOUT
+    del data_cache.entries[marker]  # Simulate expiration without a wall-clock sleep.
+    assert _column_values(dataset, "region", expected=["LATAM"]) == (["APAC"], True)
+    assert dataset.values_for_column.call_count == 2
+
+
+def test_column_values_initial_oauth_error_is_not_swallowed(
+    data_cache: _FakeDataCache,
+) -> None:
+    """Only optional refresh errors fall back; a first-read OAuth error propagates."""
+    from superset.exceptions import OAuth2RedirectError
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    error = OAuth2RedirectError(
+        "https://example.invalid", "tab", "https://example.invalid"
+    )
+    dataset.values_for_column.side_effect = error
+    with pytest.raises(OAuth2RedirectError) as raised:
+        _column_values(dataset, "region", expected=["LATAM"])
+    assert raised.value is error
+    assert not data_cache.entries
