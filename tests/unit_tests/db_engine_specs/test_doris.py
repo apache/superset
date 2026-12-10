@@ -42,6 +42,70 @@ from tests.common.assert_utils import assert_called_once_with_text
 from tests.unit_tests.db_engine_specs.utils import assert_column_spec
 
 
+@pytest.mark.parametrize("aggregate", ["STDDEV_SAMP", "VAR_SAMP"])
+def test_extended_sample_aggregation(aggregate: str) -> None:
+    """Use the non-NULL count to guard undefined sample statistics."""
+    from sqlalchemy import column
+    from sqlalchemy.dialects.mysql import dialect
+
+    from superset.db_engine_specs.doris import DorisEngineSpec
+
+    factory = DorisEngineSpec.get_extended_aggregation_func(aggregate)
+    assert factory is not None
+    expression = factory(column("sales amount"))
+    assert str(
+        expression.compile(dialect=dialect(), compile_kwargs={"literal_binds": True})
+    ) == (
+        "CASE WHEN (count(`sales amount`) < 2) THEN NULL "
+        f"ELSE {aggregate.lower()}(`sales amount`) END"
+    )
+
+
+def test_median_remains_unsupported() -> None:
+    """Do not enable an aggregate that was not verified for Doris."""
+    from superset.db_engine_specs.doris import DorisEngineSpec
+
+    assert DorisEngineSpec.get_extended_aggregation_func("MEDIAN") is None
+
+
+@pytest.mark.parametrize("aggregate", ["STDDEV_SAMP", "VAR_SAMP"])
+def test_adhoc_sample_metric(aggregate: str, mocker: MockerFixture) -> None:
+    """The Explore SIMPLE metric path must use the guarded Doris expression."""
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy.dialects.mysql import dialect
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.models.core import Database
+
+    mocker.patch.object(
+        Database,
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=DorisEngineSpec,
+    )
+    table = SqlaTable(
+        database=Database(database_name="doris", sqlalchemy_uri="mysql://u:p@h/d"),
+        table_name="sales",
+        columns=[TableColumn(column_name="amount")],
+    )
+    expression = table.adhoc_metric_to_sqla(
+        {
+            "expressionType": "SIMPLE",
+            "column": {"column_name": "amount"},
+            "aggregate": aggregate,
+            "label": aggregate,
+        },
+        {},
+    )
+    assert str(
+        expression.compile(dialect=dialect(), compile_kwargs={"literal_binds": True})
+    ) == (
+        f"CASE WHEN (count(amount) < 2) THEN NULL ELSE {aggregate.lower()}(amount) END"
+    )
+
+
 @pytest.mark.parametrize(
     "native_type,sqla_type,attrs,generic_type,is_dttm",
     [
