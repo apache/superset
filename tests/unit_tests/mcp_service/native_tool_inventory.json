@@ -650,11 +650,11 @@
       "compact_description_chars": 260,
       "description_chars": 1668,
       "entry_bytes": {
-        "structured": 9585,
+        "structured": 9716,
         "text_only": 2934
       },
       "input_schema_bytes": 978,
-      "output_schema_bytes": 6635
+      "output_schema_bytes": 6766
     },
     "get_database_info": {
       "annotations": {
@@ -1288,12 +1288,12 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 190,
-      "description_chars": 1456,
+      "description_chars": 1662,
       "entry_bytes": {
-        "structured": 11826,
-        "text_only": 9865
+        "structured": 12185,
+        "text_only": 10224
       },
-      "input_schema_bytes": 8022,
+      "input_schema_bytes": 8172,
       "output_schema_bytes": 1945
     },
     "manage_dashboard_owners": {
@@ -1352,13 +1352,13 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 126,
-      "description_chars": 1293,
+      "description_chars": 1883,
       "entry_bytes": {
-        "structured": 6001,
-        "text_only": 3440
+        "structured": 6780,
+        "text_only": 4088
       },
-      "input_schema_bytes": 1829,
-      "output_schema_bytes": 2545
+      "input_schema_bytes": 1879,
+      "output_schema_bytes": 2676
     },
     "open_sql_lab_with_context": {
       "annotations": {
@@ -1603,12 +1603,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 668323,
-      "text_only": 275001
+      "structured": 669592,
+      "text_only": 276008
     },
     "compact_catalog_bytes": {
-      "structured": 598367,
-      "text_only": 205045
+      "structured": 598829,
+      "text_only": 205245
     },
     "largest_entry": {
       "structured": {

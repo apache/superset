@@ -453,7 +453,8 @@ or move existing components; use `move_dashboard_component` for those operations
 
 `get_dashboard_layout` includes a `components` list of every rendered `CHART`,
 `MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
-nearest tab and row, row index, enclosing column ID, direct parent and
+nearest tab and row, row index within that row's parent (which may be a column),
+enclosing column ID, direct parent and
 `column_index`, stored width/height, and markdown source or header text.
 Unsized bands have null width/height. The reserved dashboard-title `HEADER_ID`
 is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
@@ -476,15 +477,23 @@ A `placement` selects `target_tab` by ID or label (`GRID_ID` for a reachable
 untabbed grid), `row` by existing ROW/COLUMN ID or zero-based tab/grid child
 index, and `column` by zero-based insertion index within that container.
 Indices refer to the destination **after removing the moved component**.
-A row index equal to the container's child count creates a new row; omit row
-to append a new row. For bands, an integer row inserts a band at that index.
+An integer `row` always inserts a **new ROW** at that tab/grid child index for
+charts and markdown; use a ROW/COLUMN ID to join an existing container. Omit
+`row` to append a new row. For bands, an integer `row` inserts a band at that
+index; `column` alone selects the band index when `row` is omitted. Do not
+combine an integer `row` with `column` for bands. Discovery `row_index` is local
+to the nearest row's parent, not necessarily the tab/grid; use `row_id` to
+address a row nested in a column.
 Alternatively, `beside` selects an existing chart or tile layout ID; insertion
 is after it unless `before=true`. A supplied target tab must match the selected
 row or beside component. Nested containers can be selected by their ROW/COLUMN
 IDs. Charts and markdown tiles support optional width/height changes; a move
-that overflows its row or enclosing column is rejected without a write.
+that overflows its row or enclosing column is rejected without a write. Width
+checks use the frontend's four-column default for charts and markdown with no
+stored width, and accept legacy integer-string widths.
 Headers/dividers cannot be resized or inserted into a ROW: beside a chart,
-they are inserted next to its containing row instead.
+they are inserted next to its containing row instead. Charts or markdown
+placed beside a band in a TAB/GRID get a new ROW next to that band.
 
 Each `manage_dashboard_markdown` add spec also accepts this same `placement`,
 for example:
@@ -502,6 +511,8 @@ remains supported but must not conflict with `placement.target_tab`.
 Moves require Dashboard write permission and editorship, and externally managed
 dashboards refuse changes. Chart definitions and dashboard chart associations
 are not changed; empty source ROW/COLUMN wrappers are pruned, retaining tabs.
+Concurrent layout edits are **last-write-wins** with no optimistic locking;
+avoid simultaneous edits from the UI and MCP clients.
 
 ### SQL
 

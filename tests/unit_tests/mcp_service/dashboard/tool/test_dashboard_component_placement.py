@@ -641,3 +641,256 @@ async def test_read_malformed_component_metadata(mcp_server: FastMCP) -> None:
     assert component["width"] is None
     assert component["height"] is None
     assert component["tab_name"] is None
+
+
+@pytest.mark.parametrize("tabs", [False, True])
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("anchor", ["HEADER-existing1", "DIVIDER-existing1"])
+@pytest.mark.parametrize("component_id", ["CHART-1", "MARKDOWN-existing1"])
+def test_tile_beside_band_has_row(
+    tabs: bool, before: bool, anchor: str, component_id: str
+) -> None:
+    """Tiles beside grid/tab bands get their own row at the anchor position."""
+    from superset.mcp_service.dashboard.layout_placement import (
+        find_parent_key,
+        place_layout_component,
+    )
+    from superset.mcp_service.dashboard.schemas import DashboardComponentPlacement
+
+    layout = _layout(tabs=tabs)
+    place_layout_component(
+        layout, component_id, DashboardComponentPlacement(beside=anchor, before=before)
+    )
+    parent = find_parent_key(layout, component_id)
+    assert parent is not None
+    assert layout[parent]["type"] == "ROW"
+    children = layout["TAB-a" if tabs else "GRID_ID"]["children"]
+    assert children.index(parent) == children.index(anchor) + (-1 if before else 1)
+    assert validate_dashboard_layout(layout, {10}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
+)
+@pytest.mark.parametrize("tabs", [False, True])
+@pytest.mark.parametrize("placement", [{"beside": "HEADER-existing1"}, {"row": 1}])
+async def test_tool_inserts_tile_row(
+    mcp_server: FastMCP, tool: str, tabs: bool, placement: dict[str, Any]
+) -> None:
+    """Move and add both wrap tiles and support new rows between existing bands."""
+    layout = _layout(tabs=tabs)
+    dashboard = _mock_dashboard(layout=layout)
+    request: dict[str, Any] = {"dashboard_id": 1}
+    if tool == "move_dashboard_component":
+        request.update(component_id="CHART-1", placement=placement)
+    else:
+        request["add"] = [
+            {"component_type": "markdown", "code": "Note", "placement": placement}
+        ]
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(mcp_server, tool, request)
+    assert data["error"] is None
+    saved = json.loads(dashboard.position_json)
+    component_id = (
+        "CHART-1"
+        if tool == "move_dashboard_component"
+        else data["added_component_ids"][0]
+    )
+    parent = saved[component_id]["parents"][-1]
+    assert saved[parent]["type"] == "ROW"
+    assert saved[parent]["children"] == [component_id]
+    children = saved["TAB-a" if tabs else "GRID_ID"]["children"]
+    index = children.index("HEADER-existing1") + 1 if "beside" in placement else 1
+    assert children[index] == parent
+    assert validate_dashboard_layout(saved, {10}) is None
+    session.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("component_id", ["CHART-1", "MARKDOWN-existing1"])
+def test_integer_row_inserts_new_row(component_id: str) -> None:
+    """Integer row inserts instead of joining the existing row at that index."""
+    from superset.mcp_service.dashboard.layout_placement import (
+        find_parent_key,
+        place_layout_component,
+    )
+    from superset.mcp_service.dashboard.schemas import DashboardComponentPlacement
+
+    layout = _layout(tabs=True)
+    place_layout_component(layout, component_id, DashboardComponentPlacement(row=0))
+    parent = find_parent_key(layout, component_id)
+    assert parent is not None
+    assert layout[parent]["children"] == [component_id]
+    assert layout["TAB-a"]["children"][0] == parent
+    assert parent not in {"ROW-existing1", "ROW-chart"}
+
+
+@pytest.mark.parametrize("component_id", ["HEADER-existing1", "DIVIDER-existing1"])
+def test_band_row_id_rejected_before_detachment(component_id: str) -> None:
+    """Band-to-row refusal is actionable and precedes mutation or validation."""
+    from copy import deepcopy
+
+    from superset.mcp_service.dashboard.layout_placement import (
+        ComponentPlacementError,
+        place_layout_component,
+    )
+    from superset.mcp_service.dashboard.schemas import DashboardComponentPlacement
+
+    layout = _layout()
+    original = deepcopy(layout)
+    with pytest.raises(
+        ComponentPlacementError, match="Headers/dividers cannot be placed in a ROW"
+    ):
+        place_layout_component(
+            layout, component_id, DashboardComponentPlacement(row="ROW-chart")
+        )
+    assert layout == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
+)
+@pytest.mark.parametrize("component_type", ["header", "divider"])
+async def test_tool_band_row_error(
+    mcp_server: FastMCP, tool: str, component_type: str
+) -> None:
+    """Both placement tools expose the early band refusal without a write."""
+    dashboard = _mock_dashboard(layout=_layout())
+    original = dashboard.position_json
+    request: dict[str, Any] = {"dashboard_id": 1}
+    if tool == "move_dashboard_component":
+        request.update(
+            component_id=f"{component_type.upper()}-existing1",
+            placement={"row": "ROW-chart"},
+        )
+    else:
+        spec: dict[str, Any] = {
+            "component_type": component_type,
+            "placement": {"row": "ROW-chart"},
+        }
+        if component_type == "header":
+            spec["text"] = "Section"
+        request["add"] = [spec]
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(mcp_server, tool, request)
+    assert "Headers/dividers cannot be placed in a ROW" in data["error"]
+    assert dashboard.position_json == original
+    session.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
+)
+@pytest.mark.parametrize("legacy_width", [None, "4"])
+async def test_tool_legacy_width_capacity(
+    mcp_server: FastMCP, tool: str, legacy_width: str | None
+) -> None:
+    """Missing tile widths consume four columns; integer strings remain usable."""
+    layout = _layout()
+    layout["CHART-1"]["meta"]["width"] = 6 if legacy_width is None else legacy_width
+    layout["MARKDOWN-existing1"]["meta"].pop("width")
+    if legacy_width is None:
+        layout["CHART-2"] = {
+            "id": "CHART-2",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 11},
+        }
+        layout["ROW-chart"]["children"].append("CHART-2")
+    dashboard = _mock_dashboard(layout=layout, chart_ids=[10, 11])
+    original = dashboard.position_json
+    request: dict[str, Any] = {"dashboard_id": 1}
+    if tool == "move_dashboard_component":
+        request.update(
+            component_id="MARKDOWN-existing1", placement={"row": "ROW-chart"}
+        )
+    else:
+        request["add"] = [
+            {
+                "component_type": "markdown",
+                "code": "Note",
+                "placement": {"row": "ROW-chart"},
+            }
+        ]
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(mcp_server, tool, request)
+    if legacy_width is None:
+        assert data["error"] is not None
+        assert "exceed available width" in data["error"]
+        assert dashboard.position_json == original
+        session.commit.assert_not_called()
+    else:
+        assert data["error"] is None
+        session.commit.assert_called_once()
+
+
+def test_placement_coordinate_documentation() -> None:
+    """Schema/tool documentation distinguishes nested read and write coordinates."""
+    from superset.mcp_service.dashboard.schemas import (
+        DashboardComponentPlacement,
+        DashboardLayoutComponent,
+    )
+    from superset.mcp_service.dashboard.tool.move_dashboard_component import (
+        move_dashboard_component,
+    )
+
+    row_description = DashboardLayoutComponent.model_fields["row_index"].description
+    assert row_description is not None
+    assert "within its parent's children" in row_description
+    column_description = DashboardComponentPlacement.model_fields["column"].description
+    assert column_description is not None
+    assert "band index" in column_description
+    assert "last-write-wins" in (move_dashboard_component.__doc__ or "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_width", [None, "4"])
+async def test_markdown_resize_legacy_width_capacity(
+    mcp_server: FastMCP, legacy_width: str | None
+) -> None:
+    """Markdown resize uses the same legacy width rules as placement."""
+    layout = _layout()
+    layout["CHART-1"]["meta"].pop("width")
+    if legacy_width is not None:
+        layout["CHART-1"]["meta"]["width"] = legacy_width
+    else:
+        layout["CHART-2"] = {
+            "id": "CHART-2",
+            "type": "CHART",
+            "children": [],
+            "meta": {"chartId": 11, "width": 6},
+        }
+        layout["ROW-chart"]["children"].append("CHART-2")
+    layout["ROW-chart"]["children"].append("MARKDOWN-existing1")
+    layout["GRID_ID"]["children"].remove("ROW-existing1")
+    del layout["ROW-existing1"]
+    dashboard = _mock_dashboard(layout=layout, chart_ids=[10, 11])
+    original = dashboard.position_json
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(
+            mcp_server,
+            "manage_dashboard_markdown",
+            {"dashboard_id": 1, "update": [{"id": "MARKDOWN-existing1", "width": 4}]},
+        )
+    if legacy_width is None:
+        assert data["error"] is not None
+        assert "available width" in data["error"]
+        assert dashboard.position_json == original
+        session.commit.assert_not_called()
+    else:
+        assert data["error"] is None
+        session.commit.assert_called_once()

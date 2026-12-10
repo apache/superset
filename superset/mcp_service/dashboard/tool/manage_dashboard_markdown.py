@@ -43,6 +43,7 @@ from superset.mcp_service.dashboard.constants import (
 )
 from superset.mcp_service.dashboard.layout_placement import (
     collect_available_tab_names,
+    component_width,
     ComponentPlacementError,
     ensure_layout_structure,
     find_next_row_position,
@@ -234,7 +235,7 @@ def _validate_markdown_width(
     if not parent or parent.get("type") != "ROW":
         return
     sibling_width = sum(
-        (layout[child_id].get("meta") or {}).get("width", 0)
+        component_width(layout, child_id)
         for child_id in parent.get("children", [])
         if child_id != component_id
     )
@@ -331,9 +332,12 @@ def manage_dashboard_markdown(  # noqa: C901
     ``target_tab`` (add only) selects which tab a component lands in by
     display name or ID; omit it for the first tab, or the grid without tabs.
     Each add spec may instead supply ``placement`` with ``target_tab``,
-    ``row`` (ROW/COLUMN ID or zero-based index), ``column`` (child index),
+    ``row`` (ROW/COLUMN ID to join, or zero-based tab/grid child index to
+    insert a new ROW for markdown or a band for headers/dividers),
+    ``column`` (child index, or band index when no row is given),
     or ``beside`` (e.g. a chart component ID). Headers/dividers remain bands;
-    they cannot share a ROW with charts. Omit placement to keep default behavior.
+    they cannot share a ROW with charts. Markdown beside a band in a TAB/GRID
+    gets a new ROW beside that band. Omit placement to keep default behavior.
 
     Example::
 

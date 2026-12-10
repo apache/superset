@@ -70,18 +70,26 @@ def move_dashboard_component(  # noqa: C901
     with target_tab (tab ID/name, or GRID_ID for untabbed content), row (an
     existing ROW/COLUMN ID or zero-based tab/grid child index), and column
     (zero-based child insertion index). Indices refer to the destination after
-    removing the component. Omit row to append a new row/band in the target tab.
+    removing the component. An integer row always inserts a new ROW for charts
+    or markdown at that tab/grid child index; use an ID to join an existing
+    ROW/COLUMN. Omit row to append a new row/band in the target tab. For bands,
+    row inserts a band, or column alone selects the band index in the tab/grid.
+    Discovery row_index is local to the nearest ROW's parent (possibly COLUMN),
+    not necessarily the tab/grid; use row_id to address a nested row.
 
     Alternatively supply placement.beside with a chart or tile component ID;
     insert after it, or before it with before=true. A supplied target_tab must
     agree with that component's tab. Headers/dividers remain bands beside the
-    chart's containing row, not children of that row. They cannot be resized.
+    chart's containing row, not children of that row. Tiles beside a band in a
+    TAB/GRID get a new ROW beside that band. Bands cannot be resized.
     Optional width/height resize charts or markdown tiles without modifying
     chart definitions or dashboard chart associations. Overflow is refused.
 
     Requires dashboard write permission and editorship. Externally managed
     dashboards refuse mutations with managed_externally=True; do not retry.
     Malformed trees and invalid destinations produce an error without a write.
+    Concurrent layout edits are last-write-wins, with no optimistic locking;
+    avoid simultaneous edits from the UI and MCP clients.
 
     Example: {"dashboard_id": 42, "component_id": "MARKDOWN-note",
               "placement": {"beside": "CHART-sales"}, "width": 4}

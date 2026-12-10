@@ -29,7 +29,11 @@ import re
 from collections import deque
 from typing import Any, Dict, TYPE_CHECKING
 
-from superset.mcp_service.dashboard.constants import generate_id, GRID_COLUMN_COUNT
+from superset.mcp_service.dashboard.constants import (
+    generate_id,
+    GRID_COLUMN_COUNT,
+    GRID_DEFAULT_CHART_WIDTH,
+)
 
 if TYPE_CHECKING:
     from superset.mcp_service.dashboard.schemas import DashboardComponentPlacement
@@ -430,11 +434,24 @@ def _placement_section(layout: Dict[str, Any], target_tab: str | None) -> str:
     return tab or "GRID_ID"
 
 
-def _component_width(
-    layout: Dict[str, Any], component_id: str, default: int = 0
+def component_width(
+    layout: Dict[str, Any], component_id: str, default: int | None = None
 ) -> int:
     """Read a grid width without allowing malformed metadata into arithmetic."""
+    if default is None:
+        default = (
+            GRID_DEFAULT_CHART_WIDTH
+            if layout[component_id]["type"] in {"CHART", "MARKDOWN"}
+            else 0
+        )
     value = (layout[component_id].get("meta") or {}).get("width", default)
+    if isinstance(value, str):
+        try:
+            value = int(value)
+        except ValueError:
+            raise ComponentPlacementError(
+                f"Component '{component_id}' has invalid width."
+            ) from None
     if type(value) is not int or not 0 <= value <= GRID_COLUMN_COUNT:
         raise ComponentPlacementError(f"Component '{component_id}' has invalid width.")
     return value
@@ -450,22 +467,37 @@ def _check_component_width(layout: Dict[str, Any], component_id: str) -> None:
         while ancestor_id:
             ancestor = layout[ancestor_id]
             if ancestor["type"] == "COLUMN":
-                capacity = min(
-                    capacity, _component_width(layout, ancestor_id, capacity)
-                )
+                capacity = min(capacity, component_width(layout, ancestor_id, capacity))
             ancestor_id = find_parent_key(layout, ancestor_id)
         if parent["type"] == "ROW":
-            width = sum(_component_width(layout, child) for child in parent["children"])
+            width = sum(component_width(layout, child) for child in parent["children"])
         else:
-            width = _component_width(layout, key)
+            width = component_width(layout, key)
             if parent["type"] == "COLUMN":
-                capacity = min(capacity, _component_width(layout, parent_id, capacity))
+                capacity = min(capacity, component_width(layout, parent_id, capacity))
         if width > capacity:
             raise ComponentPlacementError(
                 f"Components in '{parent_id}' exceed available width "
                 f"({capacity} columns)."
             )
         key = parent_id
+
+
+def _insert_empty_row(layout: Dict[str, Any], parent_id: str, index: int) -> str:
+    """Create a tile wrapper at a section's post-detachment child index."""
+    row_id = find_next_row_position(layout)
+    layout[row_id] = {
+        "id": row_id,
+        "type": "ROW",
+        "children": [],
+        "parents": [],
+        "meta": {"background": "BACKGROUND_TRANSPARENT"},
+    }
+    ensure_layout_structure(layout, row_id, parent_id)
+    children = layout[parent_id]["children"]
+    children.remove(row_id)
+    children.insert(index, row_id)
+    return row_id
 
 
 def place_layout_component(  # noqa: C901
@@ -493,6 +525,11 @@ def place_layout_component(  # noqa: C901
         destination = placement.row
         if layout.get(destination, {}).get("type") not in {"ROW", "COLUMN"}:
             raise ComponentPlacementError(f"Unknown ROW or COLUMN ID: '{destination}'.")
+        if band and layout[destination]["type"] == "ROW":
+            raise ComponentPlacementError(
+                "Headers/dividers cannot be placed in a ROW; "
+                "use beside or an integer row."
+            )
     elif placement.beside is not None:
         anchor = placement.beside
         if (
@@ -533,22 +570,8 @@ def place_layout_component(  # noqa: C901
         row_index = placement.row if isinstance(placement.row, int) else len(children)
         if row_index > len(children):
             raise ComponentPlacementError("row index exceeds destination child count.")
-        if not band and row_index < len(children):
-            destination = children[row_index]
-            if layout[destination]["type"] != "ROW":
-                raise ComponentPlacementError(
-                    "Selected row index is not a ROW; use a ROW/COLUMN ID or beside."
-                )
-        elif not band:
-            destination = find_next_row_position(layout)
-            layout[destination] = {
-                "id": destination,
-                "type": "ROW",
-                "children": [],
-                "parents": [],
-                "meta": {"background": "BACKGROUND_TRANSPARENT"},
-            }
-            ensure_layout_structure(layout, destination, section)
+        if not band:
+            destination = _insert_empty_row(layout, section, row_index)
         else:
             ensure_layout_structure(layout, component_id, section)
             layout[section]["children"].remove(component_id)
@@ -562,6 +585,14 @@ def place_layout_component(  # noqa: C901
                 layout[destination]["children"].insert(row_index, component_id)
                 _check_component_width(layout, component_id)
                 return
+    elif not band and layout[destination]["type"] in {"TAB", "GRID"}:
+        # Tiles beside a band must retain the frontend's row-wrapped shape.
+        assert anchor is not None
+        row_index = layout[destination]["children"].index(anchor) + (
+            not placement.before
+        )
+        destination = _insert_empty_row(layout, destination, row_index)
+        anchor = None
     children = layout[destination]["children"]
     index = (
         children.index(anchor) + (not placement.before) if anchor else placement.column

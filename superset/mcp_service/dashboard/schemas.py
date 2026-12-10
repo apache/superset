@@ -1990,7 +1990,11 @@ class DashboardLayoutComponent(BaseModel):
     row_id: str | None = Field(None, description="Nearest enclosing ROW ID")
     row_index: int | None = Field(
         None,
-        description="Zero-based index of the nearest ROW, or of an unwrapped band",
+        description=(
+            "Zero-based index of the nearest ROW within its parent's children "
+            "(possibly a COLUMN), or of an unwrapped band in its parent. "
+            "Not necessarily a tab/grid index; use row_id for nested placement."
+        ),
     )
     column_id: str | None = Field(None, description="Nearest enclosing COLUMN ID")
     parent_id: str | None = Field(None, description="Direct parent container ID")
@@ -3171,16 +3175,19 @@ class DashboardComponentPlacement(BaseModel):
     row: str | Annotated[int, Field(strict=True, ge=0)] | None = Field(
         None,
         description=(
-            "ROW/COLUMN ID, or zero-based child index in the target tab/grid. "
-            "An index at the end creates a row; omit to append a new row. "
-            "For headers/dividers an integer inserts a band at that index."
+            "ROW/COLUMN ID to join, or zero-based tab/grid child index. "
+            "An integer inserts a new ROW for charts/markdown or a band for "
+            "headers/dividers; omit to append."
         ),
     )
     column: int | None = Field(
         None,
         strict=True,
         ge=0,
-        description="Zero-based insertion index in row/container; default append",
+        description=(
+            "Child insertion index (default append). For headers/dividers without "
+            "row, the tab/grid band index; cannot accompany an integer row for bands."
+        ),
     )
     beside: str | None = Field(
         None,
