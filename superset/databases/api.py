@@ -179,8 +179,8 @@ def _reflection_errors(database: Any) -> tuple[type[Exception], ...]:
     Exception types a customer database can raise during table reflection.
 
     Besides ``SQLAlchemyError`` and Shillelagh's ``Error`` this includes the
-    driver's PEP 249 ``Error`` base class, since some drivers raise it directly from dialect-internal
-    reflection calls without SQLAlchemy wrapping it.
+    driver's PEP 249 ``Error`` base class, since some drivers raise it directly
+    from dialect-internal reflection calls without SQLAlchemy wrapping it.
     """
     errors: tuple[type[Exception], ...] = (SQLAlchemyError, ShillelaghError)
     try:

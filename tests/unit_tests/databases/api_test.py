@@ -4603,7 +4603,11 @@ def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
         "superset.databases.api.make_url_safe"
     ).return_value.get_dialect.return_value = dialect_cls
 
-    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError, DriverError)
+    assert _reflection_errors(mocker.MagicMock()) == (
+        SQLAlchemyError,
+        ShillelaghError,
+        DriverError,
+    )
 
     dialect_cls.import_dbapi.side_effect = ImportError
     assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError)
