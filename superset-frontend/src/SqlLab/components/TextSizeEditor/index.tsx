@@ -52,7 +52,11 @@ const TextSizeEditor = ({
   onDecreaseFontSize,
   onResetFontSize,
 }: TextSizeEditorProps) => (
-  <Container data-test="text-size-editor">
+  <Container
+    data-test="text-size-editor"
+    role="group"
+    aria-label={t('Font size')}
+  >
     {t('Font size')}
     <Tooltip title={t('Decrease')}>
       <Button
