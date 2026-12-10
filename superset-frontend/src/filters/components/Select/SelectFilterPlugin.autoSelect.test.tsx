@@ -714,3 +714,22 @@ test('a null operator uses exact matching for automatic selection', async () => 
   );
   expect(screen.getByRole('combobox')).toBeInTheDocument();
 });
+
+test('an orientation-only remount keeps an automatic pick marked as automatic', () => {
+  const setDataMask = jest.fn();
+  const renderWithOrientation = (filterBarOrientation: FilterBarOrientation) =>
+    renderPlugin({
+      ...buildProps({
+        setDataMask,
+        formData: { nativeFilterId: 'reps-orientation' },
+        filterState: { value: ['Value A'], autoSelected: true },
+      }),
+      filterBarOrientation,
+    });
+
+  renderWithOrientation(FilterBarOrientation.Vertical).unmount();
+  setDataMask.mockClear();
+  renderWithOrientation(FilterBarOrientation.Horizontal);
+
+  expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A']));
+});

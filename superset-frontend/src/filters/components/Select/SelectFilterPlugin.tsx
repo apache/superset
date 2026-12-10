@@ -574,8 +574,15 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // & shouldnt run when the component is remounted on change of
   // orientation of filter bar
   useEffect(() => {
-    // Skip if only orientation changed
+    // Skip defaulting if only orientation changed, but still derive the
+    // clauses of the value on hand: the remounted reducer starts with an
+    // empty extraFormData.
     if (hasOnlyOrientationChanged.current) {
+      if (!isDisabled && filterState.value != null) {
+        updateDataMask(filterState.value, {
+          autoSelected: !!filterState.autoSelected,
+        });
+      }
       return;
     }
 

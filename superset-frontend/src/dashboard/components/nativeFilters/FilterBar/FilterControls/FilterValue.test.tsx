@@ -597,6 +597,262 @@ test('guard: does not block fetch for a parent without defaultToFirstItem', asyn
   });
 });
 
+const regularParentState = {
+  nativeFilters: {
+    filters: {
+      'NATIVE_FILTER-CHILD': guardChildFilter,
+      'NATIVE_FILTER-PARENT': createMockFilter({ id: 'NATIVE_FILTER-PARENT' }),
+    },
+    filterSets: {},
+  },
+};
+
+test('guard: does not fetch while a parent has a selection but no clauses yet', () => {
+  // A plugin emits its reducer's initial mask (saved value, empty
+  // extraFormData) on mount before computing the clauses. Fetching in that
+  // window would scope the child's options by nothing.
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: fetches once the parent emits the clauses for its selection', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  const { rerender } = renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+
+  mockUseFilterDependencies.mockReturnValue({
+    filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+  });
+  const store = mockStore({ ...getDefaultStoreState(), ...regularParentState });
+  rerender(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={guardChildFilter}
+        dataMaskSelected={{
+          'NATIVE_FILTER-PARENT': {
+            id: 'NATIVE_FILTER-PARENT',
+            filterState: { value: ['Toyota'] },
+            extraFormData: {
+              filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+            },
+          },
+        }}
+      />
+    </Provider>,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  });
+  expect(
+    mockRequestChartData.mock.calls[0][0].formData.extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+  });
+});
+
+test('guard: a cleared parent does not block the fetch', async () => {
+  // null, [] and [null, null] are cleared states, not pending selections.
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null, null] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+});
+
+test('guard: provenance alone does not count as the parent clauses', () => {
+  // Semantic-view masks carry semantic_selection_sources even before (and
+  // without) any member clause.
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {
+            semantic_selection_sources: [
+              { datasource: '1__semantic_view', version: 1 },
+            ],
+          },
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: a selected NULL in a select parent is a pending selection', () => {
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: a cleared range parent does not block the fetch', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null, null] },
+          extraFormData: {},
+        },
+      },
+    },
+    {
+      nativeFilters: {
+        filters: {
+          'NATIVE_FILTER-CHILD': guardChildFilter,
+          'NATIVE_FILTER-PARENT': createMockFilter({
+            id: 'NATIVE_FILTER-PARENT',
+            filterType: 'filter_range',
+          }),
+        },
+        filterSets: {},
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+});
+
+test('guard: falls back to fetching when the parent never publishes clauses', async () => {
+  // A parent whose plugin never mounts (stale saved state, failed options
+  // query) must not leave the child waiting forever.
+  jest.useFakeTimers();
+  try {
+    mockRequestChartData.mockResolvedValue([{ data: [] }]);
+    mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+    mockUseFilterDependencies.mockReturnValue({});
+
+    renderFilterValue(
+      {
+        filter: guardChildFilter,
+        dataMaskSelected: {
+          'NATIVE_FILTER-PARENT': {
+            filterState: { value: ['Toyota'] },
+            extraFormData: {},
+          },
+        },
+      },
+      regularParentState,
+    );
+    expect(mockRequestChartData).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('loads an off-screen filter whose saved value has no clauses yet', () => {
+  // The plugin must mount to publish the clauses dependent filters wait for.
+  renderFilterValue({
+    inView: false,
+    filter: {
+      ...createMockFilter(),
+      dataMask: {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['Toyota'] },
+        extraFormData: {},
+      },
+    },
+  });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+});
+
+test('does not load an off-screen filter whose saved value has clauses', () => {
+  renderFilterValue({
+    inView: false,
+    filter: {
+      ...createMockFilter(),
+      dataMask: {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['Toyota'] },
+        extraFormData: {
+          filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+        },
+      },
+    },
+  });
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
 const autoSelectParentFilter = createMockFilter({
   id: 'NATIVE_FILTER-PARENT',
   filterType: 'filter_select',
