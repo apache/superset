@@ -30,56 +30,70 @@ from sqlalchemy_continuum.transaction import TransactionFactory
 from sqlalchemy_continuum.utils import versioned_column_properties
 
 from superset.utils import json
-from superset.versioning.diff import DASHBOARD_JSON_METADATA_AUDIT_KEYS
+from superset.versioning.diff import (
+    DASHBOARD_JSON_METADATA_AUDIT_KEYS,
+    DASHBOARD_JSON_METADATA_SAVE_DEFAULTS,
+    diff_json_field,
+)
 from superset.versioning.written_row import written_row
 
 logger = logging.getLogger(__name__)
 
 
-def _normalize_dashboard_json_metadata(value: Any) -> Any:
-    """Parse ``dashboards.json_metadata`` and drop frontend-stamped audit
-    sub-keys so a save that only re-stamps ``map_label_colors`` (etc.)
-    compares equal to its predecessor.
-
-    ``map_label_colors`` is regenerated client-side from the
-    ``LabelsColorMap`` singleton on every save (see
-    ``saveDashboardRequest`` in
-    ``superset-frontend/src/dashboard/actions/dashboardState.ts``).
-    The singleton's contents depend on which charts have rendered in
-    the page session, so two saves with no user-authored change produce
-    different bytes. The diff engine ignores the same audit sub-keys
-    (``DASHBOARD_JSON_METADATA_AUDIT_KEYS`` in
-    ``superset/versioning/diff.py``); aligning the skip-plugin's
-    comparison with that filter keeps the two paths consistent.
-    """
+def _parse_json_object(value: Any) -> dict[str, Any] | None:
+    """Parse a JSON-object column value; an empty value is an empty object.
+    Returns ``None`` for anything else (invalid JSON, a list, a scalar)."""
     if value is None or value == "":
-        return value
+        return {}
     try:
-        parsed = json.loads(value)
+        parsed: Any = json.loads(value)
     except (TypeError, ValueError):
-        return value
-    if not isinstance(parsed, dict):
-        return parsed
-    return {
-        k: v for k, v in parsed.items() if k not in DASHBOARD_JSON_METADATA_AUDIT_KEYS
-    }
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
-# Per-class column normalizers, keyed on (class_name, column_name). Class
-# name is used (rather than class itself) so importing the model classes
-# at module load is unnecessary — keeps the plugin importable before
-# ``make_versioned()`` has registered the version classes.
-_COLUMN_NORMALIZERS: dict[tuple[str, str], Callable[[Any], Any]] = {
-    ("Dashboard", "json_metadata"): _normalize_dashboard_json_metadata,
+def _dashboard_json_metadata_matches(pre: Any, post: Any) -> bool:
+    """Whether a ``dashboards.json_metadata`` save leaves nothing the change
+    log would record.
+
+    The frontend writes derived keys and save-path defaults into
+    ``json_metadata`` without any user edit: ``map_label_colors`` is
+    regenerated on every save, and viewing a dashboard can store its label
+    colors, ``color_scheme_domain`` and defaults such as ``label_colors: {}``
+    (``storeDashboardColorConfig`` in
+    ``superset-frontend/src/dashboard/actions/dashboardState.ts``). The
+    change log ignores these (``DASHBOARD_JSON_METADATA_AUDIT_KEYS`` and
+    ``DASHBOARD_JSON_METADATA_SAVE_DEFAULTS`` in
+    ``superset/versioning/diff.py``). Asking the same diff keeps the two in
+    step: a version is stored exactly when its metadata change is recorded.
+    A value that is not a JSON object is compared as stored.
+    """
+    if _parse_json_object(pre) is None or _parse_json_object(post) is None:
+        return pre == post
+    return not diff_json_field(
+        "json_metadata",
+        pre,
+        post,
+        exclude_keys=DASHBOARD_JSON_METADATA_AUDIT_KEYS,
+        absent_defaults=DASHBOARD_JSON_METADATA_SAVE_DEFAULTS,
+    )
+
+
+# Per-class column comparisons, keyed on (class_name, column_name); any other
+# column compares with ``==``. Class name is used (rather than class itself)
+# so importing the model classes at module load is unnecessary — keeps the
+# plugin importable before ``make_versioned()`` has registered the version
+# classes.
+_COLUMN_COMPARATORS: dict[tuple[str, str], Callable[[Any, Any], bool]] = {
+    ("Dashboard", "json_metadata"): _dashboard_json_metadata_matches,
 }
 
 
-def _normalize_for_compare(target: Any, col_name: str, value: Any) -> Any:
-    """Return *value* run through any per-class column normalizer registered
-    in ``_COLUMN_NORMALIZERS``, else *value* unchanged.
-    """
-    normalizer = _COLUMN_NORMALIZERS.get((type(target).__name__, col_name))
-    return normalizer(value) if normalizer is not None else value
+def _column_matches(target: Any, col_name: str, pre: Any, post: Any) -> bool:
+    """Whether *post* leaves column *col_name* of *target* unchanged from
+    *pre*, using any comparison registered in ``_COLUMN_COMPARATORS``."""
+    comparator = _COLUMN_COMPARATORS.get((type(target).__name__, col_name))
+    return comparator(pre, post) if comparator is not None else pre == post
 
 
 def _has_dirty_versioned_children(
@@ -321,9 +335,7 @@ class SkipUnmodifiedPlugin(Plugin):
         if written is None:
             return False
 
-        for col_name, prev_value in zip(col_keys, row, strict=False):
-            post = _normalize_for_compare(target, col_name, written.get(col_name))
-            pre = _normalize_for_compare(target, col_name, prev_value)
-            if post != pre:
-                return False
-        return True
+        return all(
+            _column_matches(target, col_name, prev_value, written.get(col_name))
+            for col_name, prev_value in zip(col_keys, row, strict=False)
+        )

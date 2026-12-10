@@ -771,6 +771,12 @@ def diff_json_field(
 #                               save when missing.
 #   color_namespace:            scoped colour-scheme namespace, frontend-
 #                               derived from the chart set.
+#   color_scheme_domain:        the colours of ``color_scheme`` as the
+#                               scheme registry lists them. The dashboard
+#                               page re-derives and stores it when the
+#                               dashboard is viewed and the registry
+#                               differs; a scheme change is recorded on
+#                               ``color_scheme`` itself.
 DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
     {
         "chart_configuration",
@@ -779,6 +785,7 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
         "shared_label_colors",
         "show_chart_timestamps",
         "color_namespace",
+        "color_scheme_domain",
     }
 )
 
@@ -788,8 +795,8 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
 # (e.g. from Explore's Save modal) lacks them until its first full save, which
 # would otherwise record every one as "Set '<key>'". Sources:
 #   ``saveDashboardRequest`` in superset-frontend/src/dashboard/actions/
-#     dashboardState.ts: ``cleanedData.metadata`` (color_scheme_domain,
-#     expanded_slices, expand_all_slices, label_colors, refresh_frequency,
+#     dashboardState.ts: ``cleanedData.metadata`` (expanded_slices,
+#     expand_all_slices, label_colors, refresh_frequency,
 #     timed_refresh_immune_slices, cross_filters_enabled) and
 #     ``default_filters`` serialized from an empty filter set;
 #   the ``HYDRATE_DASHBOARD`` case in superset-frontend/src/dashboard/
@@ -799,11 +806,11 @@ DASHBOARD_JSON_METADATA_AUDIT_KEYS: frozenset[str] = frozenset(
 #   ``DashboardDAO.set_dash_metadata`` in superset/daos/dashboard.py (the
 #     same server defaults).
 # ``color_scheme`` is not listed: its "" default already matches an absent
-# value in :func:`_values_equivalent`.
+# value in :func:`_values_equivalent`. ``color_scheme_domain`` is not listed
+# either: it is an audit key, never compared.
 DASHBOARD_JSON_METADATA_SAVE_DEFAULTS: Final[Mapping[str, Any]] = MappingProxyType(
     {
         "chart_customization_config": [],
-        "color_scheme_domain": [],
         "cross_filters_enabled": True,
         "default_filters": "{}",
         "expand_all_slices": False,
