@@ -2547,6 +2547,10 @@ async def _call_dashboard_info_with_tabs(
     [
         ("TAB-3", "regions/emea"),
         ("regions/emea", "regions/emea"),
+        ("Regions/EMEA", "regions/emea"),
+        ("MARKETS/EMEA", "regions/emea"),
+        ("Regions", "regions"),
+        ("REGIONS", "regions"),
         ("markets/emea", "regions/emea"),
         ("regions", "regions"),
         ("EMEA", "regions/emea"),

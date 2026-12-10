@@ -707,5 +707,7 @@ from the title; use it to make the dashboard portion of the link readable too.
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
 `get_dashboard_layout` and `get_dashboard_info` accept a `tab` selector (ID,
-URL-name path, or exact title, in that order). `get_dashboard_info` returns
+URL-name path, or exact title, in that order). URL-name paths are case-insensitive;
+a capitalized exact title takes precedence over a URL-name match, preserving
+ambiguity errors for duplicate titles. `get_dashboard_info` returns
 `tab_url` for a requested tab, or for the active tabs in a shared permalink.

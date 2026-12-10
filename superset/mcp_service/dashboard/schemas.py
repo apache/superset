@@ -2276,8 +2276,8 @@ def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
     The selector is matched as a tab ID, then as a path of tab URL names
     (current or previous, e.g. ``regions/emea``), then as an exact tab title.
     The first rule that matches wins; only titles can match several tabs. URL
-    names are lowercase, so a selector with capitals is never read as one and
-    a duplicate title stays ambiguous.
+    names are matched case-insensitively. Capitalized exact titles retain
+    precedence over URL names so duplicate titles stay ambiguous.
     """
     if not position or not selector.strip():
         return []
@@ -2285,20 +2285,24 @@ def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
     if isinstance(node, dict) and node.get("type") == TAB_TYPE:
         tree = get_tab_tree(position)
         return [selector] if selector in tree.scope_of else []
-    path = selector.strip()
-    if all(
-        is_valid_tab_url_name(segment) for segment in path.split(TAB_PATH_SEPARATOR)
-    ):
-        resolved = resolve_active_tabs(position, [path])
-        if resolved.tab_ids and not resolved.unresolved:
-            return [resolved.tab_ids[-1]]
-    return [
+    title_matches = [
         tab_id
         for tab_id in get_tab_tree(position).order
         if (meta := position[tab_id].get("meta"))
         and isinstance(meta, dict)
         and meta.get("text") == selector
     ]
+    path = selector.strip()
+    if path != path.lower() and title_matches:
+        return title_matches
+    if all(
+        is_valid_tab_url_name(segment.lower())
+        for segment in path.split(TAB_PATH_SEPARATOR)
+    ):
+        resolved = resolve_active_tabs(position, [path])
+        if resolved.tab_ids and not resolved.unresolved:
+            return [resolved.tab_ids[-1]]
+    return title_matches
 
 
 def _extract_layout_from_position(

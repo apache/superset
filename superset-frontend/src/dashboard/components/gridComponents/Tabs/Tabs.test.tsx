@@ -555,3 +555,27 @@ test('a deep link replaces the sibling tab seeded from active_tabs', () => {
 
   expect(props.setActiveTab.mock.calls).toEqual([[tabA, tabB]]);
 });
+
+test('a deep link replaces every seeded sibling without clearing other containers', () => {
+  const props = createProps();
+  props.editMode = false;
+  const [tabA, tabB, tabC] = props.component.children;
+  render(<Tabs {...props} />, {
+    useRedux: true,
+    useDnd: true,
+    initialState: {
+      dashboardState: {
+        directPathToChild: [
+          ...props.component.parents,
+          props.component.id,
+          tabA,
+        ],
+        activeTabs: [tabB, tabC, 'TAB-other-container'],
+      },
+    },
+  });
+  expect(props.setActiveTab.mock.calls).toEqual([
+    [tabA, tabB],
+    [tabA, tabC],
+  ]);
+});

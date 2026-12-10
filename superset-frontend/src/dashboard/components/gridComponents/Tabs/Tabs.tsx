@@ -189,13 +189,13 @@ const Tabs = (props: TabsProps): ReactElement => {
       props.setActiveTab(activeKey, prevActiveKey);
     } else {
       // A deep link can select a tab other than the one seeded into
-      // `activeTabs` (e.g. from `active_tabs`); replace that sibling so only
+      // `activeTabs` (e.g. from `active_tabs`); replace those siblings so only
       // one tab per TABS component stays active.
-      const seededSibling = props.component.children.find(
+      const seededSiblings = props.component.children.filter(
         tabId => tabId !== activeKey && activeTabsRef.current?.includes(tabId),
       );
-      if (seededSibling) {
-        props.setActiveTab(activeKey, seededSibling);
+      if (seededSiblings.length) {
+        seededSiblings.forEach(tabId => props.setActiveTab(activeKey, tabId));
       } else {
         props.setActiveTab(activeKey);
       }
