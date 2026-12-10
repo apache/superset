@@ -271,11 +271,7 @@ type XAxisFormatterFn =
   | ((value: number | string) => string);
 
 /**
- * ECharts caches a formatter's rendered labels under its `id` property, so a
- * wrapper has to carry the wrapped formatter's id or the axis re-renders every
- * tick on each pass. Every x-axis formatter factory below has to honour that
- * contract, so the propagation lives here rather than being restated per
- * factory.
+ * Preserve the formatter ID that ECharts uses to cache rendered labels.
  */
 function copyFormatterId(
   wrapper: (value: number | string) => string,
@@ -537,14 +533,7 @@ export function getXAxisDomain(
   return [domainMin, domainMax];
 }
 
-/**
- * Wraps a temporal x-axis formatter so ticks that fall outside the data
- * domain — the sub-second noise ECharts adds when it pads a time axis
- * beyond the data extent — are floored to the second before formatting,
- * instead of triggering smart_date's millisecond tier ('.943ms', #44698).
- * Ticks inside the data domain are passed through untouched: a genuine
- * sub-second timestamp is real data and keeps its precision.
- */
+/** Wraps a time formatter to floor only ticks outside the data extent. */
 export function createPaddedExtentFloorFormatter(
   formatter: XAxisFormatterFn | undefined,
   domainMin: number | undefined,
