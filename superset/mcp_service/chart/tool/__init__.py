@@ -24,13 +24,16 @@ from .get_chart_performance import get_chart_performance
 from .get_chart_preview import get_chart_preview
 from .get_chart_sql import get_chart_sql
 from .get_chart_type_schema import get_chart_type_schema
+from .list_chart_versions import list_chart_versions
 from .list_charts import list_charts
 from .restore_chart import restore_chart
+from .restore_chart_version import restore_chart_version
 from .update_chart import update_chart
 from .update_chart_preview import update_chart_preview
 
 __all__ = [
     "list_charts",
+    "list_chart_versions",
     "get_chart_info",
     "get_chart_performance",
     "delete_chart",
@@ -38,6 +41,7 @@ __all__ = [
     "generate_chart",
     "duplicate_chart",
     "restore_chart",
+    "restore_chart_version",
     "update_chart",
     "update_chart_preview",
     "get_chart_preview",
