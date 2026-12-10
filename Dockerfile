@@ -271,7 +271,7 @@ COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 # similar build-time files that no final image needs. Stages that compile
 # native Python extensions install the headers they require themselves. The
 # LDAP library name differs per Debian release, so it is chosen below.
-# `libatomic1` is required for superset-websocket after upgrading to Node 26+
+# `libatomic1` is runtime dependency for Node binary, starting from Node 26+
 RUN . /etc/os-release && \
     if [ "$VERSION_CODENAME" = "bookworm" ]; then \
         ldap_runtime_package=libldap-2.5-0; \
