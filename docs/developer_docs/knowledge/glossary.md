@@ -23,6 +23,13 @@ under the License.
 
 Terms that the knowledge pages use, with the code names behind them. When a task uses one of the ambiguous terms, find out which meaning it has before you change code.
 
+## Canvas
+
+Ambiguous. It can mean either of these:
+
+- A canvas: a row of the `Canvas` model in the `canvases` table, behind the `CANVAS` feature flag. The comment on that flag calls it the next generation of dashboards. A canvas places widgets, not saved charts, and keeps its layout, its widget placements, and its filter scopes in its own `definition` column. It has no `position_json`, no `json_metadata`, and no `dashboard_slices` rows, so the dashboard pages do not describe it.
+- The HTML `<canvas>` element that the ECharts chart plugins draw into.
+
 ## Chart
 
 Ambiguous. It can mean any of these:
