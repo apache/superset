@@ -350,7 +350,7 @@ test('can add new columns', async () => {
 
   // newColumn (Column name) is the first textbox in the tab
   await waitFor(() => {
-    const newColumn = screen.getAllByRole('textbox')[0];
+    const [newColumn] = screen.getAllByRole('textbox');
     expect(newColumn).toHaveValue('<new column>');
   });
 });
@@ -386,6 +386,32 @@ test('the Default URL field has an accessible name', async () => {
   expect(
     panel.getByRole('textbox', { name: 'Default URL' }),
   ).toBeInTheDocument();
+});
+
+test('the Editors field follows Description in the Basic settings', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  const description = panel.getByText('Description');
+  const editors = panel.getByText('Editors');
+  const defaultUrl = panel.getByText('Default URL');
+  const predicate = panel.getByText('Autocomplete query predicate');
+
+  expect(
+    description.compareDocumentPosition(editors) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(defaultUrl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(predicate) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 test('renders isSqla fields', async () => {
