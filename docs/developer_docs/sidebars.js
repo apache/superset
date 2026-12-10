@@ -58,6 +58,7 @@ module.exports = {
         'extensions/mcp',
         'extensions/security',
         'extensions/tasks',
+        'extensions/canvas-exports',
         'extensions/registry',
       ],
     },

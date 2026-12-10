@@ -18,5 +18,23 @@
 """Dashboard canvas contracts for widget providers."""
 
 from superset_core.canvas.base import GridPlacement, StoredWidget, WidgetResolver
+from superset_core.canvas.export_types import (
+    AppliedFilter,
+    CanvasExportInfo,
+    CanvasWidgetResult,
+    GenericDataType,
+    SkipReason,
+    WidgetQueryResult,
+)
 
-__all__ = ["GridPlacement", "StoredWidget", "WidgetResolver"]
+__all__ = [
+    "AppliedFilter",
+    "CanvasExportInfo",
+    "CanvasWidgetResult",
+    "GenericDataType",
+    "GridPlacement",
+    "SkipReason",
+    "StoredWidget",
+    "WidgetQueryResult",
+    "WidgetResolver",
+]

@@ -36,7 +36,12 @@ from pydantic import (
     model_validator,
     ValidationError,
 )
+from superset_core.canvas import StoredWidget, WidgetResolver
 
+from superset.commands.canvas.exceptions import (
+    CanvasPlacementNotFoundError,
+    CanvasPlacementUnboundError,
+)
 from superset.exceptions import QueryObjectValidationError
 from superset.widgets.controls import (
     ColumnFilter,
@@ -94,6 +99,37 @@ class PlacementData:
     # Each column's ``GenericDataType``, by name: rows carry temporal values as
     # epoch milliseconds, which only the type tells apart from a number.
     coltypes: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ResolvedPlacement:
+    binding: dict[str, Any]
+    # The node's ``widgetId`` as stored, ``None`` for an inline widget.
+    widget_id: str | None
+    # The stored entity, when the node holds one.
+    widget: StoredWidget | None
+
+
+def resolve_placement(
+    definition: dict[str, Any], placement_id: str, resolver: WidgetResolver
+) -> ResolvedPlacement:
+    """
+    Find a placement's ``dataBinding``, from its widget entity when the node
+    holds one and from the node's own props otherwise.
+    """
+    node = definition["nodes"].get(placement_id)
+    if node is None:
+        raise CanvasPlacementNotFoundError()
+    props = node.get("props") or {}
+    widget_id = node.get("widgetId") or None
+    widget: StoredWidget | None = None
+    if widget_id:
+        widget = resolver.widgets({widget_id}).get(widget_id)
+        props = widget.props if widget is not None else {}
+    binding = props.get("dataBinding")
+    if not isinstance(binding, dict) or not isinstance(binding.get("datasetId"), int):
+        raise CanvasPlacementUnboundError()
+    return ResolvedPlacement(binding, widget_id, widget)
 
 
 def binding_dataset_id(props: dict[str, Any]) -> int | None:

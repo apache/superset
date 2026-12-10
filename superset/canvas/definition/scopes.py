@@ -66,7 +66,7 @@ SCOPE_RESULT_KEYS = {
 EVENT_SCOPES_KEY = "eventScopes"
 
 
-def _reading_order(canvas: dict[str, Any], start: str) -> list[str]:
+def reading_order(canvas: dict[str, Any], start: str) -> list[str]:
     """Node ids under ``start`` (exclusive), depth first in children order."""
     ordered: list[str] = []
     stack = list(reversed(_children(canvas, start)))
@@ -127,7 +127,7 @@ def resolve_scopes(
                 )
                 excluded = set(override.get("exclude", []))
                 candidates = [
-                    n for n in _reading_order(canvas, boundary) if n not in excluded
+                    n for n in reading_order(canvas, boundary) if n not in excluded
                 ]
             scopes[node_id] = [
                 n for n in candidates if n in filterable and n != node_id
@@ -136,7 +136,7 @@ def resolve_scopes(
         resolved[EVENT_SCOPES_KEY] = {
             node_id: [
                 n
-                for n in _reading_order(
+                for n in reading_order(
                     canvas, _scope_boundary(node_id, parents, node_types)
                 )
                 if n in node_types and n != node_id

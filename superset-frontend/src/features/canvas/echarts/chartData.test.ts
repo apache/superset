@@ -16,6 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import fs from 'fs';
+import path from 'path';
 import fetchMock from 'fetch-mock';
 import { GenericDataType } from '@apache-superset/core/common';
 import {
@@ -23,6 +25,12 @@ import {
   runtimeFilters,
   withTemporalValues,
 } from './chartData';
+
+// Read rather than imported: `tsconfig.json`'s `include` does not take `.json`
+// files into the program.
+const runtimeFilterCases = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'runtimeFilterCases.json'), 'utf8'),
+) as { value: unknown; expected: object | null }[];
 
 test('sends the select filter values that have a selection', () => {
   expect(
@@ -57,6 +65,15 @@ test('drops filter values not yet bound to a dataset column', () => {
       { value: { datasetId: NaN, column: '', values: ['USA'] } },
     ]),
   ).toEqual([]);
+});
+
+test('runtimeFilters matches the shared cases', () => {
+  expect(runtimeFilterCases.length).toBeGreaterThan(10);
+  runtimeFilterCases.forEach(({ value, expected }) => {
+    expect(runtimeFilters([{ value }])).toEqual(
+      expected === null ? [] : [expected],
+    );
+  });
 });
 
 test('reads the placement data route, with the draft token in a header', async () => {
