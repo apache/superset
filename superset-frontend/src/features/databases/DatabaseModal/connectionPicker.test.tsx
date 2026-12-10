@@ -166,3 +166,17 @@ test('without database access the picker lists only semantic layers', async () =
     screen.queryByText('Import database from file'),
   ).not.toBeInTheDocument();
 });
+
+test('semantic layer tiles sit right under the database tiles, above the full database list', async () => {
+  renderPicker();
+  await screen.findByRole('button', { name: 'Acme' });
+  const semanticLayers = screen.getByRole('heading', {
+    name: 'Semantic layers',
+  });
+  const allDatabases = screen.getByText('Or choose from all databases');
+  expect(
+    // eslint-disable-next-line no-bitwise
+    semanticLayers.compareDocumentPosition(allDatabases) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});

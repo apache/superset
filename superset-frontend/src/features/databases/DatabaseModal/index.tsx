@@ -2731,6 +2731,16 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                       <h4 className="connection-section">{t('Databases')}</h4>
                     )}
                     {renderPreferredSelector()}
+                    {/* Featured choices of both kinds come before the full
+                        database list, so semantic layers show without scrolling. */}
+                    {isSharedPicker && (
+                      <>
+                        <h4 className="connection-section">
+                          {t('Semantic layers')}
+                        </h4>
+                        {semanticLayerPicker}
+                      </>
+                    )}
                     {renderAvailableSelector()}
                     <StyledUploadWrapper>
                       <Upload
@@ -2752,14 +2762,6 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
                         </Button>
                       </Upload>
                     </StyledUploadWrapper>
-                    {isSharedPicker && (
-                      <>
-                        <h4 className="connection-section">
-                          {t('Semantic layers')}
-                        </h4>
-                        {semanticLayerPicker}
-                      </>
-                    )}
                   </>
                 )}
                 {importingErrorAlert()}
