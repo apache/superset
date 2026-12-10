@@ -69,6 +69,9 @@ ARG NPM_BUILD_CMD="build"
 # Install system dependencies required for node-gyp
 RUN /app/docker/apt-install.sh build-essential python3 zstd
 
+# ARGs don't cross build stages, so carry this into superset-node
+ENV NPM_BUILD_CMD=${NPM_BUILD_CMD}
+
 # Run the frontend memory monitoring script
 RUN /app/docker/frontend-mem-nag.sh
 
