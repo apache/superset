@@ -1402,7 +1402,6 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
       ? Number(dashboard.value)
       : undefined,
     currentAlert?.extra?.dashboard,
-    tabsEnabled,
   );
   useEffect(() => {
     if (!tabsEnabled && !filtersEnabled) return;

@@ -30,7 +30,7 @@ Feature flag: `TIME_RANGE_LIMITS` (development, off by default).
 
 Time range limits cap how wide a time range a chart query may ask for, how far back it may start and how far forward it may end. An admin sets them for the whole deployment; a dataset or a dashboard can only make them stricter. The server checks every chart data query before the data cache, the async task queue and any SQL.
 
-Time range limits protect the databases from expensive chart queries. They aren't an access control or a security boundary: they don't change which rows a user may read, and paths outside chart data, such as SQL Lab and alert SQL, aren't checked.
+Time range limits protect the databases from expensive chart queries. They aren't an access control or a security boundary: they don't change which rows a user may read, and paths outside chart data, such as SQL Lab and alert SQL, aren't checked. Limits apply to the time ranges in a chart's structured query; time filters written in a chart's SQL or Jinja aren't checked either.
 
 With the flag off no query is checked and the endpoints below answer 404. Writes check only the shape of a dashboard's `time_range_limits`, not its units or the global limits, and a dataset's value isn't checked (see [Writes](#writes-400-and-422)). A stored value that isn't valid fails queries closed once the flag is on, see [What fails closed](#what-fails-closed) before turning it on.
 
@@ -85,7 +85,7 @@ The duration is `quantity × time_grain`. Ranges are end-exclusive. For units un
 - **Units under a day** are elapsed time from `now`, with one second of slack either way. They follow the server's wall clock, as Superset's own date parser does.
 - A query on a datasource with a temporal column and no time range is refused while any rule applies (`UNBOUNDED_RANGE`), except a value list, which gets a window (see [Value lists](#value-lists)). This includes charts that display no time field on a datasource that has one.
 - Queries on datasources with no temporal columns, including semantic views with no temporal dimensions, run unchanged even when a global, dataset or dashboard policy is invalid or the policy endpoint is unavailable. The server applies this only after verifying that no query object in the final request has a temporal range, filter, shift or comparison. Missing column metadata or an unreadable request context never qualifies for this exception. `No filter` without a temporal filter or time column represents the absence of a range.
-- Time comparison ranges and annotation layer charts are checked as well. A time filter written in custom SQL or a Jinja template that can remove the filter counts as no time range. Jinja macros that read the request's form data, such as `get_time_filter`, `get_filters` and `filter_values`, read the checked query instead.
+- Time comparison ranges and annotation layer charts are checked as well. Limits apply to the time ranges in a chart's structured query. Time filters written in SQL or Jinja (for example a custom SQL metric that calls `get_time_filter(..., remove_filter=True)`) are not checked, like SQL Lab. Jinja macros that read the request's form data, such as `get_time_filter`, `get_filters` and `filter_values`, read the checked query instead.
 
 ## What users see
 
