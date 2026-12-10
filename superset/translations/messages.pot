@@ -1793,6 +1793,9 @@ msgstr ""
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr ""
 

@@ -85,7 +85,8 @@ test('initializes an ECharts time-series chart with the supplied points', () => 
   });
   expect(init).toHaveBeenCalledTimes(1);
 
-  const option = chart.setOption.mock.calls[0][0];
+  const [[option]] = chart.setOption.mock.calls;
+  expect(option.useUTC).toBe(true);
   expect(option.xAxis.type).toBe('time');
   expect(option.xAxis.name).toBe('Time (UTC)');
   expect(option.xAxis.nameLocation).toBe('middle');
@@ -155,6 +156,19 @@ test('uses a custom height and resizes with its container', () => {
   MockResizeObserver.callbackMock?.([], {} as ResizeObserver);
 
   expect(chart.resize).toHaveBeenCalledTimes(1);
+});
+
+test('initializes without resize observation when ResizeObserver is unavailable', () => {
+  Object.defineProperty(global, 'ResizeObserver', {
+    configurable: true,
+    value: undefined,
+  });
+
+  const { unmount } = render(<AlertResultHistoryChart points={points} />);
+
+  expect(init).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(chart.dispose).toHaveBeenCalledTimes(1);
 });
 
 test('disposes the chart and disconnects resize observation on unmount', () => {
