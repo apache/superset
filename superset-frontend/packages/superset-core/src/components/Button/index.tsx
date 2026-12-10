@@ -89,7 +89,12 @@ extend([mixPlugin, namesPlugin]);
 const getReadableLabelColor = (theme: SupersetTheme, background: string) => {
   const candidates = [
     theme.colorPrimary,
-    colord(theme.colorPrimary).mix(theme.colorTextBase, 0.45, 'rgb').toHex(),
+    // `alpha(1)`: the mix carries the alpha of its inputs, and a label is
+    // drawn as an opaque color.
+    colord(theme.colorPrimary)
+      .mix(theme.colorTextBase, 0.45, 'rgb')
+      .alpha(1)
+      .toHex(),
     theme.colorTextBase,
   ];
   const contrast = (color: string) =>

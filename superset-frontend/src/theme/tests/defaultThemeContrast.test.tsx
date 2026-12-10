@@ -655,8 +655,11 @@ test.each([
 // A theme's own values must keep winning over any default adjustment.
 const OWN_COLOR = '#ff00ff';
 const OWN_COLOR_2 = '#00ff00';
+// Compared without alpha: these cases assert which color a theme's own value
+// wins with, and an 8-digit hex would make a translucent token differ from the
+// same color drawn opaque.
 const sameColor = (actual: string, expected: string) =>
-  colord(actual).toHex() === colord(expected).toHex();
+  colord(actual).alpha(1).toHex() === colord(expected).alpha(1).toHex();
 
 test('keeps a theme-configured controlOutline and outline width', () => {
   const theme = buildTheme({

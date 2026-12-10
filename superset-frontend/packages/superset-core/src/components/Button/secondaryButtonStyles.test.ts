@@ -32,6 +32,7 @@ import {
   getSecondaryButtonHoverStyles,
 } from './index';
 import type { SupersetTheme } from '../../theme';
+import { getContrastRatio } from '../../theme/utils/contrast';
 
 test('getSecondaryButtonStyle uses fallback tokens when custom tokens not set', () => {
   const mockTheme = {
@@ -240,6 +241,30 @@ test('the secondary label scores a translucent background over the page', () => 
 
   // Over the dark page #2893B3 is 5.19:1; scored against white it would be 3.55.
   expect(getSecondaryButtonStyle(theme).color).toBe('#2893B3');
+});
+
+test('the secondary label is opaque when colorPrimary is translucent', () => {
+  const theme = {
+    ...readableTheme,
+    colorPrimary: 'rgba(255, 255, 255, 0.1)',
+    colorTextBase: '#000000',
+    buttonSecondaryBg: '#000000',
+    buttonSecondaryHoverBg: '#000000',
+    buttonSecondaryActiveBg: '#000000',
+  } as SupersetTheme;
+  const { color } = getSecondaryButtonStyle(theme);
+  const { '&:hover': hover, '&:active': active } =
+    getSecondaryButtonHoverStyles(theme);
+
+  // The mix of the two colors is #8c8c8c, 6.25:1 on the black background.
+  // Drawing the label in the mixed alpha as well would leave 2.26:1.
+  expect(color).toBe('#8c8c8c');
+  expect(hover.color).toBe('#8c8c8c !important');
+  expect(active.color).toBe('#8c8c8c !important');
+  expect(getContrastRatio(String(color), '#000000', '#ffffff')).toBeCloseTo(
+    6.245,
+    2,
+  );
 });
 
 test('explicit secondary label tokens win over the derived label', () => {
