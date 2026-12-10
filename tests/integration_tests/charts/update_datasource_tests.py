@@ -158,18 +158,22 @@ def test_repoint_without_query_context_clears_stored_context(
 
 
 @pytest.mark.parametrize(
-    "explicit_clear", [False, True], ids=["omitted-context", "explicit-null"]
+    ("explicit_context", "initially_null"),
+    [(False, True), (True, True), (True, False)],
+    ids=["omitted-context", "explicit-null", "identical-context"],
 )
-def test_repoint_clears_context_saved_after_loading_null(
-    chart_sources: tuple[Slice, SqlaTable], explicit_clear: bool
+def test_repoint_persists_context_after_concurrent_save(
+    chart_sources: tuple[Slice, SqlaTable], explicit_context: bool, initially_null: bool
 ) -> None:
-    """A clear must be written even when the command initially loaded NULL."""
+    """A context must be written even when it equals the initially loaded value."""
     if db.engine.dialect.name == "sqlite":
         pytest.skip("SQLite serializes writers; use PostgreSQL/MySQL for interleaving")
     chart: Slice
     second: SqlaTable
     chart, second = chart_sources
-    chart.query_context = None
+    replacement_context: str | None = None if initially_null else _context(second.id)
+    # A legacy row can already contain a context for the requested new source.
+    chart.query_context = replacement_context
     db.session.commit()
     chart_id: int = chart.id
     first_context: str = _context(chart.datasource_id)
@@ -178,8 +182,8 @@ def test_repoint_clears_context_saved_after_loading_null(
         "datasource_id": second_id,
         "datasource_type": "table",
     }
-    if explicit_clear:
-        properties["query_context"] = None
+    if explicit_context:
+        properties["query_context"] = replacement_context
     command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
 
     def validate_then_save_context() -> None:
@@ -198,4 +202,4 @@ def test_repoint_clears_context_saved_after_loading_null(
     db.session.expire_all()
     stored: Slice = db.session.get(Slice, chart_id)
     assert stored.datasource_id == second_id
-    assert stored.query_context is None
+    assert stored.query_context == replacement_context

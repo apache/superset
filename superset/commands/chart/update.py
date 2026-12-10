@@ -175,13 +175,10 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             ]
             touch_dashboards(affected_dashboards)
 
-        if (
-            "query_context" in self._properties
-            and self._properties["query_context"] is None
-        ):
-            # A concurrent context save can replace a loaded NULL without changing
-            # the datasource. Include the clear even if the ORM saw no value change.
-            self._model.query_context = None
+        if "query_context" in self._properties:
+            # A concurrent save can replace the loaded context without changing the
+            # datasource. Write the requested value even if it equals the loaded one.
+            self._model.query_context = self._properties["query_context"]
             flag_modified(self._model, "query_context")
 
         return ChartDAO.update(self._model, self._properties)
