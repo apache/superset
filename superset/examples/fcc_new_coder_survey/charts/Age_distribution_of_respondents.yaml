@@ -27,7 +27,7 @@ params:
   datasource: 42__table
   groupby: []
   label_colors: {}
-  link_length: '25'
+  bins: 25
   row_limit: 10000
   slice_id: 1380
   url_params: {}
