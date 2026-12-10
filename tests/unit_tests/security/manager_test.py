@@ -1376,7 +1376,7 @@ def test_raise_for_access_postgres_rendered_sql_with_jinja_delimiters(
     SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
     SqlaTable.query_datasources_by_name.return_value = []
     render = mocker.patch(
-        "superset.db_engine_specs.postgres.process_jinja_sql",
+        "superset.models.core.process_jinja_sql",
         side_effect=AssertionError("rendered again"),
     )
     database = Database(

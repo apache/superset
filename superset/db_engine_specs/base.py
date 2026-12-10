@@ -1531,31 +1531,14 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         Checks the script as given, without rendering it again, so callers can
         pass the exact SQL that executes. Allowed by default.
 
+        ``Database.get_default_schema_for_query`` runs this before
+        :meth:`get_default_schema_for_query`, on the rendered text when the query
+        is already rendered, so engine specs and their subclasses get the check
+        on every path without rendering ``query.sql`` themselves.
+
         :param script: The parsed script to check
         :raises SupersetSecurityException: If the engine rejects the script
         """
-
-    @classmethod
-    def get_default_schema_for_rendered_query(
-        cls,
-        database: Database,
-        query: Query,
-    ) -> str | None:
-        """
-        Return the default schema for a query whose ``sql`` is already rendered.
-
-        The text is read as-is, never rendered again, so the schema gate and the
-        resolution describe the exact text that runs. Engine specs whose
-        :meth:`get_default_schema_for_query` renders ``query.sql`` should
-        override this to skip that render.
-
-        :param database: The database the query runs on
-        :param query: The query, with already-rendered ``sql``
-        :returns: The default schema, or None
-        :raises SupersetSecurityException: If the engine rejects the script
-        """
-        cls.raise_for_default_schema_change(SQLScript(query.sql, engine=cls.engine))
-        return cls.get_default_schema_for_query(database, query)
 
     @classmethod
     def get_default_schema_for_query(
@@ -1584,6 +1567,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
 
         Determining the correct schema is crucial for managing access to data, so please
         make sure you understand this logic when working on a new DB engine spec.
+
+        ``query.sql`` may already be rendered (``template_params`` is then None), so
+        overrides should not render it again. Checks on the statements belong in
+        :meth:`raise_for_default_schema_change`, which the caller runs first.
         """  # noqa: E501
         # dynamic schema varies on a per-query basis
         if cls.supports_dynamic_schema:

@@ -29,10 +29,17 @@ assists people when migrating to a new version.
   during development. Please rerun `pip install -r requirements/development.txt && prek install` in your local Superset directory
   for reconfiguration.
 
-- [47004](https://github.com/apache/superset/pull/47004): SQL Lab always passes the
-  `rendered_sql` keyword to `security_manager.raise_for_access`. Custom security
-  managers that override `raise_for_access` without a `rendered_sql` parameter (or
-  `**kwargs`) need to add it.
+- [47004](https://github.com/apache/superset/pull/47004): SQL Lab, the query cost
+  estimate and MCP `execute_sql` always pass the `rendered_sql` keyword to
+  `security_manager.raise_for_access`. Custom security managers that override
+  `raise_for_access` without a `rendered_sql` parameter (or `**kwargs`) need to add it.
+- [47004](https://github.com/apache/superset/pull/47004): `Database.get_default_schema_for_query`
+  runs the engine spec's `raise_for_default_schema_change` check (the Postgres search
+  path check) before calling `get_default_schema_for_query` on the engine spec, which
+  no longer does it on `PostgresEngineSpec`. Call the `Database` method rather than the
+  engine spec's. The engine spec method may receive already-rendered SQL, so custom
+  engine specs that override it should not render `query.sql` again; statement checks
+  belong in `raise_for_default_schema_change`.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
   changed its signature from `(database_id, schema, table_name, catalog=None)` to

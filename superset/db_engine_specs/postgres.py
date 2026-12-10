@@ -51,7 +51,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import process_jinja_sql, SQLScript
+from superset.sql.parse import SQLScript
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -886,40 +886,6 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             for table, names in spellings.items()
         }
         return schemas, {table: found for table, found in resolved.items() if found}
-
-    @classmethod
-    def get_default_schema_for_query(
-        cls,
-        database: Database,
-        query: Query,
-        template_params: Optional[dict[str, Any]] = None,
-    ) -> str | None:
-        """
-        Return the default schema for a given query.
-
-        This method simply uses the parent method after checking that the query
-        cannot rebind the schema used to resolve unqualified table names.
-        """
-        cls.raise_for_default_schema_change(
-            process_jinja_sql(query.sql, database, template_params).script
-        )
-
-        return super().get_default_schema_for_query(database, query, template_params)
-
-    @classmethod
-    def get_default_schema_for_rendered_query(
-        cls,
-        database: Database,
-        query: Query,
-    ) -> str | None:
-        """
-        Return the default schema for a query whose ``sql`` is already rendered.
-
-        The search path check reads the text as-is, so Jinja delimiters left in
-        the rendered text (e.g. from ``{% raw %}``) are not rendered again.
-        """
-        cls.raise_for_default_schema_change(SQLScript(query.sql, engine=cls.engine))
-        return super().get_default_schema_for_query(database, query)
 
     @classmethod
     def raise_for_default_schema_change(cls, script: SQLScript) -> None:

@@ -104,7 +104,7 @@ from superset.constants import (
 )
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
-from superset.db_engine_specs.base import MetricType, TimeGrain
+from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -116,7 +116,7 @@ from superset.extensions import (
 )
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin, UUIDMixin
 from superset.result_set import SupersetResultSet
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
 from superset.superset_typing import (
     DbapiDescription,
     OAuth2ClientConfig,
@@ -1605,16 +1605,34 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
 
+        Before resolving, the engine's ``raise_for_default_schema_change`` checks
+        the statements, so a query cannot rebind the schema the result describes.
+
         Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
-        read as-is, never rendered again, so it describes the text that runs.
+        read as-is, never rendered again, so it describes the text that runs, and
+        ``template_params`` is not used.
         """  # noqa: E501
+        engine_spec = self.db_engine_spec
         if rendered:
-            return self.db_engine_spec.get_default_schema_for_rendered_query(
-                self, query
+            template_params = None
+        if not self._allows_default_schema_change():
+            script = (
+                SQLScript(query.sql, engine=engine_spec.engine)
+                if rendered
+                else process_jinja_sql(query.sql, self, template_params).script
             )
-        return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
-        )
+            engine_spec.raise_for_default_schema_change(script)
+        return engine_spec.get_default_schema_for_query(self, query, template_params)
+
+    def _allows_default_schema_change(self) -> bool:
+        """
+        Whether the engine spec keeps the base ``raise_for_default_schema_change``,
+        which allows everything. Those engines skip the render and parse the
+        check would need.
+        """
+        return getattr(
+            self.db_engine_spec.raise_for_default_schema_change, "__func__", None
+        ) is getattr(BaseEngineSpec.raise_for_default_schema_change, "__func__", None)
 
     def resolve_query_default_schema(
         self,
