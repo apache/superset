@@ -176,7 +176,10 @@ def test_bulk_registration_surfaces_soft_deleted_twin_message() -> None:
     """Surface restore-or-delete guidance when a soft-deleted twin dataset exists."""
     from superset.commands.dataset.exceptions import DatasetSoftDeletedTwinExistsError
 
-    twin_error = DatasetSoftDeletedTwinExistsError(table_name="archived_orders")
+    twin_error = DatasetSoftDeletedTwinExistsError(
+        dataset_uuid="00000000-0000-0000-0000-000000000001",
+        dataset_name="archived_orders",
+    )
     with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
         create.return_value.run.side_effect = twin_error
         results = BulkCreateDatasetsCommand(

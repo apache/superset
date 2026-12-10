@@ -6798,7 +6798,7 @@
           },
           "tables": {
             "items": {
-              "$ref": "#/components/schemas/DatasetBulkCreateTableSchema"
+              "$ref": "#/components/schemas/DatasetBulkCreateTable"
             },
             "maxItems": 100,
             "minItems": 1,
@@ -6811,7 +6811,7 @@
         ],
         "type": "object"
       },
-      "DatasetBulkCreateTableSchema": {
+      "DatasetBulkCreateTable": {
         "properties": {
           "schema": {
             "maxLength": 250,
