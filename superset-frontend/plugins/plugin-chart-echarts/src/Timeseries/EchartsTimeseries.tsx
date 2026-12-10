@@ -983,8 +983,8 @@ export default function EchartsTimeseries({
   const shouldRenderScrollLegendControls =
     !customLegend &&
     height > TIMESERIES_CONSTANTS.compactChartHeight &&
-    formData.showLegend &&
-    formData.legendType === LegendType.Scroll &&
+    (formData.showLegend ?? true) &&
+    (formData.legendType ?? LegendType.Scroll) === LegendType.Scroll &&
     !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
   const showSelectorControls = formData.showSelectorLegend !== false;
   const hasLegendControls = showSelectorControls || showHighlight;
