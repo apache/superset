@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 12:32-0500\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -366,6 +366,10 @@ msgstr "%(rows)d 行が返されました"
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr "%(total)s のうち %(start)s から %(end)s"
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, fuzzy, python-format
@@ -5100,6 +5104,9 @@ msgstr "共通 (ズーム0でのピクセル単位)"
 msgid "Comparator option"
 msgstr "比較オプション"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -5275,6 +5282,9 @@ msgstr "接続に失敗しました。接続設定を確認してください。
 
 msgid "Connection looks good!"
 msgstr "正常に接続できました！"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -5837,6 +5847,9 @@ msgstr "集計されたヒートマップセルではカスタムフィールド
 
 msgid "Custom time filter plugin"
 msgstr "カスタム時間フィルタープラグイン"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "スクリーンショットの幅(ピクセル単位)"
@@ -7041,6 +7054,12 @@ msgid ""
 "details in your data. Dimensions affect the level of detail in the view."
 msgstr "ディメンションには名前、日付、地理データなどの定性的な値が含まれます。これを使用してデータを分類・セグメント化し、詳細を明らかにします。ディメンションは、ビューの詳細レベル(粒度)に影響を与えます。"
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "方向性あり"
 
@@ -7919,6 +7938,12 @@ msgstr "データに対して検証する前に、値の変換を入力してく
 
 msgid "Enter alert name"
 msgstr "アラート名を入力"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "所要時間を秒単位で入力"
@@ -9139,6 +9164,9 @@ msgstr "固定色"
 msgid "Fixed point radius"
 msgstr "固定のポイント半径"
 
+msgid "Fixed value"
+msgstr ""
+
 msgid "Flow"
 msgstr "フロー"
 
@@ -10204,6 +10232,9 @@ msgstr "無効な累積演算子: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "保存済みメトリクスに無効な通貨コードが含まれています"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr "無効なダッシュボード ID: %(id)s"
@@ -10312,6 +10343,12 @@ msgstr "無効なタブID: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "カラム %(column)s の時間フィルターの値が無効です"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -12517,6 +12554,12 @@ msgstr "なし -> 矢印"
 
 msgid "None -> None"
 msgstr "なし -> なし"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -19078,6 +19121,12 @@ msgstr "ロールを正常に複製しました。"
 msgid "The role has been updated successfully."
 msgstr "ロールを正常に更新しました。"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -20376,6 +20425,11 @@ msgstr "このフィルターはまだどのチャートにも適用されてい
 msgid "This filter might be incompatible with current %s"
 msgstr "このフィルターは現在の %s と互換性がない可能性があります"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+
 msgid "This folder is currently empty"
 msgstr "このフォルダーは現在空です"
 
@@ -21023,6 +21077,9 @@ msgstr "トークンリクエスト URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -21041,6 +21098,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "要求されたサブスライスの数が多すぎます。許可される最大数は %(max)s ですが、%(count)s が要求されました。"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -21188,6 +21249,9 @@ msgstr "アラートの発生条件..."
 
 msgid "Trigger now"
 msgstr "今すぐ実行"
+
+msgid "Trigger only when the comparison is met for this many runs in a row."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -24063,6 +24127,9 @@ msgstr "例: xy12345.us-east-2.aws"
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "例: CI/CDパイプライン、分析スクリプト"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "編集モード"
