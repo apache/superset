@@ -125,6 +125,17 @@ def _raise_all_statements_stripped() -> NoReturn:
     )
 
 
+def _raise_no_executable_statements() -> NoReturn:
+    """Raise a clean error for a query that has no executable statements."""
+    raise SupersetErrorException(
+        SupersetError(
+            message=__("The query contains no executable statements."),
+            error_type=SupersetErrorType.INVALID_SQL_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+
 def _has_executable_statements(sql: str, engine: str) -> bool:
     """Best-effort check that mutated SQL still contains executable statements."""
     try:
@@ -154,9 +165,13 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
-    :raises SupersetErrorException: if the mutator strips the query down to
-        nothing executable (e.g. only comments/whitespace)
+    :raises SupersetErrorException: if the query has no executable
+        statements, or if the mutator strips the query down to nothing
+        executable (e.g. only comments/whitespace)
     """
+    if not parsed_script.statements:
+        _raise_no_executable_statements()
+
     blocks: list[str]
     if db_engine_spec.run_multiple_statements_as_one:
         if app.config["MUTATE_AFTER_SPLIT"]:
