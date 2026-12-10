@@ -967,7 +967,7 @@ export function transformEventAnnotation(
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
-        position: 'insideEndTop',
+        position: 'insideEndBottom',
         fontWeight: 'bold',
         rotate: 0,
         formatter: (params: CallbackDataParams) => params.name,
@@ -986,7 +986,7 @@ export function transformEventAnnotation(
         padding: [3, 6],
         borderRadius: theme.borderRadiusSM,
         fontSize: theme.fontSizeSM,
-        position: 'insideEndTop',
+        position: 'insideEndBottom',
         rotate: 0,
         emphasis: {
           formatter: (params: CallbackDataParams) => params.name,

@@ -434,7 +434,7 @@ describe('transformEventAnnotation', () => {
       padding: [3, 6],
       borderRadius: supersetTheme.borderRadiusSM,
       fontSize: supersetTheme.fontSizeSM,
-      position: 'insideEndTop',
+      position: 'insideEndBottom',
       fontWeight: 'bold',
       rotate: 0,
       emphasis: {
@@ -464,7 +464,7 @@ describe('transformEventAnnotation', () => {
       padding: [3, 6],
       borderRadius: supersetTheme.borderRadiusSM,
       fontSize: supersetTheme.fontSizeSM,
-      position: 'insideEndTop',
+      position: 'insideEndBottom',
       rotate: 0,
       emphasis: {
         fontWeight: 'bold',
