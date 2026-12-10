@@ -881,7 +881,7 @@ export default function AddSemanticViewModal({
               <output>
                 {onCreateLayer
                   ? t(
-                      'No semantic layers are available to you. A semantic layer connects your data to its business definitions. Create a semantic layer before adding a semantic view.',
+                      'No semantic layers are available to you. A semantic layer connects your data to its business definitions. Connect a semantic layer before adding a semantic view.',
                     )
                   : t(
                       'No semantic layers are available to you. Ask your administrator to set up a semantic layer or grant you access to one.',
@@ -890,7 +890,7 @@ export default function AddSemanticViewModal({
             </p>
             {onCreateLayer && (
               <Button onClick={onCreateLayer}>
-                {t('Create semantic layer')}
+                {t('Connect a semantic layer')}
               </Button>
             )}
           </>

@@ -496,6 +496,14 @@ export const SelectDatabaseStyles = styled.div`
   .label-available-select {
     font-size: ${({ theme }) => theme.fontSizeSM}px;
   }
+
+  /* Section headings when one picker lists databases and semantic layers. */
+  .connection-section {
+    font-size: ${({ theme }) => theme.fontSizeLG}px;
+    font-weight: ${({ theme }) => theme.fontWeightStrong};
+    margin: ${({ theme }) => theme.sizeUnit * 4}px;
+    margin-bottom: 0;
+  }
 `;
 
 export const StyledFooterButton = styled(Button)`

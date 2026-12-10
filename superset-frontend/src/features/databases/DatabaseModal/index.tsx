@@ -185,9 +185,30 @@ export interface SemanticLayerConnectionProps extends ConnectionModalProps {
   dbEngine?: never;
 }
 
+/**
+ * Connects a new database or semantic layer, chosen on one picker. The host
+ * says which of the two the user may connect; with only one, the modal
+ * behaves like that kind's own modal.
+ */
+export interface DataConnectionProps extends ConnectionModalProps {
+  kind: 'connection';
+  canConnectDatabase: boolean;
+  canConnectSemanticLayer: boolean;
+  onDatabaseAdd?: (database?: DatabaseObject) => void;
+  /** Opens directly on this database engine's form. */
+  dbEngine?: string;
+  /** Opens directly on this semantic layer provider's form. */
+  initialType?: string;
+  onSemanticLayerChange?: () => void;
+  onSemanticLayerConnected?: (layerUuid: string) => void;
+  databaseId?: never;
+  semanticLayerUuid?: never;
+}
+
 export type DatabaseModalProps =
   | DatabaseConnectionProps
-  | SemanticLayerConnectionProps;
+  | SemanticLayerConnectionProps
+  | DataConnectionProps;
 
 export type ConnectionKind = NonNullable<DatabaseModalProps['kind']>;
 
@@ -738,22 +759,34 @@ export function dbReducer(
 
 const DEFAULT_TAB_KEY = TABS_KEYS.BASIC;
 
-const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
-  addDangerToast,
-  addSuccessToast,
-  onDatabaseAdd,
-  onHide,
-  show,
-  databaseId,
-  dbEngine,
-  kind = 'database',
-  initialType,
-  semanticLayerUuid,
-  onSemanticLayerChange,
-  onSemanticLayerConnected,
-}) => {
+const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
+  const {
+    addDangerToast,
+    addSuccessToast,
+    onDatabaseAdd,
+    onHide,
+    show,
+    databaseId,
+    dbEngine,
+    kind = 'database',
+    initialType,
+    semanticLayerUuid,
+    onSemanticLayerChange,
+    onSemanticLayerConnected,
+  } = props;
+  const offersDatabases =
+    props.kind === 'connection' ? props.canConnectDatabase : true;
+  const offersSemanticLayers =
+    props.kind === 'connection' ? props.canConnectSemanticLayer : false;
   // An untyped host may pass only the layer to edit.
-  const isSemanticLayer = kind === 'semantic_layer' || !!semanticLayerUuid;
+  const isSemanticLayer =
+    kind === 'semantic_layer' ||
+    !!semanticLayerUuid ||
+    (offersSemanticLayers && !offersDatabases);
+  // One picker lists both databases and semantic layers.
+  const isSharedPicker =
+    kind === 'connection' && offersDatabases && offersSemanticLayers;
+  const connectsSemanticLayers = isSemanticLayer || isSharedPicker;
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
@@ -1093,7 +1126,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
 
   const semanticLayer = useSemanticLayerConnect({
     show,
-    enabled: isSemanticLayer,
+    enabled: connectsSemanticLayers,
     onHide: onClose,
     onCreated: onSemanticLayerChange,
     onUpdated: onSemanticLayerChange,
@@ -1118,6 +1151,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     },
     onFinish: onSemanticLayerConnected,
   });
+  const semanticLayerPicker = (
+    <SemanticLayerPicker
+      types={semanticLayer.types}
+      status={semanticLayer.typeStatus}
+      onSelect={semanticLayer.selectType}
+      onRetry={semanticLayer.fetchTypes}
+    />
+  );
   // A failed save is shown on the form, so bring the form into view.
   useEffect(() => {
     if (semanticLayer.saveError) setTabKey(TABS_KEYS.BASIC);
@@ -2304,7 +2345,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     return renderDatabaseConnectionForm();
   };
 
-  if (isSemanticLayer && semanticSteps.active) {
+  if (connectsSemanticLayers && semanticSteps.active) {
     const editing = !!semanticLayerUuid;
     return (
       <Modal
@@ -2633,7 +2674,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       title={
         <ModalTitleWithIcon
           title={
-            isSemanticLayer ? semanticSteps.title : t('Connect a database')
+            isSharedPicker
+              ? t('Connect data')
+              : isSemanticLayer
+                ? semanticSteps.title
+                : t('Connect a database')
           }
           icon={<Icons.InsertRowAboveOutlined />}
         />
@@ -2671,20 +2716,20 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                   dbName={dbName}
                   dbModel={dbModel}
                   pickerTitle={
-                    isSemanticLayer
-                      ? t('Select a semantic layer to connect')
-                      : undefined
+                    isSharedPicker
+                      ? t('Select a database or semantic layer to connect')
+                      : isSemanticLayer
+                        ? t('Select a semantic layer to connect')
+                        : undefined
                   }
                 />
                 {isSemanticLayer ? (
-                  <SemanticLayerPicker
-                    types={semanticLayer.types}
-                    status={semanticLayer.typeStatus}
-                    onSelect={semanticLayer.selectType}
-                    onRetry={semanticLayer.fetchTypes}
-                  />
+                  semanticLayerPicker
                 ) : (
                   <>
+                    {isSharedPicker && (
+                      <h4 className="connection-section">{t('Databases')}</h4>
+                    )}
                     {renderPreferredSelector()}
                     {renderAvailableSelector()}
                     <StyledUploadWrapper>
@@ -2707,6 +2752,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
                         </Button>
                       </Upload>
                     </StyledUploadWrapper>
+                    {isSharedPicker && (
+                      <>
+                        <h4 className="connection-section">
+                          {t('Semantic layers')}
+                        </h4>
+                        {semanticLayerPicker}
+                      </>
+                    )}
                   </>
                 )}
                 {importingErrorAlert()}
