@@ -204,6 +204,47 @@ get_time_range_limits_charts_schema = {
 }
 
 
+time_range_limits_report_charts_schema = {
+    "type": "object",
+    "properties": {
+        "dashboard_state": {
+            "type": "object",
+            "properties": {
+                "activeTabs": {"type": "array", "items": {"type": "string"}},
+                "anchor": {"type": ["string", "null"]},
+                "hash": {"type": "string"},
+            },
+        },
+    },
+}
+
+
+class TimeRangeLimitsReportChartsSchema(Schema):
+    charts = fields.Dict(
+        keys=fields.String(),
+        values=fields.Raw(allow_none=True),
+        metadata={
+            "description": (
+                "Each chart id the report renders: its dataset id; null when its "
+                "datasource isn't a dataset; \"unknown\" when the caller can't "
+                "access the chart, it has no datasource or it isn't a chart of "
+                "the dashboard."
+            )
+        },
+    )
+    known_charts = fields.List(
+        fields.Integer(),
+        metadata={
+            "description": (
+                "The ids of the dashboard's charts and of the charts its layout places."
+            )
+        },
+    )
+    missing_rendered = fields.Boolean(
+        metadata={"description": "Whether a chart that isn't in the layout renders."}
+    )
+
+
 class TimeRangeLimitsChartLinkSchema(Schema):
     id = fields.Integer()
     slice_name = fields.String()
