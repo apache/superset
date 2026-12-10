@@ -33,6 +33,8 @@ This is a list of statements that describe how we do frontend development in Sup
 - We prefer functional components to class components and use hooks for local component state.
 - We use [Ant Design](https://ant.design/) components from our component library whenever possible, only building our own custom components when it's required.
   - See: [SIP-48](https://github.com/apache/superset/issues/11283)
+- List views separate one global search across several columns from field-specific filter pills, with the searchable columns defined by the backend.
+  - See: [List View Search and Filters](./frontend/list-view-search-and-filters.md)
 - We use [@emotion](https://emotion.sh/docs/introduction) to provide styling for our components, co-locating styling within component files.
   - See: [SIP-37](https://github.com/apache/superset/issues/9145)
   - See: [Emotion Styling Guidelines and Best Practices](./frontend/emotion-styling-guidelines.md)

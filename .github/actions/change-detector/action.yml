@@ -4,6 +4,14 @@ inputs:
   token:
     description: GitHub token for authentication
     required: true
+  since-last-run:
+    description: >-
+      For push events, diff from the head of this workflow's last run on the
+      branch that was not cancelled, instead of the push's own `before`.
+      Workflows that collapse queued push runs need this so replaced pushes
+      are still covered. Needs `actions: read`.
+    required: false
+    default: "false"
 outputs:
   python:
     description: Whether Python-related files were changed
@@ -40,3 +48,4 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
         GITHUB_OUTPUT: ${{ github.output }}
+        CHANGE_DETECTOR_SINCE_LAST_RUN: ${{ inputs.since-last-run }}

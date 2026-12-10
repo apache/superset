@@ -214,7 +214,7 @@ openapi_spec_methods_override = {
 
 def sqlalchemy_uri_validator(value: str) -> str:
     """
-    Validate if it's a valid SQLAlchemy URI and refuse SQLLite by default
+    Validate if it's a valid SQLAlchemy URI and refuse SQLite by default
     """
     try:
         uri = make_url_safe(value.strip())
@@ -1413,6 +1413,7 @@ class ImportV1DatabaseSchema(Schema):
     allow_cvas = fields.Boolean()
     allow_dml = fields.Boolean(required=False)
     allow_csv_upload = fields.Boolean()
+    force_ctas_schema = fields.String(allow_none=True, validate=Length(0, 250))
     impersonate_user = fields.Boolean()
     extra = fields.Nested(ImportV1DatabaseExtraSchema)
     uuid = fields.UUID(required=True)

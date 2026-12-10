@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Iterator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -25,6 +26,20 @@ from superset.commands.security.delete import DeleteRLSRuleCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.commands.security.update import UpdateRLSRuleCommand
 from superset.utils.core import RowLevelSecurityFilterType
+
+
+@pytest.fixture(autouse=True)
+def _rule_tables_from_mock() -> Iterator[None]:
+    """Serve a mocked rule's bindings from its ``tables`` attribute.
+
+    The lookup that includes archived datasets runs against a real ORM in
+    ``rls_archived_tables_test.py``.
+    """
+    with patch(
+        "superset.daos.security.RLSDAO.get_tables",
+        side_effect=lambda rule: rule.tables,
+    ):
+        yield
 
 
 def _mock_tables(*table_ids: int) -> list[MagicMock]:
@@ -406,16 +421,43 @@ def test_update_rls_rule_partial_update_enforces_access_on_existing_tables() -> 
     query.assert_not_called()
 
 
+def test_update_rls_rule_forbidden_when_retargeting_away_from_denied_tables() -> None:
+    """Rebinding a rule to accessible tables still requires its current ones.
+
+    Otherwise a caller could lift a filter from a datasource they cannot access
+    by replacing the rule's tables with tables they can access.
+    """
+    denied, granted = _mock_tables(1, 2)
+    rule = MagicMock()
+    rule.tables = [denied]
+    with (
+        _patch_query("superset.commands.security.update", [granted]),
+        patch(
+            "superset.commands.security.update.RLSDAO.find_by_id",
+            return_value=rule,
+        ),
+        patch(
+            "superset.commands.security.utils.security_manager.can_access_datasource",
+            side_effect=lambda datasource: datasource is granted,
+        ),
+    ):
+        command = UpdateRLSRuleCommand(1, {"tables": [2]})
+        with pytest.raises(RLSDatasourceForbiddenError):
+            command.validate()
+
+
 def test_delete_rls_rule_forbidden_when_no_datasource_access() -> None:
     tables = _mock_tables(1)
-    rule = MagicMock()
-    rule.tables = tables
 
     with (
         patch(
             "superset.commands.security.delete.RLSDAO.find_by_ids",
-            return_value=[rule],
+            return_value=[MagicMock()],
         ),
+        patch(
+            "superset.commands.security.delete.RLSDAO.find_tables",
+            return_value=tables,
+        ) as find_tables,
         patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=False,
@@ -425,19 +467,22 @@ def test_delete_rls_rule_forbidden_when_no_datasource_access() -> None:
         with pytest.raises(RLSDatasourceForbiddenError):
             command.validate()
 
+    find_tables.assert_called_once_with([1])
     can_access.assert_called_once_with(datasource=tables[0])
 
 
 def test_delete_rls_rule_allowed_when_datasource_access() -> None:
     tables = _mock_tables(1, 2)
-    rule = MagicMock()
-    rule.tables = tables
 
     with (
         patch(
             "superset.commands.security.delete.RLSDAO.find_by_ids",
-            return_value=[rule],
+            return_value=[MagicMock()],
         ),
+        patch(
+            "superset.commands.security.delete.RLSDAO.find_tables",
+            return_value=tables,
+        ) as find_tables,
         patch(
             "superset.commands.security.utils.security_manager.can_access_datasource",
             return_value=True,
@@ -447,4 +492,5 @@ def test_delete_rls_rule_allowed_when_datasource_access() -> None:
         command.validate()
 
     # Access is checked for every datasource referenced by the rule.
+    find_tables.assert_called_once_with([1])
     assert can_access.call_count == 2
