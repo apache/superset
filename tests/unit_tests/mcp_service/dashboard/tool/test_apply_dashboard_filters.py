@@ -4380,8 +4380,8 @@ async def test_cached_values_are_not_shared_across_different_rls(
     ]
     for data in (results[1], results[3]):
         assert "Available values: 'APAC' (1 in total)." in data["error"]
-    # One query per distinct RLS scope ([], restricted, other); repeats hit.
-    assert dataset.values_for_column.call_count == 3
+    # One query per RLS scope, plus a refresh before repeating a cached denial.
+    assert dataset.values_for_column.call_count == 4
     assert len(data_cache.entries) == 3
 
 
@@ -4721,3 +4721,97 @@ async def test_unexpected_error_text_is_not_sent_to_client(
         "Unexpected error applying dashboard filters" in note for note in notifications
     )
     assert all(_LEAK_MARKER not in note for note in notifications)
+
+
+@pytest.mark.parametrize("narrowed", [False, True])
+@pytest.mark.asyncio
+async def test_missing_selection_refreshes_complete_cached_values(
+    mcp_server: object, data_cache: _FakeDataCache, narrowed: bool
+) -> None:
+    """Both the initial list and a cached search retry newly available values."""
+    dataset = _mock_values_dataset(["APAC", "EMEA", "Oceania"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=2 if narrowed else 100):
+        data_cache.set(_column_values_key(dataset), ["APAC", "EMEA"], timeout=300)
+        if narrowed:
+            data_cache.set(_column_values_key(dataset, q="Ocean"), [], timeout=60)
+        data = await _apply_region(mcp_server, ["Oceania"], dataset, {})
+
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == ["Oceania"]
+    dataset.values_for_column.assert_called_once()
+    assert dataset.values_for_column.call_args.kwargs["search"] == (
+        "Ocean" if narrowed else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("expected", "cached", "limit", "reads"),
+    [
+        ([], ["APAC"], 10, 0),
+        (["apac"], ["APAC"], 10, 0),
+        (["EMEA"], ["APAC"], 1, 0),
+        (["EMEA"], ["APAC"], 10, 1),
+        (["LATAM"], ["APAC"], 10, 1),
+    ],
+)
+def test_column_values_refresh_is_conditional(
+    data_cache: _FakeDataCache,
+    expected: list[str],
+    cached: list[str],
+    limit: int,
+    reads: int,
+) -> None:
+    """Only a missing expected value in a complete cached list triggers a read."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC", "EMEA"])
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=limit):
+        data_cache.set(_column_values_key(dataset), cached, timeout=300)
+        result = _column_values(dataset, "region", expected=expected)
+    assert dataset.values_for_column.call_count == reads
+    assert result == (
+        (["APAC", "EMEA"], True) if reads else (cached, len(cached) < limit)
+    )
+
+
+def test_column_values_default_reuses_cache(data_cache: _FakeDataCache) -> None:
+    """Omitting expected selections preserves the ordinary cached read."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC", "EMEA"])
+    data_cache.set(_column_values_key(dataset), ["APAC"], timeout=300)
+    assert _column_values(dataset, "region") == (["APAC"], True)
+    dataset.values_for_column.assert_not_called()
+
+
+def test_column_values_explicit_force_bypasses_cache(
+    data_cache: _FakeDataCache,
+) -> None:
+    """A forced read refreshes once even when the requested value stays absent."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    data_cache.set(_column_values_key(dataset), [], timeout=300)
+    assert _column_values(dataset, "region", expected=["EMEA"], force=True) == (
+        ["APAC"],
+        True,
+    )
+    dataset.values_for_column.assert_called_once()
+    assert data_cache.entries[_column_values_key(dataset)] == ["APAC"]
+
+
+def test_column_values_cache_miss_does_not_retry(data_cache: _FakeDataCache) -> None:
+    """A fresh complete result can establish absence without a second query."""
+    from superset.mcp_service.dashboard.tool.apply_dashboard_filters import (
+        _column_values,
+    )
+
+    dataset = _mock_values_dataset(["APAC"])
+    assert _column_values(dataset, "region", expected=["EMEA"]) == (["APAC"], True)
+    dataset.values_for_column.assert_called_once()

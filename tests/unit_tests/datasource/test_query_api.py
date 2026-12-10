@@ -333,3 +333,45 @@ def test_column_values_cache_key_tracks_fetch_memory_budget(
     capped_key = _column_values_cache_key(datasource, query)
     current_app.config["BQ_FETCH_MAX_MB"] = budget
     assert _column_values_cache_key(datasource, query) != capped_key
+
+
+@pytest.mark.parametrize("datasource_type", ["table", "query"])
+@pytest.mark.parametrize("oauth_enabled", [False, True])
+def test_column_values_cache_key_tracks_oauth_identity(
+    mocker: MockerFixture,
+    datasource_type: str,
+    oauth_enabled: bool,
+) -> None:
+    """OAuth callers partition values even with optional per-user caching off."""
+    from types import SimpleNamespace
+
+    from flask import g
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.datasource.api import _column_values_cache_key
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+    database = Database(id=1, database_name="test_db", sqlalchemy_uri="sqlite://")
+    datasource = (
+        SqlaTable(id=1, table_name="t", database=database)
+        if datasource_type == "table"
+        else Query(id=1, database=database, sql="SELECT * FROM t")
+    )
+    mocker.patch.object(database, "is_oauth2_enabled", return_value=oauth_enabled)
+    mocker.patch(
+        "superset.utils.cache_keys.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
+    )
+    query = {"col": "region", "limit": 100, "q": None}
+    g.user = SimpleNamespace(id=101)
+    first = _column_values_cache_key(datasource, query)
+    assert _column_values_cache_key(datasource, dict(query)) == first
+    g.user = SimpleNamespace(id=102)
+    second = _column_values_cache_key(datasource, query)
+    assert (second != first) is oauth_enabled
+    assert _column_values_cache_key(datasource, dict(query)) == second
+    assert _column_values_cache_key(datasource, {**query, "q": "west"}) != second
