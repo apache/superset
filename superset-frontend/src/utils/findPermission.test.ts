@@ -18,7 +18,11 @@
  */
 import { isFeatureEnabled } from '@superset-ui/core';
 import { UserRoles } from 'src/types/bootstrapTypes';
-import { canDownloadData, findPermission } from './findPermission';
+import {
+  canDownloadData,
+  findPermission,
+  getChartSharePermissions,
+} from './findPermission';
 
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
@@ -120,4 +124,35 @@ test('canDownloadData handles nonexistent roles', () => {
   } finally {
     resetFeatureFlag();
   }
+});
+
+test('getChartSharePermissions allows every share item when GranularShareControls is off', () => {
+  mockIsFeatureEnabled.mockReturnValue(false);
+
+  expect(getChartSharePermissions({ role: [] })).toEqual({
+    canCopyPermalink: true,
+    canShareByEmail: true,
+    canEmbedCode: true,
+  });
+});
+
+test('getChartSharePermissions checks each share permission when GranularShareControls is on', () => {
+  mockIsFeatureEnabled.mockReturnValue(true);
+  const roles: UserRoles = {
+    role: [
+      ['can_copy_chart_permalink', 'Superset'],
+      ['can_embed_chart', 'Superset'],
+    ],
+  };
+
+  expect(getChartSharePermissions(roles)).toEqual({
+    canCopyPermalink: true,
+    canShareByEmail: false,
+    canEmbedCode: true,
+  });
+  expect(getChartSharePermissions(undefined)).toEqual({
+    canCopyPermalink: false,
+    canShareByEmail: false,
+    canEmbedCode: false,
+  });
 });

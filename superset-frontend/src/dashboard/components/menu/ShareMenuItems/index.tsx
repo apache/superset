@@ -55,10 +55,22 @@ export interface ShareMenuItemProps extends ComponentProps<
   setOpenKeys?: (keys: string[] | undefined) => void;
   title: string;
   disabled?: boolean;
+  /** Offer "copy permalink". Defaults to true. */
+  canCopyLink?: boolean;
+  /** Offer "share by email". Defaults to true. */
+  canShareByEmail?: boolean;
+  /** Offer "embed code" (still subject to EmbeddableCharts). Defaults to true. */
+  canEmbedCode?: boolean;
   [key: string]: unknown;
 }
 
-export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
+/**
+ * Builds the Share submenu. Returns null when the user may use none of its
+ * items, so callers do not render an empty submenu.
+ */
+export const useShareMenuItems = (
+  props: ShareMenuItemProps,
+): MenuItem | null => {
   const {
     copyMenuItemTitle,
     emailMenuItemTitle,
@@ -72,6 +84,9 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
     maxWidth,
     title,
     disabled,
+    canCopyLink = true,
+    canShareByEmail = true,
+    canEmbedCode = true,
     ...rest
   } = props;
   const sliceExists = !!(
@@ -148,21 +163,26 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
     }
   }
 
-  const children: MenuItem[] = [
-    {
+  const children: MenuItem[] = [];
+
+  if (canCopyLink) {
+    children.push({
       key: MenuKeys.CopyLink,
       label: copyMenuItemTitle,
       onClick: onCopyLink,
-    },
-    {
+    });
+  }
+
+  if (canShareByEmail) {
+    children.push({
       key: MenuKeys.ShareByEmail,
       label: emailMenuItemTitle,
       onClick: onShareByEmail,
-    },
-  ];
+    });
+  }
 
   // Add embed code option if feature is enabled and chart data exists
-  if (isEmbedCodeEnabled && sliceExists) {
+  if (canEmbedCode && isEmbedCodeEnabled && sliceExists) {
     children.push({
       key: MenuKeys.EmbedCode,
       label: (
@@ -182,6 +202,10 @@ export const useShareMenuItems = (props: ShareMenuItemProps): MenuItem => {
         />
       ),
     });
+  }
+
+  if (children.length === 0) {
+    return null;
   }
 
   return {

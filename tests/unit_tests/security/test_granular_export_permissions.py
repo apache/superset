@@ -119,3 +119,46 @@ def test_is_gamma_pvm_allows_copy_clipboard(app_context: None) -> None:
         patch.object(sm, "_is_accessible_to_all", return_value=False),
     ):
         assert sm._is_gamma_pvm(pvm) is True
+
+
+GRANULAR_SHARE_PVMS = {
+    ("can_copy_chart_permalink", "Superset"),
+    ("can_share_chart_email", "Superset"),
+    ("can_embed_chart", "Superset"),
+}
+
+
+def test_granular_share_permissions_registered_in_create_custom_permissions(
+    app_context: None,
+) -> None:
+    """Verify that create_custom_permissions registers all granular share perms."""
+    from superset.extensions import appbuilder
+
+    sm = SupersetSecurityManager(appbuilder)
+    sm.add_permission_view_menu = MagicMock()
+
+    sm.create_custom_permissions()
+
+    calls = {
+        (call.args[0], call.args[1])
+        for call in sm.add_permission_view_menu.call_args_list
+    }
+    assert GRANULAR_SHARE_PVMS <= calls
+
+
+def test_granular_share_permissions_are_gamma_pvms(app_context: None) -> None:
+    """Gamma holds can_share_chart, so it gets every granular share perm too."""
+    from superset.extensions import appbuilder
+
+    sm = SupersetSecurityManager(appbuilder)
+    for permission_name, view_menu_name in GRANULAR_SHARE_PVMS:
+        pvm = MagicMock()
+        pvm.permission.name = permission_name
+        pvm.view_menu.name = view_menu_name
+        assert sm._is_gamma_pvm(pvm) is True
+        assert sm._is_sql_lab_pvm(pvm) is False
+
+
+def test_granular_share_permissions_not_in_public_role() -> None:
+    """The Public role does not share charts, so it gets none of them."""
+    assert not GRANULAR_SHARE_PVMS & SupersetSecurityManager.PUBLIC_ROLE_PERMISSIONS

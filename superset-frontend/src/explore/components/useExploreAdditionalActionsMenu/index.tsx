@@ -65,7 +65,10 @@ import {
 import { openVersionHistoryPanel } from 'src/features/versionHistory/reducer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { canOverwriteSlice } from 'src/explore/exploreUtils/canOverwriteSlice';
-import { findPermission } from 'src/utils/findPermission';
+import {
+  findPermission,
+  getChartSharePermissions,
+} from 'src/utils/findPermission';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PNG,
@@ -442,6 +445,9 @@ export const useExploreAdditionalActionsMenu = (
     'Superset',
     user?.roles,
   );
+  // With GranularShareControls each Share item also needs its own permission.
+  const { canCopyPermalink, canShareByEmail, canEmbedCode } =
+    getChartSharePermissions(user?.roles);
 
   const dataExportDisabled = !canDownloadCSV;
   const imageExportDisabled = !canExportImage;
@@ -1112,26 +1118,31 @@ export const useExploreAdditionalActionsMenu = (
       key: string;
       label: React.ReactNode;
       onClick: () => void;
-    }> = [
-      {
+    }> = [];
+
+    if (canCopyPermalink) {
+      shareChildren.push({
         key: MENU_KEYS.COPY_PERMALINK,
         label: t('Copy permalink to clipboard'),
         onClick: () => {
           copyLink();
           setIsDropdownVisible(false);
         },
-      },
-      {
+      });
+    }
+
+    if (canShareByEmail) {
+      shareChildren.push({
         key: MENU_KEYS.SHARE_BY_EMAIL,
         label: t('Share chart by email'),
         onClick: () => {
           shareByEmail();
           setIsDropdownVisible(false);
         },
-      },
-    ];
+      });
+    }
 
-    if (isFeatureEnabled(FeatureFlag.EmbeddableCharts)) {
+    if (canEmbedCode && isFeatureEnabled(FeatureFlag.EmbeddableCharts)) {
       shareChildren.push({
         key: MENU_KEYS.EMBED_CODE,
         label: (
@@ -1155,7 +1166,7 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    if (canShareChart) {
+    if (canShareChart && shareChildren.length > 0) {
       menuItems.push({
         key: MENU_KEYS.SHARE_SUBMENU,
         type: 'submenu' as const,
@@ -1238,6 +1249,9 @@ export const useExploreAdditionalActionsMenu = (
     canEditProperties,
     canModifySlice,
     canShareChart,
+    canCopyPermalink,
+    canShareByEmail,
+    canEmbedCode,
     copyLink,
     dashboards,
     dashboardMenuItems,

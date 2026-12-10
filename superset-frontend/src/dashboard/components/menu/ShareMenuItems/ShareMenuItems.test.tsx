@@ -85,7 +85,7 @@ const MenuWrapper = (
   props: ComponentProps<typeof Menu> & { shareProps: ShareMenuItemProps },
 ) => {
   const shareMenuItems = useShareMenuItems(props.shareProps);
-  const menuItems: MenuItem[] = [shareMenuItems];
+  const menuItems: MenuItem[] = shareMenuItems ? [shareMenuItems] : [];
   return <Menu {...props} items={menuItems} />;
 };
 
@@ -389,4 +389,59 @@ test('Should render "Embed code" with data-test attribute', () => {
     { useRedux: true },
   );
   expect(screen.getByTestId('embed-code-button')).toBeInTheDocument();
+});
+
+const renderWithShareProps = (shareProps: ShareMenuItemProps) =>
+  render(
+    <MenuWrapper
+      onClick={jest.fn()}
+      selectable={false}
+      data-test="main-menu"
+      forceSubMenuRender
+      shareProps={shareProps}
+    />,
+    { useRedux: true },
+  );
+
+const chartFormData = { datasource: '1__table', viz_type: 'table' };
+
+test('Should render only the items the caller allows', () => {
+  window.featureFlags = { EMBEDDABLE_CHARTS: true };
+  renderWithShareProps({
+    ...createProps(),
+    latestQueryFormData: chartFormData,
+    canCopyLink: false,
+    canShareByEmail: true,
+    canEmbedCode: false,
+  });
+
+  expect(screen.queryByText('Copy dashboard URL')).not.toBeInTheDocument();
+  expect(screen.getByText('Share dashboard by email')).toBeInTheDocument();
+  expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
+});
+
+test('Should keep "Embed code" behind EMBEDDABLE_CHARTS when allowed', () => {
+  renderWithShareProps({
+    ...createProps(),
+    latestQueryFormData: chartFormData,
+    canCopyLink: false,
+    canShareByEmail: false,
+    canEmbedCode: true,
+  });
+
+  expect(screen.queryByText('Test Dashboard')).not.toBeInTheDocument();
+  expect(screen.queryByText('Embed code')).not.toBeInTheDocument();
+});
+
+test('Should render no submenu when the caller allows no items', () => {
+  window.featureFlags = { EMBEDDABLE_CHARTS: true };
+  renderWithShareProps({
+    ...createProps(),
+    latestQueryFormData: chartFormData,
+    canCopyLink: false,
+    canShareByEmail: false,
+    canEmbedCode: false,
+  });
+
+  expect(screen.queryByText('Test Dashboard')).not.toBeInTheDocument();
 });

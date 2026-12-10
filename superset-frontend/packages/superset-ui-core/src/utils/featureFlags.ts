@@ -58,6 +58,7 @@ export enum FeatureFlag {
   GlobalAsyncQueries = 'GLOBAL_ASYNC_QUERIES',
   GlobalTaskFramework = 'GLOBAL_TASK_FRAMEWORK',
   GranularExportControls = 'GRANULAR_EXPORT_CONTROLS',
+  GranularShareControls = 'GRANULAR_SHARE_CONTROLS',
   ListviewsDefaultCardView = 'LISTVIEWS_DEFAULT_CARD_VIEW',
   Matrixify = 'MATRIXIFY',
   MobileConsumptionMode = 'MOBILE_CONSUMPTION_MODE',
