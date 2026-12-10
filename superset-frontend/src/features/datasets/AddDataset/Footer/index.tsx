@@ -210,7 +210,7 @@ function Footer({
             catalog: datasetObject.catalog,
             tables: selectedTables.map(({ schema, table_name }) => ({
               schema:
-                datasetObject.db.supports_schemas === false
+                datasetObject.db?.supports_schemas === false
                   ? schema || null
                   : schema,
               table_name,
