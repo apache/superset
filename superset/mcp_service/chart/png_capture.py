@@ -19,8 +19,8 @@
 A PNG preview drives a headless Chromium, which is expensive and can hang. This
 module holds everything that keeps one slow or abusive caller from taking the
 MCP host down: the kill switch, admission control (a per-process concurrency cap
-and a per-user rate limit), the hard capture timeout that kills the browser, and
-the translation of browser setup failures into actionable errors.
+and per-user concurrency and rate limits), the hard capture timeout that kills
+the browser, and actionable errors for browser setup failures.
 
 All limits are read from the Flask config on every call, except the pool size,
 which is fixed when the first capture runs.
@@ -38,10 +38,9 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from urllib.parse import urlparse
 
-import psutil
 from flask import current_app, has_app_context
 
 from superset.mcp_service.chart.schemas import ChartError
@@ -51,6 +50,9 @@ from superset.utils.screenshot_utils import (
 )
 from superset.utils.urls import sanitize_url_for_logging
 from superset.utils.webdriver import _PlaywrightBrowserManager, PlaywrightTimeout
+
+if TYPE_CHECKING:
+    import psutil
 
 logger = logging.getLogger(__name__)
 
@@ -91,15 +93,35 @@ def _config(key: str, default: Any) -> Any:
 
 def png_preview_enabled() -> bool:
     """Kill switch. Off unless the operator sets ``MCP_PNG_PREVIEW_ENABLED``."""
-    return bool(_config("MCP_PNG_PREVIEW_ENABLED", DEFAULT_ENABLED))
+    return _config("MCP_PNG_PREVIEW_ENABLED", DEFAULT_ENABLED) is True
+
+
+def _number_config(
+    key: str, default: float, *, integer: bool = False, allow_zero: bool = False
+) -> float:
+    """Validate operator limits without exposing their values in errors."""
+    minimum = "nonnegative" if allow_zero else "positive"
+    kind = "integer" if integer else "number"
+    message = f"{key} must be a {minimum}, finite {kind}."
+    value = _config(key, default)
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as ex:
+        raise ValueError(message) from ex
+    if (
+        isinstance(value, bool)
+        or not math.isfinite(number)
+        or number < 0
+        or (not allow_zero and number == 0)
+        or (integer and not number.is_integer())
+    ):
+        raise ValueError(message)
+    return number
 
 
 def capture_timeout_seconds() -> float:
     """Read a valid capture budget before reserving any capture resources."""
-    timeout = float(_config("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("PNG capture timeout must be positive and finite")
-    return timeout
+    return _number_config("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)
 
 
 def capture_budget(timeout: float, remaining: float | None) -> float:
@@ -115,8 +137,11 @@ def capture_budget(timeout: float, remaining: float | None) -> float:
 
 
 def max_concurrent_captures() -> int:
-    return max(
-        1, int(_config("MCP_PNG_PREVIEW_MAX_CONCURRENT", DEFAULT_MAX_CONCURRENT))
+    """Read a positive, integral process-wide capture limit."""
+    return int(
+        _number_config(
+            "MCP_PNG_PREVIEW_MAX_CONCURRENT", DEFAULT_MAX_CONCURRENT, integer=True
+        )
     )
 
 
@@ -146,6 +171,14 @@ def prerequisite_error() -> ChartError | None:
                 "MCP host. An administrator must run: pip install playwright && "
                 "playwright install chromium"
             ),
+            error_type="BrowserUnavailable",
+        )
+    try:
+        import psutil  # noqa: F401
+    except ImportError:
+        return ChartError(
+            error="PNG chart previews need psutil. An administrator must install "
+            "apache-superset[fastmcp] on the MCP host.",
             error_type="BrowserUnavailable",
         )
     base_url = _config("WEBDRIVER_BASEURL", "")
@@ -199,10 +232,13 @@ def capture_failure_error(ex: BaseException) -> ChartError:
         base_url = sanitize_url_for_logging(_config("WEBDRIVER_BASEURL", ""))
         unreachable = any(marker in text for marker in _UNREACHABLE_HOST_MARKERS)
         action = "reach" if unreachable else "navigate to"
+        logger.warning(
+            "PNG navigation could not %s WEBDRIVER_BASEURL (%s)", action, base_url
+        )
         return ChartError(
             error=(
                 f"PNG chart previews could not {action} "
-                f"WEBDRIVER_BASEURL ({base_url}). Check that the MCP host's browser "
+                "WEBDRIVER_BASEURL. Check that the MCP host's browser "
                 "can reach Superset at this URL and that its TLS configuration "
                 "is valid."
             ),
@@ -227,7 +263,7 @@ class AdmissionDenied:
 
 
 class _Admission:
-    """Per-process concurrency cap plus a sliding-window per-user rate limit.
+    """Per-process and single-capture per-user caps plus a per-user rate limit.
 
     Both limits are enforced in memory, per MCP process: with several MCP
     replicas the effective limits are multiplied by the replica count.
@@ -236,19 +272,29 @@ class _Admission:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._active = 0
+        self._active_users: set[int] = set()
         self._hits: dict[int, deque[float]] = {}
 
     def acquire(self, user_id: int) -> AdmissionDenied | None:
         now = time.monotonic()
-        limit = int(
-            _config("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", DEFAULT_RATE_LIMIT_PER_USER)
-        )
-        window = float(
-            _config(
+        try:
+            concurrent = max_concurrent_captures()
+            limit = int(
+                _number_config(
+                    "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER",
+                    DEFAULT_RATE_LIMIT_PER_USER,
+                    integer=True,
+                    allow_zero=True,
+                )
+            )
+            window = _number_config(
                 "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
                 DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
             )
-        )
+        except ValueError as ex:
+            return AdmissionDenied(
+                ChartError(error=str(ex), error_type="ConfigurationError")
+            )
         with self._lock:
             self._forget_idle_users(now, window)
             hits = self._hits.get(user_id)
@@ -267,13 +313,13 @@ class _Admission:
                             error_type="RateLimited",
                         )
                     )
-            if self._active >= max_concurrent_captures():
+            if self._active >= concurrent or user_id in self._active_users:
                 return AdmissionDenied(
                     ChartError(
                         error=(
-                            "The server is already rendering the maximum number of "
-                            "PNG previews. Retry in a few seconds, or use the "
-                            "ascii, table or vega_lite preview format."
+                            "The server or this user is already rendering the maximum "
+                            "number of PNG previews. Retry shortly, or use the ascii, "
+                            "table or vega_lite preview format."
                         ),
                         error_type="ServerBusy",
                     )
@@ -282,11 +328,15 @@ class _Admission:
             if limit > 0:
                 self._hits.setdefault(user_id, deque()).append(now)
             self._active += 1
+            self._active_users.add(user_id)
         return None
 
-    def release(self) -> None:
+    def release(self, user_id: int) -> None:
+        """Return this user's slot only after its worker has exited."""
         with self._lock:
-            self._active = max(0, self._active - 1)
+            if user_id in self._active_users:
+                self._active_users.remove(user_id)
+                self._active -= 1
 
     def _forget_idle_users(self, now: float, window: float) -> None:
         for uid in [
@@ -299,6 +349,7 @@ class _Admission:
     def reset(self) -> None:
         with self._lock:
             self._active = 0
+            self._active_users.clear()
             self._hits.clear()
 
 
@@ -376,6 +427,8 @@ class CaptureHandle:
     @staticmethod
     def _descendants(roots: list[psutil.Process]) -> list[psutil.Process]:
         """Only enumerate children of driver processes owned by this capture."""
+        import psutil
+
         descendants: list[psutil.Process] = []
         for root in roots:
             try:
@@ -386,6 +439,8 @@ class CaptureHandle:
 
     @classmethod
     def _terminate(cls, roots: list[psutil.Process]) -> None:
+        import psutil
+
         descendants = cls._descendants(roots)
         for victim in [*descendants, *roots]:
             try:
@@ -423,6 +478,8 @@ def _reap_orphans(
     nothing else would ever wait on them and they would stay zombies. A
     descendant re-parented to any other process is left to that process.
     """
+    import psutil
+
     me = os.getpid()
     tree = roots | {victim.pid for victim in victims}
     pending = {victim.pid: victim for victim in victims}
@@ -486,6 +543,8 @@ def _own_driver_spawns(transport: Any) -> None:
             # Without a pid the capture stays unowned and is then refused.
             pid = getattr(getattr(self, "_proc", None), "pid", None)
             if handle is not None and isinstance(pid, int):
+                import psutil
+
                 try:
                     handle.register([psutil.Process(pid)])
                 except psutil.NoSuchProcess:

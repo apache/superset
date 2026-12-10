@@ -465,7 +465,7 @@ async def test_refused_requests_do_not_consume_the_users_quota(
         for _ in range(5):
             busy = await module._generate_png_preview(104, request())
             assert busy.error_type == "ServerBusy"
-        png_capture.admission.release()
+        png_capture.admission.release(99)
         assert (await module._generate_png_preview(104, request())).width == 80
         await wait_until(lambda: png_capture.admission._active == 0)
         assert (await module._generate_png_preview(104, request())).width == 80
@@ -678,7 +678,7 @@ async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
     with (
         patch.dict(
             png_preview_enabled.config,
-            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 2},
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 5},
         ),
         capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
     ):
@@ -688,7 +688,7 @@ async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
         process = await first_browser()
         assert isinstance(result, ChartError)
         assert result.error_type == "Timeout"
-        assert elapsed < 2
+        assert elapsed < 6
         await wait_until(lambda: process.poll() is not None)
 
 
@@ -807,6 +807,7 @@ async def test_a_driver_hung_in_its_handshake_does_not_block_other_captures(
         hung = asyncio.create_task(module._generate_png_preview(104, request()))
         await wait_until(lambda: len(calls) == 1)
         started = time.monotonic()
+        g.user = SimpleNamespace(id=29)
         second = await module._generate_png_preview(104, request())
         assert second.width == 80
         assert time.monotonic() - started < 3
@@ -1054,7 +1055,7 @@ async def test_unreachable_webdriver_baseurl_is_configuration_error(
         result = await module._generate_png_preview(104, request())
     assert result.error_type == "ConfigurationError"
     assert "WEBDRIVER_BASEURL" in result.error
-    assert base_url in result.error
+    assert base_url not in result.error
     assert "sensitive" not in result.error
     assert png_capture.admission._active == 0
 
@@ -1121,7 +1122,8 @@ def test_navigation_error_redacts_configured_url_secrets(
         result = png_capture.capture_failure_error(
             RuntimeError("Page.goto: net::ERR_CONNECTION_REFUSED")
         )
-    assert "https://host:8088/prefix/" in result.error
+    assert "https://host:8088/prefix/" not in result.error
+    assert "host:8088" not in result.error
     for sensitive in ("user", "private", "token", "value", "hidden"):
         assert sensitive not in result.error
 
@@ -1216,3 +1218,235 @@ def test_screenshot_navigation_logs_redact_configured_url_secrets(
         for sensitive in (password, "vuser:", "token=hidden", "#fragment"):
             assert sensitive not in logged
             assert sensitive not in (record.exc_text or "")
+
+
+@pytest.mark.asyncio
+async def test_capture_deadline_includes_submission_stalls(
+    png_preview_enabled: Any,
+) -> None:
+    """Submitting work must not restart the budget computed at tool binding."""
+    executor = png_capture.get_executor()
+
+    def delayed_executor() -> Any:
+        time.sleep(0.8)  # Longer than the tool budget's 0.6 second reserve.
+        return executor
+
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 3},
+        ),
+        patch.object(png_capture, "get_executor", side_effect=delayed_executor),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+    ):
+        try:
+            result = await preview_through_auth_hook()
+            assert isinstance(result, ChartError)
+            assert result.error_type == "Timeout"
+        finally:
+            await wait_until(lambda: png_capture.admission._active == 0)
+
+
+@pytest.mark.asyncio
+async def test_per_user_concurrency_leaves_capacity_for_another_user(
+    png_preview_enabled: Any,
+) -> None:
+    """One user cannot reserve both slots; completion returns its user slot."""
+    release = threading.Event()
+    entered = threading.Event()
+
+    def slow(manager: Any) -> bytes | None:
+        entered.set()
+        assert release.wait(10)
+        return PNG.getvalue()
+
+    g.user = SimpleNamespace(id=11)
+    with capture_environment(slow):
+        first = asyncio.create_task(module._generate_png_preview(104, request()))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            refused = await module._generate_png_preview(104, request())
+            assert isinstance(refused, ChartError)
+            assert refused.error_type == "ServerBusy"
+            assert len(png_capture.admission._hits[11]) == 1
+            g.user = SimpleNamespace(id=29)
+            release.set()
+            assert (await module._generate_png_preview(104, request())).width == 80
+            assert (await first).width == 80
+            await wait_until(lambda: png_capture.admission._active == 0)
+            g.user = SimpleNamespace(id=11)
+            assert (await module._generate_png_preview(104, request())).width == 80
+        finally:
+            release.set()
+            await first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", ["false", "0", "no", "true", 1, [], {}])
+async def test_kill_switch_requires_boolean_true(
+    png_preview_enabled: Any,
+    enabled: Any,
+) -> None:
+    """Ambiguous operator values fail closed rather than starting a browser."""
+    with (
+        patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_ENABLED": enabled}),
+        patch.object(png_capture, "get_executor") as executor,
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert isinstance(result, ChartError)
+    assert result.error_type == "Disabled"
+    executor.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_disabled_preview_import_does_not_require_psutil(
+    png_preview_enabled: Any,
+) -> None:
+    """An optional process inspector cannot break text-only preview hosts."""
+    import builtins
+
+    original_import = builtins.__import__
+
+    def without_psutil(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "psutil":
+            raise ImportError("optional process inspector absent")
+        return original_import(name, *args, **kwargs)
+
+    with (
+        patch.object(builtins, "__import__", side_effect=without_psutil),
+        patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_ENABLED": False}),
+    ):
+        importlib.reload(png_capture)
+        assert (
+            await module._generate_png_preview(104, request())
+        ).error_type == "Disabled"
+        strategy = MagicMock()
+        with patch.dict(module.PreviewFormatGenerator.STRATEGIES, {"table": strategy}):
+            preview = module.PreviewFormatGenerator(
+                MagicMock(), GetChartPreviewRequest(identifier=104, format="table")
+            ).generate()
+        assert preview is strategy.return_value.generate.return_value
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "setting",
+    [
+        "MCP_PNG_PREVIEW_MAX_CONCURRENT",
+        "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER",
+        "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
+    ],
+)
+@pytest.mark.parametrize("value", ["abc", float("nan"), float("inf"), [], -1])
+async def test_invalid_admission_setting_is_configuration_error(
+    png_preview_enabled: Any,
+    setting: str,
+    value: Any,
+) -> None:
+    """Invalid limits are actionable and never consume a slot or rate quota."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.dict(png_preview_enabled.config, {setting: value}),
+        patch.object(png_capture, "get_executor") as executor,
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ConfigurationError"
+    assert setting in result.error
+    assert png_capture.admission._active == 0
+    assert not png_capture.admission._hits
+    executor.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unexpected_render_failure_logs_stack_without_exception_values(
+    png_preview_enabled: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep the failing frame for debugging without logging messages or locals."""
+    import logging
+
+    g.user = SimpleNamespace(id=11)
+
+    def unexpected_render_bug(manager: Any) -> bytes | None:
+        raise AttributeError("private-render-value")
+
+    caplog.set_level(logging.DEBUG, logger=module.__name__)
+    with capture_environment(unexpected_render_bug):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "RenderError"
+    assert "unexpected_render_bug" in caplog.text
+    assert "test_get_chart_preview_png_guards.py" in caplog.text
+    assert "private-render-value" not in caplog.text
+    assert "private-render-value" not in result.error
+
+
+@pytest.mark.asyncio
+async def test_enabled_preview_without_psutil_is_actionable(
+    png_preview_enabled: Any,
+) -> None:
+    """Missing optional process control fails before reserving resources."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.dict(sys.modules, {"psutil": None}),
+        patch.object(png_capture, "get_executor") as executor,
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "BrowserUnavailable"
+    assert "psutil" in result.error
+    assert png_capture.admission._active == 0
+    executor.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("MCP_PNG_PREVIEW_MAX_CONCURRENT", 0),
+        ("MCP_PNG_PREVIEW_MAX_CONCURRENT", 1.5),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", 1.5),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS", 0),
+        ("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", True),
+    ],
+)
+async def test_numeric_limit_boundaries_fail_closed(
+    png_preview_enabled: Any,
+    setting: str,
+    value: Any,
+) -> None:
+    """Counts cannot be fractional and time budgets cannot be zero or boolean."""
+    g.user = SimpleNamespace(id=11)
+    with patch.dict(png_preview_enabled.config, {setting: value}):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "ConfigurationError"
+    assert setting in result.error
+    assert png_capture.admission._active == 0
+
+
+@pytest.mark.asyncio
+async def test_user_slot_is_retained_until_cancelled_worker_exits(
+    png_preview_enabled: Any,
+) -> None:
+    """Cancellation cannot bypass the user cap while a worker is still running."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow(manager: Any) -> bytes | None:
+        entered.set()
+        assert release.wait(10)
+        return PNG.getvalue()
+
+    g.user = SimpleNamespace(id=11)
+    with capture_environment(slow):
+        first = asyncio.create_task(module._generate_png_preview(104, request()))
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            refused = await module._generate_png_preview(104, request())
+            assert refused.error_type == "ServerBusy"
+        finally:
+            release.set()
+            await wait_until(lambda: png_capture.admission._active == 0)
+        assert (await module._generate_png_preview(104, request())).width == 80

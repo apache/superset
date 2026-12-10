@@ -22,6 +22,7 @@ MCP tool: get_chart_preview
 import asyncio
 import base64
 import logging
+import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
 from contextvars import copy_context
@@ -1245,21 +1246,28 @@ def _bind_to_tool_call(
 ) -> tuple[float | None, Callable[[], None], bool]:
     """Tie a capture to the MCP tool call it runs in, if any.
 
-    Returns the timeout cut to end before the call's deadline, the function
+    Returns the absolute capture deadline on the running loop, the function
     that unregisters the kill-on-abandonment hook, and whether the call has
     already ended (so the capture must not start).
     """
     from superset.mcp_service.worker import active_call
 
-    if (call := active_call()) is None:
-        return timeout, _nothing_to_forget, False
-    if timeout is not None:
+    loop = asyncio.get_running_loop()
+    # Anchor before any binding/submission work can consume the budget.
+    started = loop.time()
+    call = active_call()
+    if call is not None and timeout is not None:
         timeout = png_capture.capture_budget(timeout, call.remaining())
-    forget = _nothing_to_forget if handle is None else call.on_abandon(handle.kill)
+    deadline = None if timeout is None else started + timeout
+    forget = (
+        _nothing_to_forget
+        if call is None or handle is None
+        else call.on_abandon(handle.kill)
+    )
     ended = (handle is not None and handle.killed) or (
         timeout is not None and timeout <= 0
     )
-    return timeout, forget, ended
+    return deadline, forget, ended
 
 
 async def _run_png_render(
@@ -1286,7 +1294,12 @@ async def _run_png_render(
     not as a rendering failure. Browser errors may contain credentials or page data,
     so only sanitized diagnostics are logged.
     """
-    timeout, forget, call_ended = _bind_to_tool_call(handle, timeout)
+    deadline, forget, call_ended = _bind_to_tool_call(handle, timeout)
+    timeout = (
+        None
+        if deadline is None
+        else max(0.0, deadline - asyncio.get_running_loop().time())
+    )
 
     def finished() -> None:
         # Abandonment can still kill the browser until the worker has exited.
@@ -1309,7 +1322,12 @@ async def _run_png_render(
     worker.add_done_callback(lambda _: finished())
     waiting = asyncio.wrap_future(worker)
     try:
-        done, _ = await asyncio.wait({waiting}, timeout=timeout)
+        remaining = (
+            None
+            if deadline is None
+            else max(0.0, deadline - asyncio.get_running_loop().time())
+        )
+        done, _ = await asyncio.wait({waiting}, timeout=remaining)
         if not done:
             return await _stop_timed_out_capture(worker, handle, timeout)
         return waiting.result()
@@ -1321,11 +1339,26 @@ async def _run_png_render(
         return ChartError(error="Chart access denied", error_type="Forbidden")
     except Exception as ex:
         error = png_capture.capture_failure_error(ex)
-        # Playwright tracebacks include navigation URLs, including credentials.
-        logger.error(
-            "PNG chart rendering failed (%s): %s", type(ex).__name__, error.error
-        )
+        _log_png_render_failure(ex, error)
         return error
+
+
+def _log_png_render_failure(ex: Exception, error: ChartError) -> None:
+    """Log actionable failures without browser text, source lines or locals."""
+    from superset.utils.webdriver import PlaywrightError
+
+    # Playwright tracebacks include navigation URLs, including credentials.
+    logger.error("PNG chart rendering failed (%s): %s", type(ex).__name__, error.error)
+    if not isinstance(ex, PlaywrightError):
+        # An empty source line prevents traceback.format_list fetching it from
+        # disk. Exception messages, source and locals may contain private data.
+        frames = [
+            (frame.f_code.co_filename, lineno, frame.f_code.co_name, "")
+            for frame, lineno in traceback.walk_tb(ex.__traceback__)
+        ]
+        logger.debug(
+            "PNG render traceback:\n%s", "".join(traceback.format_list(frames))
+        )
 
 
 async def _stop_timed_out_capture(
@@ -1464,7 +1497,7 @@ async def _generate_png_preview(
         render,
         handle=handle,
         timeout=timeout,
-        on_done=png_capture.admission.release,
+        on_done=lambda: png_capture.admission.release(user_id),
     )
 
 

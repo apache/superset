@@ -814,7 +814,8 @@ render a saved chart with Superset's native renderer. The response content has
 PNG previews are **off by default**. Set `MCP_PNG_PREVIEW_ENABLED = True` in
 `superset_config.py` to enable them; setting it back to `False` and restarting the
 MCP process is the kill switch. While it is off, `format="png"` returns an error
-of type `Disabled` and no browser is started.
+of type `Disabled` and no browser is started. Only the boolean `True` enables
+PNG; strings such as `"false"` or `"true"` do not.
 
 PNG requires a non-guest authenticated user and the normal chart/data access
 permissions. When granular export controls are enabled, image export permission
@@ -822,7 +823,8 @@ is also required. Unsaved chart state (`form_data_key`) and extra dashboard
 filters (`extra_form_data`) are not supported by this format and return an
 explicit error. Use the other preview formats for those requests.
 
-The MCP host needs Playwright with Chromium installed
+The MCP host needs psutil (included in `apache-superset[fastmcp]`),
+Playwright with Chromium installed
 (`pip install playwright && playwright install chromium`) and a reachable
 `WEBDRIVER_BASEURL`. A missing Playwright package, an uninstalled Chromium, or an
 unset or non-HTTP `WEBDRIVER_BASEURL` returns an error (`BrowserUnavailable` or
@@ -836,22 +838,28 @@ per capture can be, and is not left resident in the MCP process.
 
 If navigation fails because the configured host refuses the connection or cannot
 be resolved, the preview returns `ConfigurationError` naming `WEBDRIVER_BASEURL`
-and the configured URL (without credentials or query parameters). Other navigation
+without disclosing the configured internal URL. Other navigation
 failures return `NavigationError`; page or chart readiness timeouts return `Timeout`.
 The default `http://0.0.0.0:8080/` is not a reachability check: configure a URL the
 MCP host's browser can actually reach. Capture failures log the exception class and
 sanitized diagnostic message, not the raw browser traceback. Navigation diagnostics
-omit URL credentials, query parameters and fragments.
+omit URL credentials, query parameters and fragments and keep the internal URL
+server-side. Unexpected non-browser failures also log debug stack frame locations,
+without exception messages, source lines or local values.
 
 Operational limits, all in `superset_config.py`:
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch. |
+| `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch; only boolean `True` enables PNG. |
 | `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Positive, finite hard budget per capture, cut to end before the tool call's own deadline. On expiry the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. A client cancellation or an expired tool call also kills them. |
-| `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). There is no queue: a request over the cap returns `ServerBusy` immediately. |
+| `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). Each user may hold only one capture slot. There is no queue: a request over either cap returns `ServerBusy` immediately. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER` | `10` | Admitted captures per user per window; the next returns `RateLimited` with a retry hint. `0` disables. |
-| `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window for the per-user limit. |
+| `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Positive, finite window in seconds for the per-user limit. |
+
+Concurrency must be a positive integer and the per-user rate must be a
+nonnegative integer. Invalid numeric limits return `ConfigurationError` before
+reserving resources.
 
 The tool call deadline defaults to `SQLLAB_TIMEOUT` (30 seconds), so the default effective capture budget is about 29 seconds, including time already spent in the tool. To allow the full 60-second PNG budget, raise the tool deadline as well; capture teardown and the reply also need time before that deadline.
 

@@ -46,10 +46,18 @@ flowchart LR
 PNG chart previews require `MCP_PNG_PREVIEW_ENABLED = True`, Playwright with
 Chromium installed, and a `WEBDRIVER_BASEURL` reachable from the MCP host's
 browser. A refused connection or unresolvable host returns `ConfigurationError`
-naming that setting and the configured URL, with credentials and query parameters
-removed. Other navigation failures return `NavigationError`, browser launch
-failures return `BrowserUnavailable`, and page or chart readiness timeouts return
+naming that setting without exposing the internal URL. Only the boolean `True`
+enables PNG; environment-variable strings must be converted explicitly. The host
+also needs psutil, included in `apache-superset[fastmcp]`. Other navigation failures
+return `NavigationError`, browser launch failures return `BrowserUnavailable`,
+and page or chart readiness timeouts return
 `Timeout`. The default `http://0.0.0.0:8080/` may need an override for the deployment.
+
+Each user may run at most one PNG capture per MCP process, within the global
+`MCP_PNG_PREVIEW_MAX_CONCURRENT` cap. Excess requests return `ServerBusy` without
+queuing. Concurrency must be a positive integer, the per-user rate limit a
+nonnegative integer (`0` disables it), and the rate window positive and finite.
+Invalid numeric limits return `ConfigurationError` without reserving a capture.
 
 Each PNG capture closes its own browser and reaps its tracked orphaned descendants
 after normal completion as well as forced teardown when the MCP process is their

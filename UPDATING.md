@@ -31,7 +31,10 @@ assists people when migrating to a new version.
   `superset_config.py` to keep using it. It also gains a hard capture timeout
   (`MCP_PNG_PREVIEW_TIMEOUT_SECONDS`), a concurrency cap
   (`MCP_PNG_PREVIEW_MAX_CONCURRENT`) and a per-user rate limit
-  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`); see the MCP service README.
+  (`MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER`). Each user may hold only one capture
+  slot per MCP process. Only boolean `True` enables PNG; string values fail
+  closed. Invalid numeric limits return `ConfigurationError`; see the MCP
+  service README.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission

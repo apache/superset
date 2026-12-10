@@ -103,7 +103,7 @@ MCP_DATASET_ROLE_ALLOWLIST: "dict[str, list[str]] | DatasetScopeResolver | None"
 # Rendered PNG chart previews (get_chart_preview with format="png") drive a
 # headless Chromium per request. They are off unless explicitly enabled, which
 # also makes this the kill switch: set it to False and restart the MCP process
-# to stop all capture work.
+# to stop all capture work. Only boolean True enables PNG, not strings.
 MCP_PNG_PREVIEW_ENABLED: bool = False
 
 # Positive, finite wall-clock budget for one capture, in seconds, cut to end
@@ -117,11 +117,13 @@ MCP_PNG_PREVIEW_TIMEOUT_SECONDS: float = 60
 # Maximum simultaneous captures per MCP process; also the capture pool size,
 # read once when the first capture runs. There is no queue: a request over the
 # cap fails at once with a ServerBusy error. Each capture is a full Chromium, so
-# size this to the host's memory, not to the number of callers.
+# size this to the host's memory, not to the number of callers. Each user may
+# hold only one capture slot. Concurrency must be a positive integer.
 MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
 
 # Per-user rate limit: at most this many admitted captures per window, counted
-# per MCP process. 0 disables the limit.
+# per MCP process. A nonnegative integer; 0 disables the limit. The window
+# must be positive and finite. Malformed limits return ConfigurationError.
 MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
 MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
 
