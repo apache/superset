@@ -2502,14 +2502,17 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
         # so a statement spread over lines stays one statement.
         ("RENAME OBJECT t\nTO u", "mssql"),
         ("UPDATE STATISTICS t\nWITH FULLSCAN", "mssql"),
+        # A multi-word head that sqlglot keeps as one name still counts as
+        # the statement keyword it starts with.
+        ("SET NOCOUNT ON\nIF 1 = 1\nUPDATE STATISTICS t", "mssql"),
+        ("SET NOCOUNT ON\nWHILE 1 = 1\nUPDATE STATISTICS t", "mssql"),
         # A batch with a piece that cannot be parsed into a statement is
         # refused as a whole.
         ("SET STATISTICS IO ON\nSELECT 1", "mssql"),
         ("PRINT 'x'\nSELECT 1", "mssql"),
         ("BEGIN\nSELECT 1\nEND", "mssql"),
-        # Splitting a batch of many statements costs a quadratic number of
-        # parses, so past a budget the batch is refused instead.
-        ("SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 30, "mssql"),
+        # Past a budget of parses, a batch of many statements is refused.
+        ("SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 300, "mssql"),
     ],
 )
 def test_has_mutation_opaque_command_writes(sql: str, engine: str) -> None:
@@ -2552,6 +2555,18 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
         # keyword, so a statement over many lines costs a handful of parses.
         "SET NOCOUNT ON\nSELECT a\n" + ", a\n" * 300 + "FROM t",
         "SET NOCOUNT ON\n;WITH c AS (SELECT 1 AS a)\nSELECT a FROM c",
+        # The next line is tried alone first, so a short head followed by a
+        # long statement (or many short ones) is not re-parsed over and over.
+        "SET NOCOUNT ON\n"
+        + "UNION ALL\n".join(
+            [
+                "SELECT 1 AS column_a, 2 AS column_b, 3 AS column_c, "
+                "4 AS column_d, 5 AS column_e, 6 AS column_f, 7 AS column_g, "
+                "8 AS column_h, 9 AS column_i\n"
+            ]
+            * 51
+        ),
+        "SET NOCOUNT ON\n" + "SELECT 1 AS a\n" * 30,
         # Variable names and unreserved keywords used as column names are
         # not statements.
         "DECLARE @start DATE = '2024-01-01', @end DATE = '2024-02-01'\n"
@@ -2560,6 +2575,7 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
         # A quoted GO on a line of its own is a value, not a batch separator.
         "SET NOCOUNT ON\nSELECT a FROM t WHERE status =\n'GO'",
         "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\n[GO]",
+        "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\nN'GO'",
     ],
 )
 def test_has_mutation_tsql_read_batches(sql: str) -> None:
@@ -2582,7 +2598,9 @@ def test_tsql_batch_untokenizable_is_mutating(mocker: MockerFixture) -> None:
 
 def test_tsql_batch_parsed_characters_budget(mocker: MockerFixture) -> None:
     """A T-SQL batch whose splitting parses too much text counts as mutating."""
-    statement = SQLStatement("SET NOCOUNT ON\nSELECT 1 AS a", "mssql")
+    statement = SQLStatement(
+        "SET NOCOUNT ON\nSELECT 1 AS a\nUNION ALL\nSELECT 2 AS a", "mssql"
+    )
     assert not statement.is_mutating()
     mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_PER_CHAR", 1)
     mocker.patch.object(SQLStatement, "_TSQL_BATCH_PARSED_CHARS_ALLOWANCE", 0)

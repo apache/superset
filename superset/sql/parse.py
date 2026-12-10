@@ -2710,7 +2710,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             start of a statement: a reserved statement keyword anywhere other
             than a variable name, or an unreserved one used as an alias
         """
-        name = node.name.upper()
+        # sqlglot can keep a multi-word head as one name (`UPDATE STATISTICS`),
+        # so the first word decides.
+        name = node.name.upper().partition(" ")[0]
         if (
             node.args.get("quoted")
             or name not in cls._TSQL_STATEMENT_KEYWORDS
@@ -2760,8 +2762,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         batches: list[list[list[Token]]] = [[]]
         for line in lines:
             if (
-                line[0].text.upper() == "GO"
-                and line[0].token_type not in {TokenType.STRING, TokenType.IDENTIFIER}
+                line[0].text.upper() == "GO" and line[0].token_type == TokenType.COMMAND
             ) and (
                 len(line) == 1
                 or len(line) == 2
@@ -2780,8 +2781,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         newline-separated batch such as ``SET NOCOUNT ON`` followed by a
         ``SELECT`` reaches sqlglot as one opaque ``exp.Command``. The text is
         cut before lines (outside parentheses) that open with a statement
-        keyword, and at ``GO`` separator lines, into the longest pieces that
-        each parse into structured statements; each statement is then
+        keyword, and at ``GO`` separator lines, into pieces that each parse
+        into structured statements (the next line alone if it parses, else
+        the longest piece that does); each statement is then
         classified on its own. Cuts only fall between tokens, so a string
         literal or comment spanning lines is never split.
 
@@ -2821,7 +2823,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             cuts.append(len(batch))
             start = 0
             while start < len(cuts) - 1:
-                for end in range(len(cuts) - 1, start, -1):
+                # The next line alone is tried first: most batches hold one
+                # statement per keyword-led line, and taking it keeps a long
+                # statement after a short head (`SET NOCOUNT ON` then a
+                # UNION spread over many lines) from re-parsing almost the
+                # whole batch on every shorter try. Then the longest piece
+                # first, down to two lines.
+                ends = [start + 1, *range(len(cuts) - 1, start + 1, -1)]
+                for end in ends:
                     piece = text[
                         batch[cuts[start]][0].start : batch[cuts[end] - 1][-1].end + 1
                     ]
