@@ -230,7 +230,7 @@ class DatasetInfo(BaseModel):
             "null means the main datetime column"
         ),
     )
-    offset: int | None = Field(None, description="Offset")
+    offset: float | None = Field(None, description="Offset")
     cache_timeout: int | None = Field(None, description="Cache timeout")
     params: Dict[str, Any | None] | None = Field(None, description="Extra params")
     template_params: Dict[str, Any | None] | None = Field(

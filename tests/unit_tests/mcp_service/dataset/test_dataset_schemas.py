@@ -25,6 +25,7 @@ import pytest
 
 from superset.mcp_service.dataset.schemas import (
     DatasetFilter,
+    DatasetInfo,
     GetDatasetInfoRequest,
     ListDatasetsRequest,
 )
@@ -317,3 +318,8 @@ class TestDatasetCertificationIsServed:
         assert info is not None
         assert info.certified_by is None
         assert info.certification_details is None
+
+
+def test_dataset_info_carries_a_fractional_hours_offset() -> None:
+    """A dataset with a 3.5 hour offset must still serialize."""
+    assert DatasetInfo.model_validate({"offset": 3.5}).offset == 3.5

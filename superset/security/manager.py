@@ -182,6 +182,26 @@ LEGACY_PASSWORD_LAUNCHERS: frozenset[str] = frozenset(
 )
 
 
+def _prepare_user_delete(session: Any, user: Model) -> None:
+    """
+    Apply the user delete policy before ``user`` is deleted: refuse the delete
+    when a guard fails, then release everything that references the user.
+    Shared by the Users API and the legacy Flask-AppBuilder user view.
+    """
+    from superset.daos.user import UserDAO
+
+    UserDAO.check_can_delete(user)
+    user.roles = []
+    # Rows written before the self-referencing audit columns were guarded
+    # can point at themselves, which SQLAlchemy cannot order for DELETE
+    # (CircularDependencyError). Clear them so the delete can proceed.
+    for column in ("changed_by_fk", "created_by_fk"):
+        if getattr(user, column, None) == user.id:
+            setattr(user, column, None)
+    session.flush()
+    UserDAO.prepare_delete(user)
+
+
 def _legacy_password_reset_disabled(*_: Any) -> None:
     """
     Replacement handler for a FAB user-view password reset action whose target
@@ -776,18 +796,18 @@ class SupersetUserApi(UserApi):
         )
         return self.response(200, message="User sessions terminated.")
 
-    def pre_delete(self, item: Model) -> None:
-        from superset.daos.user import UserDAO
+    def delete_headless(self, pk: int) -> Response:
+        from superset.daos.user import UserDeletionBlockedError
 
-        item.roles = []
-        # Rows written before the self-referencing audit columns were guarded
-        # can point at themselves, which SQLAlchemy cannot order for DELETE
-        # (CircularDependencyError). Clear them so the delete can proceed.
-        for column in ("changed_by_fk", "created_by_fk"):
-            if getattr(item, column, None) == item.id:
-                setattr(item, column, None)
-        self.datamodel.session.flush()
-        UserDAO._delete_subject(item.id)
+        try:
+            return super().delete_headless(pk)
+        except UserDeletionBlockedError as ex:
+            # Release the locks the checks took before answering.
+            self.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            return self.response_422(message=str(ex))
+
+    def pre_delete(self, item: Model) -> None:
+        _prepare_user_delete(self.datamodel.session, item)
 
     def post_add(self, item: Model) -> None:
         _log_audit_event(
@@ -1871,6 +1891,7 @@ _STORED_METRIC_PARAMS = (
     "x",
     "y",
     "size",
+    "tooltip_metrics",
 )
 
 #: Chart params keys that hold the columns/group-bys a chart renders, across
@@ -2396,6 +2417,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_grant_guest_token",
         "can_set_embedded",
         "can_warm_up_cache",
+        "can_export_as_example",
     }
 
     READ_ONLY_PERMISSION = {
@@ -8021,6 +8043,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             action.multiple = False
             action.func = _legacy_password_reset_disabled
 
+    def _apply_delete_policy_to_legacy_user_view(self) -> None:
+        """
+        Apply the user delete policy on the legacy user view as well.
+
+        The Users list deletes through ``SupersetUserApi``, but FAB's user view
+        (``/users/delete/<pk>``) stays registered while ``FAB_ADD_SECURITY_VIEWS``
+        is on, and its ``pre_delete`` does nothing: a user with history could
+        not be deleted there, and the guards were skipped. FAB shows an
+        exception raised by ``pre_delete`` as a flash message and does not
+        delete the user.
+        """
+        view = getattr(self, "user_view", None)
+        if view is None:
+            return
+        view.pre_delete = functools.partial(  # type: ignore[method-assign]
+            _prepare_user_delete, view.datamodel.session
+        )
+
     # temporal change to remove the roles view from the security menu,
     # after migrating all views to frontend, we will set FAB_ADD_SECURITY_VIEWS = False
     def register_views(self) -> None:
@@ -8088,6 +8128,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             )
 
         self._disable_legacy_password_reset_launchers()
+        self._apply_delete_policy_to_legacy_user_view()
 
         for view in list(self.appbuilder.baseviews):
             if isinstance(view, self.rolemodelview.__class__) and getattr(
