@@ -331,6 +331,39 @@ def test_downgrade_leaves_native_and_edited_connections(engine: Engine) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"changed_on": datetime(2026, 2, 1)},
+        {"configuration_method": "sqlalchemy_form"},
+    ],
+)
+def test_downgrade_skips_a_row_edited_after_its_fingerprint_check(
+    engine: Engine, caplog: pytest.LogCaptureFixture, edit: dict[str, object]
+) -> None:
+    """An edit between the fingerprint check and the update is not overwritten."""
+    uri = f"clickhouse://user:{MASK}@host:8123/db"
+    _seed(engine, {1: uri})
+    _run(engine, upgrading=True)
+    migrated = _uris(engine)[1]
+    fingerprint = migration._fingerprint
+
+    def edit_after_check(*args: object) -> str:
+        result = fingerprint(*args)
+        migration.op.get_bind().execute(
+            migration.databases.update()
+            .where(migration.databases.c.id == 1)
+            .values(**edit)
+        )
+        return result
+
+    with patch.object(migration, "_fingerprint", side_effect=edit_after_check):
+        _run(engine, upgrading=False)
+
+    assert _uris(engine) == {1: migrated}
+    assert "changed during the downgrade" in caplog.text
+
+
 def test_upgrade_switches_converted_rows_to_the_dynamic_form(engine: Engine) -> None:
     """The edit modal picks its form from configuration_method."""
     _seed(

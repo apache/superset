@@ -608,8 +608,8 @@ assists people when migrating to a new version.
 
 - Saved ClickHouse connections on the legacy `clickhouse://` (clickhouse-sqlalchemy)
   driver are migrated to `clickhousedb+connect://` (clickhouse-connect) by
-  `superset db upgrade`, so they use the dynamic connection form. Install
-  `clickhouse-connect>=0.13.0` before upgrading. HTTP connections keep their port;
+  `superset db upgrade`, so they use the dynamic connection form. Install the
+  `clickhouse` extra (`clickhouse-connect>=1.13.0, <2.0`) before upgrading. HTTP connections keep their port;
   `?protocol=https` becomes `?secure=true` (port 8123 is pinned when none was set).
   Native-protocol connections (`clickhouse+native://`, `clickhouse+asynch://`) move
   from the native default port 9000 to the HTTP port 8123, because

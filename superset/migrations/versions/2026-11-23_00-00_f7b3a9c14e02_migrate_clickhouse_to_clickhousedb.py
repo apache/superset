@@ -95,7 +95,7 @@ connections created on the ``clickhousedb`` key, are left alone -- and then
 drops the table.
 
 Revision ID: f7b3a9c14e02
-Revises: a7d29bc4e681
+Revises: 5a779852c303
 Create Date: 2026-11-23 00:00:00.000000
 
 """
@@ -116,7 +116,7 @@ logger = logging.getLogger("alembic.env")
 
 # revision identifiers, used by Alembic.
 revision = "f7b3a9c14e02"
-down_revision = "a7d29bc4e681"
+down_revision = "5a779852c303"
 
 LEGACY_BACKEND = "clickhouse"
 TARGET_SCHEME = "clickhousedb+connect"
@@ -382,15 +382,25 @@ def downgrade() -> None:
                 row.id,
             )
             continue
-        bind.execute(
+        # Match every field the fingerprint checked, so an edit landing between
+        # the read and this update is not overwritten with the original values.
+        restored = bind.execute(
             databases.update()
             .where(
                 databases.c.id == row.id,
                 databases.c.sqlalchemy_uri == row.sqlalchemy_uri,
+                databases.c.configuration_method == row.configuration_method,
+                databases.c.changed_on == row.changed_on,
             )
             .values(
                 sqlalchemy_uri=row.original_uri,
                 configuration_method=row.original_configuration_method,
             )
         )
+        if not restored.rowcount:
+            logger.warning(
+                "Not reverting ClickHouse database id=%s: it changed during the "
+                "downgrade.",
+                row.id,
+            )
     drop_table(records.name)
