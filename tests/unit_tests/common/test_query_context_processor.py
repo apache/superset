@@ -3795,6 +3795,39 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     assert source.to_dttm is None
 
 
+def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(
+    app_context: Any,
+) -> None:
+    """An Interval layer only replaces temporal filters on its own two columns."""
+    imported: QueryObjectFilterClause = {
+        "col": "imported_at",
+        "op": "TEMPORAL_RANGE",
+        "val": "Last month",
+    }
+    source: QueryObject = _source_query(
+        filters=[
+            {"col": "order_date", "op": "TEMPORAL_RANGE", "val": "No filter"},
+            imported,
+            {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "Last year"},
+        ]
+    )
+    _run_layer(
+        {
+            "annotationType": "INTERVAL",
+            "intervalEndColumn": "end_date",
+            "overrides": {"time_range": None},
+        },
+        [source],
+        _host_query(),
+        column_names=["order_date", "end_date", "imported_at", "status"],
+    )
+    assert source.filter == [
+        imported,
+        {"col": "order_date", "op": "TEMPORAL_RANGE", "val": " : 2005-01-01 00:00:00"},
+        {"col": "end_date", "op": "TEMPORAL_RANGE", "val": "2004-01-01 00:00:00 : "},
+    ]
+
+
 def test_get_viz_annotation_data_interval_without_end_column_uses_range(
     app_context: Any,
 ) -> None:

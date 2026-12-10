@@ -345,8 +345,9 @@ def _apply_time_range(
     An Interval layer whose start (``timeColumn``) and end
     (``intervalEndColumn``) columns both belong to the source dataset keeps
     every interval that overlaps the range instead: its TEMPORAL_RANGE
-    filters are replaced by ``start < until`` and ``end >= since``, so an
-    interval that begins before the range and runs into it is not dropped.
+    filters on those two columns are replaced by ``start < until`` and
+    ``end >= since``, so an interval that begins before the range and runs
+    into it is not dropped.
     """
     column_names = query_context.datasource.column_names
     time_column = annotation_layer.get("timeColumn")
@@ -399,7 +400,9 @@ def _apply_interval_overlap(
     """Filter an Interval source query on overlap with its ``time_range``.
 
     Each bound becomes a one-sided TEMPORAL_RANGE filter, so the source
-    dataset's own date handling still applies. The bounds are left unshifted
+    dataset's own date handling still applies. They replace the filters on
+    the start and end columns only; a TEMPORAL_RANGE filter on any other
+    column is the source chart's own and is kept. The bounds are left unshifted
     because the query's ``time_shift`` is applied when each filter is rendered.
     ``from_dttm``/``to_dttm`` are cleared so a legacy ``granularity`` bound
     on the start column does not drop the intervals again.
@@ -411,6 +414,7 @@ def _apply_interval_overlap(
         flt
         for flt in query_object.filter
         if flt.get("op") != FilterOperator.TEMPORAL_RANGE
+        or flt.get("col") not in (start_column, end_column)
     ]
     if until:
         query_object.filter.append(
