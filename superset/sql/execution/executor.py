@@ -1038,6 +1038,18 @@ class SQLExecutor:
         if not transformed_script.statements:
             return []
 
+        # Build the execution blocks through the shared builder so
+        # `SQL_QUERY_MUTATOR` / `MUTATE_AFTER_SPLIT` and
+        # `run_multiple_statements_as_one` behave exactly as they do in
+        # SQL Lab (sync and async). Splitting the transformed script
+        # directly here bypassed the mutator under the default
+        # `MUTATE_AFTER_SPLIT=False` config, and ran as-one engines'
+        # scripts as separate statements.
+        db_engine_spec = self.database.db_engine_spec
+        _, blocks = build_statement_blocks(
+            transformed_script, db_engine_spec, self.database
+        )
+
         results_list = []
 
         def execute() -> list[tuple[str, SupersetResultSet | None, float, int]]:
@@ -1054,11 +1066,13 @@ class SQLExecutor:
                     return execute_sql_with_cursor(
                         database=self.database,
                         cursor=cursor,
-                        statements=[
-                            stmt.format() for stmt in transformed_script.statements
-                        ],
+                        statements=blocks,
                         query=query,
                         log_query_fn=self._log_query,
+                        # `blocks` is a single un-split block when the engine
+                        # runs multiple statements as one; otherwise each
+                        # block is an individual statement.
+                        is_split=not db_engine_spec.run_multiple_statements_as_one,
                     )
 
         from superset.utils.oauth2 import execute_with_oauth2_retry
@@ -1067,14 +1081,28 @@ class SQLExecutor:
             self.database, execute, can_retry=lambda: not query.progress
         )
 
-        # A Stop ends execution early, before every statement has a result
-        if len(execution_results) < len(original_sqls):
+        # A Stop ends execution early, before every block has a result
+        if len(execution_results) < len(blocks):
             return []
+
+        # Pair executed blocks back to the user's statements. Counts match
+        # in the common case; they diverge when the engine runs everything
+        # as one block, or when the mutator adds or removes statements
+        # (e.g. prepending `SET ROLE` under `MUTATE_AFTER_SPLIT=False`).
+        if len(execution_results) == len(original_sqls):
+            paired_originals = original_sqls
+        elif len(execution_results) == 1:
+            paired_originals = [original_script.format()]
+        else:
+            paired_originals = [
+                original_sqls[i] if i < len(original_sqls) else exec_sql
+                for i, (exec_sql, *_rest) in enumerate(execution_results)
+            ]
 
         # Build StatementResult for each executed statement
         # with both original and executed SQL
         for orig_sql, (exec_sql, result_set, exec_time, rowcount) in zip(
-            original_sqls, execution_results, strict=True
+            paired_originals, execution_results, strict=True
         ):
             if result_set is not None:
                 # SELECT statement
@@ -1291,15 +1319,23 @@ class SQLExecutor:
                 sql, opts, catalog, schema, status=QueryStatus.SUCCESS, commit=False
             )
             # Mutate for this user: the cached statement carries the mutator
-            # output of whichever run populated the cache.
-            statements = SQLScript(sql, self.database.db_engine_spec.engine).statements
-            query.executed_sql = (
-                self.database.mutate_sql_based_on_config(
-                    statements[-1].format(), is_split=True
+            # output of whichever run populated the cache. Build the blocks
+            # through the shared builder (which applies the mutator per
+            # `MUTATE_AFTER_SPLIT`) and mutate the last block the same way
+            # execution would, so the recorded `executed_sql` matches what
+            # this run would have sent to the database.
+            db_engine_spec = self.database.db_engine_spec
+            script = SQLScript(sql, db_engine_spec.engine)
+            if script.statements:
+                _, blocks = build_statement_blocks(
+                    script, db_engine_spec, self.database
                 )
-                if statements
-                else sql
-            )
+                query.executed_sql = self.database.mutate_sql_based_on_config(
+                    blocks[-1],
+                    is_split=not db_engine_spec.run_multiple_statements_as_one,
+                )
+            else:
+                query.executed_sql = sql
             query.rows = sum(stmt.row_count for stmt in cached_result.statements)
             query.progress = 100
             query.end_time = now_as_float()

@@ -1373,6 +1373,211 @@ def test_execute_sql_with_cursor_forwards_is_split(
     assert mutate_mock.call_args.kwargs["is_split"] is is_split
 
 
+def _mock_execution_capturing_sql(
+    mocker: MockerFixture, database: Database
+) -> list[str]:
+    """
+    Mock the raw-connection path like ``mock_query_execution``, but keep the
+    real ``mutate_sql_based_on_config`` so the configured ``SQL_QUERY_MUTATOR``
+    actually runs. Returns the list that collects the SQL handed to the
+    engine spec's ``execute``.
+    """
+    from superset.result_set import SupersetResultSet
+
+    executed: list[str] = []
+    mock_cursor = create_mock_cursor(["a"], [(1,)])
+    mock_conn = create_mock_connection(mock_cursor)
+    mocker.patch.object(database, "get_raw_connection", return_value=mock_conn)
+    mocker.patch.object(
+        database.db_engine_spec,
+        "execute",
+        side_effect=lambda cursor, sql, db: executed.append(sql),
+    )
+    mocker.patch.object(database.db_engine_spec, "fetch_data", return_value=[(1,)])
+    mock_result_set = MagicMock(spec=SupersetResultSet)
+    mock_result_set.truncated = False
+    mock_result_set.nested_columns = {}
+    mock_result_set.to_pandas_df.return_value = pd.DataFrame([(1,)], columns=["a"])
+    mocker.patch("superset.result_set.SupersetResultSet", return_value=mock_result_set)
+    return executed
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+def test_execute_mutator_fires_for_multi_statement(
+    mocker: MockerFixture,
+    database: Database,
+    app_context: None,
+    mutate_after_split: bool,
+) -> None:
+    """
+    `Database.execute` must apply `SQL_QUERY_MUTATOR` like SQL Lab does.
+
+    With the default `MUTATE_AFTER_SPLIT=False` the mutator runs once on the
+    whole un-split script; with `True` it runs on each statement. The sync
+    executor used to split the script itself and pass `is_split=True`
+    unconditionally, so under the default config the mutator never fired.
+    """
+    executed = _mock_execution_capturing_sql(mocker, database)
+    mutator_calls: list[str] = []
+
+    def mutator(sql: str, **kwargs: Any) -> str:
+        mutator_calls.append(sql)
+        return f"/* mutated */ {sql}"
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": mutator,
+            "MUTATE_AFTER_SPLIT": mutate_after_split,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+
+    result = database.execute("SELECT 1 AS a; SELECT 2 AS a")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert len(executed) == 2
+    assert "/* mutated */" in executed[0]
+    if mutate_after_split:
+        assert len(mutator_calls) == 2
+        assert "/* mutated */" in executed[1]
+    else:
+        assert len(mutator_calls) == 1
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+def test_execute_as_one_engine_runs_single_block(
+    mocker: MockerFixture,
+    database: Database,
+    app_context: None,
+    mutate_after_split: bool,
+) -> None:
+    """
+    Engines with `run_multiple_statements_as_one` (BigQuery, Kusto,
+    Datastore) must receive one joined block from `Database.execute`, with
+    the mutator applied per `MUTATE_AFTER_SPLIT`, exactly as in SQL Lab.
+    """
+    executed = _mock_execution_capturing_sql(mocker, database)
+    mocker.patch.object(database.db_engine_spec, "run_multiple_statements_as_one", True)
+    mutator_calls: list[str] = []
+
+    def mutator(sql: str, **kwargs: Any) -> str:
+        mutator_calls.append(sql)
+        return f"/* mutated */ {sql}"
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": mutator,
+            "MUTATE_AFTER_SPLIT": mutate_after_split,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+
+    result = database.execute("SELECT 1 AS a; SELECT 2 AS a")
+
+    assert result.status == QueryStatus.SUCCESS
+    # One joined block, not one execute per statement.
+    assert len(executed) == 1
+    assert "SELECT" in executed[0]
+    assert executed[0].count("SELECT") == 2
+    assert "/* mutated */" in executed[0]
+    if mutate_after_split:
+        # Each statement mutated before joining.
+        assert len(mutator_calls) == 2
+        assert executed[0].count("/* mutated */") == 2
+    else:
+        assert len(mutator_calls) == 1
+    # A single block produces a single result for the whole script.
+    assert len(result.statements) == 1
+    assert result.statements[0].executed_sql == executed[0]
+
+
+def test_execute_mutator_prepending_statement(
+    mocker: MockerFixture, database: Database, app_context: None
+) -> None:
+    """
+    A mutator that prepends a statement (the documented `SET ROLE` use case
+    under `MUTATE_AFTER_SPLIT=False`) changes the statement count; execution
+    must still succeed and report one result per executed block.
+    """
+    executed = _mock_execution_capturing_sql(mocker, database)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"SELECT 0 AS a; {sql}",
+            "MUTATE_AFTER_SPLIT": False,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+
+    result = database.execute("SELECT 1 AS a; SELECT 2 AS a")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert len(executed) == 3
+    assert "0 AS a" in executed[0]
+    assert len(result.statements) == 3
+
+
+def test_execute_cached_result_records_mutated_sql(
+    mocker: MockerFixture,
+    database: Database,
+    app_context: None,
+    mock_db_session: MagicMock,
+) -> None:
+    """
+    A cache hit records the run in query history; the recorded
+    `executed_sql` must carry the mutator output under the default
+    `MUTATE_AFTER_SPLIT=False` config, like a real execution would.
+    """
+    from superset_core.queries.types import QueryResult, StatementResult
+
+    from superset.sql.execution.executor import SQLExecutor
+
+    cached_result = QueryResult(
+        status=QueryStatus.SUCCESS,
+        statements=[
+            StatementResult(
+                original_sql="SELECT 1 AS a",
+                executed_sql="SELECT 1 AS a",
+                data=pd.DataFrame({"a": [1]}),
+                row_count=1,
+                execution_time_ms=0,
+            )
+        ],
+        is_cached=True,
+    )
+    mocker.patch.object(SQLExecutor, "_get_from_cache", return_value=cached_result)
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"/* mutated */ {sql}",
+            "MUTATE_AFTER_SPLIT": False,
+            "SQLLAB_TIMEOUT": 30,
+            "SQL_MAX_ROW": None,
+            "QUERY_LOGGER": None,
+        },
+    )
+
+    result = database.execute("SELECT 1 AS a")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.is_cached is True
+    recorded = [
+        call.args[0]
+        for call in mock_db_session.add.call_args_list
+        if getattr(call.args[0], "executed_sql", None)
+    ]
+    assert recorded, "expected the cached run to be recorded in query history"
+    assert "/* mutated */" in recorded[-1].executed_sql
+
+
 # =============================================================================
 # Progress Tracking Tests
 # =============================================================================

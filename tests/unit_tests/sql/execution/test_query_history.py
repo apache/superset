@@ -536,10 +536,23 @@ def test_cached_history_matches_mutated_last_statement(
     mocker: MockerFixture, session: Session, database: Database
 ) -> None:
     """Cached runs record the last statement as mutated for the current user."""
-    mutate = mocker.patch.object(
+    from flask import current_app
+
+    # Undo the passthrough mock from the autouse fixture so the real
+    # config-gated mutator runs, under the default MUTATE_AFTER_SPLIT=False.
+    mocker.patch.object(
         database,
         "mutate_sql_based_on_config",
-        side_effect=["SELECT 2 AS two", "SELECT 4 AS four", "SELECT 6 AS six"],
+        side_effect=lambda sql, **kw: Database.mutate_sql_based_on_config(
+            database, sql, **kw
+        ),
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "SQL_QUERY_MUTATOR": lambda sql, **kwargs: f"{sql} /* mutated */",
+            "MUTATE_AFTER_SPLIT": False,
+        },
     )
     first = database.execute("SELECT 1 AS one; SELECT 3 AS three")
     first_id = first.query_id
@@ -553,13 +566,9 @@ def test_cached_history_matches_mutated_last_statement(
     assert second.query_id != first_id
     executed = session.get(Query, first_id)
     cached = session.get(Query, second.query_id)
-    assert executed.executed_sql == "SELECT 4 AS four"
-    assert cached.executed_sql == "SELECT 6 AS six"
+    assert "/* mutated */" in executed.executed_sql
+    assert cached.executed_sql == executed.executed_sql
     assert cached.sql == executed.sql
-    assert mutate.call_count == 3
-    assert mutate.call_args == mocker.call(
-        mutate.call_args_list[1].args[0], is_split=True
-    )
 
 
 def test_empty_cached_history_retains_sql(
