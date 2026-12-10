@@ -47,7 +47,14 @@ def force_parent_dirty_on_child_change(session: Session) -> None:
     )
     for child in _real_dirty_versioned_children(session, child_map):
         parent = resolve_parent(session, child, child_map)
-        if parent is None or parent in session.new or parent in session.deleted:
+        # Imports can attach pending children to a transient parent candidate.
+        # Only a parent tracked by this session can receive an UPDATE version.
+        if (
+            parent is None
+            or parent not in session
+            or parent in session.new
+            or parent in session.deleted
+        ):
             continue
         attributes.flag_dirty(parent)
         unit.queue_parent_version(parent)
