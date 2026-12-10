@@ -20,6 +20,7 @@ Unit tests for MCP dataset schema validation.
 """
 
 import pytest
+from pydantic import ValidationError
 
 from superset.mcp_service.dataset.schemas import (
     DatasetFilter,
@@ -197,17 +198,19 @@ class TestDatasetFilterCertificationColumns:
 
     @pytest.mark.parametrize("value", ["true", 1, 0, [True]])
     def test_certified_filter_requires_boolean(self, value: object) -> None:
-        with pytest.raises(ValueError, match="must be true or false"):
+        with pytest.raises(ValidationError, match="must be true or false") as excinfo:
             DatasetFilter.model_validate(
                 {"col": "certified", "opr": "eq", "value": value}
             )
+        assert excinfo.value.errors()[0]["type"] == "bool_type"
 
     @pytest.mark.parametrize("opr", ["ne", "like", "in", "is_null"])
     def test_certified_filter_rejects_other_operators(self, opr: str) -> None:
-        with pytest.raises(ValueError, match="only supports 'eq'"):
+        with pytest.raises(ValidationError, match="only supports 'eq'") as excinfo:
             DatasetFilter.model_validate(
                 {"col": "certified", "opr": opr, "value": True}
             )
+        assert excinfo.value.errors()[0]["type"] == "literal_error"
 
     @pytest.mark.parametrize("col", ["certified_by", "certification_owner"])
     def test_unknown_filter_column_still_rejected(self, col: str) -> None:

@@ -118,13 +118,12 @@ class DatasetFilter(ColumnOperator):
         if self.col != "certified":
             return self
         if self.opr != ColumnOperatorEnum.eq:
-            raise ValueError(
-                f"Filter 'certified' only supports 'eq', got {self.opr.value!r}."
+            raise PydanticCustomError(
+                "literal_error", "Filter 'certified' only supports 'eq'."
             )
         if not isinstance(self.value, bool):
-            raise ValueError(
-                "Filter value for 'certified' must be true or false, "
-                f"got {self.value!r}."
+            raise PydanticCustomError(
+                "bool_type", "Filter value for 'certified' must be true or false."
             )
         return self
 

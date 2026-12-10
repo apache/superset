@@ -18,6 +18,7 @@
 
 import importlib
 import logging
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -176,6 +177,19 @@ async def test_get_dataset_info_returns_structured_privacy_error(mcp_server) -> 
 @pytest.fixture
 def mcp_server():
     return mcp
+
+
+@pytest.fixture
+def production_middleware() -> Iterator[None]:
+    from superset.mcp_service.server import build_middleware_list
+
+    original_middleware = list(mcp.middleware)
+    for middleware in build_middleware_list():
+        mcp.add_middleware(middleware)
+    try:
+        yield
+    finally:
+        mcp.middleware[:] = original_middleware
 
 
 @pytest.fixture(autouse=True)
@@ -3132,4 +3146,39 @@ class TestDatasetCertificationFilters:
                 )
 
         assert "must be true or false" in str(excinfo.value)
+        mock_list.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("operator", "value", "reason", "private_input"),
+        [
+            (
+                "eq",
+                "private-value-SECRET",
+                "Expected a boolean",
+                "private-value-SECRET",
+            ),
+            ("like", True, "Expected one of the allowed values", "like"),
+        ],
+    )
+    @patch("superset.daos.dataset.DatasetDAO.list")
+    @pytest.mark.asyncio
+    async def test_served_invalid_certified_filter(
+        self, mock_list, production_middleware, operator, value, reason, private_input
+    ):
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError) as excinfo:
+                await client.call_tool(
+                    "list_datasets",
+                    {
+                        "request": {
+                            "filters": [
+                                {"col": "certified", "opr": operator, "value": value}
+                            ]
+                        }
+                    },
+                )
+
+        message = str(excinfo.value)
+        assert reason in message
+        assert private_input not in message
         mock_list.assert_not_called()
