@@ -817,6 +817,18 @@ class ChartDataRestApi(ChartRestApi):
             elif is_cached_values:
                 add_extra_log_payload(is_cached=is_cached_values)
 
+    def _query_failed_response(self, exc: ChartDataQueryFailedError) -> Response:
+        required = is_sanitization_required()
+        if required or not exc.errors:
+            return self.response_400(
+                message=sanitize_error_message(exc.message, required=required)
+            )
+        return self.response(
+            400,
+            message=exc.message,
+            errors=[dataclasses.asdict(error) for error in exc.errors],
+        )
+
     @event_logger.log_this
     def _get_data_response(
         self,
@@ -864,16 +876,7 @@ class ChartDataRestApi(ChartRestApi):
         except ChartDataCacheLoadError as exc:
             return self.response_422(message=sanitize_error_message(exc.message))
         except ChartDataQueryFailedError as exc:
-            required = is_sanitization_required()
-            if required or not exc.errors:
-                return self.response_400(
-                    message=sanitize_error_message(exc.message, required=required)
-                )
-            return self.response(
-                400,
-                message=exc.message,
-                errors=[dataclasses.asdict(error) for error in exc.errors],
-            )
+            return self._query_failed_response(exc)
         except (
             SemanticLayerQueryRejectedError,
             QueryObjectValidationError,
