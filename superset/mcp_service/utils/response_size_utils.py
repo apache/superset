@@ -680,7 +680,13 @@ COMMITTED_WRITE_SPECS: Dict[str, CommittedWriteSpec] = {
     "manage_native_filters": _spec("dashboard"),
     "remove_chart_from_dashboard": _spec("dashboard", "dashboard"),
     "restore_chart": _spec("chart", reports_success=True),
+    "restore_chart_version": _spec(
+        "chart", "restored_to", "new_version", reports_success=True
+    ),
     "restore_dashboard": _spec("dashboard", reports_success=True),
+    "restore_dashboard_version": _spec(
+        "dashboard", "restored_to", "new_version", reports_success=True
+    ),
     "restore_dataset": _spec("dataset", reports_success=True),
     "save_sql_query": _spec("saved query"),
     "update_canvas": _spec("canvas"),

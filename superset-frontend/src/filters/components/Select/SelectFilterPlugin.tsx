@@ -34,6 +34,7 @@ import {
   getColumnLabel,
   JsonObject,
   finestTemporalGrainFormatter,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
@@ -83,13 +84,14 @@ function reducer(draft: DataMask, action: DataMaskAction) {
       return draft;
     case 'filterState':
       if (
-        JSON.stringify(draft.extraFormData) !==
-        JSON.stringify(action.extraFormData)
+        stringifyWithBigInt(draft.extraFormData) !==
+        stringifyWithBigInt(action.extraFormData)
       ) {
         draft.extraFormData = action.extraFormData;
       }
       if (
-        JSON.stringify(draft.filterState) !== JSON.stringify(action.filterState)
+        stringifyWithBigInt(draft.filterState) !==
+        stringifyWithBigInt(action.filterState)
       ) {
         draft.filterState = { ...draft.filterState, ...action.filterState };
       }
@@ -163,8 +165,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     filterBarOrientation,
     clearAllTrigger,
     onClearAllComplete,
-    cascadeClearTrigger,
-    onCascadeClearComplete,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+    onCascadeReinitComplete,
+    appliedOwnState,
   } = props;
   const {
     enableEmptyFilter,
@@ -199,10 +203,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // the searchAllOptions dispatch once the deferred value catches up.
   const hasSearchedRef = useRef(false);
   const userClearedRef = useRef(false);
-  // Set by a cascade clear of a defaultToFirstItem filter: the options on
-  // hand still belong to the parent's previous selection, so the first option
-  // is only picked once the re-scoped options have loaded.
-  const awaitingCascadeReseedRef = useRef(false);
+  // Read through a ref so `resetSearchState` keeps a stable identity: it is
+  // consumed by effects that must fire on their signal, not on this changing.
+  const appliedOwnStateRef = useRef(appliedOwnState);
+  appliedOwnStateRef.current = appliedOwnState;
+  // Set when this filter has deliberately settled on an empty value because
+  // the options offered no default to resolve, so the init effect below does
+  // not read that empty value back as a real selection.
   const emptyDefaultRef = useRef(false);
   const [dataMask, dispatchDataMask] = useImmerReducer(reducer, {
     extraFormData: {},
@@ -316,7 +323,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       inverseSelection,
       excludeFilterValues,
       operatorType,
-      JSON.stringify(filterState),
+      stringifyWithBigInt(filterState),
       labelFormatter,
     ],
   );
@@ -431,6 +438,24 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     return undefined;
   }, [filterState.validateMessage, filterState.validateStatus]);
 
+  // The configured default value, or null when the loaded options no longer
+  // offer it. A capped list cannot prove a value absent, and a LIKE match is
+  // free text rather than one of the options, so neither rules a default out.
+  const resolvableDefaultValue = useMemo((): SelectValue => {
+    const defaultValues: (number | string | null)[] = ensureIsArray(
+      formData.defaultValue,
+    );
+    if (!defaultValues.length) {
+      return null;
+    }
+    if (isLikeOperator || (rowLimit > 0 && data.length >= rowLimit)) {
+      return defaultValues;
+    }
+    return defaultValues.every(value => data.some(row => row[col] === value))
+      ? defaultValues
+      : null;
+  }, [col, data, formData.defaultValue, isLikeOperator, rowLimit]);
+
   const uniqueOptions = useMemo(() => {
     const allOptions = new Set(data.map(el => el[col]));
     const baseOptions = [...allOptions].map((value: string) => ({
@@ -527,8 +552,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     // Skip default values when clearAllTrigger is active to prevent
     // defaults from being applied during Clear All operation
     if (!clearAllTrigger) {
-      if (awaitingCascadeReseedRef.current) {
-        // Re-seeded by the effect below once the re-scoped options load.
+      if (cascadeReinitPending) {
+        // Resolved by the re-initialization effect below once the options the
+        // parent's new value scopes arrive. Initializing from the ones on hand
+        // would apply a default the new scope may not even offer.
         return;
       }
       if (defaultToFirstItem && !userClearedRef.current) {
@@ -542,8 +569,11 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           updateDataMask(null);
           emptyDefaultRef.current = true;
         }
-      } else if (formData?.defaultValue) {
-        // Handle defalut value case
+      } else if (formData?.defaultValue && !emptyDefaultRef.current) {
+        // Handle defalut value case. Not checked against the options: a
+        // creatable filter may legitimately default to a value the column does
+        // not hold. A default that has to survive a parent's scope goes
+        // through the re-initialization effect below instead.
         updateDataMask(formData.defaultValue);
       }
     }
@@ -594,114 +624,138 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     updateDataMask,
     formData,
     data,
-    JSON.stringify(filterState.value),
+    stringifyWithBigInt(filterState.value),
     clearAllTrigger,
   ]);
 
   useEffect(() => {
-    if (!awaitingCascadeReseedRef.current || isRefreshing) {
-      return;
-    }
-    if (!defaultToFirstItem || filterState.value !== undefined) {
-      // Something else settled the value (a user pick, a clear-all, or a
-      // config change) before the re-scoped options arrived.
-      awaitingCascadeReseedRef.current = false;
-      return;
-    }
-    const firstItem: SelectValue = data[0]
-      ? (groupby.map(col => data[0][col]) as string[])
-      : null;
-    if (firstItem?.[0] !== undefined) {
-      awaitingCascadeReseedRef.current = false;
-      updateDataMask(firstItem);
-    } else if (data.length === 0) {
-      // The re-scoped options are empty. Settle on null so the dashboard's
-      // required-first gate sees an evaluated filter instead of a pending one.
-      awaitingCascadeReseedRef.current = false;
-      updateDataMask(null);
-      emptyDefaultRef.current = true;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, isRefreshing]);
-
-  useEffect(() => {
     setDataMask(dataMask);
-  }, [JSON.stringify(dataMask)]);
+  }, [stringifyWithBigInt(dataMask)]);
 
-  const resetFilter = useCallback(
-    (
-      onComplete?: (filterId: string) => void,
-      { keepDefaultToFirst = false } = {},
-    ) => {
-      dispatchDataMask({
-        type: 'filterState',
-        extraFormData: {},
-        filterState: {
-          value: undefined,
-          label: undefined,
-        },
+  // Drops the local value, so the clauses this filter contributes go with it.
+  const clearFilterState = useCallback(() => {
+    dispatchDataMask({
+      type: 'filterState',
+      extraFormData: {},
+      filterState: {
+        value: undefined,
+        label: undefined,
+      },
+    });
+  }, [dispatchDataMask]);
+
+  // Drops what the user was in the middle of: the pending edits, the search
+  // term (locally and on the server) and the Select's own input. Kept apart
+  // from the value, because a re-initialization always discards these while it
+  // only sometimes gets to decide the value.
+  const resetSearchState = useCallback(() => {
+    settleSearch.cancel();
+    settleLikeValue.cancel();
+    // A search already run left a server-side subset in ownState; publish the
+    // empty search so the cleared filter lists every option. Keyed on the
+    // search that is applied rather than on whether this mount watched it
+    // being typed: the data mask outlives the plugin, so a search restored
+    // with the dashboard would otherwise go on scoping the options with
+    // nothing on screen to show for it.
+    const {
+      searchAllOptions: currentSearchAllOptions,
+      dispatchDataMask: currentDispatchDataMask,
+      initialColtypeMap: currentInitialColtypeMap,
+    } = searchDispatchRef.current;
+    const hasAppliedSearch = !!appliedOwnStateRef.current?.search;
+    if (
+      (hasSearchedRef.current || hasAppliedSearch) &&
+      currentSearchAllOptions
+    ) {
+      currentDispatchDataMask({
+        type: 'ownState',
+        ownState: { coltypeMap: currentInitialColtypeMap, search: '' },
       });
-      if (!keepDefaultToFirst) {
-        updateDataMask(null);
-      } else {
-        // The cascade asks this filter to resolve to the first option of its
-        // new scope, so an earlier manual clear must not block the re-seed.
-        userClearedRef.current = false;
-        awaitingCascadeReseedRef.current = true;
-      }
-      settleSearch.cancel();
-      settleLikeValue.cancel();
-      // A search the user already ran left a server-side subset in ownState;
-      // publish the empty search so the cleared filter lists every option.
-      const {
-        searchAllOptions: currentSearchAllOptions,
-        dispatchDataMask: currentDispatchDataMask,
-        initialColtypeMap: currentInitialColtypeMap,
-      } = searchDispatchRef.current;
-      if (hasSearchedRef.current && currentSearchAllOptions) {
-        currentDispatchDataMask({
-          type: 'ownState',
-          ownState: { coltypeMap: currentInitialColtypeMap, search: '' },
-        });
-      }
-      setSearchInput('');
-      setSettledSearch('');
-      hasSearchedRef.current = false;
-      setLikeInputValue('');
-      setPendingLikeValue(null);
-      // Remount the Select so any stale search text it holds internally
-      // disappears instead of being re-fired through onSearch and re-scoping
-      // the refetched options to an invisible search term.
-      setResetToken(token => token + 1);
-      onComplete?.(formData.nativeFilterId);
-    },
-    [formData.nativeFilterId, settleLikeValue, settleSearch, updateDataMask],
-  );
+    }
+    setSearchInput('');
+    setSettledSearch('');
+    hasSearchedRef.current = false;
+    setLikeInputValue('');
+    setPendingLikeValue(null);
+    // Remount the Select so any stale search text it holds internally
+    // disappears instead of being re-fired through onSearch and re-scoping
+    // the refetched options to an invisible search term.
+    setResetToken(token => token + 1);
+  }, [settleLikeValue, settleSearch]);
 
   useEffect(() => {
     if (clearAllTrigger) {
-      resetFilter(onClearAllComplete);
-    }
-  }, [clearAllTrigger, onClearAllComplete, resetFilter]);
-
-  useEffect(() => {
-    // When a parent filter's value changes, a cascading clear signals this
-    // dependent filter to reset its visual selection. Same behavior as a
-    // global clear-all but scoped to one descendant.
-    if (cascadeClearTrigger) {
-      // A defaultToFirstItem child resolves to the first option of its new
-      // scope rather than staying empty: keep the value at undefined so the
-      // init effect re-seeds it once the scoped options arrive.
-      resetFilter(onCascadeClearComplete, {
-        keepDefaultToFirst: !!formData.defaultToFirstItem,
-      });
+      resetSearchState();
+      clearFilterState();
+      updateDataMask(null);
+      onClearAllComplete?.(formData.nativeFilterId);
     }
   }, [
-    cascadeClearTrigger,
-    formData.defaultToFirstItem,
-    onCascadeClearComplete,
-    resetFilter,
+    clearAllTrigger,
+    clearFilterState,
+    formData.nativeFilterId,
+    onClearAllComplete,
+    resetSearchState,
+    updateDataMask,
   ]);
+
+  // A parent change asks this filter to re-initialize. The view state goes
+  // first, on the raw signal rather than on the resolved one below: a search
+  // the user already ran scopes the options server-side, so leaving it in
+  // place would have the re-scoped options fetched through it, and the default
+  // would then be judged absent because the search excluded it rather than
+  // because the parent's new value does. Publishing the empty search here is
+  // what makes the request the resolution waits for an unscoped one.
+  useEffect(() => {
+    if (cascadeReinitPending) {
+      resetSearchState();
+      // A cascade re-initializes the filter, so a clear from before this round
+      // does not stand in the way of the default it resolves to. Scoped to the
+      // round starting, which is what makes a clear during the round -- while
+      // the options reload -- distinguishable from the empty value the cascade
+      // staged itself.
+      userClearedRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cascadeReinitPending]);
+
+  // ...and then the value, once FilterValue hands over the latch, which it
+  // does only when the options on hand came from a request for what this
+  // filter is being asked about now.
+  useEffect(() => {
+    if (!cascadeReinitTrigger) {
+      return;
+    }
+    if (filterState.value != null || userClearedRef.current) {
+      // The control stays usable while its options reload, so what the user
+      // did in that window is the answer and there is nothing left to resolve
+      // -- a value they picked, or a clear of theirs. An empty value on its
+      // own is not one of those: that is the cascade's own staging, which is
+      // why the clear is told apart by the flag set when they ask for it.
+      onCascadeReinitComplete?.(formData.nativeFilterId);
+      return;
+    }
+    clearFilterState();
+    const resolved = defaultToFirstItem
+      ? data[0]
+        ? (groupby.map(col => data[0][col]) as string[])
+        : null
+      : // A configured default is only restored while the re-scoped options
+        // still offer it; restoring one the parent's new selection excludes
+        // would recreate the impossible combination the cascade prevents.
+        resolvableDefaultValue;
+    if (resolved?.[0] !== undefined) {
+      updateDataMask(resolved);
+    } else {
+      // Nothing to settle on: the re-scoped options are empty, or they no
+      // longer offer the default. Settle on null so the dashboard's
+      // required-first gate sees an evaluated filter instead of a pending one.
+      updateDataMask(null);
+      emptyDefaultRef.current = true;
+    }
+    onCascadeReinitComplete?.(formData.nativeFilterId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cascadeReinitTrigger]);
 
   useEffect(() => {
     if (prevExcludeFilterValues.current !== excludeFilterValues) {
@@ -755,7 +809,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       pendingLikeValue === null ||
       !isLikeOperator ||
       clearAllTrigger ||
-      cascadeClearTrigger
+      cascadeReinitPending ||
+      cascadeReinitTrigger
     ) {
       return;
     }
@@ -764,7 +819,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     } else {
       updateDataMaskRef.current(null);
     }
-  }, [pendingLikeValue, isLikeOperator, clearAllTrigger, cascadeClearTrigger]);
+  }, [
+    pendingLikeValue,
+    isLikeOperator,
+    clearAllTrigger,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+  ]);
 
   const handleLikeInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
