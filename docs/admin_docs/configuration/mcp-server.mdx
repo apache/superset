@@ -2017,17 +2017,24 @@ the temporal restriction or binding.
 
 ### Exploring large dashboard layouts
 
-`get_dashboard_layout` returns the full parsed layout by default. For large
+`get_dashboard_layout` returns tabs and chart positions by default. For large
 dashboards, pass `tabs_only=true` to retrieve just the tab tree in `tab_tree`:
 `id`, `name` (the title), `parent_tab_id`, zero-based `depth`, and
 `chart_count` (distinct charts in the tab and its descendants). In this mode
 `tabs`, `charts`, and `components` are empty by request, not because the dashboard is empty.
-The `components` list includes CHART, MARKDOWN, HEADER and DIVIDER layout IDs,
-text, sizes and row/column coordinates. It follows the same scopes as charts.
+Pass `include_components=true` to populate `components` with CHART, MARKDOWN,
+HEADER and DIVIDER layout IDs, full text, sizes and row/column coordinates.
+Components are opt-in so large markdown sources and duplicated chart placements
+do not inflate the default response beyond its byte limit. Explicit component
+responses remain subject to that limit. Components follow the same scopes as
+charts and are always empty for `tabs_only=true`.
 Use those IDs with `move_dashboard_component`, or use the shared `placement`
 option when adding tiles with `manage_dashboard_markdown`. Moves require
 Dashboard write permission and dashboard editorship, refuse externally managed
-dashboards, and validate the tree before saving.
+dashboards, and validate the tree before saving. When moving without
+`target_tab`, the component stays in its existing tab or untabbed grid unless a
+row ID or `beside` anchor selects another section. New additions without a target
+still default to the first tab, or the grid for an untabbed dashboard.
 Then pass `tab="<ID or exact title>"` to retrieve that tab and its descendants
 with chart positions. Matching is case-sensitive; IDs take precedence and
 ambiguous titles require an ID. Both options can be combined to summarize a

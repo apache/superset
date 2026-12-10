@@ -84,7 +84,11 @@ async def test_read_all_components(mcp_server: FastMCP, tabs: bool) -> None:
     dashboard = _mock_dashboard(layout=_layout(tabs=tabs))
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     components = {component["type"]: component for component in data["components"]}
     assert set(components) == {"CHART", "MARKDOWN", "HEADER", "DIVIDER"}
     assert components["MARKDOWN"]["text"] == "Hello"
@@ -114,7 +118,11 @@ async def test_read_integral_float_sizes(mcp_server: FastMCP) -> None:
     dashboard = _mock_dashboard(layout=layout)
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     chart = next(c for c in data["components"] if c["id"] == "CHART-1")
     assert (chart["width"], chart["height"]) == (4, 50)
 
@@ -142,7 +150,11 @@ async def test_read_chart_and_component_sizes_agree(
     dashboard = _mock_dashboard(layout=layout)
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     component = next(c for c in data["components"] if c["id"] == "CHART-1")
     chart = next(c for c in data["charts"] if c["chart_id"] == 10)
     assert (component["width"], component["height"]) == expected
@@ -167,7 +179,9 @@ async def test_read_component_scope(
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
         data = await _call(
-            mcp_server, "get_dashboard_layout", {"identifier": 1, **scope}
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True, **scope},
         )
     assert [component["type"] for component in data["components"]] == expected
 
@@ -526,7 +540,11 @@ async def test_read_invalid_layout(mcp_server: FastMCP, position: str) -> None:
     dashboard.position_json = position
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     assert data["components"] == []
 
 
@@ -534,7 +552,11 @@ async def test_read_invalid_layout(mcp_server: FastMCP, position: str) -> None:
 async def test_read_unauthorized_does_not_disclose_tiles(mcp_server: FastMCP) -> None:
     """An access-filtered DAO lookup cannot disclose component text or IDs."""
     with patch(DAO_READ, return_value=None):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     assert data["error"]
     assert not data.get("components")
 
@@ -677,7 +699,11 @@ async def test_read_malformed_component_metadata(mcp_server: FastMCP) -> None:
     dashboard = _mock_dashboard(layout=layout)
     dashboard.uuid = None
     with patch(DAO_READ, return_value=dashboard):
-        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+        data = await _call(
+            mcp_server,
+            "get_dashboard_layout",
+            {"identifier": 1, "include_components": True},
+        )
     assert len(data["components"]) == 4
     component = next(item for item in data["components"] if item["type"] == "MARKDOWN")
     assert component["text"] is None
@@ -987,3 +1013,54 @@ async def test_markdown_resize_legacy_width_capacity(
         assert "available width in row 'ROW-chart' is 3 columns" in data["error"]
         assert dashboard.position_json == original
         session.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("placement", [{}, {"row": 0}])
+@pytest.mark.parametrize("section", ["TAB-b", "GRID_ID", "TAB-nested"])
+async def test_move_without_target_tab_keeps_source_section(
+    mcp_server: FastMCP, placement: dict[str, Any], section: str
+) -> None:
+    """Implicit destinations retain second/nested tabs and untabbed content."""
+    layout = _layout(tabs=True)
+    layout["TAB-a"]["children"].remove("ROW-chart")
+    if section == "GRID_ID":
+        layout["ROOT_ID"]["children"] = ["GRID_ID"]
+        layout["GRID_ID"] = {"id": "GRID_ID", "type": "GRID", "children": ["TABS-1"]}
+    if section == "TAB-nested":
+        layout["TAB-b"]["children"] = ["TABS-nested"]
+        layout["TABS-nested"] = {
+            "id": "TABS-nested",
+            "type": "TABS",
+            "children": [section],
+            "meta": {},
+        }
+        layout[section] = {
+            "id": section,
+            "type": "TAB",
+            "children": [],
+            "meta": {"text": "Nested"},
+        }
+    layout[section]["children"].append("ROW-chart")
+    dashboard = _mock_dashboard(layout=layout, chart_ids=[10])
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(
+            mcp_server,
+            "move_dashboard_component",
+            {
+                "dashboard_id": 1,
+                "component_id": "CHART-1",
+                "placement": placement,
+                "width": 5,
+            },
+        )
+    assert data["error"] is None
+    assert data["component"]["tab_id"] == (None if section == "GRID_ID" else section)
+    assert data["component"]["width"] == 5
+    saved = json.loads(dashboard.position_json)
+    assert validate_dashboard_layout(saved, {10}) is None
+    assert data["component"]["row_id"] in saved[section]["children"]
+    session.commit.assert_called_once()

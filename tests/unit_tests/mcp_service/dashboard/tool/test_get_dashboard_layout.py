@@ -584,10 +584,7 @@ async def test_layout_default_response_unchanged(
             "get_dashboard_layout", {"request": {"identifier": 1}}
         )
     data = json.loads(result.content[0].text)
-    assert [component["id"] for component in data.pop("components")] == [
-        "CHART-a",
-        "CHART-b",
-    ]
+    assert data.pop("components") == []
     assert data == {
         "id": 1,
         "dashboard_title": "Test Dashboard",
@@ -934,7 +931,10 @@ def _scoped_payload(position_json: str, **options: Any) -> dict[str, Any]:
     )
 
     layout = _scope_layout(
-        dashboard_layout_serializer(_build_dashboard_mock(position_json=position_json)),
+        dashboard_layout_serializer(
+            _build_dashboard_mock(position_json=position_json),
+            include_components=options.get("include_components", False),
+        ),
         GetDashboardLayoutRequest(identifier=1, **options),
     )
     assert isinstance(layout, DashboardLayout)
@@ -1226,3 +1226,53 @@ async def test_get_dashboard_layout_superset_error_reaches_signed_in_users_only(
     else:
         expected = f"Failed to get dashboard layout: {leak_marker}"
         assert all(expected in text for text in reported)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chart_count,markdown_count", [(20, 20), (200, 0)])
+async def test_default_layout_size_guard_without_components(
+    mcp_server: FastMCP, chart_count: int, markdown_count: int
+) -> None:
+    """Layouts below the legacy byte budget survive default MCP discovery."""
+    from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    position: dict[str, Any] = json.loads(_simple_layout())
+    position["GRID_ID"]["children"] = []
+    del position["ROW-1"], position["CHART-a"]
+    for index in range(chart_count + markdown_count):
+        row_id = f"ROW-{index}"
+        component_id = f"CHART-{index}" if index < chart_count else f"MARKDOWN-{index}"
+        position["GRID_ID"]["children"].append(row_id)
+        position[row_id] = {"type": "ROW", "children": [component_id]}
+        meta: dict[str, Any] = (
+            {"chartId": index, "width": 4, "height": 50}
+            if index < chart_count
+            else {"code": "x" * 2500, "width": 12, "height": 50}
+        )
+        position[component_id] = {
+            "type": "CHART" if index < chart_count else "MARKDOWN",
+            "children": [],
+            "meta": meta,
+        }
+    dashboard = _build_dashboard_mock(position_json=json.dumps(position))
+    # This is the payload master returned: chart positions, without components.
+    legacy = _scoped_payload(dashboard.position_json)
+    legacy.pop("components")
+    assert get_response_size_bytes(legacy) < DEFAULT_MAX_RESPONSE_BYTES
+
+    guarded = FastMCP("layout-size-regression")
+    guarded.mount(mcp_server)
+    guarded.add_middleware(ResponseSizeGuardMiddleware())
+    with patch(
+        "superset.daos.dashboard.DashboardDAO.find_by_id", return_value=dashboard
+    ):
+        async with Client(guarded) as client:
+            result = await client.call_tool(
+                "get_dashboard_layout", {"request": {"identifier": 1}}
+            )
+    data = json.loads(result.content[0].text)
+    assert len(data["charts"]) == chart_count
+    assert data["components"] == []
+    assert get_response_size_bytes(data) < DEFAULT_MAX_RESPONSE_BYTES

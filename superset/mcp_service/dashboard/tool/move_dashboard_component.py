@@ -66,13 +66,14 @@ def move_dashboard_component(  # noqa: C901
 ) -> MoveDashboardComponentResponse:
     """Move a CHART, MARKDOWN, HEADER or DIVIDER by its layout component ID.
 
-    Discover IDs and coordinates with get_dashboard_layout. Supply placement
-    with target_tab (tab ID/name, or GRID_ID for untabbed content), row (an
-    existing ROW/COLUMN ID or zero-based tab/grid child index), and column
+    Discover IDs and coordinates with get_dashboard_layout(include_components=true).
+    Supply placement with target_tab (tab ID/name, or GRID_ID for untabbed content),
+    row (an existing ROW/COLUMN ID or zero-based tab/grid child index), and column
     (zero-based child insertion index). Indices refer to the destination after
     removing the component. An integer row always inserts a new ROW for charts
     or markdown at that tab/grid child index; use an ID to join an existing
-    ROW/COLUMN. Omit row to append a new row/band in the target tab. For bands,
+    ROW/COLUMN. Without target_tab, retain the component's section unless row
+    or beside selects another section. Omit row to append a new row/band. For bands,
     row inserts a band, or column alone selects the band index in the tab/grid.
     Discovery row_index is local to the nearest ROW's parent (possibly COLUMN),
     not necessarily the tab/grid; use row_id to address a nested row.

@@ -451,14 +451,17 @@ or move existing components; use `move_dashboard_component` for those operations
 
 ### Reading and moving dashboard components
 
-`get_dashboard_layout` includes a `components` list of every rendered `CHART`,
+`get_dashboard_layout` with `include_components=true` populates a `components`
+list of every rendered `CHART`,
 `MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
 nearest tab and row, row index within that row's parent (which may be a column),
 enclosing column ID, direct parent and
 `column_index`, stored width/height, and markdown source or header text.
 Unsized bands have null width/height. The reserved dashboard-title `HEADER_ID`
 is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
-components as well as charts; `tabs_only` omits both lists.
+components as well as charts; `tabs_only` omits both lists. Components are empty
+by default, preserving the compact chart-position response. Opt-in component
+responses include full text and remain subject to the response byte limit.
 
 Use `move_dashboard_component` for both charts and tiles:
 
@@ -477,6 +480,9 @@ A `placement` selects `target_tab` by ID or label (`GRID_ID` for a reachable
 untabbed grid), `row` by existing ROW/COLUMN ID or zero-based tab/grid child
 index, and `column` by zero-based insertion index within that container.
 Indices refer to the destination **after removing the moved component**.
+When `target_tab` is omitted, a move stays in its existing tab or untabbed grid
+unless a row ID or `beside` anchor selects another section. New additions still
+default to the first tab, or the grid without tabs.
 An integer `row` always inserts a **new ROW** at that tab/grid child index for
 charts and markdown; use a ROW/COLUMN ID to join an existing container. Omit
 `row` to append a new row. For bands, an integer `row` inserts a band at that

@@ -549,11 +549,17 @@ def place_layout_component(  # noqa: C901
             destination = find_parent_key(layout, destination)
         if destination is None:
             raise ComponentPlacementError("Beside component has no parent container.")
-    section = (
-        _placement_section(layout, placement.target_tab)
-        if destination is None or placement.target_tab is not None
-        else _enclosing_section(layout, destination)
-    )
+    section: str | None
+    if placement.target_tab is not None:
+        section = _placement_section(layout, placement.target_tab)
+    elif destination is not None:
+        section = _enclosing_section(layout, destination)
+    else:
+        # Existing components retain their section; unlinked additions use
+        # the default insertion target. Derive ancestry before detachment.
+        section = _enclosing_section(layout, component_id) or _placement_section(
+            layout, None
+        )
     if (
         destination
         and placement.target_tab is not None

@@ -26,6 +26,7 @@ was stripped and structured layout data is needed for analysis.
 
 import logging
 from datetime import datetime, timezone
+from functools import partial
 
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -220,10 +221,11 @@ async def get_dashboard_layout(
     """
     Get parsed dashboard layout by ID, UUID, slug, or dashboard permalink.
 
-    Returns tabs, chart positions, and every rendered CHART/MARKDOWN/HEADER/
-    DIVIDER component (including text, sizes, and row/column coordinates)
-    extracted from the dashboard's
-    position_json. get_dashboard_info omits position_json to keep responses
+    Returns tabs and chart positions extracted from position_json. Pass
+    include_components=true for every rendered CHART/MARKDOWN/HEADER/DIVIDER
+    component (full text, sizes and row/column coordinates). Components are
+    opt-in to preserve the default response size; large text may exceed the
+    response byte limit. get_dashboard_info omits position_json to keep responses
     small; call this tool when you need the structured layout (e.g. to
     explain which charts live under which tab, or to locate a chart by
     its parent tab).
@@ -264,7 +266,11 @@ async def get_dashboard_layout(
                 dao_class=DashboardDAO,
                 output_schema=DashboardLayout,
                 error_schema=DashboardError,
-                serializer=dashboard_layout_serializer,
+                serializer=partial(
+                    dashboard_layout_serializer,
+                    include_components=request.include_components
+                    and not request.tabs_only,
+                ),
                 supports_slug=True,
                 logger=logger,
             )

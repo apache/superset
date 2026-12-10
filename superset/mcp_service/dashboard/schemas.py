@@ -668,6 +668,14 @@ class GetDashboardLayoutRequest(BaseModel):
             "active-tab/filter state."
         ),
     )
+    include_components: bool = Field(
+        default=False,
+        description=(
+            "Include chart/text component IDs, coordinates, sizes and full text. "
+            "Opt in only when needed; large component payloads can exceed the "
+            "response byte limit. Ignored with tabs_only."
+        ),
+    )
     tabs_only: bool = Field(
         default=False,
         description=(
@@ -2042,7 +2050,10 @@ class DashboardLayout(BaseModel):
     )
     components: List[DashboardLayoutComponent] = Field(
         default_factory=list,
-        description="Chart and text placements in scope; empty for tabs_only",
+        description=(
+            "Chart and text placements in scope; populated only with "
+            "include_components=true, and empty for tabs_only"
+        ),
     )
     untabbed_chart_count: int = Field(
         0,
@@ -2635,7 +2646,9 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
     )
 
 
-def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
+def dashboard_layout_serializer(
+    dashboard: "Dashboard", *, include_components: bool = False
+) -> DashboardLayout:
     """Serialize a Dashboard model to a parsed DashboardLayout."""
     position_json_str = getattr(dashboard, "position_json", None)
     from superset.mcp_service.dashboard.layout_placement import (
@@ -2643,13 +2656,11 @@ def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
     )
 
     tabs, charts = _extract_layout_from_position(position_json_str)
-    try:
-        position = json_loads(position_json_str or "{}")
-    except (ValueError, TypeError):
-        position = {}
-    components = (
-        describe_layout_components(position) if isinstance(position, dict) else []
-    )
+    components = []
+    if include_components:
+        position = _parse_position_json(position_json_str)
+        if position is not None:
+            components = describe_layout_components(position)
     untabbed_chart_ids = {
         chart.chart_id
         for chart in charts
@@ -3169,7 +3180,11 @@ class DashboardComponentPlacement(BaseModel):
     target_tab: str | None = Field(
         None,
         min_length=1,
-        description="Tab ID/label, or GRID_ID for untabbed; default if omitted",
+        description=(
+            "Tab ID/label, or GRID_ID for untabbed. If omitted, use the row/beside "
+            "destination, else the existing component's section; new components "
+            "default to the first tab or grid."
+        ),
     )
     row: str | Annotated[int, Field(strict=True, ge=0)] | None = Field(
         None,
