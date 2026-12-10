@@ -380,8 +380,8 @@
     "last 3 edge versions"
   ],
   "engines": {
-    "node": "^24.22.3",
-    "npm": "^11.19.1"
+    "node": "^26.14.0",
+    "npm": "^11.21.3"
   },
   "readme": "ERROR: No README data found!",
   "scarfSettings": {
