@@ -20,7 +20,7 @@ Read-only. Do not edit any file. Use `git` only to read.
 
 1. Write the question as one sentence. If a knowledge page covers it, open the page's `evidence`. If the evidence answers the question, report that and stop.
 2. Trace how it works. Start at the entry point, such as a route, a command, a component, or a task. Follow the calls across each boundary. Read the tests that pin the behavior.
-3. Trace why. Find the commit that introduced the code with `git log -S '<symbol>'` or `git blame`. Read its pull request on GitHub, or with `gh pr view <number>` if `gh` is installed. Then read any SIP or issue it links. List each record you could not open as unresolved.
+3. Trace why. If `git rev-parse --is-shallow-repository` prints `true`, the history is cut off, so report where the code came from as unresolved. Otherwise find the commit that introduced the code with `git log -S '<symbol>' -- <path>` or `git blame <path>`, and read its pull request on GitHub, or with `gh pr view <number>` if `gh` is installed. Then read any SIP or issue it links. List each record you could not open as unresolved.
 4. Check each claim against the code that runs. A page, comment, or docstring that restates the behavior is not proof of it.
 5. Check the recorded outcome of each decision, such as a vote result or a closing comment. A closed issue is not an accepted decision. An accepted SIP does not prove that the code exists. Merged code does not prove that a decision was accepted.
 6. Cite repository paths with symbol names, and pull request or issue numbers.

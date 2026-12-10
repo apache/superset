@@ -1,6 +1,6 @@
 ---
 name: discover-knowledge
-description: Finds the architectural knowledge pages in Apache Superset that apply to a task before it is designed, implemented, or reviewed. Use when a change crosses areas such as frontend and backend or dashboards and charts, changes a public interface, may conflict with an accepted decision, or uses a term that has more than one meaning in the code. Read-only. A change that stays inside one module does not need it.
+description: Finds the architectural knowledge pages in Apache Superset that apply to a task before it is designed, implemented, or reviewed. Use when a change crosses areas such as frontend and backend or dashboards and charts, changes a public interface, may conflict with an accepted decision, or uses a term that has more than one meaning in the code. Read-only. A change inside one module needs it only when a page cites a file or symbol that the change touches.
 license: Apache-2.0
 ---
 
@@ -19,14 +19,14 @@ Read-only. Do not edit any file.
 
 ## Steps
 
-1. Name the areas the task touches. If the change stays inside one module and changes no public interface, stored data format, or behavior that another module relies on, report that no discovery is needed and stop.
+1. Name the areas, files, and symbols the task touches, and search the knowledge base for each file and symbol with `grep -rl '<path or symbol>' docs/developer_docs/knowledge`. Report that no discovery is needed and stop only when no page cites them, the change stays inside one module, and it changes no public interface, stored data format, or behavior that another module relies on.
 2. Read `docs/developer_docs/knowledge/glossary.md`, and settle the meaning of each task word that it lists. If the task does not settle a meaning, list it as a question.
 3. From the repository root, search the knowledge base for a symbol, file, or term from the task, for example `rg -il json_metadata docs/developer_docs/knowledge` or `grep -ril json_metadata docs/developer_docs/knowledge`.
 4. Use `docs/developer_docs/knowledge/index.md` and the indexes it links to, to choose among the results or to find pages when the search finds none.
 5. Read only the pages that match. Follow a link out of a page only when the task needs what it points to.
 6. Act on each page according to its `status`, as the next section says. Open the `evidence` for the parts of the page that the task depends on.
 7. If the task touches authentication, authorization, or data access, read `SECURITY.md`. It is the authority on the security model.
-8. Check the [SIP wiki page](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)) for SIPs in your areas that it lists as approved, in development, or implemented. Treat a SIP that applies like an `accepted` page. If you cannot open the page, say so in the report.
+8. Check the [SIP wiki page](https://github.com/apache/superset/wiki/Superset-Improvement-Proposals-(SIPs)) for SIPs in your areas that it lists as approved, in development, or implemented. Treat a SIP that applies like an `accepted` page, but read its linked issue before you report a conflict. The issue is authoritative, and the wiki abstract is only a summary. If you cannot open the page or the issue, say so in the report.
 9. Report. Recommend the `investigate` skill in `.agents/skills/investigate/SKILL.md` only when the change cannot be designed safely without the answer to a gap or a contradiction.
 
 ## Act on the status

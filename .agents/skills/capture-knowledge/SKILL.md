@@ -32,7 +32,7 @@ Follow the page format in `docs/developer_docs/knowledge/index.md`, which define
 - When a change makes a page wrong, correct the page in the same change. When a new page replaces an old one, set `status: superseded` and `superseded_by` on the old page.
 - Put a new page in the folder of its area or domain. Add a row to that folder's `index.md`, an entry to `docs/sidebarTutorials.js`, and the ASF license header that the other pages carry.
 - Put a new term, or a new meaning of a term, in `docs/developer_docs/knowledge/glossary.md`.
-- Check every page you changed with `.agents/skills/validate-knowledge/SKILL.md`, and fix what it finds.
+- Check every page you changed with `.agents/skills/validate-knowledge/SKILL.md`, and fix what it finds. Drop a claim that it reports as Unverified unless you find the evidence.
 
 ## Work alongside other agents
 
@@ -40,9 +40,9 @@ An agent that works alone needs no coordination.
 
 - Agents can read the same page at the same time.
 - Agents in one session can change different pages in parallel.
-- When agents in one session need to change the same page, one writer makes the change. The writer is the orchestrating agent or one agent that it names. The writer collects the proposed changes, resolves overlaps, validates the result, and publishes the complete page.
+- When agents in one session need to change the same page, one writer makes the change. The writer is the orchestrating agent or one agent that it names. The writer collects the proposed changes, resolves overlaps, validates the result, and writes the complete page.
 - If you need to change a page that another agent owns, return the proposed change to the orchestrator. Do not write it yourself.
-- If your work depends on a page that another agent is changing, wait until the change is published. Then read the page again before you continue.
+- The orchestrator starts work that depends on a page only after the writer has written that page. Read the page again before you rely on it.
 - Independent sessions each work in their own Git worktree, on their own branch created from the feature branch. Resolve conflicts when the branches merge, and validate the merged result.
 - Independent sessions that share one working tree are not supported.
 - When you commit, stage only the paths you changed.
