@@ -34,10 +34,11 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # Run the full version spread on push (master/release) and nightly,
-        # but only the current version on PRs — lint/format/type results
-        # rarely differ across patch versions, so 3x per PR is wasteful.
-        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["current"]') || fromJSON('["current", "next"]') }}
+        # "next" runs only in the nightly sweep (the `schedule` trigger
+        # above), alongside "current". Lint/format/type results rarely differ
+        # across Python versions, so a per-push "next" leg costs a runner slot
+        # on every merge for a signal the nightly run already gives.
+        python-version: ${{ github.event_name == 'schedule' && fromJSON('["current", "next"]') || fromJSON('["current"]') }}
     steps:
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -304,16 +305,3 @@ jobs:
             echo "ℹ️ Checking ${fixture} as mypy's sole input."
             prek run mypy-sole-input-fixtures --stage manual --files "${fixture}"
           done
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: pre-commit
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
