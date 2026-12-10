@@ -17,7 +17,7 @@
 """Unit tests for the GTF chart-data fan-out orchestrator."""
 
 from decimal import Decimal
-from typing import Any, Literal, TYPE_CHECKING
+from typing import Any, cast, Literal, TYPE_CHECKING
 from unittest import mock
 from uuid import uuid4
 
@@ -1111,9 +1111,8 @@ def _run_execute_chart_query(
         "superset.tasks.async_queries.get_context",
         return_value=task_context or mocker.MagicMock(task_uuid=uuid4()),
     )
-    execute_chart_query.func(
-        {**_serialized_query(), **(serialized or {})}, user_id=7, **kwargs
-    )
+    payload = cast(SerializedQuery, {**_serialized_query(), **(serialized or {})})
+    execute_chart_query.func(payload, user_id=7, **kwargs)
 
 
 def _query_context_returning(mocker: MockerFixture, result: Any) -> Any:
