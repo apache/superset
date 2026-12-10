@@ -121,7 +121,11 @@ test('programmatic writes invalidate normalization without logging an edit', asy
   const store = buildStore({
     explore: { controls: { metrics: { label: 'Metrics' } } },
   });
-  run(store, setControlValue('metrics', [], undefined, { programmatic: true }));
+  run(
+    store,
+    setControlValue('metrics', ['sum'], undefined, { programmatic: true }),
+    { explore: { form_data: { metrics: ['sum'] } } },
+  );
   expect(store.dispatch).toHaveBeenCalledTimes(1);
   expect(store.dispatch).toHaveBeenCalledWith({
     type: INVALIDATE_CHART_NORMALIZATION_CONTROLS,
@@ -322,6 +326,10 @@ test.each([
   expect(store.dispatch).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: APPEND_VERSION_SESSION_LOG }),
   );
+  expect(store.dispatch).toHaveBeenCalledWith({
+    type: INVALIDATE_CHART_NORMALIZATION_CONTROLS,
+    controls: ['x_axis_sort'],
+  });
 });
 
 test('logs a dependent-control change even when the named value stays equal', () => {
