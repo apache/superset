@@ -430,6 +430,30 @@ test('should handle the bigint without regression', async () => {
   );
 });
 
+test('should send BigInt filter values in the chart data request body', async () => {
+  await runChartActionTest(
+    async () => {
+      buildV1ChartDataPayloadStub.mockResolvedValue({
+        queries: [
+          { filters: [{ col: 'id', op: 'IN', val: [284093548321816582n] }] },
+        ],
+      } as unknown as Awaited<
+        ReturnType<typeof exploreUtils.buildV1ChartDataPayload>
+      >);
+
+      await actions.getChartDataRequest({
+        formData: fakeMetadata as QueryFormData,
+      });
+
+      expect(fetchMock.callHistory.calls(MOCK_URL)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(MOCK_URL)[0].options.body).toBe(
+        '{"queries":[{"filters":[{"col":"id","op":"IN","val":["284093548321816582"]}]}]}',
+      );
+    },
+    { v1: true },
+  );
+});
+
 test('handleChartDataResponse should return result if GlobalAsyncQueries flag is disabled', async () => {
   await runChartActionTest(
     async () => {

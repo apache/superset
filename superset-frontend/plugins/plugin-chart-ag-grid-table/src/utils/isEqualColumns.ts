@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { isEqualArray } from '@superset-ui/core';
+import { isEqualArray, stringifyWithBigInt } from '@superset-ui/core';
 import { isEqual } from 'lodash-es';
 import { TableChartProps } from '../types';
 
@@ -84,8 +84,8 @@ export default function isEqualColumns(
       a.formData?.tableTimestampFormat === b.formData?.tableTimestampFormat,
     timeGrainSqla: a.formData?.timeGrainSqla === b.formData?.timeGrainSqla,
     columnConfig:
-      JSON.stringify(a.formData?.columnConfig || null) ===
-      JSON.stringify(b.formData?.columnConfig || null),
+      stringifyWithBigInt(a.formData?.columnConfig || null) ===
+      stringifyWithBigInt(b.formData?.columnConfig || null),
     metrics: isEqualArray(a.formData?.metrics, b.formData?.metrics),
     colnames: isEqualArray(
       a.queriesData?.[0]?.colnames,
@@ -96,15 +96,15 @@ export default function isEqualColumns(
       b.queriesData?.[0]?.coltypes,
     ),
     extraFilters:
-      JSON.stringify(a.formData?.extraFilters || null) ===
-      JSON.stringify(b.formData?.extraFilters || null),
+      stringifyWithBigInt(a.formData?.extraFilters || null) ===
+      stringifyWithBigInt(b.formData?.extraFilters || null),
     extraFormData:
-      JSON.stringify(a.formData?.extraFormData || null) ===
-      JSON.stringify(b.formData?.extraFormData || null),
+      stringifyWithBigInt(a.formData?.extraFormData || null) ===
+      stringifyWithBigInt(b.formData?.extraFormData || null),
     rawColumnConfig:
-      JSON.stringify(a.rawFormData?.column_config || null) ===
-      JSON.stringify(b.rawFormData?.column_config || null),
-    descriptions: JSON.stringify(descA) === JSON.stringify(descB),
+      stringifyWithBigInt(a.rawFormData?.column_config || null) ===
+      stringifyWithBigInt(b.rawFormData?.column_config || null),
+    descriptions: stringifyWithBigInt(descA) === stringifyWithBigInt(descB),
   };
   return Object.values(checks).every(Boolean);
 }
