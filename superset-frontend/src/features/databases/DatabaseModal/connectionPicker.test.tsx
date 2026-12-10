@@ -242,3 +242,44 @@ test('with initialType the picker waits for semantic layer types, so a database 
     await screen.findByText('Enter your Acme connection details'),
   ).toBeInTheDocument();
 });
+
+test('after Back from a deep-linked provider, picking a database keeps the database form', async () => {
+  renderPicker({ initialType: 'acme' });
+  await screen.findByText('Enter your Acme connection details');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'PostgreSQL' }));
+  expect(
+    await screen.findByText(
+      'Enter your PostgreSQL database connection details',
+    ),
+  ).toBeInTheDocument();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(
+    screen.queryByText('Enter your Acme connection details'),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText('Enter your PostgreSQL database connection details'),
+  ).toBeInTheDocument();
+});
+
+test('a mounted modal opened on a database engine lists no semantic layer types', async () => {
+  const props = {
+    kind: 'connection' as const,
+    onHide: jest.fn(),
+    addDangerToast: jest.fn(),
+    addSuccessToast: jest.fn(),
+    canConnectDatabase: true,
+    canConnectSemanticLayer: true,
+  };
+  const { rerender } = render(
+    <DatabaseModal {...props} show={false} dbEngine="" />,
+    { useRedux: true },
+  );
+  rerender(<DatabaseModal {...props} show dbEngine="PostgreSQL" />);
+  expect(
+    await screen.findByText(
+      'Enter your PostgreSQL database connection details',
+    ),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(TYPES_ENDPOINT)).toHaveLength(0);
+});
