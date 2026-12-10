@@ -185,3 +185,52 @@ describe('TimeFormatterRegistrySingleton', () => {
     });
   });
 });
+
+test.each([
+  [
+    TimeGranularity.FIVE_SECONDS,
+    5,
+    '2020-05-10 00:00:05 — 2020-05-10 00:00:09',
+  ],
+  [
+    TimeGranularity.THIRTY_SECONDS,
+    30,
+    '2020-05-10 00:00:30 — 2020-05-10 00:00:59',
+  ],
+  [TimeGranularity.HALF_HOUR, 0, '2020-05-10 00:00 — 2020-05-10 00:29'],
+  [TimeGranularity.SIX_HOURS, 0, '2020-05-10 00:00 — 2020-05-10 05:59'],
+  [TimeGranularity.QUARTER_YEAR, 0, '2020 Q2'],
+] as const)(
+  'formats the full %s bucket adaptively',
+  (grain, seconds, expected) => {
+    expect(
+      getTimeFormatterForGranularity(grain)(
+        new Date(Date.UTC(2020, 4, 10, 0, 0, seconds)),
+      ),
+    ).toBe(expected);
+  },
+);
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '08:35:05 — 08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, '08:35:05 — 08:35:34'],
+  [TimeGranularity.HALF_HOUR, '08:35:05 — 09:05:04'],
+  [TimeGranularity.SIX_HOURS, '08:35:05 — 14:35:04'],
+  [TimeGranularity.QUARTER_YEAR, '08:35:05 — 23:59:59'],
+] as const)(
+  'respects custom UTC and local formats with %s',
+  (grain, expected) => {
+    expect(
+      getTimeFormatter(
+        '%H:%M:%S',
+        grain,
+      )(new Date(Date.UTC(2020, 4, 10, 8, 35, 5))),
+    ).toBe(expected);
+    expect(
+      getTimeFormatter(
+        'local!%H:%M:%S',
+        grain,
+      )(new Date(2020, 4, 10, 8, 35, 5)),
+    ).toBe(expected);
+  },
+);
