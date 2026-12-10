@@ -68,7 +68,7 @@ import {
 import {
   fetchDefaultSavedView,
   openDefaultSavedView,
-  openDefaultSavedViewAfterHydration,
+  openDefaultSavedViewWhenListed,
   savedViewsLoaded,
   type SavedViewsList,
 } from 'src/dashboard/actions/savedViews';
@@ -592,23 +592,14 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
             // Keep the stored selections if datasource validation is unavailable.
           });
         } else if (prefetch && !prefetch.settled) {
-          let viewerChangedFilters = false;
-          const unsubscribe = subscribeViewerFilterChange(() => {
-            viewerChangedFilters = true;
-          });
-          prefetch.promise.then(list => {
-            unsubscribe();
-            if (cancelled || !list) return;
-            dispatch(
-              openDefaultSavedViewAfterHydration(
-                id,
-                list,
-                controller.signal,
-                viewerChangedFilters,
-              ),
-            ).catch(() => {
-              // Keep the dashboard as hydrated if the default cannot be applied.
-            });
+          dispatch(
+            openDefaultSavedViewWhenListed(
+              id,
+              prefetch.promise,
+              controller.signal,
+            ),
+          ).catch(() => {
+            // Keep the dashboard as hydrated if the default cannot be applied.
           });
         }
       }

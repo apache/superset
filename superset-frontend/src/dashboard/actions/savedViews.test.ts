@@ -36,6 +36,7 @@ import {
   renameSavedView,
   setDefaultSavedView,
   deleteSavedView,
+  openDefaultSavedViewWhenListed,
 } from './savedViews';
 
 const resolved = (id: string) => ({
@@ -424,4 +425,49 @@ test('only an explicit apply asks the server to re-read missing values', async (
       endpoint: '/api/v1/dashboard/7/saved_views/first/resolved',
     }),
   );
+});
+
+test('a default listed after hydration replaces a view left active by an earlier visit', async () => {
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: resolved('default') },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  const { dispatch, getState } = harness();
+  // Same dashboard opened again in the app: the previous visit's view is
+  // still in the store when this visit hydrates.
+  dispatch(savedViewActivated(7, resolved('earlier')));
+  const defaultView = { ...resolved('default').view, is_default: true };
+  await dispatch(
+    openDefaultSavedViewWhenListed(
+      7,
+      Promise.resolve({ views: [defaultView], maxCount: 25, defaultView }),
+      new AbortController().signal,
+    ),
+  );
+  expect(getState().dashboardSavedViews).toEqual(
+    expect.objectContaining({
+      activeViewId: 'default',
+      openedWithDefault: true,
+      loaded: true,
+    }),
+  );
+});
+
+test('a default listed after hydration never replaces a view picked meanwhile', async () => {
+  const pick = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pick.promise);
+  const { dispatch, getState } = harness();
+  let finishList: (value: unknown) => void = () => {};
+  const list = new Promise(resolve => {
+    finishList = resolve;
+  }) as Promise<null>;
+  const opening = dispatch(
+    openDefaultSavedViewWhenListed(7, list, new AbortController().signal),
+  );
+  const picking = dispatch(applySavedView(7, 'picked'));
+  const defaultView = { ...resolved('default').view, is_default: true };
+  finishList({ views: [defaultView], maxCount: 25, defaultView });
+  await opening;
+  pick.complete({ json: { result: resolved('picked') } });
+  await picking;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('picked');
 });

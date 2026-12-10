@@ -26,7 +26,10 @@ import {
   LOG_ACTIONS_DASHBOARD_VIEW_PARTIAL_APPLY,
 } from 'src/logger/LogUtils';
 import { areObjectsEqual } from 'src/reduxUtils';
-import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
+import {
+  releaseFilterKeyPublish,
+  subscribeViewerFilterChange,
+} from 'src/dashboard/util/sharedFilterStateHold';
 import type { RootState } from '../types';
 import type {
   ResolvedSavedView,
@@ -329,24 +332,36 @@ export const openDefaultSavedView =
   };
 
 /**
- * Take in the views list that arrived after the dashboard hydrated, and open
- * the default view unless the viewer already changed a filter or picked a
- * view in the meantime.
+ * Called right after hydration when the views list is still loading: take in
+ * the list once it arrives and open the default view, unless the viewer
+ * changed a filter or picked a view in the meantime.
  */
-export const openDefaultSavedViewAfterHydration =
+export const openDefaultSavedViewWhenListed =
   (
     dashboardId: number,
-    list: SavedViewsList,
+    listRequest: Promise<SavedViewsList | null>,
     signal: AbortSignal,
-    viewerChangedFilters: boolean,
   ): SavedViewsThunk =>
   async (dispatch, getState) => {
-    const state = getState();
-    if (signal.aborted || state.dashboardInfo.id !== dashboardId) return;
-    const current =
+    const forDashboard = (state: RootState) =>
       state.dashboardSavedViews?.dashboardId === dashboardId
         ? state.dashboardSavedViews
         : null;
+    const requestAtHydration = forDashboard(getState())?.applyRequestId;
+    let viewerChangedFilters = false;
+    const unsubscribe = subscribeViewerFilterChange(() => {
+      viewerChangedFilters = true;
+    });
+    let list: SavedViewsList | null;
+    try {
+      list = await listRequest;
+    } finally {
+      unsubscribe();
+    }
+    const state = getState();
+    if (!list || signal.aborted || state.dashboardInfo.id !== dashboardId)
+      return;
+    const current = forDashboard(state);
     // A list the picker loaded since may already hold a newer save.
     if (!current?.loaded) {
       dispatch(savedViewsLoaded(dashboardId, list.views, list.maxCount));
@@ -354,8 +369,7 @@ export const openDefaultSavedViewAfterHydration =
     if (
       !list.defaultView ||
       viewerChangedFilters ||
-      current?.activeViewId != null ||
-      current?.applyRequestId !== undefined
+      current?.applyRequestId !== requestAtHydration
     )
       return;
     await dispatch(
