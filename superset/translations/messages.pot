@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-08 22:01+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,6 +33,21 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
+
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "0.5 (more detail)"
 msgstr ""
@@ -56,6 +71,9 @@ msgid "Cached %s, expires %s"
 msgstr ""
 
 msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Cached data: up to %s old"
 msgstr ""
 
 msgid "Curve smoothness"
@@ -5007,6 +5025,9 @@ msgstr ""
 msgid "Custom time filter plugin"
 msgstr ""
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr ""
 
@@ -6838,6 +6859,9 @@ msgid "Enter a value transform before validating against data."
 msgstr ""
 
 msgid "Enter alert name"
+msgstr ""
+
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -8769,6 +8793,9 @@ msgstr ""
 msgid "Invalid currency code in saved metrics"
 msgstr ""
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -8866,6 +8893,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -16049,6 +16080,12 @@ msgstr ""
 msgid "The query associated with these results could not be found. You need to re-run the original query."
 msgstr ""
 
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid "The query contains no executable statements. Please write a query and try again."
+msgstr ""
+
 msgid "The query contains one or more malformed template parameters."
 msgstr ""
 
@@ -17048,6 +17085,12 @@ msgstr ""
 msgid "This filter might be incompatible with current %s"
 msgstr ""
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -17531,6 +17574,9 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 
@@ -17542,6 +17588,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
@@ -20039,6 +20089,9 @@ msgid "e.g. xy12345.us-east-2.aws"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
+msgstr ""
+
+msgid "e.g., Last 5 minutes"
 msgstr ""
 
 msgid "edit mode"
