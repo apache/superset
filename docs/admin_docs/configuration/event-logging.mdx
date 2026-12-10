@@ -44,6 +44,14 @@ End by updating your config to pass in an instance of the logger you want to use
 EVENT_LOGGER = JSONStdOutEventLogger()
 ```
 
+With `GLOBAL_ASYNC_QUERIES` enabled, a chart load that misses the cache writes two
+`ChartDataRestApi.data` rows: the request with `async_mode: true` that schedules the
+query (HTTP 202), and, once the task finishes, the client's synchronous re-issue that
+reads the result back from the cache. The re-issue is sent with the `async_read_back=true`
+query parameter, so its row's JSON (and `curated_payload`) has `async_read_back` set to the
+string `"true"`; exclude those rows when computing cache hit rates. A read-back that finds its entry
+evicted recomputes under the same marker, so pair it with `is_cached` when that matters.
+
 ## StatsD Logging
 
 Superset can be configured to log events to [StatsD](https://github.com/statsd/statsd)
