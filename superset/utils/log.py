@@ -32,7 +32,7 @@ from flask_appbuilder.const import API_URI_RIS_KEY
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 
-from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
+from superset.constants import PASSWORD_MASK, SKIP_VISIBILITY_FILTER_CLASSES
 from superset.extensions import stats_logger_manager
 from superset.utils import json
 from superset.utils.core import get_user_id, LoggerLevel, to_int
@@ -65,6 +65,57 @@ OBJECT_ID_VIEW_ARGS: tuple[str, ...] = (
     "uuid",
     "uuid_str",
 )
+
+# Request fields whose values carry connection credentials or other opaque
+# secrets. ``collect_request_payload`` copies request form/args/JSON verbatim
+# into the log payload, so these keys are replaced with ``PASSWORD_MASK`` first,
+# matching how the same values are masked on the connection/import payloads they
+# originate from (see ``superset.utils.ssh_tunnel.mask_password_info`` and
+# ``superset.models.core.Database`` which use the same sentinel). Matching is on
+# the lowercased key name, by exact membership or by containing one of the
+# substrings below, and recurses into nested dicts (e.g. ``ssh_tunnel``).
+SENSITIVE_PAYLOAD_KEY_SUBSTRINGS: tuple[str, ...] = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+)
+SENSITIVE_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {
+        "sqlalchemy_uri",
+        "encrypted_extra",
+        "masked_encrypted_extra",
+        "credentials_info",
+        "private_key",
+        "credentials",
+    }
+)
+
+
+def _is_sensitive_payload_key(key: Any) -> bool:
+    if not isinstance(key, str):
+        return False
+    lowered = key.lower()
+    if lowered in SENSITIVE_PAYLOAD_KEYS:
+        return True
+    return any(part in lowered for part in SENSITIVE_PAYLOAD_KEY_SUBSTRINGS)
+
+
+def mask_sensitive_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Replace values of credential-bearing keys with ``PASSWORD_MASK``.
+
+    Operates in place and recurses into nested dicts so values nested under a
+    structured field (``ssh_tunnel``, ``parameters``) are masked too. A masked
+    value keeps the key present so the shape of the logged payload is unchanged.
+    """
+    for key, value in payload.items():
+        if _is_sensitive_payload_key(key):
+            payload[key] = PASSWORD_MASK
+        elif isinstance(value, dict):
+            mask_sensitive_payload(value)
+    return payload
 
 
 def _resolve_object_id(model: Any, identifier: Any) -> int | None:
@@ -177,7 +228,7 @@ def collect_request_payload(include_request_data: bool = True) -> dict[str, Any]
     if "rison" in payload and not payload["rison"]:
         del payload["rison"]
 
-    return payload
+    return mask_sensitive_payload(payload)
 
 
 def get_logger_from_status(
