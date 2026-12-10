@@ -30,7 +30,8 @@ do not imply that an already published PyPI release supports Python 3.15.
 
 The focused
 [compatibility workflow](https://github.com/apache/superset/blob/master/.github/workflows/python-metadata-compatibility.yml)
-tests Python 3.11 through 3.15. It installs the application without dependency
+tests Python 3.11 through 3.15 when dependency files change,
+and can also be started manually. It installs the application without dependency
 overrides, checks dependency consistency, migrates a fresh SQLite metadata
 database, checks `/health`, and runs engine metadata, pandas post-processing
 (including Prophet), result-set, importer utility, model helper, cursor, join,

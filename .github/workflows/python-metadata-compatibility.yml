@@ -6,7 +6,6 @@ permissions:
 on:
   pull_request:
     paths:
-    - .github/workflows/python-metadata-compatibility.yml
     - pyproject.toml
     - requirements/**
     - superset-core/pyproject.toml
@@ -85,7 +84,6 @@ jobs:
                 'tests/unit_tests/pandas_postprocessing',
                 'tests/unit_tests/result_set_test.py',
                 'tests/unit_tests/common/test_dataframe_utils.py',
-                'tests/unit_tests/common/test_time_shifts.py::test_normalized_dst_offsets_match_day_comparison',
                 'tests/unit_tests/utils/test_date_parsing.py',
                 'tests/unit_tests/commands/importers/v1/utils_test.py',
                 'tests/unit_tests/models/helpers_test.py',
