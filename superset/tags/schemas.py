@@ -56,6 +56,9 @@ class TaggedObjectEntityResponseSchema(Schema):
     creator = fields.String()
     tags = fields.List(fields.Nested(TagGetResponseSchema()))
     editors = fields.List(fields.Nested(SubjectResponseSchema()))
+    viewers = fields.List(
+        fields.Nested(SubjectResponseSchema(only=("id", "label", "img", "type")))
+    )
 
 
 objects_to_tag_field = fields.List(
