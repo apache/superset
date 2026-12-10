@@ -107,6 +107,19 @@ async def test_read_all_components(mcp_server: FastMCP, tabs: bool) -> None:
 
 
 @pytest.mark.asyncio
+async def test_read_integral_float_sizes(mcp_server: FastMCP) -> None:
+    """Integral float and integer-string sizes are reported as whole units."""
+    layout = _layout()
+    layout["CHART-1"]["meta"].update(width=4.0, height="50")
+    dashboard = _mock_dashboard(layout=layout)
+    dashboard.uuid = None
+    with patch(DAO_READ, return_value=dashboard):
+        data = await _call(mcp_server, "get_dashboard_layout", {"identifier": 1})
+    chart = next(c for c in data["components"] if c["id"] == "CHART-1")
+    assert (chart["width"], chart["height"]) == (4, 50)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "scope,expected",
     [
@@ -785,28 +798,8 @@ async def test_tool_band_row_error(
     session.commit.assert_not_called()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
-)
-@pytest.mark.parametrize("legacy_width", [None, "4"])
-async def test_tool_legacy_width_capacity(
-    mcp_server: FastMCP, tool: str, legacy_width: str | None
-) -> None:
-    """Missing tile widths consume four columns; integer strings remain usable."""
-    layout = _layout()
-    layout["CHART-1"]["meta"]["width"] = 6 if legacy_width is None else legacy_width
-    layout["MARKDOWN-existing1"]["meta"].pop("width")
-    if legacy_width is None:
-        layout["CHART-2"] = {
-            "id": "CHART-2",
-            "type": "CHART",
-            "children": [],
-            "meta": {"chartId": 11},
-        }
-        layout["ROW-chart"]["children"].append("CHART-2")
-    dashboard = _mock_dashboard(layout=layout, chart_ids=[10, 11])
-    original = dashboard.position_json
+def _legacy_width_request(tool: str) -> dict[str, Any]:
+    """Place a four-column markdown tile into ROW-chart via either tool."""
     request: dict[str, Any] = {"dashboard_id": 1}
     if tool == "move_dashboard_component":
         request.update(
@@ -820,19 +813,89 @@ async def test_tool_legacy_width_capacity(
                 "placement": {"row": "ROW-chart"},
             }
         ]
+    return request
+
+
+def _legacy_width_layout(chart_width: Any) -> dict[str, Any]:
+    """ROW-chart holds CHART-1 at ``chart_width`` and an unsized CHART-2."""
+    layout = _layout()
+    layout["CHART-1"]["meta"]["width"] = chart_width
+    layout["CHART-2"] = {
+        "id": "CHART-2",
+        "type": "CHART",
+        "children": [],
+        "meta": {"chartId": 11},
+    }
+    layout["ROW-chart"]["children"].append("CHART-2")
+    return layout
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
+)
+@pytest.mark.parametrize("chart_width", [8, "8", 8.0])
+async def test_tool_legacy_width_capacity(
+    mcp_server: FastMCP, tool: str, chart_width: Any
+) -> None:
+    """Unsized tiles add 0 to a row, like the frontend's width sums;
+    integer strings and integral floats are read as whole columns."""
+    dashboard = _mock_dashboard(
+        layout=_legacy_width_layout(chart_width), chart_ids=[10, 11]
+    )
     with (
         patch(DAO_GET, return_value=dashboard),
         patch("superset.extensions.db.session") as session,
     ):
-        data = await _call(mcp_server, tool, request)
-    if legacy_width is None:
-        assert data["error"] is not None
-        assert "exceed available width" in data["error"]
-        assert dashboard.position_json == original
-        session.commit.assert_not_called()
-    else:
-        assert data["error"] is None
-        session.commit.assert_called_once()
+        data = await _call(mcp_server, tool, _legacy_width_request(tool))
+    assert data["error"] is None
+    session.commit.assert_called_once()
+    saved = json.loads(dashboard.position_json)
+    assert saved["ROW-chart"]["children"][-1].startswith("MARKDOWN-")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool", ["move_dashboard_component", "manage_dashboard_markdown"]
+)
+@pytest.mark.parametrize(
+    "chart_width,message",
+    [(9, "exceed available width"), (8.5, "has invalid width"), ("x", "invalid")],
+)
+async def test_tool_legacy_width_rejected(
+    mcp_server: FastMCP, tool: str, chart_width: Any, message: str
+) -> None:
+    """Overflow and non-integral widths fail without a write."""
+    dashboard = _mock_dashboard(
+        layout=_legacy_width_layout(chart_width), chart_ids=[10, 11]
+    )
+    original = dashboard.position_json
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session") as session,
+    ):
+        data = await _call(mcp_server, tool, _legacy_width_request(tool))
+    assert data["error"] is not None
+    assert message in data["error"]
+    assert dashboard.position_json == original
+    session.commit.assert_not_called()
+
+
+def test_component_width_matches_frontend_fallback() -> None:
+    """Missing/zero widths fall back like ``meta.width || default``."""
+    from superset.mcp_service.dashboard.layout_placement import component_width
+
+    layout = {
+        "C": {"type": "CHART", "meta": {}},
+        "Z": {"type": "COLUMN", "meta": {"width": 0}},
+        "F": {"type": "CHART", "meta": {"width": 3.0}},
+        "B": {"type": "CHART", "meta": {"width": True}},
+    }
+    assert component_width(layout, "C") == 0
+    assert component_width(layout, "Z", 12) == 12
+    assert component_width(layout, "F") == 3
+    with pytest.raises(Exception, match="invalid width"):
+        component_width(layout, "B")
 
 
 def test_placement_coordinate_documentation() -> None:
@@ -855,24 +918,24 @@ def test_placement_coordinate_documentation() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("legacy_width", [None, "4"])
+@pytest.mark.parametrize(
+    "chart_width,ok", [(None, True), ("8", True), (8.0, True), (9.0, False)]
+)
 async def test_markdown_resize_legacy_width_capacity(
-    mcp_server: FastMCP, legacy_width: str | None
+    mcp_server: FastMCP, chart_width: Any, ok: bool
 ) -> None:
     """Markdown resize uses the same legacy width rules as placement."""
     layout = _layout()
     layout["CHART-1"]["meta"].pop("width")
-    if legacy_width is not None:
-        layout["CHART-1"]["meta"]["width"] = legacy_width
-    else:
-        layout["CHART-2"] = {
-            "id": "CHART-2",
-            "type": "CHART",
-            "children": [],
-            "meta": {"chartId": 11, "width": 6},
-        }
-        layout["ROW-chart"]["children"].append("CHART-2")
-    layout["ROW-chart"]["children"].append("MARKDOWN-existing1")
+    if chart_width is not None:
+        layout["CHART-1"]["meta"]["width"] = chart_width
+    layout["CHART-2"] = {
+        "id": "CHART-2",
+        "type": "CHART",
+        "children": [],
+        "meta": {"chartId": 11},
+    }
+    layout["ROW-chart"]["children"].extend(["CHART-2", "MARKDOWN-existing1"])
     layout["GRID_ID"]["children"].remove("ROW-existing1")
     del layout["ROW-existing1"]
     dashboard = _mock_dashboard(layout=layout, chart_ids=[10, 11])
@@ -886,11 +949,11 @@ async def test_markdown_resize_legacy_width_capacity(
             "manage_dashboard_markdown",
             {"dashboard_id": 1, "update": [{"id": "MARKDOWN-existing1", "width": 4}]},
         )
-    if legacy_width is None:
-        assert data["error"] is not None
-        assert "available width" in data["error"]
-        assert dashboard.position_json == original
-        session.commit.assert_not_called()
-    else:
+    if ok:
         assert data["error"] is None
         session.commit.assert_called_once()
+    else:
+        assert data["error"] is not None
+        assert "available width in row 'ROW-chart' is 3 columns" in data["error"]
+        assert dashboard.position_json == original
+        session.commit.assert_not_called()

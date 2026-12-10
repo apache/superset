@@ -32,7 +32,6 @@ from typing import Any, Dict, TYPE_CHECKING
 from superset.mcp_service.dashboard.constants import (
     generate_id,
     GRID_COLUMN_COUNT,
-    GRID_DEFAULT_CHART_WIDTH,
 )
 
 if TYPE_CHECKING:
@@ -387,12 +386,8 @@ def describe_layout_components(layout: Dict[str, Any]) -> list[Dict[str, Any]]:
                     "column_id": context.get("COLUMN"),
                     "parent_id": ancestors[-1] if ancestors else None,
                     "column_index": index,
-                    "width": meta.get("width")
-                    if isinstance(meta.get("width"), int)
-                    else None,
-                    "height": meta.get("height")
-                    if isinstance(meta.get("height"), int)
-                    else None,
+                    "width": grid_units(meta.get("width")),
+                    "height": grid_units(meta.get("height")),
                     "text": text if isinstance(text, str) else None,
                 }
             )
@@ -434,27 +429,36 @@ def _placement_section(layout: Dict[str, Any], target_tab: str | None) -> str:
     return tab or "GRID_ID"
 
 
-def component_width(
-    layout: Dict[str, Any], component_id: str, default: int | None = None
-) -> int:
-    """Read a grid width without allowing malformed metadata into arithmetic."""
-    if default is None:
-        default = (
-            GRID_DEFAULT_CHART_WIDTH
-            if layout[component_id]["type"] in {"CHART", "MARKDOWN"}
-            else 0
-        )
-    value = (layout[component_id].get("meta") or {}).get("width", default)
+def grid_units(value: Any) -> int | None:
+    """Parse stored grid units: ints, integral floats and integer strings."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
     if isinstance(value, str):
         try:
-            value = int(value)
+            return int(value)
         except ValueError:
-            raise ComponentPlacementError(
-                f"Component '{component_id}' has invalid width."
-            ) from None
-    if type(value) is not int or not 0 <= value <= GRID_COLUMN_COUNT:
+            return None
+    return None
+
+
+def component_width(layout: Dict[str, Any], component_id: str, default: int = 0) -> int:
+    """Read a grid width without allowing malformed metadata into arithmetic.
+
+    Mirrors the frontend's ``meta.width || default``: a missing or zero width
+    falls back to ``default``, which is 0 when summing a row (as the
+    frontend's width sums do) and the parent's capacity for a COLUMN.
+    """
+    raw = (layout[component_id].get("meta") or {}).get("width")
+    if raw is None:
+        return default
+    value = grid_units(raw)
+    if value is None or not 0 <= value <= GRID_COLUMN_COUNT:
         raise ComponentPlacementError(f"Component '{component_id}' has invalid width.")
-    return value
+    return value or default
 
 
 def _check_component_width(layout: Dict[str, Any], component_id: str) -> None:

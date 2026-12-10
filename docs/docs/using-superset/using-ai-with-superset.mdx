@@ -489,8 +489,10 @@ is after it unless `before=true`. A supplied target tab must match the selected
 row or beside component. Nested containers can be selected by their ROW/COLUMN
 IDs. Charts and markdown tiles support optional width/height changes; a move
 that overflows its row or enclosing column is rejected without a write. Width
-checks use the frontend's four-column default for charts and markdown with no
-stored width, and accept legacy integer-string widths.
+checks follow the dashboard editor's row sums: a chart or markdown tile with no
+stored width adds 0 columns to its row. Stored widths may be integers,
+integer strings, or whole-number floats such as `4.0`; any other value, such as
+`4.5`, is reported as an invalid width.
 Headers/dividers cannot be resized or inserted into a ROW: beside a chart,
 they are inserted next to its containing row instead. Charts or markdown
 placed beside a band in a TAB/GRID get a new ROW next to that band.
