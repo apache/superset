@@ -531,6 +531,128 @@ test('the item stays hidden while the feature flag is off', async () => {
   expect(screen.queryByText('View version history')).not.toBeInTheDocument();
 });
 
+test('shows the Share submenu to a user with can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+});
+
+test('hides the Share submenu from a user without can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    gammaUser,
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
+const SHARE_ITEMS = [
+  'Copy permalink to clipboard',
+  'Share chart by email',
+  'Embed code',
+];
+
+const openShareSubmenu = async () => {
+  await userEvent.hover(await screen.findByText('Share'));
+};
+
+test('offers every Share item with only can_share_chart while GranularShareControls is off', async () => {
+  window.featureFlags = { [FeatureFlag.EmbeddableCharts]: true };
+
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+  await openShareSubmenu();
+
+  for (const item of SHARE_ITEMS) {
+    expect(await screen.findByText(item)).toBeInTheDocument();
+  }
+});
+
+test('offers only the Share items the user holds while GranularShareControls is on', async () => {
+  window.featureFlags = {
+    [FeatureFlag.EmbeddableCharts]: true,
+    [FeatureFlag.GranularShareControls]: true,
+  };
+
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    {
+      ...gammaUser,
+      roles: {
+        Gamma: [
+          ['can_share_chart', 'Superset'],
+          ['can_embed_chart', 'Superset'],
+        ],
+      },
+    },
+  );
+  await openShareSubmenu();
+
+  expect(await screen.findByText('Embed code')).toBeInTheDocument();
+  expect(
+    screen.queryByText('Copy permalink to clipboard'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('Share chart by email')).not.toBeInTheDocument();
+});
+
+test('hides the Share submenu when GranularShareControls leaves it no items', async () => {
+  window.featureFlags = { [FeatureFlag.GranularShareControls]: true };
+
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
+test('keeps embed code behind EmbeddableCharts even with can_embed_chart', async () => {
+  window.featureFlags = { [FeatureFlag.GranularShareControls]: true };
+
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    {
+      ...gammaUser,
+      roles: {
+        Gamma: [
+          ['can_share_chart', 'Superset'],
+          ['can_embed_chart', 'Superset'],
+        ],
+      },
+    },
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
+test('GranularShareControls does not offer Share without can_share_chart', async () => {
+  window.featureFlags = { [FeatureFlag.GranularShareControls]: true };
+
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    {
+      ...gammaUser,
+      roles: {
+        Gamma: [
+          ['can_copy_chart_permalink', 'Superset'],
+          ['can_share_chart_email', 'Superset'],
+        ],
+      },
+    },
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
 test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage', async () => {
   render(<TestComponent {...defaultProps} />, {
     useRedux: true,

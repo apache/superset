@@ -360,7 +360,7 @@ export const useHeaderActionsMenu = ({
     menuItems.push(downloadMenuItem);
 
     // Share submenu
-    if (userCanShare) {
+    if (userCanShare && shareMenuItems) {
       menuItems.push(shareMenuItems);
     }
 

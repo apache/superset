@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- New permissions `can_copy_chart_permalink`, `can_share_chart_email` and
+  `can_embed_chart` on `Superset` control the items of a chart's Share
+  submenu when the new `GRANULAR_SHARE_CONTROLS` feature flag is enabled
+  (`can_share_chart` still controls the submenu as a whole). `superset init`
+  grants them to `Admin`, `Alpha` and `Gamma`, and the migration grants them
+  to every existing role holding `can_share_chart`, so nothing changes until
+  an admin revokes one. With the flag disabled (the default) they have no
+  effect.
+
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)

@@ -808,6 +808,10 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # can_copy_clipboard) instead of the single can_csv permission
     # @lifecycle: development
     "GRANULAR_EXPORT_CONTROLS": False,
+    # Enable granular chart share controls (can_copy_chart_permalink,
+    # can_share_chart_email, can_embed_chart) on top of can_share_chart
+    # @lifecycle: development
+    "GRANULAR_SHARE_CONTROLS": False,
     # Temporary rollout / kill-switch gate for soft delete (off = legacy hard
     # delete). An emergency stop, not a clean rollback: flipping ON->OFF
     # resurrects already-soft-deleted rows. Retained through this release as
