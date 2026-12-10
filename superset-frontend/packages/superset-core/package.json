@@ -109,10 +109,10 @@
   },
   "devDependencies": {
     "@babel/cli": "^7.29.7",
-    "@babel/core": "^7.29.13",
+    "@babel/core": "^7.29.16",
     "@babel/preset-env": "^7.29.14",
     "@babel/preset-react": "^7.29.7",
-    "@babel/preset-typescript": "^7.29.7",
+    "@babel/preset-typescript": "^7.29.16",
     "@emotion/styled": "^11.14.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "*",
