@@ -25,7 +25,9 @@ import {
   useContext,
 } from 'react';
 import { Button as AntdButton, ConfigProvider, theme as antdTheme } from 'antd';
-import tinycolor from 'tinycolor2';
+import { colord, extend } from 'colord';
+import mixPlugin from 'colord/plugins/mix';
+import namesPlugin from 'colord/plugins/names';
 import { useTheme } from '../../theme';
 import {
   getContrastRatio,
@@ -42,6 +44,10 @@ import type {
   ButtonVariantType,
   OnClickHandler,
 } from './types';
+
+// The label mix below interpolates channels, and theme configs can use color
+// names such as `white`.
+extend([mixPlugin, namesPlugin]);
 
 /**
  * Secondary Button Theming
@@ -83,7 +89,7 @@ import type {
 const getReadableLabelColor = (theme: SupersetTheme, background: string) => {
   const candidates = [
     theme.colorPrimary,
-    tinycolor.mix(theme.colorPrimary, theme.colorTextBase, 45).toHexString(),
+    colord(theme.colorPrimary).mix(theme.colorTextBase, 0.45, 'rgb').toHex(),
     theme.colorTextBase,
   ];
   const contrast = (color: string) =>

@@ -25,7 +25,8 @@ import {
   StrictMode,
   useContext,
 } from 'react';
-import tinycolor from 'tinycolor2';
+import { colord, extend, type RgbColor } from 'colord';
+import namesPlugin from 'colord/plugins/names';
 import { MemoryRouter } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
@@ -170,14 +171,30 @@ const { theme: tokens } = defaultTheme;
 const stripImportant = (value: string) =>
   value.replace('!important', '').trim();
 
-// `color` composited over the opaque color `base`.
-const flattenOver = (color: string, base: tinycolor.ColorFormats.RGB) => {
-  const { r, g, b, a } = tinycolor(color).toRgb();
-  return tinycolor({
-    r: r * a + base.r * (1 - a),
-    g: g * a + base.g * (1 - a),
-    b: b * a + base.b * (1 - a),
-  });
+// theme configs can use color names such as `white`
+extend([namesPlugin]);
+
+// `color` composited over the opaque color `base`, in the 8-bit channels a
+// screen draws it in.
+const flattenOver = (color: string, base: RgbColor): RgbColor => {
+  const { r, g, b, a } = colord(color).toRgb();
+  const channel = (value: number, under: number) =>
+    Math.round(value * a + under * (1 - a));
+  return {
+    r: channel(r, base.r),
+    g: channel(g, base.g),
+    b: channel(b, base.b),
+  };
+};
+
+// WCAG 2.2 relative luminance of an opaque color. Computed here rather than
+// taken from colord, whose `contrast()` truncates the ratio to two decimals.
+const relativeLuminance = ({ r, g, b }: RgbColor) => {
+  const channel = (value: number) => {
+    const part = value / 255;
+    return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
 };
 
 // Contrast of `foreground` over `background`: the background is composited over
@@ -187,11 +204,12 @@ const contrast = (
   background: string,
   page = tokens.colorBgContainer,
 ) => {
-  const surface = flattenOver(background, tinycolor(page).toRgb());
-  return tinycolor.readability(
-    flattenOver(foreground, surface.toRgb()),
-    surface,
-  );
+  const surface = flattenOver(background, colord(page).toRgb());
+  const [darker, lighter] = [
+    relativeLuminance(flattenOver(foreground, surface)),
+    relativeLuminance(surface),
+  ].sort((first, second) => first - second);
+  return (lighter + 0.05) / (darker + 0.05);
 };
 
 const secondaryContrasts = (theme: Theme['theme']) => {
@@ -638,7 +656,7 @@ test.each([
 const OWN_COLOR = '#ff00ff';
 const OWN_COLOR_2 = '#00ff00';
 const sameColor = (actual: string, expected: string) =>
-  tinycolor(actual).toHexString() === tinycolor(expected).toHexString();
+  colord(actual).toHex() === colord(expected).toHex();
 
 test('keeps a theme-configured controlOutline and outline width', () => {
   const theme = buildTheme({
@@ -1555,7 +1573,7 @@ const expectCallerTooltipConfig = (link: HTMLElement) => {
   ) as HTMLElement;
   expect(container.classList.contains(CALLER_CONTAINER_CLASS)).toBe(true);
   expect(container.style.backgroundColor).toBe(
-    tinycolor(CALLER_SURFACE).toRgbString(),
+    colord(CALLER_SURFACE).toRgbString(),
   );
 };
 
