@@ -2321,3 +2321,32 @@ def test_log_with_context_explode_events_without_an_events_field(
         assert _MARKER not in output
         assert "spa" not in output
         assert "/api/v1/log/" in output
+
+
+def test_redact_request_payload_masks_csrf_token() -> None:
+    redact = log_module.redact_request_payload
+    assert redact({"csrf_token": _MARKER, "Csrf_Token": _MARKER, "filename": "x"}) == {
+        "csrf_token": _M,
+        "Csrf_Token": _M,
+        "filename": "x",
+    }
+    assert redact({"csrf_token": ""}) == {"csrf_token": ""}
+
+
+def test_log_with_context_does_not_persist_a_csrf_token_from_a_chart_data_form(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The chart export client posts ``csrf_token`` as a form field."""
+    form = {
+        "csrf_token": f"ImN{_MARKER}.sig",
+        "form_data": json.dumps({"datasource": "1__table", "viz_type": "table"}),
+        "filename": "export.csv",
+    }
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/chart/data", form=form
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+    assert "export.csv" in received
