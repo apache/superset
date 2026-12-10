@@ -1189,7 +1189,7 @@ def test_chart_keys_honor_cache_query_by_user(
     mocker: MockerFixture,
     cache_by_user: bool,
 ) -> None:
-    """Users share chart results only while ``CACHE_QUERY_BY_USER`` is off."""
+    """Logged-in users share chart results only while ``CACHE_QUERY_BY_USER`` is off."""
     _cache_query_by_user(mocker, cache_by_user)
     mocker.patch(
         "superset.semantic_layers.execution.security_manager.get_user_roles",
