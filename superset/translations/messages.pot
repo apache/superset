@@ -17085,6 +17085,12 @@ msgstr ""
 msgid "This filter might be incompatible with current %s"
 msgstr ""
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
