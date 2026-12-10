@@ -672,6 +672,20 @@ test('renders all Alert Condition fields', async () => {
   expect(threshold).not.toHaveAttribute('type', 'number');
 });
 
+test('explains that only successful runs count toward consecutive runs', async () => {
+  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+  await userEvent.hover(screen.getByTestId('info-tooltip-icon'));
+
+  expect(
+    await screen.findByText(
+      'Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted.',
+    ),
+  ).toBeInTheDocument();
+});
+
 test('compare against defaults to Fixed value without a direction field', async () => {
   render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
     useRedux: true,
