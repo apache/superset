@@ -57,7 +57,7 @@ The two differ on a detached `CHART` without a usable `chartId`. The frontend re
 
 ## Rationale
 
-Superset renders only what hangs off `ROOT_ID`, so a detached component is invisible. It still stays in `position_json`, where code that walks every entry can find it. A detached subtree that holds a cycle crashed the filter scope modal with "Maximum call stack size exceeded". The frontend repair handles a stored layout that still holds a detached subtree. The backend repair stops a save from storing one.
+Superset renders only what hangs off `ROOT_ID`, so a detached component is invisible. It still stays in `position_json`, where code that walks every entry can find it. A detached subtree that holds a cycle crashed the filter scope modal with "Maximum call stack size exceeded". The frontend repair handles a stored layout that still holds a detached subtree. The backend repair keeps a dashboard update from storing one.
 
 Reattaching keeps what a detached component owns. A chart keeps its layout id, its `chart_configuration` entry, and its dashboard membership. Markdown and header text exist only in `position_json`, so dropping them would lose the text.
 

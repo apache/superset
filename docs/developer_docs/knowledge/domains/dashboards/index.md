@@ -32,7 +32,7 @@ A dashboard is a `Dashboard` row. Its layout is stored in the `position_json` co
 | How the API treats `positions` and `position_json` in one request | [Layout precedence](./layout-precedence.md) | `UpdateDashboardCommand.run`, `reconcile_position_json` |
 | Layout repair, reserved layout ids, or detached components | [Layout repair](./layout-repair.md) | `superset/dashboards/layout.py`, `removeUnreachableComponents.ts` |
 | How the frontend builds dashboard state on load | [Hydration](./hydration.md) | `hydrateDashboard` in `superset-frontend/src/dashboard/actions/hydrate.ts` |
-| Native filter or cross-filter scope, or which charts a filter reaches | [Native filter scope](./native-filter-scope.md) | `superset/dashboards/filter_scope.py`, `getFormDataWithExtraFilters` |
+| Native filter or cross-filter scope, or the chart lists derived from it | [Native filter scope](./native-filter-scope.md) | `superset/dashboards/filter_scope.py`, `calculateScopes` |
 | How an import finds, overwrites, or restores a dashboard | [Import identity](./import-identity.md) | `import_dashboard` in `superset/commands/dashboard/importers/v1/utils.py` |
 
 ## Related documentation

@@ -73,7 +73,7 @@ The tree of components that places charts and other content on a dashboard. Comp
 
 ## Missing-chart placeholder
 
-A `MARKDOWN` node that replaces a `CHART` node whose chart does not exist or that the caller cannot read. See [chart membership](./domains/dashboards/chart-membership.md).
+A `MARKDOWN` node that a save puts in place of a `CHART` node whose chart does not exist, or whose chart is not a member of the dashboard and cannot be read by the caller. See [chart membership](./domains/dashboards/chart-membership.md).
 
 ## Native filter
 

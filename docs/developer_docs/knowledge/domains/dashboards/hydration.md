@@ -43,7 +43,7 @@ under the License.
 
 While it builds the payload, `hydrateDashboard` does three things that later code relies on:
 
-- It repairs the stored layout before anything reads it, as [Layout repair runs on load and on save](./layout-repair.md) describes.
+- It repairs the stored layout before the rest of `hydrateDashboard` reads it, as [Layout repair runs on load and on save](./layout-repair.md) describes.
 - It merges the native filters and the chart customizations from `json_metadata` into one list for the `nativeFilters` slice. Code that walks that slice sees both kinds.
 - It computes the permission flags in `dashboardInfo`. `dash_edit_perm` and `dash_save_perm` come from the dashboard and the user, and `dash_share_perm` and `dash_export_perm` come from the user's roles.
 
