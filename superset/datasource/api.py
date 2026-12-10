@@ -163,9 +163,12 @@ def _column_values_cache_key(
         # Honor optional impersonation/user partitions as well as the
         # mandatory OAuth connection identity partition below.
         add_impersonation_cache_key_if_needed(datasource.database, material)
-        if datasource.database.is_oauth2_enabled():
-            # OAuth queries use the caller's token even when optional per-user
-            # caching is off. Never validate selections using another identity.
+        if (
+            datasource.database.impersonate_user
+            and datasource.database.is_oauth2_enabled()
+        ):
+            # Only impersonating connections pass the caller's OAuth token to
+            # the engine. Keep that identity partition even with per-user caching off.
             material["oauth_user_id"] = getattr(getattr(g, "user", None), "id", None)
         engine_spec = datasource.database.db_engine_spec
         if engine_spec.has_fetch_memory_cap():
@@ -210,13 +213,12 @@ def get_cached_column_values(
 
     Callers must have authorized the datasource (``raise_for_access``) first:
     the key partitions entries by effective RLS (the datasource's own rules and
-    those of the tables its SQL reads), by OAuth2 caller identity, and, when
-    per-user caching is enabled (``CACHE_QUERY_BY_USER``, ``CACHE_IMPERSONATION``
-    with impersonation, or the database's ``per_user_caching``), by user.
-    None of these partitions is an access
-    check; authorization still happens before any lookup. ``search`` must
-    already be stripped, with ``None`` for "no search", so equal queries
-    produce equal keys.
+    those of the tables its SQL reads), by OAuth2 caller identity when impersonation
+    is enabled, and, when per-user caching is enabled (``CACHE_QUERY_BY_USER``,
+    ``CACHE_IMPERSONATION`` with impersonation, or the database's
+    ``per_user_caching``), by user. None of these partitions is an access check;
+    authorization still happens before any lookup. ``search`` must already be
+    stripped, with ``None`` for "no search", so equal queries produce equal keys.
 
     Returns ``(values, cache_hit)``. ``force`` skips the read and refreshes
     the entry.
