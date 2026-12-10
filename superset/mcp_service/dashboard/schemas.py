@@ -656,37 +656,27 @@ class GetDashboardLayoutRequest(BaseModel):
         Field(
             default=None,
             description=(
-                "Dashboard ID, UUID, slug, or permalink key/URL (/dashboard/p/<key>/). "
-                "Omit with permalink_key."
+                "Dashboard ID/UUID/slug or permalink; optional with permalink_key."
             ),
         ),
     ]
     permalink_key: str | None = Field(
         default=None,
-        description=(
-            "Permalink key; resolves dashboard and preserves shared "
-            "active-tab/filter state."
-        ),
+        description=("Shared permalink key."),
     )
     include_components: bool = Field(
         default=False,
         description=(
-            "Include chart/text component IDs, coordinates, sizes and full text. "
-            "Opt in only when needed; large component payloads can exceed the "
-            "response byte limit. Ignored with tabs_only."
+            "Include component coordinates and full text; ignored with tabs_only."
         ),
     )
     tabs_only: bool = Field(
         default=False,
-        description=(
-            "Tab tree only (ID, name, parent, depth, chart_count), in tab_tree."
-        ),
+        description=("Only tab_tree (no placements)."),
     )
     tab: str | None = Field(
         default=None,
-        description=(
-            "Tab subtree by ID or exact title (case-sensitive); IDs win over titles."
-        ),
+        description=("Tab subtree: ID or exact title (IDs win)."),
     )
     untabbed_only: bool = Field(
         default=False,

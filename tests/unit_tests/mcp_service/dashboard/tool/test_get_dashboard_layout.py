@@ -931,10 +931,7 @@ def _scoped_payload(position_json: str, **options: Any) -> dict[str, Any]:
     )
 
     layout = _scope_layout(
-        dashboard_layout_serializer(
-            _build_dashboard_mock(position_json=position_json),
-            include_components=options.get("include_components", False),
-        ),
+        dashboard_layout_serializer(_build_dashboard_mock(position_json=position_json)),
         GetDashboardLayoutRequest(identifier=1, **options),
     )
     assert isinstance(layout, DashboardLayout)
