@@ -2487,3 +2487,67 @@ def test_redact_request_payload_masks_a_webhook_recipient_target() -> None:
     # an empty target holds nothing to hide
     [out] = recipients([{"type": "Webhook", "recipient_config_json": {"target": ""}}])
     assert out["recipient_config_json"] == {"target": ""}
+
+
+# --- The webhook rule applies to the report's recipients list, nowhere else ----------
+
+_ROUTING_LABEL = "routing-label"
+
+
+def _webhook_shaped(target: str) -> dict[str, Any]:
+    return {"type": "Webhook", "recipient_config_json": {"target": target}}
+
+
+def test_report_update_keeps_a_webhook_shaped_dict_in_extra_visible(
+    mocker: MockerFixture, client: FlaskClient, full_api_access: None
+) -> None:
+    """Only the entries of the report's ``recipients`` list are recipients. A dict with
+    the same keys in the free-form ``extra`` metadata is audit data and stays visible,
+    while the real Webhook recipient's target is masked."""
+    saved = _capture_rows(mocker)
+    spy = mocker.spy(DBEventLogger, "log")
+    command = mocker.patch("superset.reports.api.UpdateReportScheduleCommand")
+    command.return_value.run.return_value.id = 7
+
+    response = client.put(
+        "/api/v1/report/7",
+        json={
+            "recipients": [_webhook_shaped(_WEBHOOK_URL)],
+            "extra": {"routing": _webhook_shaped(_ROUTING_LABEL)},
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    logged = json.dumps([c.kwargs for c in spy.call_args_list], default=str)
+    for output in (logged, _persisted(saved)):
+        assert _MARKER not in output
+        assert _ROUTING_LABEL in output
+
+
+def test_webhook_rule_applies_to_top_level_recipients_only() -> None:
+    redact = log_module.redact_request_payload
+    secret = _webhook_shaped(_WEBHOOK_URL)
+    kept = _webhook_shaped(_ROUTING_LABEL)
+    masked = {"type": "Webhook", "recipient_config_json": {"target": _M}}
+
+    redacted = redact(
+        {
+            "recipients": [secret],
+            "extra": {"routing": kept, "recipients": [kept]},
+            "other": [kept],
+            "nested": {"recipients": [kept], "item": kept},
+        }
+    )
+
+    assert redacted["recipients"] == [masked]
+    assert redacted["extra"] == {"routing": kept, "recipients": [kept]}
+    assert redacted["other"] == [kept]
+    assert redacted["nested"] == {"recipients": [kept], "item": kept}
+    # ``extra`` as JSON text is nested too
+    as_text = redact({"extra": json.dumps({"recipients": [kept]})})["extra"]
+    assert json.loads(as_text) == {"recipients": [kept]}
+    # a list of records, as ``log_with_context`` passes, is a list of payloads
+    assert redact([{"recipients": [secret]}, {"extra": {"recipients": [kept]}}]) == [
+        {"recipients": [masked]},
+        {"extra": {"recipients": [kept]}},
+    ]

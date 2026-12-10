@@ -426,22 +426,43 @@ def _redact_value(value: Any, depth: int) -> Any:
     if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
         return REDACTION_MASK
     if isinstance(value, dict):
-        redacted = {
+        return {
             key: _redact_field(
                 key.lower() if isinstance(key, str) else key, item, depth + 1
             )
             for key, item in value.items()
         }
-        if _is_webhook_recipient(value):
-            redacted["recipient_config_json"] = _redact_webhook_config(
-                redacted["recipient_config_json"]
-            )
-        return redacted
     if isinstance(value, list):
         return [_redact_value(item, depth + 1) for item in value]
     if isinstance(value, tuple):
         return tuple(_redact_value(item, depth + 1) for item in value)
     return value
+
+
+def _redact_payload(payload: dict[Any, Any], depth: int) -> Any:
+    """
+    Redact one request payload: key-based redaction, then the report recipients.
+
+    The webhook rule applies to the entries of the payload's own ``recipients`` list,
+    which is the report schema's field, and to nothing nested deeper. A dict with the
+    same keys elsewhere, in a report's free-form ``extra`` say, is ordinary data.
+    """
+    redacted = _redact_value(payload, depth)
+    recipients = payload.get("recipients")
+    if isinstance(redacted, dict) and isinstance(recipients, list):
+        for original, item in zip(recipients, redacted["recipients"], strict=True):
+            if isinstance(original, dict) and _is_webhook_recipient(original):
+                item["recipient_config_json"] = _redact_webhook_config(
+                    item["recipient_config_json"]
+                )
+    return redacted
+
+
+def _redact_record(item: Any) -> Any:
+    """One entry of a list of records: a payload if it is a dict."""
+    return (
+        _redact_payload(item, 1) if isinstance(item, dict) else _redact_value(item, 1)
+    )
 
 
 def redact_request_payload(value: Any) -> Any:
@@ -452,8 +473,13 @@ def redact_request_payload(value: Any) -> Any:
     and containers nested deeper than ``_MAX_REDACTION_DEPTH`` are masked whole.
     ``sqlalchemy_uri``, ``parameters``, ``extra``, ``encrypted_extra``,
     ``masked_encrypted_extra`` and ``connect_args`` follow their own rules, see
-    the helpers above.
+    the helpers above. The ``Webhook`` recipients of a payload's own ``recipients``
+    list have their ``target`` masked.
     """
+    if isinstance(value, dict):
+        return _redact_payload(value, 0)
+    if isinstance(value, list):
+        return [_redact_record(item) for item in value]
     return _redact_value(value, 0)
 
 
