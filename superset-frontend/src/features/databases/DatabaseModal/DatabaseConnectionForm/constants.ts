@@ -39,13 +39,16 @@ import { OAuth2ClientField } from './OAuth2ClientField';
 import { validatedInputField } from './ValidatedInputField';
 import { EncryptedField } from './EncryptedField';
 import { TableCatalog } from './TableCatalog';
+import { DRUID_ENGINE, DRUID_FORM_FIELD_MAP } from './DruidParameters';
 import { MSSQL_ENGINE, MSSQL_FORM_FIELD_MAP } from './MssqlParameters';
+import { TRINO_ENGINE, TRINO_FORM_FIELD_MAP } from './TrinoParameters';
 import SSHTunnelSwitch from '../SSHTunnelSwitch';
 
 export const FormFieldOrder = [
   'host',
   'port',
   'database',
+  'materializedb_cluster',
   'default_catalog',
   'default_schema',
   'username',
@@ -101,6 +104,7 @@ export const FORM_FIELD_MAP = {
   warehouse: validatedInputField,
   role: validatedInputField,
   account: validatedInputField,
+  materializedb_cluster: validatedInputField,
   aws_access_key_id: validatedInputField,
   aws_secret_access_key: awsSecretAccessKeyField,
   region_name: validatedInputField,
@@ -120,5 +124,7 @@ export const ENGINE_FORM_FIELD_OVERRIDES: Record<
   string,
   Partial<typeof FORM_FIELD_MAP>
 > = {
+  [DRUID_ENGINE]: DRUID_FORM_FIELD_MAP,
   [MSSQL_ENGINE]: MSSQL_FORM_FIELD_MAP,
+  [TRINO_ENGINE]: TRINO_FORM_FIELD_MAP,
 };

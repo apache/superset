@@ -26,8 +26,27 @@ under the License.
 Providers can distinguish deliberately rejected query input from operational failures
 by raising `superset_core.semantic_layers.errors.SemanticQueryRejectedError`.
 Its `SemanticQueryErrorCode` accepts `UNSUPPORTED_QUERY`, `UNSUPPORTED_OFFSET`,
-`INVALID_FILTER`, and `INVALID_QUERY`. Unknown code strings normalize to
+`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, and `UNRELATED_FIELDS`. Unknown code strings normalize to
 `INVALID_QUERY`. Do not pass provider diagnostics, SQL, or credentials as codes.
+
+Use `UNSUPPORTED_GROUP_OTHERS_METRIC` when a provider cannot combine a selected
+metric into the remaining-series bucket, such as an average or distinct count
+computed from grouped results. Its guidance names the `Group remaining as "Others"` control
+and suggests turning it off or choosing a sum, count, minimum, or maximum metric.
+It does not change which aggregations the provider supports. Providers compatible
+with older SDKs should fall back to `UNSUPPORTED_QUERY` when this enum member is
+absent; the specific guidance requires both the updated SDK and host.
+
+Use `UNRELATED_FIELDS` when the provider positively identifies that the selected
+metrics, dimensions or filters can't be combined in one query because the
+semantic model doesn't relate them, for example members of logical tables with
+no relationship path, or metrics that reach a dimension by different join paths.
+Its guidance says to remove a field or filter, or to chart the metrics
+separately. Don't use it when the cause may be something the user can change in
+place, such as an ambiguous time grain. Providers compatible with older SDKs
+should feature-detect the enum member and keep their own refusal when it is
+absent. The host compares this code by value, so a host paired with an older SDK
+never fails on it.
 
 The host selects localized messages for these codes. Chart-data execution returns
 HTTP 400 for typed rejections, including row-count and required comparison queries.

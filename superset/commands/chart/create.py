@@ -23,7 +23,7 @@ from flask import current_app, g
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.chart.exceptions import (
     ChartCreateFailedError,
@@ -33,6 +33,8 @@ from superset.commands.chart.exceptions import (
     DashboardsNotFoundValidationError,
 )
 from superset.commands.chart.utils import (
+    raise_for_chart_datasource_access,
+    raise_for_saved_query_ownership,
     touch_dashboards,
     validate_chart_datasource_type,
     validate_query_context_datasource,
@@ -48,8 +50,12 @@ logger = logging.getLogger(__name__)
 
 
 class CreateChartCommand(CreateMixin, BaseCommand):
-    def __init__(self, data: dict[str, Any]):
+    def __init__(
+        self, data: dict[str, Any], *, bind_query_context: bool = False
+    ) -> None:
+        """Optionally bind caller-synthesized query context before committing."""
         self._properties = data.copy()
+        self._bind_query_context = bind_query_context
 
         if params_str := self._properties.get("params"):
             params = json.loads(params_str)
@@ -64,6 +70,13 @@ class CreateChartCommand(CreateMixin, BaseCommand):
         self._properties["last_saved_at"] = datetime.now()
         self._properties["last_saved_by"] = g.user
         chart = ChartDAO.create(attributes=self._properties)
+        if self._bind_query_context and chart.query_context:
+            from superset.commands.chart.query_context_builder import bind_slice_id
+
+            db.session.flush()
+            chart.query_context = json.dumps(
+                bind_slice_id(json.loads(chart.query_context), chart.id)
+            )
         # Touch attached dashboards to bump changed_on/changed_by (resolves #44305).
         # Ensures adding a chart updates the dashboard's last modified state.
         touch_dashboards(self._properties.get("dashboards"))
@@ -82,7 +95,8 @@ class CreateChartCommand(CreateMixin, BaseCommand):
             validate_chart_datasource_type(datasource_type)
             datasource = get_datasource_by_id(datasource_id, datasource_type)
             self._properties["datasource_name"] = datasource.name
-            security_manager.raise_for_access(datasource=datasource)
+            raise_for_saved_query_ownership(datasource)
+            raise_for_chart_datasource_access(datasource)
         except SupersetSecurityException as ex:
             raise ChartForbiddenError() from ex
         except ValidationError as ex:

@@ -63,9 +63,17 @@ from superset.mcp_service.common.error_schemas import (
     DatasetContext,
 )
 from superset.mcp_service.constants import CONNECTION_ERROR_TYPES
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    safe_error,
+    tool_error_message,
+)
 from superset.utils.core import DatasourceType
 
 logger = logging.getLogger(__name__)
+
+_COMPILE_FAILED_SUMMARY = "Chart compile check failed"
+_COMPILE_DATABASE_SUMMARY = "Database connection error"
 
 
 @dataclass
@@ -223,53 +231,55 @@ def _compile_chart(  # noqa: C901
             else None
         )
         if database_failure is not None:
-            logger.warning(
-                "Database connection error during chart compile check: %s: %s",
-                type(exc).__name__,
-                str(exc),
-            )
+            log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
+            message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc, query=True)
             return CompileResult(
                 success=False,
-                error=f"Database connection error: {exc}",
+                error=message,
                 error_code="CHART_COMPILE_FAILED",
                 tier="compile",
                 error_obj=_build_database_error(
-                    str(exc), annotation=database_failure == "annotation"
+                    safe_error(exc, query=True).message,
+                    annotation=database_failure == "annotation",
                 ),
             )
-        return CompileResult(
-            success=False,
-            error=str(exc),
-            error_code="CHART_COMPILE_FAILED",
-            tier="compile",
-            error_obj=_build_compile_error(str(exc)),
-        )
+        return _compile_failure(exc, dataset_id, datasource_type)
     except (
         CommandException,
         QueryObjectValidationError,
         ValueError,
         KeyError,
     ) as exc:
-        return CompileResult(
-            success=False,
-            error=str(exc),
-            error_code="CHART_COMPILE_FAILED",
-            tier="compile",
-            error_obj=_build_compile_error(str(exc)),
-        )
+        return _compile_failure(exc, dataset_id, datasource_type)
     except SQLAlchemyError as exc:
-        logger.warning(
-            "Database connection error during chart compile check: %s: %s",
-            type(exc).__name__,
-            str(exc),
-        )
+        log_tool_exception(_COMPILE_DATABASE_SUMMARY, exc, dataset_id=dataset_id)
+        message = tool_error_message(_COMPILE_DATABASE_SUMMARY, exc)
         return CompileResult(
             success=False,
-            error=f"Database connection error: {exc}",
+            error=message,
             error_code="CHART_COMPILE_FAILED",
             tier="compile",
-            error_obj=_build_database_error(str(exc)),
+            error_obj=_build_database_error(safe_error(exc).message),
         )
+
+
+def _compile_failure(
+    exc: BaseException, dataset_id: int, datasource_type: str
+) -> CompileResult:
+    """Log a compile-check failure and return its client-safe message."""
+    log_tool_exception(_COMPILE_FAILED_SUMMARY, exc, dataset_id=dataset_id)
+    message = safe_error(
+        exc,
+        query=True,
+        semantic=datasource_type == DatasourceType.SEMANTIC_VIEW.value,
+    ).message
+    return CompileResult(
+        success=False,
+        error=message,
+        error_code="CHART_COMPILE_FAILED",
+        tier="compile",
+        error_obj=_build_compile_error(message),
+    )
 
 
 def _adhoc_filter_column_valid(
@@ -293,9 +303,12 @@ def _adhoc_filter_column_valid(
 
 
 def _validate_adhoc_filter_columns(  # noqa: C901
-    form_data: Dict[str, Any], dataset_context: DatasetContext
+    form_data: Dict[str, Any],
+    dataset_context: DatasetContext,
+    *,
+    temporal_form_data: Dict[str, Any] | None = None,
 ) -> ChartGenerationError | None:
-    """Tier-1 check for adhoc-filter column references stored in ``form_data``.
+    """Tier-1 check for SIMPLE filter columns and values stored in ``form_data``.
 
     ``DatasetValidator._extract_column_references`` walks the typed
     ``ChartConfig`` and only sees ``config.filters``. Tools like
@@ -303,17 +316,25 @@ def _validate_adhoc_filter_columns(  # noqa: C901
     *previously cached* ``adhoc_filters`` into ``form_data`` that aren't
     represented on the new config. Secondary-query filters receive the same
     check — otherwise these filters would bypass validation
-    and surface only when Explore tries to run the query.
+    and surface only when Explore tries to run the query. ``temporal_form_data``
+    restricts value checks to authored predicates without narrowing column checks.
     """
     from superset.mcp_service.chart.registry import plugin_for_viz_type
 
     adhoc_filters = _active_adhoc_filters(form_data.get("adhoc_filters") or [])
+    temporal_source = form_data if temporal_form_data is None else temporal_form_data
+    temporal_filters = _structured_filter_sources(temporal_source)
     plugin = plugin_for_viz_type(form_data.get("viz_type"))
     secondary = plugin.secondary_query_form_data(form_data) if plugin else None
     if secondary is not None:
         adhoc_filters.extend(
             _active_adhoc_filters(secondary.get("adhoc_filters") or [])
         )
+    temporal_secondary = (
+        plugin.secondary_query_form_data(temporal_source) if plugin else None
+    )
+    if temporal_secondary is not None:
+        temporal_filters.extend(_structured_filter_sources(temporal_secondary))
     # Keep the clause for reference validation; SIMPLE HAVING is unsupported,
     # so saved metrics must not be offered as corrective suggestions.
     invalid: list[tuple[str, str]] = []
@@ -358,6 +379,31 @@ def _validate_adhoc_filter_columns(  # noqa: C901
                 suggestions=["Use a supported WHERE filter"],
                 error_code="UNSUPPORTED_FILTER_CLAUSE",
             )
+        # Legacy/native containers participate in temporal value validation,
+        # not the adhoc-filter reference or clause checks above.
+        for f in temporal_filters:
+            if (
+                f.get("expressionType") and f.get("expressionType") != "SIMPLE"
+            ) or f.get("clause", "WHERE") != "WHERE":
+                continue
+            column = f.get("subject") or f.get("col")
+            if not isinstance(column, str) or not column:
+                continue
+            try:
+                metadata = resolve_dataset_column(column, dataset_context)
+            except AmbiguousDatasetReferenceError:
+                # Adhoc references were checked above; an unresolved legacy
+                # reference has no authoritative temporal metadata.
+                continue
+            if metadata is not None and (
+                error := DatasetValidator.validate_temporal_filter(
+                    metadata,
+                    column,
+                    str(f.get("operator", f.get("op")) or ""),
+                    f.get("comparator", f.get("val")),
+                )
+            ):
+                return error
         return None
 
     suggestions: List[str] = []
@@ -407,6 +453,29 @@ def _active_adhoc_filters(filters: list[Any]) -> list[dict[str, Any]]:
         for filter_ in filters
         if isinstance(filter_, dict) and not _is_inert_adhoc_filter(filter_)
     ]
+
+
+def _structured_filter_sources(form_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Collect all structured predicates merged by prepare_form_data_for_query.
+
+    Legacy time-control pseudo-columns override time settings rather than
+    constructing point comparisons. SQL WHERE/HAVING remains free-form SQL.
+    """
+    filters = [
+        *_active_adhoc_filters(form_data.get("adhoc_filters") or []),
+        *_active_adhoc_filters(form_data.get("filters") or []),
+        *(
+            filter_
+            for filter_ in _active_adhoc_filters(form_data.get("extra_filters") or [])
+            if filter_.get("col") not in ("__time_range", "__time_col", "__time_grain")
+            and filter_.get("val")
+        ),
+    ]
+    extra = form_data.get("extra_form_data")
+    if isinstance(extra, dict):
+        filters.extend(_active_adhoc_filters(extra.get("filters") or []))
+        filters.extend(_active_adhoc_filters(extra.get("adhoc_filters") or []))
+    return filters
 
 
 @dataclass(frozen=True)
@@ -675,16 +744,24 @@ def _native_reference_error(  # noqa: C901
     from superset.mcp_service.chart.chart_helpers import (
         build_query_dicts_from_form_data,
     )
-    from superset.mcp_service.chart.response_preflight import (
-        bounded_exception_message,
-    )
 
     try:
         queries = build_query_dicts_from_form_data(
             deepcopy(form_data), dataset_id, "table"
         )
     except (KeyError, TypeError, ValueError) as ex:
-        return _native_validation_error("query contract", bounded_exception_message(ex))
+        summary = "Native chart query contract could not be built for the dataset"
+        log_tool_exception(summary, ex, dataset_id=dataset_id)
+        return ChartGenerationError(
+            error_type="invalid_native_chart_reference",
+            message="Native chart query contract is incompatible with the dataset",
+            details=tool_error_message(summary, ex),
+            suggestions=[
+                "Choose a target dataset with a compatible schema",
+                "Provide a complete typed chart config using target-dataset fields",
+            ],
+            error_code="CHART_VALIDATION_FAILED",
+        )
 
     saved_metrics = [item["name"] for item in dataset_context.available_metrics]
 
@@ -880,6 +957,7 @@ def validate_and_compile(  # noqa: C901
     dataset: Any,
     *,
     run_compile_check: bool = True,
+    temporal_form_data: Dict[str, Any] | None = None,
 ) -> CompileResult:
     """Run schema validation (Tier 1) and optionally a compile check (Tier 2).
 
@@ -889,6 +967,9 @@ def validate_and_compile(  # noqa: C901
     ``run_compile_check`` lets fast-path tools (``generate_explore_link``,
     ``update_chart_preview``) skip the live DB query while still rejecting
     obviously bad column references with fuzzy-match suggestions.
+
+    ``temporal_form_data`` limits comparator validation to newly authored filters
+    during updates; reference and compile checks still use the complete state.
 
     Returns a :class:`CompileResult`. On failure, ``error_obj`` carries the
     structured :class:`ChartGenerationError` (with ``suggestions``) that the
@@ -906,7 +987,10 @@ def validate_and_compile(  # noqa: C901
     dataset_context = build_dataset_context_from_orm(dataset)
 
     is_valid, error = DatasetValidator.validate_against_dataset(
-        config, dataset.id, dataset_context=dataset_context
+        config,
+        dataset.id,
+        dataset_context=dataset_context,
+        validate_temporal_values=temporal_form_data is None,
     )
     if not is_valid:
         details = ""
@@ -926,7 +1010,9 @@ def validate_and_compile(  # noqa: C901
     # preserved from a previously cached preview). The typed config-level
     # validator above doesn't see those.
     if dataset_context is not None:
-        filter_error = _validate_adhoc_filter_columns(form_data, dataset_context)
+        filter_error = _validate_adhoc_filter_columns(
+            form_data, dataset_context, temporal_form_data=temporal_form_data
+        )
         if filter_error is not None:
             return CompileResult(
                 success=False,

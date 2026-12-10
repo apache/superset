@@ -29,7 +29,8 @@ import {
 } from 'react';
 import { lazyWithRetry } from 'src/utils/lazyWithRetry';
 import { bindActionCreators, Dispatch } from 'redux';
-import { connect, shallowEqual, useSelector } from 'react-redux';
+import { connect, useSelector } from 'react-redux';
+import { shallowEqual } from 'src/utils/shallowEqual';
 import {
   useChangeEffect,
   useComponentDidMount,
@@ -37,6 +38,7 @@ import {
   isMatrixifyEnabled,
   isFeatureEnabled,
   FeatureFlag,
+  SupersetClient,
   QueryFormData,
   JsonObject,
   MatrixifyFormData,
@@ -110,6 +112,8 @@ import SaveModal from '../SaveModal';
 import DataSourcePanel from '../DatasourcePanel';
 import ConnectedExploreChartHeader from '../ExploreChartHeader';
 import ExploreContainer from '../ExploreContainer';
+import ViewListExtension from 'src/components/ViewListExtension';
+import { ViewLocations } from 'src/core/viewLocations';
 
 // Lazy-loaded so deployments with the VersionHistory flag off never pay
 // the bundle cost of the feature's component graph.
@@ -163,6 +167,7 @@ const ExplorePanelContainer = styled.div`
       justify-content: space-between;
       .horizontal-text {
         font-size: ${theme.fontSize}px;
+        font-weight: ${theme.fontWeightStrong};
         line-height: 1.5;
         display: inline-block;
         height: auto;
@@ -614,8 +619,26 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   );
 
   function onStop() {
-    if (props.chart && props.chart.queryController) {
+    // Abort the in-flight HTTP request so the UI stops waiting immediately.
+    if (props.chart?.queryController) {
       props.chart.queryController.abort();
+    }
+
+    // Aborting only drops the response; the database keeps executing the query.
+    // Ask the backend to cancel it too. The backend resolves `client_id` within
+    // the requesting user's own in-flight queries, so this can only ever cancel
+    // our own query. A falsy `stopped` just means there was nothing running to
+    // cancel (or the engine has no cancel support), which is not an error.
+    const clientId = props.chart?.latestQueryId;
+    if (clientId) {
+      SupersetClient.post({
+        endpoint: '/api/v1/chart/data/stop',
+        body: JSON.stringify({ client_id: clientId }),
+        headers: { 'Content-Type': 'application/json' },
+      }).catch((error: unknown) => {
+        logging.error('Failed to stop chart query', error);
+        props.addDangerToast(t('Failed to stop query.'));
+      });
     }
   }
 
@@ -1272,6 +1295,10 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
             isCollapsed ? 'col-sm-9' : 'col-sm-7',
           )}
         >
+          {/* Inside the chart column, not above the row: above it this
+              spans the data panel and the controls too, and pushes all
+              three columns down. */}
+          <ViewListExtension viewId={ViewLocations.explore.panel} />
           {isChartVersionPreviewActive ? (
             <Suspense fallback={null}>
               <ChartVersionPreview />

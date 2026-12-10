@@ -292,6 +292,7 @@ const ViewModeToggle = ({
       <button
         type="button"
         aria-pressed={mode === 'card'}
+        aria-label={t('Grid view')}
         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
           e.currentTarget.blur();
           setMode('card');
@@ -305,6 +306,7 @@ const ViewModeToggle = ({
       <button
         type="button"
         aria-pressed={mode === 'table'}
+        aria-label={t('List view')}
         onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
           e.currentTarget.blur();
           setMode('table');
@@ -316,6 +318,8 @@ const ViewModeToggle = ({
     </Tooltip>
   </ViewModeContainer>
 );
+export type { ListViewColumn };
+
 export interface ListViewProps<T extends object = any> {
   columns: ListViewColumn<T>[];
   data: T[];
@@ -669,6 +673,7 @@ export function ListView<T extends object = any>({
                   isRowHighlighted={isRowHighlighted}
                   columnsForWrapText={columnsForWrapText}
                   expandable={expandable}
+                  managedColumnWidths
                   bulkSelectEnabled={bulkSelectEnabled}
                   selectedFlatRows={selectedFlatRows}
                   toggleRowSelected={(rowId, value) => {

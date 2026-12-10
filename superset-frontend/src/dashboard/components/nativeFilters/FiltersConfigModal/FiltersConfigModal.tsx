@@ -515,14 +515,14 @@ function FiltersConfigModal({
 
   const handleSetErroredFilters = useCallback(
     (updater: (filters: string[]) => string[]) => {
-      filterState.setErroredIds(updater(filterState.erroredIds));
+      filterState.setErroredIds(updater);
     },
     [filterState],
   );
 
   const handleSetErroredCustomizations = useCallback(
     (updater: (filters: string[]) => string[]) => {
-      customizationState.setErroredIds(updater(customizationState.erroredIds));
+      customizationState.setErroredIds(updater);
     },
     [customizationState],
   );
@@ -551,6 +551,7 @@ function FiltersConfigModal({
             onCancel={handleCancel}
             handleSave={modalSaveLogic.handleSave}
             canSave={modalSaveLogic.canSave}
+            isSaving={modalSaveLogic.isSaving}
             saveAlertVisible={saveAlertVisible}
             onConfirmCancel={handleConfirmCancel}
           />

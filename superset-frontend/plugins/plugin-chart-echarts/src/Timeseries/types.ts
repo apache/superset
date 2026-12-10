@@ -80,6 +80,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   maxMarkerSize?: number;
   minMarkerSize?: number;
   metrics: QueryFormMetric[];
+  tooltipMetrics?: QueryFormMetric[];
   minorSplitLine: boolean;
   minorTicks: boolean;
   gridlines: boolean;
@@ -181,6 +182,7 @@ export type TimeseriesChartTransformedProps =
       xValueFormatter: TimeFormatter | StringConstructor;
       xAxis: {
         label: string;
+        column?: string;
         type: AxisType;
       };
       resolvedTimeGrain?: TimeGranularity;

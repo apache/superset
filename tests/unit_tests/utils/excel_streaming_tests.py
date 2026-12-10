@@ -66,6 +66,72 @@ def test_sheet_name_strips_surrounding_apostrophes() -> None:
     assert sanitize_sheet_name("'quoted'", set()) == "quoted"
 
 
+def test_sheet_name_truncation_strips_trailing_apostrophe() -> None:
+    # An apostrophe at the 31-character truncation boundary must be stripped,
+    # as Excel and XlsxWriter forbid sheet names ending with an apostrophe.
+    raw = "Quarterly Revenue Summary: Men's Clothing"
+    sanitized = sanitize_sheet_name(raw, set())
+    assert sanitized == "Quarterly Revenue Summary_ Men"
+    assert not sanitized.endswith("'")
+    assert len(sanitized) <= 31
+
+
+def test_sheet_name_truncation_strips_mixed_apostrophes_and_whitespace() -> None:
+    # When truncation lands on alternating quotes and spaces (e.g. "' '"),
+    # all surrounding apostrophes and whitespace must be stripped.
+    raw = "Monthly revenue split 'North' 'South'"
+    sanitized = sanitize_sheet_name(raw, set())
+    assert sanitized == "Monthly revenue split 'North"
+    assert not sanitized.endswith("'")
+    assert not sanitized.endswith(" ")
+    assert len(sanitized) <= 31
+
+
+def test_sheet_name_truncation_dedupe_with_apostrophe() -> None:
+    used: set[str] = set()
+    raw = "Quarterly Revenue Summary: Men's Clothing"
+    assert sanitize_sheet_name(raw, used) == "Quarterly Revenue Summary_ Men"
+    assert sanitize_sheet_name(raw, used) == "Quarterly Revenue Summary_ Me~2"
+
+
+def test_sheet_name_truncation_respects_utf16_code_units() -> None:
+    # 30 ASCII chars + 1 emoji = 31 Python chars, but 32 UTF-16 code units.
+    # xlsxwriter enforces the 31-unit limit in UTF-16 and raises
+    # InvalidWorksheetName if the emoji is kept.
+    raw = "a" * 30 + "🚀"
+    sanitized = sanitize_sheet_name(raw, set())
+    assert sanitized == "a" * 30
+    assert len(sanitized.encode("utf-16-le")) // 2 <= 31
+
+    # 29 ASCII chars + 1 emoji = 31 UTF-16 code units, which fits exactly.
+    fits = "a" * 29 + "🚀"
+    assert sanitize_sheet_name(fits, set()) == fits
+
+    # Trailing apostrophe exposed when an emoji is dropped at the UTF-16 cut.
+    with_quote = "a" * 29 + "'🚀"
+    assert sanitize_sheet_name(with_quote, set()) == "a" * 29
+
+
+def test_sheet_name_utf16_dedupe_and_workbook_acceptance(tmp_path: Path) -> None:
+    # Emoji-only titles and their ~2 collision suffix must both stay <= 31
+    # UTF-16 code units and be accepted by xlsxwriter.
+    used: set[str] = set()
+    raw = "🚀" * 20
+    first = sanitize_sheet_name(raw, used)
+    second = sanitize_sheet_name(raw, used)
+    assert len(first.encode("utf-16-le")) // 2 <= 31
+    assert len(second.encode("utf-16-le")) // 2 <= 31
+    assert first == "🚀" * 15
+    assert second == "🚀" * 14 + "~2"
+
+    out_path = str(tmp_path / "utf16_sheets.xlsx")
+    writer = StreamingXlsxWriter(out_path)
+    writer.add_sheet(raw, ["col"], [[1]])
+    writer.add_sheet(raw, ["col"], [[2]])
+    writer.close()
+    assert Path(out_path).stat().st_size > 0
+
+
 # --- _sanitize_cell ---
 
 
@@ -126,8 +192,11 @@ def test_sanitize_cell_out_of_range_decimal_is_blanked() -> None:
 def test_sanitize_cell_quotes_formula_behind_whitespace(
     value: str, expected: str
 ) -> None:
-    # Spreadsheet apps evaluate formulas even when preceded by spaces/tabs, so
-    # the formula guard must look past leading whitespace.
+    # Whitespace in front of the prefix stops XlsxWriter recognising a formula
+    # at all, so these are written as plain string cells whether or not they
+    # are quoted. The guard looks past leading whitespace so that the three
+    # export paths agree on which cells are quoted, and for how a downstream
+    # viewer or a re-import reads the text.
     assert _sanitize_cell(value) == expected
 
 
@@ -158,6 +227,25 @@ def test_writer_writes_one_sheet_per_chart(tmp_path: Path) -> None:
     assert sheets["20 - Second"] == [["c"], ["x"]]
 
 
+def test_writer_keeps_url_like_strings_verbatim(tmp_path: Path) -> None:
+    """
+    URL-like values are text, not links: as links, a URL over Excel's length
+    limit is dropped and mailto:/internal: values lose their prefix.
+    """
+    values = [
+        "https://example.com/" + "a" * 2100,
+        "mailto:someone@example.com",
+        "internal:Sheet2!A1",
+    ]
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["col"], [[value] for value in values])
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert [row[0] for row in sheets["data"][1:]] == values
+
+
 def test_writer_quotes_formula_cells(tmp_path: Path) -> None:
     path = str(tmp_path / "out.xlsx")
     writer = StreamingXlsxWriter(path)
@@ -166,6 +254,35 @@ def test_writer_quotes_formula_cells(tmp_path: Path) -> None:
 
     sheets = _read_workbook(path)
     assert sheets["data"][1][0] == "'=cmd()"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("{=1+1}", "'{=1+1}"),
+        (" {=1+1}", "' {=1+1}"),
+        ('{"a": 1}', '{"a": 1}'),
+        ("{1+1}", "{1+1}"),
+        ("{=1+1", "{=1+1"),
+        ("{=1+1} ", "{=1+1} "),
+    ],
+)
+def test_sanitize_cell_quotes_array_formula(value: str, expected: str) -> None:
+    # XlsxWriter stores a string wrapped in ``{=`` and ``}`` as an array
+    # formula, so that exact form is quoted and other braced text is not.
+    assert _sanitize_cell(value) == expected
+
+
+def test_writer_quotes_array_formula_cells(tmp_path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet("data", ["{=1+1}"], [["{=SUM(A1:A2)}"]])
+    writer.close()
+
+    sheet = openpyxl.load_workbook(path).active
+    assert [sheet["A1"].value, sheet["A2"].value] == ["'{=1+1}", "'{=SUM(A1:A2)}"]
+    assert [sheet["A1"].data_type, sheet["A2"].data_type] == ["s", "s"]
 
 
 def test_writer_caps_rows_per_sheet(

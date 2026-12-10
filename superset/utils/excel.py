@@ -48,13 +48,48 @@ NEUTRAL_DOCUMENT_PROPERTIES: dict[str, Any] = {
 FORMULA_PREFIXES = {"=", "+", "-", "@"}
 
 
-def _quote_formula(value: Any) -> Any:
-    """Prefix a string with a quote when it would parse as a formula."""
-    return (
-        f"'{value}"
-        if isinstance(value, str) and len(value) and value[0] in FORMULA_PREFIXES
-        else value
+def looks_like_formula(text: str) -> bool:
+    """
+    Whether ``text`` would go into a workbook, or be read back, as a formula.
+
+    Leading whitespace is stripped first, then two forms are recognised. One is
+    a first character in ``FORMULA_PREFIXES``. The other is an array formula:
+    XlsxWriter's ``_write_token_as_string`` stores a string that starts with
+    ``{=`` and ends with ``}`` as an array formula cell, and a first-character
+    test cannot see it, since ``{`` also starts plain text such as JSON.
+    """
+    stripped = text.lstrip()
+    return bool(stripped) and (
+        stripped[0] in FORMULA_PREFIXES
+        or (stripped.startswith("{=") and stripped.endswith("}"))
     )
+
+
+def _quote_formula(value: Any) -> Any:
+    """Prefix a string with a quote when it would parse as a formula.
+
+    A string whose first character is ``=``, or one wrapped in ``{=`` and
+    ``}``, is stored as a formula cell by the writer, so quoting it is what
+    keeps a formula out of the workbook. Dropping the quote would put one in.
+    ``looks_like_formula`` decides which strings those are.
+
+    Leading whitespace is stripped before the prefix is read, so ``" =cmd"`` is
+    quoted like ``"=cmd"``. That part is for consistency across the export paths
+    rather than to stop the workbook evaluating it: whitespace in front of the
+    prefix stops XlsxWriter recognising a formula at all, so the value is
+    written as a plain string cell either way. The CSV writer
+    (``_starts_like_spreadsheet_formula``) and the streaming writer both strip
+    before reading the prefix, so without this the same cell exports quoted
+    from two of the three paths and bare from this one. What the quote guards
+    against there is how a downstream viewer or a re-import reads the text, not
+    how XlsxWriter stored it.
+
+    The value is quoted as it arrived rather than stripped, so the cell keeps
+    whatever spacing came with it.
+    """
+    if not isinstance(value, str):
+        return value
+    return f"'{value}" if looks_like_formula(value) else value
 
 
 def _drop_timezone(value: Any) -> Any:
@@ -122,37 +157,25 @@ def strip_timezones_for_excel(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def quote_formulas(df: pd.DataFrame) -> pd.DataFrame:
+    """Quote strings Excel would interpret as formulas.
+
+    Update data cells in place and return a DataFrame with formula-like text
+    also quoted in its column labels, index labels, and axis names.
     """
-    Make sure to quote any formulas for security reasons.
-    """
-    # Columns are addressed by position rather than by label: a dataframe can
-    # carry duplicate column labels (the verbose_map rename in
-    # QueryContextProcessor.get_data can collapse two columns onto the same
-    # name), and ``df[label]`` then yields a DataFrame instead of a Series.
-    # ``DataFrame.apply`` would hand whole columns to the mapper rather than
-    # individual cells, silently leaving formulas unquoted.
     for idx in range(len(df.columns)):
         series = df.iloc[:, idx]
-        # ``is_string_dtype`` rather than an ``object`` comparison: pandas 3
-        # gives string columns a dedicated ``str`` dtype, which an object-only
-        # check (as the ``select_dtypes(include="object")`` this replaced) would
-        # skip, silently leaving formulas unquoted.
-        if pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
+        if isinstance(series.dtype, pd.CategoricalDtype):
+            if any(
+                isinstance(category, str) and looks_like_formula(category)
+                for category in series.cat.categories
+            ):
+                df.isetitem(idx, series.map(_quote_formula))
+        elif pd.api.types.is_object_dtype(series.dtype) or pd.api.types.is_string_dtype(
             series.dtype
         ):
             df.isetitem(idx, series.map(_quote_formula))
 
-    # Column headers and index labels are written to the sheet as well, and
-    # pivot exports promote data values into both (a hostile warehouse string
-    # can become a header or row label), so quote them like the CSV writer
-    # quotes its headers. ``rename`` applies the mapper to every level of a
-    # MultiIndex.
     df = df.rename(columns=_quote_formula, index=_quote_formula)
-
-    # ``rename`` above only touches axis *labels*. The axis *names* (e.g. a
-    # pivoted group-by column promoted to ``df.index.name``, or per-level
-    # names on a MultiIndex) are a separate attribute that pandas still
-    # writes into the sheet as header cells, so quote those too.
     return df.rename_axis(index=_quote_formula, columns=_quote_formula)
 
 
@@ -173,7 +196,12 @@ def df_to_excel(
     df = quote_formulas(strip_timezones_for_excel(df))
 
     # pylint: disable=abstract-class-instantiated
-    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+    # write URL-like text as plain strings, not links (see StreamingXlsxWriter)
+    with pd.ExcelWriter(
+        output,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"strings_to_urls": False}},
+    ) as writer:
         df.to_excel(writer, **kwargs)
 
         if number_format and writer.sheets:

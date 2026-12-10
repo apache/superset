@@ -23,6 +23,11 @@ export interface SliceHeaderControlsProps {
     description: string;
     viz_type: string;
     slice_name: string;
+    // The name as rendered in the header: the localized value, or the panel's
+    // own title override. Used for strings the viewer reads; slice_name stays
+    // the canonical value for edits, filenames and extension payloads.
+    // Kept in step with the copy of this interface in ./index.tsx.
+    display_name?: string;
     slice_id: number;
     slice_description: string;
     datasource: string;
@@ -33,6 +38,8 @@ export interface SliceHeaderControlsProps {
   chartStatus: string;
   isCached: boolean[];
   cachedDttm: string[] | null;
+  /** Resolved cache TTL in seconds for each query; 0 means it never expires. */
+  cacheTimeout?: (number | null)[] | null;
   queriedDttm?: string | null;
   isExpanded?: boolean;
   updatedDttm: number | null;

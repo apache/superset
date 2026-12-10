@@ -52,6 +52,7 @@ import findFirstParentContainerId from 'src/dashboard/util/findFirstParentContai
 import getDefaultActiveTabs from 'src/dashboard/util/getDefaultActiveTabs';
 import getEmptyLayout from 'src/dashboard/util/getEmptyLayout';
 import getLocationHash from 'src/dashboard/util/getLocationHash';
+import getDirectPathToComponent from 'src/dashboard/util/getDirectPathToComponent';
 import newComponentFactory, {
   DashboardEntity,
 } from 'src/dashboard/util/newComponentFactory';
@@ -81,6 +82,7 @@ export interface HydrateChartData {
   slice_id: number;
   slice_url: string;
   slice_name: string;
+  localized_name?: string | null;
   /** Withheld by the API for charts whose datasource the viewer cannot access. */
   form_data?: JsonObject;
   description: string;
@@ -198,6 +200,7 @@ export const hydrateDashboard =
         slice_id: key,
         slice_url: slice.slice_url,
         slice_name: slice.slice_name,
+        localized_name: slice.localized_name,
         form_data: sliceFormData,
         viz_type: sliceFormData.viz_type,
         datasource: sliceFormData.datasource,
@@ -304,13 +307,10 @@ export const hydrateDashboard =
 
     // find direct link component and path from root
     const directLinkComponentId = focusedChartLayoutId || getLocationHash();
-    let directPathToChild = dashboardState.directPathToChild || [];
-    if (directLinkComponentId && layout[directLinkComponentId]) {
-      directPathToChild = (
-        (layout[directLinkComponentId] as LayoutItem).parents || []
-      ).slice();
-      directPathToChild.push(directLinkComponentId);
-    }
+    const directPathToChild =
+      getDirectPathToComponent(layout, directLinkComponentId) ||
+      dashboardState.directPathToChild ||
+      [];
 
     const rawChartCustomizations = (
       (metadata?.chart_customization_config as JsonObject[]) || []
@@ -413,6 +413,12 @@ export const hydrateDashboard =
           // only persistent refreshFrequency will be saved to backend
           shouldPersistRefreshFrequency: false,
           css: dashboard.css || '',
+          // Display-only localized title; the canonical title lives in the
+          // header layout meta (meta.text) and is what edits/saves operate on.
+          localizedTitle: dashboard.localized_title,
+          // The canonical title this translation was resolved for, so a rename
+          // can invalidate it rather than displaying the old title's translation.
+          localizedTitleFor: dashboard.dashboard_title,
           colorNamespace: metadata?.color_namespace || null,
           colorScheme: metadata?.color_scheme || null,
           editMode: editModeOverride ?? (canEdit && editMode),

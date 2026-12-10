@@ -1081,7 +1081,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 404
         logger_mock.warning.assert_called_once_with(
-            "Dashboard not found.", exc_info=True
+            "Dashboard not found.", exc_info=False
         )
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
@@ -1096,7 +1096,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = self.get_assert_metric(uri, "get_datasets")
         assert response.status_code == 422
         logger_mock.warning.assert_called_once_with(
-            "Dataset schema is invalid, caused by: Invalid schema", exc_info=True
+            "Dataset schema is invalid, caused by: Invalid schema", exc_info=False
         )
 
     @pytest.mark.usefixtures("create_dashboards")
@@ -1182,6 +1182,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             "form_data",
             "id",
             "slice_name",
+            "localized_name",
             "slice_url",
         }
         assert result["id"] == dashboard.slices[0].id
@@ -1339,7 +1340,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         self.login(GAMMA_USERNAME)
         uri = "api/v1/dashboard/world_health/datasets"
         response = self.get_assert_metric(uri, "get_datasets")
-        assert response.status_code == 404
+        assert response.status_code == 403
 
     @pytest.mark.usefixtures("create_dashboards")
     def test_get_gamma_dashboard_charts(self):
@@ -1414,6 +1415,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
                 "uuid": str(dashboard.uuid),
                 "css": "",
                 "dashboard_title": "title",
+                "localized_title": "title",
                 "datasources": [],
                 "json_metadata": "",
                 "editors": [
@@ -1666,7 +1668,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         self.login(GAMMA_USERNAME)
         uri = f"api/v1/dashboard/{dashboard.id}"
         rv = self.client.get(uri)
-        assert rv.status_code == 404
+        assert rv.status_code == 403
         # rollback changes
         db.session.delete(dashboard)
         db.session.commit()
@@ -4732,7 +4734,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         dashboard = (
             db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
@@ -4818,7 +4820,11 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         assert response == {
             "errors": [
                 {
-                    "message": "Could not find a valid command to import file",
+                    "message": (
+                        "This file is not a supported dashboard export. "
+                        "Re-export the dashboard from a compatible Superset version, "
+                        "then retry with the new ZIP file."
+                    ),
                     "error_type": "GENERIC_COMMAND_ERROR",
                     "level": "warning",
                     "extra": {
@@ -4853,7 +4859,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # import again without overwrite flag
         buf = self.create_import_v1_zip_file("dashboard")
@@ -4885,7 +4891,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
 
         # cleanup
         dashboard = (
@@ -4900,6 +4906,87 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.delete(dataset)
         db.session.delete(database)
         db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_unknown_field(self, mock_add_permissions):
+        """
+        Dashboard API: an unknown field in an export is reported together with
+        the "already exists" error, and can be skipped with ignore_unknown_fields
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        rv = self.client.post(
+            uri,
+            data={"formData": (buf, "dashboard_export.zip")},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        # an export from a Superset version with a field this one doesn't know
+        database_file = "databases/dashboard_1.yaml"
+        databases = [{**database_config, "cluster": "test"}]
+        dashboards = [{**dashboard_config, "dashboard_title": "Updated dash"}]
+
+        try:
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={"formData": (buf, "dashboard_export.zip")},
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 422
+            extra = response["errors"][0]["extra"]
+            assert extra["unknown_fields"] == [f"{database_file}: cluster"]
+            assert database_file not in extra
+            assert "already exists" in str(extra["dashboards/dashboard_1.yaml"])
+
+            buf = self.create_import_v1_zip_file(
+                "dashboard", databases=databases, dashboards=dashboards
+            )
+            rv = self.client.post(
+                uri,
+                data={
+                    "formData": (buf, "dashboard_export.zip"),
+                    "overwrite": "true",
+                    "ignore_unknown_fields": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            response = json.loads(rv.data.decode("utf-8"))
+
+            assert rv.status_code == 200
+            assert response == {
+                "message": "OK",
+                "warnings": [f"{database_file}: cluster"],
+            }
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            assert dashboard.dashboard_title == "Updated dash"
+        finally:
+            db.session.rollback()
+            dashboard = (
+                db.session.query(Dashboard)
+                .filter_by(uuid=dashboard_config["uuid"])
+                .one()
+            )
+            chart = dashboard.slices[0]
+            dataset = chart.table
+            database = dataset.database
+
+            db.session.delete(dashboard)
+            db.session.delete(chart)
+            db.session.delete(dataset)
+            db.session.delete(database)
+            db.session.commit()
 
     def test_import_dashboard_invalid(self):
         """

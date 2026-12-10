@@ -31,6 +31,7 @@ from sqlalchemy_continuum.utils import versioned_column_properties
 
 from superset.utils import json
 from superset.versioning.diff import DASHBOARD_JSON_METADATA_AUDIT_KEYS
+from superset.versioning.written_row import written_row
 
 logger = logging.getLogger(__name__)
 
@@ -81,9 +82,13 @@ def _normalize_for_compare(target: Any, col_name: str, value: Any) -> Any:
     return normalizer(value) if normalizer is not None else value
 
 
-def _has_dirty_versioned_children(target: Any, uow: Any) -> bool:
+def _has_dirty_versioned_children(
+    target: Any, session: sa_orm.Session, uow: Any
+) -> bool:
     """Return ``True`` when *uow* contains an operation for a versioned
-    child of *target* (e.g. a ``TableColumn`` whose ``table`` is *target*).
+    child of *target* (e.g. a ``TableColumn`` whose ``table`` is *target*,
+    or whose ``table_id`` points at it when the relationship isn't set, as
+    for a row added by foreign key).
 
     Used by :meth:`SkipUnmodifiedPlugin._is_no_op_update` so a parent
     UPDATE that was force-flagged by
@@ -92,6 +97,7 @@ def _has_dirty_versioned_children(target: Any, uow: Any) -> bool:
     """
     # pylint: disable=import-outside-toplevel
     from superset.versioning.baseline import child_to_parent_registry
+    from superset.versioning.baseline.collection import resolve_parent
 
     child_map = child_to_parent_registry()
     target_cls = type(target)
@@ -99,11 +105,10 @@ def _has_dirty_versioned_children(target: Any, uow: Any) -> bool:
         entry = child_map.get(type(op.target))
         if entry is None:
             continue
-        parent_attr, parent_cls = entry
+        _parent_attr, parent_cls = entry
         if parent_cls is not target_cls:
             continue
-        parent = getattr(op.target, parent_attr, None)
-        if parent is target:
+        if resolve_parent(session, op.target, child_map) is target:
             return True
     return False
 
@@ -148,6 +153,32 @@ class VersionTransactionFactory(TransactionFactory):
         return cls
 
 
+def transaction_actor_args() -> dict[str, Any]:
+    """Return validated request actor attribution for content and lifecycle writes."""
+    # pylint: disable=import-outside-toplevel
+    from flask import has_request_context, request
+
+    from superset.utils.core import get_user_id
+
+    user_id = get_user_id()
+    # get_user_id() returns an int in a real request, or None for a
+    # context-less save (CLI, Celery, import/export). Guard against any
+    # non-int so a bogus value never reaches the integer
+    # ``version_transaction.user_id`` column — notably a mocked ``g`` in
+    # tests, where ``g.user.id`` is a Mock rather than None and would
+    # otherwise blow up the flush with a SQL bind error.
+    if not isinstance(user_id, int):
+        return {}
+
+    remote_addr: str | None
+    try:
+        remote_addr = request.remote_addr if has_request_context() else None
+    except RuntimeError:
+        remote_addr = None
+
+    return {"user_id": user_id, "remote_addr": remote_addr}
+
+
 class VersioningFlaskPlugin(FlaskPlugin):
     """FlaskPlugin subclass that uses Superset's :func:`get_user_id` (which
     reads ``g.user``) instead of Flask-Login's ``current_user``. Superset's
@@ -159,28 +190,7 @@ class VersioningFlaskPlugin(FlaskPlugin):
     """
 
     def transaction_args(self, uow: Any, session: Any) -> dict[str, Any]:
-        # pylint: disable=import-outside-toplevel
-        from flask import has_request_context, request
-
-        from superset.utils.core import get_user_id
-
-        user_id = get_user_id()
-        # get_user_id() returns an int in a real request, or None for a
-        # context-less save (CLI, Celery, import/export). Guard against any
-        # non-int so a bogus value never reaches the integer
-        # ``version_transaction.user_id`` column — notably a mocked ``g`` in
-        # tests, where ``g.user.id`` is a Mock rather than None and would
-        # otherwise blow up the flush with a SQL bind error.
-        if not isinstance(user_id, int):
-            return {}
-
-        remote_addr: str | None
-        try:
-            remote_addr = request.remote_addr if has_request_context() else None
-        except RuntimeError:
-            remote_addr = None
-
-        return {"user_id": user_id, "remote_addr": remote_addr}
+        return transaction_actor_args()
 
 
 class SkipUnmodifiedPlugin(Plugin):
@@ -261,14 +271,14 @@ class SkipUnmodifiedPlugin(Plugin):
            ``json_metadata`` to a different byte sequence) but the
            resulting parsed content matches the prior version.
         """
-        if _has_dirty_versioned_children(target, uow):
+        if _has_dirty_versioned_children(target, session, uow):
             return False
         if not is_modified(target):
             return True
-        return cls._matches_previous_version(target, session)
+        return cls._matches_previous_version(target, session, uow)
 
     @staticmethod
-    def _matches_previous_version(target: Any, session: Any) -> bool:
+    def _matches_previous_version(target: Any, session: Any, uow: Any) -> bool:
         """Return ``True`` when every non-excluded versioned column on
         *target* matches the value stored in its previous live version row
         (i.e., the row with ``end_transaction_id IS NULL``).
@@ -301,11 +311,18 @@ class SkipUnmodifiedPlugin(Plugin):
         row = session.connection().execute(select_stmt).first()
         if row is None:
             return False  # no previous version → let Continuum create one
+        # Compare with the row as written, which may hold a concurrent change
+        # to a column this session did not touch.
+        written: dict[str, Any] | None = (
+            uow.written_row(target, session)
+            if hasattr(uow, "written_row")
+            else written_row(target, session.connection())
+        )
+        if written is None:
+            return False
 
         for col_name, prev_value in zip(col_keys, row, strict=False):
-            post = _normalize_for_compare(
-                target, col_name, getattr(target, col_name, None)
-            )
+            post = _normalize_for_compare(target, col_name, written.get(col_name))
             pre = _normalize_for_compare(target, col_name, prev_value)
             if post != pre:
                 return False

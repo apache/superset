@@ -16,10 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useMemo, useRef } from 'react';
+import { getExtensionsRegistry } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
+import { ErrorBoundary } from 'src/components';
 import {
   Button,
   EmptyState,
@@ -46,8 +48,10 @@ import RelatedUpdateRow from './RelatedUpdateRow';
 import CurrentVersionSection, {
   hasCurrentVersionContent,
 } from './CurrentVersionSection';
-
-const VERSION_HISTORY_PANEL_WIDTH = 320;
+import {
+  VERSION_HISTORY_PANEL_WIDTH,
+  VERSION_HISTORY_TRIGGER_IDS,
+} from './constants';
 
 const Panel = styled.aside`
   ${({ theme }) => `
@@ -146,6 +150,7 @@ export interface VersionHistoryPanelProps {
    * than gain an unguarded one.
    */
   canRestore?: boolean;
+  focusCloseOnOpen?: boolean;
   onIncludeChange: (include: ActivityInclude) => void;
   /**
    * Free-text search is controlled by the container, which debounces it
@@ -171,6 +176,7 @@ export default function VersionHistoryPanel({
   activity,
   include,
   canRestore = false,
+  focusCloseOnOpen = false,
   onIncludeChange,
   searchTerm,
   onSearchChange,
@@ -183,6 +189,39 @@ export default function VersionHistoryPanel({
   onOpenRelated,
   sessionEntries = [],
 }: VersionHistoryPanelProps) {
+  const closeButtonRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (focusCloseOnOpen) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusCloseOnOpen]);
+
+  const closePanel = () => {
+    onClose();
+    document
+      .getElementById(VERSION_HISTORY_TRIGGER_IDS[entityType])
+      ?.focus({ preventScroll: true });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Portalled controls and open popups handle their own Escape first.
+    const { currentTarget, target } = event;
+    if (
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      target instanceof Element &&
+      currentTarget.contains(target) &&
+      !target.closest('[aria-haspopup][aria-expanded="true"]')
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel();
+    }
+  };
+
+  const FooterExtension = getExtensionsRegistry().get(
+    'versionHistory.panel.footer',
+  );
   const {
     timeline,
     newestGroup,
@@ -236,14 +275,15 @@ export default function VersionHistoryPanel({
   const isInitialLoading = isLoading && timeline.length === 0;
 
   return (
-    <Panel aria-label={t('Version history')}>
+    <Panel aria-label={t('Version history')} onKeyDown={handleKeyDown}>
       <PanelHeader>
         <PanelTitle>{t('Version history')}</PanelTitle>
         <CloseButton
+          ref={closeButtonRef}
           buttonSize="xsmall"
           buttonStyle="link"
           aria-label={t('Close version history')}
-          onClick={onClose}
+          onClick={closePanel}
         >
           <Icons.CloseOutlined iconSize="xl" />
         </CloseButton>
@@ -352,6 +392,13 @@ export default function VersionHistoryPanel({
           <TruncationNotice role="note">
             {t('Older history exists but is beyond what can be shown here.')}
           </TruncationNotice>
+        )}
+        {FooterExtension && (
+          <ErrorBoundary showMessage={false}>
+            <Footer>
+              <FooterExtension entityType={entityType} />
+            </Footer>
+          </ErrorBoundary>
         )}
       </Body>
     </Panel>

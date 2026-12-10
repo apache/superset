@@ -517,6 +517,13 @@ async def test_default_discovery_keeps_purpose_line(
 
 
 DIRECT_CATALOG_CONSTRAINTS = {
+    "duplicate_chart": (
+        "Preview by default",
+        "save_chart=true",
+        "standalone",
+        "get_chart_info first",
+        "Display the returned URL",
+    ),
     "generate_chart": (
         "save_chart=True saves",
         "MUST display chart URL",

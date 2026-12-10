@@ -68,7 +68,11 @@ from superset.themes.schemas import (
     ThemePostSchema,
     ThemePutSchema,
 )
-from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -258,10 +262,10 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         except ThemeForbiddenError:
             return self.response_403()
         except SystemThemeInUseError as ex:
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
         except ThemeDeleteFailedError as ex:
             logger.exception("Theme delete failed for ID: %s", pk)
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
 
     @expose("/", methods=("DELETE",))
     @protect()
@@ -323,10 +327,10 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         except ThemeForbiddenError:
             return self.response_403()
         except SystemThemeInUseError as ex:
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
         except ThemeDeleteFailedError as ex:
             logger.exception("Theme delete failed for IDs: %s", item_ids)
-            return self.response_422(message=str(ex))
+            return self.response_422(message=ex.message)
 
     @expose("/<int:pk>", methods=("PUT",))
     @protect()
@@ -412,9 +416,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response_403()
         except ThemeInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
-        except Exception as ex:
+        except Exception:
             logger.exception("Unexpected error in PUT /theme/%s", pk)
-            return self.response_422(message=str(ex))
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/", methods=("POST",))
     @protect()
@@ -472,9 +478,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(201, id=new_theme.id, result=item)
         except ThemeInvalidError as ex:
             return self.response_422(message=ex.normalized_messages())
-        except Exception as ex:
+        except Exception:
             logger.exception("Unexpected error in POST /theme")
-            return self.response_422(message=str(ex))
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/export/", methods=("GET",))
     @protect()
@@ -559,6 +567,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                       format: binary
                     overwrite:
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Theme imported
@@ -569,6 +582,13 @@ class ThemeRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -591,10 +611,19 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             raise ValidationError("No valid theme files found in the uploaded zip")
 
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
 
-        command = ImportThemesCommand(contents, overwrite=overwrite)
+        command = ImportThemesCommand(
+            contents,
+            overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
+        )
         command.run()
-        return self.response(200, message="Theme imported successfully")
+        return self.response(
+            200, message="Theme imported successfully", warnings=command.warnings
+        )
 
     @expose("/<int:pk>/set_system_default", methods=("PUT",))
     @protect()
@@ -660,8 +689,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(200, id=theme.id, result="success")
         except ThemeNotFoundError:
             return self.response_404()
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error setting system default theme %s", pk)
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/<int:pk>/set_system_dark", methods=("PUT",))
     @protect()
@@ -727,8 +759,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
             return self.response(200, id=theme.id, result="success")
         except ThemeNotFoundError:
             return self.response_404()
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error setting system dark theme %s", pk)
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/unset_system_default", methods=("DELETE",))
     @protect()
@@ -777,8 +812,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         try:
             ClearSystemDefaultThemeCommand().run()
             return self.response(200, result="success")
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error clearing system default theme")
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/unset_system_dark", methods=("DELETE",))
     @protect()
@@ -827,8 +865,11 @@ class ThemeRestApi(BaseSupersetModelRestApi):
         try:
             ClearSystemDarkThemeCommand().run()
             return self.response(200, result="success")
-        except Exception as ex:
-            return self.response_422(message=str(ex))
+        except Exception:
+            logger.exception("Error clearing system dark theme")
+            return self.response_422(
+                message="An error occurred while processing the request."
+            )
 
     @expose("/system", methods=("GET",))
     @protect()

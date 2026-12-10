@@ -143,10 +143,10 @@ def test_saving_semantic_chart_is_validation_error_when_disabled() -> None:
 @pytest.mark.parametrize(
     "path", ["/api/v1/semantic_layer/types", "/api/v1/semantic_view/17/structure"]
 )
-def test_registered_semantic_api_refuses_before_dispatch(
-    client: FlaskClient[Any], path: str
+def test_semantic_blueprints_remain_registered_when_disabled(
+    client: FlaskClient[Any], path: str, full_api_access: None
 ) -> None:
-    """The off-at-boot application still owns both guarded blueprints."""
+    """Both semantic blueprints stay registered while runtime availability is off."""
     assert "SemanticLayerRestApi" in client.application.blueprints
     assert "SemanticViewRestApi" in client.application.blueprints
     with patch("superset.feature_flag_manager.is_feature_enabled", return_value=False):
@@ -203,8 +203,11 @@ def test_image_availability_matches_chart_sources(
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
     from superset.semantic_layers.access import is_semantic_image_unavailable
+    from superset.semantic_layers.models import SemanticView
 
     chart: Slice = Slice(id=17, datasource_type=kind, datasource_id=17)
+    if kind == "semantic_view":
+        chart.semantic_view = SemanticView(id=17)
     resource: Slice | Dashboard = (
         Dashboard(id=17, slices=[chart]) if dashboard_image else chart
     )
@@ -213,4 +216,61 @@ def test_image_availability_matches_chart_sources(
     ):
         assert is_semantic_image_unavailable(resource) is (
             not enabled and kind == "semantic_view"
+        )
+
+
+@pytest.mark.parametrize("dashboard_image", [False, True])
+@pytest.mark.parametrize("datasource_id", [17, None], ids=["archived", "purged"])
+def test_image_of_a_chart_on_an_archived_view_is_unavailable(
+    dashboard_image: bool, datasource_id: int | None
+) -> None:
+    """A cached image must not outlive the view it shows, archived or purged."""
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+    from superset.semantic_layers.access import is_semantic_image_unavailable
+
+    # The relationship hides an archived view; purge clears the id.
+    chart: Slice = Slice(
+        id=17, datasource_type="semantic_view", datasource_id=datasource_id
+    )
+    resource: Slice | Dashboard = (
+        Dashboard(id=17, slices=[chart]) if dashboard_image else chart
+    )
+    with patch("superset.feature_flag_manager.is_feature_enabled", return_value=True):
+        assert is_semantic_image_unavailable(resource) is True
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["enabled", "disabled"])
+@pytest.mark.parametrize("dashboard_image", [False, True])
+def test_image_refusal_message_names_its_cause(
+    enabled: bool, dashboard_image: bool
+) -> None:
+    """An archived or purged view is not reported as disabled semantic layers."""
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+    from superset.semantic_layers.access import (
+        semantic_image_refusal_message,
+        SemanticLayersDisabledError,
+    )
+
+    chart: Slice = Slice(id=17, datasource_type="semantic_view", datasource_id=None)
+    resource: Slice | Dashboard = (
+        Dashboard(id=17, slices=[chart]) if dashboard_image else chart
+    )
+    with patch(
+        "superset.feature_flag_manager.is_feature_enabled", return_value=enabled
+    ):
+        message: str = semantic_image_refusal_message(resource)
+
+    if not enabled:
+        assert message == SemanticLayersDisabledError.message
+    elif dashboard_image:
+        assert message == (
+            "A chart on this dashboard uses a semantic view that was archived "
+            "or deleted. Restore the view, or repoint or remove the chart."
+        )
+    else:
+        assert message == (
+            "This chart's semantic view was archived or deleted. Restore the "
+            "view or repoint the chart."
         )

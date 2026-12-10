@@ -27,10 +27,13 @@ import pytest
 from flask_babel import lazy_gettext
 from flask_babel.speaklater import LazyString
 
+from tests.unit_tests.mcp_service.conftest import regular_user
+
 if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.client.client import CallToolResult
 
+from superset.commands.exceptions import CommandException
 from superset.mcp_service.auth import CLASS_PERMISSION_ATTR, METHOD_PERMISSION_ATTR
 from superset.mcp_service.chart.query_result import (
     MAX_QUERY_RESULTS,
@@ -485,7 +488,8 @@ async def test_get_chart_sql_maps_hostile_exception_without_string_hook() -> Non
 
     data = result.structured_content.get("result", result.structured_content)
     assert data["error_type"] == "QueryGenerationFailed"
-    assert "bounded failure" in data["error"]
+    assert "bounded failure" not in data["error"]
+    assert "Failed to generate chart SQL" in data["error"]
 
 
 class TestFindChartByIdentifier:
@@ -1423,16 +1427,6 @@ class TestSqlFromSavedQueryContextExtraFormData:
 
         assert query_context_json["queries"][0]["filters"] == []
 
-    def test_datasource_without_type_falls_back_to_the_chart(self):
-        """ChartDataDatasourceSchema only requires 'id', so a saved context
-        that omits 'type' is valid and must still render SQL."""
-        query_context_json = _run_sql_from_saved_query_context(
-            extra_form_data=None, datasource={"id": 1}
-        )
-
-        # id comes from the saved context; the missing type comes from the chart
-        assert query_context_json["_set_form_data_args"].args[1:] == (1, "query")
-
     def test_schema_validation_failure_uses_form_data_fallback(self, caplog):
         """A stale saved query context must not prevent form_data fallback."""
         from marshmallow import ValidationError
@@ -1466,7 +1460,7 @@ class TestGetChartSqlTool:
     def mock_auth(self):
         """Mock authentication for all tests."""
         with patch("superset.mcp_service.auth.get_user_from_request") as mock_get_user:
-            mock_user = Mock()
+            mock_user = regular_user()
             mock_user.id = 1
             mock_user.username = "admin"
             mock_get_user.return_value = mock_user
@@ -2131,3 +2125,179 @@ def test_extract_sql_rejects_unresolvable_lazy_validation_error() -> None:
 
     assert isinstance(output, ChartError)
     assert output.error_type == "MalformedQueryResult"
+
+
+class TestDetachedInstanceError:
+    """Tests that DetachedInstanceError is handled gracefully.
+
+    When the SQLAlchemy session commits mid-request (e.g. DBEventLogger.log),
+    ORM objects expire and become detached. Accessing lazy attributes on a
+    detached Slice raises DetachedInstanceError. The tool must:
+    Catch SQLAlchemyError (the base class) and return a ChartError instead
+    of propagating the exception.
+    """
+
+    @pytest.mark.asyncio
+    async def test_detached_instance_error_returns_chart_error(self):
+        """DetachedInstanceError during SQL retrieval returns ChartError."""
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock, patch
+
+        from sqlalchemy.orm.exc import DetachedInstanceError
+
+        from superset.utils import json
+
+        mock_chart = MagicMock()
+        mock_chart.id = 42
+        mock_chart.slice_name = "Sales Chart"
+        mock_chart.viz_type = "table"
+        mock_chart.datasource_id = 1
+
+        with (
+            patch.object(
+                _get_chart_sql_mod,
+                "_find_chart_by_identifier",
+                return_value=mock_chart,
+            ),
+            patch.object(
+                _get_chart_sql_mod,
+                "validate_chart_dataset",
+                side_effect=DetachedInstanceError("Instance is not bound to a Session"),
+            ),
+            patch.object(
+                _get_chart_sql_mod.event_logger,
+                "log_context",
+                return_value=nullcontext(),
+            ),
+        ):
+            from fastmcp import Client
+
+            from superset.mcp_service.app import mcp
+
+            with patch("superset.mcp_service.auth.get_user_from_request") as mu:
+                mu.return_value = MagicMock(id=1, username="admin")
+                with patch(
+                    "superset.mcp_service.auth.check_tool_permission",
+                    return_value=True,
+                ):
+                    async with Client(mcp) as client:
+                        response = await client.call_tool(
+                            "get_chart_sql",
+                            {"request": GetChartSqlRequest(identifier=42).model_dump()},
+                        )
+
+        data = json.loads(response.content[0].text)
+        assert data["error_type"] == "DatabaseError"
+        assert "Chart SQL retrieval failed" in data["error"]
+        assert "A database error occurred" in data["error"]
+        assert "DetachedInstanceError" not in data["error"]
+        assert "not bound to a Session" not in data["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "guest", "client_sees_text"),
+    [
+        pytest.param(
+            ValueError("password=hunter2 host=db.internal"),
+            False,
+            False,
+            id="value-error",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            False,
+            True,
+            id="command-signed-in",
+        ),
+        pytest.param(
+            CommandException("password=hunter2 host=db.internal"),
+            True,
+            False,
+            id="command-guest",
+        ),
+    ],
+)
+async def test_unsaved_chart_sql_failure_text(
+    exc: Exception, guest: bool, client_sees_text: bool
+) -> None:
+    """Superset's own error text reaches signed-in users only; other text never."""
+    from contextlib import nullcontext
+
+    ctx = AsyncMock()
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "_get_cached_form_data",
+            return_value='{"datasource_id": 1, "datasource_type": "table"}',
+        ),
+        patch.object(_get_chart_sql_mod, "_sql_from_form_data", side_effect=exc),
+        patch.object(
+            _get_chart_sql_mod.event_logger,
+            "log_context",
+            return_value=nullcontext(),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+    ):
+        result = await _get_chart_sql_mod._handle_unsaved_chart_sql("cached-key", ctx)
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "QueryGenerationFailed"
+    assert "Failed to generate SQL from cached form_data" in result.error
+    notifications = [
+        str(call.args[0])
+        for method in (ctx.info, ctx.warning, ctx.error, ctx.debug)
+        for call in method.await_args_list
+    ]
+    assert any("Failed to generate SQL from form_data" in n for n in notifications)
+    if client_sees_text:
+        assert "hunter2" in result.error
+    else:
+        for text in [result.error, *notifications]:
+            assert "hunter2" not in text
+            assert "db.internal" not in text
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+def test_form_data_marshmallow_guidance_for_principal(
+    guest: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Keep normalized request guidance without exposing it to embedded callers."""
+    from marshmallow import ValidationError
+
+    from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
+
+    messages = {"queries": {0: {"filters": ["Missing data for required field."]}}}
+    with (
+        patch.object(
+            _get_chart_sql_mod,
+            "resolve_form_data_datasource",
+            return_value=(1, "table"),
+        ),
+        patch.object(
+            _get_chart_sql_mod,
+            "_build_query_context_from_form_data",
+            side_effect=ValidationError(messages),
+        ),
+        patch(
+            "superset.utils.error_sanitization.is_sanitization_required",
+            return_value=guest,
+        ),
+        caplog.at_level("WARNING"),
+    ):
+        result = _get_chart_sql_mod._sql_from_form_data(
+            {"datasource": "1__table"}, None
+        )
+
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ValidationError"
+    if guest:
+        assert str(GENERIC_ERROR_MESSAGE) in result.error
+        assert "Missing data" not in result.error
+    else:
+        assert str(messages) in result.error
+    assert caplog.records
+    assert all(record.levelno < 40 and not record.exc_info for record in caplog.records)

@@ -5,15 +5,16 @@ name: Label Merge Conflicts
 # so the label can be used to filter the PR backlog for the ones that need a
 # rebase before they can be reviewed/merged.
 #
-# The action itself always re-checks *every* open PR via GraphQL on each run
-# regardless of what triggered it (see eps1lon/actions-label-merge-conflict's
-# sources/main.ts) - there's no way to scope it to "just this PR". The
-# project's own README suggests triggering on `push` (to the default branch)
-# plus `pull_request_target: [synchronize]`, but on a repo with Superset's PR
-# volume that combination would re-sweep the entire open-PR list on every
-# merge to master *and* every push to *any* open PR - many times an hour.
-# A schedule bounds that to a fixed, predictable cadence instead; adjust it
-# if 2 hours turns out to be too slow or too chatty in practice.
+# This is an inline script rather than eps1lon/actions-label-merge-conflict:
+# that action stops the whole sweep on the first PR whose mergeability is
+# UNKNOWN, retries the same page up to five times, then exits successfully
+# with only a warning. A single PR that GitHub never finishes computing
+# mergeability for therefore leaves every PR after it unlabeled while the
+# workflow stays green. Here an UNKNOWN PR is set aside, re-checked after the
+# rest of the sweep, and skipped with a warning if it is still UNKNOWN.
+#
+# A schedule bounds the full sweep to a fixed, predictable cadence instead of
+# re-running it on every push to master or to any open PR.
 on:
   schedule:
     - cron: "0 */2 * * *"
@@ -34,21 +35,131 @@ jobs:
     # skip anywhere but the canonical repo.
     if: github.repository == 'apache/superset'
     name: Label Merge Conflicts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write # to add/remove requires:rebase and need:merge
     steps:
-      # ASF Infra allowlists this whole action via a wildcard
-      # (eps1lon/actions-label-merge-conflict@*), so any pinned SHA/version
-      # is already fine here - no Infra ticket needed for future bumps.
-      - uses: eps1lon/actions-label-merge-conflict@0273be72a0bbd58fcd71d0d6c02c209b50d1e5e1 # v3.1.0
-        with:
-          dirtyLabel: "requires:rebase"
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DIRTY_LABEL: "requires:rebase"
           # A conflicting PR isn't actually ready to merge; strip that signal
           # if it was previously set so reviewers don't act on a stale one.
-          removeOnDirtyLabel: "need:merge"
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          # Intentionally no commentOnDirty/commentOnClean: the label alone is
-          # the signal (matches the label's existing description, and avoids
-          # a one-time comment storm across the whole backlog on first run).
+          REMOVE_ON_DIRTY_LABEL: "need:merge"
+          # How many extra passes to give PRs whose mergeability is UNKNOWN,
+          # and how long to wait before each one. Querying `mergeable` is what
+          # prompts GitHub to compute it, so a short wait usually resolves it.
+          UNKNOWN_RETRIES: "3"
+          UNKNOWN_RETRY_DELAY_SECONDS: "60"
+        with:
+          script: |
+            const dirtyLabel = process.env.DIRTY_LABEL;
+            const removeOnDirtyLabel = process.env.REMOVE_ON_DIRTY_LABEL;
+            const retries = Number(process.env.UNKNOWN_RETRIES);
+            const delayMs = Number(process.env.UNKNOWN_RETRY_DELAY_SECONDS) * 1000;
+            const { owner, repo } = context.repo;
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+            const listQuery = `
+              query($owner: String!, $repo: String!, $after: String) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequests(first: 100, after: $after, states: OPEN) {
+                    pageInfo { hasNextPage endCursor }
+                    nodes { number mergeable labels(first: 100) { nodes { name } } }
+                  }
+                }
+              }`;
+            const oneQuery = `
+              query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  pullRequest(number: $number) {
+                    number state mergeable labels(first: 100) { nodes { name } }
+                  }
+                }
+              }`;
+
+            const counts = { added: 0, removed: 0, conflicting: 0, mergeable: 0, unknown: 0 };
+
+            async function removeLabel(number, name) {
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name });
+                return true;
+              } catch (e) {
+                if (e.status === 404) return false; // already gone
+                throw e;
+              }
+            }
+
+            // Returns false when the PR's mergeability is still UNKNOWN.
+            async function apply(pr) {
+              const labels = new Set(pr.labels.nodes.map((l) => l.name));
+              if (pr.mergeable === 'CONFLICTING') {
+                counts.conflicting++;
+                if (!labels.has(dirtyLabel)) {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [dirtyLabel] });
+                  core.info(`#${pr.number}: CONFLICTING, added "${dirtyLabel}"`);
+                  counts.added++;
+                }
+                if (removeOnDirtyLabel && labels.has(removeOnDirtyLabel) && (await removeLabel(pr.number, removeOnDirtyLabel))) {
+                  core.info(`#${pr.number}: removed "${removeOnDirtyLabel}"`);
+                }
+                return true;
+              }
+              if (pr.mergeable === 'MERGEABLE') {
+                counts.mergeable++;
+                if (labels.has(dirtyLabel) && (await removeLabel(pr.number, dirtyLabel))) {
+                  core.info(`#${pr.number}: MERGEABLE, removed "${dirtyLabel}"`);
+                  counts.removed++;
+                }
+                return true;
+              }
+              return false;
+            }
+
+            // Labeling one PR must not stop the sweep for the rest, but a
+            // failed write still fails the step once the sweep is done.
+            async function safeApply(pr) {
+              try {
+                return await apply(pr);
+              } catch (e) {
+                core.setFailed(`#${pr.number}: failed to update labels: ${e.message}`);
+                return true;
+              }
+            }
+
+            let pending = [];
+            let after = null;
+            do {
+              const res = await github.graphql(listQuery, { owner, repo, after });
+              const page = res.repository.pullRequests;
+              for (const pr of page.nodes) {
+                if (!(await safeApply(pr))) pending.push(pr.number);
+              }
+              after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+            } while (after);
+
+            for (let attempt = 1; attempt <= retries && pending.length; attempt++) {
+              core.info(`${pending.length} PR(s) with UNKNOWN mergeability; re-checking in ${delayMs / 1000}s (pass ${attempt}/${retries})`);
+              await sleep(delayMs);
+              const stillPending = [];
+              for (const number of pending) {
+                const { repository: { pullRequest: pr } } = await github.graphql(oneQuery, { owner, repo, number });
+                if (!pr || pr.state !== 'OPEN') continue;
+                if (!(await safeApply(pr))) stillPending.push(number);
+              }
+              pending = stillPending;
+            }
+
+            counts.unknown = pending.length;
+            for (const number of pending) {
+              core.warning(`#${number}: mergeability still UNKNOWN after ${retries} re-checks; labels left unchanged`);
+            }
+            core.info(`Done: ${JSON.stringify(counts)}`);
+            await core.summary
+              .addHeading('Label Merge Conflicts')
+              .addTable([
+                ['conflicting', 'mergeable', 'still unknown', `"${dirtyLabel}" added`, `"${dirtyLabel}" removed`],
+                [String(counts.conflicting), String(counts.mergeable), String(counts.unknown), String(counts.added), String(counts.removed)],
+              ])
+              .write();
