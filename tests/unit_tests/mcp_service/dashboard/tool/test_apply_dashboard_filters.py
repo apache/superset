@@ -2881,6 +2881,22 @@ async def test_backend_dates_are_resolved_as_json_filter_values(
 
 
 @pytest.mark.asyncio
+async def test_backend_decimals_match_their_json_numbers(mcp_server: object) -> None:
+    """NUMERIC columns return Decimal; a selection holds the JSON number."""
+    from decimal import Decimal
+
+    captured: dict[str, Any] = {}
+    data = await _apply_region(
+        mcp_server,
+        [1.1],
+        _mock_values_dataset([Decimal("1.1"), Decimal("2")]),
+        captured,
+    )
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == [1.1]
+
+
+@pytest.mark.asyncio
 async def test_structured_column_values_do_not_crash_scalar_validation(
     mcp_server: object,
 ) -> None:
