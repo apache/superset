@@ -24,6 +24,20 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL functions `pg_stat_file`,
+  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir` and
+  `pg_ls_archive_statusdir`; the MySQL UDFs `sys_exec` and `sys_eval`; the SQL
+  Server row-set providers `openrowset`, `opendatasource` and `openquery`; and
+  the ClickHouse table functions `azureBlobStorage`, `redis`, `sqlite`, `cosn`,
+  `iceberg` and `deltaLake`. New `hive`, `spark` and `databricks` entries name
+  the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
+  `mysql` and `clickhouse` additions also apply to the `mariadb` and
+  `clickhousedb` keys. Saved queries, charts and virtual datasets that call
+  these are refused in SQL Lab and Charts after upgrading. To keep them,
+  override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` and drop the
+  entries you need; deployments that replace the dict wholesale should add the
+  new engine keys themselves if they want these defaults.
+
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
