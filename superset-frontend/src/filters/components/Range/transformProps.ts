@@ -38,6 +38,8 @@ export default function transformProps(chartProps: ChartProps) {
     setHoveredFilter = noOp,
     unsetHoveredFilter = noOp,
     setFilterActive = noOp,
+    cascadeReinitTrigger,
+    onCascadeReinitComplete,
   } = hooks;
   const data = queriesData[0]?.data ?? [];
 
@@ -57,5 +59,7 @@ export default function transformProps(chartProps: ChartProps) {
     inputRef,
     isOverflowingFilterBar: displaySettings?.isOverflowingFilterBar,
     filterBarOrientation: displaySettings?.filterBarOrientation,
+    cascadeReinitTrigger,
+    onCascadeReinitComplete,
   };
 }

@@ -778,6 +778,24 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
         qd["orderby"] = [[metric_result_label(metrics[0]), False]] if metrics else []
         return [qd]
 
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose the radius value only when the points query uses it as a metric."""
+        if not self.result_metrics(form_data):
+            return []
+        return [
+            ("point_radius_fixed", "value")
+            if isinstance(form_data.get("point_radius_fixed"), Mapping)
+            else ("point_radius_fixed",)
+        ]
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode legacy radius replacements explicitly, including numeric names."""
+        if path == ("point_radius_fixed",):
+            return {"type": "metric", "value": metric}
+        return metric
+
     def result_metrics(self, form_data: Mapping[str, Any]) -> list[Any]:
         """Require the radius metric when the radius is metric-backed.
 
