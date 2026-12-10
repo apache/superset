@@ -24,11 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
-- https://github.com/apache/superset/pull/47080 : SQL Server and SAP ASE
-  connections with **Allow DML** disabled reject bare stored-procedure calls
-  such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
-  cannot determine whether a procedure writes data. Enable **Allow DML** only
-  for connections where procedure execution is intended.
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
 
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
@@ -60,6 +60,12 @@ assists people when migrating to a new version.
   has both will lose the Light / Dark / Match system selector on upgrade, and
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
+
+- https://github.com/apache/superset/pull/47080 : SQL Server and SAP ASE
+  connections with **Allow DML** disabled reject bare stored-procedure calls
+  such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
+  cannot determine whether a procedure writes data. Enable **Allow DML** only
+  for connections where procedure execution is intended.
 
 - The default Superset Docker image now uses Python 3.12.
 - The project replaces [`pre-commit`](https://pre-commit.com/) hooks with [`prek`](https://prek.j178.dev/) to run pre-commit checks
