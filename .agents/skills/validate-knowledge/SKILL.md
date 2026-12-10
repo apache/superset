@@ -12,7 +12,7 @@ license: Apache-2.0
 
 ## Structural checks
 
-Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, the `## Statement` and `## Rationale` headings, that each evidence path exists, and that each symbol resolves. `--help` prints the rule it uses to resolve a symbol. Report every error and warning it prints. A warning marks a TypeScript symbol the script could not find, so open that file and check the symbol yourself.
+Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, the `## Statement` and `## Rationale` headings, that each evidence path exists, and that each symbol resolves. An entry pinned to a `revision` is not checked against the working tree. `--help` prints the rule it uses to resolve a symbol and the heading form it accepts. Report every error it prints.
 
 Indexes and the root glossary need only a `title` and working links. Then check what the script does not:
 

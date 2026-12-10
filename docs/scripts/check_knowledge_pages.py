@@ -28,28 +28,41 @@ A claim page must have:
   list. A superseded page names its replacement in superseded_by, the
   repository-relative path of another claim page. No other page sets
   superseded_by.
-- Exactly one "## Statement" and one "## Rationale" heading outside code
-  fences.
+- Exactly one "## Statement" and one "## Rationale" heading. A heading counts
+  only in this form: at the start of a line, "##", one or more spaces, the
+  word, and nothing after it but spaces. Closing hashes ("## Statement ##")
+  and indented headings do not count, and neither does a heading inside a
+  code fence or an HTML comment.
 - Evidence entries with exactly one of path or url, plus an optional symbol
   and revision on a path entry. A url starts with http:// or https:// and is
-  never fetched. A path is repository-relative and exists in the working tree,
-  or at the pinned revision when the entry has one.
+  never fetched. A path is written from the repository root in normal form:
+  no leading ./ or /, no .. parts, no // or /./, and no trailing /.
+- A path entry without a revision names a file that exists in the working
+  tree, and its symbol, if any, resolves in that file. A revision is a full
+  40-character commit hash. An entry that pins one records where the code
+  was, so its path and symbol are not checked, and git is never called.
 
 The symbol rule. A symbol is one or more identifiers joined by dots.
 
 - A single name resolves when the file declares it anywhere except as a class
   member. In Python that is a def, async def, class, or an assignment or
   annotated assignment to a plain name whose nearest enclosing scope is the
-  module or a function. In TypeScript and JavaScript it is a function, class,
-  interface, type, enum, namespace, const, let, or var declaration of that
-  exact name, at any depth.
+  module or a function. In TypeScript and JavaScript it is the name written
+  right after one of the keywords function, class, interface, type, enum,
+  namespace, const, let, or var, at any depth, so a named function or class
+  expression counts too. In a declaration of several names, such as
+  "const a = 1, b = 2", only the first counts, and a name bound by
+  destructuring never counts.
 - Outer.member resolves when Outer resolves as above and member is declared
   directly in the body of Outer. Each further part repeats the step: in
   A.B.C, C is declared directly in the body of B. In Python the body is a
   class body, and its members are the def, class, and plain-name assignment
   statements written directly in it. In TypeScript the body is that of a
   class, interface, or enum, or of the object literal assigned to Outer; its
-  members are methods, properties, accessors, enum members, and object keys.
+  members are methods, properties, accessors, enum members, object keys, and
+  an interface's construct signature, named new. From the second part on, a
+  member annotated with an object type ({ ... }) also has that type as its
+  body.
 - Inherited members, imports, re-exports, attributes assigned outside the
   body (Outer.member = ..., self.member = ...), and declarations nested
   deeper, such as a local inside a method, never count.
@@ -59,10 +72,22 @@ The symbol rule. A symbol is one or more identifiers joined by dots.
 The TypeScript half reads formatted code line by line, without a parser. It
 relies on oxfmt formatting: the members of a body sit one indentation step
 deeper than the line that opens the body, and the body ends at the first
-non-blank line indented no deeper than that line. A TypeScript or JavaScript
-symbol that does not resolve is a warning while TYPESCRIPT_MISSING_SYMBOL_FAILS
-is False, and an error once it is True. A Python symbol that does not resolve,
-a missing path, and every structural problem are errors.
+non-blank line indented no deeper than that line.
+
+Run with no FILE arguments, the script checks every claim page. Given FILE
+arguments, as the pre-commit hook passes them, it checks only what those
+files touch:
+
+- a claim page among them is checked in full;
+- a Python file among them is checked against each entry, in any claim page,
+  that cites it without a revision: each cited symbol must still resolve;
+- any other file is ignored. A TypeScript file is not checked this way, so a
+  rename in a change that touches only TypeScript code is found only when the
+  citing page is checked in full.
+
+Pre-commit passes only files that exist, so a cited file that is deleted or
+moved is found only by a run that checks the citing page in full. Every
+problem the script finds is an error.
 
 With --changed FILE..., the script instead lists the claim pages whose
 evidence cites one of the files without a pinned revision, so a contributor
@@ -74,12 +99,11 @@ from __future__ import annotations
 import argparse
 import ast
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from typing import Callable, Iterator, Literal, Protocol, Sequence
+from typing import Callable, Iterable, Iterator, Protocol, Sequence
 
 import yaml
 
@@ -94,10 +118,9 @@ STATUSES = (
 ENTRY_KEYS = ("path", "url", "symbol", "revision")
 REQUIRED_HEADINGS = ("Statement", "Rationale")
 SYMBOL_RULE = "the symbol rule in python docs/scripts/check_knowledge_pages.py --help"
+FORMAT_GUIDE = f"{KNOWLEDGE_DIR}/index.md"
 
-TYPESCRIPT_MISSING_SYMBOL_FAILS = False
-
-Severity = Literal["error", "warning"]
+_REVISION = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
@@ -108,14 +131,10 @@ class Finding:
     where: str
     problem: str
     action: str
-    severity: Severity = "error"
 
     def render(self) -> str:
         """Return the one-line form printed by the command line."""
-        return (
-            f"{self.severity.upper()} {self.page}: {self.where}: "
-            f"{self.problem}. {self.action}."
-        )
+        return f"ERROR {self.page}: {self.where}: {self.problem}. {self.action}."
 
 
 @dataclass(frozen=True)
@@ -624,23 +643,46 @@ def check(root: Path) -> list[Finding]:
     return findings
 
 
+def check_files(root: Path, files: Iterable[str]) -> list[Finding]:
+    """Check what the given changed files touch, and return the findings.
+
+    A claim page among the files is checked in full. A Python file among them
+    is checked against every entry that cites it without a revision, in the
+    claim pages that are not checked in full. Other files are ignored, and so
+    is a page that cannot be read while only its citations are checked.
+    """
+    pages = find_pages(root)
+    names = {_normalize(root, file) for file in files}
+    changed = [page for page in pages.claims if page in names]
+    findings: list[Finding] = []
+    for page in changed:
+        findings.extend(_check_page(root, page, pages))
+    python = {name for name in names if PurePosixPath(name).suffix == ".py"}
+    if python:
+        for page in pages.claims:
+            if page not in changed:
+                findings.extend(_check_citations(root, page, python))
+    return findings
+
+
 def _check_page(root: Path, page: str, pages: Pages) -> list[Finding]:
     findings: list[Finding] = []
 
-    def add(
-        where: str, problem: str, action: str, severity: Severity = "error"
-    ) -> None:
-        findings.append(Finding(page, where, problem, action, severity))
+    def add(where: str, problem: str, action: str) -> None:
+        findings.append(Finding(page, where, problem, action))
 
-    meta, body, problem = _split_front_matter((root / page).read_text(encoding="utf-8"))
-    if problem is not None:
+    try:
+        text = (root / page).read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
         add(
-            "front matter",
-            problem,
-            "Start the page with a --- line, the fields title, status, scope, and "
-            "evidence in YAML, and a closing --- line, as "
-            f"{KNOWLEDGE_DIR}/index.md describes",
+            "file",
+            f"the page is not valid UTF-8 (byte {error.start})",
+            "Save the page as UTF-8",
         )
+        return findings
+    meta, body, problem = _split_front_matter(text)
+    if problem is not None:
+        add("front matter", *problem)
     _check_headings(body, add)
     if meta is None:
         return findings
@@ -651,46 +693,98 @@ def _check_page(root: Path, page: str, pages: Pages) -> list[Finding]:
     return findings
 
 
+def _check_citations(root: Path, page: str, files: set[str]) -> list[Finding]:
+    findings: list[Finding] = []
+
+    def add(where: str, problem: str, action: str) -> None:
+        findings.append(Finding(page, where, problem, action))
+
+    for index, raw in _evidence_items(root / page):
+        if raw.get("path") not in files or "revision" in raw:
+            continue
+        entry = _parse_entry(index, raw, _ignore)
+        if entry is not None:
+            _check_entry(root, entry, add)
+    return findings
+
+
 class Add(Protocol):
     """Record a finding for the page being checked."""
 
-    def __call__(
-        self, where: str, problem: str, action: str, severity: Severity = "error"
-    ) -> None: ...
+    def __call__(self, where: str, problem: str, action: str) -> None: ...
 
 
-def _split_front_matter(text: str) -> tuple[dict[str, object] | None, str, str | None]:
+def _ignore(where: str, problem: str, action: str) -> None:
+    """Drop a finding about a page that is outside what is being checked."""
+
+
+Problem = tuple[str, str]
+
+
+def _split_front_matter(
+    text: str,
+) -> tuple[dict[str, object] | None, str, Problem | None]:
+    """Split a page into its front matter fields, its body, and any problem.
+
+    A problem is the sentence that describes it and the action that fixes it.
+    """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
-        return None, text, "the page has no front matter"
+        return (
+            None,
+            text,
+            (
+                "the page has no front matter",
+                "Start the page with a --- line, the fields title, status, scope, "
+                f"and evidence in YAML, and a closing --- line, as {FORMAT_GUIDE} "
+                "describes",
+            ),
+        )
     try:
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
     except StopIteration:
-        return None, "\n".join(lines[1:]), "the front matter has no closing --- line"
+        return (
+            None,
+            "\n".join(lines[1:]),
+            (
+                "the front matter has no closing --- line",
+                "Add a --- line after the last front matter field",
+            ),
+        )
     body = "\n".join(lines[end + 1 :])
     try:
         meta = yaml.safe_load("\n".join(lines[1:end]))
     except yaml.YAMLError as error:
-        first = str(error).splitlines()[0] if str(error) else type(error).__name__
-        return None, body, f"the front matter is not valid YAML ({first})"
+        return None, body, _yaml_problem(error)
     if not isinstance(meta, dict):
-        return None, body, "the front matter is not a mapping of fields"
+        return (
+            None,
+            body,
+            (
+                "the front matter is not a mapping of fields",
+                f"Write the front matter as YAML fields, one name: value per line, "
+                f"as {FORMAT_GUIDE} describes",
+            ),
+        )
     return {str(key): value for key, value in meta.items()}, body, None
+
+
+def _yaml_problem(error: yaml.YAMLError) -> Problem:
+    """Describe a YAML error with its position in the page, not in the YAML."""
+    reason = getattr(error, "problem", None) or type(error).__name__
+    mark = getattr(error, "problem_mark", None)
+    # The YAML starts on the second line of the page, after the opening ---.
+    at = "" if mark is None else f" at line {mark.line + 2}, column {mark.column + 1}"
+    return (
+        f"the front matter is not valid YAML: {reason}{at}",
+        "Fix the YAML there, for example by closing a bracket or quoting a value "
+        "that contains a colon",
+    )
 
 
 def _check_headings(body: str, add: Add) -> None:
     counts = dict.fromkeys(REQUIRED_HEADINGS, 0)
-    fence = ""
-    for line in body.splitlines():
-        marker = re.match(r" {0,3}(`{3,}|~{3,})", line)
-        if marker is not None:
-            if not fence:
-                fence = marker[1]
-            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
-                fence = ""
-            continue
-        if fence:
-            continue
+    for line in _visible_lines(body):
         heading = re.fullmatch(r"##\s+(\S.*?)\s*", line)
         if heading is not None and heading[1] in counts:
             counts[heading[1]] += 1
@@ -711,6 +805,45 @@ def _check_headings(body: str, add: Add) -> None:
                 f"the page has {count} ## {name} headings",
                 f"Keep one ## {name} section and merge the others into it",
             )
+
+
+def _visible_lines(body: str) -> Iterator[str]:
+    """Yield each line outside code fences, with its HTML comments removed."""
+    fence = ""
+    in_comment = False
+    for line in body.splitlines():
+        if not in_comment:
+            marker = re.match(r" {0,3}(`{3,}|~{3,})", line)
+            if marker is not None:
+                if not fence:
+                    fence = marker[1]
+                elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
+                    fence = ""
+                continue
+            if fence:
+                continue
+        visible, in_comment = _strip_comments(line, in_comment)
+        yield visible
+
+
+def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
+    """Remove the HTML comment text from a line; tell whether one stays open."""
+    kept: list[str] = []
+    rest = line
+    while rest:
+        if in_comment:
+            end = rest.find("-->")
+            if end < 0:
+                break
+            rest, in_comment = rest[end + 3 :], False
+        else:
+            start = rest.find("<!--")
+            if start < 0:
+                kept.append(rest)
+                break
+            kept.append(rest[:start])
+            rest, in_comment = rest[start + 4 :], True
+    return "".join(kept), in_comment
 
 
 def _check_title_and_scope(meta: dict[str, object], add: Add) -> None:
@@ -750,7 +883,7 @@ def _check_status(meta: dict[str, object], page: str, pages: Pages, add: Add) ->
         if replacement is not None:
             add(
                 where,
-                f"superseded_by is set but status is {status}",
+                "superseded_by is set on a page that is not superseded",
                 "Remove superseded_by, or set status to superseded",
             )
         return
@@ -796,7 +929,12 @@ def _parse_entry(index: int, raw: object, add: Add) -> Evidence | None:
             "Write the entry as a mapping with a path or a url key",
         )
         return None
-    problems = _key_problems(raw) + _target_problems(raw) + _symbol_problems(raw)
+    problems = (
+        _key_problems(raw)
+        + _target_problems(raw)
+        + _symbol_problems(raw)
+        + _revision_problems(raw)
+    )
     for problem, action in problems:
         add(_entry_label(index, raw), problem, action)
     if problems:
@@ -810,7 +948,7 @@ def _parse_entry(index: int, raw: object, add: Add) -> Evidence | None:
     )
 
 
-Problems = list[tuple[str, str]]
+Problems = list[Problem]
 
 
 def _key_problems(raw: dict[object, object]) -> Problems:
@@ -848,6 +986,8 @@ def _target_problems(raw: dict[object, object]) -> Problems:
                 "or .. parts",
             )
         ]
+    if isinstance(path, str) and (normal := _normal_form(path)) != path:
+        return [(f"path {path} is not in normal form", f"Write it as {normal}")]
     if not isinstance(url, str):
         return []
     problems: Problems = []
@@ -878,58 +1018,41 @@ def _symbol_problems(raw: dict[object, object]) -> Problems:
     ]
 
 
+def _revision_problems(raw: dict[object, object]) -> Problems:
+    revision = raw.get("revision")
+    if "url" in raw or not isinstance(revision, str) or _REVISION.fullmatch(revision):
+        return []
+    return [
+        (
+            f"revision {revision} is not a full 40-character commit hash",
+            "Pin the full lowercase hash that git rev-parse prints for the commit",
+        )
+    ]
+
+
 def _check_entry(root: Path, entry: Evidence, add: Add) -> None:
-    if entry.path is None:
+    if entry.path is None or entry.revision is not None:
         return
-    where = entry.label
-    if entry.revision is None:
-        file = root / entry.path
-        if not file.exists():
-            add(
-                where,
-                f"path {entry.path} does not exist in the working tree",
-                "If the code moved, point the path at its new file and check that "
-                "the page still holds. If it was deleted, update the page or remove "
-                "the entry, or pin a revision where the file exists",
-            )
-            return
-        if entry.symbol is None:
-            return
-        if not file.is_file():
-            add(
-                where,
-                f"path {entry.path} is a directory, so it cannot carry a symbol",
-                "Cite a file, or drop the symbol",
-            )
-            return
+    file = root / entry.path
+    if not file.exists():
+        add(
+            entry.label,
+            f"path {entry.path} does not exist in the working tree",
+            "If the code moved, point the path at its new file and check that "
+            "the page still holds. If it was deleted, update the page or remove "
+            "the entry, or pin the full hash of a commit where the file exists",
+        )
+        return
+    if not file.is_file():
+        add(
+            entry.label,
+            f"path {entry.path} is not a file",
+            "Cite the file in it that holds the evidence",
+        )
+        return
+    if entry.symbol is not None:
         source = file.read_text(encoding="utf-8", errors="replace")
-    else:
-        if not _revision_exists(root, entry.revision):
-            add(
-                where,
-                f"revision {entry.revision} is not a commit in this repository",
-                "Fetch the revision, or pin a commit that exists",
-            )
-            return
-        if not _git(root, "cat-file", "-e", f"{entry.revision}:{entry.path}"):
-            add(
-                where,
-                f"path {entry.path} does not exist at revision {entry.revision}",
-                "Fix the path, or pin a revision where the file exists",
-            )
-            return
-        if entry.symbol is None:
-            return
-        text = _git_text(root, "cat-file", "blob", f"{entry.revision}:{entry.path}")
-        if text is None:
-            add(
-                where,
-                f"path {entry.path} is not a file at revision {entry.revision}",
-                "Cite a file, or drop the symbol",
-            )
-            return
-        source = text
-    _check_symbol(entry, entry.symbol, source, add)
+        _check_symbol(entry, entry.symbol, source, add)
 
 
 def _check_symbol(entry: Evidence, symbol: str, source: str, add: Add) -> None:
@@ -954,16 +1077,11 @@ def _check_symbol(entry: Evidence, symbol: str, source: str, add: Add) -> None:
         return
     if found:
         return
-    severity: Severity = "error"
-    if resolver is resolve_typescript and not TYPESCRIPT_MISSING_SYMBOL_FAILS:
-        severity = "warning"
-    at = f" at revision {entry.revision}" if entry.revision else ""
     add(
         entry.label,
-        f"symbol {symbol} is not declared in {path}{at}",
+        f"symbol {symbol} is not declared in {path}",
         "If the code was renamed or moved, update the symbol and check that the "
         f"page still holds. Otherwise correct it under {SYMBOL_RULE}",
-        severity,
     )
 
 
@@ -979,27 +1097,9 @@ def _is_relative(path: str) -> bool:
     return bool(path.strip()) and not pure.is_absolute() and ".." not in pure.parts
 
 
-def _git(root: Path, *args: str) -> bool:
-    return _git_text(root, *args) is not None
-
-
-def _git_text(root: Path, *args: str) -> str | None:
-    """Run git in root with an argument list; return its output, or None."""
-    result = subprocess.run(  # noqa: S603
-        ["git", "-C", str(root), *args],  # noqa: S607
-        capture_output=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
-    return result.stdout.decode("utf-8", errors="replace")
-
-
-@lru_cache(maxsize=None)
-def _revision_exists(root: Path, revision: str) -> bool:
-    if revision.startswith("-"):
-        return False
-    return _git(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
+def _normal_form(path: str) -> str:
+    """Return the path without a leading ./, doubled slashes, /./, or a final /."""
+    return PurePosixPath(path).as_posix()
 
 
 def cited_by(root: Path, changed: list[str]) -> dict[str, list[tuple[str, list[str]]]]:
@@ -1023,7 +1123,7 @@ def _citations(root: Path) -> dict[str, dict[str, list[str]]]:
     """Map each cited path to the citing pages and the symbols they name."""
     citations: dict[str, dict[str, list[str]]] = {}
     for page in find_pages(root).claims:
-        for item in _evidence_items(root / page):
+        for _, item in _evidence_items(root / page):
             path = item.get("path")
             if "revision" in item or not isinstance(path, str):
                 continue
@@ -1036,7 +1136,11 @@ def _citations(root: Path) -> dict[str, dict[str, list[str]]]:
     return citations
 
 
-def _evidence_items(page: Path) -> list[dict[object, object]]:
+def _evidence_items(page: Path) -> list[tuple[int, dict[object, object]]]:
+    """Return the mapping entries of a page's evidence with their numbers.
+
+    A page that cannot be read or parsed has none.
+    """
     try:
         meta, _, _ = _split_front_matter(page.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -1044,7 +1148,11 @@ def _evidence_items(page: Path) -> list[dict[object, object]]:
     evidence = meta.get("evidence") if meta is not None else None
     if not isinstance(evidence, list):
         return []
-    return [item for item in evidence if isinstance(item, dict)]
+    return [
+        (index, item)
+        for index, item in enumerate(evidence, start=1)
+        if isinstance(item, dict)
+    ]
 
 
 def _normalize(root: Path, file: str) -> str:
@@ -1072,26 +1180,32 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--changed",
+        action="store_true",
+        help="list the claim pages that cite the FILE arguments, and always exit 0",
+    )
+    parser.add_argument(
+        "files",
         nargs="*",
         metavar="FILE",
-        help="list the claim pages that cite these files, and always exit 0",
+        help="check only what these changed files touch (default: every claim "
+        "page); put -- before them when a name may start with -",
     )
     args = parser.parse_args(argv)
     root: Path = args.root
-    if args.changed is not None:
-        _print_citations(cited_by(root, args.changed))
+    if args.changed:
+        _print_citations(cited_by(root, args.files))
         return 0
-    pages = find_pages(root)
-    findings = check(root)
+    if args.files:
+        findings = check_files(root, args.files)
+        summary = f"{len(args.files)} changed files"
+    else:
+        pages = find_pages(root)
+        findings = check(root)
+        summary = f"{len(pages.claims)} claim pages, {len(pages.exempt)} exempt"
     for finding in findings:
         print(finding.render())
-    errors = sum(1 for finding in findings if finding.severity == "error")
-    warnings = len(findings) - errors
-    print(
-        f"knowledge pages: {len(pages.claims)} claim pages, {len(pages.exempt)} "
-        f"exempt; {errors} errors, {warnings} warnings"
-    )
-    return 1 if errors else 0
+    print(f"knowledge pages: {summary}; {len(findings)} errors")
+    return 1 if findings else 0
 
 
 def _print_citations(citations: dict[str, list[tuple[str, list[str]]]]) -> None:

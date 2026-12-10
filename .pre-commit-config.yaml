@@ -225,12 +225,14 @@ repos:
     hooks:
       - id: knowledge-pages
         name: knowledge pages (front matter, headings, evidence)
-        entry: python docs/scripts/check_knowledge_pages.py
-        language: system
-        pass_filenames: false
-        always_run: true
+        entry: python docs/scripts/check_knowledge_pages.py --
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
+        files: ^docs/developer_docs/knowledge/.*\.mdx?$|\.py$
       - id: knowledge-pages-cited
         name: knowledge pages citing changed files (advisory)
-        entry: python docs/scripts/check_knowledge_pages.py --changed
-        language: system
+        entry: python docs/scripts/check_knowledge_pages.py --changed --
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
         verbose: true
+        require_serial: true

@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import importlib.util
-import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
@@ -264,6 +263,15 @@ const firstContainer = {
 const secondContainer = {
   onlySecond: 2,
 };
+
+const firstOfMany = 1,
+  secondOfMany = 2;
+
+ChartLike.createSelector = function namedExpression() {};
+
+interface Constructible {
+  new (value: number): Constructible;
+}
 """
 
 
@@ -300,16 +308,6 @@ def findings(root: Path, page: str = PAGE) -> list[Any]:
 
 def problems(root: Path, page: str = PAGE) -> list[str]:
     return [f"{finding.where}: {finding.problem}" for finding in findings(root, page)]
-
-
-def git(root: Path, *args: str) -> str:
-    return subprocess.run(  # noqa: S603
-        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],  # noqa: S607
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
 
 
 @pytest.fixture
@@ -414,8 +412,8 @@ def test_superseded_by_on_a_page_that_is_not_superseded_fails(repo: Path) -> Non
     write_page(repo, valid_meta(), page=other)
     write_page(repo, valid_meta(superseded_by=other))
     assert problems(repo) == [
-        "front matter field superseded_by: superseded_by is set but status is "
-        "implemented"
+        "front matter field superseded_by: superseded_by is set on a page that is "
+        "not superseded"
     ]
 
 
@@ -480,7 +478,6 @@ def test_malformed_evidence_entry_fails(repo: Path, entry: Any, problem: str) ->
     [finding] = findings(repo)
     assert finding.where.startswith("evidence entry 1")
     assert problem in finding.problem
-    assert finding.severity == "error"
 
 
 def test_missing_path_fails(repo: Path) -> None:
@@ -489,70 +486,6 @@ def test_missing_path_fails(repo: Path) -> None:
         "evidence entry 1 (path src/gone.py): path src/gone.py does not exist in "
         "the working tree"
     ]
-
-
-def test_path_at_revision_passes_after_deletion(repo: Path) -> None:
-    write(repo, "src/old.py", "def legacy():\n    pass\n")
-    git(repo, "init", "-q")
-    git(repo, "add", "src")
-    git(repo, "commit", "-q", "-m", "init")
-    revision = git(repo, "rev-parse", "HEAD")
-    (repo / "src/old.py").unlink()
-    write_page(
-        repo,
-        valid_meta(
-            evidence=[{"path": "src/old.py", "symbol": "legacy", "revision": revision}]
-        ),
-    )
-    assert ckp.check(repo) == []
-
-
-def test_symbol_at_revision_resolves_against_that_revision(repo: Path) -> None:
-    write(repo, "src/old.py", "def legacy():\n    pass\n")
-    git(repo, "init", "-q")
-    git(repo, "add", "src")
-    git(repo, "commit", "-q", "-m", "init")
-    revision = git(repo, "rev-parse", "HEAD")
-    write(repo, "src/old.py", "def renamed():\n    pass\n")
-    write_page(
-        repo,
-        valid_meta(
-            evidence=[
-                {"path": "src/old.py", "symbol": "legacy", "revision": revision},
-                {"path": "src/old.py", "symbol": "renamed", "revision": revision},
-            ]
-        ),
-    )
-    assert problems(repo) == [
-        f"evidence entry 2 (path src/old.py, symbol renamed, revision {revision}): "
-        f"symbol renamed is not declared in src/old.py at revision {revision}"
-    ]
-
-
-def test_path_absent_at_revision_fails(repo: Path) -> None:
-    git(repo, "init", "-q")
-    git(repo, "add", "src")
-    git(repo, "commit", "-q", "-m", "init")
-    revision = git(repo, "rev-parse", "HEAD")
-    write(repo, "src/later.py", "x = 1\n")
-    write_page(
-        repo, valid_meta(evidence=[{"path": "src/later.py", "revision": revision}])
-    )
-    [finding] = findings(repo)
-    assert finding.problem == f"path src/later.py does not exist at revision {revision}"
-
-
-def test_unknown_revision_fails(repo: Path) -> None:
-    git(repo, "init", "-q")
-    git(repo, "add", "src")
-    git(repo, "commit", "-q", "-m", "init")
-    write_page(
-        repo,
-        valid_meta(evidence=[{"path": "src/app.py", "revision": "0" * 40}]),
-    )
-    [finding] = findings(repo)
-    assert finding.problem == f"revision {'0' * 40} is not a commit in this repository"
-    assert "Fetch the revision" in finding.action
 
 
 @pytest.mark.parametrize(
@@ -597,7 +530,6 @@ def test_missing_python_symbol_is_an_error(repo: Path) -> None:
         repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "Outer.missing"}])
     )
     [finding] = findings(repo)
-    assert finding.severity == "error"
     assert finding.problem == "symbol Outer.missing is not declared in src/app.py"
 
 
@@ -686,32 +618,23 @@ def test_python_file_that_does_not_parse_is_an_error(repo: Path) -> None:
         ("firstContainer.onlyFirst", True),
         ("firstContainer.onlySecond", False),
         ("plainFunction.anything", False),
+        ("firstOfMany", True),
+        ("secondOfMany", False),
+        ("namedExpression", True),
+        ("Constructible.new", True),
     ],
 )
 def test_typescript_symbol_rule(symbol: str, declared: bool) -> None:
     assert ckp.resolve_typescript(TS_SOURCE, symbol.split(".")) is declared
 
 
-def test_missing_typescript_symbol_is_a_warning(repo: Path) -> None:
+def test_missing_typescript_symbol_is_an_error(repo: Path) -> None:
     write_page(
         repo,
         valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
     )
     [finding] = findings(repo)
-    assert finding.severity == "warning"
     assert finding.problem == "symbol Widget.missing is not declared in src/widget.tsx"
-
-
-def test_missing_typescript_symbol_fails_when_switched_on(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ckp, "TYPESCRIPT_MISSING_SYMBOL_FAILS", True)
-    write_page(
-        repo,
-        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
-    )
-    [finding] = findings(repo)
-    assert finding.severity == "error"
 
 
 def test_symbol_on_an_unsupported_suffix_fails(repo: Path) -> None:
@@ -721,7 +644,6 @@ def test_symbol_on_an_unsupported_suffix_fails(repo: Path) -> None:
         valid_meta(evidence=[{"path": "config/settings.yaml", "symbol": "key"}]),
     )
     [finding] = findings(repo)
-    assert finding.severity == "error"
     assert finding.problem == "cannot resolve symbols in .yaml files"
     assert "Cite a .py or .ts file" in finding.action
 
@@ -745,7 +667,7 @@ def test_every_finding_names_the_page_the_entry_and_an_action(repo: Path) -> Non
         assert finding.where
         assert finding.action
         line = finding.render()
-        assert line.startswith(f"{finding.severity.upper()} {PAGE}: ")
+        assert line.startswith(f"ERROR {PAGE}: ")
         assert finding.where in line
         assert finding.action in line
 
@@ -812,18 +734,205 @@ def test_main_fails_on_an_error(repo: Path, capsys: pytest.CaptureFixture[str]) 
     assert ckp.main(["--root", str(repo)]) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith(f"ERROR {PAGE}: evidence entry 1 (path src/gone.py): ")
-    assert out[-1] == "knowledge pages: 1 claim pages, 0 exempt; 1 errors, 0 warnings"
+    assert out[-1] == "knowledge pages: 1 claim pages, 0 exempt; 1 errors"
 
 
-def test_main_passes_with_only_warnings(
+def test_heading_inside_an_html_comment_does_not_count(repo: Path) -> None:
+    body = dedent(
+        """
+        <!--
+        ## Statement
+        -->
+
+        <!-- ## Rationale -->
+
+        ## Rationale <!-- a note -->
+
+        A reason.
+        """
+    )
+    write_page(repo, valid_meta(), body=body)
+    assert problems(repo) == [
+        "heading ## Statement: the page has no ## Statement heading"
+    ]
+
+
+def test_fence_marker_inside_an_html_comment_opens_no_fence(repo: Path) -> None:
+    write_page(repo, valid_meta(), body="\n<!--\n```\n-->\n" + BODY)
+    assert ckp.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    "heading", ["## Statement ##", "   ## Statement", "##Statement"]
+)
+def test_other_heading_forms_do_not_count(repo: Path, heading: str) -> None:
+    write_page(repo, valid_meta(), body=BODY.replace("## Statement", heading))
+    assert problems(repo) == [
+        "heading ## Statement: the page has no ## Statement heading"
+    ]
+
+
+def test_front_matter_that_is_not_valid_yaml_names_the_line(repo: Path) -> None:
+    write(repo, PAGE, "---\ntitle: A claim\nstatus: implemented: twice\n---\n" + BODY)
+    [finding] = findings(repo)
+    assert finding.where == "front matter"
+    assert finding.problem == (
+        "the front matter is not valid YAML: mapping values are not allowed here "
+        "at line 3, column 20"
+    )
+    assert finding.action.startswith("Fix the YAML there")
+
+
+def test_front_matter_that_is_not_a_mapping_fails(repo: Path) -> None:
+    write(repo, PAGE, "---\n- a\n- b\n---\n" + BODY)
+    [finding] = findings(repo)
+    assert finding.problem == "the front matter is not a mapping of fields"
+    assert finding.action.startswith("Write the front matter as YAML fields")
+
+
+def test_page_that_is_not_utf8_fails_without_a_traceback(repo: Path) -> None:
+    page = repo / PAGE
+    page.parent.mkdir(parents=True)
+    page.write_bytes(b"---\ntitle: caf\xe9\n---\n")
+    assert problems(repo) == ["file: the page is not valid UTF-8 (byte 14)"]
+
+
+@pytest.mark.parametrize(
+    "revision", ["HEAD", "master", "HEAD~0", "abc1234", "-abc", "0" * 39, "A" * 40]
+)
+def test_revision_must_be_a_full_commit_hash(repo: Path, revision: str) -> None:
+    write_page(
+        repo, valid_meta(evidence=[{"path": "src/app.py", "revision": revision}])
+    )
+    [finding] = findings(repo)
+    assert (
+        finding.problem == f"revision {revision} is not a full 40-character commit hash"
+    )
+
+
+def test_pinned_entry_skips_the_path_and_symbol_checks(repo: Path) -> None:
+    pinned = {"path": "src/deleted.py", "symbol": "gone", "revision": "0123456789" * 4}
+    write_page(repo, valid_meta(evidence=[pinned]))
+    assert ckp.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    "entry", [{"path": "src"}, {"path": "src", "symbol": "x"}, {"path": "."}]
+)
+def test_path_must_be_a_file(repo: Path, entry: dict[str, str]) -> None:
+    write_page(repo, valid_meta(evidence=[entry]))
+    [finding] = findings(repo)
+    assert finding.problem == f"path {entry['path']} is not a file"
+
+
+@pytest.mark.parametrize(
+    "path, normal",
+    [
+        ("./src/app.py", "src/app.py"),
+        ("src//app.py", "src/app.py"),
+        ("src/./app.py", "src/app.py"),
+        ("src/", "src"),
+    ],
+)
+def test_path_must_be_in_normal_form(repo: Path, path: str, normal: str) -> None:
+    write_page(repo, valid_meta(evidence=[{"path": path}]))
+    [finding] = findings(repo)
+    assert finding.problem == f"path {path} is not in normal form"
+    assert finding.action == f"Write it as {normal}"
+
+
+def test_superseded_by_without_a_status_names_no_status(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/domains/area/new.md"
+    write_page(repo, valid_meta(), page=other)
+    meta = valid_meta(superseded_by=other)
+    del meta["status"]
+    write_page(repo, meta)
+    assert "superseded_by is set on a page that is not superseded" in problems(repo)[1]
+
+
+def test_files_mode_checks_a_changed_page_in_full(repo: Path) -> None:
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
+        body=BODY.replace("## Rationale", "## Other"),
+    )
+    assert [f.where for f in ckp.check_files(repo, [PAGE])] == [
+        "heading ## Rationale",
+        "evidence entry 1 (path src/widget.tsx, symbol Widget.missing)",
+    ]
+
+
+def test_files_mode_checks_only_citations_into_a_changed_python_file(
+    repo: Path,
+) -> None:
+    pinned = {"path": "src/app.py", "symbol": "old", "revision": "0123456789" * 4}
+    write_page(
+        repo,
+        valid_meta(
+            evidence=[
+                {"path": "src/app.py", "symbol": "renamed_away"},
+                pinned,
+                {"path": "src/widget.tsx", "symbol": "Widget.missing"},
+            ]
+        ),
+        body="No headings.\n",
+    )
+    found = ckp.check_files(repo, ["./src/app.py"])
+    assert [(f.page, f.where) for f in found] == [
+        (PAGE, "evidence entry 1 (path src/app.py, symbol renamed_away)")
+    ]
+
+
+def test_files_mode_ignores_typescript_and_uncited_files(repo: Path) -> None:
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
+    )
+    write(repo, "src/other.py", "x = 1\n")
+    assert ckp.check_files(repo, ["src/widget.tsx", "src/other.py", "README.md"]) == []
+
+
+def test_files_mode_skips_a_broken_page_it_does_not_check_in_full(repo: Path) -> None:
+    write(repo, f"{KNOWLEDGE}/broken.md", "---\ntitle: [unclosed\n---\n")
+    write_page(repo, valid_meta())
+    assert ckp.check_files(repo, ["src/app.py"]) == []
+
+
+def test_files_mode_reports_a_finding_once(repo: Path) -> None:
+    write_page(
+        repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "renamed_away"}])
+    )
+    assert len(ckp.check_files(repo, [PAGE, "src/app.py"])) == 1
+
+
+def test_files_mode_ignores_exempt_pages(repo: Path) -> None:
+    write(repo, f"{KNOWLEDGE}/index.md", "no front matter")
+    assert ckp.check_files(repo, [f"{KNOWLEDGE}/index.md"]) == []
+
+
+def test_main_with_files_fails_on_a_broken_citation(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write_page(
-        repo,
-        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.gone"}]),
+        repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "renamed_away"}])
     )
-    write(repo, f"{KNOWLEDGE}/index.md", "index")
-    assert ckp.main(["--root", str(repo)]) == 0
+    assert ckp.main(["--root", str(repo), "--", "src/app.py"]) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith(f"WARNING {PAGE}: ")
-    assert out[-1] == "knowledge pages: 1 claim pages, 1 exempt; 0 errors, 1 warnings"
+    assert out[0].startswith(f"ERROR {PAGE}: evidence entry 1 (path src/app.py, ")
+    assert out[-1] == "knowledge pages: 1 changed files; 1 errors"
+
+
+def test_file_names_that_start_with_a_dash_are_files(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(repo, valid_meta())
+    args = ["--root", str(repo)]
+    assert ckp.main([*args, "--", "-notes.ts", "src/app.py"]) == 0
+    assert ckp.main([*args, "--changed", "--", "-notes.ts", "src/app.py"]) == 0
+    assert f"  {PAGE} (module_function)" in capsys.readouterr().out
+
+
+def test_files_mode_leaves_a_malformed_citation_to_the_page_check(repo: Path) -> None:
+    write_page(repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "a..b"}]))
+    assert ckp.check_files(repo, ["src/app.py"]) == []
+    assert len(ckp.check_files(repo, [PAGE])) == 1
