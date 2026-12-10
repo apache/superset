@@ -39,6 +39,7 @@ export default function transformProps(
     filterState,
     isRefreshing,
     inputRef,
+    ownState,
   } = chartProps;
   const newFormData = {
     ...DEFAULT_FORM_DATA,
@@ -53,6 +54,9 @@ export default function transformProps(
     setFilterActive = noOp,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+    onCascadeReinitComplete,
   } = hooks;
   const [queryData] = queriesData;
   const { colnames = [], coltypes = [], data = [] } = queryData || {};
@@ -63,6 +67,9 @@ export default function transformProps(
 
   return {
     filterState,
+    // What this filter is currently scoped by server-side, which outlives any
+    // one mount of this plugin: a search is held in the filter's data mask.
+    appliedOwnState: ownState,
     coltypeMap,
     appSection,
     width,
@@ -82,5 +89,8 @@ export default function transformProps(
     isOverflowingFilterBar: displaySettings?.isOverflowingFilterBar,
     clearAllTrigger,
     onClearAllComplete,
+    cascadeReinitPending,
+    cascadeReinitTrigger,
+    onCascadeReinitComplete,
   };
 }

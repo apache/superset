@@ -83,3 +83,20 @@ test('issues no metrics when none are selected', () => {
   }).queries;
   expect(query.metrics).toEqual([]);
 });
+
+test('does not add an unselected sort metric on a semantic view, but keeps the ordering', () => {
+  const sortMetric = {
+    expressionType: 'SIMPLE',
+    column: { column_name: 'count' },
+    aggregate: 'SUM',
+    label: 'SUM(count)',
+  };
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '1__semantic_view',
+    orderby: sortMetric,
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['left_sum', 'right_sum']);
+  expect(query.orderby).toEqual([[sortMetric, false]]);
+});

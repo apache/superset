@@ -19,7 +19,11 @@
 // Imported first: loading this before 'spec/helpers/testing-library' or
 // '@superset-ui/core' ensures mockAntdWithDesktopBreakpoint is defined
 // before anything transitively requires (and thus mocks) 'antd'.
-import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
+import {
+  enableMobileConsumptionFlag,
+  mockAntdWithDesktopBreakpoint,
+  mockMobileMatchMedia,
+} from 'spec/helpers/mobileTestUtils';
 import * as redux from 'redux';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { screen, userEvent, within, waitFor } from '@superset-ui/core/spec';
@@ -306,6 +310,13 @@ test('should render the title', () => {
   );
 });
 
+test('should render the title as a screen-reader page heading', () => {
+  setup();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
+});
+
 test('should render the editable title', () => {
   setup(editableState);
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
@@ -400,6 +411,16 @@ test('should have correct redo button structure', () => {
   expect(redoButton).toBeInTheDocument();
   expect(redo).toBeInTheDocument();
   expect(redoButton).toBeDisabled();
+});
+
+test('names the undo and redo buttons after their actions', () => {
+  setup(editableState);
+  expect(
+    screen.getByRole('button', { name: 'Undo the action' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Redo the action' }),
+  ).toBeInTheDocument();
 });
 
 test('should enable undo button when past actions exist', async () => {
@@ -594,6 +615,33 @@ test('should save', async () => {
   expect(onSave).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  [true, [{ id: 7, type: 1, label: 'viewer' }]],
+  [false, undefined],
+])(
+  'overwrite includes viewers only when ENABLE_VIEWERS is %s',
+  async (enabled, expected) => {
+    window.featureFlags = { ENABLE_VIEWERS: enabled };
+    const viewers = [{ id: 7, type: 1, label: 'viewer' }];
+    setup({
+      ...editableState,
+      dashboardInfo: { ...editableState.dashboardInfo, viewers },
+      dashboardState: {
+        ...editableState.dashboardState,
+        hasUnsavedChanges: true,
+      },
+    });
+    await userEvent.click(screen.getByText('Save'));
+    const [data] = onSave.mock.calls[onSave.mock.calls.length - 1];
+    if (expected) {
+      expect(data.viewers).toEqual(expected);
+    } else {
+      expect(data).not.toHaveProperty('viewers');
+    }
+    window.featureFlags = {};
+  },
+);
+
 test('should block saving and surface the size, limit, and config key when the layout exceeds the limit', async () => {
   const oversizedState = {
     ...editableState,
@@ -616,7 +664,7 @@ test('should block saving and surface the size, limit, and config key when the l
   await userEvent.click(screen.getByText('Save'));
   expect(onSave).not.toHaveBeenCalled();
   expect(addDangerToast).toHaveBeenCalledTimes(1);
-  const message = addDangerToast.mock.calls[0][0];
+  const [[message]] = addDangerToast.mock.calls;
   expect(message).toContain('too large to save');
   expect(message).toContain('the limit is 1');
   expect(message).toContain('SUPERSET_DASHBOARD_POSITION_DATA_LIMIT');
@@ -845,7 +893,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   post.mockRestore();
 });
 
-test('auto-refresh uses onRefresh with skipped filters and toggles refresh state', async () => {
+test('auto-refresh uses onRefresh with filters and toggles refresh state', async () => {
   jest.useFakeTimers({ advanceTimers: true });
   onRefresh.mockResolvedValue(undefined);
 
@@ -870,7 +918,15 @@ test('auto-refresh uses onRefresh with skipped filters and toggles refresh state
 
     jest.advanceTimersByTime(10000);
     await waitFor(() =>
-      expect(onRefresh).toHaveBeenCalledWith([1, 2], true, 2000, 1, true),
+      expect(onRefresh).toHaveBeenCalledWith(
+        [1, 2],
+        true,
+        2000,
+        1,
+        false,
+        false,
+        expect.any(Function),
+      ),
     );
 
     expect(fetchCharts).not.toHaveBeenCalled();
@@ -1438,7 +1494,10 @@ test('shows the localized title while it still names the current title', () => {
     },
   });
 
-  expect(screen.getByText('Tableau de bord')).toBeInTheDocument();
+  expect(screen.getAllByText('Tableau de bord').length).toBeGreaterThan(0);
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Tableau de bord' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText('Dashboard Title')).not.toBeInTheDocument();
 });
 
@@ -1454,7 +1513,9 @@ test('falls back to the canonical title once a rename outdates the translation',
     },
   });
 
-  expect(screen.getByText('Dashboard Title')).toBeInTheDocument();
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Dashboard Title' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText('Tableau de bord')).not.toBeInTheDocument();
 });
 
@@ -1470,4 +1531,91 @@ test('edits target the canonical title, not the localized one', () => {
 
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
   expect(screen.queryByDisplayValue('Tableau de bord')).not.toBeInTheDocument();
+});
+
+const cachedChartState = {
+  charts: {
+    1: {
+      chartStatus: 'rendered',
+      queriesResponse: [
+        {
+          is_cached: true,
+          cached_dttm: new Date().toISOString().split('.')[0],
+          cache_timeout: 300,
+        },
+      ],
+    },
+  },
+  dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  dashboardInfo: {
+    ...initialState.dashboardInfo,
+    metadata: { show_chart_timestamps: true },
+  },
+};
+
+test('shows cached data age when chart query timestamps are on', () => {
+  setup(cachedChartState);
+  expect(screen.getByTestId('cache-freshness-indicator')).toBeInTheDocument();
+});
+
+test('hides cached data age when chart query timestamps are off', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...initialState.dashboardInfo, metadata: {} },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when no chart is cached', () => {
+  setup({
+    ...cachedChartState,
+    charts: {
+      1: {
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { is_cached: false, cached_dttm: null, cache_timeout: 300 },
+        ],
+      },
+    },
+    dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age in edit mode', () => {
+  setup({
+    ...cachedChartState,
+    dashboardState: { ...cachedChartState.dashboardState, editMode: true },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when embedded', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...cachedChartState.dashboardInfo, userId: undefined },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age on mobile', () => {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  const restoreFlags = enableMobileConsumptionFlag();
+  try {
+    setup(cachedChartState);
+    expect(
+      screen.queryByTestId('cache-freshness-indicator'),
+    ).not.toBeInTheDocument();
+  } finally {
+    restoreFlags();
+    restoreMatchMedia();
+  }
 });

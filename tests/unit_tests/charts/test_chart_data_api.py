@@ -43,7 +43,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context_factory import QueryContextFactory
-from superset.connectors.sqla.models import SqlaTable, TableColumn
+from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
@@ -1527,6 +1527,40 @@ def test_get_data_route_passes_loaded_chart_to_data_response(
     assert mock_response.call_args.kwargs["slice_"] is chart
 
 
+@pytest.mark.parametrize("submitted_as_form", [True, False])
+def test_data_marks_form_submitted_exports_as_downloads(
+    app: SupersetApp, submitted_as_form: bool
+) -> None:
+    """
+    File exports (e.g. "Export to .JSON") post form data and are not rendered,
+    so engine fetch memory caps must not apply; JSON bodies are rendered.
+    """
+    body = {"result_format": "json", "result_type": "results"}
+    request_kwargs: dict[str, Any] = (
+        {"data": {"form_data": json.dumps(body), "expected_rows": "120000"}}
+        if submitted_as_form
+        else {"json": body}
+    )
+    api = ChartDataRestApi()
+    data = inspect.unwrap(ChartDataRestApi.data)
+
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST", **request_kwargs),
+        patch.object(
+            ChartDataRestApi, "_create_query_context_from_form"
+        ) as create_query_context,
+        patch("superset.charts.data.api.ChartDataCommand"),
+        patch.object(ChartDataRestApi, "_should_run_async", return_value=False),
+        patch.object(ChartDataRestApi, "_get_data_response"),
+    ):
+        data(api)
+
+    create_query_context.assert_called_once_with(
+        body, expected_rows=120000 if submitted_as_form else None
+    )
+    assert create_query_context.return_value.is_download is submitted_as_form
+
+
 def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     """
     A ValueError raised while loading the query context (e.g. a reversed date
@@ -1633,6 +1667,7 @@ def test_get_data_response_executes_when_not_streaming_up_front(
         app.test_request_context("/api/v1/chart/data"),
         patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
         patch.object(api, "_create_streaming_csv_response") as mock_stream,
+        patch.object(api, "_has_export_permission", return_value=True),
         patch.object(api, "_send_chart_response", return_value=sent),
     ):
         response = api._get_data_response(command, expected_rows=expected_rows)
@@ -1675,6 +1710,47 @@ def test_get_data_response_streaming_up_front_requires_export_permission(
     mock_stream.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.CSV, ChartDataResultFormat.XLSX]
+)
+def test_tree_export_requires_permission_before_querying_parents(
+    app: SupersetApp, result_format: ChartDataResultFormat
+) -> None:
+    """Reject a Tree export before executing its parent query."""
+    command = _csv_export_command(result_format, num_queries=2)
+    context = command.query_context
+    context.form_data = {
+        "viz_type": "ag-grid-table",
+        "query_mode": "tree",
+        "tree_export": {
+            "query": {
+                "post_processing": [
+                    {
+                        "operation": "tree_rows",
+                        "options": {"levels": [{"id_column": "parent_id"}]},
+                    }
+                ]
+            }
+        },
+    }
+    context.queries[1].columns = ["parent_id"]
+    context.datasource = MagicMock(spec=SqlaTable)
+    context.datasource.query.return_value = MagicMock(
+        status="failed", error_message="Parent query failed"
+    )
+    api = ChartDataRestApi()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.object(api, "_has_export_permission", return_value=False),
+    ):
+        response = api._get_data_response(command)
+
+    context.datasource.query.assert_not_called()
+    command.execute.assert_not_called()
+    assert response.status_code == 403
+
+
 def test_get_data_response_executes_multi_query_export(
     app: SupersetApp,
 ) -> None:
@@ -1691,6 +1767,7 @@ def test_get_data_response_executes_multi_query_export(
         app.test_request_context("/api/v1/chart/data"),
         patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
         patch.object(api, "_create_streaming_csv_response") as mock_stream,
+        patch.object(api, "_has_export_permission", return_value=True),
         patch.object(api, "_send_chart_response", return_value=sent),
     ):
         response = api._get_data_response(command, expected_rows=380273)
@@ -1803,3 +1880,244 @@ def test_stop_data_rejects_invalid_bodies(body: dict[str, Any]) -> None:
             status, _ = _raw_stop_data()(api)
     assert status == 400
     cancel.assert_not_called()
+
+
+# Coercing a filter value is the documented templating pattern, and the
+# ``None`` arrives whenever that filter is absent.
+UNEVALUABLE = "{{ ('abc'|int(default=none)) + 1 }}"
+
+
+def _chart_data_response(
+    app: SupersetApp,
+    session: Session,
+    query: dict[str, Any],
+    rls_clause: str | None = None,
+) -> Response:
+    """Run ``query`` against a sqlite dataset whose saved metric and saved
+    calculated column carry ``UNEVALUABLE``, and answer an exception the way
+    the app does."""
+    SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="t",
+        database=database,
+        columns=[
+            TableColumn(column_name="col_a", type="VARCHAR", groupby=True),
+            TableColumn(column_name="calc", expression=UNEVALUABLE, groupby=True),
+        ],
+        metrics=[SqlMetric(metric_name="saved", expression=f"SUM({UNEVALUABLE})")],
+    )
+    session.add(database)
+    session.add(table)
+    session.flush()
+    rls = [MagicMock(clause=rls_clause, group_key=None)] if rls_clause else []
+
+    with (
+        patch(
+            "superset.jinja_context.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch(
+            "superset.connectors.sqla.models.security_manager.get_rls_filters",
+            return_value=rls,
+        ),
+        app.test_request_context("/api/v1/chart/data"),
+    ):
+        try:
+            command = ChartDataCommand(
+                QueryContextFactory().create(
+                    datasource={"type": "table", "id": table.id},
+                    queries=[{**query, "row_limit": 10}],
+                    result_format=ChartDataResultFormat.JSON,
+                    result_type=ChartDataResultType.FULL,
+                )
+            )
+            return ChartDataRestApi()._get_data_response(command)
+        except Exception as ex:  # noqa: BLE001
+            return app.handle_user_exception(ex)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(
+            {
+                "columns": ["col_a"],
+                "metrics": [
+                    {
+                        "expressionType": "SQL",
+                        "sqlExpression": f"SUM({UNEVALUABLE})",
+                        "label": "m",
+                    }
+                ],
+            },
+            id="adhoc-metric",
+        ),
+        pytest.param({"columns": ["col_a"], "metrics": ["saved"]}, id="saved-metric"),
+        pytest.param({"columns": ["calc"], "metrics": []}, id="saved-column"),
+    ],
+)
+def test_get_data_response_reports_a_template_it_cannot_evaluate(
+    app: SupersetApp,
+    session: Session,
+    query: dict[str, Any],
+) -> None:
+    """
+    A metric or calculated column whose template cannot be evaluated is a 400
+    naming it.
+
+    Rendering used to leave the raw ``TypeError`` here, which none of the
+    chart data handlers expects, so the request ended as a 500. These handlers
+    already turn a template error into a 400 naming the expression.
+    """
+    response = _chart_data_response(app, session, query)
+
+    assert response.status_code == 400
+    assert (
+        "Jinja2 template error (TypeError)"
+        in json.loads(response.get_data(as_text=True))["message"]
+    )
+
+
+@pytest.mark.parametrize(
+    "query, rls_clause",
+    [
+        pytest.param(
+            {
+                "columns": [
+                    {
+                        "label": "c",
+                        "sqlExpression": UNEVALUABLE,
+                        "expressionType": "SQL",
+                    }
+                ],
+                "metrics": [],
+            },
+            None,
+            id="adhoc-column",
+        ),
+        pytest.param(
+            {
+                "columns": ["col_a"],
+                "metrics": [],
+                "extras": {"where": f"col_a = {UNEVALUABLE}"},
+            },
+            None,
+            id="custom-where",
+        ),
+        pytest.param(
+            {"columns": ["col_a"], "metrics": []},
+            f"col_a = {UNEVALUABLE}",
+            id="rls-clause",
+        ),
+    ],
+)
+def test_get_data_response_reports_a_template_error_like_a_macro_error(
+    app: SupersetApp,
+    session: Session,
+    query: dict[str, Any],
+    rls_clause: str | None,
+) -> None:
+    """
+    Where a clause's handler does not catch a template error, an expression
+    that cannot be evaluated reaches the app's handler as one, with the status
+    and message a failing macro already gets there, instead of a 500.
+    """
+    response = _chart_data_response(app, session, query, rls_clause)
+
+    assert response.status_code == 422
+    assert (
+        "Jinja2 template error (TypeError)"
+        in json.loads(response.get_data(as_text=True))["errors"][0]["message"]
+    )
+
+
+def test_get_data_response_handles_dbapi_error_on_connect(app: SupersetApp) -> None:
+    """
+    A raw DBAPIError raised outside query execution (e.g. while computing the cache
+    key) returns a generic 422 instead of escaping as a 500.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    from superset.databases.error_provenance import _DATABASE_ENGINE_ERROR_MARKER
+
+    error = ProgrammingError(
+        "show standard_conforming_strings", {}, Exception("secret driver detail")
+    )
+    setattr(error, _DATABASE_ENGINE_ERROR_MARKER, True)  # noqa: B010
+    command = MagicMock()
+    command.execute.side_effect = error
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        response = api._get_data_response(command)
+
+    assert response.status_code == 422
+    body = response.get_data(as_text=True)
+    assert "There was an error connecting to the database" in body
+    assert "secret driver detail" not in body
+    assert "standard_conforming_strings" not in body
+
+
+def test_get_data_response_reraises_unmarked_dbapi_error(app: SupersetApp) -> None:
+    """
+    A DBAPIError that did not come from a customer Database engine (e.g. the
+    Superset metadata DB) is not reported as a connection error to the user.
+    """
+    from sqlalchemy.exc import ProgrammingError
+
+    command = MagicMock()
+    command.execute.side_effect = ProgrammingError("select 1", {}, Exception("meta"))
+    api = ChartDataRestApi()
+
+    with app.test_request_context("/api/v1/chart/data"):
+        with pytest.raises(ProgrammingError):
+            api._get_data_response(command)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_data_logs_async_read_back_marker(
+    client: Any, full_api_access: None, marked: bool
+) -> None:
+    """
+    The async read-back sends ``async_read_back=true`` as a query arg. The real
+    POST /api/v1/chart/data route (event-log decorator included) answers it like
+    any other request and records the marker on the ``ChartDataRestApi.data``
+    row, in both the JSON record and the curated payload. An unmarked request
+    logs no marker. The query context the view builds is the same either way,
+    so the marker cannot change the query, its cache key or the response.
+    """
+    from superset.extensions import event_logger
+
+    body = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [],
+        "result_format": "json",
+        "result_type": "full",
+    }
+    url = "/api/v1/chart/data" + ("?async_read_back=true" if marked else "")
+    with (
+        patch("superset.daos.datasource.DatasourceDAO.get_datasource"),
+        patch("superset.charts.data.api.ChartDataCommand") as command,
+        patch.object(
+            ChartDataRestApi,
+            "_get_data_response",
+            return_value=Response("{}", status=200, mimetype="application/json"),
+        ),
+        patch.object(event_logger, "log") as log,
+    ):
+        response = client.post(url, json=body)
+
+    assert response.status_code == 200
+    query_context = command.call_args.args[0]
+    assert query_context.queries == []
+    assert query_context.force is False
+
+    log_kwargs = log.call_args.kwargs
+    assert log.call_args.args[1] == "ChartDataRestApi.data"
+    if marked:
+        assert log_kwargs["records"][0]["async_read_back"] == "true"
+        assert log_kwargs["curated_payload"]["async_read_back"] == "true"
+    else:
+        assert "async_read_back" not in log_kwargs["records"][0]
+        assert "async_read_back" not in log_kwargs["curated_payload"]
