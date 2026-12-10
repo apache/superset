@@ -291,28 +291,36 @@ class FolderSchema(Schema):
             raise ValidationError("If 'name' is present, 'children' must be present.")
 
 
+class DatasetBulkCreateTableSchema(Schema):
+    """Identify one physical table or view for bulk registration."""
+
+    schema = fields.String(allow_none=True, validate=Length(max=250))
+    table_name = fields.String(required=True, validate=Length(min=1, max=250))
+
+
 class DatasetBulkCreateSchema(Schema):
     """Register a bounded selection of physical tables or views."""
 
     database = fields.Integer(required=True, validate=Range(min=1))
     catalog = fields.String(allow_none=True, validate=Length(max=250))
-    schema = fields.String(allow_none=True, validate=Length(max=250))
     tables = fields.List(
-        fields.String(validate=Length(min=1, max=250)),
+        fields.Nested(DatasetBulkCreateTableSchema),
         required=True,
         validate=Length(min=1, max=100),
     )
 
     @validates_schema
     def validate_unique_tables(self, data: dict[str, Any], **kwargs: Any) -> None:
-        """Reject repeated table names within a selection."""
-        if len(data["tables"]) != len(set(data["tables"])):
+        """Reject repeated (schema, table_name) pairs within a selection."""
+        keys = [(item.get("schema"), item["table_name"]) for item in data["tables"]]
+        if len(keys) != len(set(keys)):
             raise ValidationError(_("Select each table only once."), "tables")
 
 
 class DatasetBulkCreateResultSchema(Schema):
     """Outcome for one table in a bulk registration request."""
 
+    schema = fields.String(allow_none=True)
     table_name = fields.String()
     status = fields.String(validate=OneOf(["created", "skipped", "failed"]))
     uuid = fields.UUID(allow_none=True)

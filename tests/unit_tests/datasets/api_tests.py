@@ -994,6 +994,7 @@ def test_bulk_create_datasets_success(
     """POST /api/v1/dataset/bulk returns 200 with per-table results."""
     expected_results = [
         {
+            "schema": "public",
             "table_name": "orders",
             "status": "created",
             "uuid": "00000000-0000-0000-0000-000000000001",
@@ -1005,7 +1006,7 @@ def test_bulk_create_datasets_success(
 
     response = client.post(
         "/api/v1/dataset/bulk",
-        json={"database": 1, "schema": "public", "tables": ["orders"]},
+        json={"database": 1, "tables": [{"schema": "public", "table_name": "orders"}]},
     )
 
     assert response.status_code == 200
@@ -1042,7 +1043,7 @@ def test_bulk_create_datasets_propagates_oauth2_redirect(
 
     response = client.post(
         "/api/v1/dataset/bulk",
-        json={"database": 1, "tables": ["orders"]},
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
     )
 
     assert response.status_code == 403
@@ -1062,7 +1063,7 @@ def test_bulk_create_datasets_unexpected_error_returns_500(
 
     response = client.post(
         "/api/v1/dataset/bulk",
-        json={"database": 1, "tables": ["orders"]},
+        json={"database": 1, "tables": [{"table_name": "orders"}]},
     )
 
     assert response.status_code == 500

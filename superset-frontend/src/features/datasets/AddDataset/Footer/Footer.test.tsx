@@ -256,14 +256,22 @@ test('submits one bulk request and shows mixed results without opening a chart',
   mockHistoryPush.mockClear();
   fetchMock.post('glob:*/api/v1/dataset/bulk', {
     results: [
-      { table_name: 'customers', status: 'created', uuid: 'uuid', message: '' },
       {
+        schema: 'public',
+        table_name: 'customers',
+        status: 'created',
+        uuid: 'uuid',
+        message: '',
+      },
+      {
+        schema: 'public',
         table_name: 'orders',
         status: 'skipped',
         uuid: null,
         message: 'Dataset already exists.',
       },
       {
+        schema: 'public',
         table_name: 'products',
         status: 'failed',
         uuid: null,
@@ -296,8 +304,11 @@ test('submits one bulk request and shows mixed results without opening a chart',
   const call = fetchMock.callHistory.lastCall('glob:*/api/v1/dataset/bulk');
   expect(JSON.parse(String(call?.options.body))).toEqual({
     database: '1',
-    schema: 'public',
-    tables: ['customers', 'orders', 'products'],
+    tables: [
+      { schema: 'public', table_name: 'customers' },
+      { schema: 'public', table_name: 'orders' },
+      { schema: 'public', table_name: 'products' },
+    ],
   });
   await userEvent.click(screen.getByRole('button', { name: 'View datasets' }));
   expect(mockHistoryPush).toHaveBeenCalledWith('/tablemodelview/list/');
@@ -326,22 +337,23 @@ test('disables bulk registration when more than 100 tables are selected', () => 
 test('registers identically named tables in separate schemas and preserves partial failures', async () => {
   mockHistoryPush.mockClear();
   const onRegistered = jest.fn();
-  fetchMock.post('glob:*/api/v1/dataset/bulk', call => {
-    const { schema } = JSON.parse(String(call.options.body)) as {
-      schema: string;
-    };
-    return schema === 'public'
-      ? {
-          results: [
-            {
-              table_name: 'orders',
-              status: 'created',
-              uuid: 'uuid',
-              message: '',
-            },
-          ],
-        }
-      : { status: 403, body: { message: 'Forbidden' } };
+  fetchMock.post('glob:*/api/v1/dataset/bulk', {
+    results: [
+      {
+        schema: 'public',
+        table_name: 'orders',
+        status: 'created',
+        uuid: 'uuid',
+        message: '',
+      },
+      {
+        schema: 'sales',
+        table_name: 'orders',
+        status: 'failed',
+        uuid: null,
+        message: 'Access denied',
+      },
+    ],
   });
   render(
     <Footer
@@ -366,12 +378,10 @@ test('registers identically named tables in separate schemas and preserves parti
   );
   expect(screen.getByText('public')).toBeVisible();
   expect(screen.getByText('sales')).toBeVisible();
-  expect(
-    screen.getByText('Request failed. Check the dataset list before retrying.'),
-  ).toBeVisible();
+  expect(screen.getByText('Access denied')).toBeVisible();
   expect(
     fetchMock.callHistory.calls('glob:*/api/v1/dataset/bulk'),
-  ).toHaveLength(2);
+  ).toHaveLength(1);
   expect(onRegistered).toHaveBeenCalledTimes(1);
   expect(mockHistoryPush).not.toHaveBeenCalled();
   fetchMock.removeRoutes().clearHistory();
@@ -381,14 +391,22 @@ test('prunes created and skipped tables while keeping failed tables selected', a
   const onUpdateSelectedTables = jest.fn();
   fetchMock.post('glob:*/api/v1/dataset/bulk', {
     results: [
-      { table_name: 'customers', status: 'created', uuid: 'uuid', message: '' },
       {
+        schema: 'public',
+        table_name: 'customers',
+        status: 'created',
+        uuid: 'uuid',
+        message: '',
+      },
+      {
+        schema: 'public',
         table_name: 'orders',
         status: 'skipped',
         uuid: null,
         message: 'Dataset already exists.',
       },
       {
+        schema: 'public',
         table_name: 'products',
         status: 'failed',
         uuid: null,
@@ -493,12 +511,14 @@ test('does not restore stale failed references if the database changes mid-reque
   resolveRequest({
     results: [
       {
+        schema: 'public',
         table_name: 'customers',
         status: 'failed',
         uuid: null,
         message: 'Failed',
       },
       {
+        schema: 'public',
         table_name: 'orders',
         status: 'failed',
         uuid: null,
@@ -552,12 +572,14 @@ test('preserves empty-string schema on bulk save when schemas are supported', as
   fetchMock.post('glob:*/api/v1/dataset/bulk', {
     results: [
       {
+        schema: '',
         table_name: 'customers',
         status: 'created',
         uuid: 'u1',
         message: '',
       },
       {
+        schema: '',
         table_name: 'orders',
         status: 'created',
         uuid: 'u2',
@@ -596,8 +618,10 @@ test('preserves empty-string schema on bulk save when schemas are supported', as
   const call = fetchMock.callHistory.lastCall('glob:*/api/v1/dataset/bulk');
   expect(JSON.parse(String(call?.options.body))).toEqual({
     database: '1',
-    schema: '',
-    tables: ['customers', 'orders'],
+    tables: [
+      { schema: '', table_name: 'customers' },
+      { schema: '', table_name: 'orders' },
+    ],
   });
   fetchMock.removeRoutes().clearHistory();
 });

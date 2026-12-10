@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 class DatasetRegistrationResult(TypedDict):
     """Serializable result for a single selected table."""
 
+    schema: str | None
     table_name: str
     status: Literal["created", "skipped", "failed"]
     uuid: str | None
@@ -56,8 +57,11 @@ class BulkCreateDatasetsCommand(BaseCommand):
         """Reuse single-dataset authorization, metadata loading, and transactions."""
         self.validate()
         results: list[DatasetRegistrationResult] = []
-        for table_name in self._properties["tables"]:
+        for item in self._properties["tables"]:
+            schema = item.get("schema")
+            table_name = item["table_name"]
             result: DatasetRegistrationResult = {
+                "schema": schema,
                 "table_name": table_name,
                 "status": "failed",
                 "uuid": None,
@@ -70,7 +74,7 @@ class BulkCreateDatasetsCommand(BaseCommand):
                     {
                         "database": self._properties["database"],
                         "catalog": self._properties.get("catalog"),
-                        "schema": self._properties.get("schema"),
+                        "schema": schema,
                         "table_name": table_name,
                     }
                 ).run()

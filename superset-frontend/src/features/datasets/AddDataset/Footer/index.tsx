@@ -199,67 +199,53 @@ function Footer({
     setOauthError(null);
     setBulkLoading(true);
     onBusyChange?.(true);
-    const results: RegistrationResult[] = [];
-    const processedKeys = new Set<string>();
+    let results: RegistrationResult[] = [];
     let oauthRedirectError: SupersetError | null = null;
-    const groups = new Map<string, string[]>();
-    selectedTables.forEach(({ schema, table_name }) => {
-      groups.set(schema, [...(groups.get(schema) ?? []), table_name]);
-    });
     try {
-      for (const [schema, tables] of groups) {
-        try {
-          // Each schema uses the existing bulk API, which commits per table.
-          // eslint-disable-next-line no-await-in-loop
-          const { json } = await SupersetClient.post({
-            endpoint: '/api/v1/dataset/bulk',
-            jsonPayload: {
-              database: datasetObject.db.id,
-              catalog: datasetObject.catalog,
+      try {
+        const { json } = await SupersetClient.post({
+          endpoint: '/api/v1/dataset/bulk',
+          jsonPayload: {
+            database: datasetObject.db.id,
+            catalog: datasetObject.catalog,
+            tables: selectedTables.map(({ schema, table_name }) => ({
               schema:
                 datasetObject.db.supports_schemas === false
                   ? schema || null
                   : schema,
-              tables,
-            },
-          });
-          tables.forEach(table_name =>
-            processedKeys.add(tableReferenceKey({ schema, table_name })),
-          );
-          results.push(
-            ...(json.results as RegistrationResult[]).map(result => ({
-              ...result,
-              schema,
-            })),
-          );
-        } catch (err) {
-          // eslint-disable-next-line no-await-in-loop
-          const parsedError = await getClientErrorObject(err);
-          const firstError = parsedError.errors?.[0];
-          if (firstError?.error_type === ErrorTypeEnum.OAUTH2_REDIRECT) {
-            oauthRedirectError = firstError;
-            break;
-          }
-          tables.forEach(table_name =>
-            processedKeys.add(tableReferenceKey({ schema, table_name })),
-          );
-          results.push(
-            ...tables.map(table_name => ({
-              schema,
               table_name,
-              status: 'failed' as const,
-              uuid: null,
-              message: t(
-                'Request failed. Check the dataset list before retrying.',
-              ),
             })),
-          );
+          },
+        });
+        results = (json.results as RegistrationResult[]).map(result => ({
+          ...result,
+          schema: result.schema ?? '',
+        }));
+      } catch (err) {
+        const parsedError = await getClientErrorObject(err);
+        const firstError = parsedError.errors?.[0];
+        if (firstError?.error_type === ErrorTypeEnum.OAUTH2_REDIRECT) {
+          oauthRedirectError = firstError;
+        } else {
+          results = selectedTables.map(({ schema, table_name }) => ({
+            schema,
+            table_name,
+            status: 'failed' as const,
+            uuid: null,
+            message: t(
+              'Request failed. Check the dataset list before retrying.',
+            ),
+          }));
         }
       }
       const isSameSource =
         activeSourceRef.current.dbId === requestSource.dbId &&
         activeSourceRef.current.catalog === requestSource.catalog;
       if (!isSameSource) {
+        return;
+      }
+      if (oauthRedirectError) {
+        setOauthError(oauthRedirectError);
         return;
       }
       const failedKeys = new Set(
@@ -272,20 +258,6 @@ function Footer({
             }),
           ),
       );
-      if (oauthRedirectError) {
-        setOauthError(oauthRedirectError);
-        if (results.length > 0) {
-          setBulkResults(results);
-          onUpdateSelectedTables?.(
-            activeSelectedTablesRef.current.filter(table => {
-              const key = tableReferenceKey(table);
-              return !processedKeys.has(key) || failedKeys.has(key);
-            }),
-          );
-          onRegistered?.();
-        }
-        return;
-      }
       setBulkResults(results);
       onUpdateSelectedTables?.(
         activeSelectedTablesRef.current.filter(table =>

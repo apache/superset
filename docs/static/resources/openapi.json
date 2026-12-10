@@ -6762,6 +6762,10 @@
           "message": {
             "type": "string"
           },
+          "schema": {
+            "nullable": true,
+            "type": "string"
+          },
           "status": {
             "enum": [
               "created",
@@ -6792,16 +6796,9 @@
             "minimum": 1,
             "type": "integer"
           },
-          "schema": {
-            "maxLength": 250,
-            "nullable": true,
-            "type": "string"
-          },
           "tables": {
             "items": {
-              "maxLength": 250,
-              "minLength": 1,
-              "type": "string"
+              "$ref": "#/components/schemas/DatasetBulkCreateTableSchema"
             },
             "maxItems": 100,
             "minItems": 1,
@@ -6811,6 +6808,24 @@
         "required": [
           "database",
           "tables"
+        ],
+        "type": "object"
+      },
+      "DatasetBulkCreateTableSchema": {
+        "properties": {
+          "schema": {
+            "maxLength": 250,
+            "nullable": true,
+            "type": "string"
+          },
+          "table_name": {
+            "maxLength": 250,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_name"
         ],
         "type": "object"
       },

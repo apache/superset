@@ -34,9 +34,19 @@ from superset.sql.parse import Table
 
 @pytest.mark.parametrize(
     "tables",
-    [[], [""], ["a", "a"], [str(i) for i in range(101)]],
+    [
+        [],
+        [{"table_name": ""}],
+        [
+            {"schema": "public", "table_name": "a"},
+            {"schema": "public", "table_name": "a"},
+        ],
+        [{"table_name": str(i)} for i in range(101)],
+    ],
 )
-def test_bulk_registration_rejects_invalid_selections(tables: list[str]) -> None:
+def test_bulk_registration_rejects_invalid_selections(
+    tables: list[dict[str, str | None]],
+) -> None:
     """Reject empty, duplicated, or oversized batches before starting work."""
     with pytest.raises(ValidationError):
         DatasetBulkCreateSchema().load({"database": 1, "tables": tables})
@@ -53,7 +63,7 @@ def test_bulk_registration_handles_mixed_results() -> None:
             DatasetInvalidError(exceptions=[existing]),
             DatasetInvalidError(exceptions=[existing, denied]),
             DatasetInvalidError(
-                exceptions=[TableNotFoundValidationError(Table("missing", "public"))]
+                exceptions=[TableNotFoundValidationError(Table("missing", "sales"))]
             ),
             Mock(uuid=uuid4()),
         ]
@@ -61,8 +71,13 @@ def test_bulk_registration_handles_mixed_results() -> None:
             {
                 "database": 1,
                 "catalog": "warehouse",
-                "schema": "public",
-                "tables": ["new", "existing", "denied", "missing", "last"],
+                "tables": [
+                    {"schema": "public", "table_name": "new"},
+                    {"schema": "public", "table_name": "existing"},
+                    {"schema": "public", "table_name": "denied"},
+                    {"schema": "sales", "table_name": "missing"},
+                    {"schema": "sales", "table_name": "new"},
+                ],
             }
         ).run()
 
@@ -73,13 +88,21 @@ def test_bulk_registration_handles_mixed_results() -> None:
         "failed",
         "created",
     ]
+    assert results[0]["schema"] == "public"
     assert results[0]["uuid"] == str(created_uuid)
     assert "Access denied" in results[2]["message"]
     assert results[1]["uuid"] is None
+    assert results[4]["schema"] == "sales"
     assert create.call_args_list[0].args[0] == {
         "database": 1,
         "catalog": "warehouse",
         "schema": "public",
+        "table_name": "new",
+    }
+    assert create.call_args_list[4].args[0] == {
+        "database": 1,
+        "catalog": "warehouse",
+        "schema": "sales",
         "table_name": "new",
     }
 
@@ -92,7 +115,10 @@ def test_bulk_registration_does_not_expose_internal_errors() -> None:
             Mock(uuid=uuid4()),
         ]
         results = BulkCreateDatasetsCommand(
-            {"database": 1, "tables": ["bad", "good"]}
+            {
+                "database": 1,
+                "tables": [{"table_name": "bad"}, {"table_name": "good"}],
+            }
         ).run()
     assert [result["status"] for result in results] == ["failed", "created"]
     assert "private" not in results[0]["message"]
@@ -113,7 +139,14 @@ def test_bulk_registration_commits_each_table_independently() -> None:
         patch("superset.db.session") as session,
     ):
         results = BulkCreateDatasetsCommand(
-            {"database": 1, "tables": ["first", "bad", "last"]}
+            {
+                "database": 1,
+                "tables": [
+                    {"table_name": "first"},
+                    {"table_name": "bad"},
+                    {"table_name": "last"},
+                ],
+            }
         ).run()
         assert session.commit.call_count == 2
         assert session.rollback.call_count == 1
@@ -132,7 +165,9 @@ def test_bulk_registration_propagates_oauth2_redirect_error() -> None:
     with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
         create.return_value.run.side_effect = oauth_error
         with pytest.raises(OAuth2RedirectError) as exc_info:
-            BulkCreateDatasetsCommand({"database": 1, "tables": ["orders"]}).run()
+            BulkCreateDatasetsCommand(
+                {"database": 1, "tables": [{"table_name": "orders"}]}
+            ).run()
 
     assert exc_info.value is oauth_error
 
@@ -145,11 +180,12 @@ def test_bulk_registration_surfaces_soft_deleted_twin_message() -> None:
     with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
         create.return_value.run.side_effect = twin_error
         results = BulkCreateDatasetsCommand(
-            {"database": 1, "tables": ["archived_orders"]}
+            {"database": 1, "tables": [{"table_name": "archived_orders"}]}
         ).run()
 
     assert results == [
         {
+            "schema": None,
             "table_name": "archived_orders",
             "status": "failed",
             "uuid": None,
