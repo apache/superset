@@ -33,4 +33,14 @@ export interface PluginFilterHooks {
   setHoveredFilter: () => void;
   unsetHoveredFilter: () => void;
   setFilterActive: (isActive: boolean) => void;
+  // A parent filter's value changed, so this filter's selection no longer
+  // belongs to the scope it was made in and a re-initialization is waiting on
+  // it. While this is set the data on hand may still be the previous scope's,
+  // so a plugin must not initialize itself from it.
+  cascadeReinitPending?: number;
+  // ...and the data that re-initialization needs has arrived: resolve whatever
+  // default this filter has against the options or domain it now holds, which
+  // it can take at face value, and report back once a value has settled.
+  cascadeReinitTrigger?: number;
+  onCascadeReinitComplete?: (filterId: string) => void;
 }
