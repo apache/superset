@@ -696,7 +696,7 @@ test('breadcrumb items keep the same DOM node across re-renders', async () => {
 
   const breadcrumbItems = screen.getAllByTestId('drill-by-breadcrumb-item');
   expect(breadcrumbItems).toHaveLength(2);
-  const firstBreadcrumb = breadcrumbItems[0];
+  const [firstBreadcrumb] = breadcrumbItems;
 
   // Switch the display mode to force a re-render of the modal.
   const tableRadio = screen.getByRole('radio', { name: /table/i });
