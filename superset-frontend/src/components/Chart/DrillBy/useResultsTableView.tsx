@@ -38,6 +38,8 @@ export const useResultsTableView = (
   onDownloadCSV?: () => void,
   onDownloadXLSX?: () => void,
   onReload?: () => void,
+  // Maps column and metric names to the dataset's labels (verbose names)
+  columnDisplayNames?: Record<string, string>,
 ) => {
   if (!isDefined(chartDataResult)) {
     return <div />;
@@ -56,6 +58,7 @@ export const useResultsTableView = (
           onDownloadCSV={onDownloadCSV}
           onDownloadXLSX={onDownloadXLSX}
           onReload={onReload}
+          columnDisplayNames={columnDisplayNames}
         />
       </ResultContainer>
     );
@@ -79,6 +82,7 @@ export const useResultsTableView = (
               onDownloadCSV={onDownloadCSV}
               onDownloadXLSX={onDownloadXLSX}
               onReload={onReload}
+              columnDisplayNames={columnDisplayNames}
             />
           </ResultContainer>
         ),

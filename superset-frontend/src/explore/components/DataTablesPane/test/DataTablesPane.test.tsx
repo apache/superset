@@ -324,3 +324,72 @@ test('Should handle column label rendering and clean up headers properly via hoo
 
   fetchMock.clearHistory().removeRoutes();
 });
+
+const verboseMapDatasource = {
+  verbose_map: {
+    state: 'State Name',
+    sum__num: 'Total Births',
+  },
+};
+
+test('Results pane shows dataset labels when reusing the chart response', async () => {
+  const props = createDataTablesPaneProps(112);
+  render(
+    <DataTablesPane
+      {...props}
+      datasource={{ ...props.datasource, ...verboseMapDatasource }}
+      queriesResponse={[
+        {
+          colnames: ['state', 'sum__num'],
+          coltypes: [1, 0],
+          data: [{ state: 'CA', sum__num: 100 }],
+          rowcount: 1,
+        },
+      ]}
+    />,
+    { useRedux: true },
+  );
+  await userEvent.click(screen.getByText('Results'));
+
+  expect(await screen.findByText('State Name')).toBeVisible();
+  expect(screen.getByText('Total Births')).toBeVisible();
+  expect(screen.queryByText('sum__num')).not.toBeInTheDocument();
+});
+
+test('Results pane keeps dataset labels on a cache hit', async () => {
+  const endpoint =
+    'glob:*/api/v1/chart/data?form_data=%7B%22slice_id%22%3A113%7D';
+  fetchMock.post(endpoint, {
+    result: [
+      {
+        colnames: ['state', 'sum__num'],
+        coltypes: [1, 0],
+        data: [{ state: 'CA', sum__num: 100 }],
+        rowcount: 1,
+        sql_rowcount: 1,
+      },
+    ],
+  });
+
+  const props = createDataTablesPaneProps(113);
+  render(
+    <DataTablesPane
+      {...props}
+      datasource={{ ...props.datasource, ...verboseMapDatasource }}
+    />,
+    { useRedux: true },
+  );
+  await userEvent.click(screen.getByText('Results'));
+  expect(await screen.findByText('Total Births')).toBeVisible();
+
+  // Collapsing and reopening the panel re-runs the results request, which is
+  // served from the pane's cache rather than the API.
+  await userEvent.click(screen.getByLabelText('Collapse data panel'));
+  await userEvent.click(screen.getByLabelText('Expand data panel'));
+
+  expect(await screen.findByText('Total Births')).toBeVisible();
+  expect(screen.getByText('State Name')).toBeVisible();
+  expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(1);
+
+  fetchMock.clearHistory().removeRoutes();
+});

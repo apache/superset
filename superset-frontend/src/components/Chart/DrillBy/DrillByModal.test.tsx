@@ -848,6 +848,29 @@ test('should render data in table view', async () => {
   });
 });
 
+test('table view shows the dataset labels for columns and metrics', async () => {
+  mockLargeChartDataset();
+  await renderModal({
+    column: { column_name: 'state', verbose_name: 'State Name' },
+    dataset: {
+      ...dataset,
+      verbose_map: { state: 'State Name', sum__num: 'Total Births' },
+    },
+    drillByConfig: {
+      filters: [{ col: 'gender', op: '==', val: 'boy' }],
+      groupbyFieldName: 'groupby',
+    },
+  });
+
+  const tableRadio = await screen.findByRole('radio', { name: /table/i });
+  await userEvent.click(tableRadio.closest('label') ?? tableRadio);
+
+  const table = await screen.findByTestId('drill-by-results-table');
+  expect(await within(table).findByText('Total Births')).toBeInTheDocument();
+  expect(within(table).getByText('State Name')).toBeInTheDocument();
+  expect(within(table).queryByText('sum__num')).not.toBeInTheDocument();
+});
+
 test('should maintain table state when switching between Chart and Table views', async () => {
   mockLargeChartDataset();
   await renderModal({
