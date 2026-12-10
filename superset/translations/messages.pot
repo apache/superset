@@ -158,6 +158,13 @@ msgstr ""
 msgid "2 (smoother)"
 msgstr ""
 
+msgid "A custom EVENT_LOGGER is in use; the logs table may not have chart data events."
+msgstr ""
+
+#, python-format
+msgid "A window has more than %(n)s log rows; use a shorter one."
+msgstr ""
+
 msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
 msgstr ""
 
@@ -252,6 +259,10 @@ msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
 msgstr ""
 
 #, python-format
+msgid "Data served from the cache is at most %(s)s seconds old, by construction of cache_timeout %(t)s."
+msgstr ""
+
+#, python-format
 msgid "Data served from the cache is at most %s seconds old, by construction of cache_timeout %s."
 msgstr ""
 
@@ -285,6 +296,10 @@ msgid "Export for review"
 msgstr ""
 
 msgid "Fetch mode with NullCache: refreshes always query."
+msgstr ""
+
+#, python-format
+msgid "Fewer than %(n)s requests with a known hit or miss."
 msgstr ""
 
 #, python-format
@@ -339,6 +354,9 @@ msgstr ""
 msgid "No cache uses SupersetMetastoreCache."
 msgstr ""
 
+msgid "No chart data events; the logs table may be empty or pruned."
+msgstr ""
+
 msgid "No chart, dataset or database sets 0 or -1."
 msgstr ""
 
@@ -357,6 +375,10 @@ msgid "Not enough evidence of a change: the interval includes 0."
 msgstr ""
 
 msgid "Older doctor changes may be missing: the log scan is capped."
+msgstr ""
+
+#, python-format
+msgid "Only %(n)s log ids are read on each side of the change, and a window reaches past them; use a shorter one."
 msgstr ""
 
 #, python-format
@@ -445,6 +467,12 @@ msgid "Violin"
 msgstr ""
 
 msgid "Violin style"
+msgstr ""
+
+msgid "query_ms is the time Superset spent fetching data, not warehouse time."
+msgstr ""
+
+msgid "since is not past"
 msgstr ""
 
 #, python-format

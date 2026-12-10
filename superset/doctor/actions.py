@@ -516,8 +516,12 @@ def _max_age(timeout: Any) -> tuple[int | None, list[str]]:
             timeout, current_app.config.get("GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL", 0)
         )
     return max_age_s, [
-        f"Data served from the cache is at most {max_age_s} seconds old, by "
-        f"construction of cache_timeout {timeout}."
+        _(
+            "Data served from the cache is at most %(s)s seconds old, by "
+            "construction of cache_timeout %(t)s.",
+            s=max_age_s,
+            t=timeout,
+        )
     ]
 
 
@@ -565,15 +569,19 @@ def measure(
     # At least 1, so a window with no known hit or miss is never compared.
     min_samples = max(1, threshold("measure_min_samples", MIN_SAMPLES))
     notes = [
-        "query_ms is the time Superset spent fetching data, not warehouse time.",
-        "Before and after are adjacent windows of the same length, so a "
-        "difference in time of day or day of week between them can show as a "
-        "change.",
+        _("query_ms is the time Superset spent fetching data, not warehouse time."),
+        _(
+            "Before and after are adjacent windows of the same length, so a "
+            "difference in time of day or day of week between them can show as a "
+            "change."
+        ),
     ]
     if not isinstance(event_logger, DBEventLogger):
         notes.append(
-            "A custom EVENT_LOGGER is in use; the logs table may not have chart "
-            "data events."
+            _(
+                "A custom EVENT_LOGGER is in use; the logs table may not have "
+                "chart data events."
+            )
         )
     max_age_s, age_notes = _max_age(obj.cache_timeout)
     notes += age_notes
@@ -588,7 +596,7 @@ def measure(
     if now - since > MAX_WINDOW:
         raise ActionError(_("since is more than %(d)s days ago.", d=MAX_WINDOW.days))
     if since >= now:
-        return {**result, "status": "not_enough_data", "reason": "since is not past"}
+        return {**result, "status": "not_enough_data", "reason": _("since is not past")}
 
     cap = threshold("scan_cap", SCAN_CAP)
     newest = scan_range()
@@ -611,16 +619,19 @@ def measure(
     result.update(before=before, after=after)
 
     if before["truncated"] or after["truncated"]:
-        reason = f"A window has more than {ROW_LIMIT} log rows; use a shorter one."
+        reason = _(
+            "A window has more than %(n)s log rows; use a shorter one.", n=ROW_LIMIT
+        )
     elif before["scan_capped"] or after["scan_capped"]:
-        reason = (
-            f"Only {cap} log ids are read on each side of the change, and a "
-            "window reaches past them; use a shorter one."
+        reason = _(
+            "Only %(n)s log ids are read on each side of the change, and a "
+            "window reaches past them; use a shorter one.",
+            n=cap,
         )
     elif not before["requests"] and not after["requests"]:
-        reason = "No chart data events; the logs table may be empty or pruned."
+        reason = _("No chart data events; the logs table may be empty or pruned.")
     elif min(w["hits"] + w["misses"] for w in (before, after)) < min_samples:
-        reason = f"Fewer than {min_samples} requests with a known hit or miss."
+        reason = _("Fewer than %(n)s requests with a known hit or miss.", n=min_samples)
     else:
         before_ms, after_ms = before["miss_query_ms_p50"], after["miss_query_ms_p50"]
         return {
