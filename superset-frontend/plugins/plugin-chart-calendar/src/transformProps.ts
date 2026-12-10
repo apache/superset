@@ -78,7 +78,8 @@ export default function transformProps(chartProps: ChartProps) {
     setDataMask: hooks.setDataMask,
     filterState,
     emitCrossFilters,
-    temporalColumn: formData.granularitySqla,
+    temporalColumn:
+      formData.extraFormData?.granularity_sqla ?? formData.granularitySqla,
     height,
     data,
     cellPadding,

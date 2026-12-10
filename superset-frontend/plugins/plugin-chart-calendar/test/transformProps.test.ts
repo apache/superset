@@ -105,3 +105,26 @@ test('forwards dashboard cross-filter hooks, temporal column, and selection', ()
   expect(result.emitCrossFilters).toBe(true);
   expect(result.temporalColumn).toBe('event_time');
 });
+
+test.each([
+  ['dashboard override', { granularity_sqla: 'updated_at' }, 'updated_at'],
+  ['no dashboard filters', undefined, 'created_at'],
+  ['unrelated dashboard filter', { time_range: 'Last year' }, 'created_at'],
+])(
+  'uses the effective temporal column with %s',
+  (_, extraFormData, expected) => {
+    const result = transformProps(
+      new ChartProps({
+        ...baseChartProps,
+        formData: {
+          ...formData,
+          granularity_sqla: 'created_at',
+          extra_form_data: extraFormData,
+        },
+        queriesData: [{ data: {} }],
+      }),
+    );
+
+    expect(result.temporalColumn).toBe(expected);
+  },
+);
