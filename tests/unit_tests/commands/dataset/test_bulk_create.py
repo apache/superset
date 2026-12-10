@@ -135,3 +135,24 @@ def test_bulk_registration_propagates_oauth2_redirect_error() -> None:
             BulkCreateDatasetsCommand({"database": 1, "tables": ["orders"]}).run()
 
     assert exc_info.value is oauth_error
+
+
+def test_bulk_registration_surfaces_soft_deleted_twin_message() -> None:
+    """Surface restore-or-delete guidance when a soft-deleted twin dataset exists."""
+    from superset.commands.dataset.exceptions import DatasetSoftDeletedTwinExistsError
+
+    twin_error = DatasetSoftDeletedTwinExistsError(table_name="archived_orders")
+    with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
+        create.return_value.run.side_effect = twin_error
+        results = BulkCreateDatasetsCommand(
+            {"database": 1, "tables": ["archived_orders"]}
+        ).run()
+
+    assert results == [
+        {
+            "table_name": "archived_orders",
+            "status": "failed",
+            "uuid": None,
+            "message": str(twin_error.message),
+        }
+    ]

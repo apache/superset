@@ -23,7 +23,10 @@ from flask_babel import gettext as _
 
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.create import CreateDatasetCommand
-from superset.commands.dataset.exceptions import DatasetInvalidError
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetSoftDeletedTwinExistsError,
+)
 from superset.datasets.schemas import DatasetBulkCreateSchema
 from superset.exceptions import OAuth2RedirectError
 
@@ -87,6 +90,8 @@ class BulkCreateDatasetsCommand(BaseCommand):
                             messages if isinstance(messages, list) else [messages]
                         )
                     )
+            except DatasetSoftDeletedTwinExistsError as ex:
+                result["message"] = str(ex.message)
             except OAuth2RedirectError:
                 # Propagate OAuth2RedirectError with its url and tab_id so the
                 # client can initiate the OAuth2 authentication flow.
