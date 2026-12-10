@@ -17908,7 +17908,7 @@ msgstr ""
 msgid "Trigger now"
 msgstr ""
 
-msgid "Trigger only when the comparison is met for this many runs in a row."
+msgid "Trigger only when the comparison is met for this many runs in a row. Only successful runs are counted."
 msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
