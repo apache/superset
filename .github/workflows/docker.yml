@@ -14,10 +14,17 @@ permissions:
   pull-requests: read
 
 # A newer push to a PR replaces that PR's queued or running build. Pushes to
-# master and release branches get their own group (run_id), so every commit
-# there still gets its images; the job-level groups below handle those.
+# master and release branches share one group per branch without cancelling:
+# the running run always finishes, and GitHub keeps only the newest pending
+# run, so commits that merged while the queue was backed up collapse into one
+# run. Only a branch's tip is ever published (see check-freshness and the
+# publish guards), so a replaced run loses no image.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered. A run that skips its build
+# because its commit was superseded cancels itself (cancel-if-superseded), so
+# the next run doesn't count it as having built anything.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -26,6 +33,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # since-last-run lists this workflow's earlier runs.
+      actions: read
       pull-requests: read
     outputs:
       python: ${{ steps.check.outputs.python }}
@@ -41,6 +50,10 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose runs were replaced or superseded (see
+          # concurrency): a code commit followed closely by a docs-only one
+          # still gets its image from the docs-only commit's run.
+          since-last-run: true
 
   # Master (and each release branch) gets frequent, sometimes bursty pushes,
   # and docker-build's per-preset concurrency groups below are keyed on the
@@ -54,7 +67,9 @@ jobs:
   # Deliberately outside any concurrency group so it runs immediately for
   # every trigger without blocking or being blocked by anything. Mirrors
   # check-freshness in superset-docs-deploy.yml, which hit the same
-  # cancelled-vs-skipped problem first.
+  # cancelled-vs-skipped problem first. A push run it finds stale is then
+  # cancelled by cancel-if-superseded, so the next run's change detection
+  # still covers this commit.
   check-freshness:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -533,6 +548,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    # Only a leg whose publish guard skipped it writes this, so the matrix's
+    # combined output is 'true' when any leg was superseded (an unset output
+    # never overwrites another leg's value).
+    outputs:
+      superseded: ${{ steps.publish_guard.outputs.superseded }}
     strategy:
       matrix:
         build_preset: ${{fromJson(needs.setup_matrix.outputs.matrix_config)}}
@@ -599,6 +619,8 @@ jobs:
           eval "$(bash scripts/docker-publish-guard.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$TIP_SHA")"
           if [ "$PUBLISH" != "true" ]; then
             echo "::notice::master advanced to ${TIP_SHA} while ${GITHUB_SHA} was queued; skipping this build"
+            # Read by cancel-if-superseded, through the job's outputs.
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
           fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
@@ -662,6 +684,9 @@ jobs:
     # Room to wait for the arm64 leg (which can queue, then run for up to 60
     # minutes) on top of the publish and the checks that follow it.
     timeout-minutes: 120
+    # See the same output on docker-build-arm64.
+    outputs:
+      superseded: ${{ steps.freshness.outputs.superseded }}
     permissions:
       contents: read
       # Lets publish_guard read this run's jobs to find the arm64 leg.
@@ -757,6 +782,8 @@ jobs:
           eval "$(bash scripts/docker-publish-guard.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$TIP_SHA")"
           if [ "$PUBLISH" != "true" ]; then
             echo "::notice::master advanced to ${TIP_SHA} while ${GITHUB_SHA} was queued; skipping this build"
+            # Read by cancel-if-superseded, through the job's outputs.
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
           fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
 
@@ -1065,6 +1092,38 @@ jobs:
           # This should reuse the CACHED image built in the previous steps
           docker compose build superset-init --build-arg DEV_MODE=false --build-arg INCLUDE_CHROMIUM=false
           docker compose up superset-init --exit-code-from superset-init
+
+  # A run that skipped its build because a newer commit landed on the branch
+  # ends as cancelled rather than successful. The change detector's
+  # since-last-run treats every run that wasn't cancelled as having covered
+  # its commit, so without this a code commit followed quickly by a
+  # docs-only one would never be built: the code commit's run skips as
+  # stale, and the docs-only run diffs only from there. Kept in its own job
+  # so `actions: write` is held by a step that runs no repository code.
+  cancel-if-superseded:
+    needs: [check-freshness, docker-build, docker-build-arm64]
+    if: >-
+      always() &&
+      github.event_name == 'push' &&
+      (needs.check-freshness.outputs.is-current == 'false' ||
+       needs.docker-build.outputs.superseded == 'true' ||
+       needs.docker-build-arm64.outputs.superseded == 'true')
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this superseded run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "::notice::${GITHUB_SHA} is no longer the tip of ${GITHUB_REF_NAME}; cancelling run ${RUN_ID} so the next run builds its changes"
+          gh run cancel "$RUN_ID"
+          # The request marks the run cancelled, but doesn't stop the job
+          # that made it, so this job just ends here.
 
   docker-compose-image-tag:
     # Run this job only on pushes to master (not for PRs)
