@@ -53,7 +53,7 @@ const useDatasetsList = (
       // If count is undefined or less than results, we need to
       // asynchronously retrieve a page of dataset results
       while (count === undefined || results.length < count) {
-        const queryParams = rison.encode_uri({ filters, page });
+        const queryParams = rison.encode_uri({ filters, page, page_size: 100 });
         try {
           // eslint-disable-next-line no-await-in-loop
           const response = await SupersetClient.get({
