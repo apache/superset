@@ -1620,6 +1620,127 @@ def test_a_chart_missing_from_the_layout_falls_back_to_the_grid(
     assert [slc.id for slc in report_dashboard_charts(board, None)] == shown
 
 
+def two_root_tabs_layout(
+    root_children: list[Any], tab_children: list[Any]
+) -> dict[str, Any]:
+    """``ROOT → TABS [TAB-A → CHART-1, TAB-B → CHART-2]``, with the given children
+    of ``ROOT_ID`` and of the tab group."""
+    return {
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": root_children},
+        "TABS": {"id": "TABS", "type": "TABS", "children": tab_children},
+        "TAB-A": {"id": "TAB-A", "type": "TAB", "children": ["CHART-1"]},
+        "TAB-B": {"id": "TAB-B", "type": "TAB", "children": ["CHART-2"]},
+        "CHART-1": {"id": "CHART-1", "type": "CHART", "meta": {"chartId": 1}},
+        "CHART-2": {"id": "CHART-2", "type": "CHART", "meta": {"chartId": 2}},
+    }
+
+
+def chart_on_second_tab(chart_id: str) -> str:
+    """``ROOT → TABS [TAB-A, TAB-B → CHART-1]``, written with the ``chartId`` text."""
+    return (
+        '{"ROOT_ID": {"type": "ROOT", "children": ["TABS"]}, '
+        '"TABS": {"type": "TABS", "children": ["TAB-A", "TAB-B"]}, '
+        '"TAB-A": {"type": "TAB", "children": []}, '
+        '"TAB-B": {"type": "TAB", "children": ["CHART-1"]}, '
+        '"CHART-1": {"type": "CHART", "meta": {"chartId": ' + chart_id + "}}}"
+    )
+
+
+def repeated_node_layout() -> dict[str, Any]:
+    position = two_root_tabs_layout(["TABS"], ["TAB-A", "TAB-B"])
+    position["TAB-B"]["children"] = ["CHART-1", "CHART-2"]
+    return position
+
+
+def nested_tabs_layout() -> dict[str, Any]:
+    """``ROOT → TABS [TAB-A → CHART-1, TAB-B → [CHART-2, TABS-NEST [TAB-B1 →
+    CHART-3, TAB-B2 → CHART-4]]]``."""
+    position = two_root_tabs_layout(["TABS"], ["TAB-A", "TAB-B"])
+    position["TAB-B"]["children"] = ["CHART-2", "TABS-NEST"]
+    position["TABS-NEST"] = {
+        "id": "TABS-NEST",
+        "type": "TABS",
+        "children": ["TAB-B1", "TAB-B2"],
+    }
+    for tab, chart_id in (("TAB-B1", 3), ("TAB-B2", 4)):
+        position[tab] = {"id": tab, "type": "TAB", "children": [f"CHART-{chart_id}"]}
+        position[f"CHART-{chart_id}"] = {
+            "id": f"CHART-{chart_id}",
+            "type": "CHART",
+            "meta": {"chartId": chart_id},
+        }
+    return position
+
+
+@pytest.mark.parametrize(
+    "position,charts,state,shown",
+    [
+        (
+            nested_tabs_layout(),
+            [1, 2, 3, 4, 5],
+            {"anchor": '[7, "TAB-B2"]'},
+            [1, 2, 4, 5],
+        ),
+        (nested_tabs_layout(), [1, 2, 3, 4, 5], {"anchor": 5}, [1, 5]),
+        (two_root_tabs_layout(["TABS"], [None, "TAB-A", "TAB-B"]), [1, 2, 3], {}, []),
+        (
+            two_root_tabs_layout(["TABS"], [None, "TAB-A", "TAB-B"]),
+            [1, 2, 3],
+            {"anchor": "TAB-A"},
+            [1, 3],
+        ),
+        (
+            two_root_tabs_layout(["TABS"], [None, "TAB-A", "TAB-B"]),
+            [1, 2, 3],
+            {"anchor": "TAB-B"},
+            [2],
+        ),
+        (
+            two_root_tabs_layout([None, "TABS"], ["TAB-A", "TAB-B"]),
+            [1, 2, 3],
+            {"activeTabs": ["TAB-B"]},
+            [2],
+        ),
+        (repeated_node_layout(), [1, 2, 3], {"anchor": "TAB-A"}, [1, 2, 3]),
+        (chart_on_second_tab("1.0"), [1], {}, [1]),
+        (chart_on_second_tab("true"), [1], {}, []),
+        (None, [1, 2], {"anchor": "TAB-B"}, [1, 2]),
+    ],
+    ids=[
+        "anchor-list-with-a-non-string-entry",
+        "non-string-anchor",
+        "mixed-tab-children-no-anchor-shows-no-tab",
+        "mixed-tab-children-missing-chart-in-the-first-string-tab",
+        "mixed-tab-children-second-tab",
+        "mixed-root-children-root-group-takes-active-tabs",
+        "repeated-node-every-chart",
+        "fractional-chart-id-is-not-a-chart",
+        "boolean-chart-id-counts-as-1",
+        "no-layout-every-chart",
+    ],
+)
+def test_report_state_charts_layout_edge_cases(
+    position: dict[str, Any] | str | None,
+    charts: list[int],
+    state: dict[str, Any],
+    shown: list[int],
+) -> None:
+    from types import SimpleNamespace
+
+    from superset.time_range_limits.enforcement import report_state_charts
+
+    board: Any = SimpleNamespace(
+        slices=[SimpleNamespace(id=chart_id) for chart_id in charts],
+        position_json=position
+        if position is None or isinstance(position, str)
+        else json.dumps(position),
+    )
+
+    rendered = report_state_charts(board, state, True)
+
+    assert [slc.id for slc in rendered] == shown
+
+
 # A required Time Range filter with no default
 
 
