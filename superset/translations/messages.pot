@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-08 22:01+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -195,6 +195,21 @@ msgstr ""
 msgid "%(name)s: wrote, read and deleted a test key."
 msgstr ""
 
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "0.5 (more detail)"
 msgstr ""
 
@@ -227,6 +242,9 @@ msgid "Cached %s, expires %s"
 msgstr ""
 
 msgid "Cached %s, no expiry set"
+msgstr ""
+
+msgid "Cached data: up to %s old"
 msgstr ""
 
 #, python-format
@@ -5504,6 +5522,11 @@ msgid "Dark Cyan"
 msgstr ""
 
 msgid "Dark mode"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -16430,6 +16453,12 @@ msgid "The query associated with the results was deleted."
 msgstr ""
 
 msgid "The query associated with these results could not be found. You need to re-run the original query."
+msgstr ""
+
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid "The query contains no executable statements. Please write a query and try again."
 msgstr ""
 
 msgid "The query contains one or more malformed template parameters."
