@@ -75,7 +75,7 @@ export default function transformProps(
   } = chartProps;
   const { onContextMenu, onLegendStateChanged, setDataMask } = hooks;
   const { colorScheme, metric, source, target, sliceId } = formData;
-  const { data } = queriesData[0];
+  const [{ data }] = queriesData;
   const coltypeMapping = getColtypesMapping(queriesData[0]);
   const colorFn = CategoricalColorNamespace.getScale(colorScheme);
   const metricLabel = getMetricLabel(metric);

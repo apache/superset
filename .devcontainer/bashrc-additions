@@ -11,16 +11,16 @@ if [ -n "$WORKSPACE_DIR" ]; then
         source "$WORKSPACE_DIR/.venv/bin/activate"
         echo "✅ Python virtual environment activated"
 
-        # Verify pre-commit is installed and set up
-        if command -v pre-commit &> /dev/null; then
-            echo "✅ pre-commit is available ($(pre-commit --version))"
+        # Verify prek is installed and set up
+        if command -v prek &> /dev/null; then
+            echo "✅ prek is available ($(prek --version))"
             # Install git hooks if not already installed
             if [ -d "$WORKSPACE_DIR/.git" ] && [ ! -f "$WORKSPACE_DIR/.git/hooks/pre-commit" ]; then
                 echo "🪝 Installing pre-commit hooks..."
-                cd "$WORKSPACE_DIR" && pre-commit install
+                cd "$WORKSPACE_DIR" && prek install
             fi
         else
-            echo "⚠️  pre-commit not found. Run: pip install pre-commit"
+            echo "⚠️  prek not found. Run: pip install prek"
         fi
     else
         echo "⚠️  Python virtual environment not found at $WORKSPACE_DIR/.venv"
@@ -58,5 +58,5 @@ echo ""
 echo "Quick commands:"
 echo "  start-superset - Start Superset with Docker Compose"
 echo "  setup-dev      - Set up Python environment (if not already done)"
-echo "  pre-commit run - Run pre-commit checks on staged files"
+echo "  prek run       - Run pre-commit checks on staged files"
 echo ""

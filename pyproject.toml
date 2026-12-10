@@ -354,7 +354,7 @@ development = [
     "parameterized",
     "pip",
     "polib",  # used by scripts/translations/ and their unit tests
-    "pre-commit",
+    "prek>=0.6.0,<1",
     "progress>=1.6.1,<2",
     "psutil",
     # 5.3.5 (the previously resolved version) predates pyfakefs's own Python
@@ -620,6 +620,7 @@ authorized_licenses = [
     "bsd",
     "bsd-2-clause",
     "bsd-3-clause",
+    "isc",
     "isc license (iscl)",
     "isc license",
     "mit",

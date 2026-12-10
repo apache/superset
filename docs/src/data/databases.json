@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-04T22:54:05.985Z",
+  "generated": "2026-12-10T07:41:13.421Z",
   "statistics": {
-    "totalDatabases": 84,
-    "withDocumentation": 84,
-    "withConnectionString": 84,
+    "totalDatabases": 85,
+    "withDocumentation": 85,
+    "withConnectionString": 85,
     "withDrivers": 27,
     "withAuthMethods": 5,
-    "supportsJoins": 77,
-    "supportsSubqueries": 80,
+    "supportsJoins": 78,
+    "supportsSubqueries": 81,
     "supportsDynamicSchema": 32,
     "supportsCatalog": 21,
-    "averageScore": 55,
+    "averageScore": 54,
     "maxScore": 201,
     "byCategory": {
       "Cloud - AWS": [
@@ -51,6 +51,7 @@
         "Exasol",
         "Firebolt",
         "Google BigQuery",
+        "Google Cloud Spanner",
         "Google Datastore",
         "Hologres",
         "IBM Db2",
@@ -235,7 +236,12 @@
         "Snowflake",
         "YugabyteDB"
       ],
-      "Cloud - Google": ["Google BigQuery", "Google Datastore", "Google Sheets"]
+      "Cloud - Google": [
+        "Google BigQuery",
+        "Google Cloud Spanner",
+        "Google Datastore",
+        "Google Sheets"
+      ]
     }
   },
   "databases": {
@@ -4957,6 +4963,90 @@
       "supports_catalog": true,
       "supports_dynamic_catalog": true
     },
+    "Google Cloud Spanner": {
+      "time_grains": {
+        "SECOND": true,
+        "FIVE_SECONDS": false,
+        "THIRTY_SECONDS": false,
+        "MINUTE": true,
+        "FIVE_MINUTES": false,
+        "TEN_MINUTES": false,
+        "FIFTEEN_MINUTES": false,
+        "THIRTY_MINUTES": false,
+        "HALF_HOUR": false,
+        "HOUR": true,
+        "SIX_HOURS": false,
+        "DAY": true,
+        "WEEK": true,
+        "WEEK_STARTING_SUNDAY": true,
+        "WEEK_STARTING_MONDAY": true,
+        "WEEK_ENDING_SATURDAY": false,
+        "WEEK_ENDING_SUNDAY": false,
+        "MONTH": true,
+        "QUARTER": true,
+        "QUARTER_YEAR": false,
+        "YEAR": true
+      },
+      "extended_aggregations": {
+        "MEDIAN": false,
+        "STDDEV_SAMP": false,
+        "VAR_SAMP": false
+      },
+      "module": "superset.db_engine_specs.spanner",
+      "limit_method": 1,
+      "limit_clause": true,
+      "joins": true,
+      "subqueries": true,
+      "alias_in_select": true,
+      "alias_in_orderby": true,
+      "time_groupby_inline": false,
+      "alias_to_source_column": false,
+      "order_by_not_in_select": true,
+      "expressions_in_orderby": false,
+      "cte_in_subquery": true,
+      "max_column_name": null,
+      "sql_comments": true,
+      "escaped_colons": true,
+      "masked_encrypted_extra": false,
+      "column_type_mapping": false,
+      "function_names": false,
+      "user_impersonation": false,
+      "file_upload": true,
+      "get_extra_table_metadata": false,
+      "dbapi_exception_mapping": false,
+      "custom_errors": false,
+      "dynamic_schema": false,
+      "catalog": false,
+      "dynamic_catalog": false,
+      "ssh_tunneling": true,
+      "query_cancelation": false,
+      "get_metrics": false,
+      "where_latest_partition": false,
+      "expand_data": false,
+      "query_cost_estimation": false,
+      "sql_validation": false,
+      "score": 30,
+      "max_score": 201,
+      "documentation": {
+        "description": "Google Cloud Spanner is a fully managed, globally distributed relational database. Superset supports its GoogleSQL dialect.",
+        "homepage_url": "https://cloud.google.com/spanner",
+        "categories": ["Cloud - Google", "Proprietary"],
+        "pypi_packages": ["sqlalchemy-spanner"],
+        "connection_string": "spanner+spanner:///projects/{project_id}/instances/{instance_id}/databases/{database_id}",
+        "install_instructions": "echo \"sqlalchemy-spanner\" >> ./docker/requirements-local.txt",
+        "notes": "Credentials come from Google application default credentials, for example the GOOGLE_APPLICATION_CREDENTIALS environment variable. Time grains truncate in UTC, so buckets start at midnight UTC. A DATE column keeps its DATE type after grouping.",
+        "docs_url": "https://github.com/googleapis/python-spanner-sqlalchemy",
+        "category": "Cloud - Google"
+      },
+      "engine": "spanner",
+      "engine_name": "Google Cloud Spanner",
+      "engine_aliases": [],
+      "default_driver": "spanner",
+      "supports_file_upload": true,
+      "supports_dynamic_schema": false,
+      "supports_catalog": false,
+      "supports_dynamic_catalog": false
+    },
     "Google Datastore": {
       "time_grains": {
         "SECOND": true,
@@ -6709,7 +6799,7 @@
       },
       "engine": "oceanbase",
       "engine_name": "OceanBase",
-      "engine_aliases": ["oceanbase_py", "oceanbase"],
+      "engine_aliases": ["oceanbase", "oceanbase_py"],
       "default_driver": "oceanbase",
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
@@ -7917,6 +8007,14 @@
             "category": "Connection",
             "description": "Unknown database",
             "issue_codes": [1015]
+          },
+          {
+            "regex_name": "SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX",
+            "message_template": "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
@@ -9227,12 +9325,59 @@
             "docs_url": "https://docs.starburst.io/"
           }
         ],
-        "category": "Query Engines"
+        "category": "Query Engines",
+        "custom_errors": [
+          {
+            "regex_name": "ACCESS_DENIED_REGEX",
+            "message_template": "Trino denied access. Check that the username and password are correct.",
+            "error_type": "CONNECTION_ACCESS_DENIED_ERROR",
+            "category": "Authentication",
+            "description": "Access denied",
+            "issue_codes": [1014, 1015],
+            "invalid_fields": ["username", "password"]
+          },
+          {
+            "regex_name": "TLS_REQUIRED_REGEX",
+            "message_template": "Trino requires an encrypted connection when a password is used. Turn on SSL and check that the port serves HTTPS (usually 443).",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002],
+            "invalid_fields": ["encryption"]
+          },
+          {
+            "regex_name": "CERTIFICATE_VERIFY_REGEX",
+            "message_template": "The Trino server's SSL certificate could not be verified. If it was issued by a private CA or is self-signed, add the CA certificate under Root certificate.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002],
+            "invalid_fields": ["encryption"]
+          },
+          {
+            "regex_name": "CATALOG_NOT_FOUND_REGEX",
+            "message_template": "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name.",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          },
+          {
+            "regex_name": "CATALOG_NOT_FOUND_CODE_REGEX",
+            "message_template": "The catalog does not exist on this Trino server. Check the Catalog name.",
+            "error_type": "CONNECTION_UNKNOWN_DATABASE_ERROR",
+            "category": "Connection",
+            "description": "Unknown database",
+            "issue_codes": [1015],
+            "invalid_fields": ["database"]
+          }
+        ]
       },
       "engine": "trino",
       "engine_name": "Trino",
       "engine_aliases": [],
-      "default_driver": null,
+      "default_driver": "rest",
       "supports_file_upload": true,
       "supports_dynamic_schema": true,
       "supports_catalog": true,
@@ -9685,6 +9830,14 @@
             "category": "Connection",
             "description": "Unknown database",
             "issue_codes": [1015]
+          },
+          {
+            "regex_name": "SEQUENCE_FUNCTION_LIMIT_EXCEEDED_REGEX",
+            "message_template": "The query used a function (e.g. sequence()) that generated more entries than the engine allows. Reduce the range or step size.",
+            "error_type": "GENERIC_DB_ENGINE_ERROR",
+            "category": "General",
+            "description": "Database engine error",
+            "issue_codes": [1002]
           }
         ]
       },
