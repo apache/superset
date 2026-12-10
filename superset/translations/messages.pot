@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-09 23:24+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1793,6 +1793,9 @@ msgstr ""
 msgid "Alert \"%(alertName)s\" triggered successfully"
 msgstr ""
 
+msgid "Alert History Chart"
+msgstr ""
+
 msgid "Alert Triggered, In Grace Period"
 msgstr ""
 
@@ -2846,6 +2849,9 @@ msgid "Back to current"
 msgstr ""
 
 msgid "Back to sign in"
+msgstr ""
+
+msgid "Back to execution log"
 msgstr ""
 
 #. i18n: the kind of system behind a connection: a database engine
@@ -10576,6 +10582,9 @@ msgstr ""
 msgid "No partition column is set."
 msgstr ""
 
+msgid "No past runs with a numeric value yet. The chart appears once the alert has run a few times."
+msgstr ""
+
 msgid "No provider query is available for this run."
 msgstr ""
 
@@ -10880,6 +10889,9 @@ msgid "Number of rows of file to read. Leave empty (default) to read all rows"
 msgstr ""
 
 msgid "Number of rows to skip at start of file."
+msgstr ""
+
+msgid "Number of runs"
 msgstr ""
 
 msgid "Number of split segments on the axis"
@@ -17252,6 +17264,9 @@ msgid "Thursday"
 msgstr ""
 
 msgid "Time"
+msgstr ""
+
+msgid "Time (UTC)"
 msgstr ""
 
 msgid "Time Column"

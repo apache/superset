@@ -43,6 +43,7 @@ export default function AlertResultHistoryChart({
 
     const chart = echartsInit(container);
     chart.setOption({
+      useUTC: true,
       grid: { left: 72, right: 24, top: 24, bottom: 48 },
       xAxis: {
         type: 'time',
