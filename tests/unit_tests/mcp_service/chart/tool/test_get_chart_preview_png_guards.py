@@ -688,7 +688,7 @@ async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
         process = await first_browser()
         assert isinstance(result, ChartError)
         assert result.error_type == "Timeout"
-        assert elapsed < 6
+        assert elapsed < 5
         await wait_until(lambda: process.poll() is not None)
 
 
@@ -1055,6 +1055,7 @@ async def test_unreachable_webdriver_baseurl_is_configuration_error(
         result = await module._generate_png_preview(104, request())
     assert result.error_type == "ConfigurationError"
     assert "WEBDRIVER_BASEURL" in result.error
+    assert "at the configured address" in result.error
     assert base_url not in result.error
     assert "sensitive" not in result.error
     assert png_capture.admission._active == 0
@@ -1105,6 +1106,7 @@ async def test_other_navigation_failure_is_named_without_page_details(
     with capture_environment(navigate):
         result = await module._generate_png_preview(104, request())
     assert result.error_type == "NavigationError"
+    assert "at the configured address" in result.error
     assert "WEBDRIVER_BASEURL" in result.error
     assert "sensitive" not in result.error
 
@@ -1404,7 +1406,14 @@ async def test_enabled_preview_without_psutil_is_actionable(
     [
         ("MCP_PNG_PREVIEW_MAX_CONCURRENT", 0),
         ("MCP_PNG_PREVIEW_MAX_CONCURRENT", 1.5),
+        ("MCP_PNG_PREVIEW_MAX_CONCURRENT", "2"),
+        ("MCP_PNG_PREVIEW_MAX_CONCURRENT", 2.0),
+        ("MCP_PNG_PREVIEW_MAX_CONCURRENT", True),
         ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", 1.5),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", "2"),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", "0"),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", 2.0),
+        ("MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER", False),
         ("MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS", 0),
         ("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", True),
     ],
@@ -1414,7 +1423,7 @@ async def test_numeric_limit_boundaries_fail_closed(
     setting: str,
     value: Any,
 ) -> None:
-    """Counts cannot be fractional and time budgets cannot be zero or boolean."""
+    """Counts require integers, and time budgets cannot be zero or boolean."""
     g.user = SimpleNamespace(id=11)
     with patch.dict(png_preview_enabled.config, {setting: value}):
         result = await module._generate_png_preview(104, request())

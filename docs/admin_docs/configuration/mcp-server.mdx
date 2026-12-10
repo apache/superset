@@ -57,6 +57,7 @@ Each user may run at most one PNG capture per MCP process, within the global
 `MCP_PNG_PREVIEW_MAX_CONCURRENT` cap. Excess requests return `ServerBusy` without
 queuing. Concurrency must be a positive integer, the per-user rate limit a
 nonnegative integer (`0` disables it), and the rate window positive and finite.
+Count limits reject strings, booleans, and floats, including whole-number floats.
 Invalid numeric limits return `ConfigurationError` without reserving a capture.
 
 Each PNG capture closes its own browser and reaps its tracked orphaned descendants

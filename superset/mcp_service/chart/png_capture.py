@@ -104,6 +104,8 @@ def _number_config(
     kind = "integer" if integer else "number"
     message = f"{key} must be a {minimum}, finite {kind}."
     value = _config(key, default)
+    if integer and (isinstance(value, bool) or not isinstance(value, int)):
+        raise ValueError(message)
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as ex:
@@ -227,8 +229,8 @@ def capture_failure_error(ex: BaseException) -> ChartError:
             error_type="BrowserUnavailable",
         )
     if "page.goto:" in text:
-        # Report the configured destination, never an exception's page URL,
-        # credentials, query parameters, or page content.
+        # Log only the sanitized configured destination; clients see the setting
+        # name, never URLs, credentials, query parameters, or page content.
         base_url = sanitize_url_for_logging(_config("WEBDRIVER_BASEURL", ""))
         unreachable = any(marker in text for marker in _UNREACHABLE_HOST_MARKERS)
         action = "reach" if unreachable else "navigate to"
@@ -239,8 +241,8 @@ def capture_failure_error(ex: BaseException) -> ChartError:
             error=(
                 f"PNG chart previews could not {action} "
                 "WEBDRIVER_BASEURL. Check that the MCP host's browser "
-                "can reach Superset at this URL and that its TLS configuration "
-                "is valid."
+                "can reach Superset at the configured address and that its TLS "
+                "configuration is valid."
             ),
             error_type="ConfigurationError" if unreachable else "NavigationError",
         )
