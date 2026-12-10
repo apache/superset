@@ -50,6 +50,7 @@ export type ActionProps = {
   placement?: TooltipPlacement;
   icon: string;
   onClick: () => void;
+  disabled?: boolean;
 };
 
 interface ActionsBarProps {
