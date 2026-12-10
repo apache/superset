@@ -6,15 +6,19 @@ name: 🎪 Superset Showtime Trigger
 # `pull_request` a fork's token is read-only and has no secrets, so the sync
 # itself runs in showtime.yml through `workflow_run`, from the default branch.
 #
-# On `pull_request` GitHub runs the PR's own copy of this file, so nothing
-# here is trusted: the run only carries the event in its name. showtime.yml
-# finds the PR from the commit and repository GitHub records for the run,
-# takes the actor from the run, and checks the event against the PR's label
-# history before it does anything.
+# On `pull_request` GitHub runs this file from the PR's merge ref, which a PR
+# can change, so nothing here is trusted: the run only carries the event in
+# its name. showtime.yml finds the PR from the commit and repository GitHub
+# records for the run, takes the actor from the run, and checks the event
+# against the PR's label history before it does anything.
 #
 # A fork PR from a first-time contributor needs a maintainer to approve this
 # run in the Actions tab before showtime.yml starts, the same as any other
 # `pull_request` workflow. The run itself does nothing but finish.
+#
+# GitHub creates no `pull_request` run while a PR has merge conflicts or its
+# head commit says [skip ci], so a 🎪 label change then does nothing: rebase
+# the PR (or push a commit without [skip ci]), or run showtime.yml by hand.
 
 on:
   pull_request:

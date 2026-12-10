@@ -5,16 +5,18 @@ name: 🎪 Superset Showtime
 # Pull requests reach this through showtime-trigger.yml, which runs on
 # `pull_request` and does nothing else. `workflow_run` runs this file from the
 # default branch with the secrets and a writable token, also for fork PRs.
-# Everything the trigger run carries comes from the PR's own copy of
-# showtime-trigger.yml, so the `resolve` job trusts only what GitHub records
-# for that run (head commit, head repository and branch, actor, creation time)
-# and checks the rest through the API:
-# - the run comes from showtime-trigger.yml, and for a fork PR that file is
-#   the same as the default branch's, so the run name holds the real event;
+# Everything the trigger run carries comes from the copy of
+# showtime-trigger.yml in the PR's merge ref, which the PR can change, so the
+# `resolve` job trusts only what GitHub records for that run (head commit,
+# head repository and branch, actor, creation time) and checks the rest
+# through the API:
+# - the run comes from showtime-trigger.yml, and a fork PR doesn't change that
+#   file, so GitHub ran the base branch's copy and the run name holds the real
+#   event;
 # - the PR is the one whose head is that commit in that repository;
 # - the actor has write or admin access;
-# - for a label event, the actor's last label change on the PR before the
-#   trigger run started is a 🎪 label;
+# - for a label event, the actor changed a 🎪 label on the PR in the ten
+#   minutes before the trigger run started (the latest such change counts);
 # - for a push, the PR comes from this repository (a push to a fork's branch
 #   gets the `🎪 🔒 showtime-blocked` label, as an unauthorized push always
 #   did, since its event name can't be trusted);
@@ -165,27 +167,25 @@ jobs:
             const authorized = await isAuthorized(actor);
             core.info(`Trigger run ${run.html_url}: ${action} on PR #${pr.number} (${pr.state}) by ${actor}`);
 
-            // A fork's trigger run uses the fork's copy of showtime-trigger.yml,
-            // which decides which events start a run and what the run name
-            // says. Only take the run name as the event when that copy is the
-            // same file as the default branch's.
+            // GitHub runs a fork PR's trigger from the merge ref, whose copy of
+            // showtime-trigger.yml decides which events start a run and what
+            // the run name says. That copy is the base branch's unless the PR
+            // changes the file, so only take the run name as the event when it
+            // doesn't (the API lists at most 3000 files, so a PR at that limit
+            // counts as changing it).
             if (fromFork) {
-              const blobOf = async (ref) => {
-                const { data } = await github.rest.repos.getContent({ ...context.repo, path: TRIGGER, ref });
-                return data.sha;
-              };
-              const [ours, theirs] = await Promise.all([
-                blobOf(context.sha),
-                blobOf(run.head_sha).catch(error => {
-                  if (error.status === 404) return null;
-                  throw error;
-                }),
-              ]);
-              if (theirs !== ours) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...context.repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              const changed = files.length >= 3000 || files.some(each =>
+                each.filename === TRIGGER || each.previous_filename === TRIGGER);
+              if (changed) {
                 if (pr.state === 'open' && labels.some(name => name.startsWith(MARK))) {
-                  await block(pr, `PR #${pr.number}'s ${TRIGGER} differs from the default branch's (rebase it, or use workflow_dispatch)`);
+                  await block(pr, `PR #${pr.number} changes ${TRIGGER} (use workflow_dispatch)`);
                 } else {
-                  core.notice(`PR #${pr.number}'s ${TRIGGER} differs from the default branch's; nothing to do.`);
+                  core.notice(`PR #${pr.number} changes ${TRIGGER}; nothing to do.`);
                 }
                 return;
               }
@@ -231,10 +231,12 @@ jobs:
               core.notice(`${actor} can't sync Showtime; ignoring the label change on PR #${pr.number}.`);
               return;
             }
-            // The actor's last label change before the trigger run started
-            // has to be a 🎪 label: a trigger run for some other label could
-            // otherwise be renamed into a Showtime one.
+            // The actor has to have changed a 🎪 label shortly before the
+            // trigger run started. Other labels added in the same action, or
+            // in the seconds before the run is created, don't hide it: the
+            // actor's latest 🎪 change in that window is the one that counts.
             const startedAt = Date.parse(run.created_at);
+            const WINDOW_MS = 10 * 60 * 1000;
             const events = await github.paginate(github.rest.issues.listEvents, {
               ...context.repo,
               issue_number: pr.number,
@@ -243,19 +245,22 @@ jobs:
             const last = events
               .filter(each => ['labeled', 'unlabeled'].includes(each.event)
                 && each.actor?.login === actor
-                && Date.parse(each.created_at) <= startedAt)
+                && each.label?.name?.startsWith(MARK)
+                && Date.parse(each.created_at) <= startedAt
+                && Date.parse(each.created_at) > startedAt - WINDOW_MS)
               .at(-1);
-            if (!last?.label?.name?.startsWith(MARK)) {
-              core.notice(`The last label change by ${actor} on PR #${pr.number} before ${run.created_at} is not a 🎪 label; nothing to do.`);
+            if (!last) {
+              core.notice(`${actor} changed no 🎪 label on PR #${pr.number} in the ten minutes before ${run.created_at}; nothing to do.`);
               return;
             }
-            // Showtime rebuilds a PR's environment on any new commit. On a
-            // fork, a push can skip the trigger run that would block it, so
-            // a commit no environment was built from is only deployed when
-            // the label change says to: starting, stopping or unblocking.
+            // Showtime builds a PR's head when it has an environment or a
+            // start label. On a fork, a push can skip the trigger run that
+            // would block it, so a commit no environment was built from is
+            // only deployed when the label change says to: starting, stopping
+            // or unblocking. That holds with no environment at all too, since
+            // a start label left on the PR would otherwise build the new head.
             const built = labels.filter(name => /^🎪 [0-9a-f]{7} /.test(name));
-            const isNewCommit = built.length > 0
-              && !built.some(name => name.startsWith(`🎪 ${run.head_sha.slice(0, 7)} `));
+            const isNewCommit = !built.some(name => name.startsWith(`🎪 ${run.head_sha.slice(0, 7)} `));
             const approves = (last.event === 'labeled' && [START, STOP].includes(last.label.name))
               || (last.event === 'unlabeled' && last.label.name === BLOCKED);
             if (fromFork && isNewCommit && !approves) {
@@ -314,9 +319,9 @@ jobs:
 
           # Run sync check-only with optional SHA override
           if [[ -n "${TARGET_SHA_INPUT}" ]]; then
-            OUTPUT=$(python -m showtime sync "$PR_NUMBER" --check-only --sha "${TARGET_SHA_INPUT}")
+            OUTPUT=$(showtime sync "$PR_NUMBER" --check-only --sha "${TARGET_SHA_INPUT}")
           else
-            OUTPUT=$(python -m showtime sync "$PR_NUMBER" --check-only)
+            OUTPUT=$(showtime sync "$PR_NUMBER" --check-only)
           fi
           echo "$OUTPUT"
 
@@ -355,6 +360,8 @@ jobs:
 
       - name: Execute sync (handles everything)
         if: steps.check.outputs.sync_needed == 'true'
+        # The installed `showtime` console script, not `python -m showtime`:
+        # `-m` puts the working directory (the PR checkout) first on sys.path.
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -365,7 +372,7 @@ jobs:
           CHECK_TARGET_SHA: ${{ steps.check.outputs.target_sha }}
         run: |
           if [[ -n "$CHECK_TARGET_SHA" ]]; then
-            python -m showtime sync "$CHECK_PR_NUMBER" --sha "$CHECK_TARGET_SHA"
+            showtime sync "$CHECK_PR_NUMBER" --sha "$CHECK_TARGET_SHA"
           else
-            python -m showtime sync "$CHECK_PR_NUMBER"
+            showtime sync "$CHECK_PR_NUMBER"
           fi
