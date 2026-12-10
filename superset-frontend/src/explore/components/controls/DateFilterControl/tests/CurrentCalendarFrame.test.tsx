@@ -18,7 +18,14 @@
  */
 import { render, screen } from 'spec/helpers/testing-library';
 import { CurrentCalendarFrame } from '../components/CurrentCalendarFrame';
-import { CurrentDay, CurrentWeek } from '../types';
+import {
+  CurrentDay,
+  CurrentWeek,
+  MonthToDate,
+  QuarterToDate,
+  WeekToDate,
+  YearToDate,
+} from '../types';
 
 const mockOnChange = jest.fn();
 
@@ -38,4 +45,17 @@ test('selects the radio button matching the current value', () => {
   render(<CurrentCalendarFrame onChange={mockOnChange} value={CurrentDay} />);
 
   expect(screen.getByRole('radio', { name: CurrentDay })).toBeChecked();
+});
+
+test.each<[string, string]>([
+  [WeekToDate, 'week to date'],
+  [MonthToDate, 'month to date'],
+  [QuarterToDate, 'quarter to date'],
+  [YearToDate, 'year to date'],
+])('keeps the "%s" value and selects its radio button', (value, label) => {
+  const onChange = jest.fn();
+  render(<CurrentCalendarFrame onChange={onChange} value={value} />);
+
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole('radio', { name: label })).toBeChecked();
 });
