@@ -107,6 +107,7 @@ export type FrameComponentProps = {
   onChange: (timeRange: string) => void;
   value: string;
   isOverflowingFilterBar?: boolean;
+  customTimePresets?: string[];
 };
 
 export interface DateFilterControlProps {
@@ -129,4 +130,5 @@ export interface DateFilterControlProps {
    */
   partitionMapping?: PartitionFilterMapping | null;
   displayFormat?: string;
+  customTimePresets?: string[];
 }
