@@ -35,6 +35,7 @@ import os
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -44,7 +45,11 @@ import psutil
 from flask import current_app, has_app_context
 
 from superset.mcp_service.chart.schemas import ChartError
-from superset.utils.webdriver import _PlaywrightBrowserManager
+from superset.utils.screenshot_utils import (
+    ScreenshotCaptureTimeoutError,
+    ScreenshotTaskBudgetExceededError,
+)
+from superset.utils.webdriver import _PlaywrightBrowserManager, PlaywrightTimeout
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +69,15 @@ _MISSING_BROWSER_MARKERS = (
     "playwright install",
     "browsertype.launch",
     "failed to launch the headless browser",
+)
+
+_UNREACHABLE_HOST_MARKERS = (
+    "net::err_connection_refused",
+    "net::err_name_not_resolved",
+    "net::err_address_unreachable",
+    "net::err_connection_timed_out",
+    "net::err_internet_disconnected",
+    "net::err_proxy_connection_failed",
 )
 
 
@@ -151,9 +165,18 @@ def prerequisite_error() -> ChartError | None:
 def capture_failure_error(ex: BaseException) -> ChartError:
     """Map a capture exception to a client error without leaking page details."""
     chain: list[str] = []
+    timed_out = False
     cause: BaseException | None = ex
     while cause is not None and len(chain) < 5:
         chain.append(str(cause).lower())
+        timed_out |= isinstance(
+            cause,
+            (
+                PlaywrightTimeout,
+                ScreenshotTaskBudgetExceededError,
+                ScreenshotCaptureTimeoutError,
+            ),
+        )
         cause = cause.__cause__ or cause.__context__
     text = " ".join(chain)
     if "playwright is required" in text:
@@ -168,6 +191,32 @@ def capture_failure_error(ex: BaseException) -> ChartError:
                 "its system dependencies with: playwright install-deps chromium)."
             ),
             error_type="BrowserUnavailable",
+        )
+    if "page.goto:" in text:
+        # Report the configured destination, never an exception's page URL,
+        # credentials, query parameters, or page content.
+        parsed = urlparse(_config("WEBDRIVER_BASEURL", ""))
+        base_url = parsed._replace(
+            netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
+        ).geturl()
+        unreachable = any(marker in text for marker in _UNREACHABLE_HOST_MARKERS)
+        action = "reach" if unreachable else "navigate to"
+        return ChartError(
+            error=(
+                f"PNG chart previews could not {action} "
+                f"WEBDRIVER_BASEURL ({base_url}). Check that the MCP host's browser "
+                "can reach Superset at this URL and that its TLS configuration "
+                "is valid."
+            ),
+            error_type="ConfigurationError" if unreachable else "NavigationError",
+        )
+    if timed_out:
+        return ChartError(
+            error=(
+                "PNG chart preview timed out waiting for page or chart readiness. "
+                "Check WEBDRIVER_BASEURL and the chart, or try a smaller chart."
+            ),
+            error_type="Timeout",
         )
     return ChartError(error="Chart rendering failed", error_type="RenderError")
 
@@ -316,19 +365,42 @@ class CaptureHandle:
             roots = list(self._roots)
         self._terminate(roots)
 
+    def reap_after(self, cleanup: Callable[[], None]) -> None:
+        """Remember owned descendants before normal close detaches their tree."""
+        with self._lock:
+            roots = list(self._roots)
+        descendants = self._descendants(roots)
+        try:
+            cleanup()
+        finally:
+            self._reap_descendants(descendants, roots)
+
     @staticmethod
-    def _terminate(roots: list[psutil.Process]) -> None:
+    def _descendants(roots: list[psutil.Process]) -> list[psutil.Process]:
+        """Only enumerate children of driver processes owned by this capture."""
         descendants: list[psutil.Process] = []
         for root in roots:
             try:
                 descendants.extend(root.children(recursive=True))
             except psutil.Error:
                 pass
+        return descendants
+
+    @classmethod
+    def _terminate(cls, roots: list[psutil.Process]) -> None:
+        descendants = cls._descendants(roots)
         for victim in [*descendants, *roots]:
             try:
                 victim.kill()
             except psutil.Error:
                 pass
+        cls._reap_descendants(descendants, roots)
+
+    @staticmethod
+    def _reap_descendants(
+        descendants: list[psutil.Process], roots: list[psutil.Process]
+    ) -> None:
+        """Wait only on tracked descendants adopted by this process."""
         if descendants:
             # The roots are this process's children and are reaped by whoever
             # spawned them (Playwright, or Popen). Their descendants are not.
@@ -345,9 +417,9 @@ def _reap_orphans(
     roots: set[int],
     timeout: float = KILL_GRACE_SECONDS,
 ) -> None:
-    """Collect killed descendants that the kernel re-parented to this process.
+    """Collect exited descendants that the kernel re-parented to this process.
 
-    A killed browser's descendants are re-parented to the nearest child
+    A closed or killed browser's descendants are re-parented to the nearest child
     subreaper, normally the container's PID 1. When this process is that
     reaper (for example the MCP server running as PID 1 without an init),
     nothing else would ever wait on them and they would stay zombies. A
@@ -436,6 +508,10 @@ class TrackedBrowserManager(_PlaywrightBrowserManager):
     def __init__(self, handle: CaptureHandle) -> None:
         super().__init__()
         self._handle = handle
+
+    def _cleanup(self) -> None:
+        """Close normally, then reap owned orphans just as on forced teardown."""
+        self._handle.reap_after(super()._cleanup)
 
     def _start_playwright(self) -> Any:
         _own_driver_spawns(_driver_transport())

@@ -995,3 +995,148 @@ async def test_nonpositive_timeout_is_configuration_error(
     assert result.error_type == "ConfigurationError"
     assert "MCP_PNG_PREVIEW_TIMEOUT_SECONDS" in result.error
     assert png_capture.admission._active == 0
+
+
+def test_normal_cleanup_reaps_only_tracked_descendants() -> None:
+    """Snapshot the owned tree before close makes orphaned children invisible."""
+    handle = png_capture.CaptureHandle()
+    root = Mock(spec=psutil.Process, pid=101)
+    child = Mock(spec=psutil.Process, pid=102)
+    root.children.return_value = [child]
+    handle.register([root])
+    manager = png_capture.TrackedBrowserManager(handle)
+    reaped = threading.Event()
+
+    def close() -> None:
+        root.children.return_value = []
+
+    def reap(victims: list[psutil.Process], roots: set[int]) -> None:
+        assert victims == [child]
+        assert roots == {101}
+        reaped.set()
+
+    with (
+        patch.object(
+            png_capture._PlaywrightBrowserManager, "_cleanup", side_effect=close
+        ),
+        patch.object(png_capture, "_reap_orphans", side_effect=reap) as reaper,
+    ):
+        manager._cleanup()
+        assert reaped.wait(2), "normal completion did not reap its tracked children"
+        reaper.assert_called_once()
+    root.kill.assert_not_called()
+    child.kill.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "reason"),
+    [
+        ("http://0.0.0.0:8080/", "net::ERR_CONNECTION_REFUSED"),
+        ("http://unresolvable.invalid:8088/", "net::ERR_NAME_NOT_RESOLVED"),
+    ],
+)
+async def test_unreachable_webdriver_baseurl_is_configuration_error(
+    png_preview_enabled: Any, base_url: str, reason: str
+) -> None:
+    """Navigation failures identify the setting, not page or exception content."""
+    from superset.utils.webdriver import PlaywrightError
+
+    g.user = SimpleNamespace(id=11)
+
+    def navigate(manager: Any) -> bytes | None:
+        raise PlaywrightError(f"Page.goto: {reason} at {base_url}?sensitive=value")
+
+    with (
+        patch.dict(png_preview_enabled.config, {"WEBDRIVER_BASEURL": base_url}),
+        capture_environment(navigate),
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "ConfigurationError"
+    assert "WEBDRIVER_BASEURL" in result.error
+    assert base_url in result.error
+    assert "sensitive" not in result.error
+    assert png_capture.admission._active == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_kind", ["playwright", "task_budget", "capture"])
+async def test_readiness_timeout_is_named_without_page_details(
+    png_preview_enabled: Any,
+    timeout_kind: str,
+) -> None:
+    """A readiness wait has a distinct failure from an invalid screenshot."""
+    from superset.utils.screenshot_utils import (
+        ScreenshotCaptureTimeoutError,
+        ScreenshotTaskBudgetExceededError,
+    )
+    from superset.utils.webdriver import PlaywrightTimeout
+
+    g.user = SimpleNamespace(id=11)
+
+    def wait_for_readiness(manager: Any) -> bytes | None:
+        timeout = {
+            "playwright": PlaywrightTimeout,
+            "task_budget": ScreenshotTaskBudgetExceededError,
+            "capture": ScreenshotCaptureTimeoutError,
+        }[timeout_kind]
+        raise timeout("Locator.wait_for: sensitive page content")
+
+    with capture_environment(wait_for_readiness):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "Timeout"
+    assert "readiness" in result.error
+    assert "sensitive" not in result.error
+
+
+@pytest.mark.asyncio
+async def test_other_navigation_failure_is_named_without_page_details(
+    png_preview_enabled: Any,
+) -> None:
+    """Non-connectivity navigation failures are not blamed on rendering."""
+    from superset.utils.webdriver import PlaywrightError
+
+    g.user = SimpleNamespace(id=11)
+
+    def navigate(manager: Any) -> bytes | None:
+        raise PlaywrightError("Page.goto: net::ERR_CERT_AUTHORITY_INVALID sensitive")
+
+    with capture_environment(navigate):
+        result = await module._generate_png_preview(104, request())
+    assert result.error_type == "NavigationError"
+    assert "WEBDRIVER_BASEURL" in result.error
+    assert "sensitive" not in result.error
+
+
+def test_navigation_error_redacts_configured_url_secrets(
+    png_preview_enabled: Any,
+) -> None:
+    """Only the public part of the operator's URL belongs in a client error."""
+    with patch.dict(
+        png_preview_enabled.config,
+        {
+            "WEBDRIVER_BASEURL": "https://user:private@host:8088/prefix/?token=value#hidden"
+        },
+    ):
+        result = png_capture.capture_failure_error(
+            RuntimeError("Page.goto: net::ERR_CONNECTION_REFUSED")
+        )
+    assert "https://host:8088/prefix/" in result.error
+    for sensitive in ("user", "private", "token", "value", "hidden"):
+        assert sensitive not in result.error
+
+
+@pytest.mark.asyncio
+async def test_reachable_wildcard_webdriver_baseurl_is_allowed(
+    png_preview_enabled: Any,
+) -> None:
+    """Do not reject a wildcard host that works in the operator's container."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.dict(
+            png_preview_enabled.config, {"WEBDRIVER_BASEURL": "http://0.0.0.0:8080/"}
+        ),
+        capture_environment(lambda manager: PNG.getvalue()),
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert result.width == 80

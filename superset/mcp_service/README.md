@@ -834,6 +834,13 @@ of reports and thumbnails, but not their shared browser: that browser is bound t
 the thread that started it and cannot be killed from outside, whereas a browser
 per capture can be, and is not left resident in the MCP process.
 
+If navigation fails because the configured host refuses the connection or cannot
+be resolved, the preview returns `ConfigurationError` naming `WEBDRIVER_BASEURL`
+and the configured URL (without credentials or query parameters). Other navigation
+failures return `NavigationError`; page or chart readiness timeouts return `Timeout`.
+The default `http://0.0.0.0:8080/` is not a reachability check: configure a URL the
+MCP host's browser can actually reach.
+
 Operational limits, all in `superset_config.py`:
 
 | Setting | Default | Effect |
@@ -855,10 +862,11 @@ A capture owns the Playwright driver process it spawns, the root of its
 browser's process tree, from the moment the driver starts, so a driver or
 browser that hangs while starting is still killed; no other process is touched.
 If that driver cannot be identified (an unsupported Playwright version), the
-capture is refused instead of run without its hard timeout. Killed browser
-processes are re-parented to the container's PID 1. When the MCP process is
-PID 1 it reaps them itself; under any other PID 1, that process must reap
-orphans (for example `docker run --init`, or tini), or they stay as zombies.
+capture is refused instead of run without its hard timeout. On both normal close
+and forced teardown, exited browser descendants can be re-parented to the
+container's PID 1. When the MCP process is PID 1 it reaps only the descendants
+tracked before closing or killing its driver; under any other PID 1, that process
+must reap orphans (for example `docker run --init`, or tini), or they stay as zombies.
 
 PNG responses have a separate serialized byte ceiling,
 `MCP_RESPONSE_SIZE_CONFIG["png_max_bytes"]` (default: 1,000,000 bytes),
