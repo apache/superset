@@ -58,6 +58,21 @@ if recording the target-committed marker fails after the target commit, changes
 can also persist without that marker. A stopped state is therefore not a general
 promise that database changes were rolled back.
 
+### Table time-grain formatting
+
+In aggregate Table and Interactive Table charts, **Adaptive formatting** displays
+5-second and 30-second buckets as full datetime ranges, rather than abbreviated
+smart-date labels. For example, a 5-second bucket starting at
+`2026-12-07 08:35:05` displays
+`2026-12-07 08:35:05 — 2026-12-07 08:35:09`. **Drill to detail** includes that
+bucket's start and excludes the next bucket's start (`08:35:10` in this example).
+
+Half-hour and 6-hour buckets display minute precision; a 6-hour bucket starting
+at `06:00` ends at `11:59` in the label. Quarter-year (`P0.25Y`) and
+three-month (`P3M`) grains share quarter labels such as `2026 Q4`, including in
+Sunburst and ECharts adaptive labels. Available grains depend on the database
+engine. Explicit Table date formats and raw-record formatting are unchanged.
+
 ### Semantic Table time grains
 
 For Table and Interactive Table charts backed by a semantic view, Time Grain applies when grouping by
