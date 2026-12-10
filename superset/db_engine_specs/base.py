@@ -1709,11 +1709,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal SQL expression by a bounded number of hours."""
+        if float(offset_hours).is_integer():
+            interval = f"INTERVAL '{int(offset_hours)}' HOUR"
+        else:
+            # A fractional quantity in an INTERVAL ... HOUR literal is truncated
+            # by some engines (e.g. PostgreSQL), so express it in whole seconds.
+            interval = f"INTERVAL '{round(offset_hours * 3600)}' SECOND"
         return TimestampExpression(
-            f"{{col}} + INTERVAL '{offset_hours}' HOUR",
+            f"{{col}} + {interval}",
             col,
             type_=col.type,
         )
@@ -2113,6 +2119,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         try:
             script = SQLScript(sql, engine=cls.engine)
+            if not script.statements:
+                # No executable statements (empty, whitespace-only, or
+                # comment-only SQL) means there is no limit to extract.
+                return None
             return script.statements[-1].get_limit_value()
         except SupersetParseError:
             # SQL with a malformed LIMIT clause (e.g. LIMIT without a value) is
@@ -2401,6 +2411,17 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     def _extract_error_message(cls, ex: Exception) -> str:
         """Extract error message for queries"""
         return utils.error_msg_from_exception(ex)
+
+    @classmethod
+    def validate_connection_target(  # noqa: B027
+        cls, database: Database, conn: Any
+    ) -> None:
+        """
+        Hook for checks beyond liveness, run on the connection that just passed
+        the ping during dynamic-form validation (e.g. that a catalog exists).
+
+        Raise to fail validation; the exception goes through ``extract_errors``.
+        """
 
     @classmethod
     def get_database_custom_errors(

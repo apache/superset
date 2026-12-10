@@ -28,6 +28,7 @@ import threading
 import time
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from flask import current_app
@@ -119,7 +120,8 @@ class TestThemeDeleteVersions(SupersetTestCase):
         self.theme_id: int = theme.id
         self.other_theme_id: int = other_theme.id
         self.dashboard_id: int = dashboard.id
-        self.dashboard_uuid = dashboard.uuid
+        assert dashboard.uuid is not None
+        self.dashboard_uuid: UUID = dashboard.uuid
         self.trashed_id: int = trashed.id
 
     def tearDown(self) -> None:

@@ -17,7 +17,10 @@
  * under the License.
  */
 
-import { customTimeRangeEncode } from 'src/explore/components/controls/DateFilterControl/utils';
+import {
+  customTimeRangeEncode,
+  guessFrame,
+} from 'src/explore/components/controls/DateFilterControl/utils';
 
 test('1) specific : specific', () => {
   expect(
@@ -178,4 +181,16 @@ test('9) relative : relative (date/time)', () => {
   ).toEqual(
     'DATEADD(DATETIME("2021-01-27T00:00:00"), -7, day) : DATEADD(DATETIME("2021-01-27T00:00:00"), 7, day)',
   );
+});
+
+test('guessFrame treats a configured custom preset as a Common frame', () => {
+  const presets = ['Last 5 minutes', 'Last 2 hours'];
+
+  expect(guessFrame('Last 5 minutes', presets)).toEqual('Common');
+  // Without the presets the same value is not a common range
+  expect(guessFrame('Last 5 minutes')).not.toEqual('Common');
+  // A preset that is not configured on this dashboard is not Common either
+  expect(guessFrame('Last 7 minutes', presets)).not.toEqual('Common');
+  // Built-in common ranges are unaffected by the presets
+  expect(guessFrame('Last week', presets)).toEqual('Common');
 });

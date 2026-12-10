@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-04 12:09+0530\n"
+"POT-Creation-Date: 2026-12-08 22:01+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,6 +33,21 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
+
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "0.5 (more detail)"
 msgstr ""
@@ -58,6 +73,9 @@ msgstr ""
 msgid "Cached %s, no expiry set"
 msgstr ""
 
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Curve smoothness"
 msgstr ""
 
@@ -81,6 +99,10 @@ msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give 
 msgstr ""
 
 msgid "Show inner box"
+msgstr ""
+
+#, python-format
+msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid "Violin"
@@ -3336,6 +3358,9 @@ msgstr ""
 msgid "Catalog"
 msgstr ""
 
+msgid "Catalog name"
+msgstr ""
+
 msgid "Categorical"
 msgstr ""
 
@@ -5000,6 +5025,9 @@ msgstr ""
 msgid "Custom time filter plugin"
 msgstr ""
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr ""
 
@@ -5109,6 +5137,11 @@ msgid "Dark Cyan"
 msgstr ""
 
 msgid "Dark mode"
+msgstr ""
+
+msgid ""
+"Dark mode is turned off by the THEME_DARK configuration setting, so a "
+"system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -6828,6 +6861,9 @@ msgstr ""
 msgid "Enter alert name"
 msgstr ""
 
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
+msgstr ""
+
 msgid "Enter duration in seconds"
 msgstr ""
 
@@ -8217,6 +8253,9 @@ msgstr ""
 msgid "HTTPS will be used to connect to the Druid SQL endpoint."
 msgstr ""
 
+msgid "HTTPS will be used to connect to the Trino coordinator."
+msgstr ""
+
 #. do-not-translate
 msgid "Handlebars"
 msgstr ""
@@ -8754,6 +8793,9 @@ msgstr ""
 msgid "Invalid currency code in saved metrics"
 msgstr ""
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -8851,6 +8893,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -11042,6 +11088,9 @@ msgstr ""
 msgid "Only exact match is available for non-string columns."
 msgstr ""
 
+msgid "Only needed when the server uses a private CA or a self-signed certificate. Paste the CA_BUNDLE contents."
+msgstr ""
+
 msgid "Only proceed if you trust the destination or its source."
 msgstr ""
 
@@ -11191,6 +11240,9 @@ msgstr ""
 
 #, no-python-format
 msgid "Optional. When set together with Low color, Mid color, and High color below, colors diverge from Mid color at this value toward Low color below it and High color above it, instead of a single color fading in and out. For % of column with Column sum, the resolved center must still fall inside the color range; otherwise the rule uses its single color."
+msgstr ""
+
+msgid "Optional: CA certificate (PEM)"
 msgstr ""
 
 msgid "Options"
@@ -15427,6 +15479,12 @@ msgstr ""
 msgid "The Snowflake connection could not be established. Check the account identifier, connection address, network access, and authentication settings, then retry the import."
 msgstr ""
 
+msgid "The Trino catalog to connect to (e.g. hive, iceberg). To also set a default schema, enter it as catalog/schema (e.g. hive/sales)."
+msgstr ""
+
+msgid "The Trino server's SSL certificate could not be verified. If it was issued by a private CA or is self-signed, add the CA certificate under Root certificate."
+msgstr ""
+
 msgid "The URL is missing the dataset_id or slice_id parameters."
 msgstr ""
 
@@ -15481,6 +15539,9 @@ msgstr ""
 
 #, python-format
 msgid "The canvas will be restored to %s."
+msgstr ""
+
+msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
@@ -16017,6 +16078,12 @@ msgid "The query associated with the results was deleted."
 msgstr ""
 
 msgid "The query associated with these results could not be found. You need to re-run the original query."
+msgstr ""
+
+msgid "The query contains no executable statements."
+msgstr ""
+
+msgid "The query contains no executable statements. Please write a query and try again."
 msgstr ""
 
 msgid "The query contains one or more malformed template parameters."
@@ -17018,6 +17085,12 @@ msgstr ""
 msgid "This filter might be incompatible with current %s"
 msgstr ""
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -17501,6 +17574,9 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 
@@ -17512,6 +17588,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
@@ -17644,6 +17724,12 @@ msgid "Trigger Alert If..."
 msgstr ""
 
 msgid "Trigger now"
+msgstr ""
+
+msgid "Trino denied access. Check that the username and password are correct."
+msgstr ""
+
+msgid "Trino requires an encrypted connection when a password is used. Turn on SSL and check that the port serves HTTPS (usually 443)."
 msgstr ""
 
 msgid "True"
@@ -19948,6 +20034,9 @@ msgstr ""
 msgid "e.g. 5432"
 msgstr ""
 
+msgid "e.g. 8080 (443 for HTTPS)"
+msgstr ""
+
 msgid "e.g. 8082 (8888 for the router)"
 msgstr ""
 
@@ -19967,6 +20056,9 @@ msgid "e.g. default"
 msgstr ""
 
 msgid "e.g. embedded_viewer"
+msgstr ""
+
+msgid "e.g. hive or hive/sales"
 msgstr ""
 
 msgid "e.g. hive_metastore"
@@ -19997,6 +20089,9 @@ msgid "e.g. xy12345.us-east-2.aws"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
+msgstr ""
+
+msgid "e.g., Last 5 minutes"
 msgstr ""
 
 msgid "edit mode"
