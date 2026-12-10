@@ -27,12 +27,23 @@ import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { CanvasDraftContext, CanvasVersionContext } from './useWidgetRows';
 import { useCanvasLogger } from './useCanvasLogger';
 
+/**
+ * The filter, no wider than the box it was placed in.
+ *
+ * The floor is what keeps a multi-select readable, but it is a floor for a
+ * widget that has the room: placed narrower than that, the filter used to
+ * carry its full width out over whatever sat beside it -- 108px past a 92px
+ * box, with values selected or without. Held to the box it is cramped
+ * instead, which is the author's own doing and stays inside the canvas. The
+ * collapsed control keeps a minimum of its own, so a box under roughly 115px
+ * still spills a little.
+ */
 const Wrapper = styled.div`
   ${({ theme }) => css`
     display: flex;
     flex-direction: column;
     gap: ${theme.sizeUnit}px;
-    min-width: ${theme.sizeUnit * 50}px;
+    min-width: min(100%, ${theme.sizeUnit * 50}px);
   `}
 `;
 

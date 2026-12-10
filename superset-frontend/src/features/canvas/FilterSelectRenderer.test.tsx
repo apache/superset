@@ -186,6 +186,22 @@ test('collapses the selected values onto one line, whatever is selected', () => 
   expect(screen.getByRole('listbox')).toHaveAttribute('data-one-line', 'true');
 });
 
+test('never asks for more width than the box it was placed in', () => {
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{ ...widget.props, options: ['north', 'west'] }}
+    />,
+  );
+
+  // The readable floor holds only where the widget has the room; see the
+  // reason on Wrapper.
+  expect(screen.getByRole('listbox').parentElement).toHaveStyleRule(
+    'min-width',
+    'min(100%, 200px)',
+  );
+});
+
 test('preserves selection on prop edits and applies defaults on a new source', () => {
   const initial = {
     ...widget,
