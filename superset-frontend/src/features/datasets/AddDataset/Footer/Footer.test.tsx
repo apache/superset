@@ -17,6 +17,11 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { ErrorTypeEnum } from '@superset-ui/core';
+import {
+  getErrorMessageComponentRegistry,
+  OAuth2RedirectMessage,
+} from 'src/components/ErrorMessage';
 import {
   createStore,
   render,
@@ -509,5 +514,157 @@ test('does not restore stale failed references if the database changes mid-reque
   );
   expect(onUpdateSelectedTables).not.toHaveBeenCalled();
   expect(onRegistered).not.toHaveBeenCalled();
+  fetchMock.removeRoutes().clearHistory();
+});
+
+test('preserves empty-string schema on single save when schemas are supported', async () => {
+  mockCreateResource.mockResolvedValue(55);
+  render(
+    <Footer
+      {...mockPropsWithDataset}
+      datasetObject={{
+        ...mockPropsWithDataset.datasetObject,
+        db: {
+          ...mockPropsWithDataset.datasetObject.db,
+          supports_schemas: true,
+        },
+        schema: '',
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: /Create and explore dataset/i }),
+  );
+
+  await waitFor(() => {
+    expect(mockCreateResource).toHaveBeenCalledWith({
+      database: '1',
+      catalog: undefined,
+      schema: '',
+      table_name: 'real_info',
+    });
+  });
+});
+
+test('preserves empty-string schema on bulk save when schemas are supported', async () => {
+  fetchMock.post('glob:*/api/v1/dataset/bulk', {
+    results: [
+      {
+        table_name: 'customers',
+        status: 'created',
+        uuid: 'u1',
+        message: '',
+      },
+      {
+        table_name: 'orders',
+        status: 'created',
+        uuid: 'u2',
+        message: '',
+      },
+    ],
+  });
+  render(
+    <Footer
+      {...mockPropsWithDataset}
+      datasetObject={{
+        ...mockPropsWithDataset.datasetObject,
+        db: {
+          ...mockPropsWithDataset.datasetObject.db,
+          supports_schemas: true,
+        },
+        table_name: null,
+        selected_tables: [
+          { schema: '', table_name: 'customers' },
+          { schema: '', table_name: 'orders' },
+        ],
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Create datasets' }),
+  );
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/dataset/bulk'),
+    ).toHaveLength(1),
+  );
+  const call = fetchMock.callHistory.lastCall('glob:*/api/v1/dataset/bulk');
+  expect(JSON.parse(String(call?.options.body))).toEqual({
+    database: '1',
+    schema: '',
+    tables: ['customers', 'orders'],
+  });
+  fetchMock.removeRoutes().clearHistory();
+});
+
+test('surfaces OAuth2RedirectError instead of masking it as a generic bulk failure', async () => {
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue(ErrorTypeEnum.OAUTH2_REDIRECT, OAuth2RedirectMessage);
+  fetchMock.post('glob:*/api/v1/dataset/bulk', {
+    status: 403,
+    body: {
+      errors: [
+        {
+          error_type: ErrorTypeEnum.OAUTH2_REDIRECT,
+          message: 'You need to authorize access to the database.',
+          level: 'error',
+          extra: {
+            url: 'https://accounts.example.com/auth',
+            tab_id: 'tab-1',
+            redirect_uri: 'https://superset.example.com/oauth2',
+          },
+        },
+      ],
+    },
+  });
+  const onUpdateSelectedTables = jest.fn();
+  render(
+    <Footer
+      {...mockPropsWithDataset}
+      onUpdateSelectedTables={onUpdateSelectedTables}
+      datasetObject={{
+        ...mockPropsWithDataset.datasetObject,
+        table_name: null,
+        selected_tables: [
+          { schema: 'public', table_name: 'customers' },
+          { schema: 'public', table_name: 'orders' },
+        ],
+      }}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        charts: {},
+        dashboardInfo: {},
+        explore: {},
+        sqlLab: {
+          queries: {},
+          queryEditors: [],
+          tabHistory: [],
+        },
+      },
+    },
+  );
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Create datasets' }),
+  );
+
+  expect(await screen.findByText('Authorization needed')).toBeVisible();
+  expect(
+    screen.getByRole('link', { name: 'provide authorization' }),
+  ).toHaveAttribute('href', 'https://accounts.example.com/auth');
+  expect(
+    screen.queryByText(
+      'Request failed. Check the dataset list before retrying.',
+    ),
+  ).not.toBeInTheDocument();
+  expect(onUpdateSelectedTables).not.toHaveBeenCalled();
+  registry.remove(ErrorTypeEnum.OAUTH2_REDIRECT);
   fetchMock.removeRoutes().clearHistory();
 });

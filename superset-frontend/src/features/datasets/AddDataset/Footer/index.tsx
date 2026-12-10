@@ -16,9 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useHistory } from 'react-router-dom';
-import { SupersetClient } from '@superset-ui/core';
+import {
+  ErrorTypeEnum,
+  SupersetClient,
+  getClientErrorObject,
+  type SupersetError,
+} from '@superset-ui/core';
 import {
   Button,
   DropdownButton,
@@ -32,6 +37,7 @@ import { useTheme } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { useSingleViewResource } from 'src/views/CRUD/hooks';
 import { logEvent } from 'src/logger/actions';
+import { ErrorMessageWithStackTrace } from 'src/components';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import {
   LOG_ACTIONS_DATASET_CREATION_EMPTY_CANCELLATION,
@@ -95,6 +101,7 @@ function Footer({
   const [bulkResults, setBulkResults] = useState<RegistrationResult[] | null>(
     null,
   );
+  const [oauthError, setOauthError] = useState<SupersetError | null>(null);
   const selectedTables =
     datasetObject?.selected_tables ??
     (datasetObject?.table_names ?? []).map(table_name => ({
@@ -112,6 +119,10 @@ function Footer({
   };
   const activeSelectedTablesRef = useRef(selectedTables);
   activeSelectedTablesRef.current = selectedTables;
+
+  useEffect(() => {
+    setOauthError(null);
+  }, [datasetObject?.db?.id, datasetObject?.catalog]);
   const { createResource, state } = useSingleViewResource<
     Partial<DatasetObject>
   >('dataset', t('dataset'), addDangerToast);
@@ -146,7 +157,10 @@ function Footer({
       const data = {
         database: datasetObject.db?.id,
         catalog: datasetObject.catalog,
-        schema: datasetObject.schema || null,
+        schema:
+          datasetObject.db?.supports_schemas === false
+            ? datasetObject.schema || null
+            : datasetObject.schema,
         table_name: datasetObject.table_name,
       };
       onBusyChange?.(true);
@@ -182,9 +196,12 @@ function Footer({
       dbId: datasetObject.db.id,
       catalog: datasetObject.catalog,
     };
+    setOauthError(null);
     setBulkLoading(true);
     onBusyChange?.(true);
     const results: RegistrationResult[] = [];
+    const processedKeys = new Set<string>();
+    let oauthRedirectError: SupersetError | null = null;
     const groups = new Map<string, string[]>();
     selectedTables.forEach(({ schema, table_name }) => {
       groups.set(schema, [...(groups.get(schema) ?? []), table_name]);
@@ -199,17 +216,33 @@ function Footer({
             jsonPayload: {
               database: datasetObject.db.id,
               catalog: datasetObject.catalog,
-              schema: schema || null,
+              schema:
+                datasetObject.db.supports_schemas === false
+                  ? schema || null
+                  : schema,
               tables,
             },
           });
+          tables.forEach(table_name =>
+            processedKeys.add(tableReferenceKey({ schema, table_name })),
+          );
           results.push(
             ...(json.results as RegistrationResult[]).map(result => ({
               ...result,
               schema,
             })),
           );
-        } catch {
+        } catch (err) {
+          // eslint-disable-next-line no-await-in-loop
+          const parsedError = await getClientErrorObject(err);
+          const firstError = parsedError.errors?.[0];
+          if (firstError?.error_type === ErrorTypeEnum.OAUTH2_REDIRECT) {
+            oauthRedirectError = firstError;
+            break;
+          }
+          tables.forEach(table_name =>
+            processedKeys.add(tableReferenceKey({ schema, table_name })),
+          );
           results.push(
             ...tables.map(table_name => ({
               schema,
@@ -229,7 +262,6 @@ function Footer({
       if (!isSameSource) {
         return;
       }
-      setBulkResults(results);
       const failedKeys = new Set(
         results
           .filter(result => result.status === 'failed')
@@ -240,6 +272,21 @@ function Footer({
             }),
           ),
       );
+      if (oauthRedirectError) {
+        setOauthError(oauthRedirectError);
+        if (results.length > 0) {
+          setBulkResults(results);
+          onUpdateSelectedTables?.(
+            activeSelectedTablesRef.current.filter(table => {
+              const key = tableReferenceKey(table);
+              return !processedKeys.has(key) || failedKeys.has(key);
+            }),
+          );
+          onRegistered?.();
+        }
+        return;
+      }
+      setBulkResults(results);
       onUpdateSelectedTables?.(
         activeSelectedTablesRef.current.filter(table =>
           failedKeys.has(tableReferenceKey(table)),
@@ -273,6 +320,16 @@ function Footer({
 
   return (
     <>
+      {oauthError && (
+        <ErrorMessageWithStackTrace
+          error={oauthError}
+          errorMitigationFunction={() => {
+            setOauthError(null);
+            onBulkSave();
+          }}
+          source="crud"
+        />
+      )}
       <Flex align="center" justify="flex-end" gap="8px">
         <Button
           buttonStyle="secondary"
