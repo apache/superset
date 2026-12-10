@@ -471,12 +471,14 @@ def _log_async_query_event(
     """Record async miss latency in the event log (the 202 request row has none).
 
     ``query_ms`` is Superset's wall-clock fetch time, not pure warehouse time.
-    Cache hits (no fetch) and failed queries are not logged. Never fails the task.
+    Cache hits (no fetch) are not logged; a query that ran and came back failed is,
+    with its ``status``. Never fails the task.
     """
     try:
         query_ns = result.timing.data_acquisition_ns
-        if query_ns is None or result.payload.get("status") == QueryStatus.FAILED:
+        if query_ns is None:
             return
+        status = result.payload.get("status")
         slice_ = query_context.slice_
         query_ms = cast(float, to_ms(query_ns))
         event_logger.log_with_context(
@@ -490,6 +492,7 @@ def _log_async_query_event(
             query_index=query_index,
             is_totals_prerequisite=is_totals_prerequisite,
             query_ms=query_ms,
+            status=str(status) if status else None,
             cache_key=result.payload.get(CACHE_KEY_PAYLOAD_KEY),
         )
     except Exception:  # pylint: disable=broad-except
