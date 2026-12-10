@@ -998,9 +998,12 @@ export function useAvailableDatabases() {
   const getAvailable = useCallback(() => {
     SupersetClient.get({
       endpoint: `/api/v1/database/available/`,
-    }).then(({ json }) => {
-      setAvailableDbs(json);
-    });
+    })
+      .then(({ json }) => {
+        setAvailableDbs(json);
+      })
+      // An empty list ends the loading state instead of spinning forever.
+      .catch(() => setAvailableDbs({ databases: [] }));
   }, [setAvailableDbs]);
 
   return [availableDbs, getAvailable] as const;

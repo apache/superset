@@ -787,6 +787,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   const isSharedPicker =
     kind === 'connection' && offersDatabases && offersSemanticLayers;
   const connectsSemanticLayers = isSemanticLayer || isSharedPicker;
+  // A database engine opened directly skips the picker until Back.
+  const [engineShortcut, setEngineShortcut] = useState(!!dbEngine);
+  useEffect(() => {
+    if (show) setEngineShortcut(!!dbEngine);
+  }, [show, dbEngine]);
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
@@ -1126,7 +1131,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
 
   const semanticLayer = useSemanticLayerConnect({
     show,
-    enabled: connectsSemanticLayers,
+    // On the shared picker, semantic layer types load only while it shows.
+    enabled: isSemanticLayer || (isSharedPicker && !db && !engineShortcut),
     onHide: onClose,
     onCreated: onSemanticLayerChange,
     onUpdated: onSemanticLayerChange,
@@ -1151,6 +1157,14 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
     },
     onFinish: onSemanticLayerConnected,
   });
+  // A deep link to one provider holds the shared picker until types load,
+  // so a database picked meanwhile is not replaced by that provider's form.
+  const awaitingInitialType =
+    isSharedPicker &&
+    !!initialType &&
+    !db &&
+    !engineShortcut &&
+    semanticLayer.typeStatus === 'loading';
   const semanticLayerPicker = (
     <SemanticLayerPicker
       types={semanticLayer.types}
@@ -1615,6 +1629,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
     }
     setDB({ type: ActionType.Reset });
     setFileList([]);
+    setEngineShortcut(false);
   };
 
   const handleDisableOnImport = () => {
@@ -2674,7 +2689,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
       title={
         <ModalTitleWithIcon
           title={
-            isSharedPicker
+            isSharedPicker && !db
               ? t('Connect data')
               : isSemanticLayer
                 ? semanticSteps.title
@@ -2705,8 +2720,11 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
         <>
           {/* Dynamic Form Step 1 */}
           {!isLoading &&
+            !awaitingInitialType &&
             (!db ? (
-              <SelectDatabaseStyles>
+              <SelectDatabaseStyles
+                className={isSharedPicker ? 'shared-picker' : undefined}
+              >
                 <ModalHeader
                   isLoading={isLoading}
                   isEditMode={isEditMode}
@@ -2820,7 +2838,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
             ))}
         </>
       )}
-      {isLoading && <Loading />}
+      {(isLoading || awaitingInitialType) && <Loading />}
     </Modal>
   );
 };

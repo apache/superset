@@ -423,14 +423,18 @@ function DatabaseList({
     databaseAdded: BooleanParam,
     connect: StringParam,
   });
-  // `?connect=<type>` opens that semantic layer provider's form, once.
-  const [connectType, setConnectType] = useState<string | undefined>(
-    () => (canWriteLayer && query.connect) || undefined,
-  );
-  const [connectModalOpen, setConnectModalOpen] = useState(!!connectType);
+  const [connectType, setConnectType] = useState<string | undefined>();
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
+  // `?connect=<type>` opens that semantic layer provider's form, then leaves
+  // the URL so a reload does not reopen it.
   useEffect(() => {
-    if (query.connect) setQuery({ connect: undefined }, 'replaceIn');
-  }, [query.connect, setQuery]);
+    if (!showSemanticLayers || !query.connect) return;
+    if (canWriteLayer) {
+      setConnectType(query.connect);
+      setConnectModalOpen(true);
+    }
+    setQuery({ connect: undefined }, 'replaceIn');
+  }, [showSemanticLayers, canWriteLayer, query.connect, setQuery]);
 
   const [databaseModalOpen, setDatabaseModalOpen] = useState<boolean>(
     showDatabaseModal || false,

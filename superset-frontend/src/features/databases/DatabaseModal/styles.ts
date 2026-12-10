@@ -497,12 +497,20 @@ export const SelectDatabaseStyles = styled.div`
     font-size: ${({ theme }) => theme.fontSizeSM}px;
   }
 
-  /* Section headings when one picker lists databases and semantic layers. */
-  .connection-section {
-    font-size: ${({ theme }) => theme.fontSizeLG}px;
-    font-weight: ${({ theme }) => theme.fontWeightStrong};
-    margin: ${({ theme }) => theme.sizeUnit * 4}px;
-    margin-bottom: 0;
+  /* One picker for databases and semantic layers: section headings lead,
+     and each section's "Or choose from all" label sits below them. */
+  &.shared-picker {
+    .connection-section {
+      font-size: ${({ theme }) => theme.fontSizeLG}px;
+      font-weight: ${({ theme }) => theme.fontWeightStrong};
+      margin: ${({ theme }) => theme.sizeUnit * 4}px
+        ${({ theme }) => theme.sizeUnit * 4}px 0;
+    }
+
+    .available .available-label {
+      font-size: ${({ theme }) => theme.fontSize}px;
+      margin: 0 0 ${({ theme }) => theme.sizeUnit * 2}px;
+    }
   }
 `;
 

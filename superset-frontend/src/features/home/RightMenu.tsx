@@ -171,7 +171,7 @@ const RightMenu = ({
   const canChart = findPermission('can_write', 'Chart', roles);
   const canDatabase = findPermission('can_write', 'Database', roles);
   const canWriteLayer =
-    isFeatureEnabled('SEMANTIC_LAYERS' as FeatureFlag) &&
+    isFeatureEnabled(FeatureFlag.SemanticLayers) &&
     findPermission('can_write', 'SemanticLayer', roles);
   const canDataset = findPermission('can_write', 'Dataset', roles);
 
@@ -775,6 +775,7 @@ const RightMenu = ({
           show={showDatabaseModal}
           dbEngine={engine}
           onDatabaseAdd={handleDatabaseAdd}
+          onSemanticLayerChange={handleDatabaseAdd}
         />
       )}
       {canUploadCSV && (
