@@ -34,6 +34,7 @@ import {
   Behavior,
   DataMask,
   DatasourceType,
+  ExtraFormData,
   getChartMetadataRegistry,
   JsonObject,
   QueryFormData,
@@ -136,6 +137,38 @@ const useShouldFilterRefresh = () => {
 
 export type FilterValueProps = FilterControlProps;
 
+// A value the plugin will turn into clauses. Cleared states (undefined, null,
+// empty arrays, blank strings, a range of two nulls) produce an empty
+// extraFormData, so they must not be mistaken for a selection whose clauses
+// are still pending. [null] in a select is a selected NULL, not a cleared
+// value.
+const hasSelection = (value: unknown, filterType?: string): boolean => {
+  if (value === undefined || value === null) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return false;
+    }
+    return filterType !== 'filter_range' || value.some(v => v !== null);
+  }
+  return typeof value !== 'string' || value.trim() !== '';
+};
+
+// Provenance is stamped onto every semantic-view mask, cleared ones included,
+// so it does not count as a clause.
+const hasClauses = (extraFormData: ExtraFormData = {}): boolean =>
+  Object.entries(extraFormData).some(
+    ([key, value]) =>
+      key !== 'semantic_selection_sources' && value !== undefined,
+  );
+
+// How long a dependent filter waits for a parent with a selection to publish
+// its clauses. A mounted plugin does so within one render; a parent that
+// never mounts (stale saved state, failed options query) never will, so the
+// child falls back to fetching with the clauses it has.
+const PARENT_CLAUSES_WAIT_MS = 1000;
+
 const FilterValue: FC<FilterValueProps> = ({
   dataMaskSelected,
   filter,
@@ -169,7 +202,7 @@ const FilterValue: FC<FilterValueProps> = ({
     state => state.dashboardState.isFiltersRefreshForced ?? true,
   );
 
-  // Derive only the defaultToFirstItem flag per filter to avoid re-renders
+  // Derive only what the parent gate needs per filter to avoid re-renders
   // when unrelated filter config fields change.
   const parentDefaultToFirstItem = useSelector(
     (state: RootState) =>
@@ -177,6 +210,16 @@ const FilterValue: FC<FilterValueProps> = ({
         Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
           fId,
           Boolean(f.controlValues?.defaultToFirstItem),
+        ]),
+      ),
+    shallowEqual,
+  );
+  const parentFilterTypes = useSelector(
+    (state: RootState) =>
+      Object.fromEntries(
+        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+          fId,
+          f.filterType,
         ]),
       ),
     shallowEqual,
@@ -212,28 +255,18 @@ const FilterValue: FC<FilterValueProps> = ({
     'requiredFirst' in filter &&
     filter.requiredFirst === true &&
     filter.filterType !== 'filter_time';
-  // A value that was never turned into a query filter (e.g. a default or a
-  // restored selection with empty extraFormData) is only applied once the
-  // filter loads, so load it even when it is not on screen (an out-of-scope
-  // or overflowed filter); otherwise the value is never applied.
-  const pendingValue = filter.dataMask?.filterState?.value;
-  const hasUnappliedValue =
+  // A saved value whose clauses were never computed (a defaultDataMask or
+  // restored state without extraFormData) loads even when off-screen, so the
+  // plugin mounts and emits the clauses dependent filters wait for.
+  const awaitsOwnClauses =
     !isCustomization &&
-    pendingValue !== undefined &&
-    pendingValue !== null &&
-    !(
-      Array.isArray(pendingValue) &&
-      (pendingValue.length === 0 ||
-        // [null, null] is a cleared range (e.g. staged by a cascade clear):
-        // there is nothing to apply.
-        (filter.filterType === 'filter_range' &&
-          pendingValue.every(item => item === null)))
-    ) &&
-    Object.keys(filter.dataMask?.extraFormData ?? {}).length === 0;
-  const loadsWhenHidden = isRequiredFirst || hasUnappliedValue;
+    hasSelection(filter.dataMask?.filterState?.value, filter.filterType) &&
+    !hasClauses(filter.dataMask?.extraFormData);
   const [inViewFirstTime, setInViewFirstTime] = useState(
-    inView || loadsWhenHidden,
+    inView || isRequiredFirst || awaitsOwnClauses,
   );
+  const [parentClausesWaitExpired, setParentClausesWaitExpired] =
+    useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [target] = targets || [];
   const {
@@ -318,10 +351,16 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [hasDeps]);
 
   useEffect(() => {
-    if (!inViewFirstTime && (inView || loadsWhenHidden)) {
+    if (!inViewFirstTime && (inView || isRequiredFirst || awaitsOwnClauses)) {
       setInViewFirstTime(true);
     }
-  }, [inView, inViewFirstTime, setInViewFirstTime, loadsWhenHidden]);
+  }, [
+    inView,
+    inViewFirstTime,
+    setInViewFirstTime,
+    isRequiredFirst,
+    awaitsOwnClauses,
+  ]);
 
   // A filter whose query failed shows an error instead of its control, so
   // its value is never applied. Record that while the error is shown, so the
@@ -331,6 +370,48 @@ const FilterValue: FC<FilterValueProps> = ({
     markNativeFilterLoadError(id);
     return () => clearNativeFilterLoadError(id);
   }, [error, id, isCustomization]);
+
+  // Block while a parent is still settling: a defaultToFirstItem parent that
+  // hasn't auto-selected yet, or a parent that has a selection but no clauses
+  // yet. Plugins emit their reducer's initial mask (the saved value with empty
+  // extraFormData) on mount before computing the clauses. Fetching in either
+  // window scopes the options by nothing, and a defaultToFirstItem child then
+  // seeds a value the parent's selection never allowed. That seed is a
+  // first-initialization dispatch, so later re-scoped responses never correct
+  // it.
+  const hasPendingParent = useMemo(
+    () =>
+      transitiveParentIds.some(pId => {
+        const parentMask = dataMaskSelected?.[pId];
+        const value = parentMask?.filterState?.value;
+        if (parentDefaultToFirstItem[pId] && value === undefined) {
+          return true;
+        }
+        return (
+          !parentClausesWaitExpired &&
+          hasSelection(value, parentFilterTypes[pId]) &&
+          !hasClauses(parentMask?.extraFormData)
+        );
+      }),
+    [
+      transitiveParentIds,
+      dataMaskSelected,
+      parentDefaultToFirstItem,
+      parentFilterTypes,
+      parentClausesWaitExpired,
+    ],
+  );
+
+  useEffect(() => {
+    if (!hasPendingParent || parentClausesWaitExpired) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setParentClausesWaitExpired(true),
+      PARENT_CLAUSES_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [hasPendingParent, parentClausesWaitExpired]);
 
   useEffect(() => {
     if (!inViewFirstTime) {
@@ -359,18 +440,7 @@ const FilterValue: FC<FilterValueProps> = ({
       // direct parents) so the counts line up with `dependencies`, which is
       // itself built from the transitive chain by `useFilterDependencies`.
 
-      // Block if any parent with defaultToFirstItem hasn't auto-selected yet.
-      // Without this, the child fetches unfiltered options before the parent
-      // auto-selects, leading to a stale first-value dispatch that never
-      // gets corrected because subsequent re-selections are not first-initialization.
-      const hasDefaultFirstParentPending = transitiveParentIds.some(pId => {
-        const parentMask = dataMaskSelected?.[pId];
-        return (
-          parentDefaultToFirstItem[pId] &&
-          parentMask?.filterState?.value === undefined
-        );
-      });
-      if (hasDefaultFirstParentPending) {
+      if (hasPendingParent) {
         return;
       }
 
@@ -469,9 +539,9 @@ const FilterValue: FC<FilterValueProps> = ({
     isFilterRefreshForced,
     dataMaskSelected,
     setHasDepsFilterValue,
+    hasPendingParent,
     transitiveParentIds,
     datasourceMainDttmCol,
-    parentDefaultToFirstItem,
     asyncModeOverride,
     requestTimeout,
     retryRequested,
