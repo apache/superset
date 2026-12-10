@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import traceback
+import unicodedata
 from datetime import datetime
 from typing import Any, Callable, cast
 from urllib.parse import quote, SplitResult, urlsplit
@@ -69,6 +70,7 @@ from superset.models.core import Theme as ThemeModel
 from superset.reports.models import ReportRecipientType
 from superset.security import password_recovery
 from superset.superset_typing import FlaskResponse
+from superset.utils.file import sanitize_title
 from superset.themes.types import Theme, ThemeMode
 from superset.themes.utils import (
     enforce_theme_algorithm,
@@ -181,15 +183,16 @@ def generate_download_headers(
 ) -> dict[str, Any]:
     raw_name = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
     # Strip C0/C1 control characters (including CR/LF) to prevent header injection.
-    clean_name = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", raw_name) or "export"
+    clean_name = sanitize_title(raw_name) or "export"
     full_name = f"{clean_name}.{extension}"
 
     if full_name.isascii():
         quoted_name = full_name.replace("\\", "\\\\").replace('"', '\\"')
         content_disp = f'attachment; filename="{quoted_name}"'
     else:
+        normalized = unicodedata.normalize("NFKD", clean_name)
         ascii_fallback = (
-            clean_name.encode("ascii", "ignore").decode("ascii").strip() or "export"
+            normalized.encode("ascii", "ignore").decode("ascii").strip() or "export"
         )
         quoted_fallback = f"{ascii_fallback}.{extension}".replace("\\", "\\\\").replace(
             '"', '\\"'

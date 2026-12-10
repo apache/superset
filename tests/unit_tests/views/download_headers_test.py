@@ -35,7 +35,8 @@ def test_generate_download_headers_non_ascii_uses_rfc5987() -> None:
     headers = generate_download_headers("xlsx", "résumé")
     assert headers == {
         "Content-Disposition": (
-            "attachment; filename=\"rsum.xlsx\"; filename*=UTF-8''r%C3%A9sum%C3%A9.xlsx"
+            'attachment; filename="resume.xlsx"; '
+            "filename*=UTF-8''r%C3%A9sum%C3%A9.xlsx"
         )
     }
 

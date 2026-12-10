@@ -288,3 +288,32 @@ def test_format_sql_reports_a_render_time_template_error(
 
     assert response.status_code == 422
     assert "Jinja2 template error (TypeError)" in response.json["errors"][0]["message"]
+
+
+def test_export_csv_non_ascii_query_name(
+    mocker: MockerFixture,
+    app: SupersetApp,
+) -> None:
+    """Non-ASCII SQL Lab query names emit an ASCII fallback and RFC 5987 filename*."""
+    from superset.sqllab.api import SqlLabRestApi
+
+    query = MagicMock()
+    query.name = "Résumé"
+    query.database.name = "main"
+    query.catalog = None
+    query.schema = "public"
+    query.sql = "SELECT 1"
+
+    mocker.patch("superset.sqllab.api.is_feature_enabled", return_value=False)
+    mocker.patch("superset.sqllab.api.check_download_reason")
+    mocker.patch(
+        "superset.sqllab.api.SqlResultExportCommand.run",
+        return_value={"query": query, "data": "a\n1\n", "count": 1},
+    )
+
+    with app.test_request_context():
+        response = SqlLabRestApi().export_csv("client_123")
+
+    assert response.headers["Content-Disposition"] == (
+        "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
+    )
