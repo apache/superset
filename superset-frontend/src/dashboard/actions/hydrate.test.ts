@@ -606,6 +606,7 @@ test('legacy null permalink entries do not crash nested-tab hydration', () => {
 });
 
 test('a partially missing tab link explains the closest available tab', () => {
+  window.history.replaceState({}, '', '/?active_tabs=regions/deleted');
   const dispatch = jest.fn((action: unknown) => action);
   const action = hydrate(namedTabsPositionData(), {
     activeTabs: ['regions/deleted'],
@@ -619,4 +620,30 @@ test('a partially missing tab link explains the closest available tab', () => {
       }),
     }),
   );
+});
+
+test('permalink stale IDs do not warn when the intended tab resolves', () => {
+  window.history.replaceState({}, '', '/');
+  const dispatch = jest.fn((action: unknown) => action);
+  const action = hydrate(namedTabsPositionData(), {
+    activeTabs: ['TAB-2', 'TAB-other-dashboard'],
+    dispatch,
+  });
+  expect(action.data.dashboardState.activeTabs).toEqual(['TAB-2']);
+  expect(dispatch).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        text: expect.stringContaining('no longer exists'),
+      }),
+    }),
+  );
+});
+
+test.each([2024, false, {}])('hydrates a non-string tab title: %p', title => {
+  const layout = namedTabsPositionData();
+  const action = hydrate({
+    ...layout,
+    'TAB-2': { ...layout['TAB-2'], meta: { text: title } },
+  });
+  expect(action.data.dashboardLayout.present['TAB-2'].meta.urlName).toBe('tab');
 });

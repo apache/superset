@@ -2679,3 +2679,24 @@ async def test_get_dashboard_info_without_tab_omits_tab_url(
     mock_info.return_value = _tabbed_dashboard()
     data = await _call_dashboard_info_with_tabs(mcp_server, {"identifier": 1})
     assert "tab_url" not in data
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize("selector", ["sales", "Sales"])
+@pytest.mark.asyncio
+async def test_get_dashboard_info_title_and_other_tabs_url_name_are_ambiguous(
+    mock_info: Mock, mcp_server: Any, selector: str
+) -> None:
+    """Conflicting exact titles and URL names must not return another tab's URL."""
+    dashboard = _tabbed_dashboard()
+    position = json.loads(dashboard.position_json)
+    position["TAB-1"]["meta"].update(text="revenue", urlName="sales")
+    position["TAB-2"]["meta"].update(text=selector, urlName="sales-2")
+    dashboard.position_json = json.dumps(position)
+    mock_info.return_value = dashboard
+    data = await _call_dashboard_info_with_tabs(
+        mcp_server, {"identifier": 1, "tab": selector}
+    )
+    assert data["error_type"] == "ambiguous_tab"
+    assert "Multiple tabs match this selector" in data["error"]
+    assert "tab_url" not in data

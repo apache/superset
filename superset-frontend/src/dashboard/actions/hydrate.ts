@@ -65,6 +65,7 @@ import {
   fillTabUrlNames,
   resolveActiveTabs,
 } from 'src/dashboard/util/tabUrlNames';
+import { parseActiveTabsParam } from 'src/dashboard/hooks/useSyncActiveTabsToUrl';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import type { DashboardChartStates } from 'src/dashboard/types/chartState';
 import extractUrlParams from '../util/extractUrlParams';
@@ -358,7 +359,18 @@ export const hydrateDashboard =
     const resolvedActiveTabs = activeTabs
       ? resolveActiveTabs(layout, activeTabs)
       : undefined;
-    if (resolvedActiveTabs?.unresolved.length) {
+    // Permalink state can keep stale IDs (deleted tabs, or tabs of a
+    // dashboard viewed earlier in the session) while still opening on the
+    // intended tab, so only a tab named in the address bar, or a link that
+    // resolves to no tab at all, is worth a warning.
+    const requestedTabs = new Set(
+      parseActiveTabsParam(getUrlParam(URL_PARAMS.activeTabs) as string | null),
+    );
+    if (
+      resolvedActiveTabs?.unresolved.length &&
+      (!resolvedActiveTabs.tabIds.length ||
+        resolvedActiveTabs.unresolved.some(entry => requestedTabs.has(entry)))
+    ) {
       dispatch(
         addWarningToast(
           resolvedActiveTabs.tabIds.length

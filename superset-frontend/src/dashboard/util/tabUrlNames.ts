@@ -42,7 +42,7 @@ interface TabLayoutNode {
   type?: string;
   children?: string[];
   meta?: {
-    text?: string;
+    text?: unknown;
     urlName?: unknown;
     previousUrlNames?: unknown;
     [key: string]: unknown;
@@ -98,9 +98,9 @@ function getTabTree(layout: TabLayout): TabTree {
  * Turns a title into lowercase ASCII letters and digits separated by single
  * hyphens. Returns an empty string when nothing is left.
  */
-export function slugifyTitle(title?: string | null): string {
+export function slugifyTitle(title?: unknown): string {
   return (
-    (title ?? '')
+    (typeof title === 'string' ? title : '')
       .normalize('NFKD')
       // eslint-disable-next-line no-control-regex
       .replace(/[^\x00-\x7F]/g, '')
@@ -115,7 +115,7 @@ export function slugifyTitle(title?: string | null): string {
 /**
  * Turns a tab title into a URL name.
  */
-export function slugifyTabTitle(title?: string | null): string {
+export function slugifyTabTitle(title?: unknown): string {
   return slugifyTitle(title) || DEFAULT_TAB_URL_NAME;
 }
 

@@ -2273,11 +2273,10 @@ def _record_chart(
 def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
     """Return the IDs of the tabs matching a tab selector.
 
-    The selector is matched as a tab ID, then as a path of tab URL names
-    (current or previous, e.g. ``regions/emea``), then as an exact tab title.
-    The first rule that matches wins; only titles can match several tabs. URL
-    names are matched case-insensitively. Capitalized exact titles retain
-    precedence over URL names so duplicate titles stay ambiguous.
+    Tab IDs take precedence. Otherwise match paths of tab URL names (current
+    or previous, e.g. ``regions/emea``) case-insensitively and exact titles
+    case-sensitively. A title and a URL name matching different tabs are
+    ambiguous, as are duplicate titles.
     """
     if not position or not selector.strip():
         return []
@@ -2293,16 +2292,18 @@ def find_tab_ids(position: Dict[str, Any] | None, selector: str) -> list[str]:
         and meta.get("text") == selector
     ]
     path = selector.strip()
-    if path != path.lower() and title_matches:
-        return title_matches
+    path_matches: list[str] = []
     if all(
         is_valid_tab_url_name(segment.lower())
         for segment in path.split(TAB_PATH_SEPARATOR)
     ):
         resolved = resolve_active_tabs(position, [path])
         if resolved.tab_ids and not resolved.unresolved:
-            return [resolved.tab_ids[-1]]
-    return title_matches
+            path_matches = [resolved.tab_ids[-1]]
+    if title_matches and path_matches and path_matches[0] not in title_matches:
+        # A title naming one tab and a URL name naming another is ambiguous.
+        return title_matches + path_matches
+    return title_matches or path_matches
 
 
 def _extract_layout_from_position(

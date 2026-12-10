@@ -259,3 +259,18 @@ test.each([
   expect(resolved.tabIds).toContain('TAB-emea');
   expect(getActiveLeafTabs(layout, resolved.tabIds)).toEqual(['TAB-sales']);
 });
+
+test.each([2024, false, {}, []])(
+  'non-string tab titles fall back to unique URL names: %p',
+  title => {
+    expect(slugifyTitle(title)).toBe('');
+    expect(slugifyTabTitle(title)).toBe('tab');
+    const layout = makeLayout();
+    layout['TAB-regions']!.meta = { text: title };
+    layout['TAB-sales']!.meta = { text: title };
+    fillTabUrlNames(layout);
+    expect(layout['TAB-regions']!.meta?.urlName).toBe('tab');
+    expect(layout['TAB-sales']!.meta?.urlName).toBe('tab-2');
+    expect(getTabUrlPath(layout, 'TAB-emea')).toBe('tab/emea');
+  },
+);

@@ -101,7 +101,7 @@ def _apply_tab_url(
             )
         if len(tab_ids) > 1:
             return DashboardError.create(
-                "Multiple tabs have that title. Call get_dashboard_layout with "
+                "Multiple tabs match this selector. Call get_dashboard_layout with "
                 "tabs_only=true and pass a unique tab ID.",
                 "ambiguous_tab",
             )

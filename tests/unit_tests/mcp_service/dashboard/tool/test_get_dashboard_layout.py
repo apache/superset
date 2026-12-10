@@ -1379,3 +1379,24 @@ async def test_layout_permalink_keeps_url_name_selector(
     data = json.loads(result.content[0].text)
     assert data["is_permalink_state"] is True
     assert data["scope"]["tab_id"] == "TAB-3"
+
+
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+@pytest.mark.parametrize("selector", ["sales", "Sales"])
+@pytest.mark.asyncio
+async def test_layout_title_and_other_tabs_url_name_are_ambiguous(
+    mock_find: Mock, mcp_server: FastMCP, selector: str
+) -> None:
+    """A renamed tab's URL name must not shadow another tab's exact title."""
+    position = json.loads(_nested_named_layout())
+    position["TAB-1"]["meta"].update(text="revenue", urlName="sales")
+    position["TAB-2"]["meta"].update(text=selector, urlName="sales-2")
+    mock_find.return_value = _build_dashboard_mock(position_json=json.dumps(position))
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout", {"request": {"identifier": 1, "tab": selector}}
+        )
+    data = json.loads(result.content[0].text)
+    assert data["error_type"] == "ambiguous_tab"
+    assert "Multiple tabs match this selector" in data["error"]
+    assert "tabs_only" in data["error"]

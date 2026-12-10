@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 def _resolve_tab(
     layout: DashboardLayout, selector: str
 ) -> DashboardTab | DashboardError:
-    """Match a tab by ID, then by URL name path, then by exact title."""
+    """Match an ID, or an unambiguous URL name path and exact title."""
     tabs = layout.tabs
     if not selector.strip():
         return DashboardError.create(
@@ -79,7 +79,7 @@ def _resolve_tab(
         )
     if len(matches) > 1:
         return DashboardError.create(
-            "Multiple tabs have that title. Use tabs_only=true to discover "
+            "Multiple tabs match this selector. Use tabs_only=true to discover "
             "their IDs, then pass a unique tab ID.",
             "ambiguous_tab",
         )

@@ -697,7 +697,9 @@ Save the dashboard to persist these changes.
 
 If a linked nested tab has been deleted, the dashboard keeps the closest available
 parent selected. If no part of the link can be matched, it opens the first tab.
-A warning explains the fallback instead of failing to load. Older filter permalinks
+A warning explains the fallback instead of failing to load when no tab resolves
+or a missing tab was requested in the address bar. Stale IDs in filter permalinks
+do not trigger a warning if another tab resolves. Older filter permalinks
 can contain off-screen nested tab IDs; these do not override the explicitly
 selected tab in the same tab group.
 
@@ -707,7 +709,8 @@ from the title; use it to make the dashboard portion of the link readable too.
 For MCP clients, `get_dashboard_layout` returns each tab's `url_name` path and
 `url`. Use `tabs_only=true` for a compact tab tree containing URL names. Both
 `get_dashboard_layout` and `get_dashboard_info` accept a `tab` selector (ID,
-URL-name path, or exact title, in that order). URL-name paths are case-insensitive;
-a capitalized exact title takes precedence over a URL-name match, preserving
-ambiguity errors for duplicate titles. `get_dashboard_info` returns
+URL-name path, or exact title). IDs take precedence. URL-name paths are
+case-insensitive and exact titles are case-sensitive; a title and URL name that
+identify different tabs return an ambiguity error, as do duplicate titles.
+`get_dashboard_info` returns
 `tab_url` for a requested tab, or for the active tabs in a shared permalink.
