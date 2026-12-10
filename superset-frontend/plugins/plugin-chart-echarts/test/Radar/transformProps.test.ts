@@ -520,7 +520,7 @@ test('renders a NULL dimension as <NULL> in the legend, labels and tooltip', () 
   });
   const result = transformProps(props as EchartsRadarChartProps);
   const series = result.echartOptions.series as RadarSeriesOption[];
-  const nullSeries = (series[0].data as RadarSeriesData[])[1];
+  const [, nullSeries] = series[0].data as RadarSeriesData[];
   const legend = result.echartOptions.legend as { data: string[] };
 
   expect(nullSeries.name).toBe(NULL_STRING);
