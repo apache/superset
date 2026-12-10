@@ -34,6 +34,18 @@ Superset's ZIP-based import/export also covers **dashboards**, **charts**, and *
 When you export a database connection, the `masked_encrypted_extra` field (used for sensitive connection parameters such as service account JSON, OAuth tokens, and other encrypted credentials) is included in the export. When importing on another instance, these values are decrypted and re-encrypted using the destination instance's `SECRET_KEY`. Ensure the receiving instance has a valid `SECRET_KEY` configured before importing.
 :::
 
+## Moving a Dataset to Another Database During Import
+
+For ZIP-based imports, enable overwrite and change the dataset's `database_uuid`
+to the target database connection's UUID. Keep the dataset's own `uuid` unchanged.
+The import updates the existing dataset in place, so its ID and chart references
+are preserved. This also applies to datasets marked as managed externally.
+
+The importing user must have permission to edit the dataset and access its target
+tables. The import rejects a move if another dataset, including one in the trash,
+already uses the target database, catalog, schema, and table name. Without
+overwrite, an existing active dataset remains unchanged.
+
 ## Exporting Datasources to YAML
 
 You can print your current datasources to stdout by running:

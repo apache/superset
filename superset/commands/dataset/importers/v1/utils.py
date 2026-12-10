@@ -637,11 +637,24 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
-            if DatasetDAO.has_active_logical_duplicate(existing, incoming_identity):
+            changing_database = config["database_id"] != existing.database_id
+            if changing_database:
+                target_database = (
+                    db.session.query(Database).filter_by(id=config["database_id"]).one()
+                )
+                has_duplicate = not DatasetDAO.validate_update_uniqueness(
+                    target_database, incoming_identity, dataset_id=existing.id
+                )
+            else:
+                has_duplicate = DatasetDAO.has_active_logical_duplicate(
+                    existing, incoming_identity
+                )
+            if has_duplicate:
+                duplicate_kind = "dataset" if changing_database else "active dataset"
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
-                    "cannot be restored via re-import because another active "
-                    "dataset already references the same physical table "
+                    "cannot be restored via re-import because another "
+                    f"{duplicate_kind} already references the same physical table "
                     f"({incoming_identity.table!r}). Rename one of them and "
                     "retry."
                 )
@@ -706,8 +719,11 @@ def import_dataset(  # noqa: C901
                 config.get("schema", existing.schema),
                 config.get("catalog", existing.catalog),
             )
+            target_database = (
+                db.session.query(Database).filter_by(id=config["database_id"]).one()
+            )
             if not DatasetDAO.validate_update_uniqueness(
-                existing.database, overwrite_identity, dataset_id=existing.id
+                target_database, overwrite_identity, dataset_id=existing.id
             ):
                 raise ImportFailedError(
                     f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
@@ -848,7 +864,9 @@ def import_dataset(  # noqa: C901
 
     # import recursively to include columns and metrics
     try:
-        dataset = SqlaTable.import_from_dict(config, recursive=True, sync=sync)
+        dataset = SqlaTable.import_from_dict(
+            config, recursive=True, sync=sync, allow_reparenting=True
+        )
     except ChildMultipleResultsFound as ex:
         # An ambiguous *child* (metric/column) lookup. Unlike the dataset-level
         # case handled below, this is raised after the dataset's own fields were
