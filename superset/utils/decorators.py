@@ -263,8 +263,22 @@ def transaction(  # pylint: disable=redefined-outer-name
             from superset import db  # pylint: disable=import-outside-toplevel
 
             if getattr(g, "in_transaction", False):
-                # If already in a transaction, call the function directly
-                return func(*args, **kwargs)
+                # Already in an outer transaction: don't commit/rollback here, that's
+                # the outer call's responsibility. But still flush so any error this
+                # specific unit of work causes (e.g. a unique-constraint violation) is
+                # raised here and translated by `on_error`, rather than surfacing much
+                # later as an opaque error from an unrelated autoflush.
+                try:
+                    result = func(*args, **kwargs)
+                    db.session.flush()
+                    return result
+                except Exception as ex:
+                    db.session.rollback()  # pylint: disable=consider-using-transaction
+
+                    if on_error:
+                        return on_error(ex)
+
+                    raise
 
             g.in_transaction = True
             try:

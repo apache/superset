@@ -400,3 +400,36 @@ def test_transacation_nested(mocker: MockerFixture) -> None:
         nested()
     db.session.commit.assert_not_called()
     db.session.rollback.assert_called_once()
+
+
+def test_transaction_nested_error_is_flushed_and_translated(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A nested `transaction` call must flush its own work immediately so an error
+    it causes (eg. a unique-constraint violation) is raised and translated by its
+    own `on_error` here, instead of surfacing later from an unrelated autoflush
+    with the outer transaction's session left dirty.
+    """
+    db = mocker.patch("superset.db")
+    db.session.flush.side_effect = ValueError("integrity error")
+
+    def on_error(ex: Exception) -> None:
+        raise RuntimeError("translated") from ex
+
+    @decorators.transaction(on_error=on_error)
+    def inner() -> None:
+        pass
+
+    @decorators.transaction()
+    def outer() -> None:
+        inner()
+
+    with pytest.raises(RuntimeError, match="translated"):
+        outer()
+
+    db.session.flush.assert_called_once()
+    # inner's own rollback (via its `except`), plus outer's rollback once the
+    # translated exception bubbles up to it.
+    assert db.session.rollback.call_count == 2
+    db.session.commit.assert_not_called()
