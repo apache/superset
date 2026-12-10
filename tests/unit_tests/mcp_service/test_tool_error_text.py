@@ -129,8 +129,10 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "user-facing restore refusals written by superset.versioning.restore "
-        "(missing datasource, pruned or recycled child history, purge race); "
-        "every other exception returns None first"
+        "(missing datasource, pruned or recycled child history, purge race) "
+        "and by the time range limits restore check (field-keyed validation "
+        "messages, the fixed 'could not be verified' message); every other "
+        "exception returns None first"
     ),
     (
         "dashboard_scope_sql.py",

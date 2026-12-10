@@ -227,6 +227,7 @@ These checks run while the flag is on.
 ### Restores
 
 - While the flag is on, restoring a dashboard or dataset **version** (`POST /api/v1/{dashboard,dataset}/<uuid>/versions/<version_uuid>/restore`) checks the restored limits like a write: a value looser than the global one answers **422** with the field-keyed `message` and the restore is rolled back, unless it equals the live value; a bad global answers 503.
+- The MCP `restore_dashboard_version` tool refuses the same way and rolls back: a tool error of type `TimeRangeLimitsInvalid` with the failed rules, or a retryable `TimeRangeLimitsUnavailable` under a bad global.
 - Restoring a **soft-deleted** dashboard or dataset (`POST /api/v1/{dashboard,dataset}/<uuid>/restore`) never changes its stored limits, so it is always accepted. A stale value looser than the global one stays, as for any unchanged value, and queries still get the strictest level.
 
 ## Logs and metrics
