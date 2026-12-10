@@ -409,8 +409,9 @@ def test_resolver_bounds_timed_out_queued_submissions(
     """Timeouts retain their slots until workers drain the submitted lookups.
 
     One lookup is held inside getaddrinfo and a second waits behind it in the
-    queue, so neither slot can come back until the test releases the worker,
-    however late the runner schedules the worker thread.
+    queue. Both callers time out, and neither slot comes back until the test
+    releases the worker. The test waits for the worker to enter getaddrinfo
+    instead of assuming it starts within a short deadline.
     """
     from concurrent.futures import Future, ThreadPoolExecutor
     from threading import BoundedSemaphore, Event
@@ -424,7 +425,7 @@ def test_resolver_bounds_timed_out_queued_submissions(
 
     def resolve(*args: object) -> list[tuple[None, None, None, None, tuple[str, int]]]:
         entered.set()
-        assert release.wait(5)
+        release.wait(30)  # Watchdog only: the test sets release itself.
         return [(None, None, None, None, ("8.8.8.8", 443))]
 
     monkeypatch.setattr(network.socket, "getaddrinfo", resolve)
@@ -436,22 +437,25 @@ def test_resolver_bounds_timed_out_queued_submissions(
         with patch.object(executor, "submit", wraps=executor.submit) as submit:
             try:
                 running: Future[list[str]] = caller.submit(
-                    network.resolve_public_addresses, "fixture.test", 443, timeout=5
+                    network.resolve_public_addresses, "fixture.test", 443, timeout=0.5
                 )
                 assert entered.wait(5)  # The only worker is busy resolving.
                 # Queued behind the running lookup, then abandoned by its caller.
                 with pytest.raises(TimeoutError):
-                    network.resolve_public_addresses("fixture.test", 443, timeout=0.2)
+                    network.resolve_public_addresses("fixture.test", 443, timeout=0.5)
                 _attempt: int
                 for _attempt in range(8):
-                    with pytest.raises(TimeoutError):
+                    with pytest.raises(TimeoutError, match="capacity exhausted"):
                         network.resolve_public_addresses(
                             "fixture.test", 443, timeout=0.01
                         )
+                # The running lookup's caller times out too, still in getaddrinfo.
+                assert isinstance(running.exception(timeout=5), TimeoutError)
                 assert submit.call_count == 2
+                # Both callers have given up; their lookups still hold the slots.
+                assert not slots.acquire(blocking=False)
             finally:
                 release.set()
-        assert running.result(timeout=5) == ["8.8.8.8"]
         executor.shutdown(wait=True)
     # Completion, not the caller timeout, returned both slots.
     assert slots.acquire(blocking=False)
