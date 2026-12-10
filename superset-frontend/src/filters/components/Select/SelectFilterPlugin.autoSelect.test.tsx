@@ -323,32 +323,37 @@ test('after a parent change, waits for the re-scoped options and switches to the
     <SelectFilterPlugin
       {...props}
       filterState={stagedState}
-      cascadeClearTrigger
+      cascadeReinitPending={1}
     />,
   );
   await act(async () => {});
-  rerender(<SelectFilterPlugin {...props} filterState={stagedState} />);
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitPending={1}
+    />,
+  );
   await act(async () => {});
   rerender(
-    <SelectFilterPlugin {...props} filterState={stagedState} isRefreshing />,
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitPending={1}
+      isRefreshing
+    />,
   );
   await act(async () => {});
 
   expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
-  expect(setDataMask).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      filterState: expect.objectContaining({
-        value: undefined,
-        autoSelectPending: true,
-      }),
-    }),
-  );
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value B']);
 
   // The re-scoped options hold a single, different value.
   rerender(
     <SelectFilterPlugin
       {...props}
       filterState={stagedState}
+      cascadeReinitTrigger={1}
       data={[{ rep: 'Value B' }]}
     />,
   );
@@ -379,15 +384,25 @@ test('after a parent change leaves several options, clears the automatic pick an
     <SelectFilterPlugin
       {...props}
       filterState={stagedState}
-      cascadeClearTrigger
+      cascadeReinitPending={1}
     />,
   );
   await act(async () => {});
   rerender(
-    <SelectFilterPlugin {...props} filterState={stagedState} isRefreshing />,
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitPending={1}
+      isRefreshing
+    />,
   );
   rerender(
-    <SelectFilterPlugin {...props} filterState={stagedState} data={TWO_REPS} />,
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitTrigger={1}
+      data={TWO_REPS}
+    />,
   );
 
   await waitFor(() => {
@@ -426,15 +441,25 @@ test('after a parent change, a value picked by hand is replaced by the only opti
     <SelectFilterPlugin
       {...props}
       filterState={stagedState}
-      cascadeClearTrigger
+      cascadeReinitPending={1}
     />,
   );
   await act(async () => {});
   rerender(
-    <SelectFilterPlugin {...props} filterState={stagedState} isRefreshing />,
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitPending={1}
+      isRefreshing
+    />,
   );
   rerender(
-    <SelectFilterPlugin {...props} filterState={stagedState} data={ONE_REP} />,
+    <SelectFilterPlugin
+      {...props}
+      filterState={stagedState}
+      cascadeReinitTrigger={1}
+      data={ONE_REP}
+    />,
   );
 
   await waitFor(() => {
@@ -452,8 +477,9 @@ test('a filter first shown after a parent change evaluates the options it loaded
   });
   const { rerender } = renderPlugin({
     ...props,
-    cascadeClearTrigger: true,
-    onCascadeClearComplete: jest.fn(),
+    cascadeReinitPending: 1,
+    cascadeReinitTrigger: 1,
+    onCascadeReinitComplete: jest.fn(),
   });
   await act(async () => {});
   // The filter bar consumes the trigger.
@@ -504,22 +530,32 @@ test.each([false, true])(
       <SelectFilterPlugin
         {...props}
         filterState={pending}
-        cascadeClearTrigger
+        cascadeReinitPending={1}
       />,
     );
     rerender(
-      <SelectFilterPlugin {...props} filterState={pending} isRefreshing />,
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        cascadeReinitPending={1}
+        isRefreshing
+      />,
     );
     rerender(
       <SelectFilterPlugin
         {...props}
         filterState={pending}
         isRefreshing
-        cascadeClearTrigger
+        cascadeReinitPending={2}
       />,
     );
     rerender(
-      <SelectFilterPlugin {...props} filterState={pending} isRefreshing />,
+      <SelectFilterPlugin
+        {...props}
+        filterState={pending}
+        cascadeReinitPending={2}
+        isRefreshing
+      />,
     );
     setDataMask.mockClear();
     const intermediate = [{ rep: 'Value Y' }];
@@ -527,6 +563,7 @@ test.each([false, true])(
       <SelectFilterPlugin
         {...props}
         filterState={pending}
+        cascadeReinitPending={2}
         data={intermediate}
       />,
     );
@@ -536,6 +573,7 @@ test.each([false, true])(
       <SelectFilterPlugin
         {...props}
         filterState={pending}
+        cascadeReinitPending={2}
         data={intermediate}
         isRefreshing
       />,
@@ -544,6 +582,7 @@ test.each([false, true])(
       <SelectFilterPlugin
         {...props}
         filterState={pending}
+        cascadeReinitTrigger={2}
         data={[{ rep: 'Value Z' }]}
       />,
     );

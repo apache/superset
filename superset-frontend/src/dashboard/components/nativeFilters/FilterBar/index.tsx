@@ -33,6 +33,7 @@ import {
   DataMaskStateWithId,
   DataMaskWithId,
   Filter,
+  Filters,
   Divider,
   DataMask,
   isNativeFilter,
@@ -40,6 +41,7 @@ import {
   NativeFilterTarget,
   ChartCustomization,
   ChartCustomizationDivider,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
@@ -76,8 +78,9 @@ import {
 } from 'src/dashboard/util/sharedFilterStateHold';
 import { isChartCustomization } from '../FiltersConfigModal/utils';
 import {
-  checkIsApplyDisabled,
   clearedCustomizationTarget,
+  getApplyState,
+  isEmptyFilterValue,
   getAppliedFilterLogPayload,
   getFiltersToApply,
   isRequiredFirst,
@@ -119,17 +122,36 @@ const EMPTY_DATA_MASK_RECORD: Record<string, DataMask> = {};
 
 // Canonical cleared value for a filter of a given type. Range filters stage
 // [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
-// everything else stages null so the select plugin treats it as a cleared
-// value rather than an uninitialized one that re-applies defaults. A
-// defaultToFirstItem stage is one exception: it resolves to the first option
-// of its new scope and must stage undefined for the select's init effect to
-// re-seed it.
-const getClearedValue = (filterType?: string, defaultToFirstItem?: boolean) =>
-  defaultToFirstItem
-    ? undefined
-    : filterType === 'filter_range'
-      ? [null, null]
-      : null;
+// everything else stages null, which every plugin reads as "cleared" rather
+// than as the uninitialized state that re-applies defaults.
+const getClearedValue = (filterType?: string) =>
+  filterType === 'filter_range' ? [null, null] : null;
+
+// A time range is not scoped by anything a parent filter selects, so a parent
+// change has no opinion about it and leaves a dependent time filter alone
+// instead of discarding a choice the user made deliberately.
+const CASCADE_EXEMPT_FILTER_TYPES = new Set(['filter_time']);
+
+const isCascadeExempt = (filter: Filters[string] | undefined) =>
+  !!filter &&
+  'filterType' in filter &&
+  CASCADE_EXEMPT_FILTER_TYPES.has(filter.filterType ?? '');
+
+// Whether a filter has a default to resolve, and so is re-initialized by a
+// parent change rather than emptied: either the first option of its newly
+// scoped set, or a configured default. An all-null value is how a range filter
+// spells "no default", so it does not count as one.
+const hasDefaultToResolve = (filter: Filters[string] | undefined) => {
+  if (!filter || !('filterType' in filter)) return false;
+  if (filter.controlValues?.defaultToFirstItem) return true;
+  const configuredDefault = filter.defaultDataMask?.filterState?.value;
+  if (configuredDefault == null) return false;
+  return (
+    !Array.isArray(configuredDefault) ||
+    (configuredDefault.length > 0 &&
+      !configuredDefault.every(entry => entry === null))
+  );
+};
 
 const publishDataMask = debounce(
   async (
@@ -158,7 +180,7 @@ const publishDataMask = debounce(
     });
 
     const nativeFiltersCacheKey = getUrlParam(URL_PARAMS.nativeFiltersKey);
-    const dataMask = JSON.stringify(dataMaskSelected);
+    const dataMask = stringifyWithBigInt(dataMaskSelected);
 
     // The key of a shared link whose state could not be loaded is never
     // updated in place; a new key is created so the link keeps its state.
@@ -307,8 +329,16 @@ const FilterBar: FC<FiltersBarProps> = ({
   const [clearAllTriggers, setClearAllTriggers] = useState<
     Record<string, boolean>
   >({});
-  const [cascadeClearTriggers, setCascadeClearTriggers] = useState<
-    Record<string, boolean>
+  // Descendants waiting to re-initialize against the options their parent's
+  // new value scopes. Held here rather than inside the plugin, so it survives
+  // the plugin unmounting -- an errored query, an orientation switch, or a
+  // descendant whose tab is not open yet.
+  // Counted, not flagged. A second parent change can arrive while a child is
+  // still resolving the first, and a flag already set to true would hand the
+  // plugin no change to act on -- leaving it to drop a search, and to resolve
+  // its default, against whatever the previous round asked for.
+  const [cascadeReinitTriggers, setCascadeReinitTriggers] = useState<
+    Record<string, number>
   >({});
   const [initializedFilters, setInitializedFilters] = useState<Set<string>>(
     new Set(),
@@ -318,10 +348,10 @@ const FilterBar: FC<FiltersBarProps> = ({
   // so a tab that is not visible never keeps a selection its parent no longer
   // allows.
   const cascadeClearedIdsRef = useRef<Set<string>>(new Set());
-  // defaultToFirstItem descendants whose cleared (undefined) value was
-  // applied before their re-scoped options loaded. The first option they
-  // resolve to is applied as soon as it arrives, so the control never shows a
-  // selection the charts are not using.
+  // Descendants whose cleared (undefined) value was applied before their
+  // re-scoped options loaded. The default they resolve to is applied as soon
+  // as it arrives, so the control never shows a selection the charts are not
+  // using.
   const awaitingReseedIdsRef = useRef<Set<string>>(new Set());
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
@@ -361,9 +391,9 @@ const FilterBar: FC<FiltersBarProps> = ({
         const wasAwaitingAutoSelect =
           autoSelectEnabled && !!prevFilterState?.autoSelectPending;
 
-        // A cascade-cleared defaultToFirstItem filter whose cleared value was
-        // applied before its new options loaded commits the first option it
-        // resolves to, instead of waiting for a second Apply.
+        // A cascade-cleared filter whose cleared value was applied before its
+        // new options loaded commits the default it resolves to, instead of
+        // waiting for a second Apply.
         const isAwaitingReseed = awaitingReseedIdsRef.current.has(filter.id);
         // Likewise an auto-select filter whose pending state was applied
         // (Apply clicked before it settled, or restored from the URL) commits
@@ -373,16 +403,18 @@ const FilterBar: FC<FiltersBarProps> = ({
           !!appliedDataMask?.filterState?.autoSelectPending &&
           appliedDataMask.filterState.value === undefined &&
           incomingValue !== undefined;
+        const appliedIsStillStaged = isEmptyFilterValue(
+          appliedDataMask?.filterState?.value,
+        );
         const resolvesAppliedReseed =
           resolvesAppliedAutoSelect ||
           (isAwaitingReseed &&
-            appliedDataMask?.filterState?.value === undefined &&
-            incomingValue !== undefined &&
+            appliedIsStillStaged &&
+            !isEmptyFilterValue(incomingValue) &&
             hasIncomingExtraFormData);
         if (
           resolvesAppliedReseed ||
-          (isAwaitingReseed &&
-            appliedDataMask?.filterState?.value !== undefined)
+          (isAwaitingReseed && !appliedIsStillStaged)
         ) {
           awaitingReseedIdsRef.current.delete(filter.id);
         }
@@ -502,14 +534,22 @@ const FilterBar: FC<FiltersBarProps> = ({
         const prevValue = prevMask?.filterState?.value;
         const prevExtra = prevMask?.extraFormData;
         const nextExtra = baseDataMask.extraFormData;
-        // Filters configured with defaultToFirstItem auto-select their first
-        // option on load. That seed is initialization, not a dependency
-        // change, and must not clear descendants. Persisted values reach the
-        // applied state through the sync effect rather than this callback, so
-        // any other first emission is a genuine user selection.
-        // An auto-select pick on load is the same kind of seed. One that
-        // resolves a parent change is a real change of this filter's value,
-        // so its own dependents re-evaluate against it.
+        // A filter resolving its own default is initialization, not a
+        // dependency change, and must not clear descendants: either a
+        // defaultToFirstItem filter auto-selecting on load, or a descendant
+        // resolving its default after this same parent change cleared it.
+        // Persisted values reach the applied state through the sync effect
+        // rather than this callback, so any other first emission is a genuine
+        // user selection.
+        // Deliberately narrow: a cascade stages exactly this state (no previous
+        // value) for every child that has a default, so widening it to those
+        // would also classify a value the user picks on one while its options
+        // reload as initialization -- and that child's own descendants would
+        // keep selections the pick may exclude. A filter resolving its
+        // configured default emits clauses its descendants then re-scope
+        // against, which is the cost of telling the two apart from here.
+        // An automatic pick on load is likewise initialization; a pick after
+        // a parent change must re-scope its own descendants.
         const isAutoSeedInit =
           prevValue === undefined &&
           (!!filter.controlValues?.defaultToFirstItem ||
@@ -570,6 +610,7 @@ const FilterBar: FC<FiltersBarProps> = ({
             const childMask = draft[childId];
             if (!childMask) return;
             const childFilter = filters[childId];
+            if (isCascadeExempt(childFilter)) return;
             const childInScope = inScopeFilterIds.has(childId);
             childMask.extraFormData = withNativeFilterProvenance(
               { extraFormData: {} },
@@ -577,6 +618,17 @@ const FilterBar: FC<FiltersBarProps> = ({
               childFilter?.targets?.[0],
             ).extraFormData;
             cascadeClearedIdsRef.current.add(childId);
+            // A child is re-initialized rather than emptied: it holds a latch
+            // until its plugin reports what its default resolves to against
+            // the newly scoped options, and a child with nothing to resolve
+            // settles empty when it consumes that latch.
+            //
+            // First-option and auto-select children stage `undefined` while
+            // evaluating their newly scoped options. Other children stage the
+            // cleared value, so an unopened tab or a failed reload stays empty
+            // instead of applying a default against stale options.
+            const stagesPendingValue =
+              !!childFilter?.controlValues?.defaultToFirstItem;
             const { filterState } = childMask;
             if (filterState) {
               const childIsRequired =
@@ -588,15 +640,10 @@ const FilterBar: FC<FiltersBarProps> = ({
                 childFilter?.filterType,
                 childFilter?.controlValues,
               );
-              // A defaultToFirstItem child stages undefined (not null) so the
-              // Select plugin's init effect re-seeds the first option of the
-              // newly-scoped set: clearing it to null would leave it empty even
-              // though its whole purpose is to resolve to the first value.
-              filterState.value = getClearedValue(
-                childFilter?.filterType,
-                childFilter?.controlValues?.defaultToFirstItem ||
-                  childAwaitsAutoSelect,
-              );
+              filterState.value =
+                stagesPendingValue || childAwaitsAutoSelect
+                  ? undefined
+                  : getClearedValue(childFilter?.filterType);
               // The plugin of a pending child still reads the marker to tell
               // the viewer an automatic pick was cleared.
               if (!childAwaitsAutoSelect) {
@@ -611,16 +658,19 @@ const FilterBar: FC<FiltersBarProps> = ({
               filterState.validateStatus =
                 childInScope && childIsRequired ? 'error' : undefined;
             }
-            // Only in-scope Select children consume a visual clear trigger.
-            // Range/Time descendants sync their cleared state from the staged
-            // value, and an unconsumed trigger would fire later if the filter
-            // were edited into a Select.
-            if (childInScope && childFilter?.filterType === 'filter_select') {
-              setCascadeClearTriggers(prev => ({
-                ...prev,
-                [childId]: true,
-              }));
-            }
+            // Every non-exempt child gets the latch, default or not. Besides
+            // resolving a default it is also what tells the plugin to drop the
+            // view state the parent's old value scoped: a pending search
+            // debounce, a server-side search term, the text still in the box.
+            // A child with no default consumes it by settling empty.
+            //
+            // Set whether or not the child is on screen: an out-of-scope one
+            // consumes it when its tab brings it back, and until then nothing
+            // is mounted to.
+            setCascadeReinitTriggers(prev => ({
+              ...prev,
+              [childId]: (prev[childId] ?? 0) + 1,
+            }));
           });
         }
 
@@ -677,7 +727,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     }
   }, [dashboardId, filters, previousDashboardId, setDataMaskSelected]);
 
-  const dataMaskAppliedText = JSON.stringify(dataMaskApplied);
+  const dataMaskAppliedText = stringifyWithBigInt(dataMaskApplied);
   const prevDataMaskAppliedRef = useRef(dataMaskApplied);
 
   useEffect(() => {
@@ -770,8 +820,8 @@ const FilterBar: FC<FiltersBarProps> = ({
       if (dataMask) {
         if (
           cascadeClearedIdsRef.current.has(filterId) &&
-          dataMask.filterState?.value === undefined &&
-          filters[filterId]?.controlValues?.defaultToFirstItem
+          isEmptyFilterValue(dataMask.filterState?.value) &&
+          hasDefaultToResolve(filters[filterId])
         ) {
           awaitingReseedIdsRef.current.add(filterId);
         }
@@ -945,8 +995,8 @@ const FilterBar: FC<FiltersBarProps> = ({
     });
   }, []);
 
-  const handleCascadeClearComplete = useCallback((filterId: string) => {
-    setCascadeClearTriggers(prev => {
+  const handleCascadeReinitComplete = useCallback((filterId: string) => {
+    setCascadeReinitTriggers(prev => {
       const newTriggers = { ...prev };
       delete newTriggers[filterId];
       return newTriggers;
@@ -973,12 +1023,31 @@ const FilterBar: FC<FiltersBarProps> = ({
       return !hasValue;
     }) || false;
 
-  const checkResult = checkIsApplyDisabled(
-    visibleDataMaskSelected,
-    visibleDataMaskApplied,
-    filtersInScope.filter(isNativeFilter),
-    nativeFilterValues,
-  );
+  // Memoized because the names reach ActionButtons through a memo of its own:
+  // a fresh array identity every render would rebuild the action buttons on
+  // every render of the bar.
+  const { isDisabled: checkResult, missingRequiredFilterNames } =
+    useMemo(() => {
+      const applyState = getApplyState(
+        visibleDataMaskSelected,
+        visibleDataMaskApplied,
+        filtersInScope.filter(isNativeFilter),
+        nativeFilterValues,
+      );
+      return {
+        isDisabled: applyState.isDisabled,
+        // Named so the Apply button can say which filters are holding it back; a
+        // dependent filter emptied under "More filters" is otherwise invisible.
+        missingRequiredFilterNames: applyState.missingRequiredFilters.map(
+          filter => filter.name,
+        ),
+      };
+    }, [
+      filtersInScope,
+      nativeFilterValues,
+      visibleDataMaskApplied,
+      visibleDataMaskSelected,
+    ]);
 
   const isApplyDisabled =
     (checkResult &&
@@ -999,6 +1068,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         isApplyDisabled={isApplyDisabled}
         chartCustomizationItems={visibleChartCustomizationValues}
         hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
+        missingRequiredFilterNames={missingRequiredFilterNames}
       />
     ),
     [
@@ -1010,6 +1080,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       isApplyDisabled,
       visibleChartCustomizationValues,
       hasOutOfScopeRequiredFilters,
+      missingRequiredFilterNames,
     ],
   );
 
@@ -1029,8 +1100,8 @@ const FilterBar: FC<FiltersBarProps> = ({
         }
         clearAllTriggers={clearAllTriggers}
         onClearAllComplete={handleClearAllComplete}
-        cascadeClearTriggers={cascadeClearTriggers}
-        onCascadeClearComplete={handleCascadeClearComplete}
+        cascadeReinitTriggers={cascadeReinitTriggers}
+        onCascadeReinitComplete={handleCascadeReinitComplete}
       />
     ) : verticalConfig ? (
       <Vertical
@@ -1052,8 +1123,8 @@ const FilterBar: FC<FiltersBarProps> = ({
         mobileMode={verticalConfig.mobileMode}
         clearAllTriggers={clearAllTriggers}
         onClearAllComplete={handleClearAllComplete}
-        cascadeClearTriggers={cascadeClearTriggers}
-        onCascadeClearComplete={handleCascadeClearComplete}
+        cascadeReinitTriggers={cascadeReinitTriggers}
+        onCascadeReinitComplete={handleCascadeReinitComplete}
       />
     ) : null;
 
