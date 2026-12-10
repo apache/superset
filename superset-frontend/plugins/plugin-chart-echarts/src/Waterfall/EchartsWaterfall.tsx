@@ -27,8 +27,8 @@ import { WaterfallChartTransformedProps } from './types';
 import { EventHandlers } from '../types';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 import { ASSIST_MARK } from './constants';
+import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import {
-  getSelectedWaterfallKeys,
   getWaterfallCrossFilterDataMask,
   getWaterfallDrillFilters,
 } from './crossFilter';
@@ -74,7 +74,9 @@ export default function EchartsWaterfall(
   const legendEventHandlers = useLegendEventHandlers(onLegendStateChanged);
 
   const crossFilterHandlers: EventHandlers = useMemo(() => {
-    const selectedKeys = getSelectedWaterfallKeys(filterState?.selectedValues);
+    const selectedKeys = getSelectedCrossFilterKeys(
+      filterState?.selectedValues,
+    );
     const categoryAt = (event: WaterfallBarEvent) => {
       // The assist series is mostly a transparent spacer under the bars.
       // It stays hit-testable, but only a colored sign-crossing segment

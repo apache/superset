@@ -54,6 +54,10 @@ import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import isPrivateKeyField from 'src/components/ImportModal/isPrivateKeyField';
 import {
+  ImportUnknownFields,
+  useImportWarningsToast,
+} from 'src/components/ImportModal/ImportUnknownFields';
+import {
   testDatabaseConnection,
   useSingleViewResource,
   useAvailableDatabases,
@@ -808,6 +812,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const [sshTunnelPrivateKeyPasswords, setSSHTunnelPrivateKeyPasswords] =
     useState<Record<string, string>>({});
   const [confirmedOverwrite, setConfirmedOverwrite] = useState<boolean>(false);
+  const [ignoreUnknownFields, setIgnoreUnknownFields] =
+    useState<boolean>(false);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [importingModal, setImportingModal] = useState<boolean>(false);
   const [importingErrorMessage, setImportingErrorMessage] = useState<string>();
@@ -1051,6 +1057,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([]);
     setEncryptedExtraSecrets({});
     setConfirmedOverwrite(false);
+    setIgnoreUnknownFields(false);
     setUseSSHTunneling(undefined);
     // A request to open Secure extra belongs to this session only.
     setSecureExtraFocusPending(false);
@@ -1070,6 +1077,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
       sshPrivateKeyNeeded,
       sshPrivateKeyPasswordNeeded,
       encryptedExtraFieldsNeeded,
+      unknownFields,
+      importWarnings,
       loading: importLoading,
       failed: importErrored,
     },
@@ -1291,6 +1300,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         sshTunnelPrivateKeyPasswords,
         encryptedExtraSecrets,
         confirmedOverwrite,
+        false,
+        ignoreUnknownFields,
       );
       if (dbId) {
         if (onDatabaseAdd) onDatabaseAdd();
@@ -1520,6 +1531,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       importLoading ||
       (alreadyExists.length && !confirmedOverwrite) ||
+      (unknownFields.length && !ignoreUnknownFields) ||
       (passwordsNeeded.length && JSON.stringify(passwords) === '{}') ||
       (sshPasswordNeeded.length &&
         JSON.stringify(sshTunnelPasswords) === '{}') ||
@@ -1643,6 +1655,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     if (
       !importLoading &&
       !alreadyExists.length &&
+      !unknownFields.length &&
       !passwordsNeeded.length &&
       !sshPasswordNeeded.length &&
       !sshPrivateKeyNeeded.length &&
@@ -1656,6 +1669,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     }
   }, [
     alreadyExists,
+    unknownFields,
     passwordsNeeded,
     importLoading,
     importErrored,
@@ -1740,6 +1754,8 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setEncryptedExtraFields([...encryptedExtraFieldsNeeded]);
   }, [encryptedExtraFieldsNeeded]);
 
+  useImportWarningsToast(importWarnings);
+
   useEffect(() => {
     if (db?.parameters?.ssh !== undefined) {
       setUseSSHTunneling(db.parameters.ssh);
@@ -1758,6 +1774,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
     setSSHTunnelPrivateKeys({});
     setSSHTunnelPrivateKeyPasswords({});
     setEncryptedExtraSecrets({});
+    setIgnoreUnknownFields(false);
     setImportingModal(true);
     setFileList([
       {
@@ -1948,6 +1965,20 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   const confirmOverwrite = (event: ChangeEvent<HTMLInputElement>) => {
     const targetValue = (event.currentTarget?.value as string) ?? '';
     setConfirmedOverwrite(targetValue.toUpperCase() === t('OVERWRITE'));
+  };
+
+  const unknownFieldsField = () => {
+    if (!unknownFields.length) return null;
+
+    return (
+      <StyledAlertMargin>
+        <ImportUnknownFields
+          unknownFields={unknownFields}
+          ignoreUnknownFields={ignoreUnknownFields}
+          onIgnoreUnknownFieldsChange={setIgnoreUnknownFields}
+        />
+      </StyledAlertMargin>
+    );
   };
 
   const confirmOverwriteField = () => {
@@ -2222,6 +2253,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
   if (
     fileList.length > 0 &&
     (alreadyExists.length ||
+      unknownFields.length ||
       passwordFields.length ||
       sshTunnelPasswordFields.length ||
       sshTunnelPrivateKeyFields.length ||
@@ -2262,6 +2294,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
           isLoading={isLoading}
           useSqlAlchemyForm={useSqlAlchemyForm}
         />
+        {unknownFieldsField()}
         {confirmOverwriteField()}
         {importingErrorAlert()}
         {passwordNeededField()}

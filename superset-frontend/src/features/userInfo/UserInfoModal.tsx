@@ -28,56 +28,10 @@ export interface UserInfoModalProps extends BaseUserListModalProps {
   user?: User;
 }
 
-function UserInfoModal({
-  show,
-  onHide,
-  onSave,
-  isEditMode,
-  user,
-}: UserInfoModalProps) {
-  const { addDangerToast, addSuccessToast } = useToasts();
+// Same reason as OptionWrapper: keeps the field identity across renders.
 
-  const requiredFields = isEditMode
-    ? ['first_name', 'last_name']
-    : ['password', 'confirm_password'];
-  const initialValues = isEditMode
-    ? {
-        first_name: user?.firstName,
-        last_name: user?.lastName,
-      }
-    : {};
-  const handleFormSubmit = async (values: FormValues) => {
-    try {
-      const {
-        confirm_password: _confirm_password,
-        current_password,
-        ...payload
-      } = values;
-      await SupersetClient.put({
-        endpoint: `/api/v1/me/`,
-        // The API verifies current_password only when the account already has
-        // a stored password; one without (e.g. from an external auth backend)
-        // sets its first password without it, so a blank field is left out
-        // rather than sent as an empty string.
-        jsonPayload: current_password
-          ? { ...payload, current_password }
-          : payload,
-      });
-      addSuccessToast(
-        isEditMode
-          ? t('The user was updated successfully')
-          : t('The password reset was successful'),
-      );
-    } catch (response) {
-      const { error } = await getClientErrorObject(response);
-      addDangerToast(
-        error || t('Something went wrong while saving the user info'),
-      );
-      throw response;
-    }
-  };
-
-  const EditModeFields = () => (
+function EditModeFields() {
+  return (
     <>
       <FormItem
         name="first_name"
@@ -103,8 +57,10 @@ function UserInfoModal({
       </FormItem>
     </>
   );
+}
 
-  const ResetPasswordFields = () => (
+function ResetPasswordFields() {
+  return (
     <>
       <FormItem
         name="current_password"
@@ -155,6 +111,56 @@ function UserInfoModal({
       </FormItem>
     </>
   );
+}
+
+function UserInfoModal({
+  show,
+  onHide,
+  onSave,
+  isEditMode,
+  user,
+}: UserInfoModalProps) {
+  const { addDangerToast, addSuccessToast } = useToasts();
+
+  const requiredFields = isEditMode
+    ? ['first_name', 'last_name']
+    : ['password', 'confirm_password'];
+  const initialValues = isEditMode
+    ? {
+        first_name: user?.firstName,
+        last_name: user?.lastName,
+      }
+    : {};
+  const handleFormSubmit = async (values: FormValues) => {
+    try {
+      const {
+        confirm_password: _confirm_password,
+        current_password,
+        ...payload
+      } = values;
+      await SupersetClient.put({
+        endpoint: `/api/v1/me/`,
+        // The API verifies current_password only when the account already has
+        // a stored password; one without (e.g. from an external auth backend)
+        // sets its first password without it, so a blank field is left out
+        // rather than sent as an empty string.
+        jsonPayload: current_password
+          ? { ...payload, current_password }
+          : payload,
+      });
+      addSuccessToast(
+        isEditMode
+          ? t('The user was updated successfully')
+          : t('The password reset was successful'),
+      );
+    } catch (response) {
+      const { error } = await getClientErrorObject(response);
+      addDangerToast(
+        error || t('Something went wrong while saving the user info'),
+      );
+      throw response;
+    }
+  };
 
   return (
     <FormModal
