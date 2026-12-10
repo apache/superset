@@ -978,8 +978,7 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             raise SupersetSecurityException(
                 SupersetError(
                     message=__(
-                        "The user name cannot be used to impersonate a "
-                        "ClickHouse user."
+                        "The user name cannot be used to impersonate a ClickHouse user."
                     ),
                     error_type=SupersetErrorType.CONNECTION_INVALID_USERNAME_ERROR,
                     level=ErrorLevel.ERROR,

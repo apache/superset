@@ -45,7 +45,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -66,6 +66,9 @@ from superset.errors import SupersetError
 from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import GenericDataType
+
+if TYPE_CHECKING:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 
 pytestmark = pytest.mark.testcontainers
 
@@ -617,7 +620,7 @@ def impersonation(engine: Engine) -> Iterator[Engine]:
                 conn.execute(text(statement))
 
 
-def _spec() -> type:
+def _spec() -> "type[ClickHouseConnectEngineSpec]":
     from tests.integration_tests.test_app import app
 
     with app.app_context():
@@ -639,12 +642,12 @@ def _engine_as(admin: Engine, username: str | None) -> Engine:
     return impersonating
 
 
-def _rows_via_sqlalchemy(engine: Engine, sql: str) -> list[tuple]:
+def _rows_via_sqlalchemy(engine: Engine, sql: str) -> list[tuple[Any, ...]]:
     with engine.connect() as conn:
         return [tuple(row) for row in conn.execute(text(sql))]
 
 
-def _rows_via_cursor(engine: Engine, sql: str) -> list[tuple]:
+def _rows_via_cursor(engine: Engine, sql: str) -> list[tuple[Any, ...]]:
     from tests.integration_tests.test_app import app
 
     raw = engine.raw_connection()
@@ -670,13 +673,10 @@ def test_impersonation_reads_only_the_users_rows(
     expected = IMPERSONATION_ROWS[user]
 
     assert (
-        read(engine, "SELECT tenant, amount FROM imp_sales ORDER BY amount")
-        == expected
+        read(engine, "SELECT tenant, amount FROM imp_sales ORDER BY amount") == expected
     )
     # The query behind dashboard filter values.
-    assert read(engine, "SELECT DISTINCT tenant FROM imp_sales") == [
-        (expected[0][0],)
-    ]
+    assert read(engine, "SELECT DISTINCT tenant FROM imp_sales") == [(expected[0][0],)]
     assert read(engine, "SELECT currentUser(), authenticatedUser()") == [
         (user, "imp_connection")
     ]
