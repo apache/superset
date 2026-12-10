@@ -58,6 +58,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -650,38 +651,169 @@ def _resilient_translate(
         return {**left, **{k + mid: v for k, v in right.items()}}
 
 
-def _apply_plural_translation(entry: polib.POEntry, translation: str) -> None:
+# CLDR plural categories in their canonical order. Models asked for "all plural
+# forms" sometimes key them by category ({"one": ..., "other": ...}) rather
+# than by gettext index.
+_CLDR_CATEGORIES: tuple[str, ...] = ("zero", "one", "two", "few", "many", "other")
+
+# Integers sampled to pair each gettext plural index with a CLDR category.
+# Every rule in the shipped catalogs depends on at most n % 100, so this covers
+# every index a catalog can select.
+_PLURAL_SAMPLES: range = range(1000)
+
+
+def _plural_categories(lang: str, plural_forms: str | None) -> dict[int, str] | None:
+    """Map each gettext plural index of a catalog to the CLDR category it holds.
+
+    The catalog's ``Plural-Forms`` expression decides which index a number
+    selects, and Babel's CLDR rule for ``lang`` decides which category that
+    number belongs to. Each index takes the category most of its sampled
+    numbers fall in, which keeps the pairing in the language's own index order
+    (uk, for one, puts n == 1 at index 3) and stops an edge case from deciding
+    it: pt's catalog sends 0 to the plural index, but CLDR counts 0 as "one".
+    Returns None when either side is unavailable, in which case callers fall
+    back to category order.
+    """
+    import gettext
+
+    from babel import Locale, UnknownLocaleError
+
+    if not plural_forms:
+        return None
+    match = re.search(r"nplurals\s*=\s*(\d+).*?plural\s*=\s*([^;]+)", plural_forms)
+    if not match:
+        return None
+    nplurals = int(match.group(1))
+    try:
+        select_index = gettext.c2py(match.group(2).strip())
+        rule = Locale.parse(lang).plural_form
+    except (ValueError, UnknownLocaleError):
+        return None
+    counts: dict[int, Counter[str]] = {}
+    for n in _PLURAL_SAMPLES:
+        index = select_index(n)
+        if 0 <= index < nplurals:
+            counts.setdefault(index, Counter())[rule(n)] += 1
+    if len(counts) != nplurals:
+        return None
+    return {
+        index: tally.most_common(1)[0][0] for index, tally in sorted(counts.items())
+    }
+
+
+def _plural_rule_tags(lang: str) -> frozenset[str]:
+    """Return the CLDR categories Babel's rule for ``lang`` defines.
+
+    ``other`` is implicit and never listed. An unknown locale gives an empty
+    set.
+    """
+    from babel import Locale, UnknownLocaleError
+
+    try:
+        return frozenset(Locale.parse(lang).plural_form.tags)
+    except (ValueError, UnknownLocaleError):
+        return frozenset()
+
+
+def _forms_from_mapping(
+    entry: polib.POEntry,
+    value: dict[str, Any],
+    categories: dict[int, str] | None,
+    rule_tags: frozenset[str] = frozenset(),
+) -> dict[int, str]:
+    """Turn a dict-shaped plural response into ``{gettext index: form}``.
+
+    Accepts numeric keys (``{"0": ..., "1": ...}``) or CLDR category keys
+    (``{"one": ..., "few": ..., "other": ...}``). Category keys are placed by
+    ``categories``; a category the model left out takes its ``other`` form.
+    A category the language defines (``rule_tags``) that no index selects,
+    such as the "many" es/fr/it/pt use for millions or the fraction-only
+    "many" of cs/sk, is valid but has no slot, so it is dropped. When the
+    categories still can't be placed (no mapping, unknown keys, or a key the
+    language doesn't define, e.g. "one" in a language CLDR treats as having no
+    plural distinction), the forms are ordered by category and distributed like
+    a list response.
+    """
+    forms = {str(k).strip(): str(v) for k, v in value.items()}
+    if forms and all(k.isdigit() for k in forms):
+        return {int(k): v for k, v in forms.items()}
+
+    used = set(categories.values()) if categories else set()
+    unplaced = rule_tags - used
+    known = {
+        k: v for k, v in forms.items() if k in _CLDR_CATEGORIES and k not in unplaced
+    }
+    # "other" is exempt: in many languages it only covers fractions, which a
+    # gettext index never selects.
+    if (
+        categories
+        and known
+        and all(k in _CLDR_CATEGORIES for k in forms)
+        and all(k in used or k == "other" for k in known)
+    ):
+        fallback = known.get("other") or known[max(known, key=_CLDR_CATEGORIES.index)]
+        return {
+            index: known.get(categories.get(index, "other"), fallback)
+            for index in sorted(entry.msgstr_plural)
+        }
+
+    ordered = sorted(
+        forms,
+        key=lambda k: (
+            _CLDR_CATEGORIES.index(k) if k in _CLDR_CATEGORIES else len(forms)
+        ),
+    )
+    return _forms_from_list(entry, [forms[k] for k in ordered])
+
+
+def _forms_from_list(entry: polib.POEntry, values: list[str]) -> dict[int, str]:
+    """Distribute ordered forms across plural indices, repeating the last one.
+
+    If the model returned fewer forms than the language requires, the last
+    form fills the remaining slots rather than leaving them blank.
+    """
+    return {
+        k: values[k] if k < len(values) else values[-1]
+        for k in sorted(entry.msgstr_plural)
+    }
+
+
+def _apply_plural_translation(
+    entry: polib.POEntry,
+    translation: str,
+    categories: dict[int, str] | None = None,
+    rule_tags: frozenset[str] = frozenset(),
+) -> None:
     """Distribute a model response across the entry's plural forms.
 
-    Model may return a JSON dict ({"0": "form0", "1": "form1"}), a JSON list
-    (["form0", "form1"], also valid since plural forms are ordered), a JSON
-    scalar (a single translation that fills every form), or a plain non-JSON
-    string (older models that ignore the JSON instruction).
+    Model may return a JSON dict keyed by index ({"0": "form0", "1": "form1"})
+    or by CLDR category ({"one": "form0", "other": "form1"}, placed using
+    ``categories`` from ``_plural_categories`` and ``rule_tags`` from
+    ``_plural_rule_tags``), a JSON list (["form0",
+    "form1"], also valid since plural forms are ordered), a JSON scalar (a
+    single translation that fills every form), or a plain non-JSON string
+    (older models that ignore the JSON instruction). The entry is only written
+    once every form has been worked out, so a malformed response leaves it
+    untouched. An empty JSON object raises ValueError, leaving the entry
+    missing so a later run retries it.
     """
     try:
         plural_value = json.loads(translation)
     except (json.JSONDecodeError, ValueError):
-        for k in entry.msgstr_plural:
-            entry.msgstr_plural[k] = translation
-        return
+        plural_value = translation
 
-    if isinstance(plural_value, dict):
-        entry.msgstr_plural = {int(k): str(v) for k, v in plural_value.items()}
-        return
-
-    if isinstance(plural_value, list) and plural_value:
-        # Distribute list items across plural form indices in order; if the
-        # model returned fewer forms than the language requires, repeat the
-        # last form rather than leaving slots blank.
-        forms = [str(v) for v in plural_value]
-        for k in sorted(entry.msgstr_plural):
-            entry.msgstr_plural[k] = forms[k] if k < len(forms) else forms[-1]
-        return
-
-    # Scalar (or empty list) — broadcast to every form.
-    fill = str(plural_value) if plural_value not in (None, []) else translation
-    for k in entry.msgstr_plural:
-        entry.msgstr_plural[k] = fill
+    if isinstance(plural_value, dict) and plural_value:
+        new_forms = _forms_from_mapping(entry, plural_value, categories, rule_tags)
+    elif isinstance(plural_value, list) and plural_value:
+        new_forms = _forms_from_list(entry, [str(v) for v in plural_value])
+    elif plural_value == {}:
+        # Nothing usable; leave the entry untranslated so a later run retries it.
+        raise ValueError("empty plural mapping")
+    else:
+        # Scalar, plain text, or an empty list: broadcast to every form.
+        fill = str(plural_value) if plural_value not in (None, []) else translation
+        new_forms = dict.fromkeys(entry.msgstr_plural, fill)
+    entry.msgstr_plural = new_forms
 
 
 def _apply_translation(
@@ -690,10 +822,12 @@ def _apply_translation(
     item: dict[str, Any],
     model: str,
     mark_fuzzy: bool,
+    plural_categories: dict[int, str] | None = None,
+    plural_tags: frozenset[str] = frozenset(),
 ) -> None:
     """Write a translation string into a POEntry and add attribution."""
     if entry.msgid_plural:
-        _apply_plural_translation(entry, translation)
+        _apply_plural_translation(entry, translation, plural_categories, plural_tags)
     else:
         entry.msgstr = translation
 
@@ -755,10 +889,28 @@ def _process_batches(
     When ``cat`` and ``po_path`` are provided and ``dry_run`` is False, the
     catalog is saved to disk after each batch that produced at least one
     successful translation. This means a crash mid-run only loses the in-flight
-    batch rather than every batch translated so far.
+    batch rather than every batch translated so far. Each save is normalized to
+    Babel's formatting, so a run that stops early still leaves a catalog that
+    differs from the committed one only by the entries it filled.
+
+    An entry whose response can't be applied is logged and counted as failed;
+    the rest of the batch and the language carry on.
     """
     translated_count = 0
     failed_count = 0
+    plural_categories = (
+        _plural_categories(lang, cat.metadata.get("Plural-Forms"))
+        if cat is not None
+        else None
+    )
+    plural_tags = _plural_rule_tags(lang)
+    # The catalog as it stood before this run; each save keeps the original
+    # text of every entry the run didn't change.
+    baseline = (
+        po_path.read_text(encoding="utf-8")
+        if po_path is not None and po_path.exists() and not dry_run
+        else None
+    )
     for batch_start in range(0, len(missing), batch_size):
         batch_entries = missing[batch_start : batch_start + batch_size]
         batch_items = _build_batch_items(batch_entries, index, lang)
@@ -791,9 +943,24 @@ def _process_batches(
                     f"  [{lang}]{ctx_tag} {entry.msgid[:60]!r} → {translation[:60]!r}"
                 )
             else:
-                _apply_translation(
-                    entry, translation, batch_items[i], model, mark_fuzzy
-                )
+                try:
+                    _apply_translation(
+                        entry,
+                        translation,
+                        batch_items[i],
+                        model,
+                        mark_fuzzy,
+                        plural_categories,
+                        plural_tags,
+                    )
+                except (ValueError, TypeError, KeyError, IndexError) as exc:
+                    print(
+                        f"  WARNING: could not apply the translation for index {i} "
+                        f"(msgid: {entry.msgid[:60]!r}): {exc!r}; skipping it",
+                        file=sys.stderr,
+                    )
+                    failed_count += 1
+                    continue
                 batch_applied += 1
             translated_count += 1
         if (
@@ -803,6 +970,7 @@ def _process_batches(
             and po_path is not None
         ):
             cat.save()
+            normalize_catalog(po_path, baseline)
             print(
                 f"  Saved {po_path} ({batch_applied} entry(ies) in this batch).",
                 file=sys.stderr,
@@ -810,24 +978,52 @@ def _process_batches(
     return translated_count, failed_count
 
 
-def normalize_catalog(po_path: Path) -> None:
-    """Re-serialize a catalog in the canonical form ``babel_update.sh`` writes.
+_PO_KEY_LINE = re.compile(r'^(?:#~ )?(msgctxt|msgid|msgid_plural)\s+"(.*)"$')
+_PO_CONTINUATION = re.compile(r'^(?:#~ )?"(.*)"$')
 
-    polib writes long strings unwrapped and reorders some header fields, while
-    the committed catalogs are produced by ``pybabel update`` (76-column
-    wrapping). Without this pass a backfill re-wraps thousands of untouched
-    lines, burying the actual translations in the diff and churning again on
-    the next catalog sync. Only formatting changes: the entry set, comments,
-    flags and translations are preserved.
+
+def _po_block_key(block: str) -> tuple[str, ...] | None:
+    """Identify a catalog entry block by its context and msgid(s).
+
+    Keeps the escaped text joined across wrapped lines, so the same entry
+    gives the same key however it is wrapped. Returns None for a block with no
+    msgid.
     """
+    parts: dict[str, str] = {}
+    current: str | None = None
+    for line in block.splitlines():
+        if key_match := _PO_KEY_LINE.match(line):
+            current = key_match.group(1)
+            parts[current] = key_match.group(2)
+        elif current and (cont := _PO_CONTINUATION.match(line)):
+            parts[current] += cont.group(1)
+        else:
+            current = None
+    if "msgid" not in parts:
+        return None
+    obsolete = "1" if block.lstrip().startswith("#~") else ""
+    return (
+        obsolete,
+        parts.get("msgctxt", "\0"),
+        parts["msgid"],
+        parts.get("msgid_plural", ""),
+    )
+
+
+def _po_blocks(text: str) -> list[str]:
+    return [block for block in text.strip("\n").split("\n\n") if block]
+
+
+def _babel_format(text: str, lang: str) -> str:
+    """Re-serialize catalog text the way ``babel_update.sh`` writes it."""
+    import io
+
     from babel.messages.pofile import read_po, write_po
 
     # A sibling script; importable because this file runs as a script.
     from literal_percent import is_literal_percent
 
-    lang = po_path.parent.parent.name
-    with open(po_path, "rb") as f:
-        catalog = read_po(f, locale=lang)
+    catalog = read_po(io.BytesIO(text.encode("utf-8")), locale=lang)
     for message in catalog:
         # Mirrors the post-processing at the end of babel_update.sh: Babel
         # tags msgids like "% of total" python-format, but the ``%`` is literal.
@@ -835,12 +1031,53 @@ def normalize_catalog(po_path: Path) -> None:
         if "python-format" in message.flags and is_literal_percent(*msgids):
             message.flags.discard("python-format")
             message.flags.add("no-python-format")
-    with open(po_path, "wb") as f:
-        write_po(f, catalog, width=76)
-    # babel_update.sh also strips the final blank line Babel leaves behind.
-    text = po_path.read_text(encoding="utf-8")
-    if text.endswith("\n\n"):
-        po_path.write_text(text[:-1], encoding="utf-8")
+    out = io.BytesIO()
+    write_po(out, catalog, width=76)
+    return out.getvalue().decode("utf-8")
+
+
+def normalize_catalog(po_path: Path, baseline: str | None = None) -> None:
+    """Re-serialize a catalog in the form ``babel_update.sh`` writes, keeping
+    every entry that didn't change exactly as it was.
+
+    polib writes long strings unwrapped and reorders some header fields, while
+    the committed catalogs are produced by ``pybabel update`` (76-column
+    wrapping). Without this pass a backfill re-wraps thousands of untouched
+    lines, burying the actual translations in the diff and churning again on
+    the next catalog sync. Only formatting changes: the entry set, comments,
+    flags and translations are preserved.
+
+    ``baseline`` is the catalog text before the backfill changed it. An entry
+    that formats the same as it did in the baseline keeps its baseline text
+    verbatim, so lines a translator or a later edit left outside Babel's
+    layout (ja has a few dozen) aren't rewritten; only entries the backfill
+    filled take Babel's formatting. Without a baseline every entry does.
+    """
+    lang = po_path.parent.parent.name
+    formatted = _babel_format(po_path.read_text(encoding="utf-8"), lang)
+    if baseline is None:
+        po_path.write_text(formatted.rstrip("\n") + "\n", encoding="utf-8")
+        return
+    formatted_original = _babel_format(baseline, lang)
+
+    original_blocks: dict[tuple[str, ...], str] = {}
+    for block in _po_blocks(baseline):
+        if (key := _po_block_key(block)) is not None:
+            original_blocks.setdefault(key, block)
+    unchanged: dict[tuple[str, ...], str] = {}
+    for block in _po_blocks(formatted_original):
+        if (key := _po_block_key(block)) is not None and key in original_blocks:
+            unchanged[key] = block
+
+    blocks = []
+    for block in _po_blocks(formatted):
+        key = _po_block_key(block)
+        if key is not None and unchanged.get(key) == block:
+            blocks.append(original_blocks[key])
+        else:
+            blocks.append(block)
+    # babel_update.sh strips the final blank line Babel leaves behind.
+    po_path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
 
 
 def backfill(
@@ -949,7 +1186,6 @@ def backfill(
         file=sys.stderr,
     )
     if not dry_run and translated_count > 0:
-        normalize_catalog(po_path)
         print(
             f"Translations written to {po_path} (marked #, fuzzy for review).",
             file=sys.stderr,
