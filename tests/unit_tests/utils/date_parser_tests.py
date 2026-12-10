@@ -322,6 +322,16 @@ def test_get_since_until() -> None:
         get_since_until(time_range="tomorrow : yesterday")
 
 
+def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
+    # A malformed custom/relative date expression (e.g. a hyphen where the
+    # grammar expects a comma) must surface as a clean validation error
+    # instead of letting the raw pyparsing ValueError escape to the caller.
+    with pytest.raises(TimeRangeParseFailError):
+        get_since_until(
+            time_range="DATEADD(DATETIME('today') - 5, DAYS) : now",
+        )
+
+
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
 @patch("superset.utils.date_parser.parse_human_datetime", mock_parse_human_datetime)
 def test_get_since_until_instant_time_comparison_enabled() -> None:
