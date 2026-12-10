@@ -24,7 +24,10 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 from packaging.version import Version
+
+from superset.utils import json
 
 _SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "check-env.py"
 _spec = importlib.util.spec_from_file_location("check_env", _SCRIPT_PATH)
@@ -65,3 +68,23 @@ def test_version_between_ideal_and_supported_max_is_supported() -> None:
         "echo Docker version 19.3.0",
     )
     assert requirement.status == "🟡 Supported"
+
+
+def test_node_required_by_the_frontend_is_not_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``--frontend`` accepts the Node major that ``package.json`` requires."""
+    package_json = _SCRIPT_PATH.parents[1] / "superset-frontend" / "package.json"
+    required = json.loads(package_json.read_text())["engines"]["node"].lstrip("^~>=")
+    monkeypatch.setattr(
+        check_env.Requirement, "get_version", lambda self: f"v{required}"
+    )
+    monkeypatch.setattr(check_env, "check_memory", lambda min_gb: "✅ Memory")
+    # Host probes, which vary by machine and are not under test.
+    monkeypatch.setattr(check_env, "get_cpu_info", lambda: "CPU")
+    monkeypatch.setattr(check_env, "get_docker_platform", lambda: "Docker")
+
+    result = CliRunner().invoke(check_env.main, ["--frontend"])
+
+    node_line = next(line for line in result.output.splitlines() if " node " in line)
+    assert not node_line.startswith("❌"), node_line

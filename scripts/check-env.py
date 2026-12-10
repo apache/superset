@@ -148,7 +148,7 @@ def main(docker: bool, frontend: bool, backend: bool) -> None:  # noqa: C901
         Requirement(
             "node",
             (Version("20.0.0"), Version("20.999.999")),
-            (Version("20.0.0"), Version("20.999.999")),
+            (Version("20.0.0"), Version("999.999.999")),
             "frontend",
             "node -v",
         ),
