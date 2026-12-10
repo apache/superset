@@ -46,6 +46,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     ValidationError,
+    ValidationInfo,
     WithJsonSchema,
 )
 from pydantic.json_schema import SkipJsonSchema
@@ -894,6 +895,14 @@ class BaseChartConfig(UnknownFieldCheckMixin, OmittedMeansUnchanged):
 class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, loc_by_alias=False)
 
+    # Validate this flag before name so only saved references preserve whitespace
+    # until the resolver distinguishes exact technical names from normalized aliases.
+    saved_metric: bool = Field(
+        False,
+        description="If true, 'name' is a saved metric's exact technical name or "
+        "unique trimmed, case-insensitive technical/display name. "
+        "Discover with get_dataset_info.",
+    )
     name: str | None = Field(
         None,
         min_length=1,
@@ -930,12 +939,6 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
         ]
         | None
     ) = Field(None, description="SQL aggregate function")
-    saved_metric: bool = Field(
-        False,
-        description="If true, 'name' refers to a saved metric from the dataset "
-        "(use get_dataset_info to see available metrics). "
-        "When set, 'aggregate' is ignored.",
-    )
     sql_expression: str | None = Field(
         None,
         max_length=2000,
@@ -1002,14 +1005,18 @@ class ColumnRef(UnknownFieldCheckMixin, OmittedMeansUnchanged):
 
     @field_validator("name", mode="before")
     @classmethod
-    def sanitize_name(cls, v: object) -> object:
+    def sanitize_name(cls, v: object, info: ValidationInfo) -> object:
         """Sanitize column name to prevent XSS and SQL injection."""
         if isinstance(v, (bytes, bytearray)):
             v = v.decode()
         if not isinstance(v, str):
             return v
         return sanitize_user_input(
-            v, "Column name", max_length=255, check_sql_keywords=True
+            v,
+            "Column name",
+            max_length=255,
+            check_sql_keywords=True,
+            strip_whitespace=not info.data.get("saved_metric", False),
         )
 
     @field_validator("label", mode="before")

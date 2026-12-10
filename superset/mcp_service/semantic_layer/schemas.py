@@ -151,7 +151,10 @@ class ListMetricsRequest(BaseModel):
 
     search: str | None = Field(
         default=None,
-        description="Optional search string to filter metrics by name or description.",
+        description=(
+            "Optional search string to filter metrics by name, "
+            "display name, or description."
+        ),
     )
     dataset_id: int | None = Field(
         default=None,

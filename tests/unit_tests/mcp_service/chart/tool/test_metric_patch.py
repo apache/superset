@@ -54,8 +54,18 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
             TableColumn(column_name="longitude", type="FLOAT"),
         ],
         metrics=[
-            SqlMetric(metric_name=name, expression="SUM(sales)")
-            for name in ("old_primary", "old_secondary", "Revenue", "100")
+            SqlMetric(
+                metric_name=name,
+                expression="SUM(sales)",
+                verbose_name="Gross Margin" if name == "gross_margin" else None,
+            )
+            for name in (
+                "old_primary",
+                "old_secondary",
+                "Revenue",
+                "100",
+                "gross_margin",
+            )
         ],
     )
     source: Mock = Mock(
@@ -124,6 +134,10 @@ def metric_tool_env(mocker: MockerFixture) -> dict[str, Any]:
 @pytest.mark.parametrize("tool", ["duplicate", "update"])
 @pytest.mark.parametrize("save", [False, True])
 @pytest.mark.parametrize(
+    ("metric_name", "canonical"),
+    [("revenue", "Revenue"), ("  gRoSs MaRgIn  ", "gross_margin")],
+)
+@pytest.mark.parametrize(
     "shape", ["xy", "mixed", "inherited", "same_label_sql", "geographic"]
 )
 async def test_metric_tool_real_validation(
@@ -131,6 +145,8 @@ async def test_metric_tool_real_validation(
     tool: str,
     save: bool,
     shape: str,
+    metric_name: str,
+    canonical: str,
 ) -> None:
     """Both tools accept query-local labels and normalize refs with Table disabled."""
     env: dict[str, Any] = metric_tool_env
@@ -143,7 +159,7 @@ async def test_metric_tool_real_validation(
         "unknown_control": {"keep": True},
     }
     replacements: list[dict[str, Any]] = [
-        {"old": "old_primary", "new": {"name": "revenue", "saved_metric": True}}
+        {"old": "old_primary", "new": {"name": metric_name, "saved_metric": True}}
     ]
     if shape not in {"xy", "geographic"}:
         native["viz_type"] = "mixed_timeseries"
@@ -154,7 +170,7 @@ async def test_metric_tool_real_validation(
             {
                 "query": "B",
                 "old": "old_primary" if shape == "inherited" else "old_secondary",
-                "new": {"name": "revenue", "saved_metric": True},
+                "new": {"name": metric_name, "saved_metric": True},
             }
         )
     if shape == "same_label_sql":
@@ -207,15 +223,15 @@ async def test_metric_tool_real_validation(
         )
     assert candidate["unknown_control"] == native["unknown_control"]
     if shape == "geographic":
-        assert candidate["point_radius_fixed"] == {"type": "metric", "value": "Revenue"}
+        assert candidate["point_radius_fixed"] == {"type": "metric", "value": canonical}
         assert candidate["spatial"] == native["spatial"]
     elif shape == "same_label_sql":
         assert candidate["metrics"][0]["sqlExpression"] == "SUM(sales)"
         assert candidate["metrics_b"][0]["sqlExpression"] == "AVG(sales)"
     else:
-        assert candidate["metrics"] == ["Revenue"]
+        assert candidate["metrics"] == [canonical]
         if shape not in {"xy", "geographic"}:
-            assert candidate["metrics_b"] == ["Revenue"]
+            assert candidate["metrics_b"] == [canonical]
     assert env["source"].params == before
 
 
@@ -388,3 +404,43 @@ async def test_legacy_radius_replacement_through_tool(
     assert candidate["spatial"] == native["spatial"]
     assert candidate["unknown_control"] == native["unknown_control"]
     assert env["source"].params == before
+
+
+@pytest.mark.parametrize("tool", ["duplicate", "update"])
+@pytest.mark.parametrize("technical_collision", [False, True])
+@pytest.mark.parametrize("name", [" gross margin ", " Gross Margin "])
+async def test_metric_tool_rejects_ambiguous_display_names(
+    metric_tool_env: dict[str, Any], tool: str, technical_collision: bool, name: str
+) -> None:
+    """An ambiguous saved alias fails before either preview or persistence."""
+    env = metric_tool_env
+    other_name = "Gross Margin" if technical_collision else "net_margin"
+    env["source"].datasource.metrics.append(
+        SqlMetric(
+            metric_name=other_name, verbose_name="Gross Margin", expression="SUM(sales)"
+        )
+    )
+    env["source"].viz_type = "echarts_timeseries_line"
+    env["source"].params = json.dumps(
+        {
+            "viz_type": "echarts_timeseries_line",
+            "x_axis": "order_date",
+            "metrics": ["Revenue"],
+        }
+    )
+    replacements = [{"old": "Revenue", "new": {"name": name, "saved_metric": True}}]
+    request = (
+        DuplicateChartRequest(identifier=42, replace_metrics=replacements)
+        if tool == "duplicate"
+        else UpdateChartRequest(identifier=42, replace_metrics=replacements)
+    )
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    assert response.error is not None
+    assert "ambiguous" in response.error.message.lower()
+    assert "gross_margin" in response.error.details
+    assert other_name in response.error.details
+    for key in ("cache", "preview", "create", "update"):
+        env[key].assert_not_called()

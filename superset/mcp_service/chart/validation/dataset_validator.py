@@ -213,6 +213,7 @@ def build_dataset_context_from_orm(dataset: Any) -> DatasetContext | None:
         metrics.append(
             {
                 "name": metric.metric_name,
+                "verbose_name": getattr(metric, "verbose_name", None),
                 "expression": metric.expression,
                 "description": metric.description,
             }
@@ -241,16 +242,21 @@ NORMALIZATION_EXCEPTIONS = (
 
 
 class AmbiguousDatasetReferenceError(MCPValidationError):
-    """A non-exact reference matches multiple names that differ only by case."""
+    """A non-exact reference matches multiple canonical names or display aliases."""
 
     def __init__(self, name: str, matches: list[str], reference_kind: str) -> None:
         self.name = name
         self.matches = sorted(matches)
         self.reference_kind = reference_kind
         choices = ", ".join(repr(match) for match in self.matches)
+        reason = (
+            "it matches multiple dataset names or display names"
+            if reference_kind == "saved metric"
+            else "the dataset contains names that differ only by case"
+        )
         super().__init__(
             f"{reference_kind.capitalize()} reference {name!r} is ambiguous because "
-            f"the dataset contains names that differ only by case: {choices}. "
+            f"{reason}: {choices}. "
             f"Use the exact {reference_kind} name."
         )
 
@@ -323,6 +329,36 @@ class DatasetValidator:
     ) -> tuple[Dict[str, Any] | None, list[str]]:
         """Resolve metadata through the shared exact-first resolver."""
         return resolve_exact_first_casefold(reference, candidates, metadata_entry_name)
+
+    @staticmethod
+    def _resolve_metric_entry(
+        reference: str,
+        candidates: List[Dict[str, Any]],
+    ) -> tuple[Dict[str, Any] | None, list[str]]:
+        """Prefer exact saved identity; otherwise require one name/display match.
+
+        Fold both namespaces together so a display name cannot shadow another
+        metric's non-exact technical name. Count each metric only once when its
+        own technical and display names are equal after normalization.
+        """
+        for candidate in candidates:
+            if candidate["name"] == reference:
+                return candidate, []
+        folded = reference.strip().casefold()
+        if not folded:
+            return None, []
+        matches = [
+            candidate
+            for candidate in candidates
+            if str(candidate["name"]).strip().casefold() == folded
+            or (
+                isinstance(candidate.get("verbose_name"), str)
+                and candidate["verbose_name"].strip().casefold() == folded
+            )
+        ]
+        if len(matches) == 1:
+            return matches[0], []
+        return None, sorted(str(candidate["name"]) for candidate in matches)
 
     @staticmethod
     def _ambiguous_reference_error(
@@ -615,14 +651,16 @@ class DatasetValidator:
             )
             if column is not None:
                 continue
-            metric, _metric_ambiguity = DatasetValidator._resolve_metadata_entry(
+            metric, _metric_ambiguity = DatasetValidator._resolve_metric_entry(
                 col_ref.name, dataset_context.available_metrics
             )
             if metric is not None:
                 # Name matches a saved metric but the ref didn't opt into
                 # saved-metric resolution. Surface a tailored hint so the
                 # caller (typically an LLM) can flip ``saved_metric=true``.
-                saved_metric_typo.append(col_ref)
+                saved_metric_typo.append(
+                    col_ref.model_copy(update={"name": metric["name"]})
+                )
             else:
                 invalid_columns.append(col_ref)
 
@@ -813,18 +851,18 @@ class DatasetValidator:
     def _validate_unambiguous_references(
         column_refs: List[ColumnRef], dataset_context: DatasetContext
     ) -> ChartGenerationError | None:
-        """Reject non-exact case-folded references with multiple candidates."""
+        """Reject non-exact references matching multiple names or display aliases."""
         for ref in column_refs:
             if ref.sql_expression or not ref.name:
                 continue
-            candidates = (
-                dataset_context.available_metrics
-                if ref.saved_metric
-                else dataset_context.available_columns
-            )
-            _entry, folded_matches = DatasetValidator._resolve_metadata_entry(
-                ref.name, candidates
-            )
+            if ref.saved_metric:
+                _entry, folded_matches = DatasetValidator._resolve_metric_entry(
+                    ref.name, dataset_context.available_metrics
+                )
+            else:
+                _entry, folded_matches = DatasetValidator._resolve_metadata_entry(
+                    ref.name, dataset_context.available_columns
+                )
             if len(folded_matches) <= 1:
                 continue
             return DatasetValidator._ambiguous_reference_error(
@@ -894,12 +932,14 @@ class DatasetValidator:
 
         Unlike get_canonical_column_name, this only searches available_metrics
         so that a same-named column with different casing cannot shadow the
-        metric's canonical name.  Use this whenever saved_metric=True.
+        metric's canonical name. Exact technical names win; trimmed,
+        case-insensitive technical/display names must identify one metric.
+        Use this whenever saved_metric=True.
 
         Returns the original name when no metric matches (validation catches
         the missing-metric case separately).
         """
-        entry, folded_matches = DatasetValidator._resolve_metadata_entry(
+        entry, folded_matches = DatasetValidator._resolve_metric_entry(
             metric_name, dataset_context.available_metrics
         )
         if entry is not None:
@@ -1199,7 +1239,7 @@ class DatasetValidator:
         for col_ref in column_refs:
             if not col_ref.saved_metric or col_ref.name is None:
                 continue
-            metric, _ambiguity = DatasetValidator._resolve_metadata_entry(
+            metric, _ambiguity = DatasetValidator._resolve_metric_entry(
                 col_ref.name, dataset_context.available_metrics
             )
             if metric is None:

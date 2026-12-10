@@ -113,6 +113,7 @@ def discover_dataset(
     if discovery.search:
         # Escape LIKE wildcards: search means a literal substring, not a pattern.
         search = discovery.search.lower()
+        search = search.strip() if discovery.section == "metrics" else search
         members = members.filter(
             or_(
                 func.lower(name).contains(search, autoescape=True),

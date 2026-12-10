@@ -2909,7 +2909,21 @@ left and right axis titles, respectively—not Query A/B titles. Series axis
 assignments are independent. Omitted titles retain their saved values; explicit
 titles, empty strings and null clears replace stale native aliases.
 
-Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
+For `new` with `saved_metric: true` (also supported in chart configs), use a
+technical metric name or an unambiguous display name (`verbose_name`) from the
+source dataset or semantic view. Exact technical spelling, including whitespace,
+wins. Otherwise, matching trims whitespace and ignores case across both technical
+and display names; multiple
+matches return an error listing canonical candidates. The stored metric remains
+the canonical technical name, not an adhoc expression. `old` still requires the
+exact effective name/label from the chart.
+
+`list_metrics` searches technical names, display names and descriptions, returning
+both the canonical `name` and `verbose_name`. Progressive `get_dataset_info`
+metric search also includes display names and returns `metric_name` alongside
+`verbose_name`. Discovery can list multiple matches; it does not select one.
+
+Preserve untouched adhoc metrics'
 expressions, aggregates, labels and label provenance. Omit unchanged optional
 controls to retain comparisons (including YoY and percentage comparison), custom
 time ranges, filters and formatting. A supplied grouping or predicate replaces
