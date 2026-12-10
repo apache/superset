@@ -16,6 +16,7 @@
 # under the License.
 
 import copy
+import logging
 import re
 import uuid
 from datetime import datetime, timezone
@@ -2293,17 +2294,59 @@ def test_redact_request_payload_masks_private_key_and_refresh_token_fields(
     }
 
 
+_URI_CANARY = "REVIEW-ONLY-uri-pw"
+
+
 @pytest.mark.parametrize(
     "uri",
     [
-        "postgresql://u:p@host:abc/db",
-        "postgresql://u:p@host:5432x/db",
-        "postgresql://u:p@[::1/db",
+        f"postgresql://u:{_URI_CANARY}@host:abc/db",
+        f"postgresql://u:{_URI_CANARY}@host:5432x/db",
+        f"postgresql://u:{_URI_CANARY}@[::1/db",
     ],
 )
-def test_redact_uri_masks_a_uri_that_cannot_be_parsed_whole(uri: str) -> None:
-    """A parse failure must not quote the URI: it is masked whole, not logged."""
+def test_redact_uri_masks_a_uri_that_cannot_be_parsed_whole(
+    uri: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A parse failure is masked whole, and the parse error, which quotes the URI, is
+    not logged either."""
+    caplog.set_level(logging.DEBUG)
+    assert _URI_CANARY in uri
+
     assert log_module._redact_uri(uri) == _M  # pylint: disable=protected-access
+
+    for record in caplog.records:
+        rendered = " ".join(
+            [
+                record.getMessage(),
+                record.exc_text or "",
+                str(record.exc_info[1]) if record.exc_info else "",
+            ]
+        )
+        assert _URI_CANARY not in rendered
+        assert uri not in rendered
+    assert _URI_CANARY not in caplog.text
+
+
+def test_redact_uri_does_not_log_a_parse_error_that_quotes_the_uri(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A parser can raise an error that quotes the URI it was given. That error is
+    swallowed, not logged, whatever the SQLAlchemy version says in its own."""
+    uri = f"postgresql://u:{_URI_CANARY}@host:5432/db"
+    mocker.patch(
+        "superset.databases.utils.make_url_safe",
+        side_effect=ValueError(f"Could not parse {uri}"),
+    )
+    caplog.set_level(logging.DEBUG)
+
+    assert log_module._redact_uri(uri) == _M  # pylint: disable=protected-access
+
+    assert _URI_CANARY not in caplog.text
+    for record in caplog.records:
+        assert _URI_CANARY not in record.getMessage()
+        assert _URI_CANARY not in (record.exc_text or "")
+        assert not record.exc_info or _URI_CANARY not in str(record.exc_info[1])
 
 
 def test_log_with_context_explode_events_without_an_events_field(
