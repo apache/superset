@@ -1,5 +1,6 @@
 ---
 title: Creating Your First Dashboard
+description: Connect data, create charts, and build and customize a dashboard.
 hide_title: true
 sidebar_position: 1
 version: 1
@@ -663,3 +664,12 @@ When saving or adding a chart to a dashboard from Explore, you can select which 
 - [Dashboard Customization](https://docs.preset.io/docs/dashboard-customization) - Advanced dashboard styling and layout options
 - [Blog: BI Dashboard Best Practices](https://preset.io/blog/bi-dashboard-best-practices/)
   :::
+
+
+### Concurrent Dashboard Color Updates
+
+Background color synchronization preserves unrelated dashboard settings when it
+runs alongside a dashboard save. Updates to different color settings are merged;
+when two requests change the same setting, the later write takes precedence.
+Saving dashboard properties can still reset derived color mappings so that they
+are recomputed for the selected color scheme.
