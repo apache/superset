@@ -44,6 +44,16 @@ End by updating your config to pass in an instance of the logger you want to use
 EVENT_LOGGER = JSONStdOutEventLogger()
 ```
 
+### Redaction of request payloads
+
+Event loggers receive request payloads with sensitive values masked in `records`. The
+masked values are those under sensitive key names (such as `password`, `token`,
+`api_key` and `guest_token`), the credentials and query values of a connection URI,
+and the values under sensitive key names inside JSON fields such as `extra`,
+`engine_params`, `metadata_params`, `templateParams` and `template_params`. Code that
+calls an event logger's `log()` directly, or builds its own payload with
+`collect_request_payload()`, bypasses this and must redact its own data.
+
 ## StatsD Logging
 
 Superset can be configured to log events to [StatsD](https://github.com/statsd/statsd)
