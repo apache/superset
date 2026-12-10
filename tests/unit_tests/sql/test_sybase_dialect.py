@@ -18,6 +18,7 @@
 """Regression tests for ASE and SQL Anywhere engine selection."""
 
 import pytest
+from pytest_mock import MockerFixture
 
 from superset.db_engine_specs import get_engine_spec
 from superset.exceptions import SupersetParseError
@@ -48,3 +49,143 @@ def test_ase_engine_still_refuses_nested_writes() -> None:
     assert spec.engine == "sybase"
     assert SQLScript("BEGIN DELETE FROM t END", spec.engine).has_mutation()
     assert not SQLScript("SELECT TOP 1 col FROM t", spec.engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+def test_receive_column_multiplication_is_read_only(engine: str) -> None:
+    """A nonreserved RECEIVE column followed by multiplication is not a write."""
+    from superset.sql.parse import SQLStatement
+
+    sql = "SELECT receive * 2 FROM t"
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN RECEIVE * FROM q END",
+        "BEGIN RECEIVE message_body FROM q END",
+        "BEGIN WAITFOR (RECEIVE * FROM q), TIMEOUT 5 END",
+    ],
+)
+def test_receive_statements_remain_mutating(engine: str, sql: str) -> None:
+    """Both the phrase scan and the statement-start scan must detect RECEIVE."""
+    from superset.sql.parse import SQLStatement
+
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("sql", ["RECEIVE * FROM q", "RECEIVE message_body FROM q"])
+def test_unsupported_bare_receive_is_rejected(engine: str, sql: str) -> None:
+    """A RECEIVE rejected by the parser cannot reach execution as a read."""
+    with pytest.raises(SupersetParseError):
+        SQLScript(sql, engine)
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        "SUSER_NAME()",
+        "SUSER_NAME(1)",
+        "CHAR_LENGTH('a ')",
+        "DATENAME(dw, created_at)",
+        "DATEDIFF(dd, started_at, ended_at)",
+        "NEWID(0)",
+        "NEWID(1)",
+        "VAR_POP(amount)",
+        "CONVERT(TEXT, payload)",
+        "CAST(payload AS TEXT)",
+    ],
+)
+def test_ase_functions_round_trip(function: str) -> None:
+    """Formatting for execution must retain ASE function names and arguments."""
+    from superset.sql.parse import sanitize_clause, SQLStatement, transpile_to_dialect
+
+    sql = f"SELECT {function}"
+    expected = f"SELECT\n  {function}"
+    assert SQLStatement(sql, "sybase").format() == expected
+    assert SQLScript(sql, "sybase").format() == expected
+    assert not SQLScript(sql, "sybase").has_mutation()
+    name = function.split("(", 1)[0]
+    assert SQLScript(sql, "sybase").get_disallowed_functions({name}) == {name}
+    assert transpile_to_dialect(sql, "sybase", "sybase") == sql
+    assert sanitize_clause(function, "sybase") == function
+
+
+@pytest.mark.parametrize(
+    ("function", "generated"),
+    [
+        ("ATN2(x, y)", "ATN2(x, y)"),
+        ("CEILING(x)", "CEILING(x)"),
+        ("CHAR(65)", "CHAR(65)"),
+        ("CHARINDEX('a', x, 2)", "CHARINDEX('a', x, 2)"),
+        ("DATEADD(dd, 1, created_at)", "DATEADD(DAY, 1, created_at)"),
+        ("DATEPART(dw, created_at)", "DATEPART(WEEKDAY, created_at)"),
+        ("GETDATE()", "GETDATE()"),
+        ("ISNULL(x, 0)", "ISNULL(x, 0)"),
+        ("LEN(x)", "LEN(x)"),
+        ("LEFT(x, 2)", "LEFT(x, 2)"),
+        ("RIGHT(x, 2)", "RIGHT(x, 2)"),
+        ("LOG(x)", "LOG(x)"),
+        ("REPLICATE(x, 2)", "REPLICATE(x, 2)"),
+        ("SQUARE(x)", "POWER(x, 2)"),
+        ("STDDEV(x)", "STDEV(x)"),
+        ("VAR_SAMP(x)", "VARIANCE(x)"),
+        ("CONVERT(VARCHAR, x, 23)", "CONVERT(VARCHAR, x, 23)"),
+        ("DAY(created_at)", "DAY(created_at)"),
+        ("MONTH(created_at)", "MONTH(created_at)"),
+        ("YEAR(created_at)", "YEAR(created_at)"),
+    ],
+)
+def test_ase_compatible_tsql_function_generation(function: str, generated: str) -> None:
+    """Pin shared functions and equivalent aliases that need no ASE override."""
+    from superset.sql.parse import SQLStatement
+
+    assert SQLStatement(f"SELECT {function}", "sybase").format() == (
+        f"SELECT\n  {generated}"
+    )
+
+
+def test_ase_virtual_dataset_normalizer_keeps_existing_policy() -> None:
+    """The MSSQL-only derived-table helper does not cap or reformat ASE SQL."""
+    from superset.models.helpers import _normalize_mssql_virtual_dataset_sql
+
+    sql = "SELECT TOP 10 PERCENT amount FROM t ORDER BY amount"
+    script = SQLScript(sql, "sybase")
+    assert _normalize_mssql_virtual_dataset_sql(sql, script, "sybase") == sql
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("allow_dml", [False, True])
+@pytest.mark.parametrize(
+    ("sql", "mutating"),
+    [
+        ("SELECT receive * 2 FROM t", False),
+        ("BEGIN RECEIVE * FROM q END", True),
+        ("sp_help 'x'", True),
+        ("EXEC sp_help 'x'", True),
+    ],
+)
+def test_tsql_and_ase_readonly_execution_policy(
+    engine: str, allow_dml: bool, sql: str, mutating: bool, mocker: MockerFixture
+) -> None:
+    """The executor permits reads but requires Allow DML for procedure/queue calls."""
+    from superset.exceptions import SupersetSecurityException
+    from superset.sql.execution.executor import SQLExecutor
+
+    database = mocker.Mock(allow_dml=allow_dml)
+    executor = SQLExecutor(database)
+    mocker.patch.object(executor, "_check_disallowed_functions", return_value=set())
+    mocker.patch.object(executor, "_check_disallowed_tables", return_value=set())
+    script = SQLScript(sql, engine)
+    if mutating and not allow_dml:
+        with pytest.raises(
+            SupersetSecurityException, match="DML queries are not allowed"
+        ):
+            executor._check_security(script)
+    else:
+        executor._check_security(script)

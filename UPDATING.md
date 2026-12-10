@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- https://github.com/apache/superset/pull/47080 : SQL Server and SAP ASE
+  connections with **Allow DML** disabled reject bare stored-procedure calls
+  such as `sp_help 'x'`, as well as explicit `EXEC`/`EXECUTE` calls. Superset
+  cannot determine whether a procedure writes data. Enable **Allow DML** only
+  for connections where procedure execution is intended.
+
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal

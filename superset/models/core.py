@@ -1929,16 +1929,16 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. For SQL Server and ASE,
+        retain the legacy replacement of non-fixed limits: safely wrapping arbitrary
+        output columns is impossible, and these callers cannot rely on
+        SQLExecutor's bounded cursor to enforce the cap.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
         if force or (
-            self.db_engine_spec.engine == "mssql"
+            self.db_engine_spec.engine in {"mssql", "sybase"}
             and statement.get_limit_value() is None
         ):
             statement.set_limit_value(limit, limit_method)

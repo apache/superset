@@ -36,16 +36,18 @@ from superset.exceptions import (
 from superset.models.core import Database
 
 
-@pytest.mark.parametrize("top", ["50 PERCENT", "5 WITH TIES", "(1 + 4)"])
-def test_get_columns_description_caps_complex_tsql_limits(
-    top: str, mocker: MockerFixture
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("top", ["10 PERCENT", "50 PERCENT", "5 WITH TIES", "(1 + 4)"])
+def test_get_columns_description_caps_complex_tsql_and_ase_limits(
+    engine: str, top: str, mocker: MockerFixture
 ) -> None:
     """Column discovery must enforce its SQL cap without an executor cursor."""
-    from superset.db_engine_specs.mssql import MssqlEngineSpec
+    from superset.db_engine_specs import get_engine_spec
     from superset.sql.parse import SQLScript
 
+    spec = get_engine_spec(engine)
     database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
-    mocker.patch.object(database, "get_db_engine_spec", return_value=MssqlEngineSpec)
+    mocker.patch.object(database, "get_db_engine_spec", return_value=spec)
     connection = mocker.patch.object(database, "get_raw_connection")
     cursor = connection.return_value.__enter__.return_value.cursor.return_value
     cursor.description = [("n", "INT", None, None, None, None, None)]
@@ -53,8 +55,8 @@ def test_get_columns_description_caps_complex_tsql_limits(
     mocker.patch.object(
         database, "mutate_sql_based_on_config", side_effect=lambda sql: sql
     )
-    execute = mocker.patch.object(MssqlEngineSpec, "execute")
-    fetch = mocker.spy(MssqlEngineSpec, "fetch_data")
+    execute = mocker.patch.object(spec, "execute")
+    fetch = mocker.spy(spec, "fetch_data")
     result_set = mocker.patch("superset.connectors.sqla.utils.SupersetResultSet")
 
     get_columns_description(
@@ -64,10 +66,10 @@ def test_get_columns_description_caps_complex_tsql_limits(
         f"SELECT TOP {top} n FROM t ORDER BY n",  # noqa: S608
     )
 
-    expected = SQLScript("SELECT TOP 1 n FROM t ORDER BY n", "mssql").format()
+    expected = SQLScript("SELECT TOP 1 n FROM t ORDER BY n", engine).format()
     execute.assert_called_once_with(cursor, expected, database)
     fetch.assert_called_once_with(cursor, limit=1)
-    result_set.assert_called_once_with([(1,)], cursor.description, MssqlEngineSpec)
+    result_set.assert_called_once_with([(1,)], cursor.description, spec)
 
 
 def test_get_columns_description_expands_nested_columns(

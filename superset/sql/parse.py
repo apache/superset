@@ -2464,7 +2464,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ("END", "CONVERSATION", "@"),
         ("MOVE", "CONVERSATION"),
         ("RECEIVE", "TOP"),
-        ("RECEIVE", "*"),
+        ("RECEIVE", "*", "FROM"),
         # Azure Synapse and Fabric bulk load and rename.
         ("COPY", "INTO"),
         ("RENAME", "OBJECT"),

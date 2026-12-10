@@ -28,7 +28,25 @@ class Sybase(TSQL):
     """Keep double quotes distinct from brackets, independent of ASE quoting mode."""
 
     class Parser(TSQL.Parser):
-        """Remember which quoted tokens used double quotes in the input."""
+        """Preserve ASE function calls and remember double-quoted input tokens."""
+
+        # Keep ASE calls opaque where T-SQL normalization changes their meaning:
+        # CURRENT_USER cannot take a server ID; LEN differs from CHAR_LENGTH;
+        # FORMAT/DATETIME2 are SQL Server-specific; NEWID takes an ASE option;
+        # and ASE calls population variance VAR_POP, not VARIANCE_POP.
+        FUNCTIONS = {
+            name: parser
+            for name, parser in TSQL.Parser.FUNCTIONS.items()
+            if name
+            not in {
+                "SUSER_NAME",
+                "CHAR_LENGTH",
+                "DATENAME",
+                "DATEDIFF",
+                "NEWID",
+                "VAR_POP",
+            }
+        }
 
         def parse(
             self, raw_tokens: list[Token], sql: str
@@ -50,6 +68,9 @@ class Sybase(TSQL):
 
     class Generator(TSQL.Generator):
         """Avoid rewriting an ASE double-quoted string as a bracketed identifier."""
+
+        # ASE has TEXT, not SQL Server's VARCHAR(MAX) replacement.
+        TYPE_MAPPING = {**TSQL.Generator.TYPE_MAPPING, exp.DType.TEXT: "TEXT"}
 
         def identifier_sql(self, expression: exp.Identifier) -> str:
             """Retain double quotes; leave bracketed and generated names to T-SQL."""
