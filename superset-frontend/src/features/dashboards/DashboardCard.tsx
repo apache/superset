@@ -156,7 +156,7 @@ function DashboardCard({
           className="action-button"
           data-test="dashboard-card-option-export-button"
         >
-          <Icons.UploadOutlined iconSize="l" /> {t('Export')}
+          <Icons.DownloadOutlined iconSize="l" /> {t('Export')}
         </MenuItemButton>
       ),
     });
