@@ -874,6 +874,7 @@ function renderPicker(
   value: string,
   timeRangeLimits?: TimeRangeLimits,
   onChange = jest.fn(),
+  customTimePresets?: string[],
 ) {
   mockServer();
   render(
@@ -884,6 +885,7 @@ function renderPicker(
         value={value}
         onChange={onChange}
         timeRangeLimits={timeRangeLimits}
+        customTimePresets={customTimePresets}
       />
     </Provider>,
   );
@@ -1812,6 +1814,99 @@ test('outside a dashboard a disabled option gives its first failure only', async
   );
 }, 30000);
 
+const DISABLED_LINE = 'Options outside the time range limit are disabled.';
+
+const CUSTOM_PRESETS: Record<string, [string, string]> = {
+  'Last 6 months': ['2024-11-30T00:00:00', '2025-05-31T00:00:00'],
+  'Last 10 days': ['2025-05-21T00:00:00', '2025-05-31T00:00:00'],
+};
+
+async function withCustomPresets(
+  presets: Record<string, [string, string]>,
+  run: () => Promise<void>,
+) {
+  Object.assign(SERVER, presets);
+  try {
+    await run();
+  } finally {
+    Object.keys(presets).forEach(value => delete SERVER[value]);
+  }
+}
+
+const customRequests = (presets: string[]) =>
+  timeRangeRequests().filter(
+    request =>
+      Array.isArray(request) &&
+      request.length === presets.length + 1 &&
+      request[0].timeRange === presets[0],
+  );
+
+test('a custom preset that breaks the limits is disabled with a Last-style reason', async () => {
+  await withCustomPresets(CUSTOM_PRESETS, async () => {
+    renderPicker(
+      'Last week',
+      onDashboard(),
+      jest.fn(),
+      Object.keys(CUSTOM_PRESETS),
+    );
+    await openPicker();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('radio', { name: 'Last 6 months' }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole('radio', { name: 'Last 10 days' })).toBeEnabled();
+    expect(presetRequests()).toEqual([
+      [...PRESETS, 'today : now'].map(timeRange => ({ timeRange })),
+    ]);
+    expect(customRequests(Object.keys(CUSTOM_PRESETS))).toEqual([
+      ['Last 6 months', 'Last 10 days', 'today : now'].map(timeRange => ({
+        timeRange,
+      })),
+    ]);
+    expect(screen.getByText(DISABLED_LINE)).toBeInTheDocument();
+
+    await userEvent.hover(screen.getByText('Last 6 months'));
+    const tip = await screen.findByText(
+      'Longer than this dashboard allows (3 months)',
+    );
+    expect(tip).toHaveTextContent(
+      /^Longer than this dashboard allows \(3 months\)$/,
+    );
+  });
+}, 30000);
+
+test('when the custom preset call fails the custom presets stay enabled and the built-in reasons stay', async () => {
+  const presets = {
+    'Last 6 months': CUSTOM_PRESETS['Last 6 months'],
+    'Last 9999 years': ['2025-06-30T00:00:00', '2025-05-31T00:00:00'] as [
+      string,
+      string,
+    ],
+  };
+  await withCustomPresets(presets, async () => {
+    renderPicker('Last week', onDashboard(), jest.fn(), Object.keys(presets));
+    await openPicker();
+
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
+    );
+    await waitFor(() =>
+      expect(customRequests(Object.keys(presets))).toHaveLength(1),
+    );
+    await settled();
+    expect(screen.getByRole('radio', { name: 'Last 6 months' })).toBeEnabled();
+    expect(
+      screen.getByRole('radio', { name: 'Last 9999 years' }),
+    ).toBeEnabled();
+    await userEvent.hover(screen.getByText('Last year'));
+    expect(
+      await screen.findByText('Longer than this dashboard allows (3 months)'),
+    ).toBeInTheDocument();
+  });
+}, 30000);
+
 test('a blank end on a dashboard says "End is required on this dashboard"', async () => {
   renderPicker('2025-01-01 : ', onDashboard());
   await openPicker();
@@ -2311,8 +2406,6 @@ const popoverRoot = () =>
 const triggerIcon = () => trigger().querySelector('[data-test="calendar"]');
 
 const titleIcon = () => popoverRoot().querySelector('[data-test="edit"]');
-
-const DISABLED_LINE = 'Options outside the time range limit are disabled.';
 
 async function expectDefaultPicker(timeRangeLimits?: TimeRangeLimits) {
   renderPicker(NO_TIME_RANGE, timeRangeLimits);

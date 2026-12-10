@@ -203,7 +203,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     }
   }, [isControlHovered]);
 
-  const picker = useDateFilterLimitsState({ limits, show });
+  const picker = useDateFilterLimitsState({
+    limits,
+    show,
+    customPresets: customTimePresets,
+  });
   const {
     limitsOn,
     ids,

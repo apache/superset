@@ -69,11 +69,13 @@ const isOpenEnded = (timeRange: string) =>
   (timeRange.includes(SEPARATOR) &&
     timeRange.split(SEPARATOR).some(part => !part.trim()));
 
-async function checkPresets(
+async function presetReasons(
+  values: string[],
   levels: Level[],
   onDashboard: boolean,
+  withDates: (value: string) => boolean,
 ): Promise<Record<string, string | undefined> | undefined> {
-  const result = await fetchTimeRangeList(PRESET_VALUES, LIMIT_REQUEST_OPTIONS);
+  const result = await fetchTimeRangeList(values, LIMIT_REQUEST_OPTIONS);
   if ('error' in result) {
     return undefined;
   }
@@ -86,7 +88,7 @@ async function checkPresets(
     return undefined;
   }
   return Object.fromEntries(
-    PRESET_VALUES.map((value, index) => {
+    values.map((value, index) => {
       const since = parseServerDate(result.ranges[index].since);
       const until = parseServerDate(result.ranges[index].until);
       const failures = allFailures({ since, until }, limits);
@@ -95,22 +97,49 @@ async function checkPresets(
         describeFirstFailure(
           failures,
           onDashboard,
-          since && until && !COMMON_RANGE_VALUES_SET.has(value)
-            ? { since, until }
-            : undefined,
+          since && until && withDates(value) ? { since, until } : undefined,
         ),
       ];
     }),
   );
 }
 
+/**
+ * Custom presets are checked in their own request, so one the server can't
+ * resolve leaves the built-in options' reasons in place.
+ */
+async function checkPresets(
+  levels: Level[],
+  onDashboard: boolean,
+  customPresets: string[],
+): Promise<Record<string, string | undefined> | undefined> {
+  const builtIn = new Set(PRESET_VALUES);
+  const custom = Array.from(new Set(customPresets)).filter(
+    value => !builtIn.has(value),
+  );
+  const [builtInReasons, customReasons] = await Promise.all([
+    presetReasons(
+      PRESET_VALUES,
+      levels,
+      onDashboard,
+      value => !COMMON_RANGE_VALUES_SET.has(value),
+    ),
+    custom.length
+      ? presetReasons(custom, levels, onDashboard, () => false)
+      : undefined,
+  ]);
+  return builtInReasons && { ...customReasons, ...builtInReasons };
+}
+
 /** The time range picker's limits state: the checks, ids and focus marks. */
 export function useDateFilterLimitsState({
   limits,
   show,
+  customPresets,
 }: {
   limits: TimeRangeLimits | undefined;
   show: boolean;
+  customPresets?: string[];
 }) {
   const levels = limits?.levels;
   const limitsOn = !!levels && hasLimits(levels);
@@ -122,6 +151,8 @@ export function useDateFilterLimitsState({
   limitsOnRef.current = limitsOn;
   const showRef = useRef(show);
   showRef.current = show;
+  const customPresetsRef = useRef<string[]>([]);
+  customPresetsRef.current = customPresets ?? [];
   const [ids] = useState(() => {
     const base = uniqueId('date-filter-');
     return {
@@ -190,11 +221,13 @@ export function useDateFilterLimitsState({
     setPresets(undefined);
     presetRequest.current += 1;
     const request = presetRequest.current;
-    checkPresets(levelsRef.current, onDashboard).then(reasons => {
-      if (presetRequest.current === request) {
-        setPresets(reasons);
-      }
-    });
+    checkPresets(levelsRef.current, onDashboard, customPresetsRef.current).then(
+      reasons => {
+        if (presetRequest.current === request) {
+          setPresets(reasons);
+        }
+      },
+    );
   }
 
   return {
