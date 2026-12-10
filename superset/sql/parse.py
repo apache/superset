@@ -2451,8 +2451,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Writes whose leading word is not reserved, so it can also be a name. Each
-    # is matched only when followed by words that cannot come after a name.
+    # Writes whose leading word is not reserved, so it can also be a name.
+    # Match these phrases only at statement starts, not as columns and aliases.
     _TSQL_MUTATING_PHRASES: tuple[tuple[str, ...], ...] = (
         ("DISABLE", "TRIGGER"),
         ("ENABLE", "TRIGGER"),
@@ -2579,28 +2579,31 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         Check whether a write with an unreserved leading word starts at a token.
 
-        ``RECEIVE`` with a column list cannot be told apart from a column named
-        ``receive`` that has an alias, so it is matched only where a statement
-        starts: first in the text, or after ``;``, ``BEGIN``, ``BEGIN TRY``,
-        ``BEGIN CATCH`` or ``WAITFOR (``.
+        Unreserved write heads can also be column names with implicit aliases
+        (``SELECT move conversation FROM t``), so every phrase requires a
+        statement boundary. ``RECEIVE`` with a column list uses the same rule.
+        Boundaries include the start of the text, ``;``, ``BEGIN``,
+        ``BEGIN TRY``, ``BEGIN CATCH``, ``WAITFOR (`` and a completed boolean
+        ``SET`` option such as ``SET NOCOUNT ON``.
 
         :param words: The upper-cased first word of each token, empty for
             literals and quoted names
         :param index: The position of the candidate leading word
         :return: True if a write that starts with an unreserved word starts here
         """
-        if any(
-            words[index : index + len(phrase)] == list(phrase)
-            for phrase in cls._TSQL_MUTATING_PHRASES
-        ):
-            return True
-        if words[index] != "RECEIVE":
-            return False
-        before = words[max(index - 2, 0) : index] if index else []
-        return (
+        before = words[max(index - 3, 0) : index]
+        at_statement_start = (
             not before
             or before[-1] in {";", "BEGIN"}
-            or before in (["BEGIN", "TRY"], ["BEGIN", "CATCH"], ["WAITFOR", "("])
+            or before[-2:] in (["BEGIN", "TRY"], ["BEGIN", "CATCH"], ["WAITFOR", "("])
+            or (len(before) == 3 and before[0] == "SET" and before[-1] in {"ON", "OFF"})
+        )
+        return at_statement_start and (
+            words[index] == "RECEIVE"
+            or any(
+                words[index : index + len(phrase)] == list(phrase)
+                for phrase in cls._TSQL_MUTATING_PHRASES
+            )
         )
 
     def is_mutating(self) -> bool:  # noqa: C901

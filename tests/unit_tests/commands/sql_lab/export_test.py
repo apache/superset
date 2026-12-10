@@ -432,6 +432,10 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
     "engine, sql",
     [
         ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t"),
+        ("mssql", "BEGIN SELECT move conversation FROM t END"),
+        ("mssql", "BEGIN SELECT rename object FROM t END"),
+        ("sybase", "BEGIN SELECT move conversation FROM t END"),
+        ("sybase", "BEGIN SELECT rename object FROM t END"),
         ("mysql", "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t"),
     ],
 )

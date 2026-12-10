@@ -141,6 +141,12 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
         ("GO\nDELETE\nFROM t", False),
         ("FETCH NEXT FROM c INTO @v SELECT 1 INTO new_t", False),
         ("OPEN c; DELETE FROM t", False),
+        ("SET NOCOUNT ON SELECT move conversation FROM t", True),
+        ("SET NOCOUNT ON SELECT rename object FROM t", True),
+        ("BEGIN SELECT move conversation FROM t END", False),
+        ("BEGIN SELECT rename object FROM t END", False),
+        ("BEGIN MOVE CONVERSATION @h TO @g END", False),
+        ("BEGIN RENAME OBJECT t TO u END", False),
     ],
 )
 def test_export_sql_tsql_cursor_and_batch_classification(

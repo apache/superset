@@ -62,6 +62,86 @@ def test_receive_column_multiplication_is_read_only(engine: str) -> None:
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("expression", ["move conversation", "rename object"])
+@pytest.mark.parametrize(
+    "batch",
+    [
+        "SELECT {expression} FROM t",
+        "SET NOCOUNT ON SELECT {expression} FROM t",
+        "BEGIN SELECT {expression} FROM t END",
+    ],
+)
+def test_tsql_mutating_phrase_column_alias_is_read_only(
+    engine: str, expression: str, batch: str
+) -> None:
+    """Opaque batches must not mistake a column and implicit alias for a write."""
+    from superset.sql.parse import SQLStatement
+
+    sql = batch.format(expression=expression)
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize(
+    "prefix, expected",
+    [
+        ([], True),
+        (["BEGIN"], True),
+        (["SELECT", "1", ";"], True),
+        (["BEGIN", "TRY"], True),
+        (["BEGIN", "CATCH"], True),
+        (["WAITFOR", "("], True),
+        (["SET", "NOCOUNT", "ON"], True),
+        (["SET", "NOCOUNT", "OFF"], True),
+        (["SELECT"], False),
+        (["BEGIN", "SELECT"], False),
+    ],
+)
+def test_tsql_mutating_phrase_boundary_rule(prefix: list[str], expected: bool) -> None:
+    """The same statement-start rule applies to every entry in the phrase table."""
+    from superset.sql.parse import SQLStatement
+
+    for phrase in SQLStatement._TSQL_MUTATING_PHRASES:
+        assert (
+            SQLStatement._starts_tsql_mutating_phrase(
+                prefix + list(phrase), len(prefix)
+            )
+            is expected
+        ), phrase
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("batch", ["BEGIN {write} END", "SET NOCOUNT ON {write}"])
+@pytest.mark.parametrize(
+    "write",
+    [
+        "DISABLE TRIGGER ALL ON t",
+        "ENABLE TRIGGER trg ON t",
+        "SEND ON CONVERSATION @h (N'x')",
+        "BEGIN DIALOG @h FROM SERVICE a TO SERVICE 'b'",
+        "BEGIN CONVERSATION TIMER (@h) TIMEOUT = 60",
+        "END CONVERSATION @h",
+        "MOVE CONVERSATION @h TO @g",
+        "RECEIVE TOP (1) * FROM q",
+        "RECEIVE * FROM q",
+        "RECEIVE message_body FROM q",
+        "COPY INTO t FROM 'x'",
+        "RENAME OBJECT t TO u",
+        "RENAME DATABASE d TO e",
+    ],
+)
+def test_tsql_mutating_phrases_at_statement_start(
+    engine: str, batch: str, write: str
+) -> None:
+    """Every unreserved write phrase must still be detected at a statement start."""
+    from superset.sql.parse import SQLStatement
+
+    sql = batch.format(write=write)
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
     "sql",
     [
@@ -166,6 +246,10 @@ def test_ase_virtual_dataset_normalizer_keeps_existing_policy() -> None:
     [
         ("SELECT receive * 2 FROM t", False),
         ("BEGIN RECEIVE * FROM q END", True),
+        ("SET NOCOUNT ON SELECT move conversation FROM t", False),
+        ("BEGIN SELECT rename object FROM t END", False),
+        ("BEGIN MOVE CONVERSATION @h TO @g END", True),
+        ("BEGIN RENAME OBJECT t TO u END", True),
         ("sp_help 'x'", True),
         ("EXEC sp_help 'x'", True),
     ],
