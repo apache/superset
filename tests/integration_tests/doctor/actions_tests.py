@@ -58,7 +58,7 @@ class TestDoctorActionsApi(SupersetTestCase):
             **extra,
         }
 
-    @with_feature_flags(DOCTOR_UI=True)
+    @with_feature_flags(DOCTOR_UI=True, VERSION_HISTORY=True)
     def test_apply_then_undo_restores_the_cache_timeout(self) -> None:
         # Commit the fixture's pending inserts in their own transaction, so the
         # apply gets a version of its own (see charts/version_restore_tests.py).
@@ -95,7 +95,7 @@ class TestDoctorActionsApi(SupersetTestCase):
         rv = self.client.get(f"{URL}/recent")
         assert record not in rv.json["result"]["changes"]
 
-    @with_feature_flags(DOCTOR_UI=True)
+    @with_feature_flags(DOCTOR_UI=True, VERSION_HISTORY=True)
     def test_apply_refuses_a_value_changed_since_the_check(self) -> None:
         db.session.commit()
         chart = self._chart()

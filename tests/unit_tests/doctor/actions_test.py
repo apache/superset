@@ -71,6 +71,7 @@ def target(mocker: MockerFixture) -> SimpleNamespace:
         {"chart": (fake.model, fake.dao, fake.update, fake.restore)},
     )
     mocker.patch.object(actions, "capture_enabled", return_value=True)
+    mocker.patch.object(actions, "is_feature_enabled", return_value=True)
     # Log ids, of which apply records the newest.
     mocker.patch.object(actions, "scan_range", return_value=range(5, 43))
     # Live version before and after the update.
@@ -198,6 +199,24 @@ def test_apply_reads_live_version_before_and_after_update(
     assert "no new version was recorded" in record.warning
     assert record.applied_version_uuid == record.restore_version_uuid == ""
     assert calls == ["version", "update", "version"]
+
+
+def test_apply_refuses_without_version_history_flag(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "is_feature_enabled", return_value=False)
+    with pytest.raises(ActionError, match="VERSION_HISTORY"):
+        apply_suggestion(suggestion())
+    target.update.assert_not_called()
+
+
+def test_undo_refuses_without_version_history_flag(
+    target: SimpleNamespace, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(actions, "is_feature_enabled", return_value=False)
+    with pytest.raises(ActionError, match="VERSION_HISTORY"):
+        undo(record())
+    target.restore.assert_not_called()
 
 
 def test_apply_refuses_without_version_capture(
