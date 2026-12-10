@@ -38,7 +38,6 @@ from sqlalchemy.orm.mapper import Mapper
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy_utils import UUIDType
 from sqlalchemy_utils.types.json import JSONType
-from superset_core.semantic_layers.context import SemanticExecutionContext
 from superset_core.semantic_layers.layer import (
     SemanticLayer as SemanticLayerABC,
 )
@@ -61,7 +60,7 @@ from superset.exceptions import (
     QueryObjectValidationError,
 )
 from superset.explorables.base import TimeGrainDict
-from superset.extensions import db, encrypted_field_factory, feature_flag_manager
+from superset.extensions import db, encrypted_field_factory
 from superset.models.helpers import AuditMixinNullable, QueryResult, SoftDeleteMixin
 from superset.result_set import stringify_extension_columns
 from superset.semantic_layers.capabilities import supported_view_features
@@ -80,9 +79,9 @@ from superset.semantic_layers.exceptions import (
 )
 from superset.semantic_layers.execution import (
     configured_namespace,
-    current_host_execution_context,
     metadata_namespace,
     SemanticBindingMemo,
+    user_cache_partition,
 )
 from superset.semantic_layers.mapper import get_results
 from superset.semantic_layers.registry import registry
@@ -927,34 +926,10 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
     def user_cache_partition() -> tuple[str, str | None] | None:
         """Partition cached results by user when ``CACHE_QUERY_BY_USER`` is on.
 
-        Shared by the chart-data result cache, the column-values cache and
-        ``GLOBAL``-scope containment so all three apply the same rule.
-        Semantic views have no ``database``, so the per-user key that
-        ``add_impersonation_cache_key_if_needed`` adds for datasets is never
-        applied to them. The server-authenticated principal
-        stands in for it, as the username does for datasets. The identity
-        digest is not used: it rotates with ``SECRET_KEY``, which must not
-        change semantic result identity, so web and worker processes would
-        disagree during a key rotation.
-
-        Guests share one fixed partition rather than one per guest: a guest
-        principal cannot tell guest tokens apart, semantic views refuse guest
-        row rules, and connection mode runs every guest under the same
-        upstream account. The fixed marker keeps guest keys apart from the
-        unpartitioned keys written while the flag was off, so enabling the
-        flag does not let guests read entries that logged-in users cached
-        before it. Principal IDs are numeric, so the marker cannot collide.
-
-        Anonymous and public-role requests have no principal, so they all
-        share the ``("semantic-user", None)`` partition, which stays distinct
-        from every member and guest partition.
+        Delegates to :func:`superset.semantic_layers.execution.user_cache_partition`,
+        which holds the rule shared by every semantic-view cache.
         """
-        if not feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
-            return None
-        context: SemanticExecutionContext = current_host_execution_context()
-        if context.is_guest:
-            return ("semantic-user", "guest")
-        return ("semantic-user", context.principal_id)
+        return user_cache_partition()
 
     @property
     def catalog_perm(self) -> str | None:

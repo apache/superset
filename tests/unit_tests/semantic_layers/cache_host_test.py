@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from collections.abc import Mapping
 from unittest.mock import MagicMock, PropertyMock
 
 import pytest
@@ -32,10 +31,12 @@ from superset_core.semantic_layers.layer import (
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.semantic_layers.cache_host import (
     _execution_context,
-    _scope_material,
     build_cache_configuration,
 )
-from superset.semantic_layers.cache_identity import SemanticCacheIdentityFactory
+from superset.semantic_layers.cache_identity import (
+    SemanticCacheIdentityFactory,
+    SemanticCacheScopeIdentity,
+)
 from superset.semantic_layers.cache_policy import ContainmentCapabilities
 from superset.semantic_layers.cache_repository import ViewMeta
 
@@ -247,22 +248,22 @@ def test_global_scope_yields_to_row_level_security(mocker: MockerFixture) -> Non
     assert build_cache_configuration(datasource) is None
 
 
-@pytest.mark.parametrize("cache_by_user", [False, True])
 def test_global_scope_follows_cache_query_by_user(
     app: Flask,
     mocker: MockerFixture,
-    cache_by_user: bool,
 ) -> None:
     """``CACHE_QUERY_BY_USER`` means nothing cached is shared between users,
-    so global scope material is partitioned like the result cache; with the
-    flag off it stays exactly ``{"scope": "global"}``."""
+    so the global containment bucket is partitioned like the result cache.
+    Guests share one partition and anonymous requests share another; with the
+    flag off every caller keeps the unpartitioned ``{"scope": "global"}`` key."""
     from superset.extensions import feature_flag_manager
 
+    cache_by_user: dict[str, bool] = {"enabled": False}
     mocker.patch.object(
         feature_flag_manager,
         "is_feature_enabled",
         side_effect=lambda feature: (
-            cache_by_user if feature == "CACHE_QUERY_BY_USER" else False
+            feature == "CACHE_QUERY_BY_USER" and cache_by_user["enabled"]
         ),
     )
     mocker.patch(
@@ -270,28 +271,36 @@ def test_global_scope_follows_cache_query_by_user(
         return_value=[MagicMock(id=2)],
     )
     datasource: MagicMock = _datasource()
-    layer: MagicMock = datasource.semantic_layer.implementation
 
-    def material_for(user: MagicMock) -> Mapping[str, object] | None:
+    def scope_identity_for(user: MagicMock) -> SemanticCacheScopeIdentity:
         with app.test_request_context():
             g.user = user
-            return _scope_material(datasource, layer)
+            configuration: tuple[ViewMeta, ContainmentCapabilities] | None = (
+                build_cache_configuration(datasource)
+            )
+        assert configuration is not None
+        return configuration[0].scope_identity
 
     alice: MagicMock = MagicMock(id=7, is_anonymous=False, is_guest_user=False)
     bob: MagicMock = MagicMock(id=8, is_anonymous=False, is_guest_user=False)
+    guest: MagicMock = MagicMock(id=None, is_anonymous=False, is_guest_user=True)
+    other_guest: MagicMock = MagicMock(id=None, is_anonymous=False, is_guest_user=True)
+    anonymous: MagicMock = MagicMock(id=None, is_anonymous=True, is_guest_user=False)
+    callers: list[MagicMock] = [alice, bob, guest, other_guest, anonymous]
 
-    if cache_by_user:
-        assert material_for(alice) == {
-            "scope": "global",
-            "user": ("semantic-user", "7"),
-        }
-        assert material_for(bob) == {
-            "scope": "global",
-            "user": ("semantic-user", "8"),
-        }
-    else:
-        assert material_for(alice) == {"scope": "global"}
-        assert material_for(bob) == {"scope": "global"}
+    shared: SemanticCacheScopeIdentity = SemanticCacheIdentityFactory.scope(
+        {"scope": "global"}
+    )
+    assert [scope_identity_for(user) for user in callers] == [shared] * len(callers)
+
+    cache_by_user["enabled"] = True
+    alice_key: SemanticCacheScopeIdentity = scope_identity_for(alice)
+    bob_key: SemanticCacheScopeIdentity = scope_identity_for(bob)
+    guest_key: SemanticCacheScopeIdentity = scope_identity_for(guest)
+    anonymous_key: SemanticCacheScopeIdentity = scope_identity_for(anonymous)
+    assert scope_identity_for(other_guest) == guest_key
+    assert scope_identity_for(alice) == alice_key
+    assert len({shared, alice_key, bob_key, guest_key, anonymous_key}) == 5
 
 
 def test_secret_like_identity_material_bypasses_containment(

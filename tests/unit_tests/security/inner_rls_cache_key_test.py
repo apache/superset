@@ -453,7 +453,7 @@ def test_semantic_view_column_values_key_partitioned_by_principal(
     """Semantic views have no database; the server principal partitions."""
     view = _semantic_view(mocker)
     context = mocker.patch(
-        "superset.semantic_layers.models.current_host_execution_context"
+        "superset.semantic_layers.execution.current_host_execution_context"
     )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")
@@ -471,7 +471,7 @@ def test_semantic_view_column_values_key_shared_for_guests(
     """Guests run under one upstream account, so they share one guest entry."""
     view = _semantic_view(mocker)
     context = mocker.patch(
-        "superset.semantic_layers.models.current_host_execution_context"
+        "superset.semantic_layers.execution.current_host_execution_context"
     )
 
     context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
@@ -490,7 +490,7 @@ def test_semantic_view_column_values_guest_key_differs_from_flag_off_key(
 
     view = _semantic_view(mocker)
     context = mocker.patch(
-        "superset.semantic_layers.models.current_host_execution_context"
+        "superset.semantic_layers.execution.current_host_execution_context"
     )
     context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
     flag = mocker.patch.object(feature_flag_manager, "is_feature_enabled")
@@ -509,7 +509,7 @@ def test_semantic_view_column_values_key_shared_when_per_user_off(
     """Default flags: semantic views keep sharing one entry across users."""
     view = _semantic_view(mocker)
     context = mocker.patch(
-        "superset.semantic_layers.models.current_host_execution_context"
+        "superset.semantic_layers.execution.current_host_execution_context"
     )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")

@@ -45,7 +45,10 @@ from superset.semantic_layers.cache_policy import (
     PatternSemantics,
 )
 from superset.semantic_layers.cache_repository import ViewMeta
-from superset.semantic_layers.execution import effective_role_ids
+from superset.semantic_layers.execution import (
+    effective_role_ids,
+    user_cache_partition,
+)
 from superset.utils import json
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -194,14 +197,11 @@ def _scope_material(
             # not vary by principal; Superset-side row-level security is a
             # per-principal variation the provider cannot see, so it wins.
             return None
-        # Imported here: models imports mapper, which imports this module.
-        from superset.semantic_layers.models import SemanticView
-
         # ``CACHE_QUERY_BY_USER`` means nothing cached is shared between
         # users, so global reuse follows the same partition as the result
         # cache; with the flag off the material is unchanged.
         material: dict[str, object] = {"scope": "global"}
-        if (partition := SemanticView.user_cache_partition()) is not None:
+        if (partition := user_cache_partition()) is not None:
             material["user"] = partition
         return material
     if scope is SemanticCacheScope.EXECUTION_CONTEXT:

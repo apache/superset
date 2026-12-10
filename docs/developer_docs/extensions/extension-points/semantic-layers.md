@@ -473,8 +473,9 @@ either identity method bypasses containment. Use `GLOBAL` only when results are
 provably identical across principals and tenants; containment is bypassed for a
 `GLOBAL` view whenever Superset row-level security applies to the request, since
 that variation is invisible to the provider. With the `CACHE_QUERY_BY_USER`
-feature flag enabled, `GLOBAL` containment entries are also partitioned by user,
-so they are not shared between users. Declare only filter capabilities
+feature flag enabled, `GLOBAL` containment entries are also partitioned by user
+(embedded guests share one guest partition and anonymous requests share another),
+so they are not shared between logged-in users. Declare only filter capabilities
 whose provider semantics exactly match Superset's post-processing semantics.
 
 `comparisons=True` assumes binary (codepoint) string ordering and equality;
