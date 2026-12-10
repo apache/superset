@@ -435,6 +435,10 @@ test.each<[string, FrameName, string]>([
   ['Last week', 'Common', 'Last'],
   ['previous calendar month', 'Calendar', 'Previous'],
   ['Current quarter', 'Current', 'Current'],
+  ['week to date', 'Current', 'Current'],
+  ['month to date', 'Current', 'Current'],
+  ['quarter to date', 'Current', 'Current'],
+  ['year to date', 'Current', 'Current'],
   ['2021-03-16T00:00:00 : 2021-03-17T00:00:00', 'Custom', 'Custom'],
   ['Last week : tomorrow', 'Advanced', 'Advanced'],
 ])(
@@ -715,9 +719,13 @@ const SERVER: Record<string, [string, string]> = {
   'previous calendar year': ['2024-01-01T00:00:00', '2025-01-01T00:00:00'],
   'Current day': ['2025-05-31T00:00:00', '2025-06-01T00:00:00'],
   'Current week': ['2025-05-26T00:00:00', '2025-06-02T00:00:00'],
+  'week to date': ['2025-05-26T00:00:00', '2025-06-01T00:00:00'],
   'Current month': ['2025-05-01T00:00:00', '2025-06-01T00:00:00'],
+  'month to date': ['2025-05-01T00:00:00', '2025-06-01T00:00:00'],
   'Current quarter': ['2025-04-01T00:00:00', '2025-07-01T00:00:00'],
+  'quarter to date': ['2025-04-01T00:00:00', '2025-06-01T00:00:00'],
   'Current year': ['2025-01-01T00:00:00', '2026-01-01T00:00:00'],
+  'year to date': ['2025-01-01T00:00:00', '2025-06-01T00:00:00'],
   [NO_TIME_RANGE]: ['', ''],
   ' : ': ['', ''],
   '2025-01-01 : ': ['2025-01-01T00:00:00', ''],
@@ -749,9 +757,13 @@ const PRESETS = [
   'previous calendar year',
   'Current day',
   'Current week',
+  'week to date',
   'Current month',
+  'month to date',
   'Current quarter',
+  'quarter to date',
   'Current year',
+  'year to date',
 ];
 
 type TimeRangeItem = { timeRange: string; shift?: string };
@@ -1498,7 +1510,7 @@ test.each([
   get?.mockRestore();
 });
 
-test('one preset call per open resolves the 14 presets and the clock', async () => {
+test('one preset call per open resolves the built-in presets and the clock', async () => {
   renderPicker('Last week', limitsOn());
   await openPicker();
   await waitFor(() => expect(presetRequests()).toHaveLength(1));

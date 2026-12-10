@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { Radio } from '@superset-ui/core/components/Radio';
+import { Radio, RadioChangeEvent } from '@superset-ui/core/components/Radio';
 import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_SET,
@@ -31,14 +31,32 @@ import { defaultPreset, presetGroup, presetOptions } from './limitFields';
 
 export function CommonFrame(props: FrameComponentProps) {
   const presets = props.limits?.presets;
+  const customPresets = props.customTimePresets ?? [];
+
+  const existingPresets = new Set(
+    COMMON_RANGE_OPTIONS.map(option => option.value),
+  );
+
+  const customOptions = Array.from(new Set(customPresets))
+    .filter(preset => !existingPresets.has(preset))
+    .map(preset => ({
+      value: preset,
+      label: preset,
+    }));
+
+  const activeOptions = [...COMMON_RANGE_OPTIONS, ...customOptions];
+
   let commonRange = defaultPreset(COMMON_RANGE_OPTIONS, 'Last week', presets);
-  if (COMMON_RANGE_SET.has(props.value as CommonRangeType)) {
+  if (
+    COMMON_RANGE_SET.has(props.value as CommonRangeType) ||
+    customPresets.includes(props.value)
+  ) {
     commonRange = props.value;
   } else {
     props.onChange(commonRange);
   }
   const options = presetOptions(
-    COMMON_RANGE_OPTIONS,
+    activeOptions,
     commonRange,
     presets,
     props.limits,
@@ -63,7 +81,7 @@ export function CommonFrame(props: FrameComponentProps) {
         }}
         size="large"
         value={commonRange}
-        onChange={(e: any) => props.onChange(e.target.value)}
+        onChange={(e: RadioChangeEvent) => props.onChange(e.target.value)}
         options={options}
         {...group.groupProps}
       />

@@ -98,12 +98,20 @@ export const CurrentWeek = 'Current week';
 export const CurrentMonth = 'Current month';
 export const CurrentYear = 'Current year';
 export const CurrentQuarter = 'Current quarter';
+export const WeekToDate = 'week to date';
+export const MonthToDate = 'month to date';
+export const QuarterToDate = 'quarter to date';
+export const YearToDate = 'year to date';
 export type CurrentRangeType =
   | typeof CurrentDay
   | typeof CurrentWeek
   | typeof CurrentMonth
   | typeof CurrentQuarter
-  | typeof CurrentYear;
+  | typeof CurrentYear
+  | typeof WeekToDate
+  | typeof MonthToDate
+  | typeof QuarterToDate
+  | typeof YearToDate;
 
 export type FieldError = { id: string; message: ReactNode };
 
@@ -143,6 +151,7 @@ export type FrameComponentProps = {
   value: string;
   isOverflowingFilterBar?: boolean;
   limits?: FrameLimits;
+  customTimePresets?: string[];
 };
 
 export interface DateFilterControlProps {
@@ -172,4 +181,5 @@ export interface DateFilterControlProps {
    * closes.
    */
   onDraftInvalidChange?: (invalid: boolean) => void;
+  customTimePresets?: string[];
 }

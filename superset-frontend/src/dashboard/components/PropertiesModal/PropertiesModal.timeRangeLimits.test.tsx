@@ -353,7 +353,7 @@ const FLAG_OFF_BODY = {
   description: null,
   slug: 'limits',
   json_metadata:
-    '{\n  "color_scheme": "supersetColors",\n  "label_colors": {},\n  "refresh_frequency": 0,\n  "time_range_limits": {\n    "schema_version": 1,\n    "max_span": {"quantity": 9, "time_grain": "P1W"},\n    "max_look_back": null,\n    "max_look_forward": null\n  },\n  "show_chart_timestamps": false\n}',
+    '{\n  "color_scheme": "supersetColors",\n  "label_colors": {},\n  "refresh_frequency": 0,\n  "time_range_limits": {\n    "schema_version": 1,\n    "max_span": {"quantity": 9, "time_grain": "P1W"},\n    "max_look_back": null,\n    "max_look_forward": null\n  },\n  "show_chart_timestamps": false,\n  "custom_time_presets": []\n}',
   editors: [],
   certified_by: null,
   certification_details: null,
