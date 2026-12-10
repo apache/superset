@@ -562,6 +562,11 @@ def _search_value(
             # Count failed attempts too, and reuse their unchecked result.
             cache[key] = ([], False)
             cache[key] = _column_values(dataset, column, search=term, expected=[value])
+        elif cache[key][1] and _match_value(value, cache[key][0]) is _NOT_FOUND:
+            # A shared term may have been read for a different selection that
+            # was present. Give this missing selection the same bounded refresh
+            # check before treating the reused complete result as evidence.
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
         searched, complete = cache[key]
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning(

@@ -4897,3 +4897,51 @@ def test_column_values_initial_oauth_error_is_not_swallowed(
         _column_values(dataset, "region", expected=["LATAM"])
     assert raised.value is error
     assert not data_cache.entries
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.asyncio
+async def test_shared_search_term_refreshes_for_later_selection(
+    mcp_server: object, data_cache: _FakeDataCache, reverse: bool
+) -> None:
+    """A cached match for one selection cannot establish another's absence."""
+    dataset = _mock_values_dataset(["Oceania", "Oceanic"])
+    selections = ["Oceania", "Oceanic"]
+    if reverse:
+        selections.reverse()
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=3):
+        data_cache.set(
+            _column_values_key(dataset), ["APAC", "EMEA", "LATAM"], timeout=300
+        )
+        data_cache.set(
+            _column_values_key(dataset, q="Ocean"), [selections[0]], timeout=60
+        )
+        data = await _apply_region(mcp_server, selections, dataset, {})
+
+    assert data["error"] is None
+    assert data["applied_filters"][0]["values"] == selections
+    dataset.values_for_column.assert_called_once()
+    assert dataset.values_for_column.call_args.kwargs["search"] == "Ocean"
+
+
+@pytest.mark.parametrize("fail_refresh", [False, True])
+@pytest.mark.asyncio
+async def test_shared_search_term_preserves_bounded_denial(
+    mcp_server: object, data_cache: _FakeDataCache, fail_refresh: bool
+) -> None:
+    """Shared-term misses retain complete evidence and share one refresh budget."""
+    dataset = _mock_values_dataset(["Oceania"])
+    if fail_refresh:
+        dataset.values_for_column.side_effect = RuntimeError("offline")
+    with patch.dict(current_app.config, FILTER_SELECT_ROW_LIMIT=3):
+        data_cache.set(
+            _column_values_key(dataset), ["APAC", "EMEA", "LATAM"], timeout=300
+        )
+        data_cache.set(_column_values_key(dataset, q="Ocean"), ["Oceania"], timeout=60)
+        for _ in range(2):
+            data = await _apply_region(
+                mcp_server, ["Oceania", "Oceanic", "Oceanski"], dataset, {}
+            )
+            assert "has no values 'Oceanic', 'Oceanski'" in data["error"]
+            assert data["applied_filters"] == []
+    dataset.values_for_column.assert_called_once()
