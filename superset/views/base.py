@@ -25,7 +25,7 @@ import re
 import traceback
 from datetime import datetime
 from typing import Any, Callable, cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
     abort,
@@ -179,10 +179,27 @@ def data_payload_response(payload_json: str, has_error: bool = False) -> FlaskRe
 def generate_download_headers(
     extension: str, filename: str | None = None
 ) -> dict[str, Any]:
-    filename = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
-    content_disp = f"attachment; filename={filename}.{extension}"
-    headers = {"Content-Disposition": content_disp}
-    return headers
+    raw_name = filename if filename else datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Strip C0/C1 control characters (including CR/LF) to prevent header injection.
+    clean_name = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", raw_name) or "export"
+    full_name = f"{clean_name}.{extension}"
+
+    if full_name.isascii():
+        quoted_name = full_name.replace("\\", "\\\\").replace('"', '\\"')
+        content_disp = f'attachment; filename="{quoted_name}"'
+    else:
+        ascii_fallback = (
+            clean_name.encode("ascii", "ignore").decode("ascii").strip() or "export"
+        )
+        quoted_fallback = f"{ascii_fallback}.{extension}".replace("\\", "\\\\").replace(
+            '"', '\\"'
+        )
+        utf8_name = quote(full_name, safe="")
+        content_disp = (
+            f"attachment; filename=\"{quoted_fallback}\"; filename*=UTF-8''{utf8_name}"
+        )
+
+    return {"Content-Disposition": content_disp}
 
 
 def deprecated(
