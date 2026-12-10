@@ -408,3 +408,9 @@ def test_custom_time_presets_rejects_range_before_year_one(preset: str) -> None:
         f"Time range preset '{preset}' reaches before year 1. "
         "Use a smaller number or a smaller unit."
     ]
+
+
+def test_dashboard_dataset_dumps_fractional_offset() -> None:
+    """A fractional Hours offset is returned as-is rather than truncated."""
+    result = DashboardDatasetSchema().dump({**_dataset_payload(), "offset": 3.5})
+    assert result["offset"] == 3.5
