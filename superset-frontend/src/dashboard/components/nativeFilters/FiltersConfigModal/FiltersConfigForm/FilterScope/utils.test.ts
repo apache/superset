@@ -19,6 +19,7 @@
 import { Layout, LayoutItem, Charts } from 'src/dashboard/types';
 import { VizType } from '@superset-ui/core';
 import { buildTree, findFilterScope, getTreeCheckedItems } from './utils';
+import { getChartIdsInFilterScope } from 'src/dashboard/util/getChartIdsInFilterScope';
 import type { TreeItem } from './types';
 
 // The types defined for Layout and sub elements is not compatible with the data we get back fro a real dashboard layout
@@ -18235,25 +18236,56 @@ test('findFilterScope: scopes every chart when all of them are checked', () => {
   });
 });
 
-test('findFilterScope: keeps the root anchor when the only chart outside a tab is unchecked', () => {
-  // Unchecking chart 1 used to move the anchor down to ['TAB-1', 'TAB-2'] and
-  // report no exclusions at all, dropping any chart outside those two tabs
-  // out of scope without recording it
+test('findFilterScope: anchors a selection of whole tabs at those tabs', () => {
   expect(
     findFilterScope(['CHART-2', 'CHART-3'], findFilterScopeLayout),
   ).toEqual({
-    rootPath: ['ROOT_ID'],
-    excluded: [1],
+    rootPath: ['TAB-1', 'TAB-2'],
+    excluded: [],
   });
 });
 
-test('findFilterScope: records charts of a tab that has no checked chart', () => {
+test('findFilterScope: anchors at the root when a checked chart sits outside every tab', () => {
   expect(
     findFilterScope(['CHART-1', 'CHART-2'], findFilterScopeLayout),
   ).toEqual({
     rootPath: ['ROOT_ID'],
     excluded: [3],
   });
+});
+
+test('findFilterScope: a chart added to another tab later stays out of a tab-only scope', () => {
+  const scope = findFilterScope(['CHART-2'], findFilterScopeLayout);
+  const layoutWithNewChart = {
+    ...findFilterScopeLayout,
+    'CHART-4': {
+      id: 'CHART-4',
+      type: 'CHART',
+      children: [],
+      parents: ['ROOT_ID', 'GRID_ID', 'TABS-1', 'TAB-2'],
+      meta: { chartId: 4 },
+    },
+  } as unknown as Layout;
+  expect(
+    getChartIdsInFilterScope(
+      scope,
+      [1, 2, 3, 4],
+      Object.values(layoutWithNewChart),
+    ),
+  ).toEqual([2]);
+});
+
+test('findFilterScope: leaves charts without an id out of excluded', () => {
+  const layoutWithoutChartId = {
+    ...findFilterScopeLayout,
+    'CHART-3': {
+      ...findFilterScopeLayout['CHART-3'],
+      meta: {},
+    },
+  } as unknown as Layout;
+  expect(findFilterScope(['CHART-1'], layoutWithoutChartId).excluded).toEqual([
+    2,
+  ]);
 });
 
 test('findFilterScope: round-trips through getTreeCheckedItems', () => {
@@ -18268,5 +18300,5 @@ test('findFilterScope: sorts excluded regardless of the layout key order', () =>
   const reversedLayout = Object.fromEntries(
     Object.entries(findFilterScopeLayout).reverse(),
   ) as Layout;
-  expect(findFilterScope(['CHART-2'], reversedLayout).excluded).toEqual([1, 3]);
+  expect(findFilterScope(['CHART-1'], reversedLayout).excluded).toEqual([2, 3]);
 });
