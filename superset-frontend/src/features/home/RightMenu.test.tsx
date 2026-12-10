@@ -63,7 +63,25 @@ jest.mock('react-redux', () => ({
 jest.mock('antd', () => mockAntdWithDesktopBreakpoint());
 
 jest.mock('src/features/databases/DatabaseModal', () => {
-  const DatabaseModal = () => <span />;
+  const DatabaseModal = ({
+    show,
+    kind,
+    canConnectDatabase,
+    canConnectSemanticLayer,
+  }: {
+    show: boolean;
+    kind?: string;
+    canConnectDatabase?: boolean;
+    canConnectSemanticLayer?: boolean;
+  }) =>
+    show ? (
+      <span
+        data-test="database-modal"
+        data-kind={kind}
+        data-databases={String(canConnectDatabase)}
+        data-semantic-layers={String(canConnectSemanticLayer)}
+      />
+    ) : null;
   DatabaseModal.displayName = 'DatabaseModal';
   return DatabaseModal;
 });
@@ -212,7 +230,7 @@ afterEach(() => fetchMock.clearHistory().removeRoutes());
 // times RightMenu (re-)renders — e.g. from async DB-permission effects or
 // the mobile drawer's click-triggered re-render — instead of relying on
 // tests to predict and pre-queue an exact render count.
-const resetUseSelectorMock = () => {
+const resetUseSelectorMock = (extraPermissions: string[][] = []) => {
   const mockState = {
     user: {
       createdOn: '2021-04-27T18:12:38.952304',
@@ -227,6 +245,7 @@ const resetUseSelectorMock = () => {
           ['can_write', 'Database'], // So we can write DBs
           ['can_write', 'Dataset'], // So we can write Datasets
           ['can_write', 'Chart'], // So we can write Datasets
+          ...extraPermissions,
         ],
       },
       userId: 1,
@@ -325,6 +344,71 @@ test('If more than just examples DB exist we must show the Create dataset option
   await userEvent.hover(dataMenu);
   expect(await screen.findByText('Create dataset')).toBeInTheDocument();
   expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+});
+
+const openDataMenu = async () => {
+  await userEvent.hover(screen.getByTestId('new-dropdown-icon'));
+  await userEvent.hover(await screen.findByText(dropdownItems[0].label));
+};
+
+const renderMenu = () =>
+  render(<RightMenu {...createProps()} />, {
+    useRedux: true,
+    useQueryParams: true,
+    useRouter: true,
+    useTheme: true,
+  });
+
+test('with semantic layers on, "+ > Data > Connect data" opens the shared picker', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect data'));
+  expect(screen.queryByText('Connect database')).not.toBeInTheDocument();
+  const modal = await screen.findByTestId('database-modal');
+  expect(modal).toHaveAttribute('data-kind', 'connection');
+  expect(modal).toHaveAttribute('data-databases', 'true');
+  expect(modal).toHaveAttribute('data-semantic-layers', 'true');
+});
+
+test('"Connect data" stays available once databases exist, for semantic layers', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  fetchMock.modifyRoute(getDatabaseWithNameFilterMockUrl, {
+    response: { result: [...mockNonExamplesDB], count: 2 },
+  });
+  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Create dataset')).toBeInTheDocument();
+  expect(screen.getByText('Connect data')).toBeInTheDocument();
+});
+
+test('with semantic layers on but no semantic layer write access, the item still connects a database', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    flag => flag === ('SEMANTIC_LAYERS' as FeatureFlag),
+  );
+  resetUseSelectorMock();
+  renderMenu();
+  await openDataMenu();
+  await userEvent.click(await screen.findByText('Connect database'));
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
+  expect(await screen.findByTestId('database-modal')).toHaveAttribute(
+    'data-semantic-layers',
+    'false',
+  );
+});
+
+test('with semantic layers off, semantic layer writers see no "Connect data"', async () => {
+  resetUseSelectorMock([['can_write', 'SemanticLayer']]);
+  renderMenu();
+  await openDataMenu();
+  expect(await screen.findByText('Connect database')).toBeInTheDocument();
+  expect(screen.queryByText('Connect data')).not.toBeInTheDocument();
 });
 
 test('If there is a DB with allow_file_upload set as True the option should be enabled', async () => {

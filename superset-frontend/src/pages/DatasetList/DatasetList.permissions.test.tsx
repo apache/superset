@@ -543,7 +543,7 @@ test('layer writers can switch dialogs and cancel back to a fresh layer list', a
   renderDatasetList(configure(true));
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(
     await screen.findByText(
@@ -556,7 +556,7 @@ test('layer writers can switch dialogs and cancel back to a fresh layer list', a
     keyCode: 27,
   });
   expect(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   ).toBeInTheDocument();
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(fetchMock.callHistory.calls('setup-layers')).toHaveLength(2);
@@ -580,7 +580,7 @@ test('dataset writers without layer-write permission get administrator guidance'
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('button', { name: 'Create semantic layer' }),
+    screen.queryByRole('button', { name: 'Connect a semantic layer' }),
   ).not.toBeInTheDocument();
 });
 
@@ -603,7 +603,7 @@ test.each([true, false])(
     renderDatasetList(user);
     await openView();
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Create semantic layer' }),
+      await screen.findByRole('button', { name: 'Connect a semantic layer' }),
     );
     await userEvent.click(
       await screen.findByRole('button', { name: 'Example provider' }),
@@ -684,7 +684,7 @@ test('late layer creation cannot replace a newer setup session', async () => {
   renderDatasetList(user);
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   await userEvent.click(
     await screen.findByRole('button', { name: 'Example provider' }),
@@ -698,7 +698,7 @@ test('late layer creation cannot replace a newer setup session', async () => {
   // The modal's own close icon.
   await userEvent.click(screen.getByRole('button', { name: 'Close' }));
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   expect(
     await screen.findByRole('button', { name: 'Example provider' }),
@@ -741,7 +741,7 @@ test('late layer creation refreshes the view picker after cancel without stale U
   renderDatasetList(user, { addSuccessToast });
   await openView();
   await userEvent.click(
-    await screen.findByRole('button', { name: 'Create semantic layer' }),
+    await screen.findByRole('button', { name: 'Connect a semantic layer' }),
   );
   await userEvent.click(
     await screen.findByRole('button', { name: 'Example provider' }),

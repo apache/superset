@@ -632,6 +632,7 @@ test('failed authorized upload lookup leaves uploads disabled', async () => {
 
 test('a layer created after Cancel refreshes the Connections list', async () => {
   setupMocks({ dependents: [], rows: [] });
+  fetchMock.get('glob:*/api/v1/database/available*', { databases: [] });
   fetchMock.get('glob:*/api/v1/semantic_layer/types', {
     result: [{ id: 'example', name: 'Example provider' }],
   });
@@ -654,10 +655,7 @@ test('a layer created after Cancel refreshes the Connections list', async () => 
   );
   const initialLoads = fetchMock.callHistory.calls(CONNECTIONS_ROUTE).length;
 
-  await userEvent.click(screen.getByTestId('btn-create-new'));
-  await userEvent.click(
-    await screen.findByRole('menuitem', { name: 'Semantic Layer' }),
-  );
+  await userEvent.click(screen.getByTestId('btn-create-database'));
   await userEvent.click(
     await screen.findByRole('button', { name: 'Example provider' }),
   );
