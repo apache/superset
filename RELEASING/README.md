@@ -537,21 +537,42 @@ generated images.
 
 ### Npm Release
 
-You might want to publish the latest @superset-ui release to npm
+The frontend packages in `superset-frontend/packages/*` and
+`superset-frontend/plugins/*` (`@superset-ui/*`, `@apache-superset/core`) are
+published to npm from the code of a voted release, when that release is
+published.
+
+**Automated.** The [release workflow](https://github.com/apache/superset/actions/workflows/release.yml)
+runs when a GitHub release is published. For a final release tag (`X.Y.Z`, not
+marked as a pre-release) it checks out the tag, builds the packages and runs
+`lerna publish from-package` with the `NPM_TOKEN` repository secret. Release
+candidates are not published, since their code has not been voted on yet. The
+npm `latest` dist-tag moves only when the release is the repository's latest
+GitHub release; a patch to an older line (e.g. `6.0.3` after `7.0.0`) goes to
+the `release-6.0` dist-tag.
+
+`from-package` publishes each non-private package whose `package.json` version
+is not on npm yet, and skips the rest. So for a release's code to reach npm,
+bump the versions of the packages that changed on the release branch before
+cutting the release candidate; the workflow logs a warning for every package
+whose version is already on npm.
+
+To publish an existing release tag (for example one published before this
+workflow existed, or after a failed run), run the workflow manually with the
+tag. It defaults to a dry run that builds and lists what would be published;
+untick "dry-run" to publish.
+
+**Manual.** With publish rights on the `@superset-ui` and `@apache-superset`
+npm scopes:
 
 ```bash
-cd superset/superset-frontend
-```
-
-An automated GitHub action will run and generate a new tag, which will contain a version number provided as a parameter.
-
-```bash
-export GH_TOKEN={GITHUB_TOKEN}
-npx lerna version {VERSION} --conventional-commits --create-release github --no-private --yes --message {COMMIT_MESSAGE}
-```
-
-This action will publish the specified version to npm registry.
-
-```bash
-npx lerna publish from-package --yes
+git checkout {TAG}
+cd superset-frontend
+npm ci
+npm run plugins:build
+npx lerna ls --json  # the packages and versions that will be considered
+# lerna publish has no dry-run flag; npm's shows each package's contents
+npx lerna exec --no-private --no-bail -- npm publish --dry-run
+# lists the versions missing from npm and asks before publishing them
+npx lerna publish from-package --dist-tag latest
 ```
