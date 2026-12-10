@@ -48,10 +48,10 @@ test('selects the radio button matching the current value', () => {
 });
 
 test.each<[string, string]>([
-  [WeekToDate, 'Week to date'],
-  [MonthToDate, 'Month to date'],
-  [QuarterToDate, 'Quarter to date'],
-  [YearToDate, 'Year to date'],
+  [WeekToDate, 'week to date'],
+  [MonthToDate, 'month to date'],
+  [QuarterToDate, 'quarter to date'],
+  [YearToDate, 'year to date'],
 ])('keeps the "%s" value and selects its radio button', (value, label) => {
   const onChange = jest.fn();
   render(<CurrentCalendarFrame onChange={onChange} value={value} />);

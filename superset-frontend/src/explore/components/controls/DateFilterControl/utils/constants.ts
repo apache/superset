@@ -72,13 +72,13 @@ export const CALENDAR_RANGE_VALUES_SET = new Set(
 export const CURRENT_RANGE_OPTIONS: CheckboxOptionType[] = [
   { value: CurrentDay, label: t('Current day') },
   { value: CurrentWeek, label: t('Current week') },
-  { value: WeekToDate, label: t('Week to date') },
+  { value: WeekToDate, label: t('week to date') },
   { value: CurrentMonth, label: t('Current month') },
-  { value: MonthToDate, label: t('Month to date') },
+  { value: MonthToDate, label: t('month to date') },
   { value: CurrentQuarter, label: t('Current quarter') },
-  { value: QuarterToDate, label: t('Quarter to date') },
+  { value: QuarterToDate, label: t('quarter to date') },
   { value: CurrentYear, label: t('Current year') },
-  { value: YearToDate, label: t('Year to date') },
+  { value: YearToDate, label: t('year to date') },
 ];
 export const CURRENT_RANGE_VALUES_SET = new Set(
   CURRENT_RANGE_OPTIONS.map(value => value.value),
