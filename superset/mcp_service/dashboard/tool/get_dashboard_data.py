@@ -39,6 +39,8 @@ from superset.mcp_service.chart.schemas import (
     GetChartDataRequest,
 )
 from superset.mcp_service.chart.tool.get_chart_data import (
+    _completeness,
+    _may_collapse_rows,
     execute_chart_data,
     get_chart_data,
 )
@@ -56,54 +58,6 @@ if TYPE_CHECKING:
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
-
-
-# Only these built-ins preserve input rows. Aggregate, boxplot,
-# first_n_per_group, histogram, pivot, resample, rolling and tree_rows
-# can reduce them; prophet rebuilds the time index.
-# Unknown/custom operations are conservative by default, including future additions.
-_ROW_PRESERVING_OPERATIONS = {
-    "compare",
-    "contribution",
-    "cum",
-    "diff",
-    "flatten",
-    "geodetic_parse",
-    "geohash_decode",
-    "geohash_encode",
-    "rank",
-    "rename",
-    "select",
-    "sort",
-}
-
-
-def _may_collapse_rows(operations: list[str]) -> bool:
-    """Whether output counts cannot establish input retrieval coverage."""
-    return any(operation not in _ROW_PRESERVING_OPERATIONS for operation in operations)
-
-
-def _completeness(
-    row_count: int,
-    source_total: int | None,
-    limit: int,
-    operations: list[str] | None = None,
-) -> tuple[int | None, bool]:
-    """Resolve (total_rows, truncated) for a query result. A source total is only
-    authoritative when it exceeds the returned count; a total equal to a capped
-    fetch is just the cap (the upstream rowcount is the length of the already
-    limited dataframe), so treat it as unknown (None). Truncated means fewer rows
-    were returned than exist, or input coverage is unverified because executed
-    post-processing can reduce rows before these counts are measured.
-    """
-    if _may_collapse_rows(operations or []):
-        # Both counts describe post-processed output, not the capped input.
-        return None, True
-    if source_total is not None and source_total > row_count:
-        return source_total, True
-    if row_count >= limit:
-        return None, True
-    return (source_total if source_total is not None else row_count), False
 
 
 def _order_by_layout(slices: list["Slice"], position_json: str | None) -> list["Slice"]:

@@ -1563,3 +1563,44 @@ def test_number_format_examples_are_currency_neutral() -> None:
         "superset.mcp_service.dataset.tool.update_dataset_metric"
     )
     assert "$,.2f" not in (metric_module.update_dataset_metric.__doc__ or "")
+
+
+@pytest.mark.parametrize(
+    "extra_form_data",
+    [
+        {"time_range": "2025-01-01 : 2026-01-01"},
+        {"filters": [{"col": "country", "op": "IN", "val": ["US"]}]},
+        {"filters": None, "adhoc_filters": [{"expressionType": "SIMPLE"}]},
+        {"granularity_sqla": "ship_date", "time_grain_sqla": "P1M"},
+    ],
+)
+def test_get_chart_data_request_accepts_supported_extra_form_data(
+    extra_form_data: dict[str, Any],
+) -> None:
+    request = GetChartDataRequest(identifier=1, extra_form_data=extra_form_data)
+
+    assert request.extra_form_data == extra_form_data
+
+
+def test_get_chart_data_request_accepts_unknown_extra_form_data_keys() -> None:
+    """Frontend-emitted keys must not fail the call; the tool reports them."""
+    payload = {"visible_deckgl_layers": [1], "time_compare": "1 year ago"}
+
+    assert (
+        GetChartDataRequest(identifier=1, extra_form_data=payload).extra_form_data
+        == payload
+    )
+
+
+@pytest.mark.parametrize(
+    "extra_form_data",
+    [
+        {"filters": [{"column": "a", "operator": "==", "value": 1}]},
+        {"filters": {"col": "a", "op": "==", "val": 1}},
+    ],
+)
+def test_get_chart_data_request_rejects_malformed_filters(
+    extra_form_data: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="filters must be a list"):
+        GetChartDataRequest(identifier=1, extra_form_data=extra_form_data)

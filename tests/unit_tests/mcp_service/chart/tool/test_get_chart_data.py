@@ -3202,7 +3202,7 @@ class TestSavedChartExtraFormDataFilters:
     exercised when a caller passes extra_form_data with a chart identifier.
     """
 
-    def _chart(self) -> SimpleNamespace:
+    def _chart(self, queries: list[dict[str, Any]] | None = None) -> SimpleNamespace:
         from superset.utils import json as utils_json
 
         return SimpleNamespace(
@@ -3214,7 +3214,8 @@ class TestSavedChartExtraFormDataFilters:
             query_context=utils_json.dumps(
                 {
                     "datasource": {"id": 1, "type": "table"},
-                    "queries": [
+                    "queries": queries
+                    or [
                         {
                             "columns": ["country"],
                             "metrics": ["count"],
@@ -3236,6 +3237,7 @@ class TestSavedChartExtraFormDataFilters:
         rejected_filter_columns: list[str] | None = None,
         command_result: dict[str, Any] | None = None,
         request_overrides: dict[str, Any] | None = None,
+        queries: list[dict[str, Any]] | None = None,
     ) -> tuple[Any, Any]:
         from unittest.mock import patch
 
@@ -3255,6 +3257,8 @@ class TestSavedChartExtraFormDataFilters:
                 SimpleNamespace(
                     filter=query.get("filters", []),
                     time_range=query.get("time_range"),
+                    row_limit=query.get("row_limit"),
+                    post_processing=query.get("post_processing"),
                     to_dict=lambda query=query: dict(query),
                 )
                 for query in data.get("queries", [])
@@ -3286,7 +3290,7 @@ class TestSavedChartExtraFormDataFilters:
 
         with (
             patch.object(
-                module, "find_chart_by_identifier", return_value=self._chart()
+                module, "find_chart_by_identifier", return_value=self._chart(queries)
             ),
             patch.object(
                 module,
@@ -3348,6 +3352,140 @@ class TestSavedChartExtraFormDataFilters:
         )
         filters = loaded["queries"][0].get("filters", [])
         assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
+
+    @pytest.mark.asyncio
+    async def test_result_at_row_limit_is_reported_as_possibly_truncated(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """Rows == limit may be a cut: say so and do not claim a total."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["row_count"] == 3
+        assert data["row_limit"] == 3
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+        assert any("row limit" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    async def test_result_under_row_limit_is_complete(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        _, result = await self._run({}, mcp_server)
+        data = json.loads(result.content[0].text)
+
+        assert data["row_limit"] == 100
+        assert data["limit_reached"] is False
+        assert data["total_rows"] == 1
+
+    @pytest.mark.asyncio
+    async def test_pivoted_result_that_hit_raw_limit_is_reported(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """Post-processing collapses rows below the limit; the raw count decides."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}, {"country": "B"}],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 100
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 100,
+                    "post_processing": [{"operation": "pivot"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["row_count"] == 2
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+
+    @pytest.mark.asyncio
+    async def test_any_truncated_layer_sets_the_flag(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        command_result = chart_data_command_result(
+            [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
+        )
+        second = dict(command_result["queries"][0])
+        second["sql_rowcount"] = second["rowcount"] = 5
+        command_result["queries"].append(second)
+        query = {"columns": ["country"], "metrics": ["count"], "filters": []}
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[{**query, "row_limit": 100}, {**query, "row_limit": 5}],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["limit_reached"] is True
+        assert data["total_rows"] == 1
+        layers = data["query_results"]
+        assert [layer["limit_reached"] for layer in layers] == [False, True]
+        assert layers[1]["total_rows"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("export_format", ["csv", "excel"])
+    async def test_export_formats_report_row_limit(
+        self, mcp_server: Any, mock_auth: Any, export_format: str
+    ) -> None:
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3, "format": export_format},
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+
+    @pytest.mark.asyncio
+    async def test_dashboard_payload_with_frontend_keys_succeeds(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """Keys the frontend emits must not fail the call; unapplied ones are named."""
+        _, result = await self._run(
+            {
+                "filters": [{"col": "country", "op": "==", "val": "USA"}],
+                "visible_deckgl_layers": [1, 2],
+                "time_compare": "1 year ago",
+                "granularity": "ship_date",
+                "custom_form_data": {"groupby": ["country"]},
+            },
+            mcp_server,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert "error_type" not in data
+        assert data["ignored_extra_form_data_keys"] == [
+            "custom_form_data",
+            "granularity",
+            "time_compare",
+            "visible_deckgl_layers",
+        ]
+        assert any("custom_form_data" in insight for insight in data["insights"])
 
     @pytest.mark.asyncio
     async def test_temporal_range_filter_reaches_executed_query(

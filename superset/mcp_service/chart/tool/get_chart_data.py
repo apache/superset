@@ -458,13 +458,83 @@ def _big_number_headline(
     )
 
 
-def _with_query_post_processing(response: ChartData, query_context: Any) -> ChartData:
+# Only these built-ins preserve input rows. Aggregate, boxplot,
+# first_n_per_group, histogram, pivot, resample, rolling and tree_rows
+# can reduce them; prophet rebuilds the time index.
+# Unknown/custom operations are conservative by default, including future additions.
+_ROW_PRESERVING_OPERATIONS = {
+    "compare",
+    "contribution",
+    "cum",
+    "diff",
+    "flatten",
+    "geodetic_parse",
+    "geohash_decode",
+    "geohash_encode",
+    "rank",
+    "rename",
+    "select",
+    "sort",
+}
+
+
+def _may_collapse_rows(operations: list[str]) -> bool:
+    """Whether output counts cannot establish input retrieval coverage."""
+    return any(operation not in _ROW_PRESERVING_OPERATIONS for operation in operations)
+
+
+def _completeness(
+    row_count: int,
+    source_total: int | None,
+    limit: int,
+    operations: list[str] | None = None,
+) -> tuple[int | None, bool]:
+    """Resolve (total_rows, truncated) for a query result. A source total is only
+    authoritative when it exceeds the returned count; a total equal to a capped
+    fetch is just the cap (the upstream rowcount is the length of the already
+    limited dataframe), so treat it as unknown (None). Truncated means fewer rows
+    were returned than exist, or input coverage is unverified because executed
+    post-processing can reduce rows before these counts are measured.
+    """
+    if _may_collapse_rows(operations or []):
+        # Both counts describe post-processed output, not the capped input.
+        return None, True
+    if source_total is not None and source_total > row_count:
+        return source_total, True
+    if row_count >= limit:
+        return None, True
+    return (source_total if source_total is not None else row_count), False
+
+
+# extra_form_data keys the MCP query path applies; the rest is accepted but ignored.
+_APPLIED_EXTRA_FORM_DATA_KEYS = frozenset(
+    {
+        "filters",
+        "adhoc_filters",
+        "time_range",
+        "granularity_sqla",
+        "time_grain_sqla",
+        "relative_start",
+        "relative_end",
+        "semantic_selection_sources",
+    }
+)
+
+
+def _with_query_post_processing(
+    response: ChartData | ChartError,
+    query_context: Any,
+    query_results: list[dict[str, Any]] | None = None,
+) -> ChartData | ChartError:
     """Carry each executed query's operations to the composed dashboard summary.
 
     Use the context passed to the command, not the saved chart's viz type or
     form data: saved, rebuilt and mixed queries can run different pipelines.
-    Private metadata survives response preflight without enlarging the wire payload.
+    It also flags any query whose raw rows reached its row limit. Private
+    metadata survives response preflight without enlarging the wire payload.
     """
+    if not isinstance(response, ChartData):
+        return response
     response._query_post_processing = [
         [
             str(step["operation"])
@@ -483,7 +553,57 @@ def _with_query_post_processing(response: ChartData, query_context: Any) -> Char
         getattr(query, "row_limit", None)
         for query in getattr(query_context, "queries", None) or []
     ]
+    limits = response._query_row_limits
+    operations = response._query_post_processing
+    reached: list[bool] = []
+    for index, query_result in enumerate(query_results or []):
+        total, hit = _row_coverage(
+            query_result,
+            limits[index] if index < len(limits) else None,
+            operations[index] if index < len(operations) else [],
+        )
+        reached.append(hit)
+        if hit:
+            for layer in response.query_results or []:
+                if layer.query_index == index:
+                    layer.limit_reached, layer.total_rows = True, total
+            if index == 0:
+                response.total_rows = total
+    response.row_limit = limits[0] if limits else None
+    if any(reached):
+        response.limit_reached = True
+        hit_limits = sorted(
+            {lim for lim, hit in zip(limits, reached, strict=False) if hit and lim}
+        )
+        shown = ", ".join(map(str, hit_limits)) or "unverified"
+        response.insights.append(
+            f"Result reached the row limit ({shown}); more rows may exist. "
+            "Re-read with a higher limit before ranking or narrowing."
+        )
     return response
+
+
+def _row_coverage(
+    query_result: dict[str, Any], limit: int | None, operations: list[str]
+) -> tuple[int | None, bool]:
+    """Resolve (total_rows, limit_reached) for one executed query.
+
+    The raw SQL row count, measured before post-processing, decides when the
+    result carries it; otherwise fall back to the post-processed counts.
+    """
+    rowcount = query_result.get("rowcount")
+    if not limit:
+        return rowcount, False
+    if (raw := query_result.get("sql_rowcount")) is not None:
+        return (None, True) if raw >= limit else (rowcount, False)
+    row_count = len(query_result.get("data") or [])
+    total, truncated = _completeness(row_count, rowcount, limit, operations)
+    return total, truncated
+
+
+def _ignored_extra_form_data_keys(extra_form_data: dict[str, Any] | None) -> list[str]:
+    """Keys the MCP query path accepts but does not apply."""
+    return sorted(set(extra_form_data or {}) - _APPLIED_EXTRA_FORM_DATA_KEYS)
 
 
 def _build_query_results(
@@ -1237,26 +1357,34 @@ async def _get_chart_data(  # noqa: C901
                 with event_logger.log_context(
                     action="mcp.get_chart_data.format_conversion"
                 ):
-                    return _export_data_as_csv(
-                        chart_facts,
-                        data[: request.limit] if request.limit else data,
-                        raw_columns,
-                        cache_status,
-                        performance,
-                        query_context_accuracy_warning=query_context_accuracy_warning,
+                    return _with_query_post_processing(
+                        _export_data_as_csv(
+                            chart_facts,
+                            data[: request.limit] if request.limit else data,
+                            raw_columns,
+                            cache_status,
+                            performance,
+                            query_context_accuracy_warning=query_context_accuracy_warning,
+                        ),
+                        query_context,
+                        result["queries"],
                     )
             elif request.format == "excel":
                 with event_logger.log_context(
                     action="mcp.get_chart_data.format_conversion"
                 ):
-                    return _export_data_as_excel(
-                        chart_facts,
-                        data[: request.limit] if request.limit else data,
-                        raw_columns,
-                        cache_status,
-                        performance,
-                        _temporal_result_columns(query_result),
-                        query_context_accuracy_warning=query_context_accuracy_warning,
+                    return _with_query_post_processing(
+                        _export_data_as_excel(
+                            chart_facts,
+                            data[: request.limit] if request.limit else data,
+                            raw_columns,
+                            cache_status,
+                            performance,
+                            _temporal_result_columns(query_result),
+                            query_context_accuracy_warning=query_context_accuracy_warning,
+                        ),
+                        query_context,
+                        result["queries"],
                     )
 
             await ctx.report_progress(4, 4, "Building response")
@@ -1303,7 +1431,9 @@ async def _get_chart_data(  # noqa: C901
                 performance=performance,
                 cache_status=cache_status,
             )
-            return _with_query_post_processing(response, query_context)
+            return _with_query_post_processing(
+                response, query_context, result["queries"]
+            )
 
         except (OAuth2RedirectError, OAuth2Error):
             # OAuth errors subclass SupersetException and would otherwise be
@@ -1530,23 +1660,31 @@ async def _query_from_form_data(  # noqa: C901
         )
         unsaved_chart = _ChartFacts(0, chart_name, viz_type)
         if request.format == "csv":
-            return _export_data_as_csv(
-                unsaved_chart,
-                limited_data,
-                raw_columns,
-                cache_status,
-                performance,
-                query_context_accuracy_warning=query_context_accuracy_warning,
+            return _with_query_post_processing(
+                _export_data_as_csv(
+                    unsaved_chart,
+                    limited_data,
+                    raw_columns,
+                    cache_status,
+                    performance,
+                    query_context_accuracy_warning=query_context_accuracy_warning,
+                ),
+                query_context,
+                result["queries"],
             )
         if request.format == "excel":
-            return _export_data_as_excel(
-                unsaved_chart,
-                limited_data,
-                raw_columns,
-                cache_status,
-                performance,
-                _temporal_result_columns(query_result),
-                query_context_accuracy_warning=query_context_accuracy_warning,
+            return _with_query_post_processing(
+                _export_data_as_excel(
+                    unsaved_chart,
+                    limited_data,
+                    raw_columns,
+                    cache_status,
+                    performance,
+                    _temporal_result_columns(query_result),
+                    query_context_accuracy_warning=query_context_accuracy_warning,
+                ),
+                query_context,
+                result["queries"],
             )
 
         await ctx.report_progress(4, 4, "Building response")
@@ -1573,7 +1711,7 @@ async def _query_from_form_data(  # noqa: C901
             performance=performance,
             cache_status=cache_status,
         )
-        return _with_query_post_processing(response, query_context)
+        return _with_query_post_processing(response, query_context, result["queries"])
 
     except (OAuth2RedirectError, OAuth2Error):
         # OAuth errors subclass SupersetException; re-raise so the caller's
@@ -2065,6 +2203,14 @@ async def execute_chart_data(
     """
     try:
         response = await _get_chart_data(request, ctx)
+        if isinstance(response, ChartData) and (
+            ignored := _ignored_extra_form_data_keys(request.extra_form_data)
+        ):
+            response.ignored_extra_form_data_keys = ignored
+            response.insights.append(
+                f"Ignored extra_form_data keys: {', '.join(ignored)}. To filter, "
+                "use filters or time_range."
+            )
     except Exception:
         _log_chart_data_failure("Unhandled exception while retrieving chart data")
         response = _chart_data_internal_error()
