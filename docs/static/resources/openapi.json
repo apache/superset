@@ -13192,6 +13192,23 @@
         },
         "type": "object"
       },
+      "SubjectResponse1": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "img": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "SubjectRestApi.get": {
         "properties": {
           "active": {
@@ -14856,6 +14873,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse1"
+            },
+            "type": "array"
           }
         },
         "type": "object"
