@@ -304,6 +304,36 @@ test('filter card scope anchored at root shows tabs and charts of partial tabs',
   ).toBeVisible();
 });
 
+test('filter card scope drops every tab holding an excluded chart', () => {
+  const { present } = baseInitialState.dashboardLayout;
+  const initialState = {
+    ...baseInitialState,
+    dashboardLayout: {
+      ...baseInitialState.dashboardLayout,
+      present: {
+        ...present,
+        // Chart 4 also sits in Tab 1, after its first layout element in Tab 2
+        'CHART-4-COPY': {
+          ...present['CHART-4'],
+          id: 'CHART-4-COPY',
+          parents: ['ROOT_ID', 'TABS-1', 'TAB-1'],
+        },
+      },
+    },
+  };
+  const filter = {
+    ...baseFilter,
+    scope: { rootPath: ['TAB-1', 'TAB-2'], excluded: [4] },
+  };
+  renderContent(filter, initialState);
+  expect(screen.getByText('Scope')).toBeVisible();
+  expect(
+    screen.getByText(
+      getTextInHTMLTags('Test chart, Test chart 2, Test chart 3'),
+    ),
+  ).toBeVisible();
+});
+
 test('filter card empty scope', () => {
   const filter = {
     ...baseFilter,
