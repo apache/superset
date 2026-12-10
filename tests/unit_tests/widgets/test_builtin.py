@@ -256,6 +256,7 @@ def test_filter_time_range_registered_and_accepted_by_the_filter_bar() -> None:
     assert registry.get("filter.time_range") is FilterTimeRange
     filter_bar = registry.get("filter.bar")
     assert filter_bar is not None
+    assert filter_bar.behavior.accepted_children is not None
     assert "filter.time_range" in filter_bar.behavior.accepted_children
 
 

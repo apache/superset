@@ -30,9 +30,9 @@ params:
     subject: state
   compare_lag: '10'
   compare_suffix: o10Y
-  x_axis: ds
-  groupby:
-  - state
+  stack: Stack
+  x_axis: state
+  groupby: []
   limit: '25'
   markup_type: markdown
   metrics:

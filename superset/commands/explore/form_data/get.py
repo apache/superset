@@ -40,6 +40,11 @@ class GetFormDataCommand(BaseCommand, ABC):
         )
 
     def run(self) -> Optional[str]:
+        state = self._get_state()
+        return state["form_data"] if state else None
+
+    def _get_state(self) -> TemporaryExploreState | None:
+        """Read the envelope with the same resource checks and timeout policy."""
         try:
             key = self._cmd_params.key
             state: TemporaryExploreState = cache_manager.explore_form_data_cache.get(
@@ -53,7 +58,7 @@ class GetFormDataCommand(BaseCommand, ABC):
                 )
                 if self._refresh_timeout:
                     cache_manager.explore_form_data_cache.set(key, state)
-                return state["form_data"]
+                return state
             return None
         except SQLAlchemyError as ex:
             logger.exception("Error running get command")

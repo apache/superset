@@ -466,3 +466,34 @@ test('should have fontWeightStrong in theme for bold markdown rendering', async 
   expect(supersetTheme.fontWeightStrong).toBeDefined();
   expect(supersetTheme.fontWeightStrong).toBeGreaterThanOrEqual(600);
 });
+
+test('should style raw HTML elements written in the text box', async () => {
+  const { container } = await setup();
+
+  // jest stubs react-markdown (see spec/helpers/shim.tsx), so raw HTML does not
+  // render as real elements. Insert it directly and assert the stylesheet rules
+  // that apply to the elements inside the text box.
+  const markdown = container.querySelector('.dashboard-markdown');
+  expect(markdown).toBeInTheDocument();
+  const host = document.createElement('div');
+  host.innerHTML = [
+    '<blockquote>quoted</blockquote>',
+    '<table><thead><tr><th>head</th></tr></thead>',
+    '<tbody><tr><td>cell</td></tr></tbody></table>',
+    '<pre><code>block</code></pre>',
+    '<p><code>inline</code></p>',
+  ].join('');
+  markdown!.appendChild(host);
+
+  const style = (text: string) =>
+    window.getComputedStyle(screen.getByText(text));
+
+  expect(style('quoted').paddingTop).not.toBe('0px');
+  expect(style('head').fontWeight).toBe(String(supersetTheme.fontWeightStrong));
+  expect(style('cell').paddingTop).not.toBe('0px');
+  expect(style('cell').borderTopStyle).toBe('solid');
+  expect(style('inline').fontFamily).toContain('mono');
+  expect(style('inline').backgroundColor).not.toBe('transparent');
+  // code inside pre must not get the inline-code chrome
+  expect(style('block').backgroundColor).toBe('rgba(0, 0, 0, 0)');
+});

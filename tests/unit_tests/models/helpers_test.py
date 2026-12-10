@@ -113,6 +113,66 @@ def test_values_for_column(database: Database) -> None:
         assert table.values_for_column("a") == [1, None]
 
 
+def test_values_for_column_wraps_query_error(database: Database) -> None:
+    """
+    A raw DBAPI/SQLAlchemy error raised while querying (or connecting, e.g. a
+    broken semantic-layer backend failing its on-connect metadata query)
+    should surface as a typed, WARNING-level ``SupersetGenericDBErrorException``
+    (400) instead of escaping unhandled.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.errors import ErrorLevel
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+    with patch(
+        "pandas.read_sql_query",
+        side_effect=Exception("boom"),
+    ):
+        with pytest.raises(SupersetGenericDBErrorException) as excinfo:
+            table.values_for_column("a")
+
+    assert excinfo.value.status == 400
+    assert excinfo.value.error.level == ErrorLevel.WARNING
+
+
+def test_values_for_column_extract_errors_key_error(database: Database) -> None:
+    """
+    Engine connection-error templates that need context (hostname, port,
+    username) make ``extract_errors`` raise ``KeyError``; that must not escape
+    (it would be reported as a missing column) and falls back to the plain
+    engine message.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a")],
+    )
+
+    with (
+        patch("pandas.read_sql_query", side_effect=Exception("Login failed")),
+        patch.object(
+            database.db_engine_spec,
+            "extract_errors",
+            side_effect=KeyError("hostname"),
+        ),
+    ):
+        with pytest.raises(SupersetGenericDBErrorException) as excinfo:
+            table.values_for_column("a")
+
+    assert "Login failed" in excinfo.value.message
+
+
 def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
     import sqlalchemy as sa
 
@@ -1433,6 +1493,11 @@ def test_get_sqla_query_rejects_a_bad_range_in_a_second_temporal_filter(
             "From date cannot be larger than to date",
             id="reversed range in the last temporal filter",
         ),
+        pytest.param(
+            [{"col": "ds", "val": "2024-02-01T00:00:00Z : 2024-01-01"}],
+            "From date cannot be larger than to date",
+            id="reversed range mixing an offset-aware and an offset-naive bound",
+        ),
     ],
 )
 def test_processing_time_offsets_rejects_a_bad_temporal_range(
@@ -1447,6 +1512,8 @@ def test_processing_time_offsets_rejects_a_bad_temporal_range(
     be caught for the answer to be a 400. A range the parser cannot read raises
     ``TimeRangeParseFailError``, which is a marshmallow ``ValidationError``; a
     range whose bounds are the wrong way round raises a bare ``ValueError``.
+    Bounds mixing an offset-aware and an offset-naive value are ordered by wall
+    clock, so the mixed case is reversed rather than incomparable.
     """
     import pandas as pd
 
@@ -4687,6 +4754,8 @@ def _raw_query_object() -> MagicMock:
     query_object.columns = ["ts"]
     query_object.granularity = None
     query_object.time_shift = None
+    query_object.time_offsets = []
+    query_object.inner_from_dttm = None
     return query_object
 
 
@@ -5325,7 +5394,7 @@ def test_process_sql_expression_rejects_disallowed_function(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
@@ -5344,12 +5413,67 @@ def test_process_sql_expression_rejects_disallowed_function_in_aggregate(
     from superset.exceptions import SupersetDisallowedSQLFunctionException
     from superset.models.helpers import SqlExpressionContext
 
-    _patch_disallowed(mocker, functions={"postgresql": {"version"}})
+    _patch_disallowed(mocker, functions={database.db_engine_spec.engine: {"version"}})
     table = SqlaTable(database=database, schema=None, table_name="t")
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         table._process_sql_expression(
             "MAX(version())",
             SqlExpressionContext("postgresql", "", None),
+        )
+
+
+def test_process_sql_expression_rejects_backend_keyed_function_for_doris(
+    mocker: MockerFixture,
+) -> None:
+    """Adhoc metrics honor the URL backend even when the spec uses another name."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.doris import DorisEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+
+    _patch_disallowed(mocker, functions={"doris": {"version"}})
+    database = Database(database_name="test", sqlalchemy_uri="doris://host/db")
+    assert database.backend == "doris"
+    assert database.db_engine_spec is DorisEngineSpec
+    assert database.db_engine_spec.engine == "pydoris"
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "version()",
+        "label": "version",
+    }
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table.adhoc_metric_to_sqla(metric, {})
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "remote('host', db, tbl)",
+        "url('http://example.com/data', 'CSV')",
+    ],
+)
+def test_process_sql_expression_rejects_function_configured_for_parent_spec(
+    mocker: MockerFixture, expression: str
+) -> None:
+    """``clickhousedb`` subclasses ``clickhouse``: a function listed only under
+    ``clickhouse`` must still be rejected for a ``clickhousedb`` database."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.exceptions import SupersetDisallowedSQLFunctionException
+    from superset.models.core import Database
+    from superset.models.helpers import SqlExpressionContext
+
+    _patch_disallowed(mocker, functions={"clickhouse": {"remote", "url"}})
+    database = Database(
+        database_name="ch", sqlalchemy_uri="clickhousedb://user:pw@host:8123/db"
+    )
+    assert database.db_engine_spec is ClickHouseConnectEngineSpec
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        table._process_sql_expression(
+            expression,
+            SqlExpressionContext(database.backend, "", None),
         )
 
 
@@ -7611,3 +7735,169 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
         for day, grp in zip(df["event_ts"], df["grp"], strict=True)
     ]
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
+
+
+def test_group_others_preserves_orderby_limit_and_offset(database: Database) -> None:
+    """
+    When ``group_others_when_limit_reached=True`` reconstructs the outer SELECT,
+    it must preserve ``ORDER BY``, ``LIMIT`` (``row_limit``), and ``OFFSET``
+    (``row_offset``) alongside re-applied filters.
+    """
+    table = _calc_table(database)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a", "is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        filter=[{"col": "a", "op": ">", "val": 0}],
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    assert "ELSE 'Others'" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    assert "OFFSET 10" in outer_tail, sql
+
+
+def test_group_others_prequery_preserves_outer_orderby_limit_and_offset(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    On non-join engines, ``group_others_when_limit_reached=True`` must preserve
+    the outer ``ORDER BY`` (even when ``series_limit_metric`` sets a prequery
+    order), ``LIMIT``, and ``OFFSET``.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.models.helpers import QueryResult
+
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "allows_joins", False)
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=pd.DataFrame({"a": [1, 2], "count": [10, 5]}),
+            query="SELECT a, COUNT(*) AS count FROM t GROUP BY a LIMIT 2",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        ),
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=2,
+        series_limit_metric="count",
+        group_others_when_limit_reached=True,
+        orderby=[("a", True)],
+        row_limit=25,
+        row_offset=5,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "CASE WHEN" in sql, sql
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY a ASC" in outer_tail, sql
+    assert "LIMIT 25" in outer_tail, sql
+    assert "OFFSET 5" in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    ("allows_alias_in_orderby", "allows_hidden_cc_in_orderby"),
+    [
+        (True, False),
+        (False, False),
+        (True, True),
+    ],
+)
+def test_group_others_series_column_orderby_targets_case_expression(
+    database: Database,
+    mocker: MockerFixture,
+    allows_alias_in_orderby: bool,
+    allows_hidden_cc_in_orderby: bool,
+) -> None:
+    """
+    Ordering by a series dimension with ``group_others_when_limit_reached=True``
+    must reference the rewritten CASE expression / alias rather than the raw
+    source expression that is no longer in GROUP BY.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(
+        table.db_engine_spec, "allows_alias_in_orderby", allows_alias_in_orderby
+    )
+    mocker.patch.object(
+        table.db_engine_spec,
+        "allows_hidden_cc_in_orderby",
+        allows_hidden_cc_in_orderby,
+    )
+
+    sqla_query = table.get_sqla_query(
+        groupby=["is_ca_or_ny"],
+        metrics=["count"],
+        series_columns=["is_ca_or_ny"],
+        series_limit=2,
+        group_others_when_limit_reached=True,
+        orderby=[("is_ca_or_ny", False)],
+        row_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    order_by = sql.rsplit("GROUP BY", 1)[1].split("ORDER BY", 1)[1]
+    if allows_alias_in_orderby:
+        assert "is_ca_or_ny" in order_by, sql
+        assert CALC_EXPR not in order_by, sql
+    else:
+        assert "CASE WHEN" in order_by, sql
+    assert "LIMIT 10" in order_by, sql
+
+
+def test_group_others_respects_supports_offset_flag(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    When an engine disables SQL ``OFFSET`` (``supports_offset=False``),
+    re-applying ordering and limits keeps ``ORDER BY`` and ``LIMIT`` without
+    emitting ``OFFSET``.
+    """
+    table = _calc_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_offset", False)
+
+    sqla_query = table.get_sqla_query(
+        groupby=["a"],
+        metrics=["count"],
+        series_columns=["a"],
+        series_limit=5,
+        group_others_when_limit_reached=True,
+        orderby=[("count", False)],
+        row_limit=50,
+        row_offset=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    outer_tail = sql.rsplit("GROUP BY", 1)[1]
+    assert "ORDER BY count DESC" in outer_tail, sql
+    assert "LIMIT 50" in outer_tail, sql
+    # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
+    assert sqla_query.sqla_query._offset_clause is None, sql
+    assert "OFFSET 10" not in outer_tail, sql

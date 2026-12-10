@@ -302,26 +302,14 @@ function GroupsList({ user }: GroupsListProps) {
   const filters: ListViewFilters = useMemo(
     () => [
       {
-        Header: t('Name'),
-        key: 'name',
+        Header: t('Search'),
+        key: 'search',
         id: 'name',
         input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        operator: ListViewFilterOperator.GroupAllText,
         inputName: 'group_list_search',
-      },
-      {
-        Header: t('Label'),
-        key: 'label',
-        id: 'label',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
-      },
-      {
-        Header: t('Description'),
-        key: 'description',
-        id: 'description',
-        input: 'search',
-        operator: ListViewFilterOperator.Contains,
+        placeholder: t('Search groups'),
+        toolTipDescription: t('Searches name, label and description'),
       },
       {
         Header: t('Roles'),
