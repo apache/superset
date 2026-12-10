@@ -36,13 +36,16 @@ jobs:
         run: echo "::notice::CHROMATIC_PROJECT_TOKEN is not set; skipping the Chromatic publish."
 
       # Chromatic walks the git history to find the baseline build for this
-      # commit, and TurboSnap diffs against it, hence the full checkout.
+      # commit, and TurboSnap diffs against it, hence the deep checkout.
+      # History stays capped at 500 commits (a few weeks of master): with the
+      # full history the Chromatic CLI walked back to an old baseline and
+      # failed with E2BIG.
       - name: Checkout Code
         if: env.CHROMATIC_PROJECT_TOKEN != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 500
 
       - name: Build Docker Image
         if: env.CHROMATIC_PROJECT_TOKEN != ''
@@ -66,7 +69,7 @@ jobs:
       # Only a complete static build is published.
       # TurboSnap (onlyChanged) diffs this commit against the last published
       # build and snapshots only the stories whose modules changed. It needs:
-      # - the full git history (the checkout above), so it can reach a
+      # - enough git history (the checkout above), so it can reach a
       #   baseline commit from a week or more back;
       # - `storybookBaseDir`, since Storybook is built in superset-frontend,
       #   not the repository root. The webpack stats module names and the

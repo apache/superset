@@ -96,10 +96,42 @@ jobs:
       # just built. They run here after the upload, so the image is still
       # local; the jobs that need the image gate on `image-uploaded`, not on
       # this job's result, so a failure here doesn't hide test results.
-      # The whole-tree oxlint run is gone: the required `pre-commit (current)`
-      # check runs oxlint, the custom rules and stylelint on changed files.
-      - name: Validate dependency tree
+      # The required `pre-commit (current)` check runs oxlint, the custom
+      # rules and stylelint on changed .js/.ts files only, so an oxlint bump
+      # or an oxlint.json edit would go unlinted there (#43587). The
+      # whole-tree run below covers those: on PRs it runs only when the lint
+      # config, the custom rules or the dependencies change, and it always
+      # runs on pushes so the branch's baseline stays checked.
+      - name: Check for lint config or dependency changes
+        id: lint-config
         if: steps.uploaded.outputs.image == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # If the diff can't be computed, lint rather than skip.
+          if ! files="$(git diff --name-only "${BASE_SHA}...HEAD")"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pattern='^superset-frontend/(oxlint\.json|\.oxlintrc[^/]*|\.eslintrc[^/]*|eslint\.config\.[^/]*|oxlint\.custom-lint-rules\.mts|package(-lock)?\.json|custom-lint-rules/.*)$'
+          if printf '%s\n' "$files" | grep -qE "$pattern"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Lint (whole tree)
+        if: steps.lint-config.outputs.changed == 'true'
+        run: |
+          docker run --rm "$TAG" bash -c "npm run lint"
+
+      - name: Validate dependency tree
+        if: ${{ !cancelled() && steps.uploaded.outputs.image == 'true' }}
         run: |
           docker run --rm "$TAG" bash -c \
           "npm ls --all --package-lock-only --depth=0 --json > /dev/null"
