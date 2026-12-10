@@ -1017,7 +1017,7 @@ def duckdb_engine_cache() -> Iterator[None]:
     """
     from superset.models.core import _ENGINE_CACHE
 
-    pytest.importorskip("duckdb_engine")
+    pytest.importorskip("duckdb_sqlalchemy")
     _ENGINE_CACHE.clear()
     gc.collect()
     gc.disable()
