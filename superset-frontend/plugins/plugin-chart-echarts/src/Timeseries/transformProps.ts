@@ -2454,7 +2454,11 @@ export default function transformProps(
           .filter(key => keys.includes(key))
           .forEach(key => {
             const value = forecastValues[key];
-            const seriesDimsKey = getTooltipSeriesKey(key);
+            // tooltip-only values are keyed off the data key, so map a series
+            // renamed by its metric's verbose name back to it first
+            const seriesDimsKey = getTooltipSeriesKey(
+              dataKeyByDisplayName.get(key) ?? key,
+            );
             // A zero-valued series is left out of a stacked tooltip, unless
             // it carries non-zero tooltip-only values.
             if (
