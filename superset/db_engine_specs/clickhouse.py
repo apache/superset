@@ -29,6 +29,7 @@ from marshmallow import fields, Schema
 from marshmallow.validate import Range
 from sqlalchemy import column, func, types
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.expression import ColumnClause, ColumnElement, Label
 from urllib3.exceptions import NewConnectionError
 
@@ -382,6 +383,14 @@ class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
             # if the results have a single column, use that
             if len(columns) == 1:
                 return df[columns[0]].tolist()
+        except DBAPIError as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch function names with `%s`: %s",
+                system_functions_sql,
+                str(ex),
+            )
+            return []
         except Exception as ex:  # pylint: disable=broad-except
             logger.error(
                 "Query `%s` fire error %s. ",
