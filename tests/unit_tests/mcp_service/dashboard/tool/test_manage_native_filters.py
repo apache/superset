@@ -3721,6 +3721,25 @@ async def test_enable_auto_select_drops_unset_mcp_default(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("required", [False, True])
+async def test_enable_auto_select_drops_stored_empty_list_default(
+    mcp_server: object, required: bool
+) -> None:
+    """An empty stored list is unset when opting into automatic selection."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["defaultDataMask"] = {
+        "filterState": {"value": []},
+        "extraFormData": {"extras": {"where": "1 = 0"}} if required else {},
+    }
+    existing["controlValues"]["enableEmptyFilter"] = required
+    config = await _update_existing(
+        mcp_server, existing, {"auto_select_single_value": True}
+    )
+    assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+    assert existing["defaultDataMask"]["filterState"]["value"] == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("enable_empty_filter", [False, True])
 async def test_enable_auto_select_with_required_control(
     mcp_server: object, enable_empty_filter: bool

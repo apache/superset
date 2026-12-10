@@ -535,21 +535,22 @@ def _merge_default_data_mask(
             else _empty_data_mask()
         )
 
+    stored_value = (
+        (existing.get("defaultDataMask") or {}).get("filterState") or {}
+    ).get("value")
     if (
         existing.get("filterType") == "filter_select"
         and (merged.get("controlValues") or {}).get("autoSelectSingleValue")
         and spec.default_value is None
         and (
-            ((existing.get("defaultDataMask") or {}).get("filterState") or {}).get(
-                "value"
-            )
-            is None
+            stored_value is None
+            or stored_value == []
             or _stored_default_is_stale(spec, existing, target_changed)
         )
     ):
-        # MCP-created filters use None for an absent default. Auto-select
-        # distinguishes that from a viewer's explicit clear, so use the UI's
-        # unset default shape when enabling the control.
+        # Match the editor's !ensureIsArray(value).length: missing, None, and
+        # [] are empty defaults; other scalars and non-empty lists are not.
+        # Auto-select distinguishes unset defaults from a viewer's clear.
         merged["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
 
 

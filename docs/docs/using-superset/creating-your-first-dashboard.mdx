@@ -267,7 +267,10 @@ may be incomplete, so it does not trigger automatic selection.
   replaced.
 
 The MCP `manage_native_filters` tool accepts `auto_select_single_value` on
-select-filter additions and updates. Unrelated updates preserve the setting.
+select-filter additions and updates. Enabling it on an existing filter treats a
+stored null or empty-list default as unset, matching the filter editor. An explicit
+`default_value` in the same MCP update is preserved, including an empty list used
+to clear the default. Unrelated updates preserve the setting.
 Filter-value discovery reports `parent_unresolved` until an enabled automatic
 parent without an explicit value has settled.
 
