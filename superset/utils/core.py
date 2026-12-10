@@ -2117,6 +2117,42 @@ class DateColumn:
         )
 
 
+def _parse_mixed_timezone_column(
+    series: pd.Series, col: DateColumn, timestamp_format: str | None
+) -> pd.Series:
+    if timestamp_format is None:
+        from pandas.tseries.api import guess_datetime_format
+
+        first_value = next(iter(series.dropna()), None)
+        if isinstance(first_value, str):
+            timestamp_format = guess_datetime_format(first_value)
+    if col.timezone:
+        return pd.to_datetime(
+            series, utc=True, format=timestamp_format, errors="coerce", exact=False
+        )
+    return series.apply(
+        lambda value: pd.to_datetime(
+            value, format=timestamp_format, errors="coerce", exact=False
+        )
+        if pd.notna(value)
+        else pd.NaT
+    )
+
+
+def _parse_datetime_column(
+    series: pd.Series, col: DateColumn, timestamp_format: str | None
+) -> pd.Series:
+    """Parse datetimes while preserving mixed-offset timestamps."""
+    try:
+        return pd.to_datetime(
+            series, utc=False, format=timestamp_format, errors="coerce", exact=False
+        )
+    except ValueError as ex:
+        if "Mixed timezones" not in str(ex):
+            raise
+        return _parse_mixed_timezone_column(series, col, timestamp_format)
+
+
 def _process_datetime_column(
     df: pd.DataFrame,
     col: DateColumn,
@@ -2160,13 +2196,7 @@ def _process_datetime_column(
 
         # Parse with or without format (suppress warning if no format)
         if format_to_use:
-            converted = pd.to_datetime(
-                df[col.col_label],
-                utc=False,
-                format=format_to_use,
-                errors="coerce",
-                exact=False,
-            )
+            converted = _parse_datetime_column(df[col.col_label], col, format_to_use)
             # A format that coerces every non-null value to NaT is a mismatch
             # (e.g. an epoch-millis column that inherited a '%Y' string format
             # when used as a chart's granularity). Assigning it would silently
@@ -2183,13 +2213,7 @@ def _process_datetime_column(
         else:
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", message=".*Could not infer format.*")
-                df[col.col_label] = pd.to_datetime(
-                    df[col.col_label],
-                    utc=False,
-                    format=None,
-                    errors="coerce",
-                    exact=False,
-                )
+                df[col.col_label] = _parse_datetime_column(df[col.col_label], col, None)
 
 
 def normalize_dttm_col(
