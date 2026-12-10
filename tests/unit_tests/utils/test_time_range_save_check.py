@@ -677,7 +677,9 @@ def test_chart_range_label(params: dict[str, Any], failing: Any, label: Any) -> 
 
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON, ENABLE_TEMPLATE_PROCESSING=True)
-def test_template_removes_time_filter(world: Any, mocker: MockerFixture) -> None:
+def test_chart_jinja_that_removes_a_filter_passes(
+    world: Any, mocker: MockerFixture
+) -> None:
     metric = {
         "expressionType": "SQL",
         "sqlExpression": "SUM(CASE WHEN ds >= "
@@ -691,19 +693,10 @@ def test_template_removes_time_filter(world: Any, mocker: MockerFixture) -> None
 
     result = check(make_dash(charts), P(span=90))
 
-    assert [line(item) for item in result["charts"]] == [
-        (
-            "Template removes filter",
-            "Last 30 days",
-            None,
-            "UNBOUNDED_RANGE",
-            None,
-            UNBOUNDED_DASHBOARD,
-        )
-    ]
+    assert result["charts"] == []
     stored = make_dash(charts, stored=P(span=90))
     assert [query_check(chart, stored, mocker) for chart in stored.slices] == [
-        f"UNBOUNDED_RANGE {UNBOUNDED_DASHBOARD}",
+        "OK",
         "OK",
     ]
 

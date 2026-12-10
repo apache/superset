@@ -25,7 +25,6 @@ import pandas as pd
 import pytest
 from flask import current_app
 from freezegun import freeze_time
-from jinja2.sandbox import SandboxedEnvironment
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultType
@@ -3160,19 +3159,9 @@ def test_native_filter_shapes_are_unchanged(
     )
 
 
-# Chart Jinja that removes a time filter
+# Chart Jinja: only the structured query is checked
 
-GT = "get_time_filter('ds', remove_filter=True)"
-GF = "get_filters('ds', remove_filter=True)"
-FV = "filter_values('ds', remove_filter=True)"
 JINJA_FLAGS = {**FLAG_ON, "ENABLE_TEMPLATE_PROCESSING": True}
-# A removing call that only a second render of the order-by text runs.
-SECOND_RENDER = (
-    'COUNT(*) + LENGTH(\'{% raw %}{% if get_filters("ds", remove_filter=True) %}'
-    "{% endif %}{% endraw %}')"
-)
-DS_30_DAYS = [tr("Last 30 days"), tr("Last 30 days", "other_ts")]
-DS_6_MONTHS = [tr("Last 6 months"), tr("Last 30 days", "other_ts")]
 DS_ADHOC = {
     "expressionType": "SIMPLE",
     "clause": "WHERE",
@@ -3195,14 +3184,6 @@ def sql_column(expression: str, label: str = "x", **extra: Any) -> dict[str, Any
     }
 
 
-def removing(call: str) -> str:
-    return "COUNT(*) {% if " + call + " %}{% endif %}"
-
-
-def removing_if(condition: str) -> str:
-    return "COUNT(*) {% if " + condition + " %}{{ " + GF + " }}{% endif %}"
-
-
 def chart_query(**query: Any) -> dict[str, Any]:
     return {
         "columns": ["name"],
@@ -3210,24 +3191,6 @@ def chart_query(**query: Any) -> dict[str, Any]:
         "filters": [tr("Last 30 days")],
         **query,
     }
-
-
-def in_place(place: str, call: str) -> dict[str, Any]:
-    jinja = "{% if " + call + " %}{% endif %}"
-    if place == "metric":
-        return chart_query(metrics=[sql_metric(f"COUNT(*) {jinja}")])
-    if place == "adhoc column":
-        return chart_query(columns=[sql_column(f"name {jinja}")])
-    if place == "group-by expression":
-        return chart_query(columns=[f"upper(name) {jinja}"])
-    if place == "order-by":
-        return chart_query(orderby=[[sql_metric(f"COUNT(*) {jinja}", "o"), False]])
-    return chart_query(
-        filters=[
-            {"col": sql_column(f"name {jinja}"), "op": "IS NOT NULL"},
-            tr("Last 30 days"),
-        ]
-    )
 
 
 @pytest.fixture
@@ -3297,423 +3260,53 @@ def bounded_columns(sql: str) -> set[str]:
     return set(re.findall(r"(\w+) >= '", where.group(1) if where else ""))
 
 
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize("call", [GT, GF, FV], ids=lambda call: call.split("(")[0])
-@pytest.mark.parametrize(
-    "place",
-    ["metric", "adhoc column", "group-by expression", "order-by", "filter column"],
-)
-def test_chart_jinja_removing_the_time_filter_is_unbounded(
-    mocker: MockerFixture, chart: Any, place: str, call: str
-) -> None:
-    reason, ran, sql = run_chart(mocker, chart, [in_place(place, call)])
-
-    assert reason == "UNBOUNDED_RANGE"
-    assert ran == 0
-    if place != "order-by":
-        assert "ds" not in bounded_columns(sql)
+REMOVING_JINJA = "{% if get_time_filter('ds', remove_filter=True) %}{% endif %}"
 
 
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_j2_printed_get_filters(mocker: MockerFixture, chart: Any) -> None:
-    query = chart_query(metrics=[sql_metric("COUNT(*) {{ " + GF + " }}")])
-
-    reason, ran, sql = run_chart(mocker, chart, [query])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-    assert " WHERE " not in sql
+def with_removing_jinja(place: str, time_range: str) -> dict[str, Any]:
+    query = chart_query(filters=[tr(time_range)])
+    if place == "metric":
+        query["metrics"] = [sql_metric(f"COUNT(*) {REMOVING_JINJA}")]
+    elif place == "adhoc column":
+        query["columns"] = [sql_column(f"name {REMOVING_JINJA}")]
+    elif place == "order-by":
+        query["orderby"] = [[sql_metric(f"COUNT(*) {REMOVING_JINJA}", "o"), False]]
+    else:
+        query["filters"] = [
+            {"col": sql_column(f"name {REMOVING_JINJA}"), "op": "IS NOT NULL"},
+            tr(time_range),
+        ]
+    return query
 
 
 @freeze_time(NOW)
 @with_feature_flags(**JINJA_FLAGS)
 @pytest.mark.parametrize(
-    "query",
-    [
-        pytest.param(
-            chart_query(
-                columns=[
-                    sql_column(
-                        "{{ \"~get_filters('ds',True)~\" }}",
-                        "n",
-                        isColumnReference=True,
-                    )
-                ]
-            ),
-            id="NEW-a column reference",
-        ),
-        pytest.param(
-            {
-                "columns": ["{{ \"~get_filters('ds',True)~\" }}"],
-                "filters": [tr("Last 30 days")],
-            },
-            id="NEW-e raw columns",
-        ),
-    ],
+    "place", ["metric", "adhoc column", "order-by", "filter column"]
 )
-def test_quoted_texts_are_read_as_superset_renders_them(
-    mocker: MockerFixture, chart: Any, query: dict[str, Any]
-) -> None:
-    reason, ran, sql = run_chart(mocker, chart, [query])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-    assert "ds" not in bounded_columns(sql)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
 @pytest.mark.parametrize(
-    "call,reason",
-    [
-        ("get_time_filter('ds', None, None, None, True)", "UNBOUNDED_RANGE"),
-        ("get_filters('ds', True)", "UNBOUNDED_RANGE"),
-        ("filter_values('ds', None, True)", "UNBOUNDED_RANGE"),
-        ("get_filters('ds', remove_filter=False)", None),
-        ("get_filters('ds')", None),
-        ("get_filters('ds', False)", None),
-        ("get_time_filter('ds', remove_filter=None)", None),
-        ("filter_values('ds', None, 0)", None),
-    ],
+    ("time_range", "expected"),
+    [("Last 30 days", None), ("Last 6 months", "MAX_SPAN_EXCEEDED")],
+    ids=["in limit", "over limit"],
 )
-def test_positional_and_false_forms(
-    mocker: MockerFixture, chart: Any, call: str, reason: str | None
-) -> None:
-    found, ran, sql = run_chart(mocker, chart, [in_place("metric", call)])
-
-    assert found == reason
-    assert ("ds" in bounded_columns(sql)) is (reason is None)
-    assert (ran > 0) is (reason is None)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "call",
-    [
-        "get_filters('ds', remove_filter=flag)",
-        "get_filters('ds', remove_filter=not flag)",
-        "get_time_filter('ds', remove_filter='no')",
-        "get_filters('ds', **{'remove_filter': False})",
-        "filter_values('ds', *[None, True])",
-    ],
-)
-def test_remove_filter_that_isnt_a_false_constant_removes(
-    mocker: MockerFixture, chart: Any, call: str
-) -> None:
-    reason, ran, _sql = run_chart(mocker, chart, [in_place("metric", call)])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "expression",
-    [
-        removing("get_filters(time_column, remove_filter=True)"),
-        removing("get_filters('d' ~ 's', remove_filter=True)"),
-        removing("get_filters(*['ds', True])"),
-        removing("get_filters(**{'column': 'ds', 'remove_filter': True})"),
-        "COUNT(*) {% set f = get_filters %}{% if f('ds', True) %}{% endif %}",
-        "COUNT(*) {{ get_filters | length }}",
-        removing("metric.args[2]['get_' ~ 'filters']('ds', True)"),
-        "COUNT(*) {{ metric.args[1].from_string("
-        "'{% if get_filters(\"ds\", True) %}{% endif %}').render(metric.args[2]) }}",
-        "{% set m = metric %}{{ m('evil', 8) }}",
-        "{{ metric('evil', 8) }}",
-        "{{ metric('evil', dataset_id=8) }}",
-        "{% set a = ['evil', 8] %}{{ metric(*a) }}",
-        "{{ metric(**{'metric_key': 'evil', 'dataset_id': 8}) }}",
-    ],
-)
-def test_non_literal_forms_open_every_time_column(
-    mocker: MockerFixture, chart: Any, expression: str
-) -> None:
-    from superset.connectors.sqla.models import SqlaTable, SqlMetric
-
-    other = SqlaTable(
-        id=8,
-        table_name="mine",
-        metrics=[SqlMetric(metric_name="evil", expression=removing(GF))],
-    )
-    mocker.patch(
-        "superset.daos.dataset.DatasetDAO.find_by_id",
-        side_effect=lambda model_id, **kwargs: other if model_id == 8 else chart,
-    )
-    query = chart_query(
-        metrics=[sql_metric(expression)],
-        filters=[tr("Last 30 days"), tr("Last 30 days", "other_ts")],
-    )
-
-    reason, ran, _sql = run_chart(mocker, chart, [query])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_metric_of_the_queried_dataset_is_unbounded(
-    mocker: MockerFixture, chart: Any
-) -> None:
-    mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=chart)
-    query = chart_query(metrics=[sql_metric("{{ metric('count') }}")])
-
-    reason, ran, _sql = run_chart(
-        mocker, chart, [query], form_data={"datasource": "7__table"}
-    )
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "url,method",
-    [
-        ("/api/v1/chart/data", "POST"),
-        ("/api/v1/chart/1/data/", "GET"),
-    ],
-    ids=["form POST", "saved chart GET"],
-)
-def test_metric_without_a_dataset_id_from_the_url_is_unbounded(
-    mocker: MockerFixture, chart: Any, url: str, method: str
-) -> None:
-    from urllib.parse import quote
-
-    from superset.connectors.sqla.models import SqlaTable, SqlMetric
-
-    other = SqlaTable(
-        id=8,
-        table_name="mine",
-        metrics=[SqlMetric(metric_name="evil", expression=removing(GF))],
-    )
-    mocker.patch(
-        "superset.daos.dataset.DatasetDAO.find_by_id",
-        side_effect=lambda model_id, **kwargs: (
-            other if str(model_id) == "8" else chart
-        ),
-    )
-    query = chart_query(metrics=[sql_metric("{{ metric('evil') }}")])
-    form_data = {"datasource": "7__table"}
-    body = {
-        "datasource": {"id": 7, "type": "table"},
-        "queries": [{**query, "adhoc_filters": [DS_ADHOC]}],
-        "form_data": form_data,
-    }
-    request: dict[str, Any] = {
-        "path": url + "?form_data=" + quote(json.dumps({"datasource": "8__table"})),
-        "method": method,
-    }
-    if method == "POST":
-        request["data"] = {"form_data": json.dumps(body)}
-
-    reason, ran, sql = run_chart(
-        mocker, chart, [query], form_data=form_data, request=request
-    )
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-    assert "ds" not in bounded_columns(sql)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_get_time_filter_without_a_column_is_unchanged(
-    mocker: MockerFixture, chart: Any
-) -> None:
-    query = in_place("metric", "get_time_filter(remove_filter=True)")
-
-    reason, _ran, sql = run_chart(mocker, chart, [query])
-
-    assert reason is None
-    assert bounded_columns(sql) == {"ds"}
-
-
-ROW_LIMIT_CONTRIBUTION = [
-    chart_query(post_processing=[{"operation": "contribution", "options": {}}]),
-    chart_query(columns=[], metrics=[sql_metric(removing_if("row_limit is none"))]),
-]
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "queries,result_type,joins",
-    [
-        pytest.param(
-            [
-                chart_query(
-                    metrics=[sql_metric(removing_if("from_dttm < '2026-01-01'"))],
-                    time_offsets=["1 year ago"],
-                )
-            ],
-            None,
-            True,
-            id="offset",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    metrics=[sql_metric(removing_if("row_limit > 1000"))],
-                    time_offsets=["1 year ago"],
-                    row_limit=10,
-                )
-            ],
-            None,
-            True,
-            id="NEW-1 offset row limit",
-        ),
-        pytest.param(ROW_LIMIT_CONTRIBUTION, None, True, id="NEW-2 totals"),
-        pytest.param(
-            [
-                {
-                    "filters": [
-                        {
-                            "col": sql_column(
-                                "name {% if columns %}{{ " + GF + " }}{% endif %}"
-                            ),
-                            "op": "IS NOT NULL",
-                        },
-                        tr("Last 30 days"),
-                    ],
-                    "metrics": [sql_metric("COUNT(*)")],
-                    "columns": ["name"],
-                }
-            ],
-            ChartDataResultType.DRILL_DETAIL,
-            True,
-            id="drill detail",
-        ),
-        pytest.param(
-            [
-                {
-                    "filters": [
-                        {
-                            "col": sql_column(
-                                "name {% if from_dttm and from_dttm < '2026-01-01' %}"
-                                "{{ " + GF + " }}{% endif %}"
-                            ),
-                            "op": "IS NOT NULL",
-                        },
-                        tr("Last 30 days"),
-                    ],
-                    "time_offsets": ["1 year ago"],
-                }
-            ],
-            ChartDataResultType.DRILL_DETAIL,
-            True,
-            id="NEW-3 drill detail offset",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    metrics=[sql_metric(removing_if("row_limit == 5"))],
-                    series_limit=5,
-                    series_columns=["name"],
-                    row_limit=100,
-                )
-            ],
-            None,
-            False,
-            id="prequery",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    metrics=[
-                        sql_metric(
-                            "COUNT(*) {% macro x() %}{{ " + GF + " }}{% endmacro %}"
-                        )
-                    ]
-                )
-            ],
-            None,
-            True,
-            id="unused macro",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    orderby=[[sql_metric(SECOND_RENDER, "o"), False]],
-                    time_offsets=["1 year ago"],
-                )
-            ],
-            None,
-            True,
-            id="NEW-f order-by offset",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    orderby=[[sql_metric(SECOND_RENDER, "o"), False]],
-                    series_limit=5,
-                    series_columns=["name"],
-                    row_limit=100,
-                )
-            ],
-            None,
-            False,
-            id="NEW-g order-by prequery",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    metrics=[sql_metric("COUNT(*) + LENGTH('{{ url_param(\"x\") }}')")],
-                    orderby=[[sql_metric(SECOND_RENDER, "o"), False]],
-                )
-            ],
-            None,
-            True,
-            id="NEW-i order-by cache key",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    columns=[sql_column("name || '{{ current_username() }}'", "n")],
-                    orderby=[[sql_metric(SECOND_RENDER, "o"), False]],
-                )
-            ],
-            None,
-            True,
-            id="NEW-i3 order-by cache key",
-        ),
-        pytest.param(
-            [chart_query(orderby=[[sql_metric(SECOND_RENDER, "o"), False]])],
-            None,
-            True,
-            id="order-by no second render",
-        ),
-        pytest.param(
-            [
-                chart_query(
-                    orderby=[[sql_metric(SECOND_RENDER, "o"), False]],
-                    filters=[tr("Last 30 days"), tr("Last 30 days", "other_ts")],
-                )
-            ],
-            None,
-            True,
-            id="order-by other_ts bounds",
-        ),
-    ],
-)
-def test_branches_and_derived_queries_are_unbounded(
+def test_chart_jinja_that_removes_a_filter_checks_the_structured_range(
     mocker: MockerFixture,
     chart: Any,
-    queries: list[dict[str, Any]],
-    result_type: ChartDataResultType | None,
-    joins: bool,
+    place: str,
+    time_range: str,
+    expected: str | None,
 ) -> None:
-    mocker.patch.object(chart.db_engine_spec, "allows_joins", joins)
+    reason, ran, _sql = run_chart(
+        mocker, chart, [with_removing_jinja(place, time_range)]
+    )
 
-    reason, ran, _sql = run_chart(mocker, chart, queries, result_type)
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
+    assert reason == expected
+    assert (ran > 0) == (expected is None)
 
 
 @freeze_time(NOW)
 @with_feature_flags(**JINJA_FLAGS)
 def test_plain_order_by_with_an_offset_runs(mocker: MockerFixture, chart: Any) -> None:
-    parse = mocker.spy(SandboxedEnvironment, "parse")
     query = chart_query(
         orderby=[[sql_metric("COUNT(*)", "o"), False]], time_offsets=["1 year ago"]
     )
@@ -3723,7 +3316,6 @@ def test_plain_order_by_with_an_offset_runs(mocker: MockerFixture, chart: Any) -
     assert reason is None
     assert ran == 2
     assert bounded_columns(sql) == {"ds"}
-    parse.assert_not_called()
 
 
 @freeze_time(NOW)
@@ -3731,152 +3323,14 @@ def test_plain_order_by_with_an_offset_runs(mocker: MockerFixture, chart: Any) -
 def test_order_by_string_with_jinja_keeps_the_superset_error(
     mocker: MockerFixture, chart: Any
 ) -> None:
-    query = chart_query(orderby=[["name {{ " + GF + " }}", False]])
+    query = chart_query(
+        orderby=[["name {{ get_filters('ds', remove_filter=True) }}", False]]
+    )
 
     reason, _ran, sql = run_chart(mocker, chart, [query])
 
     assert reason is None
     assert sql.startswith("QueryObjectValidationError: Unknown column used in orderby")
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "query,reason",
-    [
-        pytest.param(
-            chart_query(
-                columns=[],
-                metrics=[sql_metric(removing(GT))],
-                filters=[],
-                granularity="ds",
-                time_range="Last 30 days",
-            ),
-            "UNBOUNDED_RANGE",
-            id="granularity ds",
-        ),
-        pytest.param(
-            chart_query(
-                metrics=[sql_metric(removing(GF))],
-                filters=[],
-                granularity="name",
-                time_range="Last 30 days",
-            ),
-            "UNBOUNDED_RANGE",
-            id="R4-a granularity name falls back to ds",
-        ),
-        pytest.param(
-            {
-                "metrics": [sql_metric(removing(GF))],
-                "granularity": "ds",
-                "is_timeseries": True,
-                "filters": [tr("Last 30 days", "__timestamp")],
-            },
-            "UNBOUNDED_RANGE",
-            id="__timestamp filter, ds removed",
-        ),
-        pytest.param(
-            {
-                "metrics": [sql_metric(removing("get_filters('__timestamp', True)"))],
-                "granularity": "ds",
-                "is_timeseries": True,
-                "filters": [tr("Last 30 days", "__timestamp")],
-            },
-            "UNBOUNDED_RANGE",
-            id="__timestamp filter, __timestamp removed",
-        ),
-    ],
-)
-def test_removed_time_column(
-    mocker: MockerFixture, chart: Any, query: dict[str, Any], reason: str
-) -> None:
-    found, ran, _sql = run_chart(mocker, chart, [query])
-
-    assert (found, ran) == (reason, 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "call,reason",
-    [
-        (GF, None),
-        ("get_filters('Day', remove_filter=True)", "UNBOUNDED_RANGE"),
-        ("get_filters('D' ~ 'ay', remove_filter=True)", "UNBOUNDED_RANGE"),
-    ],
-    ids=["ds removed", "Day removed", "Day built"],
-)
-def test_filter_on_the_verbose_name(
-    mocker: MockerFixture, call: str, reason: str | None
-) -> None:
-    mocker.patch.object(security_manager, "get_guest_rls_filters", return_value=[])
-    mocker.patch.object(security_manager, "get_rls_filters", return_value=[])
-    mocker.patch.object(security_manager, "raise_for_access")
-    set_limits(mocker, policy(max_span=(90, "P1D")))
-    datasource = use_datasource(mocker, make_dataset(verbose={"ds": "Day"}))
-    query = chart_query(
-        metrics=[sql_metric(removing(call))], filters=[tr("Last 30 days", "Day")]
-    )
-
-    found, _ran, sql = run_chart(mocker, datasource, [query])
-
-    assert found == reason
-    assert ("ds" in bounded_columns(sql)) is (reason is None)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    ("filters", "other_first", "offsets", "reason", "ran"),
-    [
-        (DS_30_DAYS, False, [], None, 1),
-        (DS_30_DAYS, True, [], None, 1),
-        (DS_6_MONTHS, False, [], None, 1),
-        (DS_6_MONTHS, True, [], None, 1),
-        (DS_30_DAYS, False, ["1 year ago"], None, 2),
-        (DS_30_DAYS, True, ["1 year ago"], None, 2),
-        # Superset shifts the first time filter, the removed 6 months on ds.
-        (DS_6_MONTHS, False, ["1 year ago"], "MAX_SPAN_EXCEEDED", 0),
-        (DS_6_MONTHS, True, ["1 year ago"], None, 2),
-    ],
-    ids=[
-        "ds first-ds 30 days",
-        "other first-ds 30 days",
-        "ds first-ds 6 months",
-        "other first-ds 6 months",
-        "offset-ds first-ds 30 days",
-        "offset-other first-ds 30 days",
-        "offset-ds first-ds 6 months",
-        "offset-other first-ds 6 months",
-    ],
-)
-def test_bounded_by_another_time_column(
-    mocker: MockerFixture,
-    chart: Any,
-    filters: list[dict[str, Any]],
-    other_first: bool,
-    offsets: list[str],
-    reason: str | None,
-    ran: int,
-) -> None:
-    query = chart_query(
-        metrics=[sql_metric(removing(GF))],
-        filters=filters[::-1] if other_first else filters,
-        time_offsets=offsets,
-    )
-
-    found, count, sql = run_chart(mocker, chart, [query])
-
-    assert (found, count) == (reason, ran)
-    assert bounded_columns(sql) == {"other_ts"}
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_time_comparison(mocker: MockerFixture, chart: Any) -> None:
-    query = chart_query(metrics=[sql_metric(removing(GF))], time_offsets=["1 year ago"])
-
-    assert run_chart(mocker, chart, [query])[:2] == ("UNBOUNDED_RANGE", 0)
 
 
 @freeze_time(NOW)
@@ -4034,116 +3488,6 @@ def test_checked_query_leaves_the_request_form_data(chart: Any) -> None:
 
 @freeze_time(NOW)
 @with_feature_flags(**JINJA_FLAGS)
-def test_templated_dataset(mocker: MockerFixture, chart: Any) -> None:
-    chart.sql = "SELECT * FROM t WHERE {{ 1 }} = 1"
-
-    reason, ran, _sql = run_chart(mocker, chart, [in_place("metric", GF)])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "result_type",
-    [
-        ChartDataResultType.QUERY,
-        ChartDataResultType.DRILL_DETAIL,
-        ChartDataResultType.SAMPLES,
-    ],
-)
-def test_every_result_type(
-    mocker: MockerFixture, chart: Any, result_type: ChartDataResultType
-) -> None:
-    found, _ran, _sql = run_chart(
-        mocker, chart, [in_place("filter column", GF)], result_type
-    )
-
-    assert found == "UNBOUNDED_RANGE"
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_datasource_samples(mocker: MockerFixture, chart: Any) -> None:
-    from superset.connectors.sqla.models import SqlaTable
-    from superset.views.datasource.utils import get_samples
-
-    ran = mocker.spy(SqlaTable, "query")
-    payload = in_place("filter column", GF)
-    with current_app.test_request_context(json=payload):
-        with pytest.raises(TimeRangeLimitError) as info:
-            get_samples("table", 7, payload=payload)
-
-    assert info.value.error.extra["reason_code"] == "UNBOUNDED_RANGE"
-    ran.assert_not_called()
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_open_query_parses_nothing(mocker: MockerFixture, chart: Any) -> None:
-    from superset.time_range_limits.enforcement import check_datasource_open_query
-
-    parse = mocker.spy(SandboxedEnvironment, "parse")
-
-    with pytest.raises(TimeRangeLimitError):
-        check_datasource_open_query(chart)
-    parse.assert_not_called()
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "extras",
-    [
-        {"where": removing(GF).replace("COUNT(*)", "1=1")},
-        {"having": removing(GF).replace("COUNT(*)", "1=1")},
-    ],
-    ids=["where", "having"],
-)
-def test_where_and_having_render_after_the_filters(
-    mocker: MockerFixture, chart: Any, extras: dict[str, str]
-) -> None:
-    parse = mocker.spy(SandboxedEnvironment, "parse")
-
-    reason, ran, sql = run_chart(mocker, chart, [chart_query(extras=extras)])
-
-    assert reason is None
-    assert ran == 1
-    assert bounded_columns(sql) == {"ds"}
-    parse.assert_not_called()
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize(
-    "query",
-    [
-        pytest.param(
-            chart_query(metrics=[sql_metric("COUNT(*) + {{ 1 }}")]), id="no macro"
-        ),
-        pytest.param(
-            in_place("metric", "get_filters('name', remove_filter=True)"),
-            id="non-time column",
-        ),
-        pytest.param(
-            chart_query(metrics=[sql_metric("COUNT(*) {% if " + GF + " %}")]),
-            id="doesn't parse",
-        ),
-    ],
-)
-def test_other_chart_jinja_is_unchanged(
-    mocker: MockerFixture, chart: Any, query: dict[str, Any]
-) -> None:
-    parse = mocker.spy(SandboxedEnvironment, "parse")
-
-    reason, _ran, _sql = run_chart(mocker, chart, [query])
-
-    assert reason is None
-    parse.assert_called()
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
 @pytest.mark.parametrize("limits", [True, False], ids=["limits", "no limits"])
 def test_text_too_deep_to_parse_keeps_the_superset_error(
     mocker: MockerFixture, chart: Any, limits: bool
@@ -4161,107 +3505,13 @@ def test_text_too_deep_to_parse_keeps_the_superset_error(
     type(chart.database).get_df.assert_not_called()
 
 
-LONG_SUM = "COUNT(*) + {{ (x" + " + x" * 1000 + ") | length }}"
-LONG_FILTER = "COUNT(*) + {{ 'a'" + "|lower" * 1000 + " }}"
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-@pytest.mark.parametrize("text", [LONG_SUM, LONG_FILTER], ids=["sum", "filter"])
-def test_text_too_deep_to_walk_is_unbounded(
-    mocker: MockerFixture, chart: Any, text: str
-) -> None:
-    query = chart_query(metrics=[sql_metric(text)])
-
-    reason, ran, _sql = run_chart(mocker, chart, [query])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_samples_text_too_deep_to_walk_without_limits_is_unchanged(
-    mocker: MockerFixture, chart: Any
-) -> None:
-    from superset.common.db_query_status import QueryStatus
-    from superset.common.query_context import QueryContext
-
-    set_limits(mocker, None)
-    payload = mocker.spy(QueryContext, "get_payload")
-    query = chart_query(metrics=[sql_metric(LONG_SUM)])
-
-    reason, ran, _sql = run_chart(mocker, chart, [query], ChartDataResultType.SAMPLES)
-
-    assert (reason, ran) == (None, 1)
-    assert [
-        (result["status"], result["rowcount"])
-        for result in payload.spy_return["queries"]
-    ] == [(QueryStatus.SUCCESS, 1)]
-
-
-@freeze_time(NOW)
-@pytest.mark.parametrize(
-    "flags,limits",
-    [
-        ({**FLAG_ON, "ENABLE_TEMPLATE_PROCESSING": False}, True),
-        (
-            {
-                FEATURE_FLAG: False,
-                "ENABLE_TEMPLATE_PROCESSING": True,
-            },
-            True,
-        ),
-        (JINJA_FLAGS, False),
-    ],
-    ids=["template processing off", "flag off", "no limits"],
-)
-@pytest.mark.parametrize("place", ["metric", "order-by"])
-def test_unchanged_without_template_processing_flag_or_limits(
-    mocker: MockerFixture, chart: Any, flags: dict[str, bool], limits: bool, place: str
-) -> None:
-    mocker.patch.object(
-        feature_flag_manager,
-        "get_feature_flags",
-        return_value={**(feature_flag_manager._feature_flags or {}), **flags},
-    )
-    parse = mocker.spy(SandboxedEnvironment, "parse")
-    if not limits:
-        set_limits(mocker, None)
-    query = (
-        in_place("metric", GF)
-        if place == "metric"
-        else chart_query(orderby=[[sql_metric(SECOND_RENDER, "o"), False]])
-    )
-
-    reason, ran, _sql = run_chart(mocker, chart, [query])
-
-    assert reason is None
-    assert ran == 1
-    if limits:
-        parse.assert_not_called()
-
-
-@freeze_time(NOW)
-@with_feature_flags(**JINJA_FLAGS)
-def test_order_by_that_doesnt_parse_is_unbounded(
-    mocker: MockerFixture, chart: Any
-) -> None:
-    parse = mocker.spy(SandboxedEnvironment, "parse")
-    query = chart_query(orderby=[[sql_metric("COUNT(*) {% if x %}", "o"), False]])
-
-    reason, ran, _sql = run_chart(mocker, chart, [query])
-
-    assert (reason, ran) == ("UNBOUNDED_RANGE", 0)
-    parse.assert_not_called()
-
-
 @freeze_time(NOW)
 @with_feature_flags(**JINJA_FLAGS)
 def test_check_changes_no_query_object(chart: Any) -> None:
     import copy
 
     query = chart_query(
-        metrics=[sql_metric(removing(GF))],
+        metrics=[sql_metric("COUNT(*)")],
         filters=[tr("Last 30 days"), tr("Last 30 days", "other_ts")],
         granularity="ds",
         time_range="Last 30 days",

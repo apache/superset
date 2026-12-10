@@ -23,11 +23,8 @@ import logging
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
-from typing import Any, cast, Literal, NamedTuple, TYPE_CHECKING
+from typing import Any, cast, NamedTuple, TYPE_CHECKING
 
-from jinja2 import nodes
-from jinja2.exceptions import TemplateSyntaxError
-from jinja2.sandbox import SandboxedEnvironment
 from marshmallow import ValidationError
 
 from superset.common.chart_data import ChartDataResultType
@@ -65,7 +62,6 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.telemetry import known_field, limit_scope
 from superset.utils import json
 from superset.utils.core import (
-    AdhocMetricExpressionType,
     DatasourceType,
     DTTM_ALIAS,
     FilterOperator,
@@ -109,10 +105,6 @@ _UNCHECKED_RESULT_TYPES = frozenset(
 _NO_TIMESERIES_RESULT_TYPES = frozenset(
     {ChartDataResultType.SAMPLES, ChartDataResultType.DRILL_DETAIL}
 )
-# The Jinja macros that can remove a filter, with the position of ``remove_filter``.
-_REMOVING_MACROS = {"get_time_filter": 4, "get_filters": 1, "filter_values": 2}
-_EVERY_COLUMN: Literal["every"] = "every"
-RemovedColumns = set[str] | Literal["every"]
 
 # Dashboard.id is a 32-bit integer; a larger ID would be a database error.
 _MAX_ID = 2**31 - 1
@@ -256,8 +248,7 @@ def get_query_ranges(
     datasource with temporal columns gives one open entry; on one without, nothing.
     A time comparison Superset can't resolve gives no entry: it raises its own error
     before it runs that SQL. The ranges on one column are combined, see
-    ``_combine``. A filter the chart's own Jinja can remove is read as open, see
-    ``_chart_removed_columns``.
+    ``_combine``.
     """
     return [
         (since, until, offset)
@@ -299,9 +290,6 @@ def get_sourced_query_ranges(
     if datasource.type == DatasourceType.SEMANTIC_VIEW:
         return _combine(_semantic_view_ranges(datasource, query_object))
     from_time_range = bool(getattr(query_object, "time_range", None))
-    original = query_object
-    if removed := _chart_removed_columns(datasource, query_object.to_dict()):
-        query_object = _as_the_sql_reads(datasource, query_object, removed)
     query = query_object.to_dict()
     dttm_cols = list(getattr(datasource, "dttm_cols", None) or [])
     is_timeseries = bool(query.get("is_timeseries")) and (
@@ -350,7 +338,7 @@ def get_sourced_query_ranges(
         ranges.append((None, None, None, None, ()))
 
     if query_object.time_offsets:
-        ranges.extend(_time_offset_ranges(original, filters))
+        ranges.extend(_time_offset_ranges(query_object, filters))
     if _is_templated(datasource):
         return [
             (since, until, offset, origins)
@@ -655,207 +643,6 @@ def _granularity(datasource: Explorable, query: Mapping[str, Any]) -> str | None
             datasource.main_dttm_col if isinstance(datasource, SqlaTable) else None
         )
     return granularity
-
-
-def _chart_removed_columns(
-    datasource: Explorable, query: Mapping[str, Any]
-) -> RemovedColumns:
-    """
-    The columns whose filters the chart's own Jinja can remove from the SQL, or
-    ``"every"`` when it can remove any temporal column's.
-
-    Reads, with Jinja's parser and no render, the texts Superset renders before its
-    filter loop: SQL adhoc metrics, adhoc and expression columns, order-by metrics
-    and adhoc filter columns. ``extras.where`` and ``having`` render after the
-    filter loop, and the dataset's own templates are its editors', so neither is
-    read. A text that doesn't parse fails before any SQL.
-    """
-    if not feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
-        return set()
-    if any(_has_jinja(text) for text in _order_by_texts(query)):
-        # Superset writes the rendered text back and renders it again for the time
-        # offsets, the series limit prequery and the cache key, so the text those
-        # renders read isn't the one sent.
-        return _EVERY_COLUMN
-
-    env = SandboxedEnvironment()
-    removed: set[str] = set()
-    for text in _chart_texts(datasource, query):
-        try:
-            tree = env.parse(text)
-        except (TemplateSyntaxError, RecursionError):
-            continue
-        try:
-            found = _removed_by(tree)
-        except RecursionError:
-            return _EVERY_COLUMN
-        if not isinstance(found, set):
-            return found
-        removed |= found
-    return removed
-
-
-def _order_by_texts(query: Mapping[str, Any]) -> list[Any]:
-    return [
-        item[0].get("sqlExpression")
-        for item in query.get("orderby") or []
-        if isinstance(item, (list, tuple)) and item and isinstance(item[0], dict)
-    ]
-
-
-def _chart_texts(datasource: Explorable, query: Mapping[str, Any]) -> list[str]:
-    """The chart's texts with Jinja other than the order-by, each also quoted when
-    Superset quotes it before rendering."""
-    names = {col.column_name for col in datasource.columns}
-    raw_columns = not query.get("metrics") and not query.get("groupby")
-    found: list[tuple[Any, bool]] = [
-        (metric.get("sqlExpression"), False)
-        for metric in query.get("metrics") or []
-        if isinstance(metric, dict)
-        and metric.get("expressionType") == AdhocMetricExpressionType.SQL
-    ]
-    columns = [
-        (column, raw_columns and key == "columns")
-        for key in ("columns", "groupby")
-        for column in query.get(key) or []
-    ] + [
-        (flt["col"], False)
-        for flt in query.get("filter") or []
-        if is_adhoc_column(flt.get("col"))
-    ]
-    for column, raw in columns:
-        if is_adhoc_column(column):
-            text = column["sqlExpression"]
-            found.append(
-                (text, bool(column.get("isColumnReference")) and text not in names)
-            )
-        elif isinstance(column, str) and (raw or column not in names):
-            found.append((column, raw))
-
-    database = getattr(datasource, "database", None)
-    texts: list[str] = []
-    for text, quoted in found:
-        if _has_jinja(text):
-            texts.append(text)
-            if quoted and database is not None:
-                # Quoting doubles each '"', which changes what Jinja reads.
-                texts.append(database.quote_identifier(text))
-    return texts
-
-
-def _removed_by(tree: nodes.Template) -> RemovedColumns:
-    """
-    The columns the removing macro calls in ``tree`` can remove, or ``"every"``.
-
-    Every call counts, also in a branch or macro that may never run. A macro
-    reached other than by a direct call, and any use of ``metric``, can remove any
-    filter: ``metric`` holds the Jinja environment and context, and renders a
-    saved metric with this query's context, of a dataset the request can choose.
-    """
-    removed: set[str] = set()
-    callees: set[int] = set()
-    for call in tree.find_all(nodes.Call):
-        if not isinstance(call.node, nodes.Name):
-            continue
-        name = call.node.name
-        starred = call.dyn_args is not None or call.dyn_kwargs is not None
-        if name in _REMOVING_MACROS:
-            callees.add(id(call.node))
-            found = _removed_by_call(call, _REMOVING_MACROS[name], starred)
-            if not isinstance(found, set):
-                return found
-            removed |= found
-    for node in tree.find_all(nodes.Name):
-        if node.name == "metric" or (
-            node.name in _REMOVING_MACROS and id(node) not in callees
-        ):
-            return _EVERY_COLUMN
-    return removed
-
-
-def _removed_by_call(
-    call: nodes.Call, flag_index: int, starred: bool
-) -> RemovedColumns:
-    flag = _argument(call, flag_index, "remove_filter")
-    if not starred and (
-        flag is None or (isinstance(flag, nodes.Const) and not flag.value)
-    ):
-        return set()
-    column = _argument(call, 0, "column")
-    if column is None or (isinstance(column, nodes.Const) and column.value is None):
-        # Nothing is removed without a column, but one can come in *args or **kwargs.
-        return _EVERY_COLUMN if starred else set()
-    if isinstance(column, nodes.Const) and isinstance(column.value, str):
-        return {column.value}
-    return _EVERY_COLUMN
-
-
-def _argument(call: nodes.Call, index: int, name: str) -> nodes.Expr | None:
-    for keyword in call.kwargs:
-        if keyword.key == name:
-            return keyword.value
-    return call.args[index] if len(call.args) > index else None
-
-
-class _QueryAsRead:
-    """The parts of a query object that ``get_query_ranges`` reads, as the SQL
-    reads them once the chart's Jinja removed some filters."""
-
-    def __init__(
-        self,
-        query_object: QueryObject,
-        query: dict[str, Any],
-        granularity_removed: bool,
-    ) -> None:
-        self._query = query
-        self.filter = query["filter"]
-        self.extras = query.get("extras")
-        self.time_offsets = query_object.time_offsets
-        self.time_shift = query_object.time_shift
-        self.time_range = (
-            None if granularity_removed else getattr(query_object, "time_range", None)
-        )
-
-    def to_dict(self) -> dict[str, Any]:
-        return self._query
-
-
-def _as_the_sql_reads(
-    datasource: Explorable, query_object: QueryObject, removed: RemovedColumns
-) -> QueryObject:
-    """
-    A copy of ``query_object`` with the filters Superset skips for the ``removed``
-    columns read as open, and no main range when its time column is removed.
-
-    Mirrors the skip in ``get_sqla_query``: a filter is skipped by its raw column
-    name, and the time column and ``__timestamp`` by the resolved time column.
-    ``query_object`` and its filters are never changed.
-    """
-    query: dict[str, Any] = dict(query_object.to_dict())
-    granularity = _granularity(datasource, query)
-    if not isinstance(removed, set):
-        temporal = [
-            col
-            for col in datasource.columns
-            if col.column_name in (getattr(datasource, "dttm_cols", None) or [])
-        ]
-        removed = {
-            DTTM_ALIAS,
-            *([granularity] if granularity else []),
-            *(col.column_name for col in temporal),
-            *(name for col in temporal if (name := getattr(col, "verbose_name", None))),
-        }
-    granularity_removed = granularity in removed or DTTM_ALIAS in removed
-    if granularity_removed:
-        query["from_dttm"] = query["to_dttm"] = None
-    query["filter"] = [
-        {**flt, "val": None}
-        if isinstance(col := flt.get("col"), str)
-        and (col in removed or (col == DTTM_ALIAS and granularity_removed))
-        else flt
-        for flt in query.get("filter") or []
-    ]
-    return cast("QueryObject", _QueryAsRead(query_object, query, granularity_removed))
 
 
 def _combine(ranges: list[ColumnRange]) -> list[SourcedRange]:
