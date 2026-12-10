@@ -193,7 +193,9 @@ def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
     assert "use duplicate_chart" in flat
     assert "Omit config for an exact copy" in flat
     assert "Semantic overrides follow update_chart validation" in flat
-    assert "IDENTICAL preview config" in flat
+    assert "identifier + returned form_data_key + save_chart=true" in flat
+    assert "NO config or replace_metrics" in flat
+    assert "IDENTICAL preview config" not in flat
     assert "a config rebuilt from its form_data" not in flat
 
 
