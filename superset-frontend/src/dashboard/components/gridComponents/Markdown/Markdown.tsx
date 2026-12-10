@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo } from 'react';
-import { connect } from 'react-redux';
+import { connect, shallowEqual, useDispatch, useSelector } from 'react-redux';
 import cx from 'classnames';
 import type { JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
@@ -28,6 +28,9 @@ import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { SafeMarkdown } from '@superset-ui/core/components';
 import { EditorHost } from 'src/core/editors';
+import { URL_PARAMS } from 'src/constants';
+import { updateDataMask } from 'src/dataMask/actions';
+import { getUrlParam } from 'src/utils/urlUtils';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
 
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
@@ -230,6 +233,17 @@ function Markdown({
   const [editor, setEditorState] = useState<EditorInstance | null>(null);
   const [editorMode, setEditorMode] = useState<'preview' | 'edit'>('preview');
   const [hasError, setHasError] = useState(false);
+  const dispatch = useDispatch();
+  const { dashboardId, dashboardSlug } = useSelector<
+    { dashboardInfo: { id?: number; slug?: string | null } },
+    { dashboardId?: number; dashboardSlug?: string | null }
+  >(
+    ({ dashboardInfo }) => ({
+      dashboardId: dashboardInfo?.id,
+      dashboardSlug: dashboardInfo?.slug,
+    }),
+    shallowEqual,
+  );
 
   const renderStartTimeRef = useRef(Logger.getTimestamp());
   const prevUndoLengthRef = useRef(undoLength);
@@ -426,6 +440,45 @@ function Markdown({
     [hasError, markdownSource, htmlSanitization, htmlSchemaOverrides],
   );
 
+  // Links to this dashboard that carry native_filters update the filters in
+  // place instead of reloading the page, so other filters keep their values.
+  const handleLinkClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      const anchor = (event.target as HTMLElement).closest?.('a');
+      if (
+        editMode ||
+        !anchor ||
+        anchor.target === '_blank' ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const url = new URL(anchor.href, window.location.href);
+      const [, idOrSlug] = url.pathname.match(/\/dashboard\/([^/]+)\/?$/) ?? [];
+      const filters = getUrlParam(URL_PARAMS.nativeFilters, url.search);
+      if (
+        url.origin !== window.location.origin ||
+        !idOrSlug ||
+        ![String(dashboardId), dashboardSlug].includes(
+          decodeURIComponent(idOrSlug),
+        ) ||
+        typeof filters !== 'object' ||
+        filters === null
+      ) {
+        return;
+      }
+      event.preventDefault();
+      Object.entries(filters).forEach(([filterId, dataMask]) =>
+        dispatch(updateDataMask(filterId, { ...dataMask, id: filterId })),
+      );
+    },
+    [dashboardId, dashboardSlug, dispatch, editMode],
+  );
+
   // inherit the size of parent columns
   const widthMultiple =
     parentComponent.type === COLUMN_TYPE
@@ -471,6 +524,7 @@ function Markdown({
               isEditing && 'dashboard-markdown--editing',
             )}
             id={component.id}
+            onClick={handleLinkClick}
           >
             <ResizableContainer
               id={component.id}
