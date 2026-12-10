@@ -32,6 +32,7 @@ import {
   DataMask,
   DatasourceType,
   LatestQueryFormData,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
@@ -317,6 +318,11 @@ export interface GetChartDataRequestParams {
   // direct consumers that read `response.json.result` must leave this false so
   // they keep the synchronous flow.
   enableAsyncMode?: boolean;
+  // Marks the synchronous read-back of a finished async request (see
+  // requestChartDataResolved) with the `async_read_back=true` query arg, so the
+  // event log can tell it apart from an independent cache hit. Not part of the
+  // query.
+  asyncReadBack?: boolean;
 }
 
 // runAnnotationQuery params interface
@@ -463,6 +469,7 @@ const v1ChartDataRequest = async (
   asyncMode: boolean,
   queryForceNonces?: string[],
   clientId?: string,
+  asyncReadBack = false,
 ): Promise<ChartDataRequestResponse> => {
   const payload = await buildV1ChartDataPayload({
     formData: formData as QueryFormData,
@@ -483,6 +490,10 @@ const v1ChartDataRequest = async (
   if (sliceId !== undefined) qs.form_data = `{"slice_id":${sliceId}}`;
   if (dashboardId !== undefined) qs.dashboard_id = String(dashboardId);
   if (force) qs.force = String(force);
+  // Marks the read-back of a finished async request so the event log does not
+  // count it as an independent cache hit. A query arg, not a body field, so a
+  // backend that does not know it ignores it instead of rejecting the body.
+  if (asyncReadBack) qs.async_read_back = 'true';
 
   const allowDomainSharding = Boolean(
     // eslint-disable-next-line camelcase
@@ -498,7 +509,7 @@ const v1ChartDataRequest = async (
   // consumer of the (shared) chart-data task — a later cancel/navigate-away from
   // this tab then detaches only this tab rather than aborting a task another tab
   // of the same user is still awaiting.
-  const body = JSON.stringify(
+  const body = stringifyWithBigInt(
     asyncMode ? { ...payload, async_mode: true, tab_id: getTabId() } : payload,
   );
 
@@ -526,6 +537,7 @@ export async function getChartDataRequest({
   ownState = {},
   clientId,
   enableAsyncMode = false,
+  asyncReadBack = false,
 }: GetChartDataRequestParams): Promise<ChartDataRequestResponse> {
   // Keep the async-mode inputs out of the request options: they resolve the
   // `async_mode` payload flag, they are not `SupersetClient.post` settings.
@@ -564,6 +576,7 @@ export async function getChartDataRequest({
     asyncMode,
     queryForceNonces,
     clientId,
+    asyncReadBack,
   );
 }
 
@@ -771,7 +784,7 @@ export function handleChartDataResponse(
  * cancels the outstanding tasks.
  */
 export async function requestChartDataResolved(
-  params: Omit<GetChartDataRequestParams, 'enableAsyncMode'>,
+  params: Omit<GetChartDataRequestParams, 'enableAsyncMode' | 'asyncReadBack'>,
   signal?: AbortSignal,
 ): Promise<QueryData[]> {
   // The synchronous read-back of a forced refresh stamps each query with its
@@ -783,6 +796,7 @@ export async function requestChartDataResolved(
       ...params,
       queryForceNonces: params.force ? queryForceNonces : undefined,
       enableAsyncMode: false,
+      asyncReadBack: true,
     });
     if (response.status !== 200) {
       throw new Error(

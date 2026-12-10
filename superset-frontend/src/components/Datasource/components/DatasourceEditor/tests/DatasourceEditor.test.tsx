@@ -392,6 +392,32 @@ test('the Default URL field has an accessible name', async () => {
   ).toBeInTheDocument();
 });
 
+test('the Editors field follows Description in the Basic settings', async () => {
+  await asyncRender(createProps());
+  await userEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const panel = within(
+    await screen.findByRole('tabpanel', { name: 'Settings' }),
+  );
+
+  const description = panel.getByText('Description');
+  const editors = panel.getByText('Editors');
+  const defaultUrl = panel.getByText('Default URL');
+  const predicate = panel.getByText('Autocomplete query predicate');
+
+  expect(
+    description.compareDocumentPosition(editors) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(defaultUrl) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    editors.compareDocumentPosition(predicate) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
 test('renders isSqla fields', async () => {
   const testProps = createProps();
   await asyncRender({

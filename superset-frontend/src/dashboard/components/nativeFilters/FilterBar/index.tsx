@@ -41,6 +41,7 @@ import {
   ChartCustomization,
   ChartCustomizationDivider,
   NO_TIME_RANGE,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { Constants } from '@superset-ui/core/components';
@@ -167,7 +168,7 @@ const publishDataMask = debounce(
     });
 
     const nativeFiltersCacheKey = getUrlParam(URL_PARAMS.nativeFiltersKey);
-    const dataMask = JSON.stringify(dataMaskSelected);
+    const dataMask = stringifyWithBigInt(dataMaskSelected);
 
     // The key of a shared link whose state could not be loaded is never
     // updated in place; a new key is created so the link keeps its state.
@@ -575,7 +576,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     }
   }, [dashboardId, filters, previousDashboardId, setDataMaskSelected]);
 
-  const dataMaskAppliedText = JSON.stringify(dataMaskApplied);
+  const dataMaskAppliedText = stringifyWithBigInt(dataMaskApplied);
   const prevDataMaskAppliedRef = useRef(dataMaskApplied);
 
   useEffect(() => {
