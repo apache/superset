@@ -5247,6 +5247,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
         return expressions
 
+    def _get_cache_key_template_processor(
+        self, query_obj: QueryObjectDict, removed_filters: list[str]
+    ) -> BaseTemplateProcessor:
+        """Build a template processor with the chart query's execution context."""
+        extras = query_obj.get("extras") or {}
+        granularity = query_obj.get("granularity")
+        if granularity is not None and granularity not in self.dttm_cols:
+            granularity = self.main_dttm_col
+        template_kwargs = {
+            key: query_obj.get(key)
+            for key in (
+                "columns",
+                "groupby",
+                "metrics",
+                "row_limit",
+                "row_offset",
+                "filter",
+            )
+        }
+        template_kwargs.update(
+            time_column=granularity,
+            time_grain=extras.get("time_grain_sqla"),
+            table_columns=[col.column_name for col in self.columns],
+        )
+        template_kwargs.update(self.template_params_dict)
+        template_kwargs.update(removed_filters=removed_filters, applied_filters=[])
+        return self.get_template_processor(**template_kwargs)
+
     def _get_query_rls_cache_keys(
         self,
         query_obj: QueryObjectDict,
@@ -5270,30 +5298,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return []
         resolve_catalog = resolve_catalog or cache(self.database.get_default_catalog)
         resolve_schema = resolve_schema or cache(self._get_rls_schema)
-        extras = query_obj.get("extras") or {}
         granularity = query_obj.get("granularity")
         if granularity is not None and granularity not in self.dttm_cols:
             granularity = self.main_dttm_col
-        template_kwargs = {
-            key: query_obj.get(key)
-            for key in (
-                "columns",
-                "groupby",
-                "metrics",
-                "row_limit",
-                "row_offset",
-                "filter",
-            )
-        }
-        template_kwargs.update(
-            time_column=granularity,
-            time_grain=extras.get("time_grain_sqla"),
-            table_columns=[col.column_name for col in self.columns],
-        )
-        template_kwargs.update(self.template_params_dict)
         removed_filters: list[str] = []
-        template_kwargs.update(removed_filters=removed_filters, applied_filters=[])
-        template_processor = self.get_template_processor(**template_kwargs)
+        template_processor = self._get_cache_key_template_processor(
+            query_obj, removed_filters
+        )
         predicates: set[str] = set()
         opaque_templates: list[str] = []
         prequery_objs: list[QueryObjectDict] = []
