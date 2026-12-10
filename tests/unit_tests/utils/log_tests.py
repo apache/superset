@@ -2242,3 +2242,82 @@ def test_log_with_context_keeps_key_based_redaction_for_a_dict_in_json_text_fiel
     for output in (received, persisted):
         assert _MARKER not in output
         assert kept in output
+
+
+# --- Credential-bearing request fields beyond the database form -----------------------
+
+
+@pytest.mark.parametrize("key", ["current_password", "Current_Password"])
+def test_redact_request_payload_masks_current_password(key: str) -> None:
+    """``PUT /api/v1/me/`` sends the existing password next to the new one."""
+    redact = log_module.redact_request_payload
+    assert redact({key: _MARKER, "password": _MARKER, "first_name": "Ada"}) == {
+        key: _M,
+        "password": _M,
+        "first_name": "Ada",
+    }
+    assert redact({"user": {key: _MARKER}}) == {"user": {key: _M}}
+    assert redact({key: ""}) == {key: ""}
+
+
+def test_current_user_update_does_not_log_the_current_password(
+    mocker: MockerFixture, client: FlaskClient, full_api_access: None
+) -> None:
+    """Neither ``current_password`` nor ``password`` reaches ``log()`` or ``Log.json``
+    on ``PUT /api/v1/me/``, a route that logs with request data."""
+    saved = _capture_rows(mocker)
+    spy = mocker.spy(DBEventLogger, "log")
+    mocker.patch("superset.views.users.api.CurrentUserRestApi.pre_update")
+    mocker.patch("superset.views.users.api.UserDAO.update")
+    mocker.patch("superset.views.users.api.db")
+    mocker.patch("superset.views.users.api.user_response_schema").dump.return_value = {}
+    body = {"password": f"{_MARKER}-new", "current_password": f"{_MARKER}-old"}
+
+    response = client.put("/api/v1/me/", json=body)
+
+    assert response.status_code == 200, response.json
+    assert spy.call_count >= 1
+    logged = json.dumps([c.kwargs for c in spy.call_args_list], default=str)
+    assert "/api/v1/me/" in logged
+    assert _MARKER not in logged
+    assert _MARKER not in _persisted(saved)
+
+
+@pytest.mark.parametrize("key", ["privatekey_body", "privatekey_pass", "refresh_token"])
+def test_redact_request_payload_masks_private_key_and_refresh_token_fields(
+    key: str,
+) -> None:
+    assert log_module.redact_request_payload({key: _MARKER, "keep": "x"}) == {
+        key: _M,
+        "keep": "x",
+    }
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "postgresql://u:p@host:abc/db",
+        "postgresql://u:p@host:5432x/db",
+        "postgresql://u:p@[::1/db",
+    ],
+)
+def test_redact_uri_masks_a_uri_that_cannot_be_parsed_whole(uri: str) -> None:
+    """A parse failure must not quote the URI: it is masked whole, not logged."""
+    assert log_module._redact_uri(uri) == _M  # pylint: disable=protected-access
+
+
+def test_log_with_context_explode_events_without_an_events_field(
+    app_context: None,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``explode=events`` with no ``events`` field is a rejected batch: only the
+    validated identifiers are logged."""
+    body = {"explode": "events", "source": "spa", "note": _MARKER}
+    received, persisted, printed = _logged_everywhere(
+        mocker, capsys, "/api/v1/log/", json_body=body, expect_route=False
+    )
+    for output in (received, persisted, printed):
+        assert _MARKER not in output
+        assert "spa" not in output
+        assert "/api/v1/log/" in output
