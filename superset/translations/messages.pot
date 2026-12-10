@@ -398,6 +398,9 @@ msgstr ""
 msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
+msgid "The VERSION_HISTORY feature flag is off, so changes cannot be applied or undone."
+msgstr ""
+
 #, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
 msgstr ""

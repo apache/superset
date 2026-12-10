@@ -150,6 +150,18 @@ def _validate_timeout(value: Any) -> None:
         raise ActionError(_("cache_timeout must be null or an integer >= -1"))
 
 
+def _require_version_history() -> None:
+    # Undo restores through the restore command, which skips the flag that
+    # gates the version endpoints, so apply and undo both check it here.
+    if not is_feature_enabled("VERSION_HISTORY"):
+        raise ActionError(
+            _(
+                "The VERSION_HISTORY feature flag is off, so changes cannot be "
+                "applied or undone."
+            )
+        )
+
+
 def apply_suggestion(
     suggestion: Suggestion, expected: Any = NOT_GIVEN, effective: int | None = None
 ) -> AppliedChange:
@@ -162,6 +174,7 @@ def apply_suggestion(
         suggestion.object_type, suggestion.field
     )
     _validate_timeout(suggestion.proposed)
+    _require_version_history()
     if not capture_enabled(db.session()):
         raise ActionError(
             _(
@@ -286,6 +299,7 @@ def undo(record: AppliedChange) -> dict[str, Any]:
     (also when that happens while the undo runs), because the restore reverts
     the whole object and would drop that edit.
     """
+    _require_version_history()
     suggestion = record.suggestion
     model, dao, _update, restore_command = _target(
         suggestion.object_type, suggestion.field
