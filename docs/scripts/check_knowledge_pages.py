@@ -1,0 +1,1111 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Check the structure of the architectural knowledge pages.
+
+Every *.md and *.mdx file under docs/developer_docs/knowledge/ is a claim
+page, except any file named index.md and the glossary.md at the root of that
+folder. The check decides by path only.
+
+A claim page must have:
+
+- YAML front matter between two --- lines, with a non-empty title, a status
+  (implemented, accepted, strategic-direction, under-discussion, or
+  superseded), a non-empty scope list of strings, and a non-empty evidence
+  list. A superseded page names its replacement in superseded_by, the
+  repository-relative path of another claim page. No other page sets
+  superseded_by.
+- Exactly one "## Statement" and one "## Rationale" heading outside code
+  fences.
+- Evidence entries with exactly one of path or url, plus an optional symbol
+  and revision on a path entry. A url starts with http:// or https:// and is
+  never fetched. A path is repository-relative and exists in the working tree,
+  or at the pinned revision when the entry has one.
+
+The symbol rule. A symbol is one or more identifiers joined by dots.
+
+- A single name resolves when the file declares it anywhere except as a class
+  member. In Python that is a def, async def, class, or an assignment or
+  annotated assignment to a plain name whose nearest enclosing scope is the
+  module or a function. In TypeScript and JavaScript it is a function, class,
+  interface, type, enum, namespace, const, let, or var declaration of that
+  exact name, at any depth.
+- Outer.member resolves when Outer resolves as above and member is declared
+  directly in the body of Outer. Each further part repeats the step: in
+  A.B.C, C is declared directly in the body of B. In Python the body is a
+  class body, and its members are the def, class, and plain-name assignment
+  statements written directly in it. In TypeScript the body is that of a
+  class, interface, or enum, or of the object literal assigned to Outer; its
+  members are methods, properties, accessors, enum members, and object keys.
+- Inherited members, imports, re-exports, attributes assigned outside the
+  body (Outer.member = ..., self.member = ...), and declarations nested
+  deeper, such as a local inside a method, never count.
+- When a name is declared more than once, any declaration that satisfies the
+  rest of the path counts.
+
+The TypeScript half reads formatted code line by line, without a parser. It
+relies on oxfmt formatting: the members of a body sit one indentation step
+deeper than the line that opens the body, and the body ends at the first
+non-blank line indented no deeper than that line. A TypeScript or JavaScript
+symbol that does not resolve is a warning while TYPESCRIPT_MISSING_SYMBOL_FAILS
+is False, and an error once it is True. A Python symbol that does not resolve,
+a missing path, and every structural problem are errors.
+
+With --changed FILE..., the script instead lists the claim pages whose
+evidence cites one of the files without a pinned revision, so a contributor
+can check that those pages still hold. That mode always exits 0.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
+from typing import Callable, Iterator, Literal, Protocol, Sequence
+
+import yaml
+
+KNOWLEDGE_DIR = PurePosixPath("docs/developer_docs/knowledge")
+STATUSES = (
+    "implemented",
+    "accepted",
+    "strategic-direction",
+    "under-discussion",
+    "superseded",
+)
+ENTRY_KEYS = ("path", "url", "symbol", "revision")
+REQUIRED_HEADINGS = ("Statement", "Rationale")
+SYMBOL_RULE = "the symbol rule in python docs/scripts/check_knowledge_pages.py --help"
+
+TYPESCRIPT_MISSING_SYMBOL_FAILS = False
+
+Severity = Literal["error", "warning"]
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One problem in one knowledge page, with what to do about it."""
+
+    page: str
+    where: str
+    problem: str
+    action: str
+    severity: Severity = "error"
+
+    def render(self) -> str:
+        """Return the one-line form printed by the command line."""
+        return (
+            f"{self.severity.upper()} {self.page}: {self.where}: "
+            f"{self.problem}. {self.action}."
+        )
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """A well-formed evidence entry of a claim page."""
+
+    index: int
+    path: str | None
+    url: str | None
+    symbol: str | None
+    revision: str | None
+
+    @property
+    def label(self) -> str:
+        """Name the entry the way findings refer to it."""
+        return _entry_label(
+            self.index,
+            {
+                "path": self.path,
+                "url": self.url,
+                "symbol": self.symbol,
+                "revision": self.revision,
+            },
+        )
+
+
+@dataclass(frozen=True)
+class Pages:
+    """The knowledge pages of a repository, as repository-relative paths."""
+
+    claims: tuple[str, ...]
+    exempt: tuple[str, ...]
+
+
+def find_pages(root: Path) -> Pages:
+    """Split the pages under the knowledge folder into claim and exempt pages."""
+    base = root / KNOWLEDGE_DIR
+    claims: list[str] = []
+    exempt: list[str] = []
+    if base.is_dir():
+        for path in sorted(base.rglob("*")):
+            if path.suffix not in (".md", ".mdx") or not path.is_file():
+                continue
+            relative = path.relative_to(base).as_posix()
+            target = exempt if _is_exempt(relative) else claims
+            target.append(path.relative_to(root).as_posix())
+    return Pages(tuple(claims), tuple(exempt))
+
+
+def _is_exempt(relative_to_knowledge: str) -> bool:
+    return (
+        PurePosixPath(relative_to_knowledge).name == "index.md"
+        or relative_to_knowledge == "glossary.md"
+    )
+
+
+def resolve_python(source: str, parts: Sequence[str]) -> bool:
+    """Tell whether the Python source declares the dotted symbol."""
+    candidates = _python_index(source).get(parts[0], [])
+    for part in parts[1:]:
+        candidates = [
+            member
+            for node in candidates
+            if isinstance(node, ast.ClassDef)
+            for name, member in _python_class_members(node)
+            if name == part
+        ]
+    return bool(candidates)
+
+
+@lru_cache(maxsize=16)
+def _python_index(source: str) -> dict[str, list[ast.AST]]:
+    """Map each name declared outside a class body to its declarations."""
+    index: dict[str, list[ast.AST]] = {}
+    for name, node in _python_declarations(ast.parse(source)):
+        index.setdefault(name, []).append(node)
+    return index
+
+
+def _python_declarations(tree: ast.Module) -> Iterator[tuple[str, ast.AST]]:
+    stack: list[tuple[ast.AST, bool]] = [(tree, False)]
+    while stack:
+        node, in_class = stack.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                continue
+            if not in_class:
+                yield from _python_names(child)
+            if isinstance(child, ast.ClassDef):
+                stack.append((child, True))
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                stack.append((child, False))
+            else:
+                stack.append((child, in_class))
+
+
+def _python_class_members(node: ast.ClassDef) -> Iterator[tuple[str, ast.AST]]:
+    for statement in node.body:
+        yield from _python_names(statement)
+
+
+def _python_names(node: ast.AST) -> Iterator[tuple[str, ast.AST]]:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name, node
+    elif isinstance(node, ast.Assign):
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                yield target.id, node
+    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        yield node.target.id, node
+
+
+_TS_DECLARATION = re.compile(
+    r"(?<![\w$.#])(?P<kw>function|class|interface|enum|namespace|type|const|let|var)"
+    r"(?:\s*\*\s*|\s+)(?!enum\b)(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
+)
+_TS_TYPE_ALIAS_TAIL = re.compile(r"\s*(?:<|=|$)")
+_TS_MEMBER = re.compile(
+    r"(?:@[\w$.]+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|private|protected|static|readonly|abstract|override|declare"
+    r"|async|accessor|get|set)\s+)*"
+    r"\*?\s*"
+    r"(?:(?P<quote>['\"])(?P<quoted>[\w$]+)(?P=quote)|(?P<name>#?[A-Za-z_$][\w$]*))"
+    r"\s*[?!]?\s*(?=[:(,;=<]|$)"
+)
+_SCAN_LINES = 60
+
+Position = tuple[int, int]
+
+
+class _TypeScriptSource:
+    """A TypeScript or JavaScript file, with comments and string text blanked."""
+
+    def __init__(self, text: str) -> None:
+        self.lines = text.splitlines()
+        self.masked, self.opaque = _mask(self.lines)
+
+    def declarations(self, name: str) -> Iterator[tuple[str, Position]]:
+        """Yield the keyword and the end of the name of each declaration."""
+        for number, line in enumerate(self.masked):
+            if self.opaque[number]:
+                continue
+            for match in _TS_DECLARATION.finditer(line):
+                if match["name"] != name:
+                    continue
+                if match["kw"] == "type" and not _TS_TYPE_ALIAS_TAIL.match(
+                    line, match.end()
+                ):
+                    continue
+                yield match["kw"], (number, match.end())
+
+    def container_body(self, keyword: str, at: Position) -> Position | None:
+        """Find the opening brace of the body that a declaration names."""
+        if keyword in ("class", "interface", "enum"):
+            return self._header_body(at)
+        if keyword in ("const", "let", "var"):
+            return self.value_body(at, allow_type_literal=False)
+        return None
+
+    def members(self, header: int, brace: Position) -> Iterator[tuple[str, Position]]:
+        """Yield each member declared directly in the body opened at brace.
+
+        A brace alone on its line opens the body at that line's indentation;
+        a brace that ends a header line opens it at the indentation of the
+        header's first line.
+        """
+        number, column = brace
+        if (close := self._inline_close(brace)) is not None:
+            for start, end in self._split_items(number, column + 1, close):
+                yield from self._member(number, start, end)
+            return
+        opening = number if self.masked[number].strip() == "{" else header
+        base = _indent(self.lines[opening])
+        body: list[int] = []
+        for following in range(number + 1, len(self.lines)):
+            if self.opaque[following] or not self.masked[following].strip():
+                continue
+            if _indent(self.lines[following]) <= base:
+                break
+            body.append(following)
+        if not body:
+            return
+        unit = min(_indent(self.lines[line]) for line in body)
+        for line in body:
+            if _indent(self.lines[line]) == unit:
+                yield from self._member(line, unit, len(self.lines[line]))
+
+    def value_body(self, at: Position, allow_type_literal: bool) -> Position | None:
+        """Find the object literal (or type literal) that follows a name."""
+        chars = self._chars(at)
+        current = next(chars, None)
+        if current is not None and current[2] == "!":
+            current = next(chars, None)
+        if current is None:
+            return None
+        if self._is_assignment(current):
+            return self._initializer(current)
+        if current[2] != ":":
+            return None
+        first = next(chars, None)
+        if first is None:
+            return None
+        if first[2] == "{":
+            return self._braced_annotation(first, allow_type_literal)
+        for item in self._top_level(_chain(first, chars)):
+            if self._is_assignment(item):
+                return self._initializer(item)
+            if item[2] in ",;":
+                return None
+        return None
+
+    def _braced_annotation(
+        self, brace: tuple[int, int, str], allow_type_literal: bool
+    ) -> Position | None:
+        close = self._matching_brace(brace)
+        after = None if close is None else next(self._chars(close), None)
+        if after is not None and self._is_assignment(after):
+            return self._initializer(after)
+        return (brace[0], brace[1]) if allow_type_literal else None
+
+    def _header_body(self, at: Position) -> Position | None:
+        for number, column, char in self._top_level(self._chars(at)):
+            if char == "{":
+                return number, column
+            if char == ";":
+                return None
+        return None
+
+    def _top_level(
+        self, scan: Iterator[tuple[int, int, str]]
+    ) -> Iterator[tuple[int, int, str]]:
+        """Yield the characters outside brackets, reading => as one token."""
+        depth = 0
+        for number, column, char in scan:
+            if char == "=" and self._next_char(number, column) == ">":
+                next(scan, None)
+                continue
+            if depth == 0:
+                yield number, column, char
+            if char in "([{<":
+                depth += 1
+            elif char in ")]}>":
+                depth -= 1
+                if depth < 0:
+                    return
+
+    def _initializer(self, equals: tuple[int, int, str]) -> Position | None:
+        value = next(self._chars((equals[0], equals[1] + 1)), None)
+        if value is None or value[2] != "{":
+            return None
+        return value[0], value[1]
+
+    def _is_assignment(self, at: tuple[int, int, str]) -> bool:
+        number, column, char = at
+        before = self.masked[number][column - 1] if column else ""
+        return (
+            char == "="
+            and before not in ("=", "!", "<", ">")
+            and self._next_char(number, column) not in ("=", ">")
+        )
+
+    def _next_char(self, number: int, column: int) -> str:
+        line = self.masked[number]
+        return line[column + 1] if column + 1 < len(line) else ""
+
+    def _chars(self, at: Position) -> Iterator[tuple[int, int, str]]:
+        number, column = at
+        for current in range(number, min(len(self.masked), number + _SCAN_LINES)):
+            line = self.masked[current]
+            for index in range(column if current == number else 0, len(line)):
+                if not line[index].isspace():
+                    yield current, index, line[index]
+
+    def _matching_brace(self, brace: tuple[int, int, str]) -> Position | None:
+        depth = 0
+        for number, column, char in self._chars((brace[0], brace[1])):
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    return number, column + 1
+        return None
+
+    def _inline_close(self, brace: Position) -> int | None:
+        number, column = brace
+        line = self.masked[number]
+        depth = 0
+        for index in range(column, len(line)):
+            if line[index] == "{":
+                depth += 1
+            elif line[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return index
+        return None
+
+    def _split_items(self, number: int, start: int, end: int) -> Iterator[Position]:
+        line = self.masked[number]
+        depth = 0
+        item = start
+        for index in range(start, end):
+            char = line[index]
+            if char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+            elif char in ",;" and depth == 0:
+                yield item, index
+                item = index + 1
+        yield item, end
+
+    def _member(
+        self, number: int, start: int, end: int
+    ) -> Iterator[tuple[str, Position]]:
+        text = self.lines[number][:end]
+        offset = start + len(text[start:]) - len(text[start:].lstrip())
+        if not self.masked[number][offset:end].strip():
+            return
+        if (match := _TS_MEMBER.match(text, offset)) is not None:
+            yield match["quoted"] or match["name"], (number, match.end())
+
+
+def _chain(
+    first: tuple[int, int, str], rest: Iterator[tuple[int, int, str]]
+) -> Iterator[tuple[int, int, str]]:
+    yield first
+    yield from rest
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _mask(lines: list[str]) -> tuple[list[str], list[bool]]:
+    """Blank comments and string text, and flag lines that start inside them."""
+    masker = _Masker()
+    masked: list[str] = []
+    opaque: list[bool] = []
+    for line in lines:
+        opaque.append(masker.block or masker.template)
+        masked.append(masker.line(line))
+    return masked, opaque
+
+
+class _Masker:
+    """Carry comment and template literal state from one line to the next."""
+
+    def __init__(self) -> None:
+        self.block = False
+        self.template = False
+        self.quote = ""
+        self.template_braces: list[int] = []
+
+    def line(self, line: str) -> str:
+        """Return the line with comments and string text blanked."""
+        out = list(line)
+        self.quote = ""
+        index = 0
+        while index < len(line):
+            if self.block:
+                index = self._comment(line, out, index)
+            elif self.template or self.quote:
+                index = self._text(line, out, index)
+            else:
+                index = self._code(line, out, index)
+        return "".join(out)
+
+    def _comment(self, line: str, out: list[str], index: int) -> int:
+        out[index] = " "
+        if line.startswith("*/", index):
+            out[index + 1] = " "
+            self.block = False
+            return index + 2
+        return index + 1
+
+    def _text(self, line: str, out: list[str], index: int) -> int:
+        char = line[index]
+        if char == "\\":
+            out[index : index + 2] = " " * len(line[index : index + 2])
+            return index + 2
+        if char == ("`" if self.template else self.quote):
+            self.template = False
+            self.quote = ""
+        elif self.template and line.startswith("${", index):
+            self.template_braces.append(0)
+            self.template = False
+            return index + 2
+        else:
+            out[index] = " "
+        return index + 1
+
+    def _code(self, line: str, out: list[str], index: int) -> int:
+        char = line[index]
+        if line.startswith("//", index):
+            out[index:] = " " * (len(line) - index)
+            return len(line)
+        if line.startswith("/*", index):
+            self.block = True
+            return self._comment(line, out, index)
+        if char == "\\":
+            return index + 2
+        if char == "/" and (end := _regex_end(line, out, index)) is not None:
+            out[index + 1 : end - 1] = " " * (end - index - 2)
+            return end
+        if char in "'\"":
+            self.quote = char
+        elif char == "`":
+            self.template = True
+        elif char in "{}" and self.template_braces:
+            self._template_brace(char)
+        return index + 1
+
+    def _template_brace(self, char: str) -> None:
+        if char == "{":
+            self.template_braces[-1] += 1
+        elif self.template_braces[-1]:
+            self.template_braces[-1] -= 1
+        else:
+            self.template_braces.pop()
+            self.template = True
+
+
+_REGEX_AFTER_WORD = re.compile(
+    r"(?<![\w$.])(?:return|typeof|case|in|of|void|yield|await|delete|throw|else)$"
+)
+
+
+def _regex_end(line: str, out: list[str], index: int) -> int | None:
+    """Return the end of the regex literal that starts at index, if one does."""
+    before = "".join(out[:index]).rstrip()
+    if (
+        before
+        and before[-1] not in "(,=:[!&|?{};+-*%<>~^"
+        and not (_REGEX_AFTER_WORD.search(before))
+    ):
+        return None
+    in_class = False
+    position = index + 1
+    while position < len(line):
+        char = line[position]
+        if char == "\\":
+            position += 2
+            continue
+        if char == "/" and not in_class:
+            return position + 1
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        position += 1
+    return None
+
+
+@lru_cache(maxsize=16)
+def _typescript_source(text: str) -> _TypeScriptSource:
+    return _TypeScriptSource(text)
+
+
+def resolve_typescript(source: str, parts: Sequence[str]) -> bool:
+    """Tell whether the TypeScript or JavaScript source declares the symbol."""
+    code = _typescript_source(source)
+    declarations = list(code.declarations(parts[0]))
+    if len(parts) == 1:
+        return bool(declarations)
+
+    def walk(header: int, brace: Position, rest: Sequence[str]) -> bool:
+        for name, end in code.members(header, brace):
+            if name != rest[0]:
+                continue
+            if len(rest) == 1:
+                return True
+            nested = code.value_body(end, allow_type_literal=True)
+            if nested is not None and walk(end[0], nested, rest[1:]):
+                return True
+        return False
+
+    for keyword, end in declarations:
+        body = code.container_body(keyword, end)
+        if body is not None and walk(end[0], body, parts[1:]):
+            return True
+    return False
+
+
+Resolver = Callable[[str, Sequence[str]], bool]
+
+RESOLVERS: dict[str, Resolver] = {
+    ".py": resolve_python,
+    ".ts": resolve_typescript,
+    ".tsx": resolve_typescript,
+    ".js": resolve_typescript,
+    ".jsx": resolve_typescript,
+    ".mjs": resolve_typescript,
+    ".cjs": resolve_typescript,
+}
+
+_SYMBOL = re.compile(r"[A-Za-z_$][\w$]*(?:\.#?[A-Za-z_$][\w$]*)*")
+
+
+def check(root: Path) -> list[Finding]:
+    """Check every claim page under root and return the findings."""
+    pages = find_pages(root)
+    findings: list[Finding] = []
+    for page in pages.claims:
+        findings.extend(_check_page(root, page, pages))
+    return findings
+
+
+def _check_page(root: Path, page: str, pages: Pages) -> list[Finding]:
+    findings: list[Finding] = []
+
+    def add(
+        where: str, problem: str, action: str, severity: Severity = "error"
+    ) -> None:
+        findings.append(Finding(page, where, problem, action, severity))
+
+    meta, body, problem = _split_front_matter((root / page).read_text(encoding="utf-8"))
+    if problem is not None:
+        add(
+            "front matter",
+            problem,
+            "Start the page with a --- line, the fields title, status, scope, and "
+            "evidence in YAML, and a closing --- line, as "
+            f"{KNOWLEDGE_DIR}/index.md describes",
+        )
+    _check_headings(body, add)
+    if meta is None:
+        return findings
+    _check_title_and_scope(meta, add)
+    _check_status(meta, page, pages, add)
+    for entry in _check_evidence_list(meta.get("evidence"), add):
+        _check_entry(root, entry, add)
+    return findings
+
+
+class Add(Protocol):
+    """Record a finding for the page being checked."""
+
+    def __call__(
+        self, where: str, problem: str, action: str, severity: Severity = "error"
+    ) -> None: ...
+
+
+def _split_front_matter(text: str) -> tuple[dict[str, object] | None, str, str | None]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, text, "the page has no front matter"
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        return None, "\n".join(lines[1:]), "the front matter has no closing --- line"
+    body = "\n".join(lines[end + 1 :])
+    try:
+        meta = yaml.safe_load("\n".join(lines[1:end]))
+    except yaml.YAMLError as error:
+        first = str(error).splitlines()[0] if str(error) else type(error).__name__
+        return None, body, f"the front matter is not valid YAML ({first})"
+    if not isinstance(meta, dict):
+        return None, body, "the front matter is not a mapping of fields"
+    return {str(key): value for key, value in meta.items()}, body, None
+
+
+def _check_headings(body: str, add: Add) -> None:
+    counts = dict.fromkeys(REQUIRED_HEADINGS, 0)
+    fence = ""
+    for line in body.splitlines():
+        marker = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if marker is not None:
+            if not fence:
+                fence = marker[1]
+            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence):
+                fence = ""
+            continue
+        if fence:
+            continue
+        heading = re.fullmatch(r"##\s+(\S.*?)\s*", line)
+        if heading is not None and heading[1] in counts:
+            counts[heading[1]] += 1
+    purposes = {
+        "Statement": "says what the page claims",
+        "Rationale": "says why the claim matters to someone changing the code",
+    }
+    for name, count in counts.items():
+        if count == 0:
+            add(
+                f"heading ## {name}",
+                f"the page has no ## {name} heading",
+                f"Add a ## {name} section that {purposes[name]}",
+            )
+        elif count > 1:
+            add(
+                f"heading ## {name}",
+                f"the page has {count} ## {name} headings",
+                f"Keep one ## {name} section and merge the others into it",
+            )
+
+
+def _check_title_and_scope(meta: dict[str, object], add: Add) -> None:
+    title = meta.get("title")
+    if not isinstance(title, str) or not title.strip():
+        add(
+            "front matter field title",
+            "title is missing or empty" if not title else "title is not a string",
+            "Write the claim in one line as the title",
+        )
+    scope = meta.get("scope")
+    if (
+        not isinstance(scope, list)
+        or not scope
+        or not all(isinstance(item, str) and item.strip() for item in scope)
+    ):
+        add(
+            "front matter field scope",
+            "scope is missing, empty, or not a list of non-empty strings",
+            "List the areas and components the claim covers, one string per item",
+        )
+
+
+def _check_status(meta: dict[str, object], page: str, pages: Pages, add: Add) -> None:
+    status = meta.get("status")
+    if status not in STATUSES:
+        add(
+            "front matter field status",
+            "status is missing"
+            if status is None
+            else f"status {status!r} is not valid",
+            f"Set status to one of {', '.join(STATUSES)}",
+        )
+    where = "front matter field superseded_by"
+    replacement = meta.get("superseded_by")
+    if status != "superseded":
+        if replacement is not None:
+            add(
+                where,
+                f"superseded_by is set but status is {status}",
+                "Remove superseded_by, or set status to superseded",
+            )
+        return
+    action = "Set superseded_by to the repository-relative path of the claim page "
+    action += "that replaces this one"
+    if not isinstance(replacement, str) or not replacement.strip():
+        add(where, "a superseded page must name the page that replaces it", action)
+        return
+    if not _is_relative(replacement):
+        add(where, f"{replacement} is not a repository-relative path", action)
+        return
+    target = PurePosixPath(replacement).as_posix()
+    if target == page:
+        add(where, "superseded_by names the page itself", action)
+    elif target in pages.exempt:
+        add(where, f"{target} is an index or the glossary, not a claim page", action)
+    elif target not in pages.claims:
+        add(where, f"{target} is not a claim page under {KNOWLEDGE_DIR}", action)
+
+
+def _check_evidence_list(raw: object, add: Add) -> list[Evidence]:
+    if not isinstance(raw, list) or not raw:
+        add(
+            "front matter field evidence",
+            "evidence is missing, empty, or not a list",
+            "List the code, tests, and public records the claim rests on, each "
+            "entry with a path or a url",
+        )
+        return []
+    entries = []
+    for index, item in enumerate(raw, start=1):
+        entry = _parse_entry(index, item, add)
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def _parse_entry(index: int, raw: object, add: Add) -> Evidence | None:
+    if not isinstance(raw, dict):
+        add(
+            f"evidence entry {index}",
+            "the entry is not a mapping",
+            "Write the entry as a mapping with a path or a url key",
+        )
+        return None
+    problems = _key_problems(raw) + _target_problems(raw) + _symbol_problems(raw)
+    for problem, action in problems:
+        add(_entry_label(index, raw), problem, action)
+    if problems:
+        return None
+    return Evidence(
+        index,
+        path=raw.get("path"),
+        url=raw.get("url"),
+        symbol=raw.get("symbol"),
+        revision=raw.get("revision"),
+    )
+
+
+Problems = list[tuple[str, str]]
+
+
+def _key_problems(raw: dict[object, object]) -> Problems:
+    problems: Problems = []
+    unknown = sorted(str(key) for key in raw if key not in ENTRY_KEYS)
+    if unknown:
+        problems.append(
+            (
+                f"the entry has unknown keys: {', '.join(unknown)}",
+                "Use only path, url, symbol, and revision",
+            )
+        )
+    for key in ENTRY_KEYS:
+        if key in raw and not isinstance(raw[key], str):
+            problems.append((f"{key} is not a string", f"Quote the {key} value"))
+    return problems
+
+
+def _target_problems(raw: dict[object, object]) -> Problems:
+    path, url = raw.get("path"), raw.get("url")
+    if path is not None and url is not None:
+        return [("the entry has both path and url", "Split it into two entries")]
+    if path is None and url is None:
+        return [
+            (
+                "the entry has neither path nor url",
+                "Add a repository-relative path or a public url",
+            )
+        ]
+    if isinstance(path, str) and not _is_relative(path):
+        return [
+            (
+                f"path {path} is not repository-relative",
+                "Write the path from the repository root, without a leading / "
+                "or .. parts",
+            )
+        ]
+    if not isinstance(url, str):
+        return []
+    problems: Problems = []
+    if not url.startswith(("http://", "https://")):
+        problems.append(
+            (f"url {url} is not an http or https URL", "Cite a public web address")
+        )
+    for key in ("symbol", "revision"):
+        if key in raw:
+            problems.append(
+                (
+                    f"a url entry cannot carry a {key}",
+                    f"Drop the {key}, or cite the file with a path",
+                )
+            )
+    return problems
+
+
+def _symbol_problems(raw: dict[object, object]) -> Problems:
+    symbol = raw.get("symbol")
+    if not isinstance(symbol, str) or _SYMBOL.fullmatch(symbol):
+        return []
+    return [
+        (
+            f"symbol {symbol} is not identifiers joined by dots",
+            f"Write it as Name or Outer.member, following {SYMBOL_RULE}",
+        )
+    ]
+
+
+def _check_entry(root: Path, entry: Evidence, add: Add) -> None:
+    if entry.path is None:
+        return
+    where = entry.label
+    if entry.revision is None:
+        file = root / entry.path
+        if not file.exists():
+            add(
+                where,
+                f"path {entry.path} does not exist in the working tree",
+                "If the code moved, point the path at its new file and check that "
+                "the page still holds. If it was deleted, update the page or remove "
+                "the entry, or pin a revision where the file exists",
+            )
+            return
+        if entry.symbol is None:
+            return
+        if not file.is_file():
+            add(
+                where,
+                f"path {entry.path} is a directory, so it cannot carry a symbol",
+                "Cite a file, or drop the symbol",
+            )
+            return
+        source = file.read_text(encoding="utf-8", errors="replace")
+    else:
+        if not _revision_exists(root, entry.revision):
+            add(
+                where,
+                f"revision {entry.revision} is not a commit in this repository",
+                "Fetch the revision, or pin a commit that exists",
+            )
+            return
+        if not _git(root, "cat-file", "-e", f"{entry.revision}:{entry.path}"):
+            add(
+                where,
+                f"path {entry.path} does not exist at revision {entry.revision}",
+                "Fix the path, or pin a revision where the file exists",
+            )
+            return
+        if entry.symbol is None:
+            return
+        text = _git_text(root, "cat-file", "blob", f"{entry.revision}:{entry.path}")
+        if text is None:
+            add(
+                where,
+                f"path {entry.path} is not a file at revision {entry.revision}",
+                "Cite a file, or drop the symbol",
+            )
+            return
+        source = text
+    _check_symbol(entry, entry.symbol, source, add)
+
+
+def _check_symbol(entry: Evidence, symbol: str, source: str, add: Add) -> None:
+    path = entry.path or ""
+    suffix = PurePosixPath(path).suffix
+    resolver = RESOLVERS.get(suffix)
+    if resolver is None:
+        add(
+            entry.label,
+            f"cannot resolve symbols in {suffix or 'suffix-less'} files",
+            "Cite a .py or .ts file, or drop the symbol",
+        )
+        return
+    try:
+        found = resolver(source, symbol.split("."))
+    except (SyntaxError, ValueError) as error:
+        add(
+            entry.label,
+            f"{path} does not parse as Python ({error})",
+            "Fix the file, or cite another one",
+        )
+        return
+    if found:
+        return
+    severity: Severity = "error"
+    if resolver is resolve_typescript and not TYPESCRIPT_MISSING_SYMBOL_FAILS:
+        severity = "warning"
+    at = f" at revision {entry.revision}" if entry.revision else ""
+    add(
+        entry.label,
+        f"symbol {symbol} is not declared in {path}{at}",
+        "If the code was renamed or moved, update the symbol and check that the "
+        f"page still holds. Otherwise correct it under {SYMBOL_RULE}",
+        severity,
+    )
+
+
+def _entry_label(index: int, raw: dict[object, object]) -> str:
+    details = ", ".join(
+        f"{key} {raw[key]}" for key in ENTRY_KEYS if raw.get(key) is not None
+    )
+    return f"evidence entry {index}" + (f" ({details})" if details else "")
+
+
+def _is_relative(path: str) -> bool:
+    pure = PurePosixPath(path.replace("\\", "/"))
+    return bool(path.strip()) and not pure.is_absolute() and ".." not in pure.parts
+
+
+def _git(root: Path, *args: str) -> bool:
+    return _git_text(root, *args) is not None
+
+
+def _git_text(root: Path, *args: str) -> str | None:
+    """Run git in root with an argument list; return its output, or None."""
+    result = subprocess.run(  # noqa: S603
+        ["git", "-C", str(root), *args],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+@lru_cache(maxsize=None)
+def _revision_exists(root: Path, revision: str) -> bool:
+    if revision.startswith("-"):
+        return False
+    return _git(root, "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}")
+
+
+def cited_by(root: Path, changed: list[str]) -> dict[str, list[tuple[str, list[str]]]]:
+    """Map each changed file to the claim pages that cite it and their symbols.
+
+    Only path entries without a revision count. Pages that cannot be parsed
+    are skipped, and changed files under the knowledge folder are ignored.
+    """
+    citations = _citations(root)
+    result: dict[str, list[tuple[str, list[str]]]] = {}
+    for file in changed:
+        name = _normalize(root, file)
+        if PurePosixPath(name).is_relative_to(KNOWLEDGE_DIR) or name in result:
+            continue
+        if pages := citations.get(name):
+            result[name] = list(pages.items())
+    return result
+
+
+def _citations(root: Path) -> dict[str, dict[str, list[str]]]:
+    """Map each cited path to the citing pages and the symbols they name."""
+    citations: dict[str, dict[str, list[str]]] = {}
+    for page in find_pages(root).claims:
+        for item in _evidence_items(root / page):
+            path = item.get("path")
+            if "revision" in item or not isinstance(path, str):
+                continue
+            symbols = citations.setdefault(_normalize(root, path), {}).setdefault(
+                page, []
+            )
+            symbol = item.get("symbol")
+            if isinstance(symbol, str) and symbol not in symbols:
+                symbols.append(symbol)
+    return citations
+
+
+def _evidence_items(page: Path) -> list[dict[object, object]]:
+    try:
+        meta, _, _ = _split_front_matter(page.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return []
+    evidence = meta.get("evidence") if meta is not None else None
+    if not isinstance(evidence, list):
+        return []
+    return [item for item in evidence if isinstance(item, dict)]
+
+
+def _normalize(root: Path, file: str) -> str:
+    name = file.replace("\\", "/")
+    if PurePosixPath(name).is_absolute():
+        try:
+            name = Path(name).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return name
+    while name.startswith("./"):
+        name = name[2:]
+    return PurePosixPath(name).as_posix()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the check, or the changed-files listing with --changed."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="repository root (default: the repository that holds this script)",
+    )
+    parser.add_argument(
+        "--changed",
+        nargs="*",
+        metavar="FILE",
+        help="list the claim pages that cite these files, and always exit 0",
+    )
+    args = parser.parse_args(argv)
+    root: Path = args.root
+    if args.changed is not None:
+        _print_citations(cited_by(root, args.changed))
+        return 0
+    pages = find_pages(root)
+    findings = check(root)
+    for finding in findings:
+        print(finding.render())
+    errors = sum(1 for finding in findings if finding.severity == "error")
+    warnings = len(findings) - errors
+    print(
+        f"knowledge pages: {len(pages.claims)} claim pages, {len(pages.exempt)} "
+        f"exempt; {errors} errors, {warnings} warnings"
+    )
+    return 1 if errors else 0
+
+
+def _print_citations(citations: dict[str, list[tuple[str, list[str]]]]) -> None:
+    if not citations:
+        return
+    print(
+        "Knowledge pages cite files changed here. Check that each page still "
+        "holds, and update it in the same pull request if it does not."
+    )
+    for file, pages in citations.items():
+        print(file)
+        for page, symbols in pages:
+            print(f"  {page}" + (f" ({', '.join(symbols)})" if symbols else ""))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

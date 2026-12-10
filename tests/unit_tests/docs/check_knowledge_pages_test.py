@@ -1,0 +1,829 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Tests for docs/scripts/check_knowledge_pages.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
+from types import ModuleType
+from typing import Any
+
+import pytest
+import yaml
+
+SCRIPT = (
+    Path(__file__).resolve().parents[3]
+    / "docs"
+    / "scripts"
+    / "check_knowledge_pages.py"
+)
+KNOWLEDGE = "docs/developer_docs/knowledge"
+PAGE = f"{KNOWLEDGE}/domains/area/claim.md"
+BODY = "\n## Statement\n\nA claim.\n\n## Rationale\n\nA reason.\n"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_knowledge_pages", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ckp = _load()
+
+PY_SOURCE = """
+import os
+from collections import OrderedDict
+
+LIMIT = 10
+typed: int = 1
+declared_only: str
+first, second = 1, 2
+
+
+def module_function():
+    local_value = 1
+
+    def inner_helper():
+        pass
+
+    return local_value
+
+
+async def async_function():
+    pass
+
+
+class Base:
+    def inherited(self):
+        pass
+
+
+class Outer(Base):
+    attr = 1
+    typed_attr: int = 2
+
+    def method(self):
+        method_local = 1
+        self.instance_attr = method_local
+
+    async def async_method(self):
+        pass
+
+    class Inner:
+        class Deepest:
+            value = 1
+
+    if os.environ:
+        conditional = 1
+
+
+Outer.patched = 3
+"""
+
+TS_SOURCE = """
+import { imported } from './x';
+import type ImportedType from './y';
+import { type AlsoImported } from './z';
+
+export function plainFunction() {}
+function* generatorFunction() {}
+export async function asyncFunction() {}
+export interface Props {}
+export type Alias = string;
+export enum Color {
+  Red,
+}
+declare namespace Space {}
+export const constValue = 1;
+let letValue = 2;
+var varValue = 3;
+export const enum ConstEnum {
+  A,
+}
+const { destructured } = obj;
+try {
+  run();
+} catch (caught) {}
+// const commentedOut = 1;
+
+export default abstract class Widget extends Base {
+  static defaultProps = {};
+
+  private readonly count: number;
+
+  protected static override async load(): Promise<void> {}
+
+  public get size() {
+    const insideGetter = 1;
+    return insideGetter;
+  }
+
+  set size(value: number) {}
+
+  #secret = 1;
+
+  declare field?: string;
+
+  handleClick = () => {
+    const localInArrow = 2;
+  };
+
+  abstract render(): void;
+}
+
+interface Shape {
+  kind: string;
+  area?(): number;
+  readonly sides: number;
+  'quotedMember': boolean;
+  nested: {
+    depth: number;
+  };
+}
+
+enum Direction {
+  Up = 'UP',
+  Down,
+}
+
+const shorthandValue = 1;
+export const config = {
+  shorthandValue,
+  'quotedKey': 2,
+  "doubleQuoted": 3,
+  method() {
+    return 1;
+  },
+  async asyncMethod() {},
+  get accessor() {
+    return 1;
+  },
+  arrow: () => {
+    const hidden = 1;
+  },
+  nested: {
+    inner: 1,
+  },
+  ...spread,
+} as const;
+
+const sharedControl: SharedControlConfig<'CheckboxControl'> =
+  {
+    type: 'CheckboxControl',
+    label: 'x',
+  };
+
+const rv: { annotationOnly: string } = {
+  initKey: 'a',
+};
+
+let typedOnly: {
+  annotated: string;
+};
+
+export const multi: Config<
+  'A' | 'B',
+  Meta
+> = {
+  multiKey: 1,
+};
+
+export default class Foo
+  extends Bar
+  implements Baz
+{
+  fooMember = 1;
+}
+
+export interface QueryObject
+  extends QueryFields, TimeRange {
+  /**
+   * A documented member.
+   */
+  row_limit?: number;
+}
+
+export const mixin: Pick<BaseControlConfig, 'mapStateToProps'> &
+  Partial<ExtraControlProps> = {
+  isTemporal: true,
+};
+
+const inline = { value: 'b', label: 'x' } as T;
+enum E { A, B }
+const commented = { trailing: 1 }; // a note with a brace {
+
+const withTemplate = {
+  sql: `
+SELECT 1
+`,
+  after: 1,
+};
+
+const CODE = /`([^`]+)`/g;
+const quoted = s.replace(/"/g, '""');
+const ratio = total / count / 2;
+const afterRegex = {
+  regexSafe: 1,
+};
+
+const handler = useCallback(() => {
+  const notMember = 1;
+  doSomething();
+}, []);
+
+const arrowConst = () => {
+  return 1;
+};
+
+const firstContainer = {
+  onlyFirst: 1,
+};
+
+const secondContainer = {
+  onlySecond: 2,
+};
+"""
+
+
+def write(root: Path, relative: str, text: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def valid_meta(**changes: Any) -> dict[str, Any]:
+    meta: dict[str, Any] = {
+        "title": "A claim",
+        "status": "implemented",
+        "scope": ["dashboards"],
+        "evidence": [{"path": "src/app.py", "symbol": "module_function"}],
+    }
+    meta.update(changes)
+    return meta
+
+
+def page_text(meta: dict[str, Any], body: str = BODY) -> str:
+    return f"---\n{yaml.safe_dump(meta, sort_keys=False)}---\n{body}"
+
+
+def write_page(
+    root: Path, meta: dict[str, Any], body: str = BODY, page: str = PAGE
+) -> None:
+    write(root, page, page_text(meta, body))
+
+
+def findings(root: Path, page: str = PAGE) -> list[Any]:
+    return [finding for finding in ckp.check(root) if finding.page == page]
+
+
+def problems(root: Path, page: str = PAGE) -> list[str]:
+    return [f"{finding.where}: {finding.problem}" for finding in findings(root, page)]
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],  # noqa: S607
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    write(tmp_path, "src/app.py", PY_SOURCE)
+    write(tmp_path, "src/widget.tsx", TS_SOURCE)
+    return tmp_path
+
+
+def test_valid_page_passes(repo: Path) -> None:
+    write_page(repo, valid_meta())
+    assert ckp.check(repo) == []
+
+
+def test_exempt_pages_are_skipped(repo: Path) -> None:
+    write(repo, f"{KNOWLEDGE}/index.md", "no front matter")
+    write(repo, f"{KNOWLEDGE}/domains/index.md", "no front matter")
+    write(repo, f"{KNOWLEDGE}/glossary.md", "no front matter")
+    pages = ckp.find_pages(repo)
+    assert pages.claims == ()
+    assert len(pages.exempt) == 3
+    assert ckp.check(repo) == []
+
+
+def test_glossary_in_a_subfolder_is_a_claim_page(repo: Path) -> None:
+    page = f"{KNOWLEDGE}/domains/glossary.md"
+    write(repo, page, "no front matter")
+    assert ckp.find_pages(repo).claims == (page,)
+    assert "front matter: the page has no front matter" in problems(repo, page)
+
+
+def test_page_without_front_matter_fails(repo: Path) -> None:
+    write(repo, PAGE, BODY)
+    assert problems(repo) == ["front matter: the page has no front matter"]
+
+
+def test_mdx_page_is_a_claim_page(repo: Path) -> None:
+    page = f"{KNOWLEDGE}/domains/area/claim.mdx"
+    write(repo, page, BODY)
+    assert ckp.find_pages(repo).claims == (page,)
+
+
+@pytest.mark.parametrize("field", ["title", "status", "scope", "evidence"])
+def test_missing_required_field_fails(repo: Path, field: str) -> None:
+    meta = valid_meta()
+    del meta[field]
+    write_page(repo, meta)
+    assert [f.where for f in findings(repo)] == [f"front matter field {field}"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"title": "  "}, {"scope": []}, {"scope": ["ok", ""]}, {"evidence": []}],
+)
+def test_empty_required_field_fails(repo: Path, changes: dict[str, Any]) -> None:
+    write_page(repo, valid_meta(**changes))
+    field = next(iter(changes))
+    assert [f.where for f in findings(repo)] == [f"front matter field {field}"]
+
+
+def test_invalid_status_fails(repo: Path) -> None:
+    write_page(repo, valid_meta(status="done"))
+    assert problems(repo) == ["front matter field status: status 'done' is not valid"]
+
+
+def test_superseded_page_with_replacement_passes(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/domains/area/new.md"
+    write_page(repo, valid_meta(), page=other)
+    write_page(repo, valid_meta(status="superseded", superseded_by=other))
+    assert ckp.check(repo) == []
+
+
+def test_superseded_without_replacement_fails(repo: Path) -> None:
+    write_page(repo, valid_meta(status="superseded"))
+    assert problems(repo) == [
+        "front matter field superseded_by: a superseded page must name the page "
+        "that replaces it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "target, problem",
+    [
+        (f"{KNOWLEDGE}/domains/area/gone.md", "is not a claim page under"),
+        (PAGE, "superseded_by names the page itself"),
+        (f"{KNOWLEDGE}/index.md", "is an index or the glossary, not a claim page"),
+        ("/abs/page.md", "is not a repository-relative path"),
+    ],
+)
+def test_superseded_by_must_name_another_claim_page(
+    repo: Path, target: str, problem: str
+) -> None:
+    write(repo, f"{KNOWLEDGE}/index.md", "index")
+    write_page(repo, valid_meta(status="superseded", superseded_by=target))
+    [finding] = findings(repo)
+    assert finding.where == "front matter field superseded_by"
+    assert problem in finding.problem
+
+
+def test_superseded_by_on_a_page_that_is_not_superseded_fails(repo: Path) -> None:
+    other = f"{KNOWLEDGE}/domains/area/new.md"
+    write_page(repo, valid_meta(), page=other)
+    write_page(repo, valid_meta(superseded_by=other))
+    assert problems(repo) == [
+        "front matter field superseded_by: superseded_by is set but status is "
+        "implemented"
+    ]
+
+
+@pytest.mark.parametrize("missing", ["Statement", "Rationale"])
+def test_missing_heading_fails(repo: Path, missing: str) -> None:
+    write_page(repo, valid_meta(), body=BODY.replace(f"## {missing}", "## Other"))
+    assert problems(repo) == [
+        f"heading ## {missing}: the page has no ## {missing} heading"
+    ]
+
+
+def test_duplicate_heading_fails(repo: Path) -> None:
+    write_page(repo, valid_meta(), body=BODY + "\n## Statement\n\nAgain.\n")
+    assert problems(repo) == [
+        "heading ## Statement: the page has 2 ## Statement headings"
+    ]
+
+
+def test_heading_inside_a_code_fence_does_not_count(repo: Path) -> None:
+    body = dedent(
+        """
+        ```markdown
+        ## Statement
+        ```
+
+        ~~~
+        ## Rationale
+        ~~~
+
+        ## Rationale
+
+        A reason.
+        """
+    )
+    write_page(repo, valid_meta(), body=body)
+    assert problems(repo) == [
+        "heading ## Statement: the page has no ## Statement heading"
+    ]
+
+
+@pytest.mark.parametrize(
+    "entry, problem",
+    [
+        (
+            {"path": "src/app.py", "url": "https://example.com"},
+            "both path and url",
+        ),
+        ({"symbol": "module_function"}, "neither path nor url"),
+        ({"path": "src/app.py", "line": 3}, "unknown keys: line"),
+        ({"url": "ftp://example.com/x"}, "is not an http or https URL"),
+        ({"url": "https://example.com", "symbol": "x"}, "cannot carry a symbol"),
+        ({"url": "https://example.com", "revision": "abc"}, "cannot carry a revision"),
+        ({"path": "/etc/passwd"}, "is not repository-relative"),
+        ({"path": "../outside.py"}, "is not repository-relative"),
+        ({"path": "src/app.py", "revision": 1234567}, "revision is not a string"),
+        ({"path": "src/app.py", "symbol": "a..b"}, "is not identifiers joined"),
+        ("src/app.py", "the entry is not a mapping"),
+    ],
+)
+def test_malformed_evidence_entry_fails(repo: Path, entry: Any, problem: str) -> None:
+    write_page(repo, valid_meta(evidence=[entry]))
+    [finding] = findings(repo)
+    assert finding.where.startswith("evidence entry 1")
+    assert problem in finding.problem
+    assert finding.severity == "error"
+
+
+def test_missing_path_fails(repo: Path) -> None:
+    write_page(repo, valid_meta(evidence=[{"path": "src/gone.py"}]))
+    assert problems(repo) == [
+        "evidence entry 1 (path src/gone.py): path src/gone.py does not exist in "
+        "the working tree"
+    ]
+
+
+def test_path_at_revision_passes_after_deletion(repo: Path) -> None:
+    write(repo, "src/old.py", "def legacy():\n    pass\n")
+    git(repo, "init", "-q")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "init")
+    revision = git(repo, "rev-parse", "HEAD")
+    (repo / "src/old.py").unlink()
+    write_page(
+        repo,
+        valid_meta(
+            evidence=[{"path": "src/old.py", "symbol": "legacy", "revision": revision}]
+        ),
+    )
+    assert ckp.check(repo) == []
+
+
+def test_symbol_at_revision_resolves_against_that_revision(repo: Path) -> None:
+    write(repo, "src/old.py", "def legacy():\n    pass\n")
+    git(repo, "init", "-q")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "init")
+    revision = git(repo, "rev-parse", "HEAD")
+    write(repo, "src/old.py", "def renamed():\n    pass\n")
+    write_page(
+        repo,
+        valid_meta(
+            evidence=[
+                {"path": "src/old.py", "symbol": "legacy", "revision": revision},
+                {"path": "src/old.py", "symbol": "renamed", "revision": revision},
+            ]
+        ),
+    )
+    assert problems(repo) == [
+        f"evidence entry 2 (path src/old.py, symbol renamed, revision {revision}): "
+        f"symbol renamed is not declared in src/old.py at revision {revision}"
+    ]
+
+
+def test_path_absent_at_revision_fails(repo: Path) -> None:
+    git(repo, "init", "-q")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "init")
+    revision = git(repo, "rev-parse", "HEAD")
+    write(repo, "src/later.py", "x = 1\n")
+    write_page(
+        repo, valid_meta(evidence=[{"path": "src/later.py", "revision": revision}])
+    )
+    [finding] = findings(repo)
+    assert finding.problem == f"path src/later.py does not exist at revision {revision}"
+
+
+def test_unknown_revision_fails(repo: Path) -> None:
+    git(repo, "init", "-q")
+    git(repo, "add", "src")
+    git(repo, "commit", "-q", "-m", "init")
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/app.py", "revision": "0" * 40}]),
+    )
+    [finding] = findings(repo)
+    assert finding.problem == f"revision {'0' * 40} is not a commit in this repository"
+    assert "Fetch the revision" in finding.action
+
+
+@pytest.mark.parametrize(
+    "symbol, declared",
+    [
+        ("module_function", True),
+        ("async_function", True),
+        ("LIMIT", True),
+        ("typed", True),
+        ("declared_only", True),
+        ("Outer", True),
+        ("Outer.method", True),
+        ("Outer.async_method", True),
+        ("Outer.attr", True),
+        ("Outer.typed_attr", True),
+        ("Outer.Inner.Deepest", True),
+        ("Outer.Inner.Deepest.value", True),
+        ("inner_helper", True),
+        ("local_value", True),
+        ("method_local", True),
+        ("method", False),
+        ("attr", False),
+        ("Outer.inherited", False),
+        ("Outer.method_local", False),
+        ("Outer.instance_attr", False),
+        ("Outer.patched", False),
+        ("Outer.conditional", False),
+        ("Outer.Deepest", False),
+        ("module_function.local_value", False),
+        ("first", False),
+        ("os", False),
+        ("OrderedDict", False),
+        ("missing", False),
+    ],
+)
+def test_python_symbol_rule(symbol: str, declared: bool) -> None:
+    assert ckp.resolve_python(PY_SOURCE, symbol.split(".")) is declared
+
+
+def test_missing_python_symbol_is_an_error(repo: Path) -> None:
+    write_page(
+        repo, valid_meta(evidence=[{"path": "src/app.py", "symbol": "Outer.missing"}])
+    )
+    [finding] = findings(repo)
+    assert finding.severity == "error"
+    assert finding.problem == "symbol Outer.missing is not declared in src/app.py"
+
+
+def test_python_file_that_does_not_parse_is_an_error(repo: Path) -> None:
+    write(repo, "src/broken.py", "def (:\n")
+    write_page(repo, valid_meta(evidence=[{"path": "src/broken.py", "symbol": "x"}]))
+    [finding] = findings(repo)
+    assert "does not parse as Python" in finding.problem
+
+
+@pytest.mark.parametrize(
+    "symbol, declared",
+    [
+        ("plainFunction", True),
+        ("generatorFunction", True),
+        ("asyncFunction", True),
+        ("Props", True),
+        ("Alias", True),
+        ("Color", True),
+        ("Space", True),
+        ("constValue", True),
+        ("letValue", True),
+        ("varValue", True),
+        ("ConstEnum", True),
+        ("Widget", True),
+        ("insideGetter", True),
+        ("imported", False),
+        ("ImportedType", False),
+        ("AlsoImported", False),
+        ("destructured", False),
+        ("caught", False),
+        ("commentedOut", False),
+        ("Widget.defaultProps", True),
+        ("Widget.count", True),
+        ("Widget.load", True),
+        ("Widget.size", True),
+        ("Widget.#secret", True),
+        ("Widget.field", True),
+        ("Widget.handleClick", True),
+        ("Widget.render", True),
+        ("Widget.insideGetter", False),
+        ("Widget.localInArrow", False),
+        ("Shape.kind", True),
+        ("Shape.area", True),
+        ("Shape.sides", True),
+        ("Shape.quotedMember", True),
+        ("Shape.nested", True),
+        ("Shape.nested.depth", True),
+        ("Shape.depth", False),
+        ("Direction.Up", True),
+        ("Direction.Down", True),
+        ("config.shorthandValue", True),
+        ("config.quotedKey", True),
+        ("config.doubleQuoted", True),
+        ("config.method", True),
+        ("config.asyncMethod", True),
+        ("config.accessor", True),
+        ("config.arrow", True),
+        ("config.nested", True),
+        ("config.nested.inner", True),
+        ("config.inner", False),
+        ("config.hidden", False),
+        ("config.arrow.hidden", False),
+        ("config.spread", False),
+        ("sharedControl.type", True),
+        ("sharedControl.label", True),
+        ("rv.initKey", True),
+        ("rv.annotationOnly", False),
+        ("typedOnly", True),
+        ("typedOnly.annotated", False),
+        ("multi.multiKey", True),
+        ("Foo.fooMember", True),
+        ("QueryObject.row_limit", True),
+        ("mixin.isTemporal", True),
+        ("inline.value", True),
+        ("inline.label", True),
+        ("E.A", True),
+        ("E.B", True),
+        ("commented.trailing", True),
+        ("withTemplate.sql", True),
+        ("withTemplate.after", True),
+        ("afterRegex.regexSafe", True),
+        ("handler.notMember", False),
+        ("handler.doSomething", False),
+        ("arrowConst.return", False),
+        ("firstContainer.onlyFirst", True),
+        ("firstContainer.onlySecond", False),
+        ("plainFunction.anything", False),
+    ],
+)
+def test_typescript_symbol_rule(symbol: str, declared: bool) -> None:
+    assert ckp.resolve_typescript(TS_SOURCE, symbol.split(".")) is declared
+
+
+def test_missing_typescript_symbol_is_a_warning(repo: Path) -> None:
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
+    )
+    [finding] = findings(repo)
+    assert finding.severity == "warning"
+    assert finding.problem == "symbol Widget.missing is not declared in src/widget.tsx"
+
+
+def test_missing_typescript_symbol_fails_when_switched_on(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ckp, "TYPESCRIPT_MISSING_SYMBOL_FAILS", True)
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.missing"}]),
+    )
+    [finding] = findings(repo)
+    assert finding.severity == "error"
+
+
+def test_symbol_on_an_unsupported_suffix_fails(repo: Path) -> None:
+    write(repo, "config/settings.yaml", "key: 1\n")
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "config/settings.yaml", "symbol": "key"}]),
+    )
+    [finding] = findings(repo)
+    assert finding.severity == "error"
+    assert finding.problem == "cannot resolve symbols in .yaml files"
+    assert "Cite a .py or .ts file" in finding.action
+
+
+def test_every_finding_names_the_page_the_entry_and_an_action(repo: Path) -> None:
+    meta = valid_meta(
+        status="maybe",
+        scope=None,
+        evidence=[
+            {"path": "src/gone.py"},
+            {"path": "src/app.py", "line": 3},
+            {"path": "src/app.py", "symbol": "nowhere"},
+            {"path": "src/widget.tsx", "symbol": "Widget.nowhere"},
+        ],
+    )
+    write_page(repo, meta, body="\n## Statement\n\nOnly a statement.\n")
+    found = findings(repo)
+    assert len(found) == 7
+    for finding in found:
+        assert finding.page == PAGE
+        assert finding.where
+        assert finding.action
+        line = finding.render()
+        assert line.startswith(f"{finding.severity.upper()} {PAGE}: ")
+        assert finding.where in line
+        assert finding.action in line
+
+
+def test_changed_lists_citing_pages_and_symbols(repo: Path) -> None:
+    write_page(
+        repo,
+        valid_meta(
+            evidence=[
+                {"path": "src/app.py", "symbol": "module_function"},
+                {"path": "src/app.py", "symbol": "Outer.method"},
+                {"path": "src/app.py"},
+                {"url": "https://example.com"},
+            ]
+        ),
+    )
+    expected = {"src/app.py": [(PAGE, ["module_function", "Outer.method"])]}
+    assert ckp.cited_by(repo, ["./src/app.py"]) == expected
+    assert ckp.cited_by(repo, ["src\\app.py"]) == expected
+
+
+def test_changed_ignores_revision_pinned_entries(repo: Path) -> None:
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/app.py", "revision": "abc"}]),
+    )
+    assert ckp.cited_by(repo, ["src/app.py"]) == {}
+
+
+def test_changed_ignores_knowledge_pages(repo: Path) -> None:
+    write_page(repo, valid_meta(evidence=[{"path": f"{KNOWLEDGE}/glossary.md"}]))
+    assert ckp.cited_by(repo, [f"{KNOWLEDGE}/glossary.md", PAGE]) == {}
+
+
+def test_changed_prints_the_listing(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(repo, valid_meta())
+    assert ckp.main(["--root", str(repo), "--changed", "src/app.py"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "update it in the same pull request" in lines[0]
+    assert lines[1:] == ["src/app.py", f"  {PAGE} (module_function)"]
+
+
+def test_changed_prints_nothing_for_an_uncited_file(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(repo, valid_meta())
+    assert ckp.main(["--root", str(repo), "--changed", "src/widget.tsx"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_changed_exits_zero_with_a_broken_page(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(repo, f"{KNOWLEDGE}/broken.md", "---\ntitle: [unclosed\n---\n")
+    write_page(repo, valid_meta())
+    assert ckp.main(["--root", str(repo), "--changed", "src/app.py"]) == 0
+    assert f"  {PAGE} (module_function)" in capsys.readouterr().out
+
+
+def test_main_fails_on_an_error(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_page(repo, valid_meta(evidence=[{"path": "src/gone.py"}]))
+    assert ckp.main(["--root", str(repo)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"ERROR {PAGE}: evidence entry 1 (path src/gone.py): ")
+    assert out[-1] == "knowledge pages: 1 claim pages, 0 exempt; 1 errors, 0 warnings"
+
+
+def test_main_passes_with_only_warnings(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_page(
+        repo,
+        valid_meta(evidence=[{"path": "src/widget.tsx", "symbol": "Widget.gone"}]),
+    )
+    write(repo, f"{KNOWLEDGE}/index.md", "index")
+    assert ckp.main(["--root", str(repo)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"WARNING {PAGE}: ")
+    assert out[-1] == "knowledge pages: 1 claim pages, 1 exempt; 0 errors, 1 warnings"
