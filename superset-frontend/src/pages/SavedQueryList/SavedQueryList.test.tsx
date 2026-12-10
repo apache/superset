@@ -97,7 +97,12 @@ const renderList = (props = {}, storeOverrides = {}) => {
   const store = createMockStore([thunk])({
     user: {
       ...mockUser,
-      roles: { Admin: [['can_write', 'SavedQuery']] },
+      roles: {
+        Admin: [
+          ['can_write', 'SavedQuery'],
+          ['can_sqllab', 'Superset'],
+        ],
+      },
     },
     ...storeOverrides,
   });
@@ -411,5 +416,44 @@ test('copies a permalink to the clipboard when using the copy action', async () 
   } finally {
     // @ts-expect-error -- restoring the read-only browser API after the test
     global.navigator.clipboard = originalClipboard;
+  }
+});
+
+test('hides every way into SQL Lab from a user without SQL Lab access', async () => {
+  fetchMock.removeRoute(queriesInfoEndpoint);
+  fetchMock.get(
+    queriesInfoEndpoint,
+    { permissions: ['can_write', 'can_read', 'can_export'] },
+    { name: queriesInfoEndpoint },
+  );
+  fetchMock.get(
+    /\/api\/v1\/saved_query\/\d+$/,
+    { result: mockQueries[0] },
+    { name: 'saved-query-detail' },
+  );
+
+  try {
+    renderList(
+      {},
+      {
+        user: {
+          ...mockUser,
+          roles: { Custom: [['can_write', 'SavedQuery']] },
+        },
+      },
+    );
+    const name = await screen.findByText(mockQueries[0].label);
+
+    expect(name.closest('a')).toBeNull();
+    expect(
+      screen.queryByTestId('add-saved-query-button'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('edit-action')).not.toBeInTheDocument();
+
+    fireEvent.click((await screen.findAllByTestId('preview-action'))[0]);
+    expect(await screen.findByText('Query name')).toBeInTheDocument();
+    expect(screen.queryByTestId('open-in-sql-lab')).not.toBeInTheDocument();
+  } finally {
+    fetchMock.removeRoute('saved-query-detail');
   }
 });
