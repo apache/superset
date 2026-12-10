@@ -46,6 +46,7 @@ import {
   Space,
   Constants,
   Input,
+  Tooltip,
 } from '@superset-ui/core/components';
 import {
   hasOption,
@@ -191,8 +192,8 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     inverseSelection,
     defaultToFirstItem,
     searchAllOptions,
-    operatorType = SelectFilterOperatorType.Exact,
   } = formData;
+  const operatorType = formData.operatorType ?? SelectFilterOperatorType.Exact;
   const isAutoSelectEnabled =
     appSection !== AppSection.FilterConfigModal &&
     isAutoSelectSingleValueEnabled('filter_select', formData);
@@ -450,17 +451,22 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       ? t('No data')
       : tn('%s option', '%s options', data.length, data.length);
 
+  const rowLimit = Number(formData.rowLimit) || 0;
+  const optionsMayBeTruncated = rowLimit > 0 && data.length >= rowLimit;
+  const singleOptionValue = optionsMayBeTruncated
+    ? null
+    : getSingleOptionValue(data, col);
+
   const isAutoSelected =
     !!filterState.autoSelected &&
     !isRefreshing &&
     !(searchAllOptions && hasSearchedRef.current) &&
-    getSingleOptionValue(data, col)?.[0] === filterState.value?.[0] &&
+    singleOptionValue?.[0] === filterState.value?.[0] &&
     ensureIsArray(filterState.value).length > 0;
 
   // A capped list reads as the whole set, so a value sitting past the row
   // limit looks like a value that does not exist. Each sentence is only added
   // when it is actually true of this filter's configuration.
-  const rowLimit = Number(formData.rowLimit) || 0;
   const helperText = useMemo(() => {
     if (!rowLimit || data.length < rowLimit) {
       return undefined;
@@ -695,7 +701,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     ) {
       return;
     }
-    const singleValue = getSingleOptionValue(data, col);
+    const singleValue = singleOptionValue;
     updateDataMask(singleValue, {
       autoSelected: !!singleValue,
       autoSelectEvaluated: true,
@@ -710,6 +716,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     hasDefaultValue,
     data,
     col,
+    optionsMayBeTruncated,
     settledSearch,
     searchAllOptions,
   ]);
@@ -740,7 +747,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       clearedAutoPickRef.current = false;
       return;
     }
-    const singleValue = getSingleOptionValue(data, col);
+    const singleValue = singleOptionValue;
     if (singleValue) {
       updateDataMask(singleValue, {
         autoSelected: true,
@@ -752,7 +759,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     }
     clearedAutoPickRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, isRefreshing, cascadeClearTrigger, isAutoSelectEnabled]);
+  }, [
+    data,
+    isRefreshing,
+    cascadeClearTrigger,
+    isAutoSelectEnabled,
+    optionsMayBeTruncated,
+  ]);
 
   useEffect(() => {
     if (
@@ -1008,78 +1021,94 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     }
   }, [operatorType]);
 
+  const horizontalAutoHint =
+    filterBarOrientation === FilterBarOrientation.Horizontal &&
+    !filterState.validateMessage &&
+    isAutoSelectEnabled &&
+    (isAutoSelected || showAutoPickCleared);
+
+  const selectControl = (
+    <StyledSpace
+      appSection={appSection}
+      inverseSelection={inverseSelection}
+      autoSelected={isAutoSelectEnabled && isAutoSelected}
+    >
+      {appSection !== AppSection.FilterConfigModal && inverseSelection && (
+        <Select
+          className="exclude-select"
+          value={`${excludeFilterValues}`}
+          options={[
+            { value: 'true', label: t('is not') },
+            { value: 'false', label: t('is') },
+          ]}
+          onChange={handleExclusionToggle}
+          getPopupContainer={getSelectPopupContainer}
+        />
+      )}
+      {isLikeOperator ? (
+        <Input
+          allowClear
+          placeholder={likeInputPlaceholder}
+          value={likeInputValue}
+          onChange={handleLikeInputChange}
+          onFocus={setFocusedFilter}
+          onBlur={unsetFocusedFilter}
+          onMouseEnter={setHoveredFilter}
+          onMouseLeave={unsetHoveredFilter}
+          disabled={isDisabled}
+          ref={inputRef}
+        />
+      ) : (
+        <Select
+          name={formData.nativeFilterId}
+          key={resetToken}
+          allowClear
+          autoClearSearchValue
+          allowNewOptions={creatable !== false}
+          allowNewOptionsOnPaste={multiSelect && searchAllOptions}
+          allowSelectAll={!searchAllOptions}
+          stableSelectAll={!searchAllOptions}
+          value={multiSelect ? filterState.value || [] : filterState.value}
+          disabled={isDisabled}
+          getPopupContainer={getSelectPopupContainer}
+          showSearch={showSearch}
+          mode={multiSelect ? 'multiple' : 'single'}
+          placeholder={placeholderText}
+          helperText={helperText}
+          onClear={() => handleSearch('')}
+          onSearch={handleSearch}
+          onBlur={handleBlur}
+          onFocus={setFocusedFilter}
+          onMouseEnter={setHoveredFilter}
+          onMouseLeave={unsetHoveredFilter}
+          // @ts-expect-error
+          onChange={handleChange}
+          ref={inputRef}
+          loading={isRefreshing}
+          oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
+          invertSelection={inverseSelection && excludeFilterValues}
+          options={options}
+          sortComparator={sortComparator}
+          onOpenChange={setFilterActive}
+          className="select-container"
+        />
+      )}
+    </StyledSpace>
+  );
+
   return (
     <FilterPluginStyle height={height} width={width}>
       <FormItem
         validateStatus={filterState.validateStatus}
-        extra={formItemExtra}
+        extra={horizontalAutoHint ? undefined : formItemExtra}
       >
-        <StyledSpace
-          appSection={appSection}
-          inverseSelection={inverseSelection}
-          autoSelected={isAutoSelectEnabled && isAutoSelected}
-        >
-          {appSection !== AppSection.FilterConfigModal && inverseSelection && (
-            <Select
-              className="exclude-select"
-              value={`${excludeFilterValues}`}
-              options={[
-                { value: 'true', label: t('is not') },
-                { value: 'false', label: t('is') },
-              ]}
-              onChange={handleExclusionToggle}
-              getPopupContainer={getSelectPopupContainer}
-            />
-          )}
-          {isLikeOperator ? (
-            <Input
-              allowClear
-              placeholder={likeInputPlaceholder}
-              value={likeInputValue}
-              onChange={handleLikeInputChange}
-              onFocus={setFocusedFilter}
-              onBlur={unsetFocusedFilter}
-              onMouseEnter={setHoveredFilter}
-              onMouseLeave={unsetHoveredFilter}
-              disabled={isDisabled}
-              ref={inputRef}
-            />
-          ) : (
-            <Select
-              name={formData.nativeFilterId}
-              key={resetToken}
-              allowClear
-              autoClearSearchValue
-              allowNewOptions={creatable !== false}
-              allowNewOptionsOnPaste={multiSelect && searchAllOptions}
-              allowSelectAll={!searchAllOptions}
-              stableSelectAll={!searchAllOptions}
-              value={multiSelect ? filterState.value || [] : filterState.value}
-              disabled={isDisabled}
-              getPopupContainer={getSelectPopupContainer}
-              showSearch={showSearch}
-              mode={multiSelect ? 'multiple' : 'single'}
-              placeholder={placeholderText}
-              helperText={helperText}
-              onClear={() => handleSearch('')}
-              onSearch={handleSearch}
-              onBlur={handleBlur}
-              onFocus={setFocusedFilter}
-              onMouseEnter={setHoveredFilter}
-              onMouseLeave={unsetHoveredFilter}
-              // @ts-expect-error
-              onChange={handleChange}
-              ref={inputRef}
-              loading={isRefreshing}
-              oneLine={filterBarOrientation === FilterBarOrientation.Horizontal}
-              invertSelection={inverseSelection && excludeFilterValues}
-              options={options}
-              sortComparator={sortComparator}
-              onOpenChange={setFilterActive}
-              className="select-container"
-            />
-          )}
-        </StyledSpace>
+        {horizontalAutoHint ? (
+          <Tooltip title={formItemExtra} trigger={['hover', 'focus']}>
+            {selectControl}
+          </Tooltip>
+        ) : (
+          selectControl
+        )}
       </FormItem>
     </FilterPluginStyle>
   );

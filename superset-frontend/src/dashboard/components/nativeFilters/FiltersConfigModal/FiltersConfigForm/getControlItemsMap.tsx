@@ -28,6 +28,7 @@ import {
 import { t } from '@apache-superset/core/translation';
 import {
   Filter,
+  ensureIsArray,
   ChartCustomization,
   DatasourceType,
   getChartControlPanelRegistry,
@@ -230,6 +231,23 @@ export default function getControlItemsMap({
                           ...formFilter?.requiredFirst,
                           [controlItem.name]: checked,
                         },
+                      });
+                    }
+                    const defaultDataMask =
+                      form.getFieldValue([
+                        'filters',
+                        filterId,
+                        'defaultDataMask',
+                      ]) ??
+                      formFilter?.defaultDataMask ??
+                      filterToEdit?.defaultDataMask;
+                    if (
+                      controlItem.name === 'autoSelectSingleValue' &&
+                      checked &&
+                      !ensureIsArray(defaultDataMask?.filterState?.value).length
+                    ) {
+                      setNativeFilterFieldValues(form, filterId, {
+                        defaultDataMask: { filterState: {}, extraFormData: {} },
                       });
                     }
                     if (controlItem.config.resetConfig) {

@@ -231,11 +231,15 @@ Turn on **Auto-select when only one value is available** in the filter's
 settings. It is off by default and is not available together with
 **Inverse selection** or **Select first filter value by default**.
 
-When the filter has no value and its options narrow to exactly one value, that
+When the filter has no value and its options narrow to exactly one non-empty value, that
 value is selected. The options can be narrowed by a parent filter or by the
-viewer's data access, such as row-level security. A single empty (NULL) value
-is never selected.
+viewer's data access, such as row-level security. Empty options (NULL, missing values, or blank strings) are ignored when counting
+values and are never selected. A result that reaches the configured row limit
+may be incomplete, so it does not trigger automatic selection.
 
+- In a horizontal filter bar, the automatic-selection hint appears on hover
+  rather than beneath the control, keeping controls aligned. In a vertical
+  filter bar, it remains beneath the control.
 - When the dashboard loads, charts wait for in-scope automatic filters to
   evaluate their options, then use the selected value without **Apply filters**.
   A 30-second fallback releases charts if an option loader does not finish.
@@ -249,7 +253,8 @@ is never selected.
 - When a parent filter changes, the value is staged with the parent's change
   and applied by **Apply filters**. If the parent's new value leaves more than
   one option, the automatic selection is cleared. A filter on another tab
-  evaluates its new options when that tab is opened. If Apply was clicked
+  evaluates its new options when that tab is opened, or earlier if descendants
+  need its automatic selection. If Apply was clicked
   before that evaluation finishes and no sole option remains, the filter
   settles unfiltered, even when **Filter value is required** is on. Evaluating
   options does not apply the empty required predicate. If an option query fails,

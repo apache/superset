@@ -50,7 +50,7 @@ export interface PluginFilterSelectCustomizeProps {
   searchAllOptions: boolean;
   sortAscending?: boolean;
   sortMetric?: string;
-  operatorType?: SelectFilterOperatorType;
+  operatorType?: SelectFilterOperatorType | null;
 }
 
 export type PluginFilterSelectQueryFormData = QueryFormData &

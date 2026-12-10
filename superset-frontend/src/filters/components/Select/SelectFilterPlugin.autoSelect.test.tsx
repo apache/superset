@@ -31,6 +31,7 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import { FilterBarOrientation } from 'src/dashboard/types';
 import SelectFilterPlugin from './SelectFilterPlugin';
 import transformProps from './transformProps';
 import {
@@ -624,3 +625,92 @@ test.each([false, true])(
     );
   },
 );
+
+test('selects the only non-empty option alongside NULL', async () => {
+  const setDataMask = jest.fn();
+  renderPlugin(buildProps({ setDataMask, data: [{ rep: null }, ...ONE_REP] }));
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A'])),
+  );
+});
+
+test('the horizontal automatic-selection hint does not occupy form-item extra space', async () => {
+  const props = buildProps({
+    filterState: { value: ['Value A'], autoSelected: true },
+  });
+  const { container } = renderPlugin({
+    ...props,
+    filterBarOrientation: FilterBarOrientation.Horizontal,
+  });
+  expect(
+    container.querySelector('.ant-form-item-extra'),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(AUTO_SELECTED_HINT)).not.toBeInTheDocument();
+  await userEvent.hover(
+    screen.getByRole('combobox').closest('.ant-space') as HTMLElement,
+  );
+  expect(await screen.findByText(AUTO_SELECTED_HINT)).toBeInTheDocument();
+});
+
+test('a row-limit-sized result cannot prove a single option on load', async () => {
+  const setDataMask = jest.fn();
+  renderPlugin(
+    buildProps({
+      setDataMask,
+      formData: { rowLimit: 1 },
+      filterState: {},
+    }),
+  );
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: null,
+          autoSelectEvaluated: true,
+        }),
+      }),
+    ),
+  );
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
+});
+
+test('a row-limit-sized result cannot prove a single option after a cascade', async () => {
+  const setDataMask = jest.fn();
+  renderPlugin(
+    buildProps({
+      setDataMask,
+      formData: { rowLimit: 1 },
+      filterState: { autoSelectPending: true },
+    }),
+  );
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({
+          value: null,
+          autoSelectEvaluated: true,
+        }),
+      }),
+    ),
+  );
+  expect(pickedValues(setDataMask)).not.toContainEqual(['Value A']);
+});
+
+test('a capped shared selection does not claim to be the only option', () => {
+  renderPlugin(
+    buildProps({
+      formData: { rowLimit: 1 },
+      filterState: { value: ['Value A'], autoSelected: true },
+    }),
+  );
+  expect(screen.queryByText(AUTO_SELECTED_HINT)).not.toBeInTheDocument();
+});
+
+test('a null operator uses exact matching for automatic selection', async () => {
+  const setDataMask = jest.fn();
+  renderPlugin(buildProps({ setDataMask, formData: { operatorType: null } }));
+  await waitFor(() =>
+    expect(setDataMask).toHaveBeenLastCalledWith(autoPick(['Value A'])),
+  );
+  expect(screen.getByRole('combobox')).toBeInTheDocument();
+});

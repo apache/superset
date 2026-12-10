@@ -44,6 +44,7 @@ import {
 import fetchMock from 'fetch-mock';
 import { setActiveTabs } from 'src/dashboard/actions/dashboardState';
 import type { Store } from 'redux';
+import { useSelector } from 'react-redux';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { FILTER_BAR_TEST_ID } from './utils';
@@ -277,21 +278,30 @@ function setupTimeRangeMocks() {
   );
 }
 
+function DashboardPage() {
+  const dataMask = useSelector((state: RootState) => state.dataMask);
+  return <output data-test="dashboard-mask">{JSON.stringify(dataMask)}</output>;
+}
+
 function renderFilterBar(
   props: { filtersOpen: boolean; toggleFiltersBar: jest.Mock },
   state?: object,
   store?: Store,
+  observeStore = false,
 ) {
   return render(
-    <FilterBar
-      orientation={FilterBarOrientation.Vertical}
-      verticalConfig={{
-        width: 280,
-        height: 400,
-        offset: 0,
-        ...props,
-      }}
-    />,
+    <>
+      {observeStore && <DashboardPage />}
+      <FilterBar
+        orientation={FilterBarOrientation.Vertical}
+        verticalConfig={{
+          width: 280,
+          height: 400,
+          offset: 0,
+          ...props,
+        }}
+      />
+    </>,
     {
       initialState: state,
       store,
@@ -3231,7 +3241,9 @@ function setupAutoSelectCascade({
   required = false,
   parentValue = ['USA'],
   citiesByCountry,
+  observeStore = false,
 }: {
+  observeStore?: boolean;
   childValue: unknown;
   childAutoSelected?: boolean;
   childPending?: boolean;
@@ -3322,7 +3334,7 @@ function setupAutoSelectCascade({
     },
   };
   const store: Store = createStore(state, reducerIndex);
-  renderFilterBar(createOpenedBarProps(), undefined, store);
+  renderFilterBar(createOpenedBarProps(), undefined, store, observeStore);
   return store;
 }
 
@@ -3343,6 +3355,38 @@ async function selectParentCountry(country: string) {
     jest.advanceTimersByTime(1000);
   });
 }
+
+test('automatic initialization and cascading do not update DashboardPage during FilterBar render', async () => {
+  const consoleError = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+  try {
+    const store = setupAutoSelectCascade({
+      childValue: undefined,
+      observeStore: true,
+      citiesByCountry: { USA: ['Champaign'], UK: ['London'] },
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    await waitFor(() =>
+      expect(appliedChildState(store)?.filterState?.value).toEqual([
+        'Champaign',
+      ]),
+    );
+    await selectParentCountry('UK');
+    await screen.findByText('London');
+    expect(
+      consoleError.mock.calls.filter(
+        args =>
+          String(args[0]).includes('Cannot update a component') &&
+          (args[1] === 'DashboardPage' || args[2] === 'FilterBar'),
+      ),
+    ).toEqual([]);
+  } finally {
+    consoleError.mockRestore();
+  }
+});
 
 test('an auto-select filter applies its only option on load without Apply', async () => {
   const logEventSpy = jest.spyOn(loggerActions, 'logEvent');

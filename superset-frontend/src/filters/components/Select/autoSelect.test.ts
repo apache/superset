@@ -68,9 +68,20 @@ test('the single option is picked when every row holds the same value', () => {
 test.each([
   ['no options', []],
   ['several options', [{ rep: 'Value A' }, { rep: 'Value B' }]],
-  ['a NULL option next to a value', [{ rep: 'Value A' }, { rep: null }]],
   ['only a NULL option', [{ rep: null }]],
   ['only a blank option', [{ rep: '  ' }]],
 ])('nothing is picked with %s', (_label, data) => {
   expect(getSingleOptionValue(data, 'rep')).toBeNull();
 });
+
+test.each([null, undefined, '', '  '])(
+  'ignores an empty option next to the only non-empty value (%s)',
+  empty => {
+    expect(
+      getSingleOptionValue(
+        [{ rep: 'Value A' }, empty === undefined ? {} : { rep: empty }],
+        'rep',
+      ),
+    ).toEqual(['Value A']);
+  },
+);

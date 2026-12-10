@@ -17,6 +17,7 @@
  * under the License.
  */
 import { DatasourceType, Filter, NativeFilterType } from '@superset-ui/core';
+import type { CustomControlItem } from '@superset-ui/chart-controls';
 import {
   fireEvent,
   render,
@@ -320,11 +321,22 @@ test('passes the datasource type so semantic range filters can require numeric c
   );
 });
 
-const findSelectControl = (name: string) =>
-  selectControlPanel.controlPanelSections
+const findSelectControl = (name: string): CustomControlItem => {
+  const control = selectControlPanel.controlPanelSections
     .flatMap(section => section?.controlSetRows ?? [])
     .flat()
-    .find(item => (item as { name?: string })?.name === name);
+    .find(
+      (item): item is CustomControlItem =>
+        typeof item === 'object' &&
+        item !== null &&
+        'name' in item &&
+        item.name === name,
+    );
+  if (!control) {
+    throw new Error(`Missing select control: ${name}`);
+  }
+  return control;
+};
 
 const renderAutoSelectControl = (controlValues: Record<string, boolean>) => {
   (getControlItems as jest.Mock).mockReturnValue([
@@ -364,3 +376,57 @@ test.each(['inverseSelection', 'defaultToFirstItem'])(
     ).toBeInTheDocument();
   },
 );
+
+test('enabling auto-select discards a null configured default', async () => {
+  const props = createProps();
+  jest
+    .mocked(getControlItems)
+    .mockReturnValue([findSelectControl('autoSelectSingleValue')]);
+  props.filterToEdit = {
+    ...filterMock,
+    defaultDataMask: { filterState: { value: null } },
+  };
+  renderControlItems(getControlItemsMap(props));
+  await userEvent.click(screen.getByRole('checkbox'));
+  expect(setNativeFilterFieldValues).toHaveBeenCalledWith(
+    formMock,
+    'filterId',
+    {
+      defaultDataMask: { filterState: {}, extraFormData: {} },
+    },
+  );
+});
+
+test('enabling auto-select discards a empty-array configured default', async () => {
+  const props = createProps();
+  jest
+    .mocked(getControlItems)
+    .mockReturnValue([findSelectControl('autoSelectSingleValue')]);
+  props.filterToEdit = {
+    ...filterMock,
+    defaultDataMask: { filterState: { value: [] } },
+  };
+  renderControlItems(getControlItemsMap(props));
+  await userEvent.click(screen.getByRole('checkbox'));
+  expect(setNativeFilterFieldValues).toHaveBeenCalledWith(
+    formMock,
+    'filterId',
+    {
+      defaultDataMask: { filterState: {}, extraFormData: {} },
+    },
+  );
+});
+
+test('enabling auto-select preserves a nonempty configured default', async () => {
+  const props = createProps();
+  jest
+    .mocked(getControlItems)
+    .mockReturnValue([findSelectControl('autoSelectSingleValue')]);
+  props.filterToEdit = {
+    ...filterMock,
+    defaultDataMask: { filterState: { value: ['chosen'] } },
+  };
+  renderControlItems(getControlItemsMap(props));
+  await userEvent.click(screen.getByRole('checkbox'));
+  expect(setNativeFilterFieldValues).not.toHaveBeenCalled();
+});

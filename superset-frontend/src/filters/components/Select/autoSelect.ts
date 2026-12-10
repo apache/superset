@@ -44,20 +44,18 @@ const isEmptyOption = (value: DataRecordValue | undefined) =>
 
 /**
  * The value to pick automatically when the filter's options hold exactly one
- * distinct value, or null when there is nothing to pick: no options, several
- * options, or a single empty (NULL or blank) option.
+ * distinct non-empty value, or null when no such value or several remain.
  */
 export const getSingleOptionValue = (
   data: DataRecord[],
   column: string,
 ): (string | number)[] | null => {
-  const distinct = new Set(data.map(row => row[column]));
+  const distinct = new Set(
+    data.map(row => row[column]).filter(value => !isEmptyOption(value)),
+  );
   if (distinct.size !== 1) {
     return null;
   }
   const [value] = distinct;
-  if (isEmptyOption(value)) {
-    return null;
-  }
   return [value as string | number];
 };

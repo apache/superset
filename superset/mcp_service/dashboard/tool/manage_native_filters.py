@@ -131,7 +131,7 @@ def _select_data_mask(
             f"Filter '{conf.get('name') or conf.get('id')}' enables inverse "
             "selection, which this tool does not support."
         )
-    if (operator := control_values.get("operatorType", "exact")) != "exact":
+    if (operator := control_values.get("operatorType")) not in (None, "exact"):
         raise _FilterValidationError(
             f"Filter '{conf.get('name') or conf.get('id')}' uses matching "
             f"operator '{operator}', which this tool does not support. "

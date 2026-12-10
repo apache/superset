@@ -3764,3 +3764,17 @@ async def test_required_update_preserves_unset_auto_select_default(
     existing["defaultDataMask"] = {"filterState": {}, "extraFormData": {}}
     config = await _update_existing(mcp_server, existing, {"enable_empty_filter": True})
     assert config["defaultDataMask"] == {"filterState": {}, "extraFormData": {}}
+
+
+def test_null_operator_select_data_mask_uses_exact_match() -> None:
+    """Both apply and default-value writers share the null-to-exact fallback."""
+    from superset.mcp_service.dashboard.tool.manage_native_filters import (
+        _select_data_mask,
+    )
+
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["operatorType"] = None
+    mask = _select_data_mask(existing, ["EMEA"])
+    assert mask["extraFormData"] == {
+        "filters": [{"col": "region", "op": "IN", "val": ["EMEA"]}]
+    }

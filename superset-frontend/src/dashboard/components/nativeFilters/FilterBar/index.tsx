@@ -52,6 +52,7 @@ import {
 } from 'src/dashboard/actions/chartCustomizationActions';
 
 import { useImmer } from 'use-immer';
+import { produce } from 'immer';
 import { isEmpty, isEqual, debounce } from 'lodash-es';
 import { getInitialDataMask } from 'src/dataMask/reducer';
 import { URL_PARAMS } from 'src/constants';
@@ -325,6 +326,17 @@ const FilterBar: FC<FiltersBarProps> = ({
   const [hasClearedChartCustomizations, setHasClearedChartCustomizations] =
     useState(false);
 
+  // Redux subscribers must be notified after commit, never inside a React
+  // state updater, which React may evaluate while rendering FilterBar.
+  const pendingSelectionActions = useRef<
+    (ReturnType<typeof updateDataMask> | ReturnType<typeof logEvent>)[]
+  >([]);
+  useEffect(() => {
+    const actions = pendingSelectionActions.current;
+    pendingSelectionActions.current = [];
+    actions.forEach(action => dispatch(action));
+  }, [dataMaskSelected, dispatch]);
+
   const dataMaskSelectedRef = useRef(dataMaskSelected);
   dataMaskSelectedRef.current = dataMaskSelected;
   const handleFilterSelectionChange = useCallback(
@@ -332,7 +344,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       filter: Pick<Filter, 'id'> & Partial<Filter>,
       dataMask: Partial<DataMask>,
     ) => {
-      setDataMaskSelected(draft => {
+      const next = produce(dataMaskSelectedRef.current, draft => {
         const appliedDataMask = dataMaskApplied[filter.id];
         const isFirstTimeInitialization = !initializedFilters.has(filter.id);
         const autoSelectEnabled = isAutoSelectSingleValueEnabled(
@@ -447,7 +459,9 @@ const FilterBar: FC<FiltersBarProps> = ({
             dataMaskForRedux.extraFormData =
               appliedDataMask?.extraFormData ?? {};
           }
-          dispatch(updateDataMask(filter.id, dataMaskForRedux));
+          pendingSelectionActions.current.push(
+            updateDataMask(filter.id, dataMaskForRedux),
+          );
         }
 
         // Mark filter as initialized after getting its first value WITH extraFormData
@@ -507,7 +521,7 @@ const FilterBar: FC<FiltersBarProps> = ({
           prevValue === undefined &&
           baseDataMask.filterState?.autoSelected
         ) {
-          dispatch(
+          pendingSelectionActions.current.push(
             logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECTED, {
               filter_id: filter.id,
               trigger: wasAwaitingAutoSelect ? 'parent_change' : 'load',
@@ -522,7 +536,7 @@ const FilterBar: FC<FiltersBarProps> = ({
           (incomingValue === null ||
             (Array.isArray(incomingValue) && incomingValue.length === 0))
         ) {
-          dispatch(
+          pendingSelectionActions.current.push(
             logEvent(LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_CLEARED, {
               filter_id: filter.id,
             }),
@@ -618,6 +632,8 @@ const FilterBar: FC<FiltersBarProps> = ({
           },
         };
       });
+      dataMaskSelectedRef.current = next;
+      setDataMaskSelected(next);
     },
     [
       dispatch,
