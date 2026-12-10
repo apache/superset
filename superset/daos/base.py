@@ -316,6 +316,18 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
                     return uuid_lib.UUID(value)
                 except (ValueError, AttributeError):
                     return None
+        if (
+            hasattr(column.type, "python_type")
+            and column.type.python_type is int
+            and isinstance(value, str)
+        ):
+            try:
+                return int(value)
+            except ValueError:
+                # Non-numeric id (e.g. a stale/undefined client-side value)
+                # can't match an integer column; treat as not-found rather
+                # than letting it reach the DB and raise a 500.
+                return None
         return value
 
     @classmethod

@@ -260,6 +260,32 @@ def test_find_by_ids_none_id_column():
         assert results == []
 
 
+def test_find_by_ids_non_numeric_string_id_filtered_out():
+    """A non-numeric string id (e.g. the literal "undefined" sent by a stale
+    client) must be dropped before hitting the DB, instead of reaching the
+    SQL IN clause and raising a SQLAlchemyError/DAOFindFailedError."""
+
+    with (
+        patch("superset.daos.base.db") as mock_db,
+        patch("superset.daos.base.getattr") as mock_getattr,
+    ):
+        mock_session = Mock()
+        mock_db.session = mock_session
+
+        id_col = Column("id", Integer)
+        mock_getattr.return_value = id_col
+
+        mock_query = Mock()
+        mock_session.query.return_value = mock_query
+        mock_query.filter.return_value = mock_query
+        mock_query.all.return_value = []
+
+        results = TestDAO.find_by_ids(["undefined"])
+
+        assert results == []
+        mock_query.filter.assert_not_called()
+
+
 def _make_operational_error() -> OperationalError:
     """Build an OperationalError resembling a transient connection drop."""
     return OperationalError(
