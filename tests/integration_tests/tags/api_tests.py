@@ -419,6 +419,7 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         fetched_objects = rv.json["result"]
         assert len(fetched_objects) == 1
         assert fetched_objects[0]["id"] == dashboard_id
+        assert "viewers" in fetched_objects[0]
         # clean up tagged object
         tagged_objects.delete()
 
@@ -798,6 +799,13 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
 
         assert rv.status_code == 400
 
+    def test_post_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/"  # noqa: F541
+        rv = self.client.post(uri, json={"description": "no name"})
+
+        assert rv.status_code == 400
+
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     @pytest.mark.usefixtures("create_tags")
     def test_put_tag(self):
@@ -826,6 +834,16 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         tag_to_update = db.session.query(Tag).first()
         uri = f"api/v1/tag/{tag_to_update.id}"
         rv = self.client.put(uri, json={"foo": "bar"})
+
+        assert rv.status_code == 400
+
+    @pytest.mark.usefixtures("create_tags")
+    def test_put_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+
+        tag_to_update = db.session.query(Tag).first()
+        uri = f"api/v1/tag/{tag_to_update.id}"
+        rv = self.client.put(uri, json={"description": "new description"})
 
         assert rv.status_code == 400
 
@@ -894,6 +912,26 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
             )
         )
         assert tagged_objects.count() == 2
+
+    def test_post_bulk_tag_missing_name_400(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/bulk_create"
+        rv = self.client.post(uri, json={"tags": [{"description": "no name"}]})
+
+        assert rv.status_code == 400
+
+    def test_post_bulk_tag_name_only(self):
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/tag/bulk_create"
+        rv = self.client.post(uri, json={"tags": [{"name": "bulk_name_only"}]})
+
+        assert rv.status_code == 200
+        tag = (
+            db.session.query(Tag)
+            .filter(Tag.name == "bulk_name_only", Tag.type == TagType.custom)
+            .one_or_none()
+        )
+        assert tag is not None
 
     @pytest.mark.usefixtures("load_world_bank_dashboard_with_slices")
     def test_post_bulk_tag_skipped_tags_perm(self):

@@ -248,6 +248,7 @@ Chart Management:
 - get_chart_data: Get underlying chart data in text-friendly format
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
+- duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
 - generate_chart: Create a chart preview, optionally saving it permanently with save_chart=True (requires write access)
 - generate_explore_link: Create an interactive explore URL (preferred for exploration)
 - update_chart: Update existing saved chart configuration (requires write access;
@@ -315,7 +316,7 @@ When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics
   (e.g., count, total_revenue)
 
 When building chart configurations
-(generate_chart, generate_explore_link, update_chart):
+(generate_chart, duplicate_chart, generate_explore_link, update_chart):
 - For raw columns: use {{"name": "col_name", "aggregate": "SUM"}}
 - For saved metrics: use {{"name": "metric", "saved_metric": true}}
   Do NOT add an aggregate when using saved_metric=true
@@ -572,9 +573,38 @@ update_chart semantics:
 - Changing chart_type keeps only the datasource, filters, time range and a few
   shared display settings (color scheme, number/date/currency format, legend);
   give a complete config for the new type.
-To copy a chart, read it the same way, then call generate_chart with
-dataset_id=<datasource_id> (or view_id=<datasource_id> when datasource_type
-is "semantic_view") and a config rebuilt from its form_data.
+To copy a saved chart, read get_chart_info first, then use duplicate_chart with
+its identifier (prefer UUID). Omit config for an exact copy. Do not rebuild it
+with generate_chart or update the original.
+For pure metric swaps, verify replacements on the same dataset and use
+replace_metrics on duplicate_chart or update_chart, without config. Each entry
+names the exact old effective metric name/label and a new ColumnRef. Omitted query
+searches both Mixed queries; specify query="A" or "B" when ambiguous. Saved metrics
+require {{"name":"<exact metric name>","saved_metric":true}}, not SUM(column).
+The patch preserves native controls and untouched metric objects, and warns about
+retained sorting/ranking/formatting references; show those warnings. No color remapping.
+A swap PLUS style/date/structural edits still requires a full config; Mixed needs
+existing x and complete desired y/y_secondary arrays, including untouched metrics.
+Omit unchanged optional controls. Mixed y_axis.title/y_axis_secondary.title mean
+left/right axis titles, not Query A/B titles. Grain edits preserve the time binding.
+Mixed primary time_range edits only A's existing temporal filter; follow refusal
+guidance if query-level bounds or inheritance prevent an A-only change. This also
+applies to saved generate_chart-created Mixed charts with query-level time bindings;
+it is not a general date-range setter.
+Leave save_chart=false unless saving was explicitly requested. To save a duplicate
+preview, send identifier + returned form_data_key + save_chart=true, optional
+chart_name, and NO config or replace_metrics. This saves the previewed settings,
+not a retyped configuration. chart_name changes only model metadata; the cached
+Explore URL keeps the preview's original name. Key + save_chart=false replays the
+same preview. Expired keys require a fresh preview, never silent reconstruction.
+If the source changed, the snapshot is saved with a warning; show it. The snapshot
+freezes settings, not live data rows or calendar evaluation of relative ranges.
+Repeated explicit saves can create multiple copies. Wait for execution success
+and saved identity before claiming saved; show the returned URL and warnings.
+Copies are standalone. Semantic overrides follow update_chart validation and
+reselection guidance. Under an active dashboard scope, data previews (non-URL
+preview formats) are refused; Explore URL previews and saves are allowed.
+Explain guidance; never rebuild a lossy copy, invent empty filters or bypass scope.
 Do NOT use execute_sql for chart modifications.
 Use update_chart instead.
 
@@ -623,7 +653,7 @@ Input format:
 {_feature_availability}Permission Awareness:
 {_instance_info_role_bullet}- ALWAYS check the user's roles BEFORE suggesting write operations (creating datasets,
   charts, or dashboards). SQL execution is a separate permission — see execute_sql below.
-- Write tools (generate_chart, generate_dashboard, update_chart, update_dashboard,
+- Write tools (generate_chart, duplicate_chart, generate_dashboard, update_chart, update_dashboard,
   duplicate_dashboard, create_dataset, create_virtual_dataset, update_dataset,
   create_dataset_column, update_dataset_column, delete_dataset_column,
   create_dataset_metric, delete_dataset_metric, update_dataset_metric,
@@ -928,6 +958,7 @@ from superset.mcp_service.chart import (  # noqa: F401, E402
 )
 from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     delete_chart,
+    duplicate_chart,
     generate_chart,
     get_chart_data,
     get_chart_info,

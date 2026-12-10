@@ -1413,8 +1413,11 @@ def sync_theme_logo_href(
 
 
 # Theme behavior and user preference settings
-# To force a single theme on all users, set THEME_DARK = None
-# When both THEME_DEFAULT and THEME_DARK are defined:
+# To force a single theme on all users, set THEME_DARK = None (an empty
+# dict counts as unset too). A theme designated as the system dark theme
+# in the UI does not override this.
+# When both THEME_DEFAULT and THEME_DARK are defined (dark from here,
+# optionally replaced by a theme designated in the UI):
 # - Users can manually switch between themes
 # - OS preference detection is automatically enabled
 #
@@ -2616,11 +2619,13 @@ ENGINE_CONTEXT_MANAGER = engine_context_manager
 #   def DB_CONNECTION_MUTATOR(uri, params, username, security_manager, source):
 #       user = security_manager.find_user(username=username)
 #       if user and user.email:
-#           uri.username = user.email
+#           uri = uri.set(username=user.email)
 #       return uri, params
 #
-# Note that the returned uri and params are passed directly to sqlalchemy's
-# as such `create_engine(url, **params)`
+# SQLAlchemy's ``URL`` is immutable, so build a new one with ``uri.set(...)``
+# (or ``uri.update_query_dict(...)``) and return it; assigning to its
+# attributes raises an error. The returned uri and params are passed directly
+# to sqlalchemy as `create_engine(url, **params)`
 DB_CONNECTION_MUTATOR = None
 
 
@@ -3482,6 +3487,15 @@ PREVENT_UNSAFE_DB_CONNECTIONS = True
 # the hints.
 ENCRYPTED_EXTRA_HINT_CHARS = 0
 
+# Dialects blocked by default (sqlite, shillelagh, duckdb) that this deployment
+# chooses to permit, eg {"duckdb"} for duckdb/MotherDuck. These dialects can
+# resolve local filesystem paths at query time, so only allow one where the
+# users who can create or edit database connections are trusted with that
+# access. Matching is on the base dialect, case-insensitive, ignoring any
+# "+driver" suffix; any other name is ignored. No effect when
+# PREVENT_UNSAFE_DB_CONNECTIONS is False.
+ALLOWED_UNSAFE_DB_DIALECTS: set[str] = set()
+
 # If true all default urls on datasets will be handled as relative URLs by the frontend
 PREVENT_UNSAFE_DEFAULT_URLS_ON_DATASET = True
 
@@ -3975,6 +3989,16 @@ TASK_PROGRESS_UPDATE_THROTTLE_INTERVAL = 2  # seconds
 # CELERY_CONFIG.beat_schedule).
 GTF_TASK_HEARTBEAT_INTERVAL = 15  # seconds
 GTF_ORPHAN_TASK_TIMEOUT = 60  # seconds
+# The same reaper also fails PENDING tasks that no worker has picked up (NULL
+# heartbeat, no Celery id) this many seconds after creation, e.g. when the
+# Celery message was lost or never sent, so their dedup key is freed. Time a DAG
+# dependent spends waiting on prerequisites does not count. Set it above the
+# longest broker backlog you expect. created_on is stored in local time, so the
+# cutoff is converted to local time and a DST change never fails a task early
+# (after the clocks go back it can fail up to an hour late). Web and worker hosts
+# must share one timezone, since created_on is written by the host that creates
+# the task. None or 0 disables it.
+GTF_QUEUED_TASK_TIMEOUT: int | None = 60 * 60  # seconds
 
 # ---------------------------------------------------
 # Distributed Coordination Configuration
@@ -4086,11 +4110,17 @@ def _config_fingerprint(source: bytes | None) -> str:
     "loading successfully". Logging the digest of the exact bytes that were
     executed (rather than reopening the file afterward, which can observe
     different bytes than the ones that were actually loaded) makes that skew
-    diagnosable: compare it against ``md5 <path>`` on the host.
+    diagnosable: compare it against ``shasum -a 256 <path>`` on the host.
+
+    SHA-256 rather than MD5 because this runs at import time, before any
+    config is in effect: an MD5 call aborts startup outright on a FIPS-enabled
+    host, and no ``superset_config`` setting can intervene. The digest carries
+    no security claim -- it is a checksum -- but it has no stored values to
+    reproduce either, so it can simply use an algorithm FIPS permits.
     """
     if source is None:
         return "unreadable"
-    return hashlib.md5(source).hexdigest()[:12]  # noqa: S324
+    return hashlib.sha256(source).hexdigest()[:12]
 
 
 _legacy_history_retention_override: bool = False
@@ -4134,7 +4164,7 @@ if CONFIG_PATH_ENV_VAR in os.environ:
 
         click.secho(
             f"Loaded your LOCAL configuration at [{cfg_path}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:
@@ -4171,7 +4201,7 @@ elif importlib.util.find_spec("superset_config"):
 
         click.secho(
             f"Loaded your LOCAL configuration at [{superset_config.__file__}] "
-            f"(md5:{_config_fingerprint(config_source)})",
+            f"(sha256:{_config_fingerprint(config_source)})",
             fg="cyan",
         )
     except Exception:
