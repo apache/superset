@@ -611,7 +611,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             GenericDataType.TEMPORAL,
         ),
         # TIME (time of day, with or without a time zone) has no date part, so
-        # it can't anchor a time range or a time grain. Keep the SQLAlchemy
+        # a date range filter on it never matches. Keep the SQLAlchemy
         # ``Time`` type for literal handling but don't classify it as temporal.
         # ``^timestamp`` above claims the TIMESTAMP family first.
         (

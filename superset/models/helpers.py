@@ -1156,6 +1156,28 @@ def is_uuid_native_type(native_type: Optional[str]) -> bool:
     )
 
 
+def needs_string_cast_for_like(
+    generic_type: Optional[utils.GenericDataType],
+    native_type: Optional[str],
+    sqla_type: Any,
+) -> bool:
+    """
+    Return True if a column must be cast to a string before LIKE/ILIKE.
+
+    Non-string columns always need the cast. Native UUID columns (see issue
+    #41795) and TIME columns report ``GenericDataType.STRING`` but are
+    rejected by LIKE/ILIKE without a cast on engines such as PostgreSQL
+    (``operator does not exist: time ~~* unknown``). TIME is recognized by its
+    SQLAlchemy type, so an adhoc column that refers to a TIME dataset column,
+    which has no native type here, is caught too.
+    """
+    return (
+        generic_type != utils.GenericDataType.STRING
+        or is_uuid_native_type(native_type)
+        or isinstance(sqla_type, sa.types.Time)
+    )
+
+
 def convert_uuids(obj: Any) -> Any:
     """
     Convert UUID objects to str so we can use yaml.safe_dump
@@ -8185,21 +8207,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         utils.FilterOperator.NOT_LIKE,
                         utils.FilterOperator.NOT_ILIKE,
                     }:
-                        # Native UUID columns (see issue #41795) and TIME columns
-                        # report GenericDataType.STRING but reject LIKE/ILIKE
-                        # without a cast on engines such as PostgreSQL
-                        needs_string_cast_for_like: bool = (
-                            target_generic_type != GenericDataType.STRING
-                            or is_uuid_native_type(col_type)
-                            or (
-                                col_spec is not None
-                                and isinstance(col_spec.sqla_type, sa.types.Time)
-                            )
+                        # An adhoc column has no native type here, so fall
+                        # back to the SQLAlchemy type of the expression, which
+                        # carries the dataset column's type when it refers to one.
+                        like_sqla_type = (
+                            col_spec.sqla_type
+                            if col_spec
+                            else getattr(sqla_col, "type", None)
                         )
                         # NULL rows are identified on the column itself, not on
                         # its string cast.
                         null_check_col = sqla_col
-                        if needs_string_cast_for_like:
+                        if needs_string_cast_for_like(
+                            target_generic_type, col_type, like_sqla_type
+                        ):
                             sqla_col = sa.cast(sqla_col, sa.String)
 
                         if op == utils.FilterOperator.LIKE:

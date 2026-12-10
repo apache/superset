@@ -6266,6 +6266,52 @@ def test_like_filter_on_time_column_casts_to_string(
     )
 
 
+@pytest.mark.parametrize(
+    ("native_type", "expects_cast"),
+    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+)
+@pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
+def test_like_filter_on_adhoc_column_follows_dataset_column_type(
+    database: Database, native_type: str, expects_cast: bool, op: str
+) -> None:
+    """
+    An adhoc (dict) filter column that refers to a dataset column has no native
+    type in the filter loop, so the LIKE cast decision falls back to the
+    SQLAlchemy type of the expression: a TIME column is cast, a string column
+    is not.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="opens_at", type=native_type)],
+    )
+
+    result = table.get_sqla_query(
+        columns=["opens_at"],
+        metrics=[],
+        extras={},
+        filter=[
+            {
+                "col": AdhocColumn(
+                    label="opens_at",
+                    sqlExpression="opens_at",
+                ),
+                "op": op,
+                "val": "09:%",
+            }
+        ],
+        granularity=None,
+        is_timeseries=False,
+        orderby=[],
+    )
+    whereclause: ColumnElement = result.sqla_query.whereclause
+    has_cast = any(isinstance(node, Cast) for node in iterate(whereclause))
+    assert has_cast is expects_cast, str(whereclause)
+
+
 def test_like_filter_on_string_column_does_not_cast(database: Database) -> None:
     """
     LIKE-family filters on plain string columns must not add a redundant cast.

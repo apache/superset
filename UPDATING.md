@@ -36,8 +36,8 @@ assists people when migrating to a new version.
   can never match. Existing dataset columns keep their stored `is_dttm` flag, so a
   `TIME` column already marked temporal stays that way until it is unchecked in the
   dataset editor. Query-time behavior changes for existing `TIME` columns too, since it
-  follows the column type rather than the stored flag: LIKE/ILIKE filters cast them to
-  a string, and a custom SQL x-axis on a `TIME` expression no longer gets a time grain.
+  follows the column type rather than the stored flag: a custom SQL x-axis on a `TIME`
+  expression no longer gets a time grain. LIKE/ILIKE filters still cast them to a string.
   `TIMESTAMP`, `DATETIME` and `DATE` columns are unaffected.
 
 - [35662](https://github.com/apache/superset/pull/35662): `DatasetDAO.get_table_by_catalog_schema_and_name`
