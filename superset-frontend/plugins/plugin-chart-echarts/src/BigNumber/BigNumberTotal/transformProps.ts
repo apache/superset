@@ -18,6 +18,7 @@
  */
 import {
   ColorFormatters,
+  DEFAULT_NUMBER_FORMAT,
   getColorFormatters,
   Metric,
 } from '@superset-ui/chart-controls';
@@ -111,7 +112,9 @@ export default function transformProps(
     metric,
     currencyFormats,
     columnFormats,
-    metricEntry?.d3format || yAxisFormat,
+    (yAxisFormat && yAxisFormat !== DEFAULT_NUMBER_FORMAT
+      ? yAxisFormat
+      : metricEntry?.d3format || yAxisFormat) || undefined,
     currencyFormat,
     undefined,
     data,
