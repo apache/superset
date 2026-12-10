@@ -61,6 +61,7 @@ from superset.config import _THEME_DARK_BASE, _THEME_DEFAULT_BASE
 from superset.connectors.sqla import models
 from superset.daos.theme import ThemeDAO
 from superset.dashboards.excel_export.storage import is_background_export_available
+from superset.data_export.enqueue import is_full_export_enabled
 from superset.db_engine_specs import get_available_engine_specs
 from superset.db_engine_specs.gsheets import GSheetsEngineSpec
 from superset.extensions import cache_manager
@@ -621,6 +622,13 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     frontend_config = {k: _get_frontend_config_value(k) for k in FRONTEND_CONF_KEYS}
     frontend_config["EXCEL_EXPORT_STORAGE_CONFIGURED"] = (
         is_background_export_available()
+    )
+    # The uncapped-export actions are hidden unless the deployment can
+    # actually deliver one, so the flag alone never offers a dead menu item.
+    # A guest or anonymous session has no address to email the link to, and
+    # enqueueing refuses it, so the items would be dead for them too.
+    frontend_config["FULL_DATA_EXPORT_AVAILABLE"] = (
+        is_full_export_enabled() and user_id is not None
     )
 
     frontend_config.update(_soft_delete_conf())

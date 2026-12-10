@@ -998,6 +998,22 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
+    def bounds_rows(self) -> bool:
+        """
+        Whether the statement carries any row-limiting clause at all.
+
+        ``get_limit_value`` answers ``None`` both for a statement that bounds
+        nothing and for one whose bound it cannot read as a fixed count -- a
+        percentage, ``WITH TIES``, or an expression. A caller deciding whether
+        it is safe to remove Superset's cap has to tell those apart: removing
+        it from the second kind lets the query run unbounded.
+
+        Defaults to ``False`` for dialects with no parsed representation to
+        inspect; they refuse the removal itself instead (see
+        :meth:`remove_limit_value`).
+        """
+        return False
+
     def cap_limit_value(
         self,
         limit: int,
@@ -1015,6 +1031,16 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
     ) -> None:
         """
         Add a limit to the statement.
+        """
+        raise NotImplementedError()
+
+    def remove_limit_value(self) -> None:
+        """
+        Remove the statement's outer row limit, if it has one.
+
+        Only a limit this parser recognizes as a fixed row count is removed,
+        so a caller that needs an unbounded statement must confirm the result
+        with :meth:`get_limit_value` rather than assume one came back.
         """
         raise NotImplementedError()
 
@@ -3077,6 +3103,25 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         return False
 
+    def bounds_rows(self) -> bool:
+        """
+        Whether the statement carries any row-limiting clause at all.
+
+        Read off the parsed statement rather than its text, so a column named
+        `limit_amount` or the string `'LIMIT 5'` is not mistaken for one.
+        """
+        # `LIMIT n BY x` bounds each group, not the result set, and survives
+        # the cap removal because SQL Lab wraps the query.
+        if self._has_limit_by():
+            return False
+        return any(
+            (node := self._parsed.args.get(arg)) is not None
+            # `LIMIT ALL` parses as `Limit(expression=Var(ALL))` and
+            # `LIMIT NULL` as `Limit(expression=Null())`. Both bound nothing.
+            and not isinstance(node.args.get("expression"), (exp.Var, exp.Null))
+            for arg in ("limit", "fetch", "top")
+        )
+
     def get_limit_value(self) -> int | None:
         """
         Return a fixed outer `LIMIT`, `TOP`, or `FETCH` row count, if known.
@@ -3277,6 +3322,32 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             self._parsed = wrapper
         else:  # method == LimitMethod.FETCH_MANY
             pass
+
+    def remove_limit_value(self) -> None:
+        """
+        Drop the outer `LIMIT`/`TOP`/`FETCH` row count of the statement inplace.
+
+        This undoes a cap `set_limit_value()` applied with `FORCE_LIMIT` or
+        `WRAP_SQL`: the forced clause is removed, and a wrapped query is left
+        as the (unbounded) derived table it became. Clauses that are not a
+        fixed row count are left alone -- `PERCENT`, `WITH TIES`, a
+        ClickHouse `LIMIT ... BY`, and the Oracle `ROWNUM` filter `WRAP_ROWNUM`
+        produces -- because removing them would change what the query returns
+        rather than only how much of it. `get_limit_value()` still reports
+        those afterwards, which is how a caller that needs an unbounded
+        statement detects that it did not get one.
+
+        An `OFFSET` is kept: it selects *which* rows the query returns.
+        """
+        if not isinstance(self._parsed, exp.Query):
+            return
+        if self.get_limit_value() is None:
+            # Nothing removable: either unbounded already, or a clause whose
+            # row count this parser does not read as fixed.
+            return
+        if self._has_limit_by() or self._get_rownum_limit() is not None:
+            return
+        self._parsed.set("limit", None)
 
     def has_cte(self) -> bool:
         """

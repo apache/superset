@@ -34,6 +34,12 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+#, python-format
+msgid "%(count)s row"
+msgid_plural "%(count)s rows"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "%s chart has a cache timeout of 0, so its cached data never expires."
 msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
 msgstr[0] ""
@@ -58,13 +64,57 @@ msgstr ""
 msgid "2 (smoother)"
 msgstr ""
 
+msgid "All rows as Excel"
+msgstr ""
+
+msgid "All rows as .CSV"
+msgstr ""
+
+msgid "A full export of this data is already in progress."
+msgstr ""
+
+msgid ""
+"A full export is not available for this query: its row limit cannot be "
+"removed. Re-run it with a higher limit, or export it without the full "
+"option."
+msgstr ""
+
+msgid ""
+"A full export is not available for this query: its own row limit cannot "
+"be read. Re-run it with a higher limit, or export it without the full "
+"option."
+msgstr ""
+
+msgid ""
+"A full export is not available for this query: its SQL is templated, so "
+"the row limit it ends up with cannot be read. Write the query without "
+"Jinja, or export it without the full option."
+msgstr ""
+
+msgid ""
+"A full export is not available for a query with multiple statements. Run "
+"the statement whose results you want to export on its own, then export "
+"it."
+msgstr ""
+
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
+msgid ""
+"An uncapped export returns the query's own rows, so it is not available "
+"for a post-processed result. Export the chart's raw data instead."
+msgstr ""
+
+msgid "An uncapped export is not available for a semantic view."
 msgstr ""
 
 msgid "Box"
 msgstr ""
 
 msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgstr ""
+
+msgid "CSV"
 msgstr ""
 
 msgid "Cached %s, expires %s"
@@ -85,6 +135,10 @@ msgstr ""
 msgid "Distribution style"
 msgstr ""
 
+#, python-format
+msgid "Download %(format)s file"
+msgstr ""
+
 msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
 msgstr ""
 
@@ -94,8 +148,33 @@ msgstr ""
 msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
+msgid ""
+"Export every row this query returns. It runs in the background and you "
+"get an email with a download link."
+msgstr ""
+
+msgid "Export all rows to Excel (emailed link)"
+msgstr ""
+
+msgid "Export all rows to .CSV (emailed link)"
+msgstr ""
+
+msgid "Export all rows (emailed link)"
+msgstr ""
+
+msgid "Excel"
+msgstr ""
+
 #, python-format
 msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
+msgid "SQL Lab query"
+msgstr ""
+
+msgid ""
+"Preparing your full export. You will receive an email with a download "
+"link when it is ready."
 msgstr ""
 
 msgid "Show inner box"
@@ -103,6 +182,35 @@ msgstr ""
 
 #, python-format
 msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
+msgid "Uncapped data exports require a signed-in user."
+msgstr ""
+
+msgid ""
+"Uncapped data exports need background exports to be configured. Ask an "
+"administrator to set up export storage and a Celery worker."
+msgstr ""
+
+msgid "Uncapped data exports are not enabled on this server."
+msgstr ""
+
+#, python-format
+msgid "This file holds the rows the chart's query returns, without %(omitted)s."
+msgstr ""
+
+msgid ""
+"This file holds the rows the chart's query returns, one row per group, "
+"rather than the layout shown on screen."
+msgstr ""
+
+msgid "They are laid out one row per group."
+msgstr ""
+
+#, python-format
+msgid ""
+"The chart limits its query to %(limit)s rows, so that is what this file "
+"holds. Raise or clear the chart's row limit to export everything."
 msgstr ""
 
 msgid "Violin"
@@ -19520,6 +19628,14 @@ msgid "Your dashboard is too large to save: the serialized layout length is %s b
 msgstr ""
 
 #, python-format
+msgid "Your data export is ready: %(label)s"
+msgstr ""
+
+#, python-format
+msgid "Your data export could not be completed: %(label)s"
+msgstr ""
+
+#, python-format
 msgid "Your display control changes were not saved: %s"
 msgstr ""
 
@@ -19529,10 +19645,32 @@ msgstr ""
 msgid "Your export is being generated. Please, do not leave the page."
 msgstr ""
 
+#, python-format
+msgid "Your export is ready and downloading (%(rows)s rows)."
+msgstr ""
+
 msgid "Your export is ready and downloading."
 msgstr ""
 
+msgid ""
+"Your export is still running. You will receive an email with a download "
+"link when it is ready."
+msgstr ""
+
+msgid ""
+"Your export is ready but could not be downloaded here. Use the link in "
+"the email instead."
+msgstr ""
+
 msgid "Your export is taking longer than expected. Try again later."
+msgstr ""
+
+#, python-format
+msgid "Your export of \"%(label)s\" is ready, with %(rows)s."
+msgstr ""
+
+#, python-format
+msgid "Your export of \"%(label)s\" could not be completed."
 msgstr ""
 
 #, python-format
@@ -19833,6 +19971,9 @@ msgstr ""
 msgid "column"
 msgstr ""
 
+msgid "comparison series"
+msgstr ""
+
 #, python-format
 msgid "connecting to %(dbModelName)s"
 msgstr ""
@@ -19841,6 +19982,9 @@ msgid "containing"
 msgstr ""
 
 msgid "content type"
+msgstr ""
+
+msgid "contribution percentages"
 msgstr ""
 
 msgid "count"
@@ -19869,6 +20013,9 @@ msgid "css_template"
 msgstr ""
 
 msgid "cumsum"
+msgstr ""
+
+msgid "cumulative totals"
 msgstr ""
 
 msgid "dashboard"
@@ -20132,6 +20279,9 @@ msgstr ""
 msgid "ffill"
 msgstr ""
 
+msgid "filled-in time points"
+msgstr ""
+
 msgid "flat"
 msgstr ""
 
@@ -20139,6 +20289,9 @@ msgid "for a list of available helpers."
 msgstr ""
 
 msgid "for more information on how to structure your URI."
+msgstr ""
+
+msgid "forecast values"
 msgstr ""
 
 msgid "formatted"
@@ -20219,6 +20372,9 @@ msgid "is null"
 msgstr ""
 
 msgid "is true"
+msgstr ""
+
+msgid "its secondary queries"
 msgstr ""
 
 msgid "key a-z"
@@ -20365,6 +20521,9 @@ msgstr ""
 msgid "original"
 msgstr ""
 
+msgid "other values the chart computes after its query"
+msgstr ""
+
 msgid "overall"
 msgstr ""
 
@@ -20391,6 +20550,9 @@ msgid "pending"
 msgstr ""
 
 msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgstr ""
+
+msgid "period-over-period differences"
 msgstr ""
 
 msgid "permalink state not found"
@@ -20443,6 +20605,9 @@ msgstr ""
 msgid "random"
 msgstr ""
 
+msgid "rank columns"
+msgstr ""
+
 msgid "reboot"
 msgstr ""
 
@@ -20469,6 +20634,9 @@ msgid "restore zoom"
 msgstr ""
 
 msgid "right"
+msgstr ""
+
+msgid "rolling-window values"
 msgstr ""
 
 msgid "row"
@@ -20595,6 +20763,9 @@ msgid "theme"
 msgstr ""
 
 msgid "this dashboard is unavailable or you no longer have access."
+msgstr ""
+
+msgid "time-comparison series"
 msgstr ""
 
 msgid "timestamp"
