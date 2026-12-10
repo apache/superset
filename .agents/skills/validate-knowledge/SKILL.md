@@ -6,24 +6,23 @@ license: Apache-2.0
 
 # Validate knowledge
 
-**Input:** the pages or the change to check. For a code change, find the pages that cite each changed file with `rg -l '<changed path>' docs/developer_docs/knowledge` or `grep -rl '<changed path>' docs/developer_docs/knowledge` from the repository root. With no input, check every page under `docs/developer_docs/knowledge/`.
+**Input:** the pages or the change to check. For a code change, list the pages that cite the changed files with `python docs/scripts/check_knowledge_pages.py --changed <changed paths>` from the repository root. With no input, check every page under `docs/developer_docs/knowledge/`.
 
 **Output:** the structural problems, then the writing problems, then one verdict for each claim with its sources, then other findings, such as a second page on the same concept or a comment that contradicts the code. List any check you could not run.
 
 ## Structural checks
 
-Indexes and the glossary need only a `title` and working links. Check every other page against the format in `docs/developer_docs/knowledge/index.md`.
+Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, the `## Statement` and `## Rationale` headings, that each evidence path exists, and that each symbol resolves. `--help` prints the rule it uses to resolve a symbol. Report every error and warning it prints. A warning marks a TypeScript symbol the script could not find, so open that file and check the symbol yourself.
 
-1. The front matter has `title`, `status`, `scope`, and `evidence`, and `status` is one of the values listed in the index.
-2. A behavior note, which is a page with `status: implemented` in a domain or area folder, has a non-empty `supports` list. Each entry is the repository-relative path of an existing page under `docs/developer_docs/knowledge/principles/`. No other page has a `supports` field.
-3. Every principle, and every page with `status: accepted`, has a `discussion` field that holds the URL of the dev@ thread, GitHub Discussion, or SIP where it is discussed.
-4. A `superseded` page names an existing page other than itself in `superseded_by`.
-5. Each `evidence` entry has a `path` or a `url`. Each `path` exists, and each `symbol` is defined in its file. A `Class.method` symbol must be defined inside that class. For an entry with a `revision`, check the file at that revision with `git show <revision>:<path>`.
-6. The body has a `## Statement` section and a `## Rationale` section. A principle also has a `## Where the code upholds it` section.
-7. No domain or area folder holds more than 10 behavior notes.
-8. The page has the ASF license header.
-9. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
-10. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
+Indexes and the root glossary need only a `title` and working links. Then check what the script does not:
+
+1. A behavior note, which is a page with `status: implemented` in a domain or area folder, has a non-empty `supports` list. Each entry is the repository-relative path of an existing page under `docs/developer_docs/knowledge/principles/`. No other page has a `supports` field.
+2. Every principle, and every page with `status: accepted`, has a `discussion` field that holds the URL of the dev@ thread, GitHub Discussion, or SIP where it is discussed.
+3. A principle also has a `## Where the code upholds it` section.
+4. No domain or area folder holds more than 10 behavior notes.
+5. The page has the ASF license header.
+6. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
+7. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
 
 ## Writing checks
 
