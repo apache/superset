@@ -205,7 +205,12 @@ type AlertFormState = Partial<
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/;
+// The domain part accepts single-label domains (me@localmailserver) and
+// IPv4 literals (me@192.168.6.7) in addition to dotted domains; the local part
+// and the domain still require at least one character with no spaces, and the
+// domain must not start or end with a dot or hyphen.
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,

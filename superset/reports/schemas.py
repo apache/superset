@@ -183,7 +183,11 @@ class ValidatorConfigJSONSchema(Schema):
     threshold = fields.Float()
 
 
-EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+# Accepts single-label domains (me@localmailserver) and IPv4 literals
+# (me@192.168.6.7) in addition to dotted domains; the local part and the
+# domain still require at least one character with no spaces, and the domain
+# must not start or end with a dot or hyphen.
+EMAIL_REGEX = re.compile(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$")
 # A Slack channel id: C public, G private, D direct message.
 SLACK_CHANNEL_ID_REGEX = re.compile(r"^[CGD][A-Z0-9]{6,}$")
 
