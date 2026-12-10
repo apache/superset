@@ -35,10 +35,14 @@ from superset.utils import json
 from superset.utils.core import override_user
 
 
-def _context(datasource_id: int) -> str:
+def _context(datasource_id: int, *, force: bool = False) -> str:
     """Build a context with an explicit datasource identity."""
     return json.dumps(
-        {"datasource": {"id": datasource_id, "type": "table"}, "queries": []}
+        {
+            "datasource": {"id": datasource_id, "type": "table"},
+            "queries": [],
+            "force": force,
+        }
     )
 
 
@@ -93,7 +97,10 @@ def test_update_rejects_datasource_changed_after_validation(
     chart_id: int = chart.id
     second_id: int = second.id
     second_context: str = _context(second_id)
-    properties: dict[str, object] = {"query_context": chart.query_context}
+    properties: dict[str, object] = {
+        "query_context": _context(chart.datasource_id, force=True)
+    }
+    assert properties["query_context"] != chart.query_context
     if context_only:
         properties["query_context_generation"] = True
     else:
@@ -147,4 +154,48 @@ def test_repoint_without_query_context_clears_stored_context(
     stored: Slice = db.session.get(Slice, chart_id)
     assert stored.datasource_id == second_id
     assert stored.datasource_type == "table"
+    assert stored.query_context is None
+
+
+@pytest.mark.parametrize(
+    "explicit_clear", [False, True], ids=["omitted-context", "explicit-null"]
+)
+def test_repoint_clears_context_saved_after_loading_null(
+    chart_sources: tuple[Slice, SqlaTable], explicit_clear: bool
+) -> None:
+    """A clear must be written even when the command initially loaded NULL."""
+    if db.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite serializes writers; use PostgreSQL/MySQL for interleaving")
+    chart: Slice
+    second: SqlaTable
+    chart, second = chart_sources
+    chart.query_context = None
+    db.session.commit()
+    chart_id: int = chart.id
+    first_context: str = _context(chart.datasource_id)
+    second_id: int = second.id
+    properties: dict[str, object] = {
+        "datasource_id": second_id,
+        "datasource_type": "table",
+    }
+    if explicit_clear:
+        properties["query_context"] = None
+    command: UpdateChartCommand = UpdateChartCommand(chart_id, properties)
+
+    def validate_then_save_context() -> None:
+        """Save a valid context for the old source through another connection."""
+        UpdateChartCommand.validate(command)
+        connection: Connection
+        with db.engine.begin() as connection:
+            connection.execute(
+                sa.update(Slice.__table__)
+                .where(Slice.id == chart_id)
+                .values(query_context=first_context)
+            )
+
+    with patch.object(command, "validate", side_effect=validate_then_save_context):
+        command.run()
+    db.session.expire_all()
+    stored: Slice = db.session.get(Slice, chart_id)
+    assert stored.datasource_id == second_id
     assert stored.query_context is None

@@ -26,6 +26,7 @@ from marshmallow import ValidationError
 from sqlalchemy import Table
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import lazyload
+from sqlalchemy.orm.attributes import flag_modified
 
 from superset import security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
@@ -173,6 +174,15 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 if dashboard.id not in existing_dashboard_ids
             ]
             touch_dashboards(affected_dashboards)
+
+        if (
+            "query_context" in self._properties
+            and self._properties["query_context"] is None
+        ):
+            # A concurrent context save can replace a loaded NULL without changing
+            # the datasource. Include the clear even if the ORM saw no value change.
+            self._model.query_context = None
+            flag_modified(self._model, "query_context")
 
         return ChartDAO.update(self._model, self._properties)
 

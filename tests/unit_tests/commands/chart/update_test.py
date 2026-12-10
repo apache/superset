@@ -1078,16 +1078,32 @@ def test_update_clears_context_only_for_repoint_without_replacement(
     mocker: MockerFixture, properties: dict[str, Any], cleared: bool
 ) -> None:
     """Only an omitted context on a datasource change is implicitly cleared."""
-    chart: MagicMock = _editor_update_chart(mocker)
+    _editor_update_chart(mocker)
+    chart: Slice = Slice(
+        id=1,
+        datasource_id=42,
+        datasource_type="table",
+        is_managed_externally=False,
+        query_context=None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
     mocker.patch("superset.commands.chart.update.get_datasource_by_id")
     mocker.patch("superset.commands.chart.update.raise_for_chart_datasource_access")
     mocker.patch("superset.commands.chart.update.raise_for_saved_query_ownership")
     mocker.patch.object(g, "user", Mock(), create=True)
-    mocker.patch("superset.db.session.execute", return_value=Mock(rowcount=1))
+    execute: Mock = mocker.patch(
+        "superset.db.session.execute", return_value=Mock(rowcount=1)
+    )
     mocker.patch("superset.db.session.commit")
     update: Mock = mocker.patch("superset.commands.chart.update.ChartDAO.update")
     UpdateChartCommand(chart.id, properties).run()
     saved: dict[str, Any] = update.call_args.args[1]
+    if {"datasource_id", "datasource_type", "query_context"} & properties.keys():
+        execute.assert_called_once()
+    else:
+        execute.assert_not_called()
     if cleared:
         assert "query_context" in saved
         assert saved["query_context"] is None
