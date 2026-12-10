@@ -122,6 +122,23 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self.validate()
         assert self._model
 
+        if {
+            "query_context",
+            "datasource_id",
+            "datasource_type",
+        } & self._properties.keys():
+            loaded_datasource: dict[str, object] = {
+                "datasource_id": self._model.datasource_id,
+                "datasource_type": self._model.datasource_type,
+            }
+            # Hold the validated datasource stable through the ORM write and commit.
+            self._fence_values(loaded_datasource)
+            if "query_context" not in self._properties and any(
+                self._properties.get(key, value) != value
+                for key, value in loaded_datasource.items()
+            ):
+                self._properties["query_context"] = None
+
         # Update tags
         if (tags := self._properties.pop("tags", None)) is not None:
             update_tags(ObjectType.chart, self._model.id, self._model.tags, tags)
@@ -159,9 +176,8 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
 
         return ChartDAO.update(self._model, self._properties)
 
-    def _fence_expected_basis(self) -> None:
-        """Reject stale preparation and hold its write fence through commit."""
-        assert self._expected_basis is not None
+    def _fence_values(self, expected: dict[str, object]) -> None:
+        """Conditionally acquire the write fence without changing stored values."""
         table: Table = Slice.__table__
         # Core UPDATE avoids ORM history for the guard. Pin onupdate columns to
         # themselves so acquiring the fence does not change audit timestamps.
@@ -178,7 +194,7 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                         table.c.id == self._model_id,
                         *(
                             table.c[key].is_not_distinct_from(value)
-                            for key, value in asdict(self._expected_basis).items()
+                            for key, value in expected.items()
                         ),
                     )
                     .values(values)
@@ -186,6 +202,12 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             )
             if result.rowcount != 1:
                 raise ChartUpdateFailedError("Chart changed; reload before retrying.")
+
+    def _fence_expected_basis(self) -> None:
+        """Reject stale preparation and hold its write fence through commit."""
+        assert self._expected_basis is not None
+        self._fence_values(asdict(self._expected_basis))
+        with db.session.no_autoflush:
             # The locking read also escapes MySQL REPEATABLE READ snapshots.
             # Keep a strong reference until the command's normal ORM mutation.
             self._model = (
