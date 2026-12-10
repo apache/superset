@@ -28,9 +28,7 @@ import {
   useMemo,
 } from 'react';
 
-import { useDispatch, useSelector } from 'react-redux';
-import type { AnyAction } from 'redux';
-import type { ThunkDispatch } from 'redux-thunk';
+import { useSelector } from 'react-redux';
 import {
   DataMaskStateWithId,
   DataMaskWithId,
@@ -60,7 +58,7 @@ import { URL_PARAMS } from 'src/constants';
 import { applicationRoot } from 'src/utils/getBootstrapData';
 import { getUrlParam } from 'src/utils/urlUtils';
 import { useTabId } from 'src/hooks/useTabId';
-import { useAppSelector } from 'src/views/store';
+import { useAppDispatch, useAppSelector } from 'src/views/store';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CHANGE_DASHBOARD_FILTER } from 'src/logger/LogUtils';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
@@ -76,6 +74,7 @@ import {
   clearedCustomizationTarget,
   getAppliedFilterLogPayload,
   getFiltersToApply,
+  isRequiredFirst,
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
@@ -255,7 +254,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       ) as DataMaskStateWithId,
     [dataMaskApplied, hiddenCustomizationIds],
   );
-  const dispatch = useDispatch<ThunkDispatch<RootState, null, AnyAction>>();
+  const dispatch = useAppDispatch();
   const [updateKey, setUpdateKey] = useState(0);
   const tabId = useTabId();
   const filters = useFilters();
@@ -369,7 +368,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
           dataMask.filterState?.value !== undefined &&
-          ((isFirstTimeInitialization && filter.requiredFirst) ||
+          ((isFirstTimeInitialization && isRequiredFirst(filter)) ||
             needsAutoApply);
 
         if (shouldDispatch) {

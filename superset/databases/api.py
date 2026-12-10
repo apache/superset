@@ -39,7 +39,7 @@ from flask_appbuilder.api.schemas import get_list_schema
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import NoSuchTableError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
 
 from superset import event_logger
 from superset.commands.database.create import CreateDatabaseCommand
@@ -95,6 +95,7 @@ from superset.commands.importers.v1.utils import (
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.database import DatabaseDAO
 from superset.databases.decorators import check_table_access
+from superset.databases.error_provenance import is_database_engine_error
 from superset.databases.filters import (
     DatabaseFilter,
     DatabaseOAuth2TokensUserFilter,
@@ -151,6 +152,7 @@ from superset.superset_typing import FlaskResponse
 from superset.utils.core import (
     error_msg_from_exception,
     get_username,
+    parse_boolean_string,
     parse_js_uri_path_item,
     send_export_zip,
     write_zip_entry,
@@ -863,9 +865,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 catalogs,
             )
             return self.response(200, result=list(catalogs))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list catalogs", pk, exc_info=True
+            )
             return self.response(
-                500,
+                422,
                 message="There was an error connecting to the database",
             )
         except OAuth2RedirectError:
@@ -894,7 +901,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.schemas",
         log_to_statsd=False,
     )
-    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:
+    def schemas(self, pk: int, **kwargs: Any) -> FlaskResponse:  # noqa: C901
         """Get all schemas from a database.
         ---
         get:
@@ -924,6 +931,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
         """
@@ -961,14 +970,32 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         ],
                     )
             return self.response(200, result=list(schemas))
-        except OperationalError:
+        except DBAPIError as ex:
+            if not is_database_engine_error(ex):
+                raise
+            logger.warning(
+                "Error connecting to database %s to list schemas", pk, exc_info=True
+            )
             return self.response(
-                500, message="There was an error connecting to the database"
+                422, message="There was an error connecting to the database"
             )
         except OAuth2RedirectError:
             raise
         except SupersetException as ex:
             return self.response(ex.status, message=ex.message)
+        except sshtunnel.BaseSSHTunnelForwarderError:
+            # let the app-level handler return its structured 400
+            raise
+        except Exception as ex:
+            # Driver-specific connection failures (e.g. a MongoDB auth or TLS
+            # error) aren't SQLAlchemy OperationalErrors and would otherwise
+            # escape as an unhandled 500. They're a customer-config problem,
+            # not a Superset bug, so report them as a 4xx with a warning.
+            logger.warning("Unexpected error fetching schemas", exc_info=True)
+            return json_error_response(
+                database.db_engine_spec.extract_errors(ex),
+                status=422,
+            )
 
     @expose("/<int:pk>/tables/")
     @protect()
@@ -1831,6 +1858,11 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                         (e.g., `{"databases/MyDatabase.yaml":
                         {"$.credentials_info.private_key": "actual_key"}}`).
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Database import result
@@ -1841,6 +1873,13 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1863,6 +1902,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
@@ -1874,13 +1916,14 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
         command.run()
-        return self.response(200, message="OK")
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/upload_metadata/", methods=("POST",))
     @protect()
