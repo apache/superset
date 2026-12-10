@@ -419,6 +419,7 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         fetched_objects = rv.json["result"]
         assert len(fetched_objects) == 1
         assert fetched_objects[0]["id"] == dashboard_id
+        assert "viewers" in fetched_objects[0]
         # clean up tagged object
         tagged_objects.delete()
 
