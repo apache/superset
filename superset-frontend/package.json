@@ -362,6 +362,7 @@
       "undici": "^7.30.2"
     },
     "core-js": "^3.38.1",
+    "css-what": "^8.1.0",
     "fast-xml-parser": "^5.8.0",
     "glob": "^14.0.2",
     "minimatch": "^11.0.1",
