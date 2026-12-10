@@ -334,7 +334,8 @@ export default function useSemanticLayerConnect({
       setCreated(null);
       setSaveError(null);
       lastFormDataRef.current = null;
-      initialTypeHandledRef.current = false;
+      // A deep-linked provider opens once per opening of the modal.
+      if (!show) initialTypeHandledRef.current = false;
       setStep('type');
       setName('');
       setSelectedType(null);
@@ -417,8 +418,12 @@ export default function useSemanticLayerConnect({
     fetchConfigSchema(typeId);
   };
 
+  // Once per opening, and only while enabled: a host may disable the hook
+  // while another flow is on screen.
   useEffect(() => {
     if (
+      !show ||
+      !enabled ||
       !initialType ||
       isEditMode ||
       typeStatus !== 'success' ||

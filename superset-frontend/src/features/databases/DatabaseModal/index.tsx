@@ -787,11 +787,13 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
   const isSharedPicker =
     kind === 'connection' && offersDatabases && offersSemanticLayers;
   const connectsSemanticLayers = isSemanticLayer || isSharedPicker;
-  // A database engine opened directly skips the picker until Back.
-  const [engineShortcut, setEngineShortcut] = useState(!!dbEngine);
+  // A database engine opened directly skips the picker until Back. Derived
+  // during render, so the first render of an opening already knows it.
+  const [leftEngineShortcut, setLeftEngineShortcut] = useState(false);
   useEffect(() => {
-    if (show) setEngineShortcut(!!dbEngine);
-  }, [show, dbEngine]);
+    if (!show) setLeftEngineShortcut(false);
+  }, [show]);
+  const engineShortcut = !!dbEngine && !leftEngineShortcut;
   const [db, setDB] = useReducer<
     Reducer<Partial<DatabaseObject> | null, DBReducerActionType>
   >(dbReducer, null);
@@ -1629,7 +1631,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
     }
     setDB({ type: ActionType.Reset });
     setFileList([]);
-    setEngineShortcut(false);
+    setLeftEngineShortcut(true);
   };
 
   const handleDisableOnImport = () => {
