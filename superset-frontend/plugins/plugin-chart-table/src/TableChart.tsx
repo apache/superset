@@ -362,6 +362,10 @@ function getTimeRangeFromGranularity(
   switch (granularity) {
     case TimeGranularity.SECOND:
       return [startTime, new Date(time + MS_IN_SECOND)];
+    case TimeGranularity.FIVE_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 5)];
+    case TimeGranularity.THIRTY_SECONDS:
+      return [startTime, new Date(time + MS_IN_SECOND * 30)];
     case TimeGranularity.MINUTE:
       return [startTime, new Date(time + MS_IN_MINUTE)];
     case TimeGranularity.FIVE_MINUTES:
@@ -370,8 +374,11 @@ function getTimeRangeFromGranularity(
       return [startTime, new Date(time + MS_IN_MINUTE * 10)];
     case TimeGranularity.FIFTEEN_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 15)];
+    case TimeGranularity.HALF_HOUR:
     case TimeGranularity.THIRTY_MINUTES:
       return [startTime, new Date(time + MS_IN_MINUTE * 30)];
+    case TimeGranularity.SIX_HOURS:
+      return [startTime, new Date(time + MS_IN_HOUR * 6)];
     case TimeGranularity.HOUR:
       return [startTime, new Date(time + MS_IN_HOUR)];
     case TimeGranularity.DAY:
@@ -390,6 +397,7 @@ function getTimeRangeFromGranularity(
       ];
     case TimeGranularity.MONTH:
       return [startTime, new Date(Date.UTC(year, month + 1, 1))];
+    case TimeGranularity.QUARTER_YEAR:
     case TimeGranularity.QUARTER:
       return [
         startTime,
