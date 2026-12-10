@@ -28,7 +28,9 @@ which is fixed when the first capture runs.
 
 from __future__ import annotations
 
+import functools
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -78,6 +80,18 @@ def png_preview_enabled() -> bool:
 
 def capture_timeout_seconds() -> float:
     return float(_config("MCP_PNG_PREVIEW_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
+
+
+def capture_budget(timeout: float, remaining: float | None) -> float:
+    """Fit a capture's timeout inside the enclosing tool call's deadline.
+
+    Part of what remains (at most a second) is kept back to kill the browser and
+    reply, so the caller gets the capture's own Timeout error and the browser is
+    gone before the tool call's deadline. Zero or less means no time is left.
+    """
+    if remaining is None:
+        return timeout
+    return min(timeout, remaining - min(1.0, max(remaining, 0.0) * 0.2))
 
 
 def max_concurrent_captures() -> int:
@@ -264,10 +278,10 @@ def reset_state_for_tests() -> None:
 
 
 class CaptureHandle:
-    """Identifies the processes one capture started so they can be killed.
+    """Owns the processes one capture started so they can be killed.
 
     ``kill`` is safe from any thread, may run before the browser exists (the
-    browser is then killed as soon as it registers), and is idempotent.
+    driver is then killed as soon as it is spawned), and is idempotent.
     """
 
     def __init__(self) -> None:
@@ -278,6 +292,11 @@ class CaptureHandle:
     @property
     def killed(self) -> bool:
         return self._killed
+
+    @property
+    def owns_processes(self) -> bool:
+        with self._lock:
+            return bool(self._roots)
 
     def register(self, roots: list[psutil.Process]) -> None:
         with self._lock:
@@ -294,31 +313,119 @@ class CaptureHandle:
 
     @staticmethod
     def _terminate(roots: list[psutil.Process]) -> None:
-        victims: list[psutil.Process] = []
+        descendants: list[psutil.Process] = []
         for root in roots:
             try:
-                victims.extend(root.children(recursive=True))
+                descendants.extend(root.children(recursive=True))
             except psutil.Error:
                 pass
-            victims.append(root)
-        for victim in victims:
+        for victim in [*descendants, *roots]:
             try:
                 victim.kill()
             except psutil.Error:
                 pass
+        if descendants:
+            # The roots are this process's children and are reaped by whoever
+            # spawned them (Playwright, or Popen). Their descendants are not.
+            threading.Thread(
+                target=_reap_orphans,
+                args=(descendants, {root.pid for root in roots}),
+                name="mcp-png-reaper",
+                daemon=True,
+            ).start()
 
 
-# Process discovery diffs this process's children around the browser launch, so
-# launches are serialized: the new child is then unambiguously this capture's.
-_launch_lock = threading.Lock()
+def _reap_orphans(
+    victims: list[psutil.Process],
+    roots: set[int],
+    timeout: float = KILL_GRACE_SECONDS,
+) -> None:
+    """Collect killed descendants that the kernel re-parented to this process.
+
+    A killed browser's descendants are re-parented to the nearest child
+    subreaper, normally the container's PID 1. When this process is that
+    reaper (for example the MCP server running as PID 1 without an init),
+    nothing else would ever wait on them and they would stay zombies. A
+    descendant re-parented to any other process is left to that process.
+    """
+    me = os.getpid()
+    tree = roots | {victim.pid for victim in victims}
+    pending = {victim.pid: victim for victim in victims}
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        for pid, victim in list(pending.items()):
+            try:
+                # is_running() is False once the pid belongs to another
+                # process, so a reused pid is never waited on.
+                parent = victim.ppid() if victim.is_running() else None
+            except psutil.Error:
+                parent = None
+            if parent == me:
+                try:
+                    if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                        del pending[pid]
+                except ChildProcessError:
+                    del pending[pid]
+            elif parent is None or parent not in tree:
+                # Gone, or another reaper's responsibility.
+                del pending[pid]
+            # Otherwise its parent in the tree is still dying: retry.
+        if pending:
+            time.sleep(0.02)
+
+
+# Which capture is starting a Playwright driver on this thread. Playwright's
+# sync API spawns the driver on the calling thread (inside its own greenlet), so
+# a thread-local reaches the spawn without touching other threads.
+_spawn_owner = threading.local()
+_spawn_hook_lock = threading.Lock()
+
+
+def _driver_transport() -> Any:
+    """Playwright's driver transport, whose ``connect`` spawns the driver."""
+    try:
+        from playwright._impl.transport import PipeTransport
+    except ImportError:  # Playwright releases before the module was renamed
+        from playwright._impl._transport import PipeTransport
+
+    return PipeTransport
+
+
+def _own_driver_spawns(transport: Any) -> None:
+    """Hand each driver process to the capture whose thread spawned it.
+
+    The driver is the root of the browser's process tree. Recording its exact
+    pid when it is spawned, before the protocol handshake, means a driver that
+    hangs in the handshake is still killable, and no other thread's subprocess
+    is ever mistaken for it. Playwright use outside a capture is unaffected.
+    """
+    with _spawn_hook_lock:
+        original = transport.connect
+        if getattr(original, "_mcp_png_owned", False):
+            return
+
+        @functools.wraps(original)
+        async def connect(self: Any) -> None:
+            await original(self)
+            handle: CaptureHandle | None = getattr(_spawn_owner, "handle", None)
+            # Without a pid the capture stays unowned and is then refused.
+            pid = getattr(getattr(self, "_proc", None), "pid", None)
+            if handle is not None and isinstance(pid, int):
+                try:
+                    handle.register([psutil.Process(pid)])
+                except psutil.NoSuchProcess:
+                    pass
+
+        connect._mcp_png_owned = True  # type: ignore[attr-defined]
+        transport.connect = connect
 
 
 class TrackedBrowserManager(_PlaywrightBrowserManager):
     """Per-capture browser manager whose browser a ``CaptureHandle`` can kill.
 
-    The only addition to the shared manager's behavior is recording the
-    Playwright driver process (the root of the browser's process tree) that the
-    launch starts.
+    The only addition to the shared manager's behavior is owning the Playwright
+    driver process (the root of the browser's process tree) from the moment it
+    is spawned.
     """
 
     def __init__(self, handle: CaptureHandle) -> None:
@@ -326,28 +433,21 @@ class TrackedBrowserManager(_PlaywrightBrowserManager):
         self._handle = handle
 
     def _start_playwright(self) -> Any:
-        """Register the driver before Chromium launch can block on it."""
-        me = psutil.Process()
-        before = {child.pid for child in me.children()}
+        _own_driver_spawns(_driver_transport())
+        _spawn_owner.handle = self._handle
         try:
-            return super()._start_playwright()
+            playwright = super()._start_playwright()
         finally:
-            self._handle.register(
-                [child for child in me.children() if child.pid not in before]
-            )
-
-    def _launch(self, browser_args: list[str]) -> Any:
-        return super().get_browser(browser_args)
-
-    def get_browser(self, browser_args: list[str]) -> Any:
-        me = psutil.Process()
-        with _launch_lock:
-            before = {child.pid for child in me.children()}
+            _spawn_owner.handle = None
+        if not self._handle.owns_processes:
+            # Without the driver's pid the hard timeout could not stop this
+            # capture, so refuse to run it rather than risk a stuck browser.
             try:
-                return self._launch(browser_args)
-            finally:
-                # Register even when the launch failed part-way: a driver that
-                # started must still be reaped.
-                self._handle.register(
-                    [child for child in me.children() if child.pid not in before]
-                )
+                playwright.stop()
+            except Exception:  # noqa: BLE001
+                logger.debug("Stopping an unowned Playwright driver failed")
+            raise RuntimeError(
+                "Could not identify the Playwright driver process; this "
+                "Playwright version is not supported by the MCP PNG preview."
+            )
+        return playwright

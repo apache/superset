@@ -1236,6 +1236,32 @@ class PreviewFormatGenerator:
         return strategy.generate()
 
 
+def _nothing_to_forget() -> None:
+    """Stand-in unregistration when a render is not inside an MCP tool call."""
+
+
+def _bind_to_tool_call(
+    handle: png_capture.CaptureHandle | None, timeout: float | None
+) -> tuple[float | None, Callable[[], None], bool]:
+    """Tie a capture to the MCP tool call it runs in, if any.
+
+    Returns the timeout cut to end before the call's deadline, the function
+    that unregisters the kill-on-abandonment hook, and whether the call has
+    already ended (so the capture must not start).
+    """
+    from superset.mcp_service.worker import active_call
+
+    if (call := active_call()) is None:
+        return timeout, _nothing_to_forget, False
+    if timeout is not None:
+        timeout = png_capture.capture_budget(timeout, call.remaining())
+    forget = _nothing_to_forget if handle is None else call.on_abandon(handle.kill)
+    ended = (handle is not None and handle.killed) or (
+        timeout is not None and timeout <= 0
+    )
+    return timeout, forget, ended
+
+
 async def _run_png_render(
     render: Callable[[], PNGPreview | ChartError],
     *,
@@ -1251,19 +1277,36 @@ async def _run_png_render(
     if it never started), never earlier, so a slot is not freed while a browser
     still runs.
 
+    Inside an MCP tool call this coroutine is not cancelled when the caller
+    disconnects or the call's deadline passes: the call is abandoned instead,
+    so abandonment kills the browser too, and the timeout is cut to end before
+    the call's deadline.
+
     Chart-level access denials raised inside render() surface as Forbidden,
     not as a rendering failure. Browser errors may contain URLs or page data,
     so those stay server-side.
     """
+    timeout, forget, call_ended = _bind_to_tool_call(handle, timeout)
+
+    def finished() -> None:
+        # Abandonment can still kill the browser until the worker has exited.
+        forget()
+        if on_done:
+            on_done()
+
+    if call_ended:
+        finished()
+        return ChartError(
+            error="PNG chart rendering was not started: the tool call has ended.",
+            error_type="Cancelled",
+        )
     context = copy_context()
     try:
         worker = png_capture.get_executor().submit(context.run, render)
     except BaseException:
-        if on_done:
-            on_done()
+        finished()
         raise
-    if on_done:
-        worker.add_done_callback(lambda _: on_done())
+    worker.add_done_callback(lambda _: finished())
     waiting = asyncio.wrap_future(worker)
     try:
         done, _ = await asyncio.wait({waiting}, timeout=timeout)
@@ -1297,7 +1340,7 @@ async def _stop_timed_out_capture(
             logger.error("PNG capture worker did not exit after its browser was killed")
     return ChartError(
         error=(
-            f"PNG chart rendering timed out after {timeout:g} seconds and was "
+            f"PNG chart rendering timed out after {timeout:.3g} seconds and was "
             "stopped. Try a smaller chart or viewport, or another preview format."
         ),
         error_type="Timeout",

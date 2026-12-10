@@ -839,7 +839,7 @@ Operational limits, all in `superset_config.py`:
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `MCP_PNG_PREVIEW_ENABLED` | `False` | Kill switch. |
-| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Hard budget per capture. On expiry, or when the client cancels, the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. |
+| `MCP_PNG_PREVIEW_TIMEOUT_SECONDS` | `60` | Hard budget per capture, cut to end before the tool call's own deadline. On expiry the capture's browser processes are killed, the worker is freed at once, and the caller gets a `Timeout` error. A client cancellation or an expired tool call also kills them. |
 | `MCP_PNG_PREVIEW_MAX_CONCURRENT` | `2` | Captures running at once per MCP process (also the pool size, read when the first capture runs). There is no queue: a request over the cap returns `ServerBusy` immediately. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER` | `10` | Admitted captures per user per window; the next returns `RateLimited` with a retry hint. `0` disables. |
 | `MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window for the per-user limit. |
@@ -848,6 +848,15 @@ The concurrency cap and the rate limit are counted per MCP process, so with
 several replicas the effective limits are multiplied by the replica count. Each
 capture is a full Chromium: size `MCP_PNG_PREVIEW_MAX_CONCURRENT` to the host's
 memory.
+
+A capture owns the Playwright driver process it spawns, the root of its
+browser's process tree, from the moment the driver starts, so a driver or
+browser that hangs while starting is still killed; no other process is touched.
+If that driver cannot be identified (an unsupported Playwright version), the
+capture is refused instead of run without its hard timeout. Killed browser
+processes are re-parented to the container's PID 1. When the MCP process is
+PID 1 it reaps them itself; under any other PID 1, that process must reap
+orphans (for example `docker run --init`, or tini), or they stay as zombies.
 
 PNG responses have a separate serialized byte ceiling,
 `MCP_RESPONSE_SIZE_CONFIG["png_max_bytes"]` (default: 1,000,000 bytes),

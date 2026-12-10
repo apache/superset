@@ -33,10 +33,11 @@ from contextlib import contextmanager
 from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import create_autospec, MagicMock, patch
+from unittest.mock import create_autospec, MagicMock, Mock, patch
 
 import psutil
 import pytest
+from fastmcp.exceptions import ToolError
 from flask import g
 from PIL import Image
 
@@ -97,13 +98,85 @@ def capture_environment(
         yield
 
 
-class ChromiumStandIn(png_capture.TrackedBrowserManager):
-    """Per-capture manager whose launch starts a real child process.
+# A "driver" that never answers: it runs until it is killed.
+DRIVER_SLEEPS = "import time; time.sleep(120)"
+# A driver that starts its own child (as the driver starts Chromium) and reports
+# the child's pid on stdout.
+DRIVER_WITH_CHILD = (
+    "import subprocess, sys, time; "
+    "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+    "print(c.pid, flush=True); time.sleep(120)"
+)
+# The production driver transport, before this module's fixture replaces it.
+REAL_DRIVER_TRANSPORT = getattr(png_capture, "_driver_transport", None)
 
-    ``_launch`` plays Playwright's role: it starts a "browser" process and
-    returns. ``block`` then plays a capture that is hung inside Playwright: it
-    returns only when that process is gone, as Playwright's calls do when the
-    browser dies.
+
+class FakeDriverTransport:
+    """Plays Playwright's PipeTransport: ``connect`` spawns the driver process."""
+
+    script = DRIVER_SLEEPS
+    spawned: list[subprocess.Popen[bytes]] = []
+
+    async def connect(self) -> None:
+        self._proc = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", self.script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        FakeDriverTransport.spawned.append(self._proc)
+
+
+class FakeSyncPlaywright:
+    """Plays ``sync_playwright()``: start() spawns the driver, then handshakes.
+
+    ``handshake`` plays the protocol handshake with the spawned driver and
+    ``launch`` plays ``chromium.launch``; both default to returning at once.
+    """
+
+    def __init__(
+        self,
+        handshake: Callable[[subprocess.Popen[bytes]], None] | None = None,
+        launch: Callable[..., Any] | None = None,
+    ) -> None:
+        self._handshake = handshake
+        self._launch = launch
+
+    def start(self) -> Any:
+        transport = FakeDriverTransport()
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(transport.connect())
+        finally:
+            loop.close()
+        if self._handshake is not None:
+            self._handshake(transport._proc)
+        playwright = MagicMock()
+        playwright.driver = transport._proc
+        if self._launch is not None:
+            playwright.chromium.launch.side_effect = self._launch
+        return playwright
+
+
+def use_playwright(**fake: Any) -> Any:
+    return patch(
+        "superset.utils.webdriver.sync_playwright", lambda: FakeSyncPlaywright(**fake)
+    )
+
+
+def driver_hangs_in_handshake(driver: subprocess.Popen[bytes]) -> None:
+    """Block like Playwright's handshake does until the driver answers or dies."""
+    assert driver.stdout is not None
+    if not driver.stdout.readline():
+        raise RuntimeError("Connection closed while reading from the driver")
+
+
+class ChromiumStandIn(png_capture.TrackedBrowserManager):
+    """Per-capture manager whose "browser" is the fake driver process.
+
+    The real launch path runs unchanged against ``FakeSyncPlaywright``.
+    ``block`` then plays a capture that is hung inside Playwright: it returns
+    only when that process is gone, as Playwright's calls do when the browser
+    dies.
     """
 
     instances: list["ChromiumStandIn"] = []
@@ -114,14 +187,16 @@ class ChromiumStandIn(png_capture.TrackedBrowserManager):
         self.cleaned_up = False
         ChromiumStandIn.instances.append(self)
 
-    def _launch(self, browser_args: list[str]) -> Any:
-        self.process = subprocess.Popen(  # noqa: S603
-            [sys.executable, "-c", "import time; time.sleep(120)"]
-        )
-        return MagicMock()
+    def get_browser(self, browser_args: list[str]) -> Any:
+        browser = super().get_browser(browser_args)
+        self.process = self._playwright.driver
+        return browser
 
     def _cleanup(self) -> None:
+        # The real cleanup also drops the capture thread's greenlet, which must
+        # not be left for the main thread to collect.
         self.cleaned_up = True
+        super()._cleanup()
 
     def block(self) -> None:
         assert self.process is not None
@@ -130,13 +205,23 @@ class ChromiumStandIn(png_capture.TrackedBrowserManager):
 
 
 @pytest.fixture(autouse=True)
-def _reap_stand_ins() -> Iterator[None]:
+def _fake_playwright() -> Iterator[None]:
     ChromiumStandIn.instances.clear()
-    yield
-    for stand_in in ChromiumStandIn.instances:
-        if stand_in.process is not None and stand_in.process.poll() is None:
-            stand_in.process.kill()
-            stand_in.process.wait()
+    FakeDriverTransport.spawned.clear()
+    with (
+        use_playwright(),
+        patch.object(
+            png_capture,
+            "_driver_transport",
+            return_value=FakeDriverTransport,
+            create=True,
+        ),
+    ):
+        yield
+    for process in FakeDriverTransport.spawned:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
 
 
 def hang_in_browser(manager: Any) -> bytes | None:
@@ -235,28 +320,17 @@ async def test_timeout_kills_the_whole_browser_tree(png_preview_enabled: Any) ->
     g.user = SimpleNamespace(id=11)
     grandchildren: list[int] = []
 
-    class WithChild(ChromiumStandIn):
-        def _launch(self, browser_args: list[str]) -> Any:
-            self.process = subprocess.Popen(  # noqa: S603
-                [
-                    sys.executable,
-                    "-c",
-                    "import subprocess, sys, time; "
-                    "c = subprocess.Popen([sys.executable, '-c', "
-                    "'import time; time.sleep(120)']); "
-                    "print(c.pid, flush=True); time.sleep(120)",
-                ],
-                stdout=subprocess.PIPE,
-            )
-            assert self.process.stdout is not None
-            grandchildren.append(int(self.process.stdout.readline()))
-            return MagicMock()
+    def handshake(driver: subprocess.Popen[bytes]) -> None:
+        assert driver.stdout is not None
+        grandchildren.append(int(driver.stdout.readline()))
 
     with (
         patch.dict(
             png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 0.5}
         ),
-        capture_environment(hang_in_browser, browser_manager=WithChild),
+        patch.object(FakeDriverTransport, "script", DRIVER_WITH_CHILD),
+        use_playwright(handshake=handshake),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
     ):
         result = await module._generate_png_preview(104, request())
     assert result.error_type == "Timeout"
@@ -503,43 +577,372 @@ async def test_timeout_kills_driver_while_chromium_launch_is_blocked(
 ) -> None:
     """Track the driver before launch returns, not after the capture has hung."""
     g.user = SimpleNamespace(id=11)
-    processes: list[subprocess.Popen[bytes]] = []
-    playwright = MagicMock()
-
-    def start() -> Any:
-        process = subprocess.Popen(  # noqa: S603
-            [sys.executable, "-c", "import time; time.sleep(120)"]
-        )
-        processes.append(process)
-        return playwright
 
     def launch(**kwargs: Any) -> None:
-        processes[0].wait()
+        FakeDriverTransport.spawned[0].wait()
         raise RuntimeError("browser launch interrupted")
 
     def capture(manager: Any) -> bytes | None:
         manager.get_browser([])
         return None
 
-    playwright.chromium.launch.side_effect = launch
+    with (
+        patch.dict(
+            png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 0.5}
+        ),
+        use_playwright(launch=launch),
+        capture_environment(capture, browser_manager=png_capture.TrackedBrowserManager),
+    ):
+        result = await module._generate_png_preview(104, request())
+        assert result.error_type == "Timeout"
+        assert FakeDriverTransport.spawned
+        assert FakeDriverTransport.spawned[0].poll() is not None
+        await wait_until(lambda: png_capture.admission._active == 0)
+
+
+async def preview_through_auth_hook() -> Any:
+    """The production tool wrapper: a shielded worker with its own deadline."""
+    from superset.mcp_service.auth import mcp_auth_hook
+
+    async def preview() -> Any:
+        return await module._generate_png_preview(104, request())
+
+    with patch(
+        "superset.mcp_service.auth.get_user_from_request",
+        return_value=Mock(id=11, username="png-user", is_active=True),
+    ):
+        return await mcp_auth_hook(preview)()
+
+
+async def first_browser() -> subprocess.Popen[bytes]:
+    await wait_until(
+        lambda: bool(ChromiumStandIn.instances)
+        and ChromiumStandIn.instances[0].process is not None
+    )
+    process = ChromiumStandIn.instances[0].process
+    assert process is not None
+    return process
+
+
+@pytest.mark.asyncio
+async def test_client_cancel_through_the_tool_wrapper_kills_the_browser(
+    png_preview_enabled: Any,
+) -> None:
+    """Cancelling the shielded tool call must still reach the capture."""
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 30},
+        ),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+    ):
+        task = asyncio.create_task(preview_through_auth_hook())
+        process = await first_browser()
+        assert process.poll() is None
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await wait_until(lambda: process.poll() is not None)
+        await wait_until(lambda: png_capture.admission._active == 0)
+
+
+@pytest.mark.asyncio
+async def test_tool_deadline_shorter_than_capture_timeout_kills_the_browser(
+    png_preview_enabled: Any,
+) -> None:
+    """The tool call's own deadline bounds the capture, not only the PNG timeout."""
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 0.3},
+        ),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+    ):
+        try:
+            outcome: Any = await preview_through_auth_hook()
+        except (ToolError, TimeoutError) as ex:
+            # The tool deadline and the capture's own timeout end together; the
+            # worker reports whichever it sees first.
+            outcome = ex
+        process = await first_browser()
+        await wait_until(lambda: process.poll() is not None)
+        await wait_until(lambda: png_capture.admission._active == 0)
+    assert isinstance(outcome, Exception) or outcome.error_type == "Timeout"
+
+
+@pytest.mark.asyncio
+async def test_capture_timeout_is_cut_to_fit_the_tool_deadline(
+    png_preview_enabled: Any,
+) -> None:
+    """The caller gets the PNG Timeout error, sent before the tool deadline."""
+    with (
+        patch.dict(
+            png_preview_enabled.config,
+            {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 30, "SQLLAB_TIMEOUT": 2},
+        ),
+        capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
+    ):
+        started = time.monotonic()
+        result = await preview_through_auth_hook()
+        elapsed = time.monotonic() - started
+        process = await first_browser()
+        assert isinstance(result, ChartError)
+        assert result.error_type == "Timeout"
+        assert elapsed < 2
+        await wait_until(lambda: process.poll() is not None)
+
+
+@pytest.mark.asyncio
+async def test_capture_is_not_started_for_an_abandoned_tool_call(
+    png_preview_enabled: Any,
+) -> None:
+    """A call abandoned before the capture runs must not launch a browser."""
+    from superset.mcp_service.worker import _active_call, _get_pool, WorkerCall
+
+    g.user = SimpleNamespace(id=11)
+    launched: list[Any] = []
+
+    def capture(manager: Any) -> bytes | None:
+        launched.append(manager)
+        return PNG.getvalue()
+
+    call = WorkerCall(png_preview_enabled, _get_pool(png_preview_enabled), 30)
+    call.abandon()
+    token = _active_call.set(call)
+    try:
+        with capture_environment(capture):
+            result = await module._generate_png_preview(104, request())
+    finally:
+        _active_call.reset(token)
+    assert isinstance(result, ChartError)
+    assert result.error_type == "Cancelled"
+    assert not launched
+    assert png_capture.admission._active == 0
+
+
+@pytest.mark.asyncio
+async def test_killing_a_capture_spares_another_threads_subprocess(
+    png_preview_enabled: Any,
+) -> None:
+    """Only the driver this capture spawned is owned, not every new child."""
+    g.user = SimpleNamespace(id=11)
+    unrelated: list[subprocess.Popen[bytes]] = []
+
+    def launch(**kwargs: Any) -> Any:
+        # Another thread starts its own subprocess while this capture launches.
+        thread = threading.Thread(
+            target=lambda: unrelated.append(
+                subprocess.Popen([sys.executable, "-c", DRIVER_SLEEPS])  # noqa: S603
+            )
+        )
+        thread.start()
+        thread.join()
+        return MagicMock()
+
     try:
         with (
             patch.dict(
                 png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 0.5}
             ),
-            patch("superset.utils.webdriver.sync_playwright") as sync,
-            capture_environment(
-                capture, browser_manager=png_capture.TrackedBrowserManager
-            ),
+            use_playwright(launch=launch),
+            capture_environment(hang_in_browser, browser_manager=ChromiumStandIn),
         ):
-            sync.return_value.start.side_effect = start
             result = await module._generate_png_preview(104, request())
-            assert result.error_type == "Timeout"
-            assert processes
-            assert processes[0].poll() is not None
-            await wait_until(lambda: png_capture.admission._active == 0)
+        assert result.error_type == "Timeout"
+        driver = ChromiumStandIn.instances[0].process
+        assert driver is not None
+        await wait_until(lambda: driver.poll() is not None)
+        assert unrelated[0].poll() is None, "another thread's subprocess was killed"
     finally:
-        for process in processes:
-            if process.poll() is None:
-                process.kill()
-            process.wait(timeout=5)
+        for process in unrelated:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.asyncio
+async def test_timeout_kills_a_driver_hung_in_its_handshake(
+    png_preview_enabled: Any,
+) -> None:
+    """The driver is owned from its spawn, before the handshake can hang."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(png_capture, "KILL_GRACE_SECONDS", 0.2),
+        patch.dict(
+            png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 0.2}
+        ),
+        use_playwright(handshake=driver_hangs_in_handshake),
+        capture_environment(
+            lambda manager: manager.get_browser([]),
+            browser_manager=png_capture.TrackedBrowserManager,
+        ),
+    ):
+        result = await module._generate_png_preview(104, request())
+        assert result.error_type == "Timeout"
+        driver = FakeDriverTransport.spawned[0]
+        await wait_until(lambda: driver.poll() is not None)
+        await wait_until(lambda: png_capture.admission._active == 0)
+
+
+@pytest.mark.asyncio
+async def test_a_driver_hung_in_its_handshake_does_not_block_other_captures(
+    png_preview_enabled: Any,
+) -> None:
+    g.user = SimpleNamespace(id=11)
+    calls: list[int] = []
+
+    def first_hangs(driver: subprocess.Popen[bytes]) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            driver_hangs_in_handshake(driver)
+
+    def capture(manager: Any) -> bytes | None:
+        manager.get_browser([])
+        return PNG.getvalue()
+
+    with (
+        patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 10}),
+        use_playwright(handshake=first_hangs),
+        capture_environment(capture, browser_manager=png_capture.TrackedBrowserManager),
+    ):
+        hung = asyncio.create_task(module._generate_png_preview(104, request()))
+        await wait_until(lambda: len(calls) == 1)
+        started = time.monotonic()
+        second = await module._generate_png_preview(104, request())
+        assert second.width == 80
+        assert time.monotonic() - started < 3
+        hung.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await hung
+        await wait_until(lambda: png_capture.admission._active == 0)
+
+
+def test_capture_without_an_identified_driver_is_refused() -> None:
+    """Never run a capture the hard timeout could not stop."""
+    handle = png_capture.CaptureHandle()
+    manager = png_capture.TrackedBrowserManager(handle)
+    with (
+        patch(
+            "superset.utils.webdriver.sync_playwright",
+            return_value=MagicMock(),
+        ),
+        pytest.raises(RuntimeError, match="Playwright driver process"),
+    ):
+        manager.get_browser([])
+
+
+@pytest.mark.asyncio
+async def test_real_playwright_driver_is_owned_from_its_spawn(
+    png_preview_enabled: Any, tmp_path: Any
+) -> None:
+    """Against Playwright's own transport, with a driver that never answers."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    g.user = SimpleNamespace(id=11)
+    driver = tmp_path / "driver.py"
+    driver.write_text(DRIVER_SLEEPS)
+
+    def driver_processes() -> list[psutil.Process]:
+        found = []
+        for process in psutil.Process().children(recursive=True):
+            try:
+                if str(driver) in process.cmdline():
+                    found.append(process)
+            except psutil.Error:
+                pass
+        return found
+
+    try:
+        transport_module = importlib.import_module("playwright._impl.transport")
+    except ImportError:  # Playwright releases before the module was renamed
+        transport_module = importlib.import_module("playwright._impl._transport")
+    with (
+        patch("superset.utils.webdriver.sync_playwright", sync_api.sync_playwright),
+        patch.object(
+            png_capture, "_driver_transport", REAL_DRIVER_TRANSPORT, create=True
+        ),
+        patch.object(
+            transport_module,
+            "compute_driver_executable",
+            return_value=(sys.executable, str(driver)),
+        ),
+        patch.dict(png_preview_enabled.config, {"MCP_PNG_PREVIEW_TIMEOUT_SECONDS": 1}),
+        capture_environment(
+            lambda manager: manager.get_browser([]),
+            browser_manager=png_capture.TrackedBrowserManager,
+        ),
+    ):
+        task = asyncio.create_task(module._generate_png_preview(104, request()))
+        await wait_until(lambda: bool(driver_processes()))
+        result = await task
+        assert result.error_type == "Timeout"
+        await wait_until(
+            lambda: all(p.status() == psutil.STATUS_ZOMBIE for p in driver_processes())
+        )
+        await wait_until(lambda: png_capture.admission._active == 0)
+
+
+# Runs as its own process: it makes itself a child subreaper, which is what a
+# container's PID 1 is, so orphans of the killed tree are re-parented to it.
+REAPER_HARNESS = f"""
+import ctypes, subprocess, sys, time
+import psutil
+from superset.mcp_service.chart.png_capture import CaptureHandle
+
+PR_SET_CHILD_SUBREAPER = 36
+libc = ctypes.CDLL(None, use_errno=True)
+assert libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+other = subprocess.Popen([sys.executable, "-c", "raise SystemExit(7)"])
+parent = subprocess.Popen([sys.executable, "-c", {DRIVER_WITH_CHILD!r}],
+                          stdout=subprocess.PIPE)
+child = int(parent.stdout.readline())
+handle = CaptureHandle()
+handle.register([psutil.Process(parent.pid)])
+handle.kill()
+parent.wait()
+time.sleep(1)
+try:
+    status = psutil.Process(child).status()
+except psutil.NoSuchProcess:
+    status = "gone"
+print(status, other.wait())
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl is Linux")
+def test_killed_descendants_are_reaped_when_this_process_is_their_reaper() -> None:
+    """Without an init, the killed tree must not leave zombies behind."""
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", REAPER_HARNESS],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    # The killed descendant is reaped; an unrelated child's exit status is not
+    # taken from its owner.
+    assert result.stdout.split() == ["gone", "7"]
+
+
+def test_transport_without_a_driver_pid_is_refused_not_crashed() -> None:
+    """A Playwright whose transport hides the driver is refused with a reason."""
+
+    class OpaqueTransport:
+        async def connect(self) -> None:
+            pass
+
+    class OpaquePlaywright:
+        def start(self) -> Any:
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(OpaqueTransport().connect())
+            finally:
+                loop.close()
+            return MagicMock()
+
+    manager = png_capture.TrackedBrowserManager(png_capture.CaptureHandle())
+    with (
+        patch.object(png_capture, "_driver_transport", return_value=OpaqueTransport),
+        patch("superset.utils.webdriver.sync_playwright", OpaquePlaywright),
+        pytest.raises(RuntimeError, match="Playwright driver process"),
+    ):
+        manager.get_browser([])
