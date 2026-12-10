@@ -171,13 +171,12 @@ class GanttChartPlugin(BaseChartPlugin):
     ) -> Any:
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump()
-        column_names = [column["name"] for column in dataset_context.available_columns]
         metric_names = [metric["name"] for metric in dataset_context.available_metrics]
 
-        def canonical_column(name: str, _context: Any) -> str:
+        def canonical_column(name: str, context: Any) -> str:
             try:
                 return (
-                    resolve_dataset_reference(name, column_names, "physical column")
+                    DatasetValidator.get_canonical_physical_column_name(name, context)
                     or name
                 )
             except AmbiguousDatasetReferenceError as ex:
