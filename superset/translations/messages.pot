@@ -10219,6 +10219,9 @@ msgstr ""
 msgid "Month"
 msgstr ""
 
+msgid "Month to date"
+msgstr ""
+
 #, python-format
 msgid "Months %s"
 msgstr ""
@@ -12038,6 +12041,9 @@ msgid "Put your code here"
 msgstr ""
 
 msgid "Quarter"
+msgstr ""
+
+msgid "Quarter to date"
 msgstr ""
 
 #, python-format
@@ -18755,6 +18761,9 @@ msgstr ""
 msgid "Week starting Sunday"
 msgstr ""
 
+msgid "Week to date"
+msgstr ""
+
 msgid "Weekly Report"
 msgstr ""
 
@@ -19201,6 +19210,9 @@ msgid "Year"
 msgstr ""
 
 msgid "Year (freq=AS)"
+msgstr ""
+
+msgid "Year to date"
 msgstr ""
 
 msgid "Yearly seasonality"
