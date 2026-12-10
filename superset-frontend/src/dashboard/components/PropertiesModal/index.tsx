@@ -51,6 +51,7 @@ import {
   getFreshLabelsColorMapEntries,
 } from 'src/utils/colorScheme';
 import { useDispatch } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   setColorScheme,
   setDashboardMetadata,
@@ -73,6 +74,10 @@ import {
   CertificationSection,
   AdvancedSection,
 } from './sections';
+
+// Must match Length(max=50) on custom_time_presets in
+// superset/dashboards/schemas.py.
+const MAX_CUSTOM_TIME_PRESETS = 50;
 
 type PropertiesModalProps = {
   dashboardId: number;
@@ -123,7 +128,7 @@ const PropertiesModal = ({
   show = false,
   renderExtraFields,
 }: PropertiesModalProps) => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [form] = Form.useForm();
 
   const [isLoading, setIsLoading] = useState(true);
@@ -131,6 +136,7 @@ const PropertiesModal = ({
   const [colorScheme, setCurrentColorScheme] = useState(currentColorScheme);
   const [jsonMetadata, setJsonMetadata] = useState('');
   const [dashboardInfo, setDashboardInfo] = useState<DashboardInfo>();
+  const [customTimePresets, setCustomTimePresets] = useState<string[]>([]);
 
   // JSON validation for metadata
   const jsonAnnotations = useJsonValidation(jsonMetadata, {
@@ -187,6 +193,18 @@ const PropertiesModal = ({
 
     addDangerToast(String(errorText));
   };
+
+  const normalizeCustomPresets = (cur: unknown): string[] =>
+    Array.isArray(cur)
+      ? Array.from(
+          new Set(
+            cur
+              .filter((p): p is string => typeof p === 'string')
+              .map(p => p.trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
 
   const handleDashboardData = useCallback(
     (dashboardData: Record<string, any>) => {
@@ -251,6 +269,9 @@ const PropertiesModal = ({
       );
       setShowChartTimestamps(metadata?.show_chart_timestamps ?? false);
       originalDashboardMetadata.current = metadata;
+      setCustomTimePresets(
+        normalizeCustomPresets(metadata?.custom_time_presets),
+      );
     },
     [form],
   );
@@ -399,12 +420,14 @@ const PropertiesModal = ({
       jsonMetadataObj.async_mode = asyncMode;
     }
     jsonMetadataObj.show_chart_timestamps = Boolean(showChartTimestamps);
+    jsonMetadataObj.custom_time_presets = customTimePresets;
     const customLabelColors = jsonMetadataObj.label_colors || {};
     const updatedDashboardMetadata = {
       ...originalDashboardMetadata.current,
       label_colors: customLabelColors,
       color_scheme: updatedColorScheme,
       show_chart_timestamps: showChartTimestamps,
+      custom_time_presets: customTimePresets,
     };
 
     originalDashboardMetadata.current = updatedDashboardMetadata;
@@ -608,10 +631,65 @@ const PropertiesModal = ({
     setJsonMetadata(jsonStringify(jsonMetadataObj));
   };
 
+  const handleCustomTimePresetsChange = (values: string[]) => {
+    const cleanedValues = values.map(v => v.trim()).filter(Boolean);
+    setCustomTimePresets(cleanedValues);
+
+    const jsonMetadataObj = parseJsonMetadata();
+    if (!jsonMetadataObj) {
+      return;
+    }
+    jsonMetadataObj.custom_time_presets = cleanedValues;
+    setJsonMetadata(jsonStringify(jsonMetadataObj));
+  };
+
+  const handleJsonMetadataChange = (value: string) => {
+    setJsonMetadata(value);
+    try {
+      const parsedValue = value?.length ? JSON.parse(value) : {};
+      setCustomTimePresets(
+        normalizeCustomPresets(parsedValue?.custom_time_presets),
+      );
+    } catch (_) {
+      // mid-edit invalid JSON: leave the Select state alone
+    }
+  };
+
   // Helper function for styling section
   const hasCustomLabelsColor = !!Object.keys(
     getJsonMetadata()?.label_colors || {},
   ).length;
+
+  // Regex check for custom time presets. Mirrors CUSTOM_TIME_PRESET_REGEX in
+  // superset/dashboards/schemas.py, so the modal rejects whatever the save
+  // would.
+  const invalidCustomPresets = useMemo(
+    () =>
+      customTimePresets.filter(
+        p =>
+          !/^Last [1-9][0-9]{0,3} (second|minute|hour|day|week|month|quarter|year)s?$/.test(
+            p,
+          ),
+      ),
+    [customTimePresets],
+  );
+  // Mirrors the Length(max=50) on custom_time_presets in the backend schema.
+  const tooManyCustomPresets =
+    customTimePresets.length > MAX_CUSTOM_TIME_PRESETS;
+
+  // Relay error message for custom time presets
+  const customTimePresetsError = invalidCustomPresets.length
+    ? t(
+        'Invalid time preset: %s. Use the format "Last <number> <unit>", e.g. "Last 5 minutes".',
+        invalidCustomPresets.join('. '),
+      )
+    : tooManyCustomPresets
+      ? t(
+          'Too many time presets: %s. A dashboard can have at most %s.',
+          customTimePresets.length,
+          MAX_CUSTOM_TIME_PRESETS,
+        )
+      : undefined;
 
   // Validation setup
   const modalSections = useMemo(
@@ -667,14 +745,28 @@ const PropertiesModal = ({
         key: 'advanced',
         name: t('Advanced settings'),
         validator: () => {
+          const errors: string[] = [];
           if (jsonAnnotations.length > 0) {
-            return [t('Invalid JSON metadata')];
+            errors.push(t('Invalid JSON metadata'));
           }
-          return [];
+          if (invalidCustomPresets.length > 0) {
+            errors.push(t('Invalid custom time preset'));
+          }
+          if (tooManyCustomPresets) {
+            errors.push(t('Too many custom time presets'));
+          }
+          return errors;
         },
       },
     ],
-    [form, jsonAnnotations, refreshFrequency, dashboardInfo],
+    [
+      form,
+      jsonAnnotations,
+      invalidCustomPresets,
+      tooManyCustomPresets,
+      refreshFrequency,
+      dashboardInfo,
+    ],
   );
 
   const {
@@ -727,7 +819,7 @@ const PropertiesModal = ({
     if (isDataReady) {
       validateSection('advanced');
     }
-  }, [jsonMetadata, validateSection, isDataReady]);
+  }, [jsonMetadata, customTimePresets, validateSection, isDataReady]);
 
   // Validate refresh section when frequency changes or data loads
   useEffect(() => {
@@ -927,7 +1019,10 @@ const PropertiesModal = ({
                   jsonMetadata={jsonMetadata}
                   jsonAnnotations={jsonAnnotations}
                   validationStatus={validationStatus}
-                  onJsonMetadataChange={setJsonMetadata}
+                  onJsonMetadataChange={handleJsonMetadataChange}
+                  customTimePresets={customTimePresets}
+                  onCustomTimePresetsChange={handleCustomTimePresetsChange}
+                  customTimePresetsError={customTimePresetsError}
                 />
               ),
             },
