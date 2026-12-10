@@ -17,6 +17,7 @@
 import re
 from typing import Any, Mapping, Union
 
+from flask_babel import lazy_gettext as _
 from marshmallow import fields, post_dump, post_load, pre_load, Schema
 from marshmallow.validate import Length, OneOf, ValidationError
 
@@ -114,6 +115,12 @@ openapi_spec_methods_override = {
         }
     },
 }
+
+
+def validate_dashboard_title(value: str) -> None:
+    """Reject whitespace-only titles while preserving untitled dashboard support."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
 
 
 def validate_json(value: Union[bytes, bytearray, str]) -> None:
@@ -471,7 +478,7 @@ class DashboardPostSchema(BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     slug = fields.String(
         metadata={"description": slug_description},
@@ -517,7 +524,7 @@ class DashboardCopySchema(Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -546,7 +553,7 @@ class DashboardPutSchema(DiscardIsManagedExternallyMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_dashboard_title],
     )
     description = fields.String(
         metadata={"description": description_description},
