@@ -2605,6 +2605,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 continue
             if at_statement_start:
                 return True
+            if phrase == ("SEND", "ON", "CONVERSATION"):
+                # A JOIN alias can precede ON conversation[.column]. A SEND
+                # instead takes a handle (a variable/literal or a handle list).
+                argument = index + len(phrase)
+                if words[argument : argument + 1] == ["("]:
+                    argument += 1
+                return words[argument : argument + 1] in (["@"], [""])
             if phrase == ("MOVE", "CONVERSATION"):
                 return words[index + 2 : index + 3] == ["@"]
             if phrase[0] in {"DISABLE", "ENABLE", "RENAME"}:

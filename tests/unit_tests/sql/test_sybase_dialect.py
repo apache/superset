@@ -96,6 +96,77 @@ def test_tsql_mutating_phrase_column_alias_is_read_only(
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
+    "name",
+    [
+        "disable",
+        "enable",
+        "send",
+        "[begin]",
+        "[end]",
+        "move",
+        "receive",
+        "copy",
+        "rename",
+    ],
+)
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT value {name} FROM t",
+        "SELECT value AS {name} FROM t",
+        "SELECT * FROM a JOIN b {name} ON a.id = b.id",
+        "SELECT * FROM a JOIN b AS {name} ON a.id = b.id",
+    ],
+)
+def test_tsql_mutating_phrase_heads_as_aliases_are_read_only(
+    engine: str, name: str, query: str
+) -> None:
+    """Every phrase head can be an alias, quoting reserved BEGIN and END."""
+    from superset.sql.parse import SQLStatement
+
+    sql = query.format(name=name)
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize("alias_keyword", ["", "AS "])
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM a JOIN b {alias_keyword}send ON conversation.id = b.id",
+        "SELECT * FROM a JOIN b {alias_keyword}send ON conversation = b.id",
+        "SELECT * FROM a JOIN b {alias_keyword}send ON (conversation.id = b.id)",
+        "SELECT * FROM a JOIN b {alias_keyword}disable ON trigger.id = b.id",
+        "SELECT * FROM a JOIN b {alias_keyword}enable ON trigger.id = b.id",
+        "SELECT move {alias_keyword}conversation FROM t",
+        "SELECT rename {alias_keyword}object FROM t",
+        "SELECT rename {alias_keyword}database FROM t",
+        "SELECT [begin] {alias_keyword}dialog FROM t",
+        "SELECT [begin] {alias_keyword}conversation, timer FROM t",
+        "SELECT [end] {alias_keyword}conversation, @h FROM t",
+        "SELECT receive {alias_keyword}[top] FROM t",
+        "SELECT receive * 2 {alias_keyword}value FROM t",
+        "SELECT copy {alias_keyword}[into] FROM t",
+    ],
+)
+@pytest.mark.parametrize(
+    "batch",
+    ["{query}", "BEGIN {query} END", "SET NOCOUNT ON {query}"],
+)
+def test_tsql_mutating_phrase_aliases_are_read_only(
+    engine: str, alias_keyword: str, query: str, batch: str
+) -> None:
+    """Every phrase keeps column/table aliases read-only, including opaque SQL."""
+    from superset.sql.parse import SQLStatement
+
+    sql = batch.format(query=query.format(alias_keyword=alias_keyword))
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
     "batch",
     [
         "BEGIN {write} END",
@@ -114,6 +185,8 @@ def test_tsql_mutating_phrase_column_alias_is_read_only(
         "DISABLE TRIGGER ALL ON t",
         "ENABLE TRIGGER trg ON t",
         "SEND ON CONVERSATION @h (N'x')",
+        "SEND ON CONVERSATION (@h, @other) (N'x')",
+        "SEND ON CONVERSATION '00000000-0000-0000-0000-000000000001' (N'x')",
         "BEGIN DIALOG @h FROM SERVICE a TO SERVICE 'b'",
         "BEGIN CONVERSATION TIMER (@h) TIMEOUT = 60",
         "END CONVERSATION @h",

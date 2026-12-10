@@ -69,8 +69,9 @@ in a batch or control-flow block, and `SELECT ... INTO` a table or temporary tab
 are classified as mutations, including writes after statements without semicolon
 terminators. Unreserved column names with implicit aliases, such as
 `SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
-read-only inside supported batches. Use database-level permissions to enforce read-only
-access in addition to Superset's SQL classification.
+read-only inside supported batches, as do table aliases in joins such as
+`SELECT * FROM a JOIN b AS send ON conversation.id = b.id`. Use database-level
+permissions to enforce read-only access in addition to Superset's SQL classification.
 
 ### Public
 
