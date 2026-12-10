@@ -322,15 +322,7 @@ COPY requirements/base.txt requirements/
 COPY superset-core superset-core
 
 RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    if python -c 'import sys; raise SystemExit(sys.version_info >= (3, 15))'; then \
-        /app/docker/install-app-dependencies.sh /app; \
-    fi
-
-RUN --mount=type=cache,target=${SUPERSET_HOME}/.cache/uv \
-    --mount=type=bind,source=.,target=/src \
-    if python -c 'import sys; raise SystemExit(sys.version_info < (3, 15))'; then \
-        /app/docker/install-app-dependencies.sh /src; \
-    fi
+    /app/docker/install-app-dependencies.sh
 
 # Copy compiled frontend assets and application source now that
 # dependencies have been resolved and cached above.
