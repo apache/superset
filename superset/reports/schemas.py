@@ -196,7 +196,7 @@ class ValidatorConfigJSONSchema(Schema):
         validate=Range(
             min=1,
             max=100,
-            error=_("Consecutive checks must be between 1 and 100"),
+            error=lazy_gettext("Consecutive checks must be between 1 and 100"),
         ),
     )
 
