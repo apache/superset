@@ -204,6 +204,7 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;
