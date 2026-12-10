@@ -1782,6 +1782,30 @@ def _calculated_expression(column: Any) -> str | None:
     return None
 
 
+def _certification_fields(
+    extra: Dict[str, Any] | None,
+) -> tuple[str | None, str | None]:
+    """Extract ``(certified_by, certification_details)`` from parsed ``extra``.
+
+    Datasets carry the certification badge inside ``extra`` as
+    ``{"certification": {"certified_by": ..., "details": ...}}`` — there are no
+    ``certified_by``/``certification_details`` attributes on ``SqlaTable``
+    (see ``CertificationMixin`` and ``DatasetCertifiedFilter``, which matches
+    ``SqlaTable.extra`` LIKE '%"certification":%'). The stored key is
+    ``details``; it maps to the ``certification_details`` field. Malformed
+    values degrade to ``None`` instead of raising.
+    """
+    certification = extra.get("certification") if isinstance(extra, dict) else None
+    if not isinstance(certification, dict):
+        return None, None
+    certified_by = certification.get("certified_by")
+    certification_details = certification.get("details")
+    return (
+        certified_by if isinstance(certified_by, str) else None,
+        certification_details if isinstance(certification_details, str) else None,
+    )
+
+
 def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
     if not dataset:
         return None
@@ -1817,6 +1841,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         )
         for metric in getattr(dataset, "metrics", [])
     ]
+    extra = _parse_json_field(dataset, "extra")
+    certified_by, certification_details = _certification_fields(extra)
     return DatasetInfo(
         id=getattr(dataset, "id", None),
         table_name=getattr(dataset, "table_name", None),
@@ -1825,8 +1851,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         if getattr(dataset, "database", None)
         else None,
         description=getattr(dataset, "description", None),
-        certified_by=getattr(dataset, "certified_by", None),
-        certification_details=getattr(dataset, "certification_details", None),
+        certified_by=certified_by,
+        certification_details=certification_details,
         changed_on=getattr(dataset, "changed_on", None),
         changed_on_humanized=humanize_timestamp(getattr(dataset, "changed_on", None)),
         created_on=getattr(dataset, "created_on", None),
@@ -1865,7 +1891,7 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         cache_timeout=getattr(dataset, "cache_timeout", None),
         params=params,
         template_params=_parse_json_field(dataset, "template_params"),
-        extra=_parse_json_field(dataset, "extra"),
+        extra=extra,
         columns=columns,
         metrics=metrics,
         is_favorite=getattr(dataset, "is_favorite", None),

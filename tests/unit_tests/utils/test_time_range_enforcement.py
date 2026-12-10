@@ -212,6 +212,39 @@ def test_global_limit_on_the_main_range(
         check(context)
 
 
+# "quarter to date" is 21 days long at NOW, so these cases run on a later day.
+@freeze_time("2026-12-10 12:00:00")
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "time_range, limits, reason",
+    [
+        ("month to date", policy(max_span=(1, "P1M")), None),
+        ("month to date", policy(max_span=(7, "P1D")), "MAX_SPAN_EXCEEDED"),
+        ("quarter to date", policy(max_span=(30, "P1D")), "MAX_SPAN_EXCEEDED"),
+        (
+            "year to date",
+            policy(max_look_back=(30, "P1D")),
+            "MAX_LOOK_BACK_EXCEEDED",
+        ),
+        ("year to date", policy(max_look_forward=(0, "P1D")), None),
+    ],
+)
+def test_to_date_phrases_are_checked_on_their_resolved_range(
+    mocker: MockerFixture,
+    dataset: Any,
+    time_range: str,
+    limits: dict[str, Any],
+    reason: str | None,
+) -> None:
+    set_limits(mocker, limits)
+    context = make_context([{"filters": [tr(time_range)], "metrics": ["count"]}])
+
+    if reason:
+        assert reason_of(context) == reason
+    else:
+        check(context)
+
+
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 def test_several_queries_only_the_second_breaks(

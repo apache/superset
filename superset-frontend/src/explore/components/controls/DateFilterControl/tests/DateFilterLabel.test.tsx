@@ -435,6 +435,10 @@ test.each<[string, FrameName, string]>([
   ['Last week', 'Common', 'Last'],
   ['previous calendar month', 'Calendar', 'Previous'],
   ['Current quarter', 'Current', 'Current'],
+  ['week to date', 'Current', 'Current'],
+  ['month to date', 'Current', 'Current'],
+  ['quarter to date', 'Current', 'Current'],
+  ['year to date', 'Current', 'Current'],
   ['2021-03-16T00:00:00 : 2021-03-17T00:00:00', 'Custom', 'Custom'],
   ['Last week : tomorrow', 'Advanced', 'Advanced'],
 ])(
@@ -715,9 +719,13 @@ const SERVER: Record<string, [string, string]> = {
   'previous calendar year': ['2024-01-01T00:00:00', '2025-01-01T00:00:00'],
   'Current day': ['2025-05-31T00:00:00', '2025-06-01T00:00:00'],
   'Current week': ['2025-05-26T00:00:00', '2025-06-02T00:00:00'],
+  'week to date': ['2025-05-26T00:00:00', '2025-06-01T00:00:00'],
   'Current month': ['2025-05-01T00:00:00', '2025-06-01T00:00:00'],
+  'month to date': ['2025-05-01T00:00:00', '2025-06-01T00:00:00'],
   'Current quarter': ['2025-04-01T00:00:00', '2025-07-01T00:00:00'],
+  'quarter to date': ['2025-04-01T00:00:00', '2025-06-01T00:00:00'],
   'Current year': ['2025-01-01T00:00:00', '2026-01-01T00:00:00'],
+  'year to date': ['2025-01-01T00:00:00', '2025-06-01T00:00:00'],
   [NO_TIME_RANGE]: ['', ''],
   ' : ': ['', ''],
   '2025-01-01 : ': ['2025-01-01T00:00:00', ''],
@@ -749,9 +757,13 @@ const PRESETS = [
   'previous calendar year',
   'Current day',
   'Current week',
+  'week to date',
   'Current month',
+  'month to date',
   'Current quarter',
+  'quarter to date',
   'Current year',
+  'year to date',
 ];
 
 type TimeRangeItem = { timeRange: string; shift?: string };
@@ -862,6 +874,7 @@ function renderPicker(
   value: string,
   timeRangeLimits?: TimeRangeLimits,
   onChange = jest.fn(),
+  customTimePresets?: string[],
 ) {
   mockServer();
   render(
@@ -872,6 +885,7 @@ function renderPicker(
         value={value}
         onChange={onChange}
         timeRangeLimits={timeRangeLimits}
+        customTimePresets={customTimePresets}
       />
     </Provider>,
   );
@@ -1498,7 +1512,7 @@ test.each([
   get?.mockRestore();
 });
 
-test('one preset call per open resolves the 14 presets and the clock', async () => {
+test('one preset call per open resolves the built-in presets and the clock', async () => {
   renderPicker('Last week', limitsOn());
   await openPicker();
   await waitFor(() => expect(presetRequests()).toHaveLength(1));
@@ -1797,6 +1811,118 @@ test('outside a dashboard a disabled option gives its first failure only', async
   const tip = await screen.findByText(/^Range can't be longer than 3 months/);
   expect(tip).toHaveTextContent(
     /^Range can't be longer than 3 months\. This one is 12 months\.$/,
+  );
+}, 30000);
+
+const DISABLED_LINE = 'Options outside the time range limit are disabled.';
+
+const CUSTOM_PRESETS: Record<string, [string, string]> = {
+  'Last 6 months': ['2024-11-30T00:00:00', '2025-05-31T00:00:00'],
+  'Last 10 days': ['2025-05-21T00:00:00', '2025-05-31T00:00:00'],
+};
+
+async function withCustomPresets(
+  presets: Record<string, [string, string]>,
+  run: () => Promise<void>,
+) {
+  Object.assign(SERVER, presets);
+  try {
+    await run();
+  } finally {
+    Object.keys(presets).forEach(value => delete SERVER[value]);
+  }
+}
+
+const customRequests = (presets: string[]) =>
+  timeRangeRequests().filter(
+    request =>
+      Array.isArray(request) &&
+      request.length === presets.length + 1 &&
+      request[0].timeRange === presets[0],
+  );
+
+test('a custom preset that breaks the limits is disabled with a Last-style reason', async () => {
+  await withCustomPresets(CUSTOM_PRESETS, async () => {
+    renderPicker(
+      'Last week',
+      onDashboard(),
+      jest.fn(),
+      Object.keys(CUSTOM_PRESETS),
+    );
+    await openPicker();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('radio', { name: 'Last 6 months' }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole('radio', { name: 'Last 10 days' })).toBeEnabled();
+    expect(presetRequests()).toEqual([
+      [...PRESETS, 'today : now'].map(timeRange => ({ timeRange })),
+    ]);
+    expect(customRequests(Object.keys(CUSTOM_PRESETS))).toEqual([
+      ['Last 6 months', 'Last 10 days', 'today : now'].map(timeRange => ({
+        timeRange,
+      })),
+    ]);
+    expect(screen.getByText(DISABLED_LINE)).toBeInTheDocument();
+
+    await userEvent.hover(screen.getByText('Last 6 months'));
+    const tip = await screen.findByText(
+      'Longer than this dashboard allows (3 months)',
+    );
+    expect(tip).toHaveTextContent(
+      /^Longer than this dashboard allows \(3 months\)$/,
+    );
+  });
+}, 30000);
+
+test('when the custom preset call fails the custom presets stay enabled and the built-in reasons stay', async () => {
+  const presets = {
+    'Last 6 months': CUSTOM_PRESETS['Last 6 months'],
+    'Last 9999 years': ['2025-06-30T00:00:00', '2025-05-31T00:00:00'] as [
+      string,
+      string,
+    ],
+  };
+  await withCustomPresets(presets, async () => {
+    renderPicker('Last week', onDashboard(), jest.fn(), Object.keys(presets));
+    await openPicker();
+
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Last year' })).toBeDisabled(),
+    );
+    await waitFor(() =>
+      expect(customRequests(Object.keys(presets))).toHaveLength(1),
+    );
+    await settled();
+    expect(screen.getByRole('radio', { name: 'Last 6 months' })).toBeEnabled();
+    expect(
+      screen.getByRole('radio', { name: 'Last 9999 years' }),
+    ).toBeEnabled();
+    await userEvent.hover(screen.getByText('Last year'));
+    expect(
+      await screen.findByText('Longer than this dashboard allows (3 months)'),
+    ).toBeInTheDocument();
+  });
+}, 30000);
+
+test('a "to date" option that breaks the limits is disabled with its length', async () => {
+  renderPicker('Current day', onDashboard());
+  await openPicker();
+
+  await waitFor(() =>
+    expect(screen.getByRole('radio', { name: 'year to date' })).toBeDisabled(),
+  );
+  ['week to date', 'month to date', 'quarter to date'].forEach(name =>
+    expect(screen.getByRole('radio', { name })).toBeEnabled(),
+  );
+  await userEvent.hover(screen.getByText('year to date'));
+  const tip = await screen.findByText(
+    '5 months, longer than this dashboard allows (3 months)',
+  );
+  expect(tip).toHaveTextContent(
+    /^5 months, longer than this dashboard allows \(3 months\)$/,
   );
 }, 30000);
 
@@ -2299,8 +2425,6 @@ const popoverRoot = () =>
 const triggerIcon = () => trigger().querySelector('[data-test="calendar"]');
 
 const titleIcon = () => popoverRoot().querySelector('[data-test="edit"]');
-
-const DISABLED_LINE = 'Options outside the time range limit are disabled.';
 
 async function expectDefaultPicker(timeRangeLimits?: TimeRangeLimits) {
   renderPicker(NO_TIME_RANGE, timeRangeLimits);
