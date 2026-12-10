@@ -3308,7 +3308,15 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
                 column_name="calc",
                 type="VARCHAR",
                 expression="calc_expr",
-                verbose_name="Calc",
+            ),
+            TableColumn(
+                column_name="metric_calc", type="INT", expression="metric_calc_expr"
+            ),
+            TableColumn(
+                column_name="filter_calc",
+                type="VARCHAR",
+                expression="filter_calc_expr",
+                verbose_name="Filter Calc",
             ),
             TableColumn(column_name="num", type="INT"),
         ],
@@ -3341,7 +3349,7 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
             {
                 "expressionType": "SIMPLE",
                 "aggregate": "SUM",
-                "column": {"column_name": "calc"},
+                "column": {"column_name": "metric_calc"},
                 "label": "sm",
             },
         ],
@@ -3358,7 +3366,7 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
             "label": "slm",
         },
         "filter": [
-            {"col": "Calc", "op": "IN", "val": ["a"]},
+            {"col": "Filter Calc", "op": "IN", "val": ["a"]},
             {"col": "country", "op": "IN", "val": ["x"]},
         ],
         "extras": {"where": "w = 1", "having": "SUM(h) > 0"},
@@ -3386,6 +3394,8 @@ def test_get_templatable_statements_covers_every_rendered_snippet(
         "fv = 1",
         "ds_expr",
         "calc_expr",
+        "metric_calc_expr",
+        "filter_calc_expr",
         "adhoc_col",
         "SUM(num)",
         "SUM(am)",
