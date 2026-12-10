@@ -413,14 +413,15 @@ GRANT IMPERSONATE ON alice TO superset_connection;
 GRANT KILL QUERY ON *.* TO superset_connection;
 ```
 
-- Statements run as the connection itself when there is no logged-in user
-  (alerts and reports, cache warm-up, thumbnails) or when the username is the
-  connection's own. Giving the connection's user no `SELECT` makes any such
-  query fail instead of reading data on someone's behalf.
+- Turn on the `CACHE_IMPERSONATION` feature flag. Without it, cached results
+  are shared between users, so one user could be served another user's rows.
+- Alerts, reports and thumbnails run as the user Superset executes them as
+  (`ALERT_REPORTS_EXECUTORS`, `THUMBNAIL_EXECUTORS`). Statements run as the
+  connection itself only when no Superset user is set, or when the username is
+  the connection's own. Giving the connection's user no `SELECT` makes those
+  queries fail instead of reading data on someone's behalf.
 - A ClickHouse user without any row policy on a table sees all of its rows, so
   give every Superset user a policy on each table that has them.
-- Turn on the `CACHE_IMPERSONATION` feature flag, so that cached results are
-  kept per user.
 - `KILL QUERY` lets the connection stop a running query when a user stops it
   in SQL Lab.
 - Older ClickHouse versions also need `access_control_improvements.allow_impersonate_user`

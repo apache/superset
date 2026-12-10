@@ -566,8 +566,9 @@ IMPERSONATION_PASSWORD = uuid.uuid4().hex
 IMPERSONATION_ROWS = {
     "imp_alice": [("acme", 10), ("acme", 20)],
     "imp_bob": [("globex", 30)],
-    # A user name that has to be quoted.
+    # User names that have to be quoted and escaped.
     "imp.dave": [("acme", 10), ("acme", 20)],
+    "imp`erin": [("globex", 30)],
 }
 
 
@@ -585,22 +586,23 @@ def impersonation(engine: Engine) -> Iterator[Engine]:
         f"BY '{IMPERSONATION_PASSWORD}'",
         f"GRANT SHOW TABLES, SHOW COLUMNS ON {database}.* TO imp_connection",
     ]
-    for user, rows in IMPERSONATION_ROWS.items():
+    quote = _spec().quote_execute_as_user
+    for i, (user, rows) in enumerate(IMPERSONATION_ROWS.items()):
         tenant = rows[0][0]
         statements += [
-            f"CREATE USER `{user}` IDENTIFIED WITH sha256_password "
+            f"CREATE USER {quote(user)} IDENTIFIED WITH sha256_password "
             f"BY '{uuid.uuid4().hex}'",
-            f"GRANT SELECT ON {database}.imp_sales TO `{user}`",
-            f"CREATE ROW POLICY `imp_policy_{user}` ON {database}.imp_sales "
-            f"USING tenant = '{tenant}' TO `{user}`",
-            f"GRANT IMPERSONATE ON `{user}` TO imp_connection",
+            f"GRANT SELECT ON {database}.imp_sales TO {quote(user)}",
+            f"CREATE ROW POLICY imp_policy_{i} ON {database}.imp_sales "
+            f"USING tenant = '{tenant}' TO {quote(user)}",
+            f"GRANT IMPERSONATE ON {quote(user)} TO imp_connection",
         ]
     cleanup = [
         *(
-            f"DROP ROW POLICY IF EXISTS `imp_policy_{user}` ON {database}.imp_sales"
-            for user in IMPERSONATION_ROWS
+            f"DROP ROW POLICY IF EXISTS imp_policy_{i} ON {database}.imp_sales"
+            for i in range(len(IMPERSONATION_ROWS))
         ),
-        *(f"DROP USER IF EXISTS `{user}`" for user in IMPERSONATION_ROWS),
+        *(f"DROP USER IF EXISTS {quote(user)}" for user in IMPERSONATION_ROWS),
         "DROP USER IF EXISTS imp_connection",
         "DROP TABLE IF EXISTS imp_sales",
     ]
