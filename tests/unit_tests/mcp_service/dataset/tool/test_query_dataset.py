@@ -2703,6 +2703,7 @@ async def test_query_dataset_returns_engine_time_bounds(
 
 @pytest.mark.parametrize("empty", [False, True])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("utc_timezone")
 async def test_query_dataset_reexecutes_across_rollover(
     mcp_server: FastMCP, empty: bool
 ) -> None:
