@@ -831,3 +831,189 @@ def test_assets_import_preserves_missing_metadata_failure(
         ImportAssetsCommand(contents).run()
     assert caught.value.status == 422
     assert "metadata.yaml" in caught.value.message
+
+
+def test_validate_bundle_references_flags_missing_dataset(
+    session: Session,
+) -> None:
+    """
+    A chart referencing a dataset that is in neither the bundle nor the
+    database must be flagged during validation, instead of crashing the
+    import with an unhandled ``KeyError``.
+    """
+    from superset import db
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    command = ImportAssetsCommand({})
+    command._configs = copy.deepcopy(charts_config_1)
+
+    exceptions: list[ValidationError] = []
+    command._validate_bundle_references(exceptions)
+
+    dataset_uuid = next(iter(datasets_config.values()))["uuid"]
+    assert len(exceptions) == len(charts_config_1)
+    for exc in exceptions:
+        [(file_name, message)] = exc.messages.items()
+        assert file_name in charts_config_1
+        assert dataset_uuid in message
+        assert "does not exist in the database" in message
+
+
+def test_validate_bundle_references_flags_missing_database(
+    session: Session,
+) -> None:
+    """
+    Datasets and saved queries referencing a database that is in neither
+    the bundle nor the database must be flagged during validation.
+    """
+    from superset import db
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    command = ImportAssetsCommand({})
+    command._configs = {
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(saved_queries_config),
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_bundle_references(exceptions)
+
+    database_uuid = next(iter(databases_config.values()))["uuid"]
+    messages = {}
+    for exc in exceptions:
+        messages.update(exc.messages)
+    assert set(messages) == {
+        *datasets_config.keys(),
+        *saved_queries_config.keys(),
+    }
+    for message in messages.values():
+        assert database_uuid in message
+        assert "does not exist in the database" in message
+
+
+def test_validate_bundle_references_allows_bundle_references(
+    session: Session,
+) -> None:
+    """
+    References that resolve against assets included in the bundle must
+    not be flagged.
+    """
+    from superset import db
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    command = ImportAssetsCommand({})
+    command._configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+        **copy.deepcopy(charts_config_1),
+        **copy.deepcopy(saved_queries_config),
+    }
+
+    exceptions: list[ValidationError] = []
+    command._validate_bundle_references(exceptions)
+
+    assert exceptions == []
+
+
+def test_validate_bundle_references_flags_dataset_missing_from_bundle(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A non-sparse import cannot resolve a chart reference to a dataset
+    that exists in the database but is not included in the bundle, so
+    validation must flag it instead of letting the import crash.
+    """
+    from superset import db, security_manager
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    # seed the database with the fixture database and dataset
+    seed_configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+    }
+    ImportAssetsCommand._import(seed_configs)
+
+    command = ImportAssetsCommand({})
+    command._configs = copy.deepcopy(charts_config_1)
+
+    exceptions: list[ValidationError] = []
+    command._validate_bundle_references(exceptions)
+
+    dataset_uuid = next(iter(datasets_config.values()))["uuid"]
+    assert len(exceptions) == len(charts_config_1)
+    for exc in exceptions:
+        [(_, message)] = exc.messages.items()
+        assert dataset_uuid in message
+        assert "exists in the database but is not included in the bundle" in message
+
+
+def test_validate_bundle_references_allows_existing_dataset_when_sparse(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A sparse import resolves chart references against the assets already
+    in the database, so a dataset that exists there must not be flagged
+    even when it is not included in the bundle.
+    """
+    from superset import db, security_manager
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    # seed the database with the fixture database and dataset
+    seed_configs = {
+        **copy.deepcopy(databases_config),
+        **copy.deepcopy(datasets_config),
+    }
+    ImportAssetsCommand._import(seed_configs)
+
+    command = ImportAssetsCommand({}, sparse=True)
+    command._configs = copy.deepcopy(charts_config_1)
+
+    exceptions: list[ValidationError] = []
+    command._validate_bundle_references(exceptions)
+
+    assert exceptions == []
+
+
+def test_validate_raises_for_dangling_chart_reference(session: Session) -> None:
+    """
+    Through ``validate()``, a bundle whose chart references a dataset
+    that resolves nowhere raises a ``CommandInvalidError`` naming the
+    chart file, instead of reaching ``_import`` and crashing.
+    """
+    from superset import db
+    from superset.commands.exceptions import CommandInvalidError
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    chart_file, chart_config = next(iter(charts_config_1.items()))
+    chart_config = copy.deepcopy(chart_config)
+    chart_config["dataset_uuid"] = "11111111-2222-3333-4444-555555555555"
+    contents = {
+        "metadata.yaml": yaml.safe_dump({"version": "1.0.0", "type": "assets"}),
+        chart_file: yaml.safe_dump(chart_config),
+    }
+    with pytest.raises(CommandInvalidError) as caught:
+        ImportAssetsCommand(contents).validate()
+    assert caught.value.status == 422
+    messages = caught.value.normalized_messages()
+    assert chart_file in messages
+    assert "11111111-2222-3333-4444-555555555555" in str(messages[chart_file])

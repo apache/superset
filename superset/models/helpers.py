@@ -261,9 +261,9 @@ def is_date_column_type(
 def get_effective_hours_offset(
     db_engine_spec: type["BaseEngineSpec"],
     column_type: str | None,
-    offset_hours: int,
+    offset_hours: float,
     db_extra: dict[str, Any] | None = None,
-) -> int:
+) -> float:
     """Return the dataset offset representable by a temporal column's type."""
     if is_date_column_type(db_engine_spec, column_type, db_extra=db_extra):
         # int() deliberately truncates toward zero; // would turn -1h into -24h.
@@ -2324,7 +2324,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         raise NotImplementedError()
 
     @property
-    def offset(self) -> int:
+    def offset(self) -> float:
         raise NotImplementedError()
 
     @property
@@ -5767,7 +5767,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             builtins.type["BaseEngineSpec"]
         ] = None,  # fix(hughhh): Optional[Type[BaseEngineSpec]]
         db_extra: Optional[dict[str, Any]] = None,
-        temporal_offset_hours: int = 0,
+        temporal_offset_hours: float = 0,
         temporal_timezone: Optional[str] = None,
     ) -> Optional[FilterValues]:
         if values is None:
@@ -7008,7 +7008,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         is_native_date = isinstance(sql_type, sa.Date) and not isinstance(
             sql_type, sa.DateTime
         )
-        offset_hours = 0
+        offset_hours: float = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
                 self.db_engine_spec,
