@@ -191,6 +191,21 @@ class CaptureUnitOfWork(UnitOfWork):
         self._written_rows: dict[tuple[Any, ...], dict[str, Any] | None] = {}
         self._locked: set[tuple[Any, ...]] = set()
 
+    def queue_parent_version(self, target: Any) -> None:
+        """Anchor child edits without replacing this transaction's parent operation.
+
+        A parent inserted in an earlier flush must keep its creation version.
+        An earlier UPDATE may have been skipped as a no-op, so reconsider it
+        when children change. Continuum reuses any existing version in this
+        transaction; the operation's type and identity remain intact.
+        """
+        if target not in self.operations:
+            self.operations.add(Operation(target, Operation.UPDATE))
+        else:
+            operation: Operation = self.operations[self.operations.format_key(target)]
+            if operation.type == Operation.UPDATE:
+                operation.processed = False
+
     def _capture_enabled(self, session: Session) -> bool:
         """Use one decision for every session sharing this connection's unit."""
         if self._capture_allowed is None:

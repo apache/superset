@@ -379,3 +379,81 @@ def test_dataset_dao_does_not_replay_unchanged_parent_fields(
         capture_session, latest.transaction_id
     )
     assert [change["path"] for change in changes] == [["metrics", "count"]]
+
+
+@pytest.mark.parametrize(
+    "autoflush", [False, True], ids=["explicit-flush", "autoflush"]
+)
+def test_dataset_creation_remains_insert_when_children_follow_first_flush(
+    capture_session: Session, app: SupersetApp, autoflush: bool
+) -> None:
+    """Metadata discovery after the first flush must retain the creation version."""
+    dataset: SqlaTable = SqlaTable(
+        table_name="created_with_columns",
+        database=Database(database_name="creation", sqlalchemy_uri="sqlite://"),
+    )
+    capture_session.add(dataset)
+    if autoflush:
+        capture_session.query(SqlaTable).filter_by(table_name=dataset.table_name).one()
+        dataset.columns.append(TableColumn(column_name="amount", type="INTEGER"))
+    else:
+        capture_session.flush()
+        capture_session.add(
+            TableColumn(table_id=dataset.id, column_name="amount", type="INTEGER")
+        )
+    capture_session.commit()
+
+    versions: list[Any] = (
+        capture_session.query(version_class(SqlaTable)).filter_by(id=dataset.id).all()
+    )
+    assert len(versions) == 1
+    assert versions[0].operation_type == 0
+    assert [column.column_name for column in dataset.columns] == ["amount"]
+
+
+def test_child_edit_after_skipped_parent_update_still_advances_dataset_version(
+    capture_session: Session, app: SupersetApp
+) -> None:
+    """A duplicate concurrent edit must not consume a later child's version anchor."""
+    dataset: SqlaTable = SqlaTable(
+        table_name="skipped_parent_update",
+        database=Database(database_name="skipped", sqlalchemy_uri="sqlite://"),
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    capture_session.add(dataset)
+    capture_session.commit()
+    dataset_id: int = dataset.id
+    metric: SqlMetric = dataset.metrics[0]
+    assert dataset.description is None
+    other: Session
+    with db.session.session_factory() as other:
+        concurrent: SqlaTable | None = other.get(SqlaTable, dataset_id)
+        assert concurrent is not None
+        concurrent.description = "Shared edit"
+        other.commit()
+
+    dataset.description = "Shared edit"
+    capture_session.flush()
+    metric.expression = "COUNT(amount)"
+    capture_session.commit()
+
+    versions: list[Any] = (
+        capture_session.query(version_class(SqlaTable))
+        .filter_by(id=dataset_id)
+        .order_by(version_class(SqlaTable).transaction_id)
+        .all()
+    )
+    assert len(versions) == 3
+    assert versions[-1].description == "Shared edit"
+    latest_metric: Any = (
+        capture_session.query(version_class(SqlMetric))
+        .filter_by(id=metric.id)
+        .order_by(version_class(SqlMetric).transaction_id.desc())
+        .first()
+    )
+    assert latest_metric.expression == "COUNT(amount)"
+    assert latest_metric.transaction_id == versions[-1].transaction_id
+    changes: list[dict[str, Any]] = _field_changes(
+        capture_session, versions[-1].transaction_id
+    )
+    assert [change["path"] for change in changes] == [["metrics", "count"]]

@@ -27,30 +27,30 @@ writes scalars that the caller actually edited.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy.orm import attributes, Session
 from sqlalchemy_continuum import versioning_manager
-from sqlalchemy_continuum.operation import Operation
-from sqlalchemy_continuum.unit_of_work import UnitOfWork
 
 from superset.versioning.baseline.collection import (
     child_to_parent_registry,
     resolve_parent,
 )
+from superset.versioning.unit_of_work import CaptureUnitOfWork
 
 
 def force_parent_dirty_on_child_change(session: Session) -> None:
     """Queue a parent version for each real child edit, without a scalar write."""
     child_map: dict[type, tuple[str, type]] = child_to_parent_registry()
-    child: Any
+    unit: CaptureUnitOfWork = cast(
+        CaptureUnitOfWork, versioning_manager.unit_of_work(session)
+    )
     for child in _real_dirty_versioned_children(session, child_map):
-        parent: Any = resolve_parent(session, child, child_map)
+        parent = resolve_parent(session, child, child_map)
         if parent is None or parent in session.new or parent in session.deleted:
             continue
         attributes.flag_dirty(parent)
-        unit: UnitOfWork = versioning_manager.unit_of_work(session)
-        unit.operations.add(Operation(parent, Operation.UPDATE))
+        unit.queue_parent_version(parent)
 
 
 def _real_dirty_versioned_children(
@@ -68,7 +68,7 @@ def _real_dirty_versioned_children(
     # ``session.dirty`` / ``session.new`` are IdentitySets — ``__contains__``
     # uses identity comparison, which is what we need for the phantom-
     # dirty filter below.
-    dirty_set: Any = session.dirty
+    dirty_set = session.dirty
     obj: Any
     for obj in list(session.dirty) + list(session.new) + list(session.deleted):
         if type(obj) not in child_map:
