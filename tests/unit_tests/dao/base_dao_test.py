@@ -293,6 +293,45 @@ def test_find_by_ids_operational_error_propagates():
             TestDAO.find_by_ids([1, 2])
 
 
+def test_convert_value_for_column_rejects_non_numeric_string_for_int_column():
+    """A non-numeric string id (e.g. the JS literal "undefined" sent by a
+    buggy client) must be rejected instead of being passed through to the
+    database, where it would raise a DataError."""
+
+    int_column = Column("id", Integer)
+
+    assert TestDAO._convert_value_for_column(int_column, "undefined") is None
+    assert TestDAO._convert_value_for_column(int_column, "not-a-number") is None
+
+
+def test_convert_value_for_column_accepts_numeric_string_for_int_column():
+    """A numeric string id should still be converted to an int so it can be
+    used in an equality/IN filter against an integer column."""
+
+    int_column = Column("id", Integer)
+
+    assert TestDAO._convert_value_for_column(int_column, "42") == 42
+
+
+def test_convert_value_for_column_passes_through_int_for_int_column():
+    int_column = Column("id", Integer)
+
+    assert TestDAO._convert_value_for_column(int_column, 42) == 42
+
+
+def test_find_by_ids_filters_out_non_numeric_string_ids():
+    """find_by_ids should drop ids like "undefined" before querying rather
+    than letting them reach the database, returning an empty list (which
+    callers map to a clean 404/NotFound instead of a 500)."""
+
+    with patch("superset.daos.base.getattr") as mock_getattr:
+        mock_getattr.return_value = Column("id", Integer)
+
+        results = TestDAO.find_by_ids(["undefined"])
+
+        assert results == []
+
+
 def test_find_by_id_or_uuid_operational_error_propagates():
     """find_by_id_or_uuid catches StatementError to absorb coercion errors;
     an OperationalError (a StatementError subclass) must still propagate."""
