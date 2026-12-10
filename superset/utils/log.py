@@ -384,16 +384,59 @@ def _redact_field(name: Any, item: Any, depth: int) -> Any:
     return _redact_value(item, depth)
 
 
+def _is_webhook_recipient(recipient: dict[Any, Any]) -> bool:
+    """A report recipient of type ``Webhook``, matched without regard to case."""
+    kind = recipient.get("type")
+    return (
+        isinstance(kind, str)
+        and kind.lower() == "webhook"
+        and "recipient_config_json" in recipient
+    )
+
+
+def _redact_webhook_config(config: Any) -> Any:
+    """
+    A Webhook recipient's config with its ``target`` masked.
+
+    The target is a URL that can itself be the credential. Text stays text and an
+    object stays an object; text that does not parse to an object is masked whole.
+    """
+    if config in _EMPTY_VALUES:
+        return config
+    parsed = config
+    if isinstance(config, str):
+        try:
+            parsed = json.loads(config)
+        except Exception:  # pylint: disable=broad-except
+            return REDACTION_MASK
+    if not isinstance(parsed, dict):
+        return REDACTION_MASK
+    masked = {
+        key: REDACTION_MASK
+        if isinstance(key, str)
+        and key.lower() == "target"
+        and item not in _EMPTY_VALUES
+        else item
+        for key, item in parsed.items()
+    }
+    return json.dumps(masked) if isinstance(config, str) else masked
+
+
 def _redact_value(value: Any, depth: int) -> Any:
     if isinstance(value, (dict, list, tuple)) and depth > _MAX_REDACTION_DEPTH:
         return REDACTION_MASK
     if isinstance(value, dict):
-        return {
+        redacted = {
             key: _redact_field(
                 key.lower() if isinstance(key, str) else key, item, depth + 1
             )
             for key, item in value.items()
         }
+        if _is_webhook_recipient(value):
+            redacted["recipient_config_json"] = _redact_webhook_config(
+                redacted["recipient_config_json"]
+            )
+        return redacted
     if isinstance(value, list):
         return [_redact_value(item, depth + 1) for item in value]
     if isinstance(value, tuple):

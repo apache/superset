@@ -2350,3 +2350,97 @@ def test_log_with_context_does_not_persist_a_csrf_token_from_a_chart_data_form(
     for output in (received, persisted, printed):
         assert _MARKER not in output
     assert "export.csv" in received
+
+
+# --- Webhook recipients: the target URL is itself the credential ----------------------
+
+_WEBHOOK_URL = f"https://hooks.invalid/services/{_MARKER}"
+
+
+def test_report_update_does_not_log_a_webhook_target(
+    mocker: MockerFixture, client: FlaskClient, full_api_access: None
+) -> None:
+    """``PUT /api/v1/report/<id>`` logs the recipients, and a Webhook recipient's
+    target is a URL that can be a bearer credential. An Email target stays visible."""
+    saved = _capture_rows(mocker)
+    spy = mocker.spy(DBEventLogger, "log")
+    command = mocker.patch("superset.reports.api.UpdateReportScheduleCommand")
+    command.return_value.run.return_value.id = 7
+
+    response = client.put(
+        "/api/v1/report/7",
+        json={
+            "recipients": [
+                {
+                    "type": "Webhook",
+                    "recipient_config_json": {"target": _WEBHOOK_URL},
+                },
+                {
+                    "type": "Email",
+                    "recipient_config_json": {"target": "ops@example.invalid"},
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.json
+    logged = json.dumps([c.kwargs for c in spy.call_args_list], default=str)
+    for output in (logged, _persisted(saved)):
+        assert _MARKER not in output
+        assert "ops@example.invalid" in output
+
+
+def test_redact_request_payload_masks_a_webhook_recipient_target() -> None:
+    redact = log_module.redact_request_payload
+
+    def recipients(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return redact({"recipients": items})["recipients"]
+
+    # an object keeps its shape, and only the target is masked
+    [out] = recipients(
+        [
+            {
+                "type": "Webhook",
+                "recipient_config_json": {"target": _WEBHOOK_URL, "method": "POST"},
+            }
+        ]
+    )
+    assert out == {
+        "type": "Webhook",
+        "recipient_config_json": {"target": _M, "method": "POST"},
+    }
+    # JSON text stays text
+    [out] = recipients(
+        [
+            {
+                "type": "Webhook",
+                "recipient_config_json": json.dumps({"target": _WEBHOOK_URL, "a": 1}),
+            }
+        ]
+    )
+    assert isinstance(out["recipient_config_json"], str)
+    assert json.loads(out["recipient_config_json"]) == {"target": _M, "a": 1}
+    # the type is matched without regard to case, as a request that fails validation
+    # is still logged
+    for kind in ("webhook", "WEBHOOK"):
+        [out] = recipients(
+            [{"type": kind, "recipient_config_json": {"target": _WEBHOOK_URL}}]
+        )
+        assert out["recipient_config_json"] == {"target": _M}
+    # text that does not parse, and a config that is not an object, is masked whole
+    for bad in ('{"target": "https://hooks.invalid/REVIEW-ONLY"', "REVIEW-ONLY", 5):
+        [out] = recipients([{"type": "Webhook", "recipient_config_json": bad}])
+        assert out["recipient_config_json"] == _M
+    # other recipient types, and other fields named target, are left as they are
+    for kind in ("Email", "Slack", "SlackV2", "Teams"):
+        [out] = recipients(
+            [{"type": kind, "recipient_config_json": {"target": "ops@example.invalid"}}]
+        )
+        assert out["recipient_config_json"] == {"target": "ops@example.invalid"}
+    assert redact({"target": "ops", "recipients": []}) == {
+        "target": "ops",
+        "recipients": [],
+    }
+    # an empty target holds nothing to hide
+    [out] = recipients([{"type": "Webhook", "recipient_config_json": {"target": ""}}])
+    assert out["recipient_config_json"] == {"target": ""}
