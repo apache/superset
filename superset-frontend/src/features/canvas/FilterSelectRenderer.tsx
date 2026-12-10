@@ -142,6 +142,19 @@ function FilterSelect({
       <Select
         ariaLabel={column || t('Filter')}
         mode="multiple"
+        /*
+         * One line whatever is selected, as the dashboard's horizontal filter
+         * bar does about the same fixed height. A widget fills the box its
+         * author gave it and that box scrolls what does not fit, the widget's
+         * own title included. Tags left to wrap stand 88px tall against the
+         * 32px of an empty filter, which puts a titled filter at 124px inside
+         * the 96px a two-row placement gives it -- so selecting values
+         * scrolled the filter's name out of sight and left its options
+         * awkward to reach. Collapsed, the control's height no longer depends
+         * on how much is selected, and the values are read and removed in the
+         * dropdown.
+         */
+        oneLine
         allowClear
         placeholder={t('All')}
         options={options}

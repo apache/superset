@@ -41,15 +41,20 @@ jest.mock('@superset-ui/core/components', () => ({
     options,
     value,
     onChange,
+    oneLine,
   }: {
     options: { value: string; label: string }[];
     value: string[];
     onChange: (value: string[]) => void;
+    oneLine?: boolean;
   }) => (
     <>
       <select
         aria-label="values"
         multiple
+        // Layout is beyond jsdom; what it can hold is that the filter asks
+        // for the collapsed control. See the reason beside the prop.
+        data-one-line={String(Boolean(oneLine))}
         value={value}
         onChange={event =>
           onChange(
@@ -165,6 +170,21 @@ test.each([
     expect(screen.getByTestId('selection')).toHaveTextContent('["west"]');
   },
 );
+
+test('collapses the selected values onto one line, whatever is selected', () => {
+  render(
+    <FilterSelectRenderer
+      {...widget}
+      props={{
+        ...widget.props,
+        options: ['north', 'west'],
+        defaultSelection: ['north', 'west'],
+      }}
+    />,
+  );
+
+  expect(screen.getByRole('listbox')).toHaveAttribute('data-one-line', 'true');
+});
 
 test('preserves selection on prop edits and applies defaults on a new source', () => {
   const initial = {
