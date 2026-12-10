@@ -2189,16 +2189,10 @@ def test_query_cost_formatter() -> None:
         {
             "Bytes scanned": "1.0 MB",
             "Partitions scanned": "2 of 20",
-            "bytes_scanned": "1048576",
-            "partitions_scanned": "2",
-            "partitions_total": "20",
         },
         {
             "Bytes scanned": "",
             "Partitions scanned": "",
-            "bytes_scanned": "",
-            "partitions_scanned": "",
-            "partitions_total": "",
         },
     ]
 

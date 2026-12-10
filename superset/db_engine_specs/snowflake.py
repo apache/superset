@@ -848,16 +848,13 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
         cls, raw_cost: list[dict[str, Any]]
     ) -> list[dict[str, str]]:
         """
-        Show the scan estimate in readable units, next to the raw numbers.
+        Show the scan estimate in readable units.
 
-        The raw ``bytes_scanned`` and ``partitions_*`` values let a query be
-        compared with a rewrite of it. Every row has the same keys, blank when
-        Snowflake gave no estimate, since the result is shown as one table.
+        SQL Lab renders every key as a column, so the raw numbers are left out;
+        callers that need them read ``estimate_query_cost()`` before formatting.
+        Every row has the same keys, blank when Snowflake gave no estimate,
+        since the result is shown as one table.
         """
-
-        def raw(value: Any) -> str:
-            return "" if value is None else str(value)
-
         cost = []
         for row in raw_cost:
             scanned = row.get("bytes_scanned")
@@ -874,9 +871,6 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
                         else f"{humanize.intcomma(assigned)} of "
                         f"{humanize.intcomma(total)}"
                     ),
-                    "bytes_scanned": raw(scanned),
-                    "partitions_scanned": raw(assigned),
-                    "partitions_total": raw(total),
                 }
             )
         return cost
