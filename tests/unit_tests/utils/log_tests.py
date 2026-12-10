@@ -180,6 +180,26 @@ def test_collect_request_payload_with_dict_json_body(
     assert payload["dashboard_title"] == "my dashboard"
 
 
+def test_collect_request_payload_records_async_read_back_marker(
+    app_context: None,
+) -> None:
+    """
+    The async chart-data read-back sends ``async_read_back=true`` as a query
+    arg. Query args are recorded on the event log row and in the curated
+    payload, so the marker reaches the ``ChartDataRestApi.data`` row without any
+    extra payload plumbing.
+    """
+    with current_app.test_request_context(
+        "/api/v1/chart/data?async_read_back=true",
+        method="POST",
+        json={"queries": []},
+    ):
+        payload = collect_request_payload()
+
+    assert payload["async_read_back"] == "true"
+    assert DBEventLogger.curate_payload(payload) == {"async_read_back": "true"}
+
+
 def test_log_this_with_context_derives_object_id_from_route(
     app_context: None, mocker: MockerFixture
 ) -> None:
