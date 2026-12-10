@@ -148,6 +148,7 @@ def test_prune_deletes_all_old_rows_for_report(session: Session) -> None:
 
     assert _remaining_values(session, report) == []
 
+
 @pytest.mark.parametrize("log_retention", [999_999, 1_000_000_000])
 def test_prune_skips_retention_past_the_earliest_date(
     session: Session, log_retention: int

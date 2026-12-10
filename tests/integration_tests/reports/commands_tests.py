@@ -780,9 +780,7 @@ def create_consecutive_alert_email_chart():
         database=get_example_database(),
         sql="SELECT 13 as metric",
         validator_type=ReportScheduleValidatorType.OPERATOR,
-        validator_config_json=(
-            '{"op": ">", "threshold": 10, "consecutive_checks": 2}'
-        ),
+        validator_config_json=('{"op": ">", "threshold": 10, "consecutive_checks": 2}'),
         force_screenshot=True,
     )
     # Short retention so the test doesn't need to jump years ahead
