@@ -52,21 +52,24 @@ test.each(BOUNDED_OPERATORS)(
   },
 );
 
-test('bounded operator renders a gradient with string-typed bounds (form inputs)', () => {
-  // Form inputs can deliver the bounds as strings at runtime, even though the
-  // config type declares them as numbers.
-  const config = {
-    operator: Comparator.Between,
-    targetValueLeft: '1',
-    targetValueRight: '60',
-    colorScheme: '#FF0000',
-    useGradient: true,
-  } as unknown as ConditionalFormattingConfig;
-  const fn = getColorFunction(config, VALUES);
-  const [a10, a30, a50] = [10, 30, 50].map(v => alphaOf(fn(v)));
-  expect(a10).toBeLessThan(a30);
-  expect(a30).toBeLessThan(a50);
-});
+test.each(BOUNDED_OPERATORS)(
+  'bounded operator %s renders a gradient with string-typed bounds (form inputs)',
+  operator => {
+    // Form inputs can deliver the bounds as strings at runtime, even though the
+    // config type declares them as numbers.
+    const config = {
+      operator,
+      targetValueLeft: '1',
+      targetValueRight: '60',
+      colorScheme: '#FF0000',
+      useGradient: true,
+    } as unknown as ConditionalFormattingConfig;
+    const fn = getColorFunction(config, VALUES);
+    const [a10, a30, a50] = [10, 30, 50].map(v => alphaOf(fn(v)));
+    expect(a10).toBeLessThan(a30);
+    expect(a30).toBeLessThan(a50);
+  },
+);
 
 test('useGradient=false produces a solid color for bounded operators', () => {
   const config: ConditionalFormattingConfig = {
