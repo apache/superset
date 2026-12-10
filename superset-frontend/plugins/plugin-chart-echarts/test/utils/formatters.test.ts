@@ -28,6 +28,7 @@ import {
 } from '@superset-ui/core';
 import {
   coerceTemporalMs,
+  createPaddedExtentFloorFormatter,
   createSpacedXAxisFormatter,
   getBoundaryTimeFormatter,
   getPercentFormatter,
@@ -855,4 +856,55 @@ describe('getXAxisDomain', () => {
       undefined,
     ]);
   });
+});
+
+test('smart date x-axis formatter ignores sub-second noise on padded-extent ticks', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    Date.UTC(2004, 0, 1),
+    Date.UTC(2009, 0, 1),
+  );
+  // The artificial 943 ms offset would select a millisecond label (#44698).
+  const paddedBoundary = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(paddedBoundary)).toBe('2009');
+  const genuine = Date.UTC(2006, 0, 1) + 500;
+  expect(formatter(genuine)).toBe(base.format(genuine));
+});
+
+test('keeps sub-second precision at both edges of the data extent', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const firstSecond = Date.UTC(2004, 0, 1);
+  const domainMin = firstSecond + 300;
+  const domainMax = Date.UTC(2009, 0, 1) + 500;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    domainMin,
+    domainMax,
+  );
+  // Fractional bounds expose any rounding of the first or last real tick.
+  expect(formatter(domainMin)).toBe(base.format(domainMin));
+  expect(formatter(domainMax)).toBe(base.format(domainMax));
+  const paddedMin = firstSecond - 943;
+  expect(formatter(paddedMin)).toBe(base.format(firstSecond - 1000));
+});
+
+test('createPaddedExtentFloorFormatter with no domain falls back to formatting as-is', () => {
+  // Without bounds the formatter has no way to identify padding.
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(
+    base,
+    undefined,
+    undefined,
+  );
+  const noisy = Date.UTC(2009, 0, 1) + 943;
+  expect(formatter(noisy)).toBe(base.format(noisy));
+  expect(typeof formatter('2009-01-01')).toBe('string');
+});
+
+test('keeps the formatter ID ECharts uses to cache labels', () => {
+  const base = getXAxisFormatter(SMART_DATE_ID) as TimeFormatter;
+  const formatter = createPaddedExtentFloorFormatter(base, 0, 1000);
+
+  expect(formatter).toHaveProperty('id', SMART_DATE_ID);
 });

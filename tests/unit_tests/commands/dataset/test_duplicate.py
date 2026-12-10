@@ -588,6 +588,11 @@ def test_duplicate_dataset_with_columns_and_metrics() -> None:
     mock_column.description = "Test column"
     mock_column.filterable = False
     mock_column.groupby = False
+    mock_column.is_active = True
+    mock_column.advanced_data_type = None
+    mock_column.python_date_format = None
+    mock_column.datetime_format = None
+    mock_column.extra = None
     mock_column.partition_value_transform = "unix_timestamp(:value)"
     mock_column.partition_transform_is_monotonic = True
 
@@ -675,3 +680,85 @@ def test_duplicate_dataset_with_columns_and_metrics() -> None:
                         # Formatting/metadata fields must survive the clone too.
                         assert result.metrics[0].d3format == ",.2f"
                         assert result.metrics[0].warning_text == "approximate"
+
+
+def test_duplicate_dataset_preserves_column_settings() -> None:
+    """Duplication must copy every portable column setting.
+
+    The clone previously dropped ``is_active``, ``advanced_data_type``,
+    ``python_date_format``, ``datetime_format`` and ``extra``: a column the
+    owner deactivated became visible in the duplicate, and a string
+    temporal column lost its custom date format, so the clone parsed dates
+    with defaults instead of the configured format.
+    """
+    mock_column = Mock(spec=TableColumn)
+    mock_column.column_name = "ds"
+    mock_column.verbose_name = None
+    mock_column.expression = None
+    mock_column.is_dttm = True
+    mock_column.type = "VARCHAR"
+    mock_column.description = None
+    mock_column.filterable = True
+    mock_column.groupby = True
+    mock_column.is_active = False
+    mock_column.advanced_data_type = "temporal"
+    mock_column.python_date_format = "%d/%m/%Y"
+    mock_column.datetime_format = "%d %b %Y"
+    mock_column.extra = '{"date_format": "dd/mm/yyyy"}'
+    mock_column.partition_value_transform = None
+    mock_column.partition_transform_is_monotonic = False
+
+    mock_base_model = Mock(spec=SqlaTable)
+    mock_base_model.id = 1
+    mock_base_model.database_id = 1
+    mock_base_model.table_name = "original_dataset"
+    mock_base_model.schema = "public"
+    mock_base_model.catalog = None
+    mock_base_model.kind = "virtual"
+    mock_base_model.sql = "SELECT ds FROM t"
+    mock_base_model.template_params = None
+    mock_base_model.normalize_columns = False
+    mock_base_model.always_filter_main_dttm = False
+    mock_base_model.columns = [mock_column]
+    mock_base_model.metrics = []
+
+    mock_database = MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = None
+    mock_database._sa_instance_state = MagicMock()
+
+    with (
+        patch(
+            "superset.commands.dataset.duplicate.DatasetDAO.find_by_id",
+            return_value=mock_base_model,
+        ),
+        patch("superset.commands.dataset.duplicate.security_manager.raise_for_access"),
+        patch(
+            "superset.commands.dataset.duplicate.db.session.get",
+            return_value=mock_database,
+        ),
+        patch(
+            "superset.commands.dataset.duplicate.DatasetDAO.validate_uniqueness",
+            return_value=True,
+        ),
+        patch(
+            "superset.commands.utils.populate_subject_list",
+            return_value=[],
+        ),
+        patch("superset.commands.dataset.duplicate.db.session.add"),
+    ):
+        result = DuplicateDatasetCommand(
+            {
+                "base_model_id": 1,
+                "table_name": "duplicated_dataset",
+                "editors": [],
+            }
+        ).run()
+
+    assert len(result.columns) == 1
+    cloned = result.columns[0]
+    assert cloned.is_active is False
+    assert cloned.advanced_data_type == "temporal"
+    assert cloned.python_date_format == "%d/%m/%Y"
+    assert cloned.datetime_format == "%d %b %Y"
+    assert cloned.extra == '{"date_format": "dd/mm/yyyy"}'
