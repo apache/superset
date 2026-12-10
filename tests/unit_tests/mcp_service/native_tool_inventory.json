@@ -647,14 +647,14 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 275,
-      "description_chars": 1256,
+      "compact_description_chars": 260,
+      "description_chars": 1668,
       "entry_bytes": {
-        "structured": 7528,
-        "text_only": 2516
+        "structured": 9585,
+        "text_only": 2934
       },
       "input_schema_bytes": 978,
-      "output_schema_bytes": 4996
+      "output_schema_bytes": 6635
     },
     "get_database_info": {
       "annotations": {
@@ -1288,12 +1288,12 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 190,
-      "description_chars": 1149,
+      "description_chars": 1456,
       "entry_bytes": {
-        "structured": 8021,
-        "text_only": 6060
+        "structured": 11826,
+        "text_only": 9865
       },
-      "input_schema_bytes": 4528,
+      "input_schema_bytes": 8022,
       "output_schema_bytes": 1945
     },
     "manage_dashboard_owners": {
@@ -1343,6 +1343,22 @@
       },
       "input_schema_bytes": 11075,
       "output_schema_bytes": 2315
+    },
+    "move_dashboard_component": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "compact_description_chars": 126,
+      "description_chars": 1293,
+      "entry_bytes": {
+        "structured": 6001,
+        "text_only": 3440
+      },
+      "input_schema_bytes": 1829,
+      "output_schema_bytes": 2545
     },
     "open_sql_lab_with_context": {
       "annotations": {
@@ -1587,12 +1603,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 656459,
-      "text_only": 267337
+      "structured": 668323,
+      "text_only": 275001
     },
     "compact_catalog_bytes": {
-      "structured": 588446,
-      "text_only": 199324
+      "structured": 598367,
+      "text_only": 205045
     },
     "largest_entry": {
       "structured": {
@@ -1604,6 +1620,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 99
+    "tool_count": 100
   }
 }
