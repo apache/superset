@@ -336,6 +336,19 @@ assists people when migrating to a new version.
   request sets via `datasource_id`/`datasource_type`. This check already applied
   to chart creation and to query-context-only updates. API clients that copy a
   `query_context` between charts must send one built for the target datasource.
+- New permissions `can_copy_chart_permalink`, `can_share_chart_email` and
+  `can_embed_chart` on `Superset` control the items of a chart's Share
+  submenu when the new `GRANULAR_SHARE_CONTROLS` feature flag is enabled
+  (`can_share_chart` still controls the submenu as a whole). `superset init`
+  grants them to `Admin`, `Alpha` and `Gamma`, and the migration grants them
+  to every existing role holding `can_share_chart`, so nothing changes until
+  an admin revokes one. With the flag disabled (the default) these three
+  permissions have no effect.
+- Explore's Share submenu is offered only to users holding `can_share_chart`
+  on `Superset`, as the dashboard chart menu already does. This applies
+  regardless of the `GRANULAR_SHARE_CONTROLS` feature flag. `Admin`, `Alpha`
+  and `Gamma` hold the permission by default; grant it to any custom role
+  that should keep sharing charts from Explore.
 
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
