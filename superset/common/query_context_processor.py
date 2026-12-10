@@ -619,7 +619,14 @@ class QueryContextProcessor:
             "cache_key": cache_key,
             "cached_dttm": cache.cache_dttm,
             "queried_dttm": cache.queried_dttm,
-            "cache_timeout": self.get_cache_timeout(),
+            # The TTL the served value was stored with; it can differ from the
+            # timeout resolved for this request (async floor, per-request TTL,
+            # settings changed since the write).
+            "cache_timeout": (
+                cache.cache_timeout
+                if cache.cache_timeout is not None
+                else self.get_cache_timeout()
+            ),
             "df": cache.df,
             "applied_template_filters": cache.applied_template_filters,
             "applied_filter_columns": cache.applied_filter_columns,
@@ -837,6 +844,10 @@ class QueryContextProcessor:
             "semantic_filter_protocol": "semantic-null-filters-v2",
             "source_versions": metadata_versions,
         }
+        if metadata_versions:
+            # Semantic sources with an empty Sort by now rank series by the first
+            # metric; keep annotations cached before that change apart.
+            context["semantic_series_rank"] = "first-metric-v1"
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
@@ -1005,6 +1016,16 @@ class QueryContextProcessor:
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
 
+    @staticmethod
+    def _limit_level_by_series(sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the same top series as the native GROUPING SETS
+        query, whose series-limit join sits under every level, so totals agree
+        across engines even for levels that do not select the series columns.
+        """
+        if sub_query.series_limit and sub_query.series_columns:
+            sub_query.extras = {**sub_query.extras, "series_limit_all_levels": True}
+
     def _grouping_sets_fallback(self, query_object: QueryObject) -> QueryResult:
         """
         Emulate a GROUPING SETS query on engines without native support: run one
@@ -1059,6 +1080,7 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]

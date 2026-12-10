@@ -46,6 +46,7 @@ from superset.errors import SupersetErrorType
 from superset.exceptions import (
     QueryObjectValidationError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
 from superset.extensions import cache_manager, feature_flag_manager
@@ -105,6 +106,23 @@ def _is_connection_failure(ex: OperationalError) -> bool:
     if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
         return True
     return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
+
+
+def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
+    """
+    Find a connection-failure ``OperationalError`` anywhere in the cause chain.
+
+    pandas wraps query-time driver errors in ``DatabaseError``, so the
+    ``OperationalError`` may be several ``__cause__`` links deep.
+    """
+    seen: set[int] = set()
+    cause = ex.__cause__
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, OperationalError) and _is_connection_failure(cause):
+            return cause
+        cause = cause.__cause__
+    return None
 
 
 # Cache lifetime for search-filtered column values, in seconds.
@@ -406,6 +424,53 @@ class DatasourceRestApi(BaseSupersetApi):
             )
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message, errors=[ex.to_dict()])
+        except SupersetGenericDBErrorException as ex:
+            database = getattr(datasource, "database", None)
+            if database is not None and (cause := _connection_failure_cause(ex)):
+                return self._database_unavailable_response(
+                    datasource, database, column_name, cause
+                )
+            logger.warning(
+                "column-values: query failed: uid=%s col=%s",
+                datasource.uid,
+                column_name,
+                exc_info=True,
+            )
+            # The engine error can quote the compiled query (virtual dataset
+            # SQL, fetch-values predicate, RLS clauses), so serialize the
+            # guest-sanitized error.
+            errors = sanitize_superset_errors([ex.error])
+            return self.response(
+                400,
+                message=errors[0].message,
+                errors=[error.to_dict() for error in errors],
+            )
+
+    def _database_unavailable_response(
+        self,
+        datasource: BaseDatasource,
+        database: Any,
+        column_name: str,
+        ex: OperationalError,
+    ) -> FlaskResponse:
+        """Typed, guest-sanitized 500 for a refused/dropped DB connection."""
+        logger.warning(
+            "column-values: database unavailable: uid=%s col=%s",
+            datasource.uid,
+            column_name,
+            exc_info=True,
+        )
+        errors = database.db_engine_spec.extract_errors(
+            ex, database_name=database.database_name
+        )
+        # The engine error can quote the compiled query (virtual dataset
+        # SQL / WHERE), so serialize the guest-sanitized list.
+        errors = sanitize_superset_errors(errors)
+        return self.response(
+            500,
+            message=errors[0].message,
+            errors=[error.to_dict() for error in errors],
+        )
 
     def _column_values_response(
         self, datasource: BaseDatasource, datasource_type: str, column_name: str
@@ -501,22 +566,8 @@ class DatasourceRestApi(BaseSupersetApi):
             database = getattr(datasource, "database", None)
             if database is None or not _is_connection_failure(ex):
                 raise
-            logger.warning(
-                "column-values: database unavailable: uid=%s col=%s",
-                datasource.uid,
-                column_name,
-                exc_info=True,
-            )
-            errors = database.db_engine_spec.extract_errors(
-                ex, database_name=database.database_name
-            )
-            # The engine error can quote the compiled query (virtual dataset
-            # SQL / WHERE), so serialize the guest-sanitized list.
-            errors = sanitize_superset_errors(errors)
-            return self.response(
-                500,
-                message=errors[0].message,
-                errors=[error.to_dict() for error in errors],
+            return self._database_unavailable_response(
+                datasource, database, column_name, ex
             )
 
         response: Response = self.response(200, result=payload, limit=row_limit)

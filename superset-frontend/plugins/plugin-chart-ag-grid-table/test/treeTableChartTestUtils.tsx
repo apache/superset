@@ -128,6 +128,30 @@ jest.mock('ag-grid-react', () => {
   };
 });
 
+// Keep Ant Design's CSS-in-JS rules out of jsdom's style cascade as well.
+// jsdom's getComputedStyle runs every rule in the document on each call, and
+// AG Grid calls it for every nested grid, so the injected antd rules made the
+// four-level expand tests slow enough to hit the test timeout under CI load.
+jest.mock('@rc-component/util/lib/Dom/dynamicCSS', () => {
+  const actual = jest.requireActual<
+    typeof import('@rc-component/util/lib/Dom/dynamicCSS')
+  >('@rc-component/util/lib/Dom/dynamicCSS');
+  const antdStyleContainer = globalThis.document.createElement('div');
+  const detached = (option: Parameters<typeof actual.updateCSS>[2] = {}) => ({
+    ...option,
+    attachTo: antdStyleContainer,
+  });
+  return {
+    ...actual,
+    injectCSS: (...[css, option]: Parameters<typeof actual.injectCSS>) =>
+      actual.injectCSS(css, detached(option)),
+    updateCSS: (...[css, key, option]: Parameters<typeof actual.updateCSS>) =>
+      actual.updateCSS(css, key, detached(option)),
+    removeCSS: (...[key, option]: Parameters<typeof actual.removeCSS>) =>
+      actual.removeCSS(key, detached(option)),
+  };
+});
+
 jest.mock('../src/TreeTable/fetchTreeTableData', () => {
   const actual = jest.requireActual<typeof fetchModule>(
     '../src/TreeTable/fetchTreeTableData',

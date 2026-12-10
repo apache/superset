@@ -51,6 +51,13 @@ from superset.utils.core import (
     PostProcessingBoxplotWhiskerType,
     PostProcessingContributionOrientation,
 )
+from superset.utils.pandas_postprocessing.density import (
+    DENSITY_BANDWIDTH_DEFAULT,
+    DENSITY_BANDWIDTH_MAX,
+    DENSITY_BANDWIDTH_MIN,
+    DENSITY_POINTS_MAX,
+    DENSITY_POINTS_MIN,
+)
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
 
 if TYPE_CHECKING:
@@ -141,6 +148,13 @@ def validate_prophet_periods(value: int) -> None:
 #
 MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
+
+
+def validate_chart_name(value: str) -> None:
+    """Reject chart names that contain only whitespace."""
+    if value and not value.replace("\ufeff", "").strip():
+        raise ValidationError([_("Name cannot consist of whitespace only.")])
+
 
 chart_get_list_schema = {
     **get_list_schema,
@@ -317,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=Length(1, 250),
+        validate=[Length(1, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -384,7 +398,7 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=Length(0, 250),
+        validate=[Length(0, 250), validate_chart_name],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -915,6 +929,26 @@ class ChartDataBoxplotOptionsSchema(ChartDataPostProcessingOperationOptionsSchem
     Boxplot operation config.
     """
 
+    density_points = fields.Integer(
+        strict=True,
+        allow_none=True,
+        validate=Range(min=DENSITY_POINTS_MIN, max=DENSITY_POINTS_MAX),
+        metadata={
+            "description": "Number of density curve points per group and metric. "
+            "Omit or use null to keep ordinary boxplot output. "
+            "Violin chart requests use 100 points.",
+            "example": 100,
+        },
+    )
+    density_bandwidth = fields.Float(
+        validate=Range(min=DENSITY_BANDWIDTH_MIN, max=DENSITY_BANDWIDTH_MAX),
+        metadata={
+            "description": "Multiplier on the automatically chosen density bandwidth. "
+            "Defaults to 1.0 and is used only when density_points is supplied.",
+            "example": DENSITY_BANDWIDTH_DEFAULT,
+        },
+    )
+
     groupby = fields.List(
         fields.String(
             metadata={"description": "Columns by which to group the query."},
@@ -1399,6 +1433,7 @@ class ChartDataDatasourceSchema(Schema):
     )
     type = fields.String(
         metadata={"description": "Datasource type"},
+        required=True,
         validate=validate.OneOf(choices=[ds.value for ds in DatasourceType]),
     )
 
