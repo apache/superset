@@ -1419,6 +1419,7 @@ test('a canvas at rest shows the marks of its containers too', () => {
 const cornerContainer = (
   changes: DraftChange[],
   childColSpan = 24,
+  title?: string,
 ): CanvasDefinitionResult => {
   const placements = {
     bar: { col: 1, row: 1, colSpan: 24, rowSpan: 1 },
@@ -1437,7 +1438,7 @@ const cornerContainer = (
         bar: {
           widgetType: 'group',
           schemaVersion: 1,
-          props: {},
+          props: title === undefined ? {} : { title },
           layout: {},
           children: ['field'],
         },
@@ -1499,6 +1500,31 @@ test('a container keeps its mark when the marked widget is clear of its corner',
         { kind: 'new', nodeId: 'field', by: 'ai' },
       ],
       6,
+    ),
+    jest.fn(),
+    true,
+  );
+
+  expect(screen.getAllByTestId('canvas-widget-mark')).toHaveLength(2);
+  expect(markOf(container, 'bar')).toHaveTextContent('New');
+  expect(markOf(container, 'field')).toHaveTextContent('New');
+});
+
+test('a container whose chrome lifts its mark clear of the corner keeps it', () => {
+  // A title takes the strip the container's mark sits in, a row above its
+  // first child's box, so the two were never in one corner and there is
+  // nothing to give up. The grid inside the container is the only thing that
+  // knows its renderer drew that strip.
+  const { container } = renderGrid(
+    emptyScopeValues(),
+    jest.fn(),
+    cornerContainer(
+      [
+        { kind: 'new', nodeId: 'bar', by: 'ai' },
+        { kind: 'new', nodeId: 'field', by: 'ai' },
+      ],
+      24,
+      'Revenue',
     ),
     jest.fn(),
     true,

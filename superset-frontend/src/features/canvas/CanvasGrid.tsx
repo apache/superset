@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactNode, useMemo } from 'react';
+import { ReactNode, useCallback, useMemo, useState } from 'react';
 import type {
   CanvasChild,
   CanvasColors,
@@ -335,6 +335,23 @@ export default function CanvasGrid({
   );
 
   /**
+   * Which child shares each container's top-right corner, as reported by the
+   * grid inside that container -- the one place the container's chrome is
+   * known. Keyed by container; absent means nothing of that container's is
+   * shared, so its mark has the corner to itself.
+   */
+  const [cornerChildren, setCornerChildren] = useState<
+    Record<string, string | undefined>
+  >({});
+  const onCornerChild = useCallback(
+    (nodeId: string, childId: string | undefined) =>
+      setCornerChildren(held =>
+        held[nodeId] === childId ? held : { ...held, [nodeId]: childId },
+      ),
+    [],
+  );
+
+  /**
    * What to mark each widget with, from the draft's list of changes.
    *
    * Content wins over layout where a widget has both: a chart that was
@@ -342,17 +359,22 @@ export default function CanvasGrid({
    * marking it "Moved" would hide that. Within a kind the newest wins, and
    * the list arrives newest first.
    *
-   * The innermost widget wins a shared corner, as its handles already do
-   * (see `stepsAside`). A container with no chrome of its own begins where
-   * its first row of children does, so a child in that row reaching its last
-   * column wears its mark in the same corner the container wears its own --
-   * two marks a reader cannot tell apart, side by side, reading as one
-   * widget labelled twice. That child's handles step aside far enough to
-   * clear the container's handles but not its mark, so hovering it paints
-   * them over the container's mark as well. Dropping the outer one leaves the
-   * corner saying what it already said; the banner still lists the
-   * container's own change, which is where a change that cannot be seen on
-   * the canvas is named.
+   * The innermost widget wins a shared corner, as its handles already do.
+   * A container that draws no chrome of its own begins where its first row of
+   * children does, so a child in that row reaching its last column wears its
+   * mark in the same corner the container wears its own -- two marks a reader
+   * cannot tell apart, side by side, reading as one widget labelled twice.
+   * That child's handles step aside far enough to clear the container's
+   * handles but not its mark, so hovering it paints them over the container's
+   * mark as well. Dropping the outer one leaves the corner saying what it
+   * already said; the banner still lists the container's own change, which is
+   * where a change that cannot be seen on the canvas is named.
+   *
+   * Which child shares the corner is the grid inside the container's to say,
+   * not this one's: it turns on the chrome that container's renderer draws,
+   * which only that renderer and its own grid know. A container whose chrome
+   * lifts its mark into a strip of its own -- a titled group, tabs -- shares
+   * nothing, reports no corner child, and keeps its mark.
    */
   const marks = useMemo(() => {
     const found: Record<string, DraftChange['kind']> = {};
@@ -368,29 +390,19 @@ export default function CanvasGrid({
       !removed.has(nodeId) &&
       definition.nodes[nodeId] !== undefined;
     // Read off `found` as it stands, then drop: a container whose own mark
-    // goes must still count towards its container's corner, which a chain of
-    // containers sharing one corner otherwise leaves marked twice over.
+    // goes must still count towards its own container's corner, which a
+    // chain of containers sharing one corner otherwise leaves marked over
+    // and over.
     Object.keys(found)
       .filter(nodeId => {
-        const containerColumns = gridColumns[nodeId];
-        if (containerColumns === undefined) return false;
-        const children =
-          childOrder?.[nodeId] ?? definition.nodes[nodeId]?.children ?? [];
-        return children.some(child => {
-          const placed = fitted[child];
-          return (
-            wearsMark(child) &&
-            placed !== undefined &&
-            placed.row === 1 &&
-            placed.col + placed.colSpan - 1 === containerColumns
-          );
-        });
+        const sharing = cornerChildren[nodeId];
+        return sharing !== undefined && wearsMark(sharing);
       })
       .forEach(nodeId => {
         delete found[nodeId];
       });
     return found;
-  }, [changes, childOrder, definition.nodes, fitted, gridColumns, removed]);
+  }, [changes, cornerChildren, definition.nodes, removed]);
 
   const filtersByNode = useMemo(
     () => valuesByNode(filterScopes, values.filter),
@@ -443,6 +455,7 @@ export default function CanvasGrid({
       onRemove={remove}
       renderNode={render}
       marks={marks}
+      onCornerChild={onCornerChild}
       depth={depth}
     />
   );
