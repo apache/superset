@@ -1,5 +1,6 @@
 ---
 title: Updating chart query contexts
+description: Keep saved chart queries consistent when updating a datasource through the API.
 ---
 
 <!--
