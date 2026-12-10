@@ -625,6 +625,15 @@ mdurl==0.1.2
     # via
     #   -c requirements/base-constraint.txt
     #   markdown-it-py
+meteorjson==3.13.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   apache-superset
+    #   meteorjson-orjson
+meteorjson-orjson==0.1.0
+    # via
+    #   -c requirements/base-constraint.txt
+    #   meteorjson
 microsoft-teams-api==2.1.1
     # via microsoft-teams-apps
 microsoft-teams-apps==2.1.1
@@ -702,10 +711,6 @@ ordered-set==4.1.0
     # via
     #   -c requirements/base-constraint.txt
     #   flask-limiter
-orjson==3.11.9
-    # via
-    #   crate
-    #   trino
 packaging==26.4
     # via
     #   -c requirements/base-constraint.txt

@@ -237,6 +237,12 @@ marshmallow-union==0.1.15.post1
     # via apache-superset (pyproject.toml)
 mdurl==0.1.2
     # via markdown-it-py
+meteorjson==3.13.0
+    # via
+    #   apache-superset (pyproject.toml)
+    #   meteorjson-orjson
+meteorjson-orjson==0.1.0
+    # via meteorjson
 msgpack==1.2.4
     # via
     #   -r requirements/base.in

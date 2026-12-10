@@ -105,7 +105,6 @@ dependencies = [
     "redis>=5.0.0, <9.0",
     "rich>=13.9.4",
     "rison>=2.0.1, <3.0",
-
     "shillelagh[gsheetsapi]>=1.4.5, <2.0",
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
@@ -127,6 +126,7 @@ dependencies = [
     "wtforms>=3.3.0, <4",
     "wtforms-json",
     "xlsxwriter>=3.3.3, <3.4",
+    "meteorjson[orjson]>=3.13.0,<4",
 ]
 
 [project.optional-dependencies]
@@ -650,3 +650,7 @@ pyxlsb = "1"  # GPL
 [tool.uv.sources]
 apache-superset-core = { path = "./superset-core", editable = true }
 apache-superset-extensions-cli = { path = "./superset-extensions-cli", editable = true }
+
+[tool.uv]
+# Resolve unpatched vulns of heap-based buffer overflows via CVE-2026-120505 and CVE-2026-120506
+exclude-dependencies = ["orjson"]
