@@ -624,6 +624,12 @@ assists people when migrating to a new version.
   on these engines will regroup, and cached results may show the old buckets
   until they expire.
 
+- The `Week` time grain for Teradata now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Impala above. Previously
+  `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
+  on Teradata will regroup, and cached results may show the old buckets until
+  they expire.
+
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
   `supports_partition_filter_mapping = True`: Hive and Impala, plus the specs
