@@ -469,6 +469,51 @@ describe('callApi()', () => {
       expect(secondBody).toEqual('BODY');
     });
 
+    test('does not keep responses marked no-store', async () => {
+      fetchMock.modifyRoute(mockCacheUrl, {
+        response: {
+          ...mockCachePayload,
+          headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
+        },
+      });
+
+      await callApi({ url: mockCacheUrl, method: 'GET' });
+      await callApi({ url: mockCacheUrl, method: 'GET' });
+
+      const supersetCache = await caches.open(constants.CACHE_KEY);
+      expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
+      const [, secondCall] = fetchMock.callHistory.calls(mockCacheUrl);
+      expect(
+        (secondCall.options.headers as Record<string, string> | undefined)?.[
+          'if-none-match'
+        ],
+      ).toBeUndefined();
+    });
+
+    test('drops a kept copy when a 304 is marked no-store', async () => {
+      // a copy kept before the response was marked no-store
+      await callApi({ url: mockCacheUrl, method: 'GET' });
+      fetchMock.modifyRoute(mockCacheUrl, {
+        response: ({ options }) =>
+          (options.headers as Record<string, string> | undefined)?.[
+            'if-none-match'
+          ]
+            ? { status: 304, headers: { 'Cache-Control': 'no-store' } }
+            : {
+                status: 200,
+                body: 'FRESH',
+                headers: { Etag: 'etag', 'Cache-Control': 'no-store' },
+              },
+      });
+
+      const response = await callApi({ url: mockCacheUrl, method: 'GET' });
+
+      expect(await response.text()).toEqual('FRESH');
+      expect(fetchMock.callHistory.calls(mockCacheUrl)).toHaveLength(3);
+      const supersetCache = await caches.open(constants.CACHE_KEY);
+      expect(await supersetCache.match(mockCacheUrl)).toBeUndefined();
+    });
+
     test('throws error when cache fails on 304', async () => {
       expect.assertions(2);
 
