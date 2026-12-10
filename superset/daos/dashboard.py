@@ -638,6 +638,15 @@ class DashboardDAO(BaseDAO[Dashboard]):
     # field is empty.
     title_column = "dashboard_title"
 
+    @staticmethod
+    def unreadable_new_chart_ids(
+        charts: list[Slice], allowed_chart_ids: set[int]
+    ) -> set[int]:
+        """IDs of the *charts* that would be newly linked to a dashboard and
+        that the caller cannot read; ids in *allowed_chart_ids* are accepted
+        without a check. Shared by dashboard saves and version restores."""
+        return _unreadable_new_chart_ids(charts, allowed_chart_ids)
+
     @classmethod
     def apply_column_operators(
         cls,
@@ -835,7 +844,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 # Select the ids through the association table instead of
                 # binding one parameter per dataset, for the same reason as
                 # prefetch_chart_access.
-                SqlaTable.id.in_(
+                SqlaTable.id.in_(  # type: ignore[attr-defined,unused-ignore]
                     select(Slice.datasource_id)
                     .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
                     .where(

@@ -58,6 +58,9 @@ def create_test_roles_with_users(app_context: AppContext):
         )
         for i in range(3)
     ]
+    assert user1
+    assert user2
+    assert user3
 
     test_group = security_manager.add_group(
         name="test_group_1",

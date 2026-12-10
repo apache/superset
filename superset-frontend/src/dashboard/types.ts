@@ -122,6 +122,7 @@ export type DashboardState = {
   fullSizeChartId: number | null;
   isRefreshing: boolean;
   isFiltersRefreshing: boolean;
+  isFiltersRefreshForced?: boolean;
   hasUnsavedChanges: boolean;
   dashboardIsSaving: boolean;
   lastModifiedTime?: number;
@@ -203,6 +204,7 @@ export type DashboardInfo = {
     )[];
     timed_refresh_immune_slices?: number[];
     refresh_frequency?: number;
+    show_chart_timestamps?: boolean;
     positions?: JsonObject;
     filter_scopes?: JsonObject;
     async_mode?: AsyncModeOverride;
@@ -214,6 +216,7 @@ export type DashboardInfo = {
   changed_by?: User;
   created_by?: User;
   editors: Subject[];
+  viewers?: Subject[];
   chartCustomizationData?: { [itemId: string]: ColumnOption[] };
   chartCustomizationLoading?: { [itemId: string]: boolean };
   pendingChartCustomizations?: Record<string, ChartCustomization>;

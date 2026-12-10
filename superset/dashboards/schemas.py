@@ -368,7 +368,7 @@ class DashboardDatasetSchema(Schema):
     table_name = fields.Str()
     type = fields.Str()
     schema = fields.Str()
-    offset = fields.Int()
+    offset = fields.Float()
     cache_timeout = fields.Int()
     params = fields.Str()
     perm = fields.Str()
@@ -396,8 +396,9 @@ class DashboardDatasetSchema(Schema):
             "description": "Display labels keyed by member chart ID, then by the "
             "raw column or metric ID that chart uses. Only charts the caller can "
             "access and labels configured for their saved dimensions and metrics "
-            "are included; omitted for semantic views, when there are none, or "
-            "when the caller has datasource access and already receives verbose_map."
+            "are included. Semantic views get them only for embedded guests. "
+            "Omitted when there are none, or when the caller has datasource "
+            "access and already receives verbose_map."
         },
     )
     time_grain_sqla = fields.List(fields.List(fields.Str()))

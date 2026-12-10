@@ -20,18 +20,23 @@ import {
   render,
   screen,
   waitFor,
+  act,
   userEvent,
 } from 'spec/helpers/testing-library';
 import { Provider } from 'react-redux';
+import { createStore } from 'redux';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
   NativeFilterType,
   DatasourceType,
+  SupersetClient,
   buildQueryObject,
 } from '@superset-ui/core';
 import type { DataMask, Filter } from '@superset-ui/core';
 import { mergeExtraFormData, withNativeFilterProvenance } from '../../utils';
+import { onFiltersRefresh } from 'src/dashboard/actions/dashboardState';
+import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
 import FilterValue from './FilterValue';
 import getFormDataWithExtraFilters from 'src/dashboard/util/charts/getFormDataWithExtraFilters';
 
@@ -70,7 +75,11 @@ jest.mock('@superset-ui/core', () => {
         );
       }
       return (
-        <div data-test="mock-super-chart" data-chart-type={props.chartType}>
+        <div
+          data-test="mock-super-chart"
+          data-chart-type={props.chartType}
+          data-queries={JSON.stringify(props.queriesData)}
+        >
           SuperChart
         </div>
       );
@@ -118,7 +127,7 @@ const getDefaultStoreState = () => ({
   dashboardState: {
     isRefreshing: false,
     isFiltersRefreshing: false,
-    directPathToChild: [],
+    directPathToChild: [] as string[],
     directPathLastUpdated: 0,
   },
   nativeFilters: {
@@ -207,6 +216,75 @@ test('renders SuperChart after data loads successfully', async () => {
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
+test.each([true, false])(
+  'refreshes native filter options with the dashboard refresh force (%s) without changing the selection',
+  async force => {
+    const initialData = [
+      { data: [{ personne: 'paul' }, { personne: 'pierre' }] },
+    ];
+    const refreshedData = [
+      {
+        data: [...initialData[0].data, { personne: 'jacques' }],
+      },
+    ];
+    mockRequestChartData
+      .mockResolvedValueOnce(initialData)
+      .mockResolvedValueOnce(refreshedData);
+    const filter = {
+      ...createMockFilter({
+        targets: [{ datasetId: 1, column: { name: 'personne' } }],
+      }),
+      dataMask: { filterState: { value: ['paul'] } },
+    };
+    const initialState = getDefaultStoreState();
+    const store = createStore(
+      (
+        state: typeof initialState = initialState,
+        action: { type: string },
+      ) => ({
+        ...state,
+        dashboardState: {
+          ...state.dashboardState,
+          ...dashboardStateReducer(state.dashboardState, action),
+        },
+      }),
+    );
+    const onFilterSelectionChange = jest.fn();
+    render(
+      <Provider store={store}>
+        <FilterValue
+          {...defaultProps}
+          filter={filter}
+          onFilterSelectionChange={onFilterSelectionChange}
+        />
+      </Provider>,
+    );
+    expect(await screen.findByTestId('mock-super-chart')).toHaveAttribute(
+      'data-queries',
+      JSON.stringify(initialData),
+    );
+    expect(mockRequestChartData).toHaveBeenLastCalledWith(
+      expect.objectContaining({ force: false }),
+    );
+
+    act(() => {
+      store.dispatch(onFiltersRefresh(force));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-super-chart')).toHaveAttribute(
+        'data-queries',
+        JSON.stringify(refreshedData),
+      );
+    });
+    expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+    expect(mockRequestChartData).toHaveBeenLastCalledWith(
+      expect.objectContaining({ force }),
+    );
+    expect(onFilterSelectionChange).not.toHaveBeenCalled();
+  },
+);
+
 test('forwards the dashboard async override to the request', async () => {
   mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
 
@@ -222,9 +300,78 @@ test('forwards the dashboard async override to the request', async () => {
   // policy as the dashboard's charts.
   expect(mockRequestChartData).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      requestParams: { async_mode_override: 'force_off' },
+      requestParams: expect.objectContaining({
+        async_mode_override: 'force_off',
+      }),
     }),
   );
+});
+
+test('a time_range parent cascade falls back to the cached main_dttm_col', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get');
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({ time_range: 'Last week' });
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+
+  renderFilterValue(
+    {},
+    { datasources: { '1__table': { uid: '1__table', main_dttm_col: 'ds' } } },
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      formData: expect.objectContaining({
+        granularity_sqla: 'ds',
+        extra_form_data: { time_range: 'Last week' },
+      }),
+    }),
+  );
+  // The datasource is already cached, so no metadata request is made.
+  expect(getSpy).not.toHaveBeenCalled();
+  getSpy.mockRestore();
+  mockUseFilterDependencies.mockReturnValue({});
+});
+
+test('a time_range parent cascade fetches metadata for an uncached filter dataset', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { uid: '1__table', main_dttm_col: 'ds' },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({ time_range: 'Last week' });
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+
+  renderFilterValue({}, { datasources: {} });
+
+  await waitFor(() => {
+    expect(getSpy).toHaveBeenCalledWith({
+      endpoint: '/fetch_datasource_metadata?datasourceKey=1__table',
+    });
+  });
+  getSpy.mockRestore();
+  mockUseFilterDependencies.mockReturnValue({});
+});
+
+test('filters without a time_range parent do not fetch datasource metadata', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get');
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+
+  renderFilterValue({}, { datasources: {} });
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+  expect(getSpy).not.toHaveBeenCalled();
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      formData: expect.not.objectContaining({ granularity_sqla: 'ds' }),
+    }),
+  );
+  getSpy.mockRestore();
 });
 
 const FRIENDLY_MESSAGE = 'Sorry, something went wrong. Try again later.';
@@ -447,6 +594,262 @@ test('guard: does not block fetch for a parent without defaultToFirstItem', asyn
   await waitFor(() => {
     expect(mockRequestChartData).toHaveBeenCalled();
   });
+});
+
+const regularParentState = {
+  nativeFilters: {
+    filters: {
+      'NATIVE_FILTER-CHILD': guardChildFilter,
+      'NATIVE_FILTER-PARENT': createMockFilter({ id: 'NATIVE_FILTER-PARENT' }),
+    },
+    filterSets: {},
+  },
+};
+
+test('guard: does not fetch while a parent has a selection but no clauses yet', () => {
+  // A plugin emits its reducer's initial mask (saved value, empty
+  // extraFormData) on mount before computing the clauses. Fetching in that
+  // window would scope the child's options by nothing.
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: fetches once the parent emits the clauses for its selection', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  const { rerender } = renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+
+  mockUseFilterDependencies.mockReturnValue({
+    filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+  });
+  const store = mockStore({ ...getDefaultStoreState(), ...regularParentState });
+  rerender(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={guardChildFilter}
+        dataMaskSelected={{
+          'NATIVE_FILTER-PARENT': {
+            id: 'NATIVE_FILTER-PARENT',
+            filterState: { value: ['Toyota'] },
+            extraFormData: {
+              filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+            },
+          },
+        }}
+      />
+    </Provider>,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  });
+  expect(
+    mockRequestChartData.mock.calls[0][0].formData.extra_form_data,
+  ).toEqual({
+    filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+  });
+});
+
+test('guard: a cleared parent does not block the fetch', async () => {
+  // null, [] and [null, null] are cleared states, not pending selections.
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null, null] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+});
+
+test('guard: provenance alone does not count as the parent clauses', () => {
+  // Semantic-view masks carry semantic_selection_sources even before (and
+  // without) any member clause.
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: ['Toyota'] },
+          extraFormData: {
+            semantic_selection_sources: [
+              { datasource: '1__semantic_view', version: 1 },
+            ],
+          },
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: a selected NULL in a select parent is a pending selection', () => {
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null] },
+          extraFormData: {},
+        },
+      },
+    },
+    regularParentState,
+  );
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
+});
+
+test('guard: a cleared range parent does not block the fetch', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [] }]);
+  mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+  mockUseFilterDependencies.mockReturnValue({});
+
+  renderFilterValue(
+    {
+      filter: guardChildFilter,
+      dataMaskSelected: {
+        'NATIVE_FILTER-PARENT': {
+          filterState: { value: [null, null] },
+          extraFormData: {},
+        },
+      },
+    },
+    {
+      nativeFilters: {
+        filters: {
+          'NATIVE_FILTER-CHILD': guardChildFilter,
+          'NATIVE_FILTER-PARENT': createMockFilter({
+            id: 'NATIVE_FILTER-PARENT',
+            filterType: 'filter_range',
+          }),
+        },
+        filterSets: {},
+      },
+    },
+  );
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+});
+
+test('guard: falls back to fetching when the parent never publishes clauses', async () => {
+  // A parent whose plugin never mounts (stale saved state, failed options
+  // query) must not leave the child waiting forever.
+  jest.useFakeTimers();
+  try {
+    mockRequestChartData.mockResolvedValue([{ data: [] }]);
+    mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
+    mockUseFilterDependencies.mockReturnValue({});
+
+    renderFilterValue(
+      {
+        filter: guardChildFilter,
+        dataMaskSelected: {
+          'NATIVE_FILTER-PARENT': {
+            filterState: { value: ['Toyota'] },
+            extraFormData: {},
+          },
+        },
+      },
+      regularParentState,
+    );
+    expect(mockRequestChartData).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('loads an off-screen filter whose saved value has no clauses yet', () => {
+  // The plugin must mount to publish the clauses dependent filters wait for.
+  renderFilterValue({
+    inView: false,
+    filter: {
+      ...createMockFilter(),
+      dataMask: {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['Toyota'] },
+        extraFormData: {},
+      },
+    },
+  });
+
+  expect(mockRequestChartData).toHaveBeenCalled();
+});
+
+test('does not load an off-screen filter whose saved value has clauses', () => {
+  renderFilterValue({
+    inView: false,
+    filter: {
+      ...createMockFilter(),
+      dataMask: {
+        id: 'NATIVE_FILTER-1',
+        filterState: { value: ['Toyota'] },
+        extraFormData: {
+          filters: [{ col: 'make', op: 'IN', val: ['Toyota'] }],
+        },
+      },
+    },
+  });
+
+  expect(mockRequestChartData).not.toHaveBeenCalled();
 });
 
 test('skips data fetch when cascade parent filters have no values selected', () => {
@@ -975,3 +1378,81 @@ test.each([undefined, 'member-id-v1'])(
     }
   },
 );
+
+test('uses the configured HTTP timeout for filter options', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  renderFilterValue(
+    {},
+    { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 12 } } },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalled());
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      requestParams: expect.objectContaining({ timeout: 12000 }),
+    }),
+  );
+});
+
+test.each([
+  ['timeout', { statusText: 'timeout', timeout: 12000 }],
+  ['network error', new TypeError('Failed to fetch')],
+  ['server error', { status: 502, statusText: 'Bad Gateway' }],
+])('retries unchanged filter options after a %s', async (_name, error) => {
+  mockRequestChartData
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce([{ data: [{ country: 'US' }] }]);
+  renderFilterValue();
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(mockRequestChartData).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  await userEvent.click(retry);
+  await screen.findByTestId('mock-super-chart');
+  expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+  expect(mockRequestChartData.mock.calls[1][0].formData).toEqual(
+    mockRequestChartData.mock.calls[0][0].formData,
+  );
+  expect(
+    screen.queryByRole('button', { name: 'Retry filter' }),
+  ).not.toBeInTheDocument();
+});
+
+test('shows loading during a retry and allows another retry after failure', async () => {
+  let rejectRetry: (error: Error) => void = () => {};
+  mockRequestChartData
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRetry = reject;
+        }),
+    )
+    .mockResolvedValueOnce([{ data: [{ country: 'US' }] }]);
+  renderFilterValue();
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Retry filter' }),
+  );
+  expect(screen.getByRole('status')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Retry filter' }),
+  ).not.toBeInTheDocument();
+  rejectRetry(new TypeError('Failed to fetch'));
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+  await userEvent.click(retry);
+  await screen.findByTestId('mock-super-chart');
+  expect(mockRequestChartData).toHaveBeenCalledTimes(3);
+});
+
+test('preserves an explicitly disabled request timeout', async () => {
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  renderFilterValue(
+    {},
+    { common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 0 } } },
+  );
+  await waitFor(() => expect(mockRequestChartData).toHaveBeenCalled());
+  expect(mockRequestChartData).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      requestParams: expect.objectContaining({ timeout: 0 }),
+    }),
+  );
+});

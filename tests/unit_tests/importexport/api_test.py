@@ -89,6 +89,7 @@ def test_import_assets(
     }
 
     ImportAssetsCommand = mocker.patch("superset.importexport.api.ImportAssetsCommand")  # noqa: N806
+    ImportAssetsCommand.return_value.warnings = []
 
     root = Path("assets_export")
     buf = BytesIO()
@@ -108,13 +109,14 @@ def test_import_assets(
         "/api/v1/assets/import/", data=form_data, content_type="multipart/form-data"
     )
     assert response.status_code == 200
-    assert response.json == {"message": "OK"}
+    assert response.json == {"message": "OK", "warnings": []}
 
     passwords = {"assets_export/databases/imported_database.yaml": "SECRET"}
     ImportAssetsCommand.assert_called_with(
         mocked_contents,
         sparse=False,
         overwrite=True,
+        ignore_unknown_fields=False,
         passwords=passwords,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
@@ -139,6 +141,7 @@ def test_import_assets_with_encrypted_extra_secrets(
     }
 
     ImportAssetsCommand = mocker.patch("superset.importexport.api.ImportAssetsCommand")  # noqa: N806
+    ImportAssetsCommand.return_value.warnings = []
 
     root = Path("assets_export")
     buf = BytesIO()
@@ -161,12 +164,13 @@ def test_import_assets_with_encrypted_extra_secrets(
         "/api/v1/assets/import/", data=form_data, content_type="multipart/form-data"
     )
     assert response.status_code == 200
-    assert response.json == {"message": "OK"}
+    assert response.json == {"message": "OK", "warnings": []}
 
     ImportAssetsCommand.assert_called_with(
         mocked_contents,
         sparse=False,
         overwrite=True,
+        ignore_unknown_fields=False,
         passwords=None,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
@@ -193,6 +197,7 @@ def test_import_assets_overwrite_false(
     }
 
     ImportAssetsCommand = mocker.patch("superset.importexport.api.ImportAssetsCommand")  # noqa: N806
+    ImportAssetsCommand.return_value.warnings = []
 
     root = Path("assets_export")
     buf = BytesIO()
@@ -215,12 +220,54 @@ def test_import_assets_overwrite_false(
         mocked_contents,
         sparse=False,
         overwrite=False,
+        ignore_unknown_fields=False,
         passwords=None,
         ssh_tunnel_passwords=None,
         ssh_tunnel_private_keys=None,
         ssh_tunnel_priv_key_passwords=None,
         encrypted_extra_secrets=None,
     )
+
+
+def test_import_assets_ignore_unknown_fields(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    ``ignore_unknown_fields=true`` is forwarded to ``ImportAssetsCommand`` and
+    the fields it skipped are returned in ``warnings``.
+    """
+    mocked_contents = {
+        "metadata.yaml": (
+            "version: 1.0.0\ntype: assets\ntimestamp: '2022-01-01T00:00:00+00:00'\n"
+        ),
+        "databases/example.yaml": "<DATABASE CONTENTS>",
+    }
+
+    ImportAssetsCommand = mocker.patch("superset.importexport.api.ImportAssetsCommand")  # noqa: N806
+    ImportAssetsCommand.return_value.warnings = ["databases/example.yaml: cluster"]
+
+    buf = BytesIO()
+    with ZipFile(buf, "w") as bundle:
+        for path, contents in mocked_contents.items():
+            with bundle.open(f"assets_export/{path}", "w") as fp:
+                fp.write(contents.encode())
+    buf.seek(0)
+
+    form_data = {
+        "bundle": (buf, "assets_export.zip"),
+        "ignore_unknown_fields": "true",
+    }
+    response = client.post(
+        "/api/v1/assets/import/", data=form_data, content_type="multipart/form-data"
+    )
+    assert response.status_code == 200
+    assert response.json == {
+        "message": "OK",
+        "warnings": ["databases/example.yaml: cluster"],
+    }
+    assert ImportAssetsCommand.call_args.kwargs["ignore_unknown_fields"] is True
 
 
 def test_import_assets_not_zip(
@@ -534,6 +581,7 @@ def test_bundle_imports_pass_encrypted_extra_secrets(
     never get its OAuth2 client secret or embedded credential back.
     """
     import_command = mocker.patch(f"{module}.{command}")
+    import_command.return_value.warnings = []
     buf = BytesIO()
     with ZipFile(buf, "w") as bundle:
         with bundle.open("export/metadata.yaml", "w") as fp:
@@ -739,7 +787,7 @@ def test_imports_keep_their_secrets_out_of_the_event_log(
     An import's form carries secrets, and the event log is stored and readable
     through `/api/v1/log/` by roles that cannot manage databases.
     """
-    mocker.patch(f"{module}.{command}")
+    mocker.patch(f"{module}.{command}").return_value.warnings = []
     log = mocker.patch("superset.utils.log.DBEventLogger.log")
     buf = BytesIO()
     with ZipFile(buf, "w") as bundle:
