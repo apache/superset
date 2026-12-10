@@ -1907,6 +1907,25 @@ test('when the custom preset call fails the custom presets stay enabled and the 
   });
 }, 30000);
 
+test('a "to date" option that breaks the limits is disabled with its length', async () => {
+  renderPicker('Current day', onDashboard());
+  await openPicker();
+
+  await waitFor(() =>
+    expect(screen.getByRole('radio', { name: 'year to date' })).toBeDisabled(),
+  );
+  ['week to date', 'month to date', 'quarter to date'].forEach(name =>
+    expect(screen.getByRole('radio', { name })).toBeEnabled(),
+  );
+  await userEvent.hover(screen.getByText('year to date'));
+  const tip = await screen.findByText(
+    '5 months, longer than this dashboard allows (3 months)',
+  );
+  expect(tip).toHaveTextContent(
+    /^5 months, longer than this dashboard allows \(3 months\)$/,
+  );
+}, 30000);
+
 test('a blank end on a dashboard says "End is required on this dashboard"', async () => {
   renderPicker('2025-01-01 : ', onDashboard());
   await openPicker();
