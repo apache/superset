@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-08 22:01+0530\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -34,7 +34,96 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
 
+#, python-format
+msgid ""
+"\n"
+"                <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>\n"
+"                <p>Please check your dashboard/chart for errors.</p>\n"
+"                <p><b><a href=\"%(url)s\">%(call_to_action)s</a></b></p>\n"
+"                "
+msgstr ""
+
+msgid ""
+"\n"
+"                The cumulative option allows you to see how your data accumulates over different\n"
+"                values. When enabled, the histogram bars represent the running total of frequencies\n"
+"                up to each bin. This helps you understand how likely it is to encounter values\n"
+"                below a certain point. Keep in mind that enabling cumulative doesn't change your\n"
+"                original data, it just changes the way the histogram is displayed."
+msgstr ""
+
+msgid ""
+"\n"
+"                The normalize option transforms the histogram values into proportions or\n"
+"                probabilities by dividing each bin's count by the total count of data points.\n"
+"                This normalization process ensures that the resulting values sum up to 1,\n"
+"                enabling a relative comparison of the data's distribution and providing a\n"
+"                clearer understanding of the proportion of data points within each bin."
+msgstr ""
+
+msgid ""
+"\n"
+"                This filter was inherited from the dashboard's context.\n"
+"                It won't be saved when saving the chart.\n"
+"              "
+msgstr ""
+
+#, python-format
+msgid ""
+"\n"
+"            <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>\n"
+"            <p>Please check your dashboard/chart for errors.</p>\n"
+"            "
+msgstr ""
+
+msgid " (excluded)"
+msgstr ""
+
+msgid " Set the opacity to 0 if you do not want to override the color specified in the GeoJSON"
+msgstr ""
+
+msgid " a dashboard OR "
+msgstr ""
+
+msgid " a new one"
+msgstr ""
+
 msgid " across web server processes."
+msgstr ""
+
+#, python-format
+msgid " at line %(line)d"
+msgstr ""
+
+msgid " for details."
+msgstr ""
+
+#, python-format
+msgid " near '%(highlight)s'"
+msgstr ""
+
+msgid " to add calculated columns"
+msgstr ""
+
+msgid " to add metrics"
+msgstr ""
+
+msgid " to check for details."
+msgstr ""
+
+msgid " to edit or add columns and metrics."
+msgstr ""
+
+msgid " to mark a column as a time column"
+msgstr ""
+
+msgid " to open SQL Lab. From there you can save the query as a dataset."
+msgstr ""
+
+msgid " to see details."
+msgstr ""
+
+msgid "!= (Is not equal)"
 msgstr ""
 
 #, python-format
@@ -195,34 +284,7 @@ msgstr ""
 msgid "%(name)s: wrote, read and deleted a test key."
 msgstr ""
 
-msgid "%s chart has a cache timeout of 0, so its cached data never expires."
-msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "%s loaded chart freshly queried"
-msgid_plural "%s loaded charts freshly queried"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "%s loaded chart served from cache"
-msgid_plural "%s loaded charts served from cache"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
 msgid "Add a \"prune_key_value\" task to CELERY_CONFIG.beat_schedule (see the commented example in superset/config.py)."
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
 #, python-format
@@ -230,21 +292,6 @@ msgid "Analyze the %(action)s events in your logger's sink."
 msgstr ""
 
 msgid "Async misses are priced at the median."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Cached %s, expires %s"
-msgstr ""
-
-msgid "Cached %s, no expiry set"
-msgstr ""
-
-msgid "Cached data: up to %s old"
 msgstr ""
 
 #, python-format
@@ -265,25 +312,7 @@ msgstr ""
 msgid "Could not parse Celery %(label)s %(url)s."
 msgstr ""
 
-msgid "Curve smoothness"
-msgstr ""
-
 msgid "DATA_CACHE_CONFIG uses NullCache. Chart results are never cached."
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 #, python-format
@@ -343,10 +372,6 @@ msgid "Move the caches to their own Redis instance, and keep coordination on a s
 msgstr ""
 
 msgid "Move the caches to their own Redis instance, or use a volatile-* policy."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
 msgstr ""
 
 #, python-format
@@ -436,9 +461,6 @@ msgstr ""
 msgid "Set maxmemory and an eviction policy."
 msgstr ""
 
-msgid "Show inner box"
-msgstr ""
-
 #, python-format
 msgid "Skipped %(no_details)s without cache details, %(no_chart)s without a saved chart and %(not_data)s non-data requests."
 msgstr ""
@@ -447,10 +469,6 @@ msgid "Skipped. Run with --write (CLI) or write=True to run this check."
 msgstr ""
 
 msgid "The cached entry should still have been there: check for evictions in the cache backend (memory limit, or CACHE_THRESHOLD for SimpleCache and FileSystemCache) and per-user cache keys (Jinja user macros, row level security, impersonation). The same query payload stands in for the same cache key, so per-user keys can make some of these unavoidable."
-msgstr ""
-
-#, python-format
-msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
 #, python-format
@@ -487,101 +505,6 @@ msgid "Use an evicting policy such as allkeys-lru."
 msgstr ""
 
 msgid "Users send the same queries but still miss, so the cache key is likely per user: a Jinja macro such as {{ current_username() }} or {{ current_user_id() }} in the dataset SQL, row level security or impersonation. Remove the per-user macro if the data is the same for everyone."
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
-
-#, python-format
-msgid ""
-"\n"
-"                <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>\n"
-"                <p>Please check your dashboard/chart for errors.</p>\n"
-"                <p><b><a href=\"%(url)s\">%(call_to_action)s</a></b></p>\n"
-"                "
-msgstr ""
-
-msgid ""
-"\n"
-"                The cumulative option allows you to see how your data accumulates over different\n"
-"                values. When enabled, the histogram bars represent the running total of frequencies\n"
-"                up to each bin. This helps you understand how likely it is to encounter values\n"
-"                below a certain point. Keep in mind that enabling cumulative doesn't change your\n"
-"                original data, it just changes the way the histogram is displayed."
-msgstr ""
-
-msgid ""
-"\n"
-"                The normalize option transforms the histogram values into proportions or\n"
-"                probabilities by dividing each bin's count by the total count of data points.\n"
-"                This normalization process ensures that the resulting values sum up to 1,\n"
-"                enabling a relative comparison of the data's distribution and providing a\n"
-"                clearer understanding of the proportion of data points within each bin."
-msgstr ""
-
-msgid ""
-"\n"
-"                This filter was inherited from the dashboard's context.\n"
-"                It won't be saved when saving the chart.\n"
-"              "
-msgstr ""
-
-#, python-format
-msgid ""
-"\n"
-"            <p>Your report/alert was unable to be generated because of the following error: %(text)s</p>\n"
-"            <p>Please check your dashboard/chart for errors.</p>\n"
-"            "
-msgstr ""
-
-msgid " (excluded)"
-msgstr ""
-
-msgid " Set the opacity to 0 if you do not want to override the color specified in the GeoJSON"
-msgstr ""
-
-msgid " a dashboard OR "
-msgstr ""
-
-msgid " a new one"
-msgstr ""
-
-#, python-format
-msgid " at line %(line)d"
-msgstr ""
-
-msgid " for details."
-msgstr ""
-
-#, python-format
-msgid " near '%(highlight)s'"
-msgstr ""
-
-msgid " to add calculated columns"
-msgstr ""
-
-msgid " to add metrics"
-msgstr ""
-
-msgid " to check for details."
-msgstr ""
-
-msgid " to edit or add columns and metrics."
-msgstr ""
-
-msgid " to mark a column as a time column"
-msgstr ""
-
-msgid " to open SQL Lab. From there you can save the query as a dataset."
-msgstr ""
-
-msgid " to see details."
-msgstr ""
-
-msgid "!= (Is not equal)"
 msgstr ""
 
 #, python-format
@@ -758,6 +681,10 @@ msgstr ""
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -907,6 +834,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s chart updated"
 msgid_plural "%s charts updated"
 msgstr[0] ""
@@ -1007,6 +940,18 @@ msgstr ""
 #, python-format
 msgid "%s key"
 msgid_plural "%s keys"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1229,6 +1174,12 @@ msgstr ""
 msgid "0 Selected"
 msgstr ""
 
+msgid "0.5 (more detail)"
+msgstr ""
+
+msgid "1 (default)"
+msgstr ""
+
 msgid "1 calendar day frequency"
 msgstr ""
 
@@ -1327,6 +1278,9 @@ msgid "1M"
 msgstr ""
 
 msgid "1T"
+msgstr ""
+
+msgid "2 (smoother)"
 msgstr ""
 
 msgid "2 years"
@@ -2430,6 +2384,9 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgstr ""
+
 msgid "Also overwrite all assets (charts, datasets and databases)"
 msgstr ""
 
@@ -3439,7 +3396,13 @@ msgid ""
 "                the axis range. It won't narrow the data's extent."
 msgstr ""
 
+msgid "Box"
+msgstr ""
+
 msgid "Box Plot"
+msgstr ""
+
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
 msgstr ""
 
 msgid "Break"
@@ -3605,6 +3568,18 @@ msgstr ""
 
 #, python-format
 msgid "Cached %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, expires %s"
+msgstr ""
+
+#, python-format
+msgid "Cached %s, no expiry set"
+msgstr ""
+
+#, python-format
+msgid "Cached data: up to %s old"
 msgstr ""
 
 msgid "Calculate contribution per series or row"
@@ -5365,6 +5340,9 @@ msgstr ""
 msgid "Currently rendered: %s"
 msgstr ""
 
+msgid "Curve smoothness"
+msgstr ""
+
 msgid "Custom"
 msgstr ""
 
@@ -5411,6 +5389,9 @@ msgid "Custom fields not available in aggregated heatmap cells"
 msgstr ""
 
 msgid "Custom time filter plugin"
+msgstr ""
+
+msgid "Custom time presets"
 msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
@@ -5524,9 +5505,7 @@ msgstr ""
 msgid "Dark mode"
 msgstr ""
 
-msgid ""
-"Dark mode is turned off by the THEME_DARK configuration setting, so a "
-"system dark theme would have no effect"
+msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -6370,6 +6349,9 @@ msgstr ""
 msgid "Density"
 msgstr ""
 
+msgid "Density requires numeric values"
+msgstr ""
+
 msgid "Dependencies"
 msgstr ""
 
@@ -6601,6 +6583,9 @@ msgstr ""
 msgid "Distribution"
 msgstr ""
 
+msgid "Distribution style"
+msgstr ""
+
 msgid "Divider"
 msgstr ""
 
@@ -6705,6 +6690,9 @@ msgstr ""
 msgid "Draw split lines for the main value axis ticks."
 msgstr ""
 
+msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
+msgstr ""
+
 msgid "Drill by"
 msgstr ""
 
@@ -6794,6 +6782,12 @@ msgid "Duration"
 msgstr ""
 
 msgid "Duration (in seconds) of the caching timeout for charts of this database. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
+msgstr ""
+
+msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
 msgstr ""
 
 msgid "Duration (in seconds) of the metadata caching timeout for schemas of this database. If left unset, the cache never expires."
@@ -7244,6 +7238,9 @@ msgid "Enter a value transform before validating against data."
 msgstr ""
 
 msgid "Enter alert name"
+msgstr ""
+
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -9175,6 +9172,9 @@ msgstr ""
 msgid "Invalid currency code in saved metrics"
 msgstr ""
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -9272,6 +9272,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -10679,6 +10683,10 @@ msgstr ""
 msgid "Multiplier for hexagon elevation"
 msgstr ""
 
+#, python-format
+msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
+msgstr ""
+
 msgid "Must be a chart editor to overwrite this chart. Save as a new chart instead."
 msgstr ""
 
@@ -11143,6 +11151,10 @@ msgid "None -> Arrow"
 msgstr ""
 
 msgid "None -> None"
+msgstr ""
+
+#, python-format
+msgid "None of the %(parents)s on this page has %(children)s. Check the \"Linked to %(parent)s by\" column of the %(children)s level."
 msgstr ""
 
 msgid "None of this dashboard's charts can be downloaded directly. Ask an administrator to enable background exports."
@@ -14719,6 +14731,9 @@ msgstr ""
 msgid "Show info tooltip"
 msgstr ""
 
+msgid "Show inner box"
+msgstr ""
+
 msgid "Show label"
 msgstr ""
 
@@ -15916,6 +15931,10 @@ msgstr ""
 msgid "The canvas will be restored to %s."
 msgstr ""
 
+#, python-format
+msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
 msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
@@ -16532,6 +16551,10 @@ msgid "The role has been duplicated successfully."
 msgstr ""
 
 msgid "The role has been updated successfully."
+msgstr ""
+
+#, python-format
+msgid "The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit."
 msgstr ""
 
 msgid "The row limit selected for this pane was reached. There may be more matching rows."
@@ -17460,6 +17483,12 @@ msgstr ""
 msgid "This filter might be incompatible with current %s"
 msgstr ""
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -17598,14 +17627,14 @@ msgid_plural "This semantic layer cannot be deleted because it still contains %s
 msgstr[0] ""
 msgstr[1] ""
 
-msgid "This semantic layer contains no semantic views. This cannot be undone."
-msgstr ""
-
 #, python-format
 msgid "This semantic layer cannot be deleted because it still contains %s semantic view. Delete it first."
 msgid_plural "This semantic layer cannot be deleted because it still contains %s semantic views. Delete them first."
 msgstr[0] ""
 msgstr[1] ""
+
+msgid "This semantic layer contains no semantic views. This cannot be undone."
+msgstr ""
 
 #, python-format
 msgid "This semantic layer still contains %(count)s archived semantic view. Open Recently Archived and delete it permanently before deleting the semantic layer."
@@ -17943,6 +17972,9 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 
@@ -17954,6 +17986,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
@@ -18936,6 +18972,12 @@ msgid "Viewport"
 msgstr ""
 
 msgid "Views must be a list of objects"
+msgstr ""
+
+msgid "Violin"
+msgstr ""
+
+msgid "Violin style"
 msgstr ""
 
 msgid "Virtual"
@@ -20466,6 +20508,9 @@ msgid "e.g. xy12345.us-east-2.aws"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
+msgstr ""
+
+msgid "e.g., Last 5 minutes"
 msgstr ""
 
 msgid "edit mode"
