@@ -7392,9 +7392,6 @@ msgstr ""
 msgid "Extruded (3D)"
 msgstr ""
 
-msgid "e.g., Last 5 minutes"
-msgstr ""
-
 msgid "FEB"
 msgstr ""
 
@@ -8881,7 +8878,7 @@ msgid "Invalid temporal filter value for column %(column)s"
 msgstr ""
 
 #, python-format
-msgid "Invalid time preset: %s. Use the format "Last <number> <unit>", e.g. "Last 5 minutes"."
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -20062,6 +20059,9 @@ msgid "e.g. xy12345.us-east-2.aws"
 msgstr ""
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
+msgstr ""
+
+msgid "e.g., Last 5 minutes"
 msgstr ""
 
 msgid "edit mode"
