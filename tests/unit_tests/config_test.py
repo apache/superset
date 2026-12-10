@@ -857,7 +857,34 @@ def test_config_fingerprint_under_fips() -> None:
                 "mongodb",
                 "jdbc",
                 "odbc",
+                "azureBlobStorage",
+                "redis",
+                "sqlite",
+                "cosn",
+                "iceberg",
+                "deltaLake",
             )
+        ),
+        # Server file and directory functions.
+        *(
+            ("postgresql", f)
+            for f in (
+                "pg_stat_file",
+                "pg_ls_logdir",
+                "pg_ls_waldir",
+                "pg_ls_tmpdir",
+                "pg_ls_archive_statusdir",
+            )
+        ),
+        # Operating-system command UDFs.
+        *(("mysql", f) for f in ("sys_exec", "sys_eval")),
+        # Row-set providers.
+        *(("mssql", f) for f in ("openrowset", "opendatasource", "openquery")),
+        # JVM reflection functions.
+        *(
+            (engine, f)
+            for engine in ("hive", "spark", "databricks")
+            for f in ("reflect", "java_method", "try_reflect")
         ),
     ],
 )
@@ -869,6 +896,47 @@ def test_default_disallowed_functions(engine: str, function: str) -> None:
     from superset.config import DISALLOWED_SQL_FUNCTIONS
 
     assert function in DISALLOWED_SQL_FUNCTIONS[engine]
+
+
+@pytest.mark.parametrize(
+    "engine, sql, expected",
+    [
+        ("postgresql", "SELECT * FROM pg_ls_waldir()", {"pg_ls_waldir"}),
+        ("mysql", "SELECT sys_eval('x')", {"sys_eval"}),
+        (
+            "mssql",
+            "SELECT * FROM OPENROWSET('a', 'b', 'SELECT 1')",
+            {"openrowset"},
+        ),
+        ("mssql", "SELECT * FROM OPENQUERY(srv, 'SELECT 1')", {"openquery"}),
+        (
+            "clickhouse",
+            "SELECT * FROM azureBlobStorage('a', 'b', 'c')",
+            {"azureBlobStorage"},
+        ),
+        ("clickhouse", "SELECT * FROM deltaLake('a')", {"deltaLake"}),
+        ("hive", "SELECT reflect('a', 'b')", {"reflect"}),
+        ("spark", "SELECT java_method('a', 'b')", {"java_method"}),
+        ("databricks", "SELECT try_reflect('a', 'b')", {"try_reflect"}),
+        ("databricks", "SELECT count(*) FROM t", set()),
+    ],
+)
+def test_default_disallowed_functions_match_queries(
+    engine: str, sql: str, expected: set[str]
+) -> None:
+    """
+    The added defaults are matched in parsed queries for their engine, and an
+    ordinary query is not.
+    """
+    from superset.config import DISALLOWED_SQL_FUNCTIONS
+    from superset.sql.parse import SQLStatement
+
+    assert (
+        SQLStatement(sql, engine).get_disallowed_functions(
+            DISALLOWED_SQL_FUNCTIONS[engine]
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize("function", ["currval", "lastval"])
