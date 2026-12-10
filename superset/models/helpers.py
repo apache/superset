@@ -211,6 +211,7 @@ from superset.utils.dates import (
     is_date_only_format,
     normalize_time_bound,
 )
+from superset.utils.jinja_blocks import strip_delimited
 from superset.utils.rls import (
     apply_rls,
     get_disallowed_tables,
@@ -5519,9 +5520,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         (fail-closed) outcome only reached when rendering is unavailable.
         """
         placeholder = ExploreMixin._declared_table_sentinel()
-        sql = re.sub(r"\{\{.*?\}\}", placeholder, sql, flags=re.DOTALL)
-        sql = re.sub(r"\{%.*?%\}", " ", sql, flags=re.DOTALL)
-        sql = re.sub(r"\{#.*?#\}", " ", sql, flags=re.DOTALL)
+        sql = strip_delimited(sql, "{{", "}}", placeholder)
+        sql = strip_delimited(sql, "{%", "%}", " ")
+        sql = strip_delimited(sql, "{#", "#}", " ")
         return sql
 
     def _render_declared_sql(self, raw_sql: str) -> Optional[str]:
