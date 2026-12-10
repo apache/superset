@@ -363,9 +363,7 @@ def test_apply_column_types_with_duplicate_column_labels() -> None:
 
 
 def test_quote_formulas_with_duplicate_column_labels() -> None:
-    """
-    Test that formulas are quoted even when column labels are duplicated.
-    """
+    """A label lookup can select both columns as a DataFrame."""
     df = pd.DataFrame(
         [["=SUM(A1:A2)", "@SUM(A1:A2)", "normal"]],
         columns=["dupe", "dupe", "other"],
@@ -398,17 +396,13 @@ def test_quote_formulas_with_categorical_dtype() -> None:
     assert sheet["A4"].data_type == "s"
 
 
-def test_quote_formulas_with_categorical_dtype_no_formulas() -> None:
-    """A categorical column without formula-like categories is left as is."""
-    df = pd.DataFrame(
-        {
-            "label": pd.Categorical(["alpha", "beta"]),
-            "value": [1, 2],
-        }
-    )
-    quoted = quote_formulas(df.copy())
-    assert isinstance(quoted["label"].dtype, pd.CategoricalDtype)
-    assert quoted["label"].tolist() == ["alpha", "beta"]
+def test_quote_formulas_preserves_unmodified_category_dtype() -> None:
+    """Preserve category values and dtype when nothing needs quoting."""
+    # Mapping would infer an integer dtype even though the values stay the same.
+    categories = pd.Index([1, 2], dtype=object)
+    df = pd.DataFrame({"label": pd.Categorical.from_codes([0, 1], categories)})
+
+    pd.testing.assert_frame_equal(quote_formulas(df.copy()), df)
 
 
 def test_quote_formulas_with_dedicated_string_dtype() -> None:
