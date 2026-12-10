@@ -62,13 +62,25 @@ def test_receive_column_multiplication_is_read_only(engine: str) -> None:
 
 
 @pytest.mark.parametrize("engine", ["mssql", "sybase"])
-@pytest.mark.parametrize("expression", ["move conversation", "rename object"])
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "move conversation",
+        "rename object",
+        "rename database",
+        "disable trigger",
+        "enable trigger",
+    ],
+)
 @pytest.mark.parametrize(
     "batch",
     [
         "SELECT {expression} FROM t",
         "SET NOCOUNT ON SELECT {expression} FROM t",
         "BEGIN SELECT {expression} FROM t END",
+        "BEGIN SELECT {expression} END",
+        "BEGIN SELECT 1, {expression} FROM t END",
+        "BEGIN SELECT {expression} FROM t JOIN u ON t.id = u.id END",
     ],
 )
 def test_tsql_mutating_phrase_column_alias_is_read_only(
@@ -82,36 +94,20 @@ def test_tsql_mutating_phrase_column_alias_is_read_only(
     assert not SQLScript(sql, engine).has_mutation()
 
 
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
 @pytest.mark.parametrize(
-    "prefix, expected",
+    "batch",
     [
-        ([], True),
-        (["BEGIN"], True),
-        (["SELECT", "1", ";"], True),
-        (["BEGIN", "TRY"], True),
-        (["BEGIN", "CATCH"], True),
-        (["WAITFOR", "("], True),
-        (["SET", "NOCOUNT", "ON"], True),
-        (["SET", "NOCOUNT", "OFF"], True),
-        (["SELECT"], False),
-        (["BEGIN", "SELECT"], False),
+        "BEGIN {write} END",
+        "SET NOCOUNT ON {write}",
+        "BEGIN SELECT 1 {write} END",
+        "BEGIN DECLARE @n INT {write} END",
+        "BEGIN IF 1=1 {write} END",
+        "BEGIN IF 1=1 SELECT 1 ELSE {write} END",
+        "SET LOCK_TIMEOUT 5 {write}",
+        "SET NOCOUNT ON SELECT 1 {write}",
     ],
 )
-def test_tsql_mutating_phrase_boundary_rule(prefix: list[str], expected: bool) -> None:
-    """The same statement-start rule applies to every entry in the phrase table."""
-    from superset.sql.parse import SQLStatement
-
-    for phrase in SQLStatement._TSQL_MUTATING_PHRASES:
-        assert (
-            SQLStatement._starts_tsql_mutating_phrase(
-                prefix + list(phrase), len(prefix)
-            )
-            is expected
-        ), phrase
-
-
-@pytest.mark.parametrize("engine", ["mssql", "sybase"])
-@pytest.mark.parametrize("batch", ["BEGIN {write} END", "SET NOCOUNT ON {write}"])
 @pytest.mark.parametrize(
     "write",
     [
@@ -124,16 +120,17 @@ def test_tsql_mutating_phrase_boundary_rule(prefix: list[str], expected: bool) -
         "MOVE CONVERSATION @h TO @g",
         "RECEIVE TOP (1) * FROM q",
         "RECEIVE * FROM q",
-        "RECEIVE message_body FROM q",
         "COPY INTO t FROM 'x'",
         "RENAME OBJECT t TO u",
         "RENAME DATABASE d TO e",
+        "RENAME OBJECT dbo.t TO u",
+        "RENAME OBJECT [t] TO [u]",
+        "DISABLE TRIGGER dbo.trg, [other] ON t",
+        "ENABLE TRIGGER [trg] ON t",
     ],
 )
-def test_tsql_mutating_phrases_at_statement_start(
-    engine: str, batch: str, write: str
-) -> None:
-    """Every unreserved write phrase must still be detected at a statement start."""
+def test_tsql_mutating_phrases_in_batches(engine: str, batch: str, write: str) -> None:
+    """Full write syntax must be detected after control flow and unterminated SQL."""
     from superset.sql.parse import SQLStatement
 
     sql = batch.format(write=write)
@@ -152,6 +149,30 @@ def test_tsql_mutating_phrases_at_statement_start(
 )
 def test_receive_statements_remain_mutating(engine: str, sql: str) -> None:
     """Both the phrase scan and the statement-start scan must detect RECEIVE."""
+    from superset.sql.parse import SQLStatement
+
+    assert SQLStatement(sql, engine).is_mutating()
+    assert SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "BEGIN SELECT 1 DISABLE TRIGGER ALL ON t END",
+        "BEGIN SELECT 1 RECEIVE * FROM q END",
+        "BEGIN SELECT 1 MOVE CONVERSATION @h TO @g END",
+        "BEGIN SELECT 1 RENAME OBJECT t TO u END",
+        "BEGIN SELECT 1 SEND ON CONVERSATION @h (N'x') END",
+        "BEGIN DECLARE @h INT DISABLE TRIGGER ALL ON t END",
+        "BEGIN IF 1=1 DISABLE TRIGGER ALL ON t END",
+        "BEGIN IF 1=1 SELECT 1 ELSE DISABLE TRIGGER ALL ON t END",
+        "SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t",
+        "SET NOCOUNT ON SELECT 1 DISABLE TRIGGER ALL ON t",
+    ],
+)
+def test_tsql_mutating_phrases_without_semicolons(engine: str, sql: str) -> None:
+    """An unterminated statement must not hide a later write in an opaque batch."""
     from superset.sql.parse import SQLStatement
 
     assert SQLStatement(sql, engine).is_mutating()
@@ -252,6 +273,13 @@ def test_ase_virtual_dataset_normalizer_keeps_existing_policy() -> None:
         ("BEGIN RENAME OBJECT t TO u END", True),
         ("sp_help 'x'", True),
         ("EXEC sp_help 'x'", True),
+        ("BEGIN SELECT 1 DISABLE TRIGGER ALL ON t END", True),
+        ("BEGIN SELECT 1 RECEIVE * FROM q END", True),
+        ("BEGIN SELECT 1 MOVE CONVERSATION @h TO @g END", True),
+        ("BEGIN SELECT 1 RENAME OBJECT t TO u END", True),
+        ("BEGIN IF 1=1 DISABLE TRIGGER ALL ON t END", True),
+        ("SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t", True),
+        ("SET NOCOUNT ON SELECT 1 DISABLE TRIGGER ALL ON t", True),
     ],
 )
 def test_tsql_and_ase_readonly_execution_policy(

@@ -147,6 +147,10 @@ def test_export_sql_allows_fully_parsed_read_only_blocks() -> None:
         ("BEGIN SELECT rename object FROM t END", False),
         ("BEGIN MOVE CONVERSATION @h TO @g END", False),
         ("BEGIN RENAME OBJECT t TO u END", False),
+        ("SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t", False),
+        ("SET NOCOUNT ON SELECT 1 RECEIVE * FROM q", False),
+        ("SET NOCOUNT ON SELECT 1 MOVE CONVERSATION @h TO @g", False),
+        ("SET NOCOUNT ON SELECT 1 RENAME OBJECT t TO u", False),
     ],
 )
 def test_export_sql_tsql_cursor_and_batch_classification(

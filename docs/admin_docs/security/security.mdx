@@ -66,7 +66,8 @@ read-only classification allows cursor result-set management (`DECLARE CURSOR`, 
 `CLOSE`, and `DEALLOCATE`). These operations do not modify user tables or schema;
 an updatable cursor declaration does not itself execute an update. Writes nested
 in a batch or control-flow block, and `SELECT ... INTO` a table or temporary table,
-are classified as mutations. Unreserved column names with implicit aliases, such as
+are classified as mutations, including writes after statements without semicolon
+terminators. Unreserved column names with implicit aliases, such as
 `SELECT move conversation FROM t` and `SELECT rename object FROM t`, remain
 read-only inside supported batches. Use database-level permissions to enforce read-only
 access in addition to Superset's SQL classification.

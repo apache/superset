@@ -2452,7 +2452,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     )
 
     # Writes whose leading word is not reserved, so it can also be a name.
-    # Match these phrases only at statement starts, not as columns and aliases.
+    # Distinguish statement syntax from columns and aliases even without `;`.
     _TSQL_MUTATING_PHRASES: tuple[tuple[str, ...], ...] = (
         ("DISABLE", "TRIGGER"),
         ("ENABLE", "TRIGGER"),
@@ -2579,12 +2579,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         Check whether a write with an unreserved leading word starts at a token.
 
-        Unreserved write heads can also be column names with implicit aliases
-        (``SELECT move conversation FROM t``), so every phrase requires a
-        statement boundary. ``RECEIVE`` with a column list uses the same rule.
-        Boundaries include the start of the text, ``;``, ``BEGIN``,
-        ``BEGIN TRY``, ``BEGIN CATCH``, ``WAITFOR (`` and a completed boolean
-        ``SET`` option such as ``SET NOCOUNT ON``.
+        T-SQL permits another statement without a terminator. Match phrases
+        throughout the batch, using their arguments to disambiguate unreserved
+        column/alias pairs such as ``SELECT move conversation FROM t``. Only a
+        bare ``RECEIVE`` still needs an explicit statement boundary: unlike
+        ``RECEIVE * FROM`` or ``RECEIVE TOP``, its column-list form can also be
+        an expression with an alias.
 
         :param words: The upper-cased first word of each token, empty for
             literals and quoted names
@@ -2598,13 +2598,27 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             or before[-2:] in (["BEGIN", "TRY"], ["BEGIN", "CATCH"], ["WAITFOR", "("])
             or (len(before) == 3 and before[0] == "SET" and before[-1] in {"ON", "OFF"})
         )
-        return at_statement_start and (
-            words[index] == "RECEIVE"
-            or any(
-                words[index : index + len(phrase)] == list(phrase)
-                for phrase in cls._TSQL_MUTATING_PHRASES
-            )
-        )
+        if at_statement_start and words[index] == "RECEIVE":
+            return True
+        for phrase in cls._TSQL_MUTATING_PHRASES:
+            if words[index : index + len(phrase)] != list(phrase):
+                continue
+            if at_statement_start:
+                return True
+            if phrase == ("MOVE", "CONVERSATION"):
+                return words[index + 2 : index + 3] == ["@"]
+            if phrase[0] in {"DISABLE", "ENABLE", "RENAME"}:
+                # A column and implicit alias end here. A write instead has
+                # a target name (possibly qualified/quoted, or a trigger list)
+                # followed by ON or TO. Do not scan past unrelated SQL clauses.
+                end = index + 3
+                separators = {"."} if phrase[0] == "RENAME" else {".", ","}
+                while end + 1 < len(words) and words[end] in separators:
+                    end += 2
+                keyword = "TO" if phrase[0] == "RENAME" else "ON"
+                return words[end : end + 1] == [keyword]
+            return True
+        return False
 
     def is_mutating(self) -> bool:  # noqa: C901
         """

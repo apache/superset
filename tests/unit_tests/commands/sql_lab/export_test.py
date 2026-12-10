@@ -429,14 +429,20 @@ def test_csv_export_bigquery_unparseable_script_uses_stored_rows(
 
 
 @pytest.mark.parametrize(
-    "engine, sql",
+    "engine, sql, mutating",
     [
-        ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t"),
-        ("mssql", "BEGIN SELECT move conversation FROM t END"),
-        ("mssql", "BEGIN SELECT rename object FROM t END"),
-        ("sybase", "BEGIN SELECT move conversation FROM t END"),
-        ("sybase", "BEGIN SELECT rename object FROM t END"),
-        ("mysql", "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t"),
+        ("mssql", "BEGIN SELECT n FROM log END; SELECT n FROM t", False),
+        ("mssql", "BEGIN SELECT move conversation FROM t END", False),
+        ("mssql", "BEGIN SELECT rename object FROM t END", False),
+        ("sybase", "BEGIN SELECT move conversation FROM t END", False),
+        ("sybase", "BEGIN SELECT rename object FROM t END", False),
+        ("mssql", "SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t", True),
+        ("sybase", "SET LOCK_TIMEOUT 5 DISABLE TRIGGER ALL ON t", True),
+        (
+            "mysql",
+            "IF TRUE THEN INSERT INTO log VALUES (1); END IF; SELECT n FROM t",
+            False,
+        ),
     ],
 )
 @pytest.mark.parametrize("use_select_sql", [False, True])
@@ -448,17 +454,18 @@ def test_csv_export_never_reruns_opaque_blocks(
     mocker: MockerFixture,
     engine: str,
     sql: str,
+    mutating: bool,
     use_select_sql: bool,
     missing_results: str | None,
     limiting_factor: LimitingFactor,
 ) -> None:
-    """Opaque blocks use stored rows or refuse export, regardless of engine."""
+    """Opaque or mutating batches use stored rows or refuse export on each engine."""
     from superset.exceptions import SupersetErrorException
     from superset.sql.parse import SQLScript
 
     script = SQLScript(sql, engine)
     assert script.has_unparseable_statement
-    assert not script.has_mutation()
+    assert script.has_mutation() is mutating
     backend = mocker.patch(
         "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
     )
