@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
+
+- [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
+
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
   is now gated by its own `can_export_as_example on Dashboard` permission
   instead of `can_export on Dashboard`. The permission is granted only to the
@@ -44,6 +52,15 @@ assists people when migrating to a new version.
   an account named as a `FixedExecutor` in `ALERT_REPORTS_EXECUTORS`,
   `THUMBNAIL_EXECUTORS` or `CACHE_WARMUP_EXECUTORS`, or as
   `SUPERSET_CACHE_WARMUP_USER`.
+
+- [47078](https://github.com/apache/superset/pull/47078): `THEME_DARK = None`,
+  or an empty dict, now disables dark mode even when a theme has been
+  designated as the system dark theme through the UI; previously that database
+  row was served regardless and dark mode stayed available. A deployment that
+  has both will lose the Light / Dark / Match system selector on upgrade, and
+  users who had chosen dark mode are returned to light mode. Define
+  `THEME_DARK` again to keep dark mode available.
+
 - Superset requires Python 3.13, and the default Docker image uses it. Python 3.11
   and 3.12 are no longer supported; see
   [Python 3.11 and 3.12 support removed](#python-311-and-312-support-removed).
