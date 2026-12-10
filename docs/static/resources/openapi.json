@@ -4686,7 +4686,7 @@
             "type": "boolean"
           },
           "offset": {
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "items": {
@@ -6684,7 +6684,7 @@
           },
           "offset": {
             "description": "Dataset offset.",
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "description": "List of order by columns.",
@@ -7370,7 +7370,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "order_by_choices": {
             "readOnly": true
@@ -8062,7 +8062,7 @@
           },
           "offset": {
             "nullable": true,
-            "type": "integer"
+            "type": "number"
           },
           "partition_column": {
             "maxLength": 250,
@@ -13138,6 +13138,23 @@
         },
         "type": "object"
       },
+      "SubjectResponse1": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "img": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "SubjectRestApi.get": {
         "properties": {
           "active": {
@@ -14802,6 +14819,12 @@
           },
           "url": {
             "type": "string"
+          },
+          "viewers": {
+            "items": {
+              "$ref": "#/components/schemas/SubjectResponse1"
+            },
+            "type": "array"
           }
         },
         "type": "object"
