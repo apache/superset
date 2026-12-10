@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 12:32-0500\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -346,6 +346,10 @@ msgstr "%(rows)d개 행이 반환되었습니다"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -4862,6 +4866,9 @@ msgstr "공통 단위 (확대/축소 수준 0에서 1픽셀)"
 msgid "Comparator option"
 msgstr "비교 값 옵션"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -5033,6 +5040,9 @@ msgstr "연결하지 못했습니다. 연결 설정을 확인하세요."
 
 msgid "Connection looks good!"
 msgstr "연결이 정상입니다!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 msgid "Contact the report owner for error details."
 msgstr "오류 세부 정보는 리포트 소유자에게 문의하세요."
@@ -5540,6 +5550,9 @@ msgstr "집계된 히트맵 셀에서는 사용자 지정 필드를 사용할 �
 
 msgid "Custom time filter plugin"
 msgstr "사용자 지정 시간 필터 플러그인"
+
+msgid "Custom time presets"
+msgstr ""
 
 msgid "Custom width of the screenshot in pixels"
 msgstr "스크린샷의 사용자 지정 너비(픽셀)"
@@ -6714,6 +6727,12 @@ msgstr ""
 "차원에는 이름, 날짜 또는 지리적 데이터와 같은 질적 값이 포함됩니다. 차원을 사용하여 데이터를 분류, 세분화하고 세부 사항을 "
 "드러냅니다. 차원은 보기의 세부 수준에 영향을 줍니다."
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "방향성"
 
@@ -7566,6 +7585,12 @@ msgstr "데이터와 대조하여 검증하기 전에 값 변환을 입력하세
 
 msgid "Enter alert name"
 msgstr "알림 이름을 입력하세요"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "초 단위로 입력하세요"
@@ -8670,6 +8695,9 @@ msgstr "고정 색상"
 msgid "Fixed point radius"
 msgstr "고정 포인트 반지름"
 
+msgid "Fixed value"
+msgstr ""
+
 msgid "Flow"
 msgstr "흐름"
 
@@ -9685,6 +9713,9 @@ msgstr "잘못된 누적 연산자: %(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "저장된 메트릭에 잘못된 통화 코드가 있습니다"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -9785,6 +9816,12 @@ msgstr "잘못된 탭 ID: %(tab_ids)s"
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "%(column)s 열의 시간 필터 값이 올바르지 않습니다"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 #, python-format
 msgid "Invalid time range boundary for resample: %(value)s"
@@ -11812,6 +11849,12 @@ msgstr "없음 -> 화살표"
 
 msgid "None -> None"
 msgstr "없음 -> 없음"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 msgid ""
 "None of this dashboard's charts can be downloaded directly. Ask an "
@@ -17997,6 +18040,12 @@ msgstr "역할을 복제했습니다."
 msgid "The role has been updated successfully."
 msgstr "역할을 업데이트했습니다."
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 msgid ""
 "The row limit selected for this pane was reached. There may be more "
 "matching rows."
@@ -19225,6 +19274,11 @@ msgstr "이 필터는 아직 어떤 차트에도 적용되지 않았습니다"
 msgid "This filter might be incompatible with current %s"
 msgstr "이 필터는 현재 %s과(와) 호환되지 않을 수 있습니다"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+
 msgid "This folder is currently empty"
 msgstr "이 폴더는 현재 비어 있습니다"
 
@@ -19845,6 +19899,9 @@ msgstr "토큰 요청 URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr "이 데이터셋에 대한 미리보기 요청이 너무 많습니다. 잠시 기다린 후 다시 시도하세요."
 
@@ -19859,6 +19916,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "요청된 하위 슬라이스가 너무 많습니다. 허용되는 최대 수는 %(max)s이지만 %(count)s개가 요청되었습니다."
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 #, python-format
 msgid ""
@@ -19998,6 +20059,9 @@ msgstr "다음 조건에서 알림 발생..."
 
 msgid "Trigger now"
 msgstr "지금 실행"
+
+msgid "Trigger only when the comparison is met for this many runs in a row."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -22723,6 +22787,9 @@ msgstr "예: xy12345.us-east-2.aws"
 
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "예: CI/CD 파이프라인, 분석 스크립트"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 msgid "edit mode"
 msgstr "편집 모드로 전환하세요"

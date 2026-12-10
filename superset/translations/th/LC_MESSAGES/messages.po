@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 12:32-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: th\n"
@@ -462,6 +462,10 @@ msgstr "คืนค่า %(rows)d แถว"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -8163,6 +8167,9 @@ msgstr "ทั่วไป (หน่วยต่อพิกเซลที่�
 msgid "Comparator option"
 msgstr "ตัวเลือกตัวเปรียบเทียบ"
 
+msgid "Compare against"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -8489,6 +8496,9 @@ msgstr "การเชื่อมต่อล้มเหลว โปรด�
 #, fuzzy
 msgid "Connection looks good!"
 msgstr "การเชื่อมต่อปกติดี!"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -9397,6 +9407,9 @@ msgstr "ฟิลด์กำหนดเองไม่สามารถใช
 #, fuzzy
 msgid "Custom time filter plugin"
 msgstr "ปลั๊กอินตัวกรองเวลากำหนดเอง"
+
+msgid "Custom time presets"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ru, sk, sl, uk]
@@ -11491,6 +11504,12 @@ msgstr ""
 "และเปิดเผยรายละเอียดในข้อมูลของคุณ "
 "มิติข้อมูลมีผลต่อระดับความละเอียดในมุมมอง"
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -13040,6 +13059,12 @@ msgstr "ป้อนการแปลงค่าก่อนตรวจสอ
 #, fuzzy
 msgid "Enter alert name"
 msgstr "ป้อนชื่อการแจ้งเตือน"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
@@ -14968,6 +14993,9 @@ msgstr "สีคงที่"
 msgid "Fixed point radius"
 msgstr "รัศมีจุดคงที่"
 
+msgid "Fixed value"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pt_BR, ru, sk, sl, uk, zh, zh_TW]
 #, fuzzy
@@ -16752,6 +16780,9 @@ msgstr "ตัวดำเนินการสะสมไม่ถูกต้
 msgid "Invalid currency code in saved metrics"
 msgstr "รหัสสกุลเงินไม่ถูกต้องในเมตริกที่บันทึกไว้"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -16911,6 +16942,12 @@ msgstr "ID แท็บไม่ถูกต้อง: %(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "ค่าตัวกรองเวลาไม่ถูกต้องสำหรับคอลัมน์ %(column)s"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -20534,6 +20571,12 @@ msgstr "ไม่มี -> ลูกศร"
 #, fuzzy
 msgid "None -> None"
 msgstr "ไม่มี -> ไม่มี"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -31294,6 +31337,12 @@ msgstr "ทำสำเนาบทบาทเรียบร้อยแล้
 msgid "The role has been updated successfully."
 msgstr "อัปเดตบทบาทเรียบร้อยแล้ว"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -33170,6 +33219,11 @@ msgstr "ตัวกรองนี้ยังไม่ได้ถูกนำ
 msgid "This filter might be incompatible with current %s"
 msgstr "ตัวกรองนี้อาจเข้ากันไม่ได้กับ %s ปัจจุบัน"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, ja, lv,
 # ru, sk, uk]
 #, fuzzy
@@ -34202,6 +34256,9 @@ msgstr "Token Request URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -34223,6 +34280,10 @@ msgid ""
 msgstr ""
 "มีการร้องขอซับสไลซ์มากเกินไป จำนวนสูงสุดที่อนุญาตคือ %(max)s "
 "แต่มีการร้องขอ %(count)s รายการ"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -34471,6 +34532,9 @@ msgstr "ทริกเกอร์การแจ้งเตือนเมื
 #, fuzzy
 msgid "Trigger now"
 msgstr "เรียกใช้ทันที"
+
+msgid "Trigger only when the comparison is met for this many runs in a row."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -39239,6 +39303,9 @@ msgstr "เช่น xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "เช่น CI/CD Pipeline, Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, tr, uk]

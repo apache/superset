@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Apache Superset 0.22.1\n"
 "Report-Msgid-Bugs-To: bestlong168@gmail.com\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-10 12:32-0500\n"
 "PO-Revision-Date: 2019-01-04 22:19+0800\n"
 "Last-Translator: Shao Yu-Lung <bestlong168@gmail.com>\n"
 "Language: zh_TW\n"
@@ -388,6 +388,10 @@ msgstr "返回了 %(rows)d 行"
 
 #, python-format
 msgid "%(start)s to %(end)s of %(total)s"
+msgstr ""
+
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
 msgstr ""
 
 #. i18n: %(suggestion)s is one quoted parameter name.
@@ -5843,6 +5847,9 @@ msgstr "通用（縮放比例 0 時每像素單位）"
 msgid "Comparator option"
 msgstr "比較器選項"
 
+msgid "Compare against"
+msgstr ""
+
 msgid ""
 "Compare multiple time series charts (as sparklines) and related metrics "
 "quickly."
@@ -6058,6 +6065,9 @@ msgstr "連接失敗，請檢查您的連接配置"
 #, fuzzy
 msgid "Connection looks good!"
 msgstr "連線正常！"
+
+msgid "Consecutive runs"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -6714,6 +6724,9 @@ msgstr "彙總的熱圖儲存格中不提供自訂欄位"
 
 msgid "Custom time filter plugin"
 msgstr "自定義時間過濾器插件"
+
+msgid "Custom time presets"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, ca, cs,
 # de, es, fa, fr, ja, lv, mi, nl, pl, ro, ru, sk, sl, sr, sr_Latn, tr, uk]
@@ -8131,6 +8144,12 @@ msgid ""
 "details in your data. Dimensions affect the level of detail in the view."
 msgstr "维度包含諸如名稱、日期或地理數據等定性值。使用维度對數據進行分類、細分，並展現數據中的細節。维度影響視圖中的細節級别。"
 
+msgid "Direction"
+msgstr ""
+
+msgid "Direction is required when mode is percent_change"
+msgstr ""
+
 msgid "Directional"
 msgstr "方向"
 
@@ -9176,6 +9195,12 @@ msgstr "請先輸入值轉換，再針對資料進行驗證。"
 #, fuzzy
 msgid "Enter alert name"
 msgstr "告警名稱"
+
+msgid ""
+"Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 "
+"hours\"). The number can be up to 4 digits (1 to 9999), and the range "
+"cannot reach before year 1."
+msgstr ""
 
 msgid "Enter duration in seconds"
 msgstr "输入間隔時間(秒)"
@@ -10616,6 +10641,9 @@ msgstr "固定颜色"
 msgid "Fixed point radius"
 msgstr "固定點半徑"
 
+msgid "Fixed value"
+msgstr ""
+
 msgid "Flow"
 msgstr "流圖"
 
@@ -11875,6 +11903,9 @@ msgstr "累積運算符無效：%(operator)s"
 msgid "Invalid currency code in saved metrics"
 msgstr "已儲存指標中的貨幣代碼無效"
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -12004,6 +12035,12 @@ msgstr "無效的標籤頁 ID：%(tab_ids)s"
 #, fuzzy, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr "欄位 %(column)s 的時間篩選值無效"
+
+#, python-format
+msgid ""
+"Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. "
+"\"Last 5 minutes\"."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -14563,6 +14600,12 @@ msgstr "無 -> 箭頭"
 
 msgid "None -> None"
 msgstr "無 -> 無"
+
+#, python-format
+msgid ""
+"None of the %(parents)s on this page has %(children)s. Check the \"Linked"
+" to %(parent)s by\" column of the %(children)s level."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
@@ -22161,6 +22204,12 @@ msgstr "報告已創建"
 msgid "The role has been updated successfully."
 msgstr "注释已更新。"
 
+#, python-format
+msgid ""
+"The row limit of %s was reached, so more rows may match. Filter by ID to "
+"find a specific row, or raise the row limit."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid ""
@@ -23644,6 +23693,11 @@ msgstr "此篩選器尚未套用至任何圖表"
 msgid "This filter might be incompatible with current %s"
 msgstr "此篩選器可能與目前的 %s 不相容"
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -24399,6 +24453,9 @@ msgstr "權杖請求 URI"
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
@@ -24418,6 +24475,10 @@ msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr "請求的子切片過多。允許的最大數量為 %(max)s，但已請求 %(count)s 個。"
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -24590,6 +24651,9 @@ msgstr "達到以下條件觸發警報："
 #, fuzzy
 msgid "Trigger now"
 msgstr "立即觸發"
+
+msgid "Trigger only when the comparison is met for this many runs in a row."
+msgstr ""
 
 msgid "Trino denied access. Check that the username and password are correct."
 msgstr ""
@@ -27961,6 +28025,9 @@ msgstr "例如：xy12345.us-east-2.aws"
 #, fuzzy
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr "例如，CI/CD Pipeline、Analytics Script"
+
+msgid "e.g., Last 5 minutes"
+msgstr ""
 
 #, fuzzy
 msgid "edit mode"
