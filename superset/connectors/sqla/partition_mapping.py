@@ -178,7 +178,6 @@ has no known width, and does not mirror at all.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import numbers
 import re
@@ -202,6 +201,7 @@ from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ColumnElement
 
 from superset.constants import LRU_CACHE_MAX_SIZE, TimeGrain
+from superset.db_engine_specs import get_engine_spec
 from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
@@ -222,6 +222,7 @@ from superset.sql.parse import (
 from superset.superset_typing import FilterValues
 from superset.utils import core as utils, json
 from superset.utils.core import FilterOperator, get_username
+from superset.utils.hashing import md5_non_security
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -314,7 +315,7 @@ EXECUTABLE_COMMENT_RE = re.compile(r"/\*M?!")
 UNICODE_ESCAPED_IDENTIFIER_RE = re.compile(r'\bU&"', re.IGNORECASE)
 
 #: Substituted for ``:value`` before parsing -- sqlglot rejects a bare ``:value``
-#: on most dialects. Mirrors the ``_JINJA_BLOCK_RE`` -> ``NULL`` trick used by
+#: on most dialects. Mirrors the Jinja-block -> ``NULL`` substitution used by
 #: ``validate_stored_expression``.
 _PARSE_STANDIN = "NULL"
 
@@ -1669,27 +1670,27 @@ def has_active_advanced_data_type(column: TableColumn) -> bool:
     return advanced_data_type in app.config.get("ADVANCED_DATA_TYPES", {})
 
 
-def _denylist_engine_key(database: "Database") -> str:
+def _denylisted_functions(database: "Database") -> set[str]:
     """
-    The name ``DISALLOWED_SQL_*`` is keyed by for this database.
+    The ``DISALLOWED_SQL_FUNCTIONS`` entries that apply to this database.
 
-    The engine spec's own ``engine`` first, because that is what every other
-    denylist gate uses (`_raise_for_disallowed_sql`, `sql_lab`) and what an
-    operator writing the config reads in the documentation; a spec covering
-    several SQLAlchemy backends through ``engine_aliases`` reports the one
-    canonical name under which its entry is written.
+    Resolved through the engine spec, because that is what every other denylist
+    gate uses (`_raise_for_disallowed_sql`, `sql_lab`) and it unions the entries
+    configured for every engine the spec inherits from; a spec covering several
+    SQLAlchemy backends through ``engine_aliases`` reports the one canonical name
+    under which its entry is written.
 
-    Falling back to the URL's backend, because resolving the spec loads the
-    SQLAlchemy dialect entrypoint, which imports the driver package. On a
-    deployment missing an optional driver that raises rather than merely being
-    absent, asking for the spec here would turn a dataset import into a hard
-    failure -- and for every engine without aliases the two names are the same
-    string anyway.
+    If loading the dialect fails, resolve the spec directly from the URL backend
+    without importing the SQLAlchemy driver. Preserve backend-specific entries
+    as well, including those for backends without a registered spec.
     """
     try:
-        return database.db_engine_spec.engine
+        return database.db_engine_spec.get_disallowed_sql_functions()
     except Exception:  # pylint: disable=broad-except  # noqa: BLE001
-        return database.backend
+        spec = get_engine_spec(database.backend)
+        return spec.get_disallowed_sql_functions() | set(
+            app.config.get("DISALLOWED_SQL_FUNCTIONS", {}).get(database.backend, ())
+        )
 
 
 def stored_expression_error(  # noqa: C901
@@ -1870,9 +1871,7 @@ def stored_expression_error(  # noqa: C901
             )
         )
 
-    denied = app.config["DISALLOWED_SQL_FUNCTIONS"].get(
-        _denylist_engine_key(database), set()
-    )
+    denied = _denylisted_functions(database)
     if denied and (found := statement.get_disallowed_functions(denied)):
         return str(
             _(
@@ -2881,7 +2880,7 @@ def _probe_cache_key(
         ],
         default=repr,
     )
-    digest = hashlib.md5(payload.encode("utf-8")).hexdigest()  # noqa: S324
+    digest = md5_non_security(payload.encode("utf-8")).hexdigest()
     return f"partition_transform_probe:{PROBE_CACHE_VERSION}:{digest}"
 
 
@@ -3009,7 +3008,7 @@ def _mirror_verdict_cache_key(scope: MirrorVerdictScope, transform: str) -> str:
         ],
         default=repr,
     )
-    digest = hashlib.md5(payload.encode("utf-8")).hexdigest()  # noqa: S324
+    digest = md5_non_security(payload.encode("utf-8")).hexdigest()
     return f"partition_transform_verdict:{MIRROR_VERDICT_CACHE_VERSION}:{digest}"
 
 
