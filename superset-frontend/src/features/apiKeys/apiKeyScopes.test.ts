@@ -23,10 +23,14 @@ import {
 } from './apiKeyScopes';
 
 test('offers read and write scopes for every supported resource', () => {
-  expect(API_KEY_SCOPE_OPTIONS).toHaveLength(32);
+  expect(API_KEY_SCOPE_OPTIONS).toHaveLength(34);
   expect(API_KEY_SCOPE_OPTIONS).toContainEqual({
     label: 'superset:dashboard:read',
     value: 'superset:dashboard:read',
+  });
+  expect(API_KEY_SCOPE_OPTIONS).toContainEqual({
+    label: 'superset:dashboardview:write',
+    value: 'superset:dashboardview:write',
   });
   expect(API_KEY_SCOPE_OPTIONS).toContainEqual({
     label: 'superset:sqllab:write',

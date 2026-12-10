@@ -34,8 +34,11 @@ your own permissions and row level security each time a view is applied.
 | A shared filter link (permalink) or a URL with filter state | Exactly what the link holds; your default is not applied |
 | A report, alert or thumbnail | The report's own settings, never a personal view |
 
-A plain dashboard opens with the stored default selections as soon as the
-view list loads. Datasource validation runs in the background; a warning may
+The view list is requested while the dashboard loads and never holds it up.
+When the list arrives first, the dashboard opens with your default view's
+stored selections; otherwise it opens as usual and switches to your default
+as soon as the list arrives, unless you changed a filter or picked a view in
+the meantime. Datasource validation runs in the background; a warning may
 appear afterward if selections are skipped. A later filter change or view
 choice is never replaced by this background check.
 

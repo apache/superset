@@ -403,3 +403,25 @@ test('a save response cannot replace a newer picker choice', async () => {
     'new',
   );
 });
+
+test('only an explicit apply asks the server to re-read missing values', async () => {
+  const get = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: resolved('first') },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  const { dispatch } = harness();
+  await dispatch(applySavedView(7, 'first'));
+  expect(get).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/dashboard/7/saved_views/first/resolved?refresh=true',
+    }),
+  );
+  dispatch(savedViewActivated(7, resolved('first'), true));
+  await dispatch(
+    checkDefaultSavedView(7, 'first', new AbortController().signal),
+  );
+  expect(get).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      endpoint: '/api/v1/dashboard/7/saved_views/first/resolved',
+    }),
+  );
+});

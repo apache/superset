@@ -72,13 +72,22 @@ export async function fetchSavedViews(
   return { views: json.result ?? [], maxCount: json.max_count };
 }
 
+/**
+ * Resolve a view against the dashboard as it is now. `refresh` re-reads a
+ * filter column once when a saved value is missing from its cached values;
+ * only an explicit apply sets it, so the default view check on every load
+ * never forces a datasource query.
+ */
 export async function fetchResolvedSavedView(
   dashboardId: number,
   viewId: string,
-  signal?: AbortSignal,
+  { signal, refresh = false }: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<ResolvedSavedView> {
   const { json } = await SupersetClient.get({
-    endpoint: endpoint(dashboardId, `${viewId}/resolved`),
+    endpoint: endpoint(
+      dashboardId,
+      `${viewId}/resolved${refresh ? '?refresh=true' : ''}`,
+    ),
     signal,
   });
   return json.result;
@@ -88,14 +97,16 @@ export async function fetchResolvedSavedView(
  * Read the user's stored default without waiting for datasource validation.
  * Return the list too so the picker can reuse it during dashboard loading.
  */
-export async function fetchDefaultSavedView(
-  dashboardId: number,
-  signal?: AbortSignal,
-): Promise<{
+export type SavedViewsList = {
   views: SavedView[];
   maxCount: number;
   defaultView: SavedView | null;
-}> {
+};
+
+export async function fetchDefaultSavedView(
+  dashboardId: number,
+  signal?: AbortSignal,
+): Promise<SavedViewsList> {
   const { views, maxCount } = await fetchSavedViews(dashboardId, signal);
   return {
     views,
@@ -232,7 +243,9 @@ export const applySavedView =
       getState().nativeFilters.filters,
       getState().dataMask,
     );
-    const resolved = await fetchResolvedSavedView(dashboardId, viewId);
+    const resolved = await fetchResolvedSavedView(dashboardId, viewId, {
+      refresh: true,
+    });
     // A slower request must not override a later choice or another dashboard.
     if (
       getState().dashboardInfo.id !== dashboardId ||
@@ -257,7 +270,9 @@ export const checkDefaultSavedView =
   (dashboardId: number, viewId: string, signal: AbortSignal): SavedViewsThunk =>
   async (dispatch, getState) => {
     const initial = getState().dashboardSavedViews;
-    const resolved = await fetchResolvedSavedView(dashboardId, viewId, signal);
+    const resolved = await fetchResolvedSavedView(dashboardId, viewId, {
+      signal,
+    });
     const state = getState();
     const current = state.dashboardSavedViews;
     if (
@@ -287,6 +302,65 @@ export const checkDefaultSavedView =
         }),
       );
     }
+  };
+
+/**
+ * Show the dashboard with the user's default view. `applyFilters` is set when
+ * the dashboard hydrated before the default was known, so its selections are
+ * applied as a filter change; otherwise hydration already used them.
+ */
+export const openDefaultSavedView =
+  (
+    dashboardId: number,
+    view: SavedView,
+    signal: AbortSignal,
+    applyFilters = false,
+  ): SavedViewsThunk =>
+  async dispatch => {
+    const resolved: ResolvedSavedView = {
+      view,
+      data_mask: view.data_mask,
+      skipped: [],
+    };
+    if (applyFilters) dispatch(applySelections(view.data_mask));
+    dispatch(savedViewActivated(dashboardId, resolved, true));
+    dispatch(logViewApplied(dashboardId, resolved, 'default_on_load'));
+    await dispatch(checkDefaultSavedView(dashboardId, view.id, signal));
+  };
+
+/**
+ * Take in the views list that arrived after the dashboard hydrated, and open
+ * the default view unless the viewer already changed a filter or picked a
+ * view in the meantime.
+ */
+export const openDefaultSavedViewAfterHydration =
+  (
+    dashboardId: number,
+    list: SavedViewsList,
+    signal: AbortSignal,
+    viewerChangedFilters: boolean,
+  ): SavedViewsThunk =>
+  async (dispatch, getState) => {
+    const state = getState();
+    if (signal.aborted || state.dashboardInfo.id !== dashboardId) return;
+    const current =
+      state.dashboardSavedViews?.dashboardId === dashboardId
+        ? state.dashboardSavedViews
+        : null;
+    // A list the picker loaded since may already hold a newer save.
+    if (!current?.loaded) {
+      dispatch(savedViewsLoaded(dashboardId, list.views, list.maxCount));
+    }
+    if (
+      !list.defaultView ||
+      viewerChangedFilters ||
+      current?.activeViewId != null ||
+      current?.applyRequestId !== undefined
+    )
+      return;
+    await dispatch(
+      openDefaultSavedView(dashboardId, list.defaultView, signal, true),
+    );
   };
 
 const putView = async (

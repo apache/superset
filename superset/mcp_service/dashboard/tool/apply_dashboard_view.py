@@ -88,7 +88,8 @@ async def apply_dashboard_view(
             dashboard, view = find_view(
                 request.dashboard_id, request.view_id, request.view_name
             )
-            resolved = resolve_view(dashboard, view)
+            # An explicit apply: re-read values missing from a cached list.
+            resolved = resolve_view(dashboard, view, refresh_missing=True)
             configs = native_filter_configs(dashboard)
         with event_logger.log_context(action="mcp.apply_dashboard_view.permalink"):
             key = create_dashboard_permalink(

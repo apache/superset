@@ -68,6 +68,7 @@ from superset.dashboards.saved_views.schemas import (
     serialize_view,
 )
 from superset.extensions import event_logger
+from superset.utils.core import parse_boolean_string
 from superset.views.base_api import BaseSupersetApi, requires_json
 
 logger = logging.getLogger(__name__)
@@ -367,6 +368,14 @@ class DashboardSavedViewRestApi(BaseSupersetApi):
               type: string
               format: uuid
             name: view_id
+          - in: query
+            schema:
+              type: boolean
+            name: refresh
+            description: >-
+              Re-read a filter column once when a saved value is missing from
+              its cached values. Set it for an explicit apply, not for the
+              check of the default view on dashboard load.
           responses:
             200:
               description: The selections to apply
@@ -386,7 +395,11 @@ class DashboardSavedViewRestApi(BaseSupersetApi):
         """
 
         def success() -> Response:
-            resolved = ResolveDashboardSavedViewCommand(id_or_slug, view_id).run()
+            resolved = ResolveDashboardSavedViewCommand(
+                id_or_slug,
+                view_id,
+                refresh_missing=parse_boolean_string(request.args.get("refresh")),
+            ).run()
             assert resolved is not None
             return self.response(200, result=serialize_resolved(resolved))
 

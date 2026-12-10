@@ -67,13 +67,13 @@ import {
 } from 'src/dashboard/util/constants';
 import {
   fetchDefaultSavedView,
-  checkDefaultSavedView,
-  logViewApplied,
-  savedViewActivated,
+  openDefaultSavedView,
+  openDefaultSavedViewAfterHydration,
   savedViewsLoaded,
+  type SavedViewsList,
 } from 'src/dashboard/actions/savedViews';
 import { useSavedViewsAvailable } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/useSavedViews';
-import type { ResolvedSavedView } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/types';
+import type { SavedView } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/types';
 import { isCurrentUserBot } from 'src/utils/isBot';
 import { isEmbedded } from 'src/dashboard/util/isEmbedded';
 import {
@@ -229,6 +229,13 @@ const selectActiveFilters = createSelector(
   }),
 );
 
+type SavedViewsPrefetch = {
+  dashboardId: number;
+  list: SavedViewsList | null;
+  settled: boolean;
+  promise: Promise<SavedViewsList | null>;
+};
+
 export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
@@ -378,6 +385,50 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
   const hydrateWithStateRef = useRef(hydrateWithState);
   hydrateWithStateRef.current = hydrateWithState;
 
+  // A personal default view wins over the last used selections, unless the
+  // link carries filter state. Reports, alerts and thumbnails render as a real
+  // user in a headless browser, so they never get that user's personal view.
+  // The list is requested while the dashboard itself loads and never delays
+  // hydration: a default that arrives later is applied afterwards.
+  const savedViewsPrefetch = useRef<SavedViewsPrefetch | null>(null);
+  useEffect(() => {
+    savedViewsPrefetch.current = null;
+    if (
+      !id ||
+      userId == null ||
+      !savedViewsAvailable ||
+      isEmbedded() ||
+      isCurrentUserBot() ||
+      Number(getUrlParam(URL_PARAMS.standalone)) ===
+        DashboardStandaloneMode.Report ||
+      getUrlParam(URL_PARAMS.permalinkKey) ||
+      getUrlParam(URL_PARAMS.nativeFiltersKey) ||
+      getUrlParam(URL_PARAMS.nativeFilters) ||
+      getRisonFilterParam()
+    )
+      return undefined;
+    const controller = new AbortController();
+    const prefetch: SavedViewsPrefetch = {
+      dashboardId: id,
+      list: null,
+      settled: false,
+      promise: fetchDefaultSavedView(id, controller.signal)
+        .then(
+          list => {
+            prefetch.list = list;
+            return list;
+          },
+          // The dashboard opens without the default view rather than failing.
+          () => null,
+        )
+        .finally(() => {
+          prefetch.settled = true;
+        }),
+    };
+    savedViewsPrefetch.current = prefetch;
+    return () => controller.abort();
+  }, [id, userId, savedViewsAvailable]);
+
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
@@ -441,38 +492,19 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
               []) as FilterConfigEntry[],
           }) ?? dataMask;
       }
-      // A personal default view wins over the last used selections. Reports,
-      // alerts and thumbnails render as a real user in a headless browser, so
-      // they never get that user's personal view.
-      let defaultView: ResolvedSavedView | null = null;
-      if (
-        !opensWithLinkFilters &&
-        userId != null &&
-        savedViewsAvailable &&
-        !isEmbedded() &&
-        !isCurrentUserBot() &&
-        Number(getUrlParam(URL_PARAMS.standalone)) !==
-          DashboardStandaloneMode.Report
-      ) {
-        try {
-          const {
-            views,
-            maxCount,
-            defaultView: storedDefault,
-          } = await fetchDefaultSavedView(id, controller.signal);
-          if (cancelled) return null;
-          dispatch(savedViewsLoaded(id, views, maxCount));
-          if (storedDefault) {
-            defaultView = {
-              view: storedDefault,
-              data_mask: storedDefault.data_mask,
-              skipped: [],
-            };
-            dataMask = storedDefault.data_mask as DataMaskStateWithId;
-          }
-        } catch {
-          // The dashboard opens without the default view rather than failing.
-          if (cancelled) return null;
+      // Use the default view in hydration when its lookup already finished;
+      // otherwise hydrate now and apply it once it arrives.
+      const prefetch =
+        !opensWithLinkFilters && savedViewsPrefetch.current?.dashboardId === id
+          ? savedViewsPrefetch.current
+          : null;
+      let defaultView: SavedView | null = null;
+      if (prefetch?.settled && prefetch.list) {
+        const { views, maxCount, defaultView: storedDefault } = prefetch.list;
+        dispatch(savedViewsLoaded(id, views, maxCount));
+        defaultView = storedDefault;
+        if (defaultView) {
+          dataMask = defaultView.data_mask as DataMaskStateWithId;
         }
       }
       if (isOldRison) {
@@ -554,12 +586,29 @@ export const DashboardPage: FC<PageProps> = ({ idOrSlug }: PageProps) => {
         setFilterPersistence({ dashboardId: id, suspended: true });
         hydrateWithState({ dataMask, activeTabs, chartStates, anchor });
         if (defaultView) {
-          dispatch(savedViewActivated(id, defaultView, true));
-          dispatch(logViewApplied(id, defaultView, 'default_on_load'));
           dispatch(
-            checkDefaultSavedView(id, defaultView.view.id, controller.signal),
+            openDefaultSavedView(id, defaultView, controller.signal),
           ).catch(() => {
             // Keep the stored selections if datasource validation is unavailable.
+          });
+        } else if (prefetch && !prefetch.settled) {
+          let viewerChangedFilters = false;
+          const unsubscribe = subscribeViewerFilterChange(() => {
+            viewerChangedFilters = true;
+          });
+          prefetch.promise.then(list => {
+            unsubscribe();
+            if (cancelled || !list) return;
+            dispatch(
+              openDefaultSavedViewAfterHydration(
+                id,
+                list,
+                controller.signal,
+                viewerChangedFilters,
+              ),
+            ).catch(() => {
+              // Keep the dashboard as hydrated if the default cannot be applied.
+            });
           });
         }
       }

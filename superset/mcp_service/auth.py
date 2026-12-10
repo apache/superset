@@ -164,8 +164,6 @@ def _required_resource_scope(
     the flat ``_METHOD_TO_REQUIRED_SCOPE`` fallback still applies in that case
     (see ``_token_scope_allows``).
     """
-    if class_permission_name == "DashboardSavedViewRestApi":
-        class_permission_name = "Dashboard"
     return get_resource_scope(class_permission_name, method_permission_name)
 
 

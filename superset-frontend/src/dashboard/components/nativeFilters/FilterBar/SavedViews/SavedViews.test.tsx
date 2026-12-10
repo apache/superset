@@ -178,7 +178,8 @@ test('shows the dashboard default and the user views', async () => {
 });
 
 test('selecting a view applies its resolved filters at once', async () => {
-  const resolvedUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}/resolved`;
+  // Picking a view is an explicit apply, so it asks for missing values to be re-read.
+  const resolvedUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}/resolved?refresh=true`;
   fetchMock.get(resolvedUrl, {
     result: { view: apac, data_mask: apac.data_mask, skipped: [] },
   });
@@ -450,7 +451,8 @@ test('the default view bar offers the dashboard default', async () => {
 });
 
 test('a partially applied view is not marked as changed', async () => {
-  const resolvedUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}/resolved`;
+  // Picking a view is an explicit apply, so it asks for missing values to be re-read.
+  const resolvedUrl = `glob:*/api/v1/dashboard/${DASHBOARD_ID}/saved_views/${apac.id}/resolved?refresh=true`;
   const stored: SavedView = {
     ...apac,
     data_mask: {

@@ -23485,6 +23485,14 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "Re-read a filter column once when a saved value is missing from its cached values. Set it for an explicit apply, not for the check of the default view on dashboard load.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

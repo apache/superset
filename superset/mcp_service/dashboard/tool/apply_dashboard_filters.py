@@ -300,7 +300,7 @@ def _column_values(
     authorizes the dataset before this runs. Searches are cached too, under
     the API's short search-term timeout.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import as_json_values, get_cached_column_values
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
@@ -316,7 +316,7 @@ def _column_values(
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
     # response schema or using their differing Python display labels.
-    candidates = json.loads(json.dumps(values))
+    candidates = as_json_values(values)
     if any(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):

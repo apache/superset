@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -676,12 +677,78 @@ def test_resolve_refreshes_cached_missing_values(
         return ["APAC"], True
 
     reader.side_effect = read_values
-    result = resolve_view(dashboard, view)
+    result = resolve_view(dashboard, view, refresh_missing=True)
     assert result.data_mask[FILTER_REGION]["filterState"]["value"] == ["NEW"]
     assert [entry["values"] for entry in result.skipped] == (
         [] if search else [["GONE"]]
     )
     assert any(call.kwargs.get("force") for call in reader.call_args_list)
+
+
+def test_resolve_background_check_does_not_bypass_the_cache(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+) -> None:
+    """A default view checked on load never forces a fresh DISTINCT query.
+
+    A value gone from the data never reaches the cache, so forcing on every
+    load would query the datasource on every dashboard open.
+    """
+    from superset.commands.dashboard.saved_view.resolve import (
+        ResolveDashboardSavedViewCommand,
+    )
+
+    view = _create(
+        "Gone",
+        {FILTER_REGION: _select_mask(FILTER_REGION, "region", ["GONE"])},
+        is_default=True,
+    )
+    reader = _mock_column_values(mocker, {"region": ["APAC"]})
+    reader.side_effect = None
+    reader.return_value = (["APAC"], True)
+
+    resolved = ResolveDashboardSavedViewCommand(100, view.uuid).run()
+
+    assert resolved is not None
+    assert [entry["values"] for entry in resolved.skipped] == [["GONE"]]
+    reader.assert_called_once()
+    assert not reader.call_args.kwargs.get("force")
+
+    reader.reset_mock()
+    ResolveDashboardSavedViewCommand(100, view.uuid, refresh_missing=True).run()
+    assert [call.kwargs.get("force") for call in reader.call_args_list] == [
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize("cache_hit", [False, True])
+def test_resolve_matches_decimal_column_values(
+    dashboard: Any, as_user: Any, mocker: MockerFixture, cache_hit: bool
+) -> None:
+    """NUMERIC columns return Decimal; the view saved the JSON number."""
+    from superset.commands.dashboard.saved_view.resolve import resolve_view
+
+    view = _create(
+        "Rates", {FILTER_REGION: _select_mask(FILTER_REGION, "region", [1.1, 2])}
+    )
+    reader = _mock_column_values(mocker, {"region": []})
+    reader.side_effect = None
+    reader.return_value = ([Decimal("1.1"), Decimal("2"), Decimal("3.5")], cache_hit)
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id",
+        return_value=MagicMock(
+            normalize_columns=False,
+            get_column=MagicMock(
+                return_value=MagicMock(is_string=False, is_numeric=True)
+            ),
+        ),
+    )
+
+    result = resolve_view(dashboard, view)
+
+    assert result.skipped == []
+    assert result.data_mask[FILTER_REGION]["filterState"]["value"] == [1.1, 2]
+    reader.assert_called_once()
 
 
 @pytest.mark.parametrize("duplicate", ["Été", "ÉTé", "été", "ÉTÉ", "STRASSE"])

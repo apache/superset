@@ -51,6 +51,9 @@ RESOURCE_SCOPE_NAME: dict[str, str] = {
     "Annotation": "annotation",
     "Chart": "chart",
     "Dashboard": "dashboard",
+    # A user's saved dashboard views: the scope follows the saved-view API's
+    # own permission, so saving a view never needs dashboard write access.
+    "DashboardSavedViewRestApi": "dashboardview",
     "Database": "database",
     "Dataset": "dataset",
     "Explore": "explore",

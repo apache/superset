@@ -308,12 +308,15 @@ with the caller's own permissions and row level security. Selections of removed
 filters and select values that no longer exist are skipped and listed in
 `skipped`. These tools enforce the same permissions as the saved-view REST
 API: `can_read` on `DashboardSavedViewRestApi` for list/apply, and `can_write`
-for saving or changing the default. Token scopes use `superset:dashboard:read`
-or `superset:dashboard:write`, respectively; a read-only token cannot save a
-view or change the default. They are refused for guest-token and anonymous users. In a
+for saving or changing the default. Scoped tokens need
+`superset:dashboardview:read` or `superset:dashboardview:write`, respectively,
+which a user can issue with the same saved-view permissions; dashboard scopes
+do not cover saved views, and a read-only token cannot save a view or change
+the default. They are refused for guest-token and anonymous users. In a
 dashboard-scoped conversation `apply_dashboard_view` only runs with
 `include_data=false`.
 
+After creating a dashboard permalink, `apply_dashboard_filters` attempts a
 best-effort `dashboard.filters_applied` realtime notification scoped to the
 calling principal. Its payload contains only `dashboard_id` and `permalink_key`;
 filter values and resolved state are not included. Consumers must resolve the

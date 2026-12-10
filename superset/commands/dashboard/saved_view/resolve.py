@@ -82,10 +82,16 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
     (no access to the dataset, an unknown column, a failed query) the
     selection is kept as saved: absence that cannot be proven is not
     reported.
+
+    With ``refresh_missing`` a value missing from a cached list is looked up
+    once more with a fresh query. Only an explicit apply asks for that: a
+    value gone from the data never reaches the cache, so the background check
+    of a default view would otherwise query the datasource on every load.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, refresh_missing: bool = False) -> None:
         self._searches = 0
+        self._refresh_missing = refresh_missing
 
     def missing_values(self, conf: dict[str, Any], values: list[Any]) -> list[Any]:
         try:
@@ -129,20 +135,20 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
             return None
         return dataset, column_name
 
-    @staticmethod
     def _read_values(
+        self,
         dataset: SqlaTable,
         column_name: str,
         limit: int,
         search: str | None,
         expected: list[Any],
     ) -> tuple[list[Any], bool]:
-        """Refresh cached absence once before treating an option as missing."""
+        """Read the options, refreshing cached absence once when allowed."""
         # pylint: disable=import-outside-toplevel
-        from superset.datasource.api import get_cached_column_values
+        from superset.datasource.api import as_json_values, get_cached_column_values
 
         for force in (False, True):
-            found, cache_hit = get_cached_column_values(
+            values, cache_hit = get_cached_column_values(
                 dataset,
                 column_name=column_name,
                 limit=limit,
@@ -150,9 +156,13 @@ class _ColumnValueChecker:  # pylint: disable=too-few-public-methods
                 search=search,
                 force=force,
             )
+            found = as_json_values(values)
             complete = len(found) < limit
             if not (
-                cache_hit and complete and any(value not in found for value in expected)
+                self._refresh_missing
+                and cache_hit
+                and complete
+                and any(value not in found for value in expected)
             ):
                 break
         return found, complete
@@ -221,11 +231,16 @@ def _without_values(mask: dict[str, Any], missing: list[Any]) -> dict[str, Any]:
 
 
 def resolve_view(
-    dashboard: Dashboard, view: DashboardSavedView
+    dashboard: Dashboard, view: DashboardSavedView, *, refresh_missing: bool = False
 ) -> ResolvedDashboardSavedView:
+    """Return a view's selections as they apply to ``dashboard`` now.
+
+    ``refresh_missing`` re-reads a column once when a saved value is missing
+    from its cached values; pass it only for an explicit apply.
+    """
     configs = native_filter_configs(dashboard)
     names = view.filter_names
-    checker = _ColumnValueChecker()
+    checker = _ColumnValueChecker(refresh_missing)
     data_mask: dict[str, dict[str, Any]] = {}
     skipped: list[SkippedFilter] = []
     for filter_id, mask in view.data_mask.items():
@@ -279,7 +294,8 @@ class ResolveDashboardSavedViewCommand(BaseCommand):
     """Return a view's selections as they apply to the dashboard now.
 
     Pass ``view_uuid`` for a given view, or ``default=True`` for the user's
-    default view; the latter returns None when the user has none.
+    default view; the latter returns None when the user has none. Set
+    ``refresh_missing`` for an explicit apply (see ``resolve_view``).
     """
 
     def __init__(
@@ -287,10 +303,12 @@ class ResolveDashboardSavedViewCommand(BaseCommand):
         dashboard_id_or_slug: int | str,
         view_uuid: UUID | None = None,
         default: bool = False,
+        refresh_missing: bool = False,
     ):
         self._dashboard_id_or_slug = dashboard_id_or_slug
         self._view_uuid = view_uuid
         self._default = default
+        self._refresh_missing = refresh_missing
         self._dashboard: Dashboard | None = None
         self._view: DashboardSavedView | None = None
 
@@ -298,7 +316,9 @@ class ResolveDashboardSavedViewCommand(BaseCommand):
         self.validate()
         if self._view is None or self._dashboard is None:
             return None
-        return resolve_view(self._dashboard, self._view)
+        return resolve_view(
+            self._dashboard, self._view, refresh_missing=self._refresh_missing
+        )
 
     def validate(self) -> None:
         raise_if_disabled()

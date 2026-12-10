@@ -1502,8 +1502,22 @@ const mockSavedViewsApi = (views = [defaultSavedView]) =>
     throw new Error(`Unexpected request ${endpoint}`);
   }) as unknown as typeof SupersetClient.get);
 
-const renderSignedIn = (
-  store = createStore(
+const regionFilter = {
+  id: 'NATIVE_FILTER-region',
+  type: 'NATIVE_FILTER',
+  filterType: 'filter_select',
+  name: 'Region',
+  targets: [{ datasetId: 1, column: { name: 'region' } }],
+  defaultDataMask: {},
+  controlValues: {},
+  cascadeParentIds: [],
+  scope: { rootPath: ['ROOT_ID'], excluded: [] },
+};
+
+const signedInStore = (
+  filters: Record<string, unknown> = { [regionFilter.id]: regionFilter },
+) =>
+  createStore(
     {
       user: {
         userId: 1,
@@ -1516,25 +1530,55 @@ const renderSignedIn = (
       },
       dashboardInfo: { id: 1, metadata: {} },
       dashboardState: { sliceIds: [] },
-      nativeFilters: { filters: {} },
+      nativeFilters: { filters },
       dataMask: {},
     },
     reducerIndex,
-  ),
-) => {
-  render(
-    <Suspense fallback="loading">
-      <DashboardPage idOrSlug="1" />
-    </Suspense>,
-    { useRedux: true, useRouter: true, store },
   );
+
+const dashboardPage = () => (
+  <Suspense fallback="loading">
+    <DashboardPage idOrSlug="1" />
+  </Suspense>
+);
+
+const renderSignedIn = (store = signedInStore()) => {
+  render(dashboardPage(), { useRedux: true, useRouter: true, store });
   return store;
 };
 
-test('a plain link opens with the user default saved view', async () => {
+/**
+ * Render while the dashboard's charts are still loading, as on a real page
+ * load, and return a callback that finishes loading them.
+ */
+const renderSignedInBeforeChartsLoad = (store = signedInStore()) => {
+  mockUseDashboardCharts.mockReturnValue({ result: undefined, error: null });
+  const { rerender } = render(dashboardPage(), {
+    useRedux: true,
+    useRouter: true,
+    store,
+  });
+  return {
+    store,
+    finishLoading: () => {
+      mockUseDashboardCharts.mockReturnValue({ result: [], error: null });
+      rerender(dashboardPage());
+    },
+  };
+};
+
+const savedViewsListRequested = (get: jest.SpyInstance) =>
+  get.mock.calls.some(([{ endpoint }]) => endpoint.endsWith('/saved_views/'));
+
+test('a default view known before the dashboard loads is used for hydration', async () => {
   window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
-  mockSavedViewsApi();
-  const store = renderSignedIn();
+  const get = mockSavedViewsApi();
+  const { store, finishLoading } = renderSignedInBeforeChartsLoad();
+  await waitFor(() => expect(savedViewsListRequested(get)).toBe(true));
+  // The list request starts while the dashboard is still loading.
+  expect(hydrateDashboard).not.toHaveBeenCalled();
+  await act(async () => {});
+  finishLoading();
 
   await waitFor(() => {
     expect(hydrateDashboard).toHaveBeenCalledWith(
@@ -1635,7 +1679,7 @@ test('hydrates the stored default before resolution finishes and reports skipped
   const resolution = new Promise(resolve => {
     finishResolution = resolve;
   });
-  jest.spyOn(SupersetClient, 'get').mockImplementation((async ({
+  const get = jest.spyOn(SupersetClient, 'get').mockImplementation((async ({
     endpoint,
   }: {
     endpoint: string;
@@ -1643,7 +1687,13 @@ test('hydrates the stored default before resolution finishes and reports skipped
     if (endpoint.endsWith('/resolved')) return resolution;
     return { json: { result: [defaultSavedView], max_count: 25 } };
   }) as unknown as typeof SupersetClient.get);
-  const store = renderSignedIn();
+  // Hydration is mocked, so no filter exists that the stored view could differ from.
+  const { store, finishLoading } = renderSignedInBeforeChartsLoad(
+    signedInStore({}),
+  );
+  await waitFor(() => expect(savedViewsListRequested(get)).toBe(true));
+  await act(async () => {});
+  finishLoading();
   await waitFor(() =>
     expect(hydrateDashboard).toHaveBeenCalledWith(
       expect.objectContaining({ dataMask: savedViewMask }),
@@ -1667,5 +1717,93 @@ test('hydrates the stored default before resolution finishes and reports skipped
     ).toEqual(skipped),
   );
   expect(hydrateDashboard).toHaveBeenCalledTimes(1);
+  window.featureFlags = {};
+});
+
+test('hydration never waits for the saved views list and applies the default afterwards', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  let finishList: (value: unknown) => void = () => {};
+  const list = new Promise(resolve => {
+    finishList = resolve;
+  });
+  const get = jest.spyOn(SupersetClient, 'get').mockImplementation((async ({
+    endpoint,
+  }: {
+    endpoint: string;
+  }) => {
+    if (endpoint.endsWith('/resolved')) {
+      return {
+        json: {
+          result: {
+            view: defaultSavedView,
+            data_mask: savedViewMask,
+            skipped: [],
+          },
+        },
+      };
+    }
+    return list;
+  }) as unknown as typeof SupersetClient.get);
+  const store = renderSignedIn();
+
+  // The list request is still pending: the dashboard hydrates anyway.
+  await waitFor(() =>
+    expect(hydrateDashboard).toHaveBeenCalledWith(
+      expect.objectContaining({ dataMask: {} }),
+    ),
+  );
+  expect(savedViewsListRequested(get)).toBe(true);
+  const state = () => store.getState() as unknown as RootState;
+  expect(state().dashboardSavedViews?.activeViewId ?? null).toBeNull();
+
+  await act(async () => {
+    finishList({ json: { result: [defaultSavedView], max_count: 25 } });
+  });
+
+  await waitFor(() =>
+    expect(state().dashboardSavedViews).toEqual(
+      expect.objectContaining({
+        activeViewId: SAVED_VIEW_ID,
+        openedWithDefault: true,
+        loaded: true,
+      }),
+    ),
+  );
+  expect(state().dataMask['NATIVE_FILTER-region']?.filterState?.value).toEqual([
+    'APAC',
+  ]);
+  // The background check reads cached values; it never asks for a refresh.
+  expect(get).toHaveBeenCalledWith(
+    expect.objectContaining({
+      endpoint: expect.stringMatching(/\/resolved$/),
+    }),
+  );
+  expect(hydrateDashboard).toHaveBeenCalledTimes(1);
+  window.featureFlags = {};
+});
+
+test('a default view that arrives after the viewer changed filters is not applied', async () => {
+  window.featureFlags = { DASHBOARD_SAVED_VIEWS: true };
+  let finishList: (value: unknown) => void = () => {};
+  const list = new Promise(resolve => {
+    finishList = resolve;
+  });
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockImplementation(
+      (async () => list) as unknown as typeof SupersetClient.get,
+    );
+  const store = renderSignedIn();
+  await waitFor(() => expect(hydrateDashboard).toHaveBeenCalled());
+
+  act(() => releaseFilterKeyPublish());
+  await act(async () => {
+    finishList({ json: { result: [defaultSavedView], max_count: 25 } });
+  });
+
+  const state = () => store.getState() as unknown as RootState;
+  await waitFor(() => expect(state().dashboardSavedViews?.loaded).toBe(true));
+  expect(state().dashboardSavedViews?.activeViewId).toBeNull();
+  expect(state().dataMask['NATIVE_FILTER-region']).toBeUndefined();
   window.featureFlags = {};
 });

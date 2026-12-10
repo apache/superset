@@ -281,6 +281,17 @@ def get_cached_column_values(
     return payload, False
 
 
+def as_json_values(values: list[Any]) -> list[Any]:
+    """Return column values as the JSON the column-values endpoint sends.
+
+    Drivers return objects such as ``Decimal``, dates or numpy scalars, while
+    a saved filter selection holds the JSON value the UI received. Compare a
+    selection with this form, never with the raw driver objects: a NUMERIC
+    ``Decimal('1.1')`` is not equal to the saved ``1.1``.
+    """
+    return json.loads(json.dumps(values))
+
+
 class DatasourceRestApi(BaseSupersetApi):
     allow_browser_login = True
     class_permission_name = "Datasource"

@@ -289,7 +289,9 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
 
     with (
         patch(f"{HELPERS}.ListDashboardSavedViewsCommand", _list_command([view])),
-        patch(f"{TOOLS}.apply_dashboard_view.resolve_view", return_value=resolved),
+        patch(
+            f"{TOOLS}.apply_dashboard_view.resolve_view", return_value=resolved
+        ) as resolve,
         patch(
             f"{TOOLS}.apply_dashboard_view.create_dashboard_permalink",
             return_value="perma",
@@ -306,6 +308,9 @@ async def test_apply_dashboard_view_returns_the_filtered_data(
             {"dashboard_id": 3, "view_name": "apac WEEKLY", "max_charts": 5},
         )
 
+    # Applying a view is explicit, so values missing from a cached list are
+    # re-read rather than dropped.
+    assert resolve.call_args.kwargs == {"refresh_missing": True}
     create_permalink.assert_called_once_with(3, {"dataMask": selections})
     assert result["permalink_key"] == "perma"
     assert result["dashboard_url"].endswith("/dashboard/p/perma/")
