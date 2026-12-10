@@ -42,6 +42,10 @@ from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 if TYPE_CHECKING:
     from superset.models.core import Database
 
+# Saved connections may name the former duckdb-engine driver explicitly
+# (``duckdb+duckdb_engine://``); resolve that name to duckdb-sqlalchemy.
+sa.dialects.registry.register("duckdb.duckdb_engine", "duckdb_sqlalchemy", "Dialect")
+
 
 COLUMN_DOES_NOT_EXIST_REGEX = re.compile("no such column: (?P<column_name>.+)")
 DEFAULT_ACCESS_TOKEN_URL = (
