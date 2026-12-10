@@ -189,8 +189,8 @@ const applySelections =
   };
 
 export const applyDashboardDefault =
-  (dashboardId: number): SavedViewsThunk =>
-  async dispatch => {
+  (dashboardId: number): ThunkAction<void, RootState, unknown, AnyAction> =>
+  dispatch => {
     nextApplyRequestId += 1;
     dispatch({
       type: SAVED_VIEW_APPLY_STARTED,
@@ -216,7 +216,7 @@ export const loadSavedViews =
         current?.activeViewId &&
         !views.some(view => view.id === current.activeViewId)
       ) {
-        await dispatch(applyDashboardDefault(dashboardId));
+        dispatch(applyDashboardDefault(dashboardId));
       }
       dispatch(savedViewsLoaded(dashboardId, views, maxCount));
     }
@@ -380,7 +380,7 @@ export const deleteSavedView =
     await SupersetClient.delete({ endpoint: endpoint(dashboardId, viewId) });
     if (getState().dashboardInfo.id !== dashboardId) return;
     if (getState().dashboardSavedViews?.activeViewId === viewId) {
-      await dispatch(applyDashboardDefault(dashboardId));
+      dispatch(applyDashboardDefault(dashboardId));
     }
     dispatch({ type: SAVED_VIEW_REMOVED, dashboardId, viewId });
   };
