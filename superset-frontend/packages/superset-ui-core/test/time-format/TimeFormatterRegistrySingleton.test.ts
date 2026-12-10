@@ -212,23 +212,23 @@ test.each([
 );
 
 test.each([
-  [TimeGranularity.FIVE_SECONDS, '08:35:05 — 08:35:09'],
-  [TimeGranularity.THIRTY_SECONDS, '08:35:05 — 08:35:34'],
-  [TimeGranularity.HALF_HOUR, '08:35:05 — 09:05:04'],
-  [TimeGranularity.SIX_HOURS, '08:35:05 — 14:35:04'],
-  [TimeGranularity.QUARTER_YEAR, '08:35:05 — 23:59:59'],
+  [TimeGranularity.FIVE_SECONDS, '%H:%M:%S', '08:35:05 — 08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, '%H:%M:%S', '08:35:05 — 08:35:34'],
+  [TimeGranularity.HALF_HOUR, '%H:%M:%S', '08:35:05 — 09:05:04'],
+  [TimeGranularity.SIX_HOURS, '%H:%M:%S', '08:35:05 — 14:35:04'],
+  [TimeGranularity.QUARTER_YEAR, '%Y-%m-%d', '2020-05-10 — 2020-06-30'],
 ] as const)(
   'respects custom UTC and local formats with %s',
-  (grain, expected) => {
+  (grain, format, expected) => {
     expect(
       getTimeFormatter(
-        '%H:%M:%S',
+        format,
         grain,
       )(new Date(Date.UTC(2020, 4, 10, 8, 35, 5))),
     ).toBe(expected);
     expect(
       getTimeFormatter(
-        'local!%H:%M:%S',
+        `local!${format}`,
         grain,
       )(new Date(2020, 4, 10, 8, 35, 5)),
     ).toBe(expected);
