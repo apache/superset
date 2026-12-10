@@ -1395,3 +1395,360 @@ def test_get_function_names_unreachable_database_logs_warning() -> None:
 
     assert logger.warning.called
     assert not logger.error.called
+
+
+# User impersonation with ``EXECUTE AS``
+#
+# The connection signs in with its own credentials and every statement is sent
+# as ``EXECUTE AS <user> <statement>``, so ClickHouse applies the user's grants,
+# row policies, settings profile and quotas. A path that runs a statement without
+# the prefix would run with the connection's own privileges instead, which is
+# why both execution paths -- SQLAlchemy and raw DB-API cursors -- are covered.
+
+IMPERSONATION_URL = "clickhousedb://superset_conn:secret@ch.example.com:8123/analytics"
+
+
+def _impersonating_engine(username: str | None) -> Any:
+    """
+    A SQLite engine standing in for the engine ``Database._get_sqla_engine``
+    builds: the engine kwargs come from ``impersonate_user`` and the listeners
+    from ``register_engine_events``, exactly as for a ClickHouse connection.
+    """
+    from sqlalchemy import create_engine
+
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    _, engine_kwargs = spec.impersonate_user(
+        Mock(), username, None, make_url(IMPERSONATION_URL), {}
+    )
+    engine = create_engine("sqlite://", **engine_kwargs)
+    spec.register_engine_events(engine)
+    return engine
+
+
+def _sent_statements(engine: Any) -> list[str]:
+    """
+    Record each statement as it reaches the DB-API cursor, then run a plain
+    ``SELECT 1`` so SQLite can execute it.
+    """
+    from sqlalchemy import event
+
+    sent: list[str] = []
+
+    def spy(  # noqa: PLR0913
+        conn: Any,
+        cursor: Any,
+        statement: str,
+        parameters: Any,
+        context: Any,
+        executemany: bool,
+    ) -> tuple[str, Any]:
+        sent.append(statement)
+        return "SELECT 1", parameters
+
+    event.listen(engine, "before_cursor_execute", spy, retval=True)
+    return sent
+
+
+def test_impersonate_user_keeps_the_connection_credentials() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    url = make_url(IMPERSONATION_URL)
+    new_url, engine_kwargs = spec.impersonate_user(
+        Mock(), "alice", None, url, {"connect_args": {"secure": True}}
+    )
+
+    # ClickHouse can't sign in as another user with the connection's password,
+    # so the URL keeps the connection's own credentials.
+    assert new_url.render_as_string(hide_password=False) == IMPERSONATION_URL
+    assert engine_kwargs == {
+        "connect_args": {"secure": True},
+        "execution_options": {"clickhouse_execute_as": "alice"},
+    }
+
+
+def test_impersonate_user_keeps_existing_execution_options() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    existing = {"execution_options": {"stream_results": True}}
+    _, engine_kwargs = spec.impersonate_user(
+        Mock(), "alice", None, make_url(IMPERSONATION_URL), existing
+    )
+
+    assert engine_kwargs["execution_options"] == {
+        "stream_results": True,
+        "clickhouse_execute_as": "alice",
+    }
+    # The caller's dict is not modified in place.
+    assert existing == {"execution_options": {"stream_results": True}}
+
+
+def test_impersonate_user_gives_each_user_their_own_engine() -> None:
+    """
+    ``Database._get_sqla_engine`` keys its engine cache on the URL and the
+    engine kwargs, so two users must never produce the same pair.
+    """
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    url = make_url(IMPERSONATION_URL)
+    keys = {
+        repr(sorted(spec.impersonate_user(Mock(), user, None, url, {})[1].items()))
+        for user in ("alice", "bob")
+    }
+
+    assert len(keys) == 2
+
+
+@pytest.mark.parametrize("username", [None, "", "superset_conn"])
+def test_impersonate_user_without_another_user_runs_as_the_connection(
+    username: str | None,
+) -> None:
+    """
+    Without a logged-in user ``Database.get_effective_user`` falls back to the
+    username on the URL. There is nobody else to run as, so nothing changes and
+    statements run with the connection's own privileges.
+    """
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    url = make_url(IMPERSONATION_URL)
+    new_url, engine_kwargs = spec.impersonate_user(Mock(), username, None, url, {})
+
+    assert new_url == url
+    assert engine_kwargs == {}
+
+
+@pytest.mark.parametrize("username", ["a\x00b", "a\nb", "a\rb", "a\tb", "a\x7fb"])
+def test_impersonate_user_rejects_names_with_control_characters(
+    username: str,
+) -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+    from superset.errors import SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        spec.impersonate_user(Mock(), username, None, make_url(IMPERSONATION_URL), {})
+
+    assert (
+        excinfo.value.error.error_type
+        == SupersetErrorType.CONNECTION_INVALID_USERNAME_ERROR
+    )
+
+
+@pytest.mark.parametrize(
+    "username,quoted",
+    [
+        ("alice", "`alice`"),
+        ("alice.smith", "`alice.smith`"),
+        ("alice@example.com", "`alice@example.com`"),
+        ("first last", "`first last`"),
+        ("josé", "`josé`"),
+        ("o`brien", "`o\\`brien`"),
+        ("back\\slash", "`back\\\\slash`"),
+        ("`; DROP TABLE t; --", "`\\`; DROP TABLE t; --`"),
+    ],
+)
+def test_execute_as_quotes_the_user(username: str, quoted: str) -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    assert spec.add_execute_as("SELECT 1", username) == f"EXECUTE AS {quoted}\nSELECT 1"
+
+
+def test_execute_as_nests_a_typed_execute_as() -> None:
+    """
+    A statement that already starts with ``EXECUTE AS`` is prefixed anyway: the
+    prefix is never skipped, and ClickHouse rejects the nested form, so a user
+    cannot pick another identity by typing it.
+    """
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    assert (
+        spec.add_execute_as("EXECUTE AS bob SELECT 1", "alice")
+        == "EXECUTE AS `alice`\nEXECUTE AS bob SELECT 1"
+    )
+
+
+def test_engine_events_prefix_every_sqlalchemy_statement() -> None:
+    """
+    Column values for filters, expression validation and the inspector run
+    through SQLAlchemy connections, not through ``execute``.
+    """
+    from sqlalchemy import text
+
+    engine = _impersonating_engine("alice")
+    sent = _sent_statements(engine)
+
+    with engine.connect() as conn:
+        conn.execute(text("SELECT DISTINCT region FROM sales"))
+        conn.execute(text("SELECT 1 FROM sales WHERE false"))
+
+    assert sent == [
+        "EXECUTE AS `alice`\nSELECT DISTINCT region FROM sales",
+        "EXECUTE AS `alice`\nSELECT 1 FROM sales WHERE false",
+    ]
+
+
+def test_engine_events_leave_a_non_impersonating_engine_alone() -> None:
+    from sqlalchemy import text
+
+    engine = _impersonating_engine(None)
+    sent = _sent_statements(engine)
+
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+    assert sent == ["SELECT 1"]
+
+
+def test_engine_events_keep_users_apart() -> None:
+    from sqlalchemy import text
+
+    engines = {user: _impersonating_engine(user) for user in ("alice", "bob")}
+    sent = {user: _sent_statements(engine) for user, engine in engines.items()}
+
+    for engine in engines.values():
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+
+    assert sent == {
+        "alice": ["EXECUTE AS `alice`\nSELECT 1"],
+        "bob": ["EXECUTE AS `bob`\nSELECT 1"],
+    }
+
+
+def _bound_cursor(engine: Any) -> Mock:
+    """
+    A DB-API cursor of a connection that ``engine`` opened. clickhouse-connect
+    gives each DB-API connection its own client, shared by its cursors.
+    """
+    dbapi_connection = Mock()
+    dbapi_connection.client.server_settings = {}
+    engine.pool.dispatch.connect(dbapi_connection, Mock())
+    return Mock(client=dbapi_connection.client)
+
+
+def test_execute_prefixes_raw_cursor_statements() -> None:
+    """
+    Chart data, SQL Lab and column probes run on raw DB-API cursors through
+    ``execute``, which SQLAlchemy events never see.
+    """
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor = _bound_cursor(_impersonating_engine("alice"))
+
+    spec.execute(cursor, "SELECT region, sum(amount) FROM sales", Mock())
+
+    cursor.execute.assert_called_once_with(
+        "EXECUTE AS `alice`\nSELECT region, sum(amount) FROM sales", settings=None
+    )
+
+
+def test_execute_keeps_raw_cursors_of_different_users_apart() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursors = {
+        user: _bound_cursor(_impersonating_engine(user)) for user in ("alice", "bob")
+    }
+    for cursor in cursors.values():
+        spec.execute(cursor, "SELECT 1", Mock())
+
+    cursors["alice"].execute.assert_called_once_with(
+        "EXECUTE AS `alice`\nSELECT 1", settings=None
+    )
+    cursors["bob"].execute.assert_called_once_with(
+        "EXECUTE AS `bob`\nSELECT 1", settings=None
+    )
+
+
+def test_execute_leaves_a_non_impersonating_connection_alone() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor = _bound_cursor(_impersonating_engine(None))
+
+    spec.execute(cursor, "SELECT 1", Mock())
+
+    cursor.execute.assert_called_once_with("SELECT 1", settings=None)
+
+
+@with_config({"QUERY_LOG_COMMENT_FUNC": lambda database, context: "chart 12"})
+def test_execute_as_keeps_settings_and_log_comment() -> None:
+    from superset.db_engine_specs.clickhouse import (  # noqa: N813
+        ClickHouseConnectEngineSpec as spec,
+    )
+
+    cursor = _bound_cursor(_impersonating_engine("alice"))
+    cursor.client.server_settings = {"log_comment": Mock(readonly=0)}
+
+    spec.execute(cursor, "SELECT 1", Mock(), settings={"query_id": "abc"})
+
+    cursor.execute.assert_called_once_with(
+        "EXECUTE AS `alice`\nSELECT 1",
+        settings={"log_comment": "chart 12", "query_id": "abc"},
+    )
+
+
+def test_clickhouse_connect_reports_user_impersonation() -> None:
+    from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+    from superset.db_engine_specs.lib import diagnose
+
+    assert diagnose(ClickHouseConnectEngineSpec)["user_impersonation"] is True
+
+
+@pytest.mark.parametrize(
+    "logged_in,expected",
+    [
+        ("alice", "EXECUTE AS `alice`\nSELECT 1"),
+        (None, "SELECT 1"),
+    ],
+)
+def test_database_engine_runs_as_the_logged_in_user(
+    mocker: Any, logged_in: str | None, expected: str
+) -> None:
+    """
+    End to end through ``Database._get_sqla_engine``: with "Impersonate logged in
+    user" on, the engine signs in as the connection and its statements run as
+    the logged-in user; without a logged-in user they run as the connection.
+    """
+    from sqlalchemy import create_engine, text
+
+    from superset.models.core import Database
+
+    mocker.patch("superset.models.core.get_username", return_value=logged_in)
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        side_effect=lambda url, **kwargs: create_engine("sqlite://", **kwargs),
+    )
+
+    database = Database(
+        database_name="analytics",
+        sqlalchemy_uri=IMPERSONATION_URL,
+        impersonate_user=True,
+    )
+    engine = database._get_sqla_engine(nullpool=False)
+    sent = _sent_statements(engine)
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+    assert create_engine_mock.call_args.args[0].username == "superset_conn"
+    assert sent == [expected]
