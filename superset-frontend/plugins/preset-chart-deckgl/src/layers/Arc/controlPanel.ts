@@ -149,6 +149,20 @@ const config: ControlPanelConfig = {
         [deckGLCategoricalColorSchemeSelect],
         [
           {
+            name: 'width_metric',
+            config: {
+              ...sharedControls.metric,
+              label: t('Width metric'),
+              description: t(
+                'Optional metric that scales each arc between the minimum and maximum width. Rows are grouped by start and end point, plus the dimension and tooltip columns.',
+              ),
+              clearable: true,
+              validators: [],
+            },
+          },
+        ],
+        [
+          {
             name: 'stroke_width',
             config: {
               type: 'SelectControl',
@@ -158,23 +172,39 @@ const config: ControlPanelConfig = {
               default: null,
               renderTrigger: true,
               choices: formatSelectOptions([1, 2, 3, 4, 5]),
-              description: t(
-                'Width of the arcs in pixels. With a width metric, this is the maximum width (defaults to 10).',
-              ),
+              visibility: ({ controls }) => !controls?.width_metric?.value,
             },
           },
         ],
         [
           {
-            name: 'width_metric',
+            name: 'min_width',
             config: {
-              ...sharedControls.metric,
-              label: t('Width metric'),
+              type: 'TextControl',
+              label: t('Minimum Width'),
+              isFloat: true,
+              validators: [validateNonEmpty],
+              renderTrigger: true,
+              default: 1,
               description: t(
-                'Optional metric that scales each arc between 1 pixel and the stroke width. Rows are aggregated per start/end point pair.',
+                'Width of the arc with the lowest width metric value, in pixels. Arcs with no value use this width.',
               ),
-              clearable: true,
-              validators: [],
+              visibility: ({ controls }) => !!controls?.width_metric?.value,
+            },
+          },
+          {
+            name: 'max_width',
+            config: {
+              type: 'TextControl',
+              label: t('Maximum Width'),
+              isFloat: true,
+              validators: [validateNonEmpty],
+              renderTrigger: true,
+              default: 10,
+              description: t(
+                'Width of the arc with the highest width metric value, in pixels.',
+              ),
+              visibility: ({ controls }) => !!controls?.width_metric?.value,
             },
           },
         ],

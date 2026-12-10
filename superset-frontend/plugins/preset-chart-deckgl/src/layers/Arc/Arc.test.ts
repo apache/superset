@@ -17,6 +17,7 @@
  * under the License.
  */
 import { COLOR_SCHEME_TYPES } from '../../utilities/utils';
+import { QueryFormData } from '@superset-ui/core';
 import { getLayer } from './Arc';
 
 // maplibre-gl 6 is ESM-only, so jest can't resolve it; DeckGLContainer.tsx
@@ -81,38 +82,78 @@ test('uses the configured source and target colors when both are present', () =>
   ).toEqual([40, 50, 60, 255]);
 });
 
+type WidthAccessor = (datum: unknown) => number;
+
+const arcFeature = (widthRatio?: number) => ({
+  sourcePosition: [0, 0],
+  targetPosition: [1, 1],
+  widthRatio,
+});
+
 test('uses the fixed stroke width without a width metric', () => {
-  const layer = getLayer({ ...baseArgs, formData: { stroke_width: 4 } as any });
+  const layer = getLayer({
+    ...baseArgs,
+    formData: { stroke_width: 4 } as unknown as QueryFormData,
+  });
   expect(layer.props.getWidth).toBe(4);
 });
 
-test('scales arc widths by the width metric up to the stroke width', () => {
-  const features = [
-    { sourcePosition: [0, 0], targetPosition: [1, 1], width: 10 },
-    { sourcePosition: [0, 0], targetPosition: [2, 2], width: 20 },
-    { sourcePosition: [0, 0], targetPosition: [3, 3], width: 30 },
-  ];
+test('defaults to a 3px stroke without a width metric or stroke width', () => {
   const layer = getLayer({
     ...baseArgs,
-    payload: { data: { features } },
-    formData: { width_metric: 'count', stroke_width: 9 } as any,
+    formData: {} as unknown as QueryFormData,
   });
-  const getWidth = layer.props.getWidth as unknown as (d: unknown) => number;
-  expect(features.map(getWidth)).toEqual([1, 5, 9]);
+  expect(layer.props.getWidth).toBe(3);
 });
 
-test('scales arc widths on result sets too large to spread into Math.min', () => {
-  const features = Array.from({ length: 500_000 }, (_, i) => ({
-    sourcePosition: [0, 0],
-    targetPosition: [1, 1],
-    width: i,
-  }));
+test('maps width ratios onto the minimum and maximum width', () => {
+  const features = [arcFeature(0), arcFeature(0.5), arcFeature(1)];
   const layer = getLayer({
     ...baseArgs,
     payload: { data: { features } },
-    formData: { width_metric: 'count', stroke_width: 9 } as any,
+    formData: {
+      width_metric: 'count',
+      min_width: 2,
+      max_width: 12,
+      // Stroke Width is hidden with a width metric and no longer caps it.
+      stroke_width: 1,
+    } as unknown as QueryFormData,
   });
-  const getWidth = layer.props.getWidth as unknown as (d: unknown) => number;
-  expect(getWidth(features[0])).toBe(1);
-  expect(getWidth(features[features.length - 1])).toBe(9);
+  const getWidth = layer.props.getWidth as unknown as WidthAccessor;
+  expect(features.map(getWidth)).toEqual([2, 7, 12]);
+});
+
+test('defaults the width range to 1-10 and draws arcs with no value at the minimum', () => {
+  const features = [arcFeature(undefined), arcFeature(1)];
+  const layer = getLayer({
+    ...baseArgs,
+    payload: { data: { features } },
+    formData: { width_metric: 'count' } as unknown as QueryFormData,
+  });
+  const getWidth = layer.props.getWidth as unknown as WidthAccessor;
+  expect(features.map(getWidth)).toEqual([1, 10]);
+});
+
+test('keeps arc widths stable when only some arcs are passed to the layer', () => {
+  // The categorical container drops arcs from disabled legend categories
+  // before building the layer; ratios come from the full result, so the
+  // remaining arcs keep their widths.
+  const formData = {
+    width_metric: 'count',
+    min_width: 1,
+    max_width: 9,
+  } as unknown as QueryFormData;
+  const all = [arcFeature(0), arcFeature(0.5), arcFeature(1)];
+  const visible = all.slice(0, 2);
+  const getAll = getLayer({
+    ...baseArgs,
+    payload: { data: { features: all } },
+    formData,
+  }).props.getWidth as unknown as WidthAccessor;
+  const getVisible = getLayer({
+    ...baseArgs,
+    payload: { data: { features: visible } },
+    formData,
+  }).props.getWidth as unknown as WidthAccessor;
+  expect(visible.map(getVisible)).toEqual(visible.map(getAll));
 });

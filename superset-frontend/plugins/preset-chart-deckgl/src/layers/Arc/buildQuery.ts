@@ -36,6 +36,8 @@ export interface DeckArcFormData extends SqlaFormData {
   tooltip_contents?: unknown[];
   tooltip_template?: string;
   width_metric?: QueryFormMetric | null;
+  min_width?: number | string;
+  max_width?: number | string;
 }
 
 export default function buildQuery(formData: DeckArcFormData) {

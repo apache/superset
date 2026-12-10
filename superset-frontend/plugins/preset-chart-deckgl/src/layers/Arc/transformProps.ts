@@ -96,19 +96,50 @@ function processArcData(
     .filter((point): point is ArcPoint => point !== null);
 }
 
+/**
+ * Adds each arc's `widthRatio`: its width metric value scaled to 0..1 over the
+ * full result. Computing this here rather than in the layer keeps widths stable
+ * when legend categories are toggled off, since the layer only receives the
+ * visible arcs. Arcs with a NULL value get no ratio (drawn at the minimum
+ * width), and when every value is equal each arc gets 1 (the maximum width).
+ */
+export function addWidthRatios<T extends { width?: number }>(
+  points: T[],
+): (T & { widthRatio?: number })[] {
+  // A single pass instead of spreading into Math.min/max, which throws a
+  // RangeError once the result set exceeds the engine's argument limit.
+  let min = Infinity;
+  let max = -Infinity;
+  points.forEach(({ width }) => {
+    if (width === undefined) return;
+    if (width < min) min = width;
+    if (width > max) max = width;
+  });
+  const range = max - min;
+  return points.map(point => {
+    // Always assign, so a source column named `widthRatio` cannot stand in.
+    let widthRatio: number | undefined;
+    if (point.width !== undefined) {
+      widthRatio = range > 0 ? (point.width - min) / range : 1;
+    }
+    return { ...point, widthRatio };
+  });
+}
+
 export default function transformProps(chartProps: ChartProps) {
   const { rawFormData: formData } = chartProps;
   const { start_spatial, end_spatial, dimension, width_metric } =
     formData as DeckArcFormData;
 
   const records = getRecordsFromQuery(chartProps.queriesData);
-  const features = processArcData(
+  const arcs = processArcData(
     records,
     start_spatial,
     end_spatial,
     dimension,
     width_metric ? getMetricLabel(width_metric) : undefined,
   );
+  const features = width_metric ? addWidthRatios(arcs) : arcs;
 
   return createBaseTransformResult(chartProps, features);
 }

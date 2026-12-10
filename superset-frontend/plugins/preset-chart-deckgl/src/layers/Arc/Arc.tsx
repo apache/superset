@@ -17,12 +17,13 @@
  * under the License.
  */
 import { ArcLayer } from '@deck.gl/layers';
-import { JsonObject, QueryFormData } from '@superset-ui/core';
+import { getMetricLabel, JsonObject, QueryFormData } from '@superset-ui/core';
 import { COLOR_SCHEME_TYPES } from '../../utilities/utils';
 import { PRIMARY_COLOR } from '../../utilities/controls';
 import { commonLayerProps } from '../common';
 import { GetLayerType, createCategoricalDeckGLComponent } from '../../factory';
 import { Point } from '../../types';
+import TooltipRow from '../../TooltipRow';
 import {
   createTooltipContent,
   CommonTooltipRows,
@@ -31,6 +32,7 @@ import { HIGHLIGHT_COLOR_ARRAY, TRANSPARENT_COLOR_ARRAY } from '../../utils';
 
 interface ArcDataItem {
   width?: number;
+  widthRatio?: number;
   sourceColor?: number[];
   targetColor?: number[];
   color?: number[];
@@ -50,55 +52,52 @@ export function getPoints(data: JsonObject[]) {
 }
 
 const DEFAULT_ARC_WIDTH = 3;
-const MIN_ARC_WIDTH = 1;
+const DEFAULT_MIN_ARC_WIDTH = 1;
 const DEFAULT_MAX_ARC_WIDTH = 10;
 
+function toWidth(value: unknown, fallback: number): number {
+  if (value === null || value === undefined || value === '') return fallback;
+  const width = Number(value);
+  return Number.isFinite(width) && width >= 0 ? width : fallback;
+}
+
 /**
- * Width accessor for the arcs. With a width metric, each arc's value is scaled
- * linearly between MIN_ARC_WIDTH and the Stroke Width (used as the maximum);
- * otherwise every arc uses the fixed Stroke Width.
+ * Width accessor for the arcs. With a width metric, each arc's `widthRatio`
+ * (its value scaled to 0..1 over the full result in transformProps) maps
+ * linearly onto the Minimum/Maximum Width controls, and arcs with no value use
+ * the minimum. Without a width metric every arc uses the fixed Stroke Width.
  */
 export function getArcWidth(
   formData: QueryFormData,
-  data: ArcDataItem[],
 ): number | ((d: ArcDataItem) => number) {
-  const strokeWidth = Number(formData.stroke_width);
-  const widths = formData.width_metric
-    ? data
-        .map(d => d.width)
-        .filter((w): w is number => typeof w === 'number' && Number.isFinite(w))
-    : [];
-  if (!widths.length) {
-    return strokeWidth || DEFAULT_ARC_WIDTH;
+  if (!formData.width_metric) {
+    return Number(formData.stroke_width) || DEFAULT_ARC_WIDTH;
   }
-  const maxWidth = strokeWidth || DEFAULT_MAX_ARC_WIDTH;
-  // A single pass instead of spreading into Math.min/max, which throws a
-  // RangeError once the result set exceeds the engine's argument limit.
-  let min = Infinity;
-  let max = -Infinity;
-  widths.forEach(w => {
-    if (w < min) min = w;
-    if (w > max) max = w;
-  });
-  const range = max - min;
-  return (d: ArcDataItem) => {
-    if (typeof d.width !== 'number' || !Number.isFinite(d.width)) {
-      return MIN_ARC_WIDTH;
-    }
-    if (range === 0) {
-      return maxWidth;
-    }
-    return (
-      MIN_ARC_WIDTH + ((d.width - min) / range) * (maxWidth - MIN_ARC_WIDTH)
-    );
-  };
+  const minWidth = toWidth(formData.min_width, DEFAULT_MIN_ARC_WIDTH);
+  const maxWidth = Math.max(
+    minWidth,
+    toWidth(formData.max_width, DEFAULT_MAX_ARC_WIDTH),
+  );
+  return (d: ArcDataItem) =>
+    d.widthRatio === undefined
+      ? minWidth
+      : minWidth + d.widthRatio * (maxWidth - minWidth);
 }
 
 function setTooltipContent(formData: QueryFormData) {
+  const widthMetricLabel = formData.width_metric
+    ? getMetricLabel(formData.width_metric)
+    : undefined;
   const defaultTooltipGenerator = (o: JsonObject) => (
     <div className="deckgl-tooltip">
       {CommonTooltipRows.arcPositions(o)}
       {CommonTooltipRows.category(o)}
+      {widthMetricLabel && o.object?.width !== undefined && (
+        <TooltipRow
+          label={`${widthMetricLabel}: `}
+          value={`${o.object.width}`}
+        />
+      )}
     </div>
   );
 
@@ -151,7 +150,7 @@ export const getLayer: GetLayerType<ArcLayer> = function ({
       ];
     },
     id: `path-layer-${fd.slice_id}` as const,
-    getWidth: getArcWidth(fd, data),
+    getWidth: getArcWidth(fd),
     ...commonLayerProps({
       formData: fd,
       setTooltip,
@@ -199,7 +198,7 @@ export const getHighlightLayer: GetLayerType<ArcLayer> = function ({
     getSourceColor: getColor,
     getTargetColor: getColor,
     id: `path-hihglight-layer-${fd.slice_id}` as const,
-    getWidth: getArcWidth(fd, data),
+    getWidth: getArcWidth(fd),
   });
 };
 
