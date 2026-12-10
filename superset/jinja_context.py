@@ -35,7 +35,7 @@ from jinja2.sandbox import safe_range, SandboxedEnvironment
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.expression import bindparam
-from sqlalchemy.types import String
+from sqlalchemy.types import Date, DateTime, String
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
@@ -63,6 +63,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -768,6 +769,43 @@ class ExtraCache:
         return filters
 
     # pylint: disable=too-many-arguments
+    def _normalize_time_filter_bounds(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        column: str | None,
+        target_type: str | None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Normalize explicit offsets while retaining the macro's naive bounds."""
+        if self.table:
+            time_col = next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == (column or self.table.main_dttm_col)
+                ),
+                None,
+            )
+            adjusted = self.table.adjust_time_bounds(
+                start, end, time_col, target_type=target_type
+            )
+            return (
+                adjusted[0]
+                if start is not None and start.utcoffset() is not None
+                else start,
+                adjusted[1] if end is not None and end.utcoffset() is not None else end,
+            )
+        sql_type = (
+            self.database.db_engine_spec.get_sqla_column_type(target_type)
+            if self.database and target_type
+            else None
+        )
+        is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        return (
+            normalize_time_bound(start, is_date=is_date) if start is not None else None,
+            normalize_time_bound(end, is_date=is_date) if end is not None else None,
+        )
+
     def get_time_filter(
         self,
         column: str | None = None,
@@ -831,6 +869,9 @@ class ExtraCache:
         if time_range == NO_TIME_RANGE and default:
             time_range = default
         from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._normalize_time_filter_bounds(
+            from_expr, to_expr, column, target_type
+        )
 
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
@@ -1204,6 +1245,11 @@ class BaseTemplateProcessor:
             self._schema = query.schema
         elif table:
             self._schema = table.schema
+        self._catalog = None
+        if query and query.catalog:
+            self._catalog = query.catalog
+        elif table:
+            self._catalog = table.catalog
         self._table = table
         self._extra_cache_keys = extra_cache_keys
         self._applied_filters = applied_filters
@@ -1219,6 +1265,22 @@ class BaseTemplateProcessor:
     def set_context(self, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
+
+    def set_default_location(self, catalog: str | None, schema: str | None) -> None:
+        """
+        Set the catalog and schema that macros resolve unqualified table names
+        against (e.g. ``latest_partition('t')``).
+
+        Callers without a ``Query`` pass the catalog and schema the request runs
+        in, so a macro reads the same table the access check qualified. These
+        are not constructor arguments because constructor keyword arguments are
+        template variables.
+
+        :param catalog: The catalog the request runs in
+        :param schema: The schema the request runs in
+        """
+        self._catalog = catalog
+        self._schema = schema
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1541,11 +1603,15 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
             "latest_partition": partial(safe_proxy, self.latest_partition),
         }
 
-    @staticmethod
-    def _schema_table(table_name: str, schema: str | None) -> tuple[str, str | None]:
+    def _partition_table(self, table_name: str) -> Table:
+        """
+        The table a partition macro reads: ``schema.table`` as given, or an
+        unqualified name in the processor's catalog and schema.
+        """
+        schema = self._schema
         if "." in table_name:
             schema, table_name = table_name.split(".")
-        return table_name, schema
+        return Table(table_name, schema, self._catalog)
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """
@@ -1570,21 +1636,20 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
-        table_name, schema = self._schema_table(table_name, self._schema)
         return cast(PrestoEngineSpec, self._database.db_engine_spec).latest_partition(
-            database=self._database, table=Table(table_name, schema)
+            database=self._database, table=self._partition_table(table_name)
         )[1]
 
     def latest_sub_partition(self, table_name: str, **kwargs: Any) -> Any:
-        table_name, schema = self._schema_table(table_name, self._schema)
-
         # pylint: disable=import-outside-toplevel
         from superset.db_engine_specs.presto import PrestoEngineSpec
 
         return cast(
             PrestoEngineSpec, self._database.db_engine_spec
         ).latest_sub_partition(
-            database=self._database, table=Table(table_name, schema), **kwargs
+            database=self._database,
+            table=self._partition_table(table_name),
+            **kwargs,
         )
 
     latest_partition = first_latest_partition

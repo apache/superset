@@ -26,6 +26,7 @@ import React, {
   SetStateAction,
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import type { AppDispatch } from 'src/views/store';
 import {
   isFeatureEnabled,
   FeatureFlag,
@@ -36,6 +37,7 @@ import {
   DatasourceType,
   Behavior,
   getChartMetadataRegistry,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
@@ -389,7 +391,7 @@ export const useExploreAdditionalActionsMenu = (
 ): UseExploreAdditionalActionsMenuReturn => {
   const theme = useTheme();
   const { addDangerToast, addSuccessToast, addWarningToast } = useToasts();
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
@@ -623,7 +625,8 @@ export const useExploreAdditionalActionsMenu = (
     };
 
     const payload = { meta, data };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    // Rows can hold BigInt values (json-bigint) for large integer columns.
+    const blob = new Blob([stringifyWithBigInt(payload, 2)], {
       type: 'application/json;charset=utf-8;',
     });
     const link = document.createElement('a');
