@@ -7,38 +7,9 @@ on:
   pull_request:
     paths:
     - .github/workflows/python-metadata-compatibility.yml
-    - superset/db_engine_specs/**
-    - tests/unit_tests/db_engine_specs/test_lint_metadata.py
     - pyproject.toml
-    - superset/result_set.py
-    - superset/common/utils/dataframe_utils.py
-    - tests/unit_tests/common/test_dataframe_utils.py
-    - tests/unit_tests/common/test_time_shifts.py
-    - superset/utils/core.py
-    - tests/unit_tests/utils/test_date_parsing.py
-    - superset/utils/pandas_postprocessing/**
-    - tests/unit_tests/pandas_postprocessing/**
-    - tests/unit_tests/result_set_test.py
-    - superset/commands/importers/v1/utils.py
-    - superset/commands/dataset/importers/v1/utils.py
-    - tests/unit_tests/commands/importers/v1/utils_test.py
-    - superset/models/helpers.py
-    - tests/unit_tests/models/helpers_test.py
-    - superset/tasks/cron_util.py
-    - tests/unit_tests/tasks/test_cron_util.py
-    - superset/superset_typing.py
-    - tests/unit_tests/db_engine_specs/test_base.py
-    - superset/extensions/metadb.py
-    - tests/unit_tests/extensions/test_sqlalchemy.py
-    - tests/unit_tests/conftest.py
-    - Dockerfile
-    - docker/**
-    - docker-compose-image-tag.yml
-    - scripts/docker_release_target.py
-    - tests/unit_tests/docker_app_dependencies_test.py
-    - tests/unit_tests/docker_compose_image_tag_test.py
-    - tests/unit_tests/scripts/docker_release_target_test.py
-    - superset-core/**
+    - requirements/**
+    - superset-core/pyproject.toml
   workflow_dispatch: {}
 
 concurrency:
