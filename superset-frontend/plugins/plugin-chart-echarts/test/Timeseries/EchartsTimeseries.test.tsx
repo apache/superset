@@ -997,7 +997,7 @@ test('context menu drills into the time value of a clamped point', async () => {
     event: { stop: jest.fn(), event: { clientX: 10, clientY: 20 } },
   });
 
-  const { drillToDetail, drillBy } = onContextMenu.mock.lastCall[2];
+  const [, , { drillToDetail, drillBy }] = onContextMenu.mock.lastCall;
   expect(drillToDetail).toEqual([
     expect.objectContaining({ col: 'ds', op: '==', val: raw }),
   ]);

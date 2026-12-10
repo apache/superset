@@ -82,7 +82,7 @@ const getPointTuple = (data: unknown): SeriesDataPoint | undefined => {
     return data as SeriesDataPoint;
   }
   if (data && typeof data === 'object' && 'value' in data) {
-    const value = (data as { value?: unknown }).value;
+    const { value } = data as { value?: unknown };
     if (Array.isArray(value)) {
       return value as SeriesDataPoint;
     }
