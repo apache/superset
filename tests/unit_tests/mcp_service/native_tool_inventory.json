@@ -282,10 +282,10 @@
       "compact_description_chars": 179,
       "description_chars": 1042,
       "entry_bytes": {
-        "structured": 25549,
-        "text_only": 5160
+        "structured": 25607,
+        "text_only": 5218
       },
-      "input_schema_bytes": 3845,
+      "input_schema_bytes": 3903,
       "output_schema_bytes": 20373
     },
     "duplicate_dashboard": {
@@ -474,10 +474,10 @@
       "compact_description_chars": 252,
       "description_chars": 773,
       "entry_bytes": {
-        "structured": 3820,
-        "text_only": 2025
+        "structured": 3709,
+        "text_only": 1914
       },
-      "input_schema_bytes": 997,
+      "input_schema_bytes": 886,
       "output_schema_bytes": 1779
     },
     "get_chart_data": {
@@ -490,11 +490,11 @@
       "compact_description_chars": 111,
       "description_chars": 1247,
       "entry_bytes": {
-        "structured": 11518,
-        "text_only": 3601
+        "structured": 12558,
+        "text_only": 3944
       },
-      "input_schema_bytes": 2101,
-      "output_schema_bytes": 7901
+      "input_schema_bytes": 2444,
+      "output_schema_bytes": 8598
     },
     "get_chart_info": {
       "annotations": {
@@ -1112,12 +1112,12 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 279,
-      "description_chars": 712,
+      "description_chars": 847,
       "entry_bytes": {
-        "structured": 5748,
-        "text_only": 2067
+        "structured": 5900,
+        "text_only": 2219
       },
-      "input_schema_bytes": 1099,
+      "input_schema_bytes": 1114,
       "output_schema_bytes": 3665
     },
     "list_queries": {
@@ -1594,10 +1594,10 @@
       "compact_description_chars": 45,
       "description_chars": 2416,
       "entry_bytes": {
-        "structured": 29217,
-        "text_only": 8828
+        "structured": 29333,
+        "text_only": 8944
       },
-      "input_schema_bytes": 6052,
+      "input_schema_bytes": 6168,
       "output_schema_bytes": 20373
     },
     "update_chart_preview": {
@@ -1683,16 +1683,16 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 703954,
-      "text_only": 292421
+      "structured": 705209,
+      "text_only": 292979
     },
     "compact_catalog_bytes": {
-      "structured": 629282,
-      "text_only": 217749
+      "structured": 630400,
+      "text_only": 218170
     },
     "largest_entry": {
       "structured": {
-        "bytes": 29217,
+        "bytes": 29333,
         "name": "update_chart"
       },
       "text_only": {

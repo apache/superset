@@ -543,7 +543,7 @@ def test_rejects_bool_identifier():
     ],
 )
 def test_completeness(row_count, source_total, limit, expected):
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import _completeness
+    from superset.mcp_service.chart.tool.get_chart_data import _completeness
 
     assert _completeness(row_count, source_total, limit) == expected
 
@@ -884,7 +884,7 @@ def test_row_preserving_operations_keep_completeness_checks(operation: str) -> N
 
 def test_post_processing_classification_covers_registry() -> None:
     """New registry operations require an explicit audit but default to caution."""
-    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+    from superset.mcp_service.chart.tool.get_chart_data import (
         _ROW_PRESERVING_OPERATIONS,
     )
     from superset.utils.pandas_postprocessing import OPERATIONS
