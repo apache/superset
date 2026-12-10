@@ -139,16 +139,7 @@ def get_object_ids_from_view_args(
 
 
 # Redaction helpers adapted from apache/superset#45353 (Hugh A Miles II).
-#
-# Event loggers persist request payloads, so secrets are masked in the final
-# records before any logger sees them. Masking is by key name at any depth, with
-# structural rules for URIs, ``parameters`` and the JSON-string ``extra`` fields.
-# Fields masked whole (``credentials_info``, ``service_account_info``,
-# ``embedded_credentials``, ``oauth2_client_info``, ...) lose their inner keys in
-# the log; ``encrypted_extra`` and ``connect_args`` keep their keys with every
-# value masked, and URIs keep scheme, host, port, database and query keys.
-# Callers that invoke an event logger's ``log`` directly bypass this and must
-# redact their own payloads.
+# What gets masked is described in docs/admin_docs/configuration/event-logging.mdx.
 SENSITIVE_PAYLOAD_KEYS = frozenset(
     {
         "access_token",
