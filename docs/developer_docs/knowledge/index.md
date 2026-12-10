@@ -36,9 +36,10 @@ Each knowledge page makes one claim. Its front matter has these fields:
 | Field | Content |
 | --- | --- |
 | `title` | The claim in one line. |
-| `status` | How much authority the page has. |
+| `status` | How much authority the page has. One of `implemented`, `accepted`, `strategic-direction`, `under-discussion`, or `superseded`. |
+| `superseded_by` | Required when `status` is `superseded`, and used only then. The repository-relative path of the page that replaces this one. |
 | `scope` | The areas and components the claim covers. |
-| `evidence` | The code, tests, and public records the claim rests on. Each entry has a repository-relative `path`, optionally with a `symbol`, or a public `url`. |
+| `evidence` | The code, tests, and public records the claim rests on. Each entry has a repository-relative `path` or a public `url`. A `path` entry may add a `symbol` and a pinned `revision`. A `path` without a `revision` refers to the current checkout. |
 
 The body has two sections. `## Statement` says what the page claims. `## Rationale` says why it matters to someone changing the code.
 
