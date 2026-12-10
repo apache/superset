@@ -1,0 +1,45 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""ChartRestApi.get error mapping."""
+
+from typing import Any
+
+from pytest_mock import MockerFixture
+from sqlalchemy.exc import OperationalError
+
+from superset.utils import json
+
+
+def test_get_chart_returns_typed_500_on_statement_timeout(
+    mocker: MockerFixture, client: Any, full_api_access: None
+) -> None:
+    """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
+
+    Without `@handle_api_exception` on `ChartRestApi.get`, this escaped as an
+    unhandled 500 instead of the typed JSON error response (Sentry
+    SUPERSET-PYTHON-1E12/1E10/1E0Z/1E0Y)."""
+    mocker.patch(
+        "superset.charts.api.ChartDAO.get_by_id_or_uuid",
+        side_effect=OperationalError(
+            "SELECT 1", {}, Exception("canceling statement due to statement timeout")
+        ),
+    )
+
+    response = client.get("/api/v1/chart/1")
+
+    assert response.status_code == 500
+    assert "error" in json.loads(response.data)

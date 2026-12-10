@@ -411,3 +411,29 @@ def test_export_status_is_never_cached(
 
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
+
+
+def test_get_dashboard_returns_typed_500_on_statement_timeout(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
+
+    Without `@handle_api_exception` on `DashboardRestApi.get`, this escaped
+    as an unhandled 500 instead of the typed JSON error response (Sentry
+    SUPERSET-PYTHON-1E12)."""
+    from sqlalchemy.exc import OperationalError
+
+    mocker.patch(
+        "superset.dashboards.api.DashboardDAO.get_by_id_or_slug",
+        side_effect=OperationalError(
+            "SELECT 1", {}, Exception("canceling statement due to statement timeout")
+        ),
+    )
+
+    response = client.get("/api/v1/dashboard/1")
+
+    assert response.status_code == 500
+    assert "error" in json.loads(response.data)
