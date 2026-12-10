@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from sqlalchemy.orm import Session
 
 from superset.commands.report.log_prune import AsyncPruneReportScheduleLogCommand
