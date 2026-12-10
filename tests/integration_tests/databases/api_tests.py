@@ -1553,7 +1553,11 @@ class TestDatabaseApi(SupersetTestCase):
         uri = f"api/v1/database/{test_database.id}"
 
         try:
-            raise OperationalError("SSL connection has been closed unexpectedly")
+            raise OperationalError(
+                "SELECT 1",
+                {},
+                Exception("SSL connection has been closed unexpectedly"),
+            )
         except OperationalError as cause:
             update_failed_error = DatabaseUpdateFailedError()
             update_failed_error.__cause__ = cause
