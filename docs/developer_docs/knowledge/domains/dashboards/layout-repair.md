@@ -12,6 +12,8 @@ evidence:
     symbol: RESERVED_IDS
   - path: superset/daos/dashboard.py
     symbol: _repair_dangling_chart_nodes
+  - path: superset/daos/dashboard.py
+    symbol: _is_empty_chart_slot
   - path: superset-frontend/src/dashboard/util/removeUnreachableComponents.ts
     symbol: RESERVED_IDS
   - path: superset-frontend/src/dashboard/actions/hydrate.ts
@@ -44,14 +46,14 @@ under the License.
 
 ## Statement
 
-Superset repairs a dashboard layout in two places. The frontend repairs it on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before any other code reads it. The backend repairs it on save: `_repair_dangling_chart_nodes` calls `repair_position`, which wraps `remove_unreachable_components`. Both implementations apply these rules:
+Superset repairs a dashboard layout in two places. The frontend repairs it on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before the rest of `hydrateDashboard` reads it. The backend repairs it on save: `_repair_dangling_chart_nodes` calls `repair_position`, which wraps `remove_unreachable_components`. Both implementations apply these rules:
 
 - A component that cannot be reached from `ROOT_ID` is removed.
 - The reserved ids `ROOT_ID`, `GRID_ID`, and `HEADER_ID` are never removed. A detached reserved id keeps its entry with no children. A dashboard with top-level tabs keeps an empty, detached `GRID_ID`.
-- A detached chart, markdown component, or header is reattached rather than dropped. It goes into the deepest container in its stored `parents` that is still reachable, or into the first top-level container. A detached chart that also appears in a reachable position is not added twice.
+- A detached chart, markdown component, or header is reattached rather than dropped. It goes into the deepest `GRID` or `TAB` in its stored `parents` that is still reachable. A reachable row or column in `parents` does not count. Without such a container, it goes into the first component under `ROOT_ID`, or into that component's first tab when it holds tabs. A detached chart that also appears in a reachable position is not added twice.
 - Entries that are not components, such as `DASHBOARD_VERSION_KEY`, are kept. The frontend lists that key in its `RESERVED_IDS`. The backend skips every entry that is not a dict.
 
-The two differ in one case. The frontend reattaches a detached `CHART` whose `chartId` is `null`, because it tests only for `undefined`. The backend drops it.
+The two differ on a detached `CHART` without a usable `chartId`. The frontend reattaches one whose `chartId` is `null`, because it tests only for `undefined`, and drops one whose `meta` has no `chartId`. `remove_unreachable_components` drops both. On save, `_repair_dangling_chart_nodes` first turns a `CHART` whose `meta` has a `null` or missing `chartId` into the missing-chart placeholder, a `MARKDOWN` node, and the repair then reattaches the placeholder.
 
 ## Rationale
 
@@ -59,4 +61,4 @@ Superset renders only what hangs off `ROOT_ID`, so a detached component is invis
 
 Reattaching keeps what a detached component owns. A chart keeps its layout id, its `chart_configuration` entry, and its dashboard membership. Markdown and header text exist only in `position_json`, so dropping them would lose the text.
 
-The two implementations must stay in step. The comment on the backend `RESERVED_IDS` says it mirrors the frontend set, and `layout_test.py` and `removeUnreachableComponents.test.ts` cover the same cases. A change to the rules in one file needs the same change in the other.
+The two implementations must stay in step. The comment on the backend `RESERVED_IDS` says it mirrors the frontend set. `layout_test.py` and `removeUnreachableComponents.test.ts` cover most of the same cases. Only `layout_test.py` tests how reattached components wrap into rows by width and a child id that has no entry, and neither file tests a `CHART` whose `chartId` is `null`. A change to the rules in one file needs the same change in the other.

@@ -56,7 +56,7 @@ A dashboard's charts are the rows of the `dashboard_slices` table, exposed as `D
 
 - A live member that the layout no longer contains stops being a member.
 - A chart that the layout adds becomes a member only if it is already a member, the caller is an admin, or the caller can read it (`security_manager.can_access_chart`). When a copy duplicates charts, the new clones also count as allowed. Source charts get no such exemption. `DashboardDAO.copy_dashboard` refuses a copy that would carry a source chart the caller cannot read.
-- A tile for a chart that the caller cannot read becomes the missing-chart placeholder. It is saved exactly like a tile for a chart that does not exist.
+- When the layout adds a chart that is neither a member nor a new clone of the copy being saved, and the caller cannot read that chart, the chart stays unlinked and its tile becomes the missing-chart placeholder. The tile is saved exactly like a tile for a chart that does not exist. A member chart that the layout still contains keeps its tile and its membership even when the caller cannot read it.
 - A soft-deleted member stays a member, even when the layout omits it. The rebuild reads and assigns membership with the soft-delete visibility filter turned off.
 
 ## Rationale

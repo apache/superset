@@ -23,6 +23,12 @@ evidence:
     symbol: getAllActiveFilters
   - path: superset-frontend/src/dashboard/util/charts/getFormDataWithExtraFilters.ts
     symbol: getFormDataWithExtraFilters
+  - path: superset/commands/dashboard/importers/v1/utils.py
+    symbol: update_id_refs
+  - path: superset/commands/dashboard/export.py
+    symbol: _stabilize_chart_ids
+  - path: superset/daos/dashboard.py
+    symbol: DashboardDAO._remap_filter_scopes
   - path: tests/unit_tests/dashboards/filter_scope_test.py
     symbol: test_stale_charts_in_scope_is_replaced
   - path: tests/unit_tests/dashboards/filter_scope_test.py
@@ -50,12 +56,12 @@ under the License.
 
 ## Statement
 
-Each filter in `json_metadata.native_filter_configuration` has a `scope` with a `rootPath` of layout components and a list of `excluded` chart ids. A scope can also carry `selectedLayers`. A layer selection targets its deck.gl multi-layer chart directly and overrides `rootPath` and `excluded` for that chart. That `scope`, read against the layout, is the authoritative scope. The `chartsInScope` and `tabsInScope` fields on the filter, and the `chartsInScope` lists in `chart_configuration` and `global_chart_configuration`, are caches derived from it. The caches are written when a dashboard is saved and are not updated afterwards. Dividers in the list have no scope, and the client and the server give them empty chart lists.
+Each filter in `json_metadata.native_filter_configuration` has a `scope` with a `rootPath` of layout components and a list of `excluded` chart ids. A scope can also carry `selectedLayers`. A layer selection targets its deck.gl multi-layer chart directly and overrides `rootPath` and `excluded` for that chart. That `scope`, read against the layout, is the authoritative scope. The `chartsInScope` and `tabsInScope` fields on the filter, and the `chartsInScope` lists in `chart_configuration` and `global_chart_configuration`, are caches derived from it. The caches are written when a dashboard is saved. Import, export, and a copy that duplicates charts carry the caches over with their chart ids translated, and none of them derives the caches again from the layout. Dividers in the list have no scope, and the client and the server give them empty chart lists.
 
-Neither the client nor the server trusts the stored caches:
+The dashboard client and three server paths compute the chart lists instead of trusting the stored caches:
 
 - The client recomputes them. `DashboardContainer` runs `calculateScopes` against the live layout whenever the layout, the chart ids, or the filters change, and writes the result to the `nativeFilters` slice. `getAllActiveFilters` reads each filter's `chartsInScope` from that slice. For a cross-filter it reads the list from `chart_configuration`, and with neither it uses every chart. `getFormDataWithExtraFilters` adds a filter's data mask to the `extra_form_data` of a chart only when the chart is in that list.
-- The server derives them in its responses. `GET /api/v1/dashboard/<id_or_slug>` passes `json_metadata` through `derive_json_metadata`. `DashboardDAO.get_native_filter_configuration` derives the scopes before it reads them. `DashboardDAO.update_native_filters_config` applies the request's `modified`, `deleted`, and `reordered` lists to the stored configuration and stores the result without deriving it. It returns derived scopes.
+- The server derives them in three places. `GET /api/v1/dashboard/<id_or_slug>` passes `json_metadata` through `derive_json_metadata`. `DashboardDAO.get_native_filter_configuration` derives the scopes before it reads them. `DashboardDAO.update_native_filters_config` applies the request's `modified`, `deleted`, and `reordered` lists to the stored configuration and stores the result without deriving it. It returns derived scopes.
 
 `superset/dashboards/filter_scope.py` holds the server rules. Its module docstring says that they mirror the client helpers `calculateScopes`, `getChartIdsInFilterScope`, `findTabsWithChartsInScope`, and `getCrossFiltersConfiguration`.
 
