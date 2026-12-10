@@ -331,7 +331,7 @@ test('horizontal bar shows a menu button, or the selected view name', () => {
     FilterBarOrientation.Horizontal,
     stateWith({
       dataMask: {
-        [REGION]: mask(REGION, ['APAC']),
+        [REGION]: { id: REGION, ...apac.data_mask[REGION] },
         [QUARTER]: mask(QUARTER, ['Q4']),
       },
       savedViews: { activeViewId: apac.id },

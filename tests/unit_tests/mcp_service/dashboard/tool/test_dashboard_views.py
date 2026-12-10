@@ -17,7 +17,7 @@
 """Tools for the calling user's saved dashboard views."""
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
@@ -38,6 +38,7 @@ from superset.mcp_service.dashboard.schemas import (
     DashboardData,
     SaveDashboardViewRequest,
 )
+from superset.models.dashboard import Dashboard
 from superset.utils import json
 
 REGION = "NATIVE_FILTER-region"
@@ -63,10 +64,11 @@ CONFIGS: list[dict[str, Any]] = [
         "type": "NATIVE_FILTER",
         "filterType": "filter_select",
         "chartsInScope": [10, 11],
-        "scope": {"rootPath": ["ROOT_ID"], "excluded": [11]},
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": [11, 12]},
     },
     {
         "id": QUARTER,
+        "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
         "name": "Quarter",
         "type": "NATIVE_FILTER",
         "filterType": "filter_select",
@@ -93,6 +95,14 @@ def _dashboard() -> SimpleNamespace:
         slug="sales",
         json_metadata=json.dumps({"native_filter_configuration": CONFIGS}),
         slices=[SimpleNamespace(id=10), SimpleNamespace(id=11), SimpleNamespace(id=12)],
+        position={
+            f"chart{chart_id}": {
+                "type": "CHART",
+                "meta": {"chartId": chart_id},
+                "parents": ["ROOT_ID"],
+            }
+            for chart_id in (10, 11, 12)
+        },
     )
 
 
@@ -393,23 +403,17 @@ async def test_set_dashboard_default_view(mcp_server: object) -> None:
 
 @pytest.mark.asyncio
 async def test_clear_dashboard_default_view(mcp_server: object) -> None:
-    update = Mock()
-    views = [_view(is_default=True), _view(OTHER_UUID, "Other")]
-    with (
-        patch(
-            f"{TOOLS}.set_dashboard_default_view.ListDashboardSavedViewsCommand",
-            _list_command(views),
-        ),
-        patch(
-            f"{TOOLS}.set_dashboard_default_view.UpdateDashboardSavedViewCommand",
-            update,
-        ),
+    clear = Mock()
+    clear.return_value.run.return_value = _dashboard()
+    with patch(
+        f"{TOOLS}.set_dashboard_default_view.ClearDashboardSavedViewDefaultCommand",
+        clear,
     ):
         result = await _call(
             mcp_server, "set_dashboard_default_view", {"dashboard_id": 3}
         )
 
-    update.assert_called_once_with(3, VIEW_UUID, {"is_default": False})
+    clear.assert_called_once_with(3)
     assert result["default_view"] is None
     assert result["error"] is None
 
@@ -438,3 +442,47 @@ def test_find_view_matches_names_under_unicode_case_folding(wanted: str) -> None
     ):
         assert find_view(3, None, wanted)[1].uuid == OTHER_UUID
         assert find_view(3, None, "STRASSE")[1].uuid == VIEW_UUID
+
+
+@pytest.mark.parametrize("stale", [None, [], [11, 99]])
+def test_chart_filters_recompute_scope_from_layout(stale: list[int] | None) -> None:
+    """A stored derived cache cannot override the dashboard's live tab scope."""
+    dashboard = _dashboard()
+    dashboard.position = {
+        "chart10": {
+            "type": "CHART",
+            "meta": {"chartId": 10},
+            "parents": ["ROOT_ID", "tab-a"],
+        },
+        "chart11": {
+            "type": "CHART",
+            "meta": {"chartId": 11},
+            "parents": ["ROOT_ID", "tab-b"],
+        },
+        "chart12": {
+            "type": "CHART",
+            "meta": {"chartId": 12},
+            "parents": ["ROOT_ID", "tab-a"],
+        },
+    }
+    config = {
+        **CONFIGS[0],
+        "chartsInScope": stale,
+        "scope": {"rootPath": ["tab-a"], "excluded": [12]},
+    }
+    assert chart_filters(
+        cast(Dashboard, dashboard), {REGION: REGION_MASK}, {REGION: config}
+    ) == {"10": REGION_MASK["extraFormData"]}
+
+
+def test_saved_view_write_instructions_match_permissions() -> None:
+    """Personal writes still require the saved-view write capability."""
+    from superset.mcp_service.app import get_default_instructions
+
+    instructions = get_default_instructions()
+    for name in ("save_dashboard_view", "set_dashboard_default_view"):
+        line = next(
+            line for line in instructions.splitlines() if line.startswith(f"- {name}:")
+        )
+        assert "requires write access" in line
+        assert "read access;" not in line

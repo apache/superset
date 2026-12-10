@@ -588,9 +588,10 @@ def test_owner_lock_uses_for_update(as_user: Any, session: Session) -> None:
         DashboardSavedViewDAO.lock_user(user_id)
     finally:
         event.remove(engine, "before_execute", record)
-    assert len(statements) == 1
-    assert statements[0]._for_update_arg is not None
-    assert "ab_user.id" in str(statements[0])
+    assert len(statements) == 2
+    assert statements[0].is_update
+    assert statements[1]._for_update_arg is not None
+    assert "ab_user.id" in str(statements[1])
 
 
 @pytest.mark.parametrize(
@@ -767,3 +768,112 @@ def test_resolve_does_not_refresh_present_values(
     assert result.skipped == []
     reader.assert_called_once()
     assert not reader.call_args.kwargs.get("force")
+
+
+@pytest.mark.asyncio
+async def test_clear_default_reads_after_user_lock(
+    dashboard: Any, as_user: Any, mocker: MockerFixture
+) -> None:
+    """Clearing a default sees a default committed before acquiring the lock."""
+    from importlib import import_module
+    from importlib.util import module_from_spec, spec_from_file_location
+    from unittest.mock import AsyncMock
+
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+    from superset.mcp_service.dashboard.schemas import SetDashboardDefaultViewRequest
+
+    # Load only the tool body: worker/auth lifecycle is covered by MCP tests,
+    # while this test keeps the command on the fixture's database session.
+    mocker.patch("superset_core.mcp.decorators.tool", return_value=lambda fn: fn)
+    source_module = import_module(
+        "superset.mcp_service.dashboard.tool.set_dashboard_default_view"
+    )
+    spec = spec_from_file_location(
+        "saved_view_default_tool_test", source_module.__file__
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    tool_module = module_from_spec(spec)
+    spec.loader.exec_module(tool_module)
+
+    previous = _create("Previous", {}, is_default=True)
+    newer = _create("Newer", {})
+    lock_user = DashboardSavedViewDAO.lock_user
+
+    def replace_default(user_id: int) -> None:
+        lock_user(user_id)
+        previous.is_default = False
+        newer.is_default = True
+
+    mocker.patch.object(DashboardSavedViewDAO, "lock_user", side_effect=replace_default)
+    ctx = MagicMock()
+    ctx.info = AsyncMock()
+    result = await tool_module.set_dashboard_default_view(
+        SetDashboardDefaultViewRequest(dashboard_id=100), ctx
+    )
+    assert result.error is None
+    assert result.dashboard_id == 100
+    assert not previous.is_default
+    assert not newer.is_default
+
+
+def test_sqlite_user_lock_blocks_other_writers(
+    tmp_path: Any, mocker: MockerFixture
+) -> None:
+    """SQLite must acquire its writer lock, not silently ignore FOR UPDATE."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session as RealSession
+
+    from superset.daos.dashboard_saved_view import DashboardSavedViewDAO
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'views.db'}", connect_args={"timeout": 0.01}
+    )
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE ab_user (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO ab_user (id) VALUES (1)"))
+    try:
+        with RealSession(engine) as session:
+            mocker.patch("superset.daos.dashboard_saved_view.db.session", session)
+            DashboardSavedViewDAO.lock_user(1)
+            with engine.connect() as competing:
+                with pytest.raises(OperationalError, match="locked"):
+                    competing.execute(text("UPDATE ab_user SET id = id WHERE id = 1"))
+            session.rollback()
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE ab_user SET id = id WHERE id = 1"))
+    finally:
+        engine.dispose()
+
+
+def test_clear_default_preserves_other_owners_and_dashboards(
+    dashboard: Any, as_user: Any, users: list[Any], session: Session
+) -> None:
+    """Clearing one personal default cannot change another owner's preference."""
+    from superset.commands.dashboard.saved_view.clear_default import (
+        ClearDashboardSavedViewDefaultCommand,
+    )
+    from superset.models.dashboard import Dashboard
+    from superset.models.dashboard_saved_view import DashboardSavedView
+    from superset.utils.core import override_user
+
+    mine = _create("Mine", {}, is_default=True)
+    with override_user(users[1]):
+        other_owner = _create("Other owner", {}, is_default=True)
+    other_dashboard = Dashboard(id=101, dashboard_title="Other", published=True)
+    session.add(other_dashboard)
+    session.flush()
+    other_view = DashboardSavedView(
+        dashboard_id=101,
+        user_id=as_user.id,
+        name="Other dashboard",
+        is_default=True,
+        json_state="{}",
+    )
+    session.add(other_view)
+    session.commit()
+    ClearDashboardSavedViewDefaultCommand(100).run()
+    assert not mine.is_default
+    assert other_owner.is_default
+    assert other_view.is_default

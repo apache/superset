@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { SupersetClient } from '@superset-ui/core';
+import { SupersetClient, type Filters } from '@superset-ui/core';
+import dataMaskReducer from 'src/dataMask/reducer';
+import { updateDataMask } from 'src/dataMask/actions';
 import type { AnyAction } from 'redux';
 import type { ThunkAction, ThunkDispatch } from 'redux-thunk';
 import savedViewsReducer, {
@@ -49,10 +51,10 @@ const resolved = (id: string) => ({
   skipped: [],
 });
 
-function harness() {
+function harness(filters: Filters = {}) {
   let state = {
     dashboardInfo: { id: 7 },
-    nativeFilters: { filters: {} },
+    nativeFilters: { filters },
     dataMask: {},
     dashboardSavedViews: { ...initialSavedViewsState, dashboardId: 7 },
   } as unknown as RootState;
@@ -66,6 +68,7 @@ function harness() {
     actions.push(action);
     state = {
       ...state,
+      dataMask: dataMaskReducer(state.dataMask, action),
       dashboardSavedViews: savedViewsReducer(
         state.dashboardSavedViews,
         action as Parameters<typeof savedViewsReducer>[1],
@@ -232,3 +235,171 @@ test.each(['dashboard default', 'another view', 'navigation', 'abort'])(
     expect(actions).toHaveLength(count);
   },
 );
+
+const regionFilters = {
+  region: {
+    id: 'region',
+    type: 'NATIVE_FILTER',
+    name: 'Region',
+    filterType: 'filter_select',
+    controlValues: {},
+    defaultDataMask: { filterState: { value: ['default'] } },
+  },
+} as unknown as Filters;
+
+test('manual filter changes cancel a pending view lookup', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
+  const { dispatch, getState, actions } = harness(regionFilters);
+  const applying = dispatch(applySavedView(7, 'first'));
+  dispatch(updateDataMask('region', { filterState: { value: ['manual'] } }));
+  const count = actions.length;
+  pending.complete({ json: { result: resolved('first') } });
+  await applying;
+  expect(actions).toHaveLength(count);
+  expect(getState().dataMask.region.filterState?.value).toEqual(['manual']);
+});
+
+test.each([true, false])(
+  'deleting a view resets filters only when active: %s',
+  async active => {
+    jest
+      .spyOn(SupersetClient, 'delete')
+      .mockResolvedValue(
+        {} as Awaited<ReturnType<typeof SupersetClient.delete>>,
+      );
+    const { dispatch, getState } = harness(regionFilters);
+    dispatch(savedViewActivated(7, resolved(active ? 'first' : 'second')));
+    dispatch(updateDataMask('region', { filterState: { value: ['saved'] } }));
+    await dispatch(deleteSavedView(7, 'first'));
+    expect(getState().dataMask.region.filterState?.value).toEqual([
+      active ? 'default' : 'saved',
+    ]);
+    expect(getState().dashboardSavedViews?.activeViewId).toBe(
+      active ? null : 'second',
+    );
+  },
+);
+
+test('deleting a view does not reset a different view chosen while deletion is pending', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'delete').mockReturnValue(pending.promise);
+  const { dispatch, getState } = harness(regionFilters);
+  dispatch(savedViewActivated(7, resolved('first')));
+  const deleting = dispatch(deleteSavedView(7, 'first'));
+  dispatch(savedViewActivated(7, resolved('second')));
+  dispatch(updateDataMask('region', { filterState: { value: ['newer'] } }));
+  pending.complete({});
+  await deleting;
+  expect(getState().dataMask.region.filterState?.value).toEqual(['newer']);
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('second');
+});
+
+test('background validation preserves an inverse selection with the same values', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
+  const { dispatch, getState, actions } = harness(regionFilters);
+  const initial = {
+    ...resolved('first'),
+    data_mask: {
+      region: {
+        filterState: { value: ['APAC'] },
+        extraFormData: {
+          filters: [{ col: 'region', op: 'IN' as const, val: ['APAC'] }],
+        },
+      },
+    },
+  };
+  dispatch(savedViewActivated(7, initial, true));
+  dispatch(updateDataMask('region', initial.data_mask.region));
+  const checking = dispatch(
+    checkDefaultSavedView(7, 'first', new AbortController().signal),
+  );
+  dispatch(
+    updateDataMask('region', {
+      filterState: { value: ['APAC'] },
+      extraFormData: {
+        filters: [{ col: 'region', op: 'NOT IN', val: ['APAC'] }],
+      },
+    }),
+  );
+  const count = actions.length;
+  pending.complete({
+    json: {
+      result: {
+        ...initial,
+        data_mask: {},
+        skipped: [
+          {
+            filter_id: 'region',
+            filter_name: 'Region',
+            reason: 'values_unavailable',
+            values: ['APAC'],
+          },
+        ],
+      },
+    },
+  });
+  await checking;
+  expect(actions).toHaveLength(count);
+  expect(getState().dataMask.region.extraFormData?.filters?.[0].op).toBe(
+    'NOT IN',
+  );
+});
+
+test('loading a list without the active view restores dashboard defaults', async () => {
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: [], max_count: 25 },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  const { dispatch, getState } = harness(regionFilters);
+  dispatch(savedViewActivated(7, resolved('first')));
+  dispatch(updateDataMask('region', { filterState: { value: ['saved'] } }));
+  await dispatch(loadSavedViews(7));
+  expect(getState().dashboardSavedViews?.activeViewId).toBeNull();
+  expect(getState().dataMask.region.filterState?.value).toEqual(['default']);
+});
+
+test('a failed delete leaves the active view and filters unchanged', async () => {
+  jest
+    .spyOn(SupersetClient, 'delete')
+    .mockRejectedValue(new Error('delete failed'));
+  const { dispatch, getState } = harness(regionFilters);
+  dispatch(savedViewActivated(7, resolved('first')));
+  dispatch(updateDataMask('region', { filterState: { value: ['saved'] } }));
+  await expect(dispatch(deleteSavedView(7, 'first'))).rejects.toThrow(
+    'delete failed',
+  );
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('first');
+  expect(getState().dataMask.region.filterState?.value).toEqual(['saved']);
+});
+
+test('a pending picker cannot replace a newly saved view', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'get').mockReturnValue(pending.promise);
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: resolved('new').view },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+  const { dispatch, getState } = harness();
+  const applying = dispatch(applySavedView(7, 'first'));
+  await dispatch(createSavedView(7, 'new', false));
+  pending.complete({ json: { result: resolved('first') } });
+  await applying;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('new');
+});
+
+test('a save response cannot replace a newer picker choice', async () => {
+  const pending = deferred();
+  jest.spyOn(SupersetClient, 'post').mockReturnValue(pending.promise);
+  jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { result: resolved('second') },
+  } as unknown as Awaited<ReturnType<typeof SupersetClient.get>>);
+  const { dispatch, getState } = harness();
+  const creating = dispatch(createSavedView(7, 'new', false));
+  await dispatch(applySavedView(7, 'second'));
+  pending.complete({ json: { result: resolved('new').view } });
+  await creating;
+  expect(getState().dashboardSavedViews?.activeViewId).toBe('second');
+  expect(getState().dashboardSavedViews?.views.map(view => view.id)).toContain(
+    'new',
+  );
+});

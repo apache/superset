@@ -143,6 +143,7 @@ export default function savedViewsReducer(
     case SAVED_VIEW_ACTIVATED:
       return {
         ...forDashboard(state, action.dashboardId),
+        applyRequestId: undefined,
         activeViewId: action.viewId,
         activeSelections: action.viewId ? (action.selections ?? null) : null,
         openedWithDefault: action.openedWithDefault ?? false,

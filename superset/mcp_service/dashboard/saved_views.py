@@ -34,6 +34,10 @@ from superset.commands.dashboard.saved_view.exceptions import (
 from superset.commands.dashboard.saved_view.resolve import (
     ListDashboardSavedViewsCommand,
 )
+from superset.dashboards.filter_scope import (
+    build_chart_layout_items,
+    get_chart_ids_in_scope,
+)
 from superset.mcp_service.chart.chart_helpers import merge_extra_form_data
 from superset.mcp_service.dashboard.schemas import DashboardViewInfo
 
@@ -159,23 +163,21 @@ def chart_filters(
 ) -> dict[str, dict[str, Any]]:
     """Map native filter selections to each chart's extra_form_data.
 
-    Follows the dashboard's filter scoping: a filter applies to the charts in
-    its ``chartsInScope`` (all charts when it has none) minus those its scope
-    excludes, and the selections of all filters on a chart are merged.
+    Resolve the scope against the live layout, not the persisted
+    ``chartsInScope`` cache, just as dashboard reads and the frontend do.
     """
     chart_ids = [slc.id for slc in dashboard.slices or []]
+    layout_items = build_chart_layout_items(dashboard.position)
     applied: dict[str, dict[str, Any]] = {}
     for filter_id, mask in data_mask.items():
         extra = mask.get("extraFormData") or {}
         conf = configs.get(filter_id)
         if not extra or conf is None:
             continue
-        in_scope = conf.get("chartsInScope")
-        scope = in_scope if isinstance(in_scope, list) else chart_ids
-        excluded = set((conf.get("scope") or {}).get("excluded") or [])
-        for chart_id in scope:
-            if chart_id in excluded or chart_id not in chart_ids:
-                continue
+        scope = conf.get("scope")
+        if not isinstance(scope, dict) or not isinstance(scope.get("excluded"), list):
+            continue
+        for chart_id in get_chart_ids_in_scope(scope, chart_ids, layout_items):
             key = str(chart_id)
             applied[key] = merge_extra_form_data(applied.get(key), extra)
     return applied

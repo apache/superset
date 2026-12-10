@@ -296,9 +296,9 @@ def _column_values(
     and timeout), so a heavy virtual dataset is not re-queried per filter or
     per tool call, and the UI and this tool warm each other. The key is
     partitioned by the effective RLS, so entries are not shared across users
-    with different row-level security; the caller authorizes the dataset
-    before this runs. Searches are cached too, under the API's short
-    search-term timeout.
+    with different row-level security or OAuth2 identities; the caller
+    authorizes the dataset before this runs. Searches are cached too, under
+    the API's short search-term timeout.
     """
     from superset.datasource.api import get_cached_column_values
 

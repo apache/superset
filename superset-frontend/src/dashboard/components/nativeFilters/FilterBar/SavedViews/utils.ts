@@ -26,6 +26,7 @@ import {
   type Filter,
   type Filters,
 } from '@superset-ui/core';
+import { areObjectsEqual } from 'src/reduxUtils';
 import { getInitialDataMask } from 'src/dataMask/reducer';
 import { extractLabel } from '../../selectors';
 import type { SavedView } from './types';
@@ -107,7 +108,14 @@ export const hasChangesFromView = (
     ) {
       return false;
     }
-    return expected !== actual;
+    return (
+      expected !== actual ||
+      !areObjectsEqual(
+        baseline?.extraFormData ?? {},
+        dataMask[filter.id]?.extraFormData ?? {},
+        { ignoreUndefined: true },
+      )
+    );
   });
 
 const describeValue = (mask?: DataMask): string | null => {

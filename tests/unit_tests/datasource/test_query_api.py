@@ -333,3 +333,35 @@ def test_column_values_cache_key_tracks_fetch_memory_budget(
     capped_key = _column_values_cache_key(datasource, query)
     current_app.config["BQ_FETCH_MAX_MB"] = budget
     assert _column_values_cache_key(datasource, query) != capped_key
+
+
+@pytest.mark.parametrize("datasource_type", ["table", "query"])
+def test_column_values_oauth_cache_is_personal_without_opt_in(
+    mocker: MockerFixture, app_context: None, datasource_type: str
+) -> None:
+    """OAuth column-value caches follow the caller even with cache flags off."""
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.datasource.api import _column_values_cache_key
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+    from superset.utils.core import override_user
+
+    database = Database(id=1, database_name="test_db", sqlalchemy_uri="sqlite://")
+    datasource = (
+        SqlaTable(id=1, table_name="t", database=database)
+        if datasource_type == "table"
+        else Query(id=1, database=database, sql="SELECT 1")
+    )
+    mocker.patch.object(Database, "is_oauth2_enabled", return_value=True)
+    mocker.patch("superset.datasource.api.add_impersonation_cache_key_if_needed")
+    mocker.patch(
+        "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
+    )
+    query = {"col": "region", "limit": 10}
+    with override_user(User(id=1, username="viewer1")):
+        first = _column_values_cache_key(datasource, query)
+    with override_user(User(id=2, username="viewer2")):
+        second = _column_values_cache_key(datasource, query)
+    assert first != second

@@ -37,6 +37,12 @@ class DashboardSavedViewDAO(BaseDAO[DashboardSavedView]):
         first view, or inserts into an empty collection. The transaction's
         commit or rollback releases the lock.
         """
+        if db.session.get_bind().dialect.name == "sqlite":
+            # SQLite ignores FOR UPDATE; a no-op write takes its writer lock
+            # before the collection is read, including an empty collection.
+            db.session.query(User).filter(User.id == user_id).update(
+                {User.id: User.id}, synchronize_session=False
+            )
         db.session.query(User.id).filter(User.id == user_id).with_for_update().one()
 
     @staticmethod

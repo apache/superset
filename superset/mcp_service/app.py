@@ -170,9 +170,9 @@ Dashboard Management:
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - list_dashboard_views: List the calling user's saved views (named personal filter selections) of a dashboard
-- save_dashboard_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (read access; personal, never changes the dashboard)
+- save_dashboard_view: Save filter selections (an apply_dashboard_filters permalink_key) as a named personal view, optionally the user's default (requires write access to saved views; personal, never changes the dashboard)
 - apply_dashboard_view: Apply one of the user's saved views; returns a permalink and the charts' data with the view applied, plus any skipped selections
-- set_dashboard_default_view: Set or clear the view a dashboard opens with for the calling user
+- set_dashboard_default_view: Set or clear the view a dashboard opens with for the calling user (requires write access to saved views)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
 - restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)

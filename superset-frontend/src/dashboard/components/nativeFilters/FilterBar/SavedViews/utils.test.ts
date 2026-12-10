@@ -266,3 +266,24 @@ test('trimName strips exactly what Python str.strip() strips', () => {
   expect(trimName('\u200Bview\u200B')).toBe('\u200Bview\u200B');
   expect(trimName(' a  b ')).toBe('a  b');
 });
+
+test('hasChangesFromView detects changed query semantics with unchanged values', () => {
+  const baseline = {
+    'NATIVE_FILTER-region': {
+      filterState: { value: ['EMEA'] },
+      extraFormData: {
+        filters: [{ col: 'region', op: 'IN' as const, val: ['EMEA'] }],
+      },
+    },
+  };
+  const applied = {
+    'NATIVE_FILTER-region': {
+      id: 'NATIVE_FILTER-region',
+      ...baseline['NATIVE_FILTER-region'],
+      extraFormData: {
+        filters: [{ col: 'region', op: 'NOT IN' as const, val: ['EMEA'] }],
+      },
+    },
+  };
+  expect(hasChangesFromView(filters, applied, baseline)).toBe(true);
+});

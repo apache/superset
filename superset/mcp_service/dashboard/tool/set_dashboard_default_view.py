@@ -22,8 +22,8 @@ from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.commands.dashboard.saved_view.base import native_filter_configs
-from superset.commands.dashboard.saved_view.resolve import (
-    ListDashboardSavedViewsCommand,
+from superset.commands.dashboard.saved_view.clear_default import (
+    ClearDashboardSavedViewDefaultCommand,
 )
 from superset.commands.dashboard.saved_view.update import (
     UpdateDashboardSavedViewCommand,
@@ -77,14 +77,9 @@ async def set_dashboard_default_view(
                 ).run()
                 default = view_info(view, native_filter_configs(dashboard))
             else:
-                dashboard, views = ListDashboardSavedViewsCommand(
+                dashboard = ClearDashboardSavedViewDefaultCommand(
                     request.dashboard_id
                 ).run()
-                for current in views:
-                    if current.is_default:
-                        UpdateDashboardSavedViewCommand(
-                            dashboard.id, current.uuid, {"is_default": False}
-                        ).run()
                 default = None
         return SetDashboardDefaultViewResponse(
             dashboard_id=dashboard.id, default_view=default
