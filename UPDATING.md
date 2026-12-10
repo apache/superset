@@ -26,6 +26,12 @@ assists people when migrating to a new version.
 
 ## 7.0.0
 
+- `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
+  `datasource` does not match the chart's datasource, or the datasource the same
+  request sets via `datasource_id`/`datasource_type`. This check already applied
+  to chart creation and to query-context-only updates. API clients that copy a
+  `query_context` between charts must send one built for the target datasource.
+
 - **Realtime websocket authentication (`WEBSOCKET_ENABLE`):** the browser
   authenticates the socket with a short-lived ticket from
   `GET /api/v1/realtime/token/` sent in-band, instead of a JWT cookie. The
