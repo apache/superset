@@ -253,9 +253,12 @@ def _build_data_columns(
     data: list[dict[str, Any]],
     raw_columns: list[str],
     coltypes: list[int | GenericDataType] | None = None,
+    display_labels: dict[str, str] | None = None,
 ) -> list[DataColumn]:
     """Build chart metadata through the shared bounded coltype-aware profiler."""
-    return format_data_columns(data, raw_columns, coltypes)
+    return format_data_columns(
+        data, raw_columns, coltypes, display_labels=display_labels
+    )
 
 
 def _compute_effective_force(request: GetChartDataRequest) -> bool:
@@ -605,6 +608,7 @@ async def _get_chart_data(  # noqa: C901
         # access dataset.metrics without triggering a lazy load. See
         # apache/superset#39206 for the analogous database eager-load fix.
         from superset.connectors.sqla.models import SqlaTable
+        from superset.models.dashboard import saved_chart_display_labels
         from superset.models.slice import Slice
 
         chart_query_options = [
@@ -660,6 +664,14 @@ async def _get_chart_data(  # noqa: C901
             chart_datasource_type = chart.datasource_type
             chart_params = chart.params
             chart_query_context = chart.query_context
+            # Only saved charts on SQL datasets get labels; semantic views and
+            # unsaved explore state keep the title-case fallback.
+            datasource = getattr(chart, "datasource", None)
+            display_labels = (
+                saved_chart_display_labels(datasource, chart)
+                if isinstance(datasource, SqlaTable)
+                else {}
+            )
             chart_facts = _ChartFacts(
                 chart_id,
                 chart_name,
@@ -808,7 +820,10 @@ async def _get_chart_data(  # noqa: C901
                 except (TypeError, ValueError):
                     form_data = {}
 
-            if not using_unsaved_state:
+            if using_unsaved_state:
+                # Cached state may query another dataset than the saved chart.
+                display_labels = {}
+            else:
                 form_data["viz_type"] = chart_viz_type or form_data.get("viz_type")
             query_datasource_id = chart_datasource_id
             query_datasource_type = chart_datasource_type
@@ -1144,7 +1159,7 @@ async def _get_chart_data(  # noqa: C901
 
             # Create rich column metadata from a bounded cross-column sample.
             columns = _build_data_columns(
-                data, raw_columns, query_result.get("coltypes", [])
+                data, raw_columns, query_result.get("coltypes", []), display_labels
             )
 
             # Cache status information using utility function
@@ -1303,6 +1318,7 @@ async def _get_chart_data(  # noqa: C901
                 performance=performance,
                 cache_status=cache_status,
             )
+            response._display_labels = display_labels
             return _with_query_post_processing(response, query_context)
 
         except (OAuth2RedirectError, OAuth2Error):
