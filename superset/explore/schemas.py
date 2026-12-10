@@ -102,7 +102,7 @@ class DatasetSchema(Schema):
     main_dttm_col = fields.String(metadata={"description": "The main temporal column."})
     metrics = fields.List(fields.Dict(), metadata={"description": "Dataset metrics."})
     name = fields.String(metadata={"description": "Dataset name."})
-    offset = fields.Integer(metadata={"description": "Dataset offset."})
+    offset = fields.Float(metadata={"description": "Dataset offset."})
     order_by_choices = fields.List(
         fields.List(fields.String()),
         metadata={"description": "List of order by columns."},

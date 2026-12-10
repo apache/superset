@@ -17,10 +17,16 @@ permissions:
   contents: read
   actions: read
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run lints the files changed since the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pre-commit:
@@ -28,10 +34,11 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        # Run the full version spread on push (master/release) and nightly,
-        # but only the current version on PRs — lint/format/type results
-        # rarely differ across patch versions, so 3x per PR is wasteful.
-        python-version: ${{ github.event_name == 'pull_request' && fromJSON('["current"]') || fromJSON('["current", "next"]') }}
+        # "next" runs only in the nightly sweep (the `schedule` trigger
+        # above), alongside "current". Lint/format/type results rarely differ
+        # across Python versions, so a per-push "next" leg costs a runner slot
+        # on every merge for a signal the nightly run already gives.
+        python-version: ${{ github.event_name == 'schedule' && fromJSON('["current", "next"]') || fromJSON('["current"]') }}
     steps:
       - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +64,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
+          # Lists this workflow's earlier push runs (needs `actions: read`).
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -99,11 +108,27 @@ jobs:
           elif [ -n "${BEFORE_SHA:-}" ] && \
                [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
             base="${BEFORE_SHA}"
+            # Queued push runs collapse into the newest one (see concurrency),
+            # so diff from the head of the last run that wasn't cancelled to
+            # cover the replaced pushes too. The helper prints progress first
+            # and the commit last, and falls back to BEFORE_SHA on its own.
+            # It prints "all" when every earlier run it can see was cancelled,
+            # since no diff base would then cover the replaced pushes.
+            if last_run_base="$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import change_detector as c; print(c.last_evaluated_sha(*sys.argv[1:4]))' \
+                 "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" "${BEFORE_SHA}")"; then
+              base="$(printf '%s\n' "${last_run_base}" | tail -n 1)"
+            fi
+            if [ "${base}" = "all" ]; then
+              echo "::notice::No earlier run covered the replaced pushes; checking all files."
+              echo "mode=all" >> "$GITHUB_OUTPUT"
+              emit_needs all
+              exit 0
+            fi
           fi
 
           # Fail closed: if the diff base can't be resolved, check every file
           # instead of silently checking nothing. Previously an empty file list
-          # made `pre-commit run --files` a no-op that still reported success,
+          # made `prek run --files` a no-op that still reported success,
           # which let unlinted code reach master.
           if [ -z "${base}" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
             echo "::notice::Could not resolve a diff base; falling back to --all-files."
@@ -159,17 +184,6 @@ jobs:
 
       - name: Install helm-docs
         run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
-
-      # Spike: run the existing .pre-commit-config.yaml through prek (a Rust
-      # reimplementation of pre-commit) instead of pre-commit itself, to see
-      # whether it's viable to speed up this job. CI-only — contributors keep
-      # installing/running `pre-commit` locally exactly as documented; nothing
-      # here changes that.
-      - name: Install prek
-        # From PyPI via Setup Python's uv: the curl|sh release installer had no
-        # retry, and a failed fetch left this step green so the next step died
-        # with `prek: command not found`. uv retries and fails loudly here.
-        run: uv pip install --system prek==0.4.11
 
       - name: Setup Node.js
         if: steps.changed_files.outputs.needs_node == 'true'
@@ -291,16 +305,3 @@ jobs:
             echo "ℹ️ Checking ${fixture} as mypy's sole input."
             prek run mypy-sole-input-fixtures --stage manual --files "${fixture}"
           done
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: pre-commit
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0

@@ -90,15 +90,18 @@ class SavedQueryFilter(BaseFilter):  # pylint: disable=too-few-public-methods
     def apply(self, query: BaseQuery, value: Any) -> BaseQuery:
         """
         Filter saved queries to current user's queries unless this is a read
-        request and the user can access all queries.
+        request and the user can access all queries. Admins can also write
+        saved queries that have no owner.
 
         :returns: flask-sqlalchemy query
         """
-        can_access_all_queries = security_manager.can_access_all_queries() and (
-            not has_request_context() or request.method == "GET"
-        )
-        if not can_access_all_queries:
-            query = query.filter(
-                SavedQuery.created_by == g.user  # pylint: disable=comparison-with-callable
-            )
-        return query
+        is_read = not has_request_context() or request.method == "GET"
+        if is_read and security_manager.can_access_all_queries():
+            return query
+        owned = SavedQuery.created_by == g.user  # pylint: disable=comparison-with-callable
+        if not is_read and security_manager.is_admin():
+            # A saved query loses its owner when that user is deleted, and has
+            # none if it was created without a logged-in user (e.g. a CLI
+            # import). Without this, nobody could edit or delete it.
+            return query.filter(or_(owned, SavedQuery.created_by_fk.is_(None)))
+        return query.filter(owned)
