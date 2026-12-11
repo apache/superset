@@ -409,6 +409,7 @@ class TestAnnotationLayerApi(SupersetTestCase):
 
         expected_result = {
             "id": annotation.id,
+            "dimensions": None,
             "end_dttm": get_end_dttm(annotation_id).isoformat(),
             "json_metadata": "",
             "layer": {"id": annotation.layer_id, "name": "layer_with_annotations"},
@@ -535,6 +536,53 @@ class TestAnnotationLayerApi(SupersetTestCase):
         assert created_model is not None
         assert created_model.short_descr == annotation_data["short_descr"]
         assert created_model.long_descr == annotation_data["long_descr"]
+
+        # Rollback changes
+        db.session.delete(created_model)
+        db.session.commit()
+
+    @pytest.mark.usefixtures("create_annotation_layers")
+    def test_annotation_dimensions(self):
+        """
+        Annotation Api: Test create, get and update annotation dimensions
+        """
+        layer = self.get_layer_with_annotation()
+
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/annotation_layer/{layer.id}/annotation/"
+        annotation_data = {
+            "short_descr": "tagged",
+            "start_dttm": START_STR,
+            "end_dttm": END_STR,
+            "dimensions": {"country": ["USA", "Canada"]},
+        }
+        rv = self.client.post(uri, json=annotation_data)
+        assert rv.status_code == 201
+        annotation_id = json.loads(rv.data.decode("utf-8"))["id"]
+        created_model: Annotation = db.session.query(Annotation).get(annotation_id)
+        assert created_model.dimensions == {"country": ["USA", "Canada"]}
+
+        rv = self.client.get(f"{uri}{annotation_id}")
+        data = json.loads(rv.data.decode("utf-8"))
+        assert data["result"]["dimensions"] == {"country": ["USA", "Canada"]}
+
+        rv = self.client.put(
+            f"{uri}{annotation_id}", json={"dimensions": {"country": ["France"]}}
+        )
+        assert rv.status_code == 200
+        db.session.refresh(created_model)
+        assert created_model.dimensions == {"country": ["France"]}
+
+        rv = self.client.put(f"{uri}{annotation_id}", json={"dimensions": None})
+        assert rv.status_code == 200
+        db.session.refresh(created_model)
+        assert created_model.dimensions is None
+
+        rv = self.client.put(
+            f"{uri}{annotation_id}", json={"dimensions": {"country": "USA"}}
+        )
+        assert rv.status_code == 400
+        assert "dimensions" in json.loads(rv.data.decode("utf-8"))["message"]
 
         # Rollback changes
         db.session.delete(created_model)

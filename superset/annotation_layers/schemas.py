@@ -17,6 +17,8 @@
 from marshmallow import fields, Schema
 from marshmallow.validate import Length
 
+from superset.annotation_layers.annotations.schemas import dimensions_field
+
 openapi_spec_methods_override = {
     "get": {"get": {"summary": "Get an annotation layer"}},
     "get_list": {
@@ -74,6 +76,7 @@ class ImportV1AnnotationSchema(Schema):
     short_descr = fields.String(allow_none=True, validate=Length(0, 500))
     long_descr = fields.String(allow_none=True)
     json_metadata = fields.Dict(allow_none=True)
+    dimensions = dimensions_field()
     uuid = fields.UUID(required=True)
 
 

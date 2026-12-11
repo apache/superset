@@ -2525,6 +2525,9 @@ msgstr ""
 msgid "Apply custom CSS to the dashboard. Use class names or element selectors to target specific components."
 msgstr ""
 
+msgid "Apply dashboard filters"
+msgstr ""
+
 msgid "Apply date filter to children"
 msgstr ""
 
@@ -6071,6 +6074,10 @@ msgid "Dimensions and metrics"
 msgstr ""
 
 msgid "Dimensions contain qualitative values such as names, dates, or geographical data. Use dimensions to categorize, segment, and reveal the details in your data. Dimensions affect the level of detail in the view."
+msgstr ""
+
+#, python-brace-format
+msgid "Dimensions must be a JSON object of column names and lists of values, for example {\"country\": [\"USA\", \"Canada\"]}"
 msgstr ""
 
 msgid "Directional"
@@ -11237,6 +11244,10 @@ msgstr ""
 msgid "Optional warning about use of this metric"
 msgstr ""
 
+#, python-brace-format
+msgid "Optional. The dimension values this annotation applies to, for example {\"country\": [\"USA\", \"Canada\"]}. Annotation layers that apply dashboard filters hide the annotation when none of its values pass a filter."
+msgstr ""
+
 #, no-python-format
 msgid "Optional. When set together with Low color, Mid color, and High color below, colors diverge from Mid color at this value toward Low color below it and High color above it, instead of a single color fading in and out. For % of column with Column sum, the resolved center must still fall inside the color range; otherwise the rule uses its single color."
 msgstr ""
@@ -15511,6 +15522,9 @@ msgstr ""
 msgid "The `%(operation)s` post-processing operation references a column or level that is not in the query result: %(name)s"
 msgstr ""
 
+msgid "The `filters` override only accepts null"
+msgstr ""
+
 msgid "The affected charts or dashboards changed. Review the updated impact and type DELETE again to continue."
 msgstr ""
 
@@ -16961,6 +16975,19 @@ msgstr ""
 msgid ""
 "This controls whether the \"time_range\" field from the current\n"
 "                  view should be passed down to the chart containing the annotation data."
+msgstr ""
+
+msgid ""
+"This controls whether the dashboard filters and cross-filters\n"
+"                applied to the current view should also be applied to the annotations.\n"
+"                An annotation is hidden when none of its dimension values pass a filter.\n"
+"                Annotations without dimensions for a filtered column are always shown."
+msgstr ""
+
+msgid ""
+"This controls whether the dashboard filters and cross-filters\n"
+"                applied to the current view should also be applied to the chart containing\n"
+"                the annotation data. Filters on columns that chart does not have are skipped."
 msgstr ""
 
 msgid ""

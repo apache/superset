@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from typing import Any
+
 import pytest
 from marshmallow.exceptions import ValidationError
 
@@ -24,6 +26,7 @@ from superset.annotation_layers.annotations.schemas import (
 from superset.annotation_layers.schemas import (
     AnnotationLayerPostSchema,
     AnnotationLayerPutSchema,
+    ImportV1AnnotationSchema,
 )
 from tests.unit_tests.annotation_layers.fixtures import (
     END_DTTM,
@@ -155,3 +158,59 @@ def test_annotation_put_schema_json_metadata_empty() -> None:
 def test_annotation_put_schema_json_metadata_invalid() -> None:
     with pytest.raises(ValidationError):
         AnnotationPutSchema().load({"json_metadata": "foo bar"})
+
+
+BASE_ANNOTATION: dict[str, Any] = {
+    "short_descr": "foo",
+    "start_dttm": START_STR,
+    "end_dttm": END_STR,
+}
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        None,
+        {},
+        {"country": ["USA", "Canada"]},
+        {"year": [2004], "ratio": [0.5], "active": [True]},
+    ],
+)
+def test_annotation_schemas_accept_dimensions(dimensions: Any) -> None:
+    payload: dict[str, Any] = {**BASE_ANNOTATION, "dimensions": dimensions}
+    assert AnnotationPostSchema().load(payload)["dimensions"] == dimensions
+    assert AnnotationPutSchema().load({"dimensions": dimensions}) == {
+        "dimensions": dimensions
+    }
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    [
+        "country",
+        ["USA"],
+        {"country": "USA"},
+        {"country": []},
+        {"country": [None]},
+        {"country": [["USA"]]},
+        {"country": [{"name": "USA"}]},
+        {"": ["USA"]},
+    ],
+)
+def test_annotation_schemas_reject_invalid_dimensions(dimensions: Any) -> None:
+    with pytest.raises(ValidationError) as post_error:
+        AnnotationPostSchema().load({**BASE_ANNOTATION, "dimensions": dimensions})
+    assert "dimensions" in post_error.value.messages
+    with pytest.raises(ValidationError):
+        AnnotationPutSchema().load({"dimensions": dimensions})
+
+
+def test_import_annotation_schema_dimensions() -> None:
+    annotation: dict[str, Any] = {"uuid": "0e2c9e2c-9d3a-4a6b-8a54-0d1a3c5e7f90"}
+    loaded = ImportV1AnnotationSchema().load(
+        {**annotation, "dimensions": {"country": ["USA"]}}
+    )
+    assert loaded["dimensions"] == {"country": ["USA"]}
+    assert "dimensions" not in ImportV1AnnotationSchema().load(annotation)
+    with pytest.raises(ValidationError):
+        ImportV1AnnotationSchema().load({**annotation, "dimensions": {"country": 1}})
