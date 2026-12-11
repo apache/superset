@@ -38,6 +38,11 @@ When you export a database connection, the `masked_encrypted_extra` field (used 
 
 For ZIP-based imports, enable overwrite and change the dataset's `database_uuid`
 to the target database connection's UUID. Keep the dataset's own `uuid` unchanged.
+Include the target connection's `databases/*.yaml` file in the bundle. With
+overwrite enabled, that file also replaces the target connection's stored
+settings. Alternatively, use a sparse assets import to resolve the target
+connection from the metadata database without bundling its definition.
+
 The import updates the existing dataset in place, so its ID and chart references
 are preserved. This also applies to datasets marked as managed externally.
 
@@ -45,6 +50,8 @@ The importing user must have permission to edit the dataset and access its targe
 tables. The import rejects a move if another dataset, including one in the trash,
 already uses the target database, catalog, schema, and table name. Without
 overwrite, an existing active dataset remains unchanged.
+A dataset in the trash is restored and moved even without overwrite, subject to
+the same edit and target-access permissions.
 
 ## Exporting Datasources to YAML
 

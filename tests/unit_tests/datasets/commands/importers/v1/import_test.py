@@ -73,6 +73,8 @@ def test_import_dataset_changed_database(
     deleted: bool,
 ) -> None:
     """A database change preserves the dataset and its chart references."""
+    from flask_appbuilder.security.sqla.models import ViewMenu
+
     from superset.models.slice import Slice
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -86,9 +88,20 @@ def test_import_dataset_changed_database(
         "uuid": uuid.uuid4(),
         "table_name": "moving_dataset",
         "schema": "main",
+        "catalog": "primary",
         "sql": "SELECT 1 AS id",
         "database_id": source.id,
         "is_managed_externally": managed,
+        "columns": [
+            {"column_name": "id", "type": "INTEGER", "uuid": str(uuid.uuid4())}
+        ],
+        "metrics": [
+            {
+                "metric_name": "count",
+                "expression": "COUNT(*)",
+                "uuid": str(uuid.uuid4()),
+            }
+        ],
     }
     original = import_dataset(copy.deepcopy(config))
     chart = Slice(
@@ -99,6 +112,9 @@ def test_import_dataset_changed_database(
         original.deleted_at = datetime(2026, 1, 1)
     session.flush()
     original_id = original.id
+    column_identity = (original.columns[0].id, original.columns[0].uuid)
+    metric_identity = (original.metrics[0].id, original.metrics[0].uuid)
+    original_perm = original.perm
     assert original.database is source
     config["database_id"] = target.id
 
@@ -116,6 +132,17 @@ def test_import_dataset_changed_database(
     assert chart.datasource_id == original_id
     assert imported.perm == imported.get_perm()
     assert chart.perm == imported.perm
+    assert (imported.columns[0].id, imported.columns[0].uuid) == column_identity
+    assert (imported.metrics[0].id, imported.metrics[0].uuid) == metric_identity
+    assert imported.schema_perm == imported.get_schema_perm()
+    assert imported.catalog_perm == security_manager.get_catalog_perm(
+        imported.database.database_name, imported.catalog
+    )
+    assert chart.schema_perm == imported.schema_perm
+    assert chart.catalog_perm == imported.catalog_perm
+    assert session.query(ViewMenu).filter_by(name=imported.perm).count() == 1
+    if overwrite or deleted:
+        assert session.query(ViewMenu).filter_by(name=original_perm).count() == 0
     assert session.query(SqlaTable).filter_by(uuid=config["uuid"]).count() == 1
 
 
@@ -167,6 +194,46 @@ def test_import_dataset_changed_database_collision(
         assert imported.database_id == target.id
         assert imported.table_name == "target_name"
         assert imported.deleted_at is None
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("null_key", ["schema", "catalog"])
+def test_import_dataset_changed_database_ambiguous_null_identity(
+    mocker: MockerFixture, session: Session, deleted: bool, null_key: str
+) -> None:
+    """An ambiguous lookup must not report success without moving the dataset."""
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    SqlaTable.metadata.create_all(session.get_bind())
+    source = Database(database_name="source", sqlalchemy_uri="sqlite://")
+    target = Database(database_name="target", sqlalchemy_uri="sqlite://")
+    original = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=source
+    )
+    other = SqlaTable(
+        table_name="moving_dataset", schema="main", catalog="primary", database=target
+    )
+    setattr(other, null_key, "other")
+    if deleted:
+        original.deleted_at = datetime(2026, 1, 1)
+    session.add_all([source, target, original, other])
+    session.flush()
+    config = {
+        "uuid": str(original.uuid),
+        "table_name": original.table_name,
+        "schema": "main",
+        "catalog": "primary",
+        "database_id": target.id,
+        null_key: None,
+    }
+
+    with pytest.raises(ImportFailedError, match="cannot be moved.*ambiguous"):
+        import_dataset(config, overwrite=True)
+
+    assert original.database_id == source.id
+    assert (original.deleted_at is not None) == deleted
+    assert original.schema == "main"
+    assert original.catalog == "primary"
 
 
 def test_import_dataset(mocker: MockerFixture, session: Session) -> None:

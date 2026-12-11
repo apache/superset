@@ -884,12 +884,9 @@ def import_dataset(  # noqa: C901
             "instance, or remove the UUID from the uploaded file, and retry."
         ) from ex
     except MultipleResultsFound as ex:
-        # Finding multiple results when importing a dataset only happens because initially  # noqa: E501
-        # datasets were imported without schemas (eg, `examples.NULL.users`), and later
-        # they were fixed to have the default schema (eg, `examples.public.users`). If a
-        # user created `examples.public.users` during that time the second import will
-        # fail because the UUID match will try to update `examples.NULL.users` to
-        # `examples.public.users`, resulting in a conflict.
+        # Legacy imports can match both a NULL-schema row and a row with an
+        # explicit schema. A database move can also match an unrelated target
+        # row because import_from_dict omits null identity keys from its lookup.
         #
         # In the soft-deleted-restore case we cannot silently return
         # the unmodified row: ``existing.deleted_at`` was already
@@ -904,6 +901,15 @@ def import_dataset(  # noqa: C901
             assert existing is not None
             existing.deleted_at = original_deleted_at
             db.session.flush()
+        if existing is not None and existing.database_id != config["database_id"]:
+            raise ImportFailedError(
+                f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
+                "cannot be moved because the target lookup is ambiguous. "
+                "Specify an explicit schema and catalog in the uploaded dataset "
+                "or resolve conflicting target datasets before retrying."
+            ) from ex
+        if is_soft_deleted_match:
+            assert existing is not None
             raise ImportFailedError(
                 f"Dataset {existing.table_name!r} (uuid {config['uuid']}) "
                 "matches more than one existing row, so the restore-and-"
