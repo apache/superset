@@ -87,6 +87,7 @@ export type {
 
 // Export theme utility functions
 export * from './utils/themeUtils';
+export * from './utils/spotlightLinks';
 export * from './utils';
 
 // Color scheme API — types, enum, and declare-function bridge for extensions.

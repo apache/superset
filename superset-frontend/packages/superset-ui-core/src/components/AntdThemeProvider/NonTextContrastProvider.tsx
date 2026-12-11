@@ -31,6 +31,7 @@ const KEY_SUFFIX = 'superset-contrast';
 
 type ComponentName = keyof NonNullable<ThemeConfig['components']>;
 type ContrastToken = 'colorBorder' | 'colorSplit' | 'colorTextQuaternary';
+type RingToken = 'activeOutlineColor' | 'activeShadow' | 'colorPrimaryBorder';
 
 const CONTRAST_TARGETS: [ComponentName, ContrastToken][] = [
   ['Checkbox', 'colorBorder'],
@@ -44,16 +45,45 @@ const CONTRAST_TARGETS: [ComponentName, ContrastToken][] = [
 ];
 
 /**
+ * Focus-ring tokens: antd reads each only for the focused state (the Select
+ * outline color, the Input, InputNumber and DatePicker active shadow, which
+ * TimePicker shares with DatePicker, and the Switch outline, drawn from the
+ * alias colorPrimaryBorder). Button draws the same alias for its pressed fill,
+ * so it recolors its own ring instead of taking a token here.
+ */
+const RING_TARGETS: [ComponentName, RingToken][] = [
+  ['Select', 'activeOutlineColor'],
+  ['Input', 'activeShadow'],
+  ['InputNumber', 'activeShadow'],
+  ['DatePicker', 'activeShadow'],
+  ['Switch', 'colorPrimaryBorder'],
+];
+
+/**
+ * The value the theme configuration itself sets for `tokenName` on `component`
+ * (not the global token), or undefined.
+ */
+const componentSetting = (
+  themeConfig: ThemeConfig | undefined,
+  component: ComponentName,
+  tokenName: string,
+) =>
+  (
+    themeConfig?.components?.[component] as Record<string, unknown> | undefined
+  )?.[tokenName];
+
+/**
  * Whether the theme configuration itself sets `tokenName`, globally or, when
  * given, for `component`. Reads the configured theme (as passed to antd's
  * ConfigProvider), not the algorithm-derived tokens.
  */
 const isSetByTheme = (
   themeConfig: ThemeConfig | undefined,
-  tokenName: ContrastToken,
+  tokenName: ContrastToken | RingToken | 'controlOutline',
   component?: ComponentName,
 ) =>
-  themeConfig?.token?.[tokenName] !== undefined ||
+  (themeConfig?.token as Record<string, unknown> | undefined)?.[tokenName] !==
+    undefined ||
   (component !== undefined &&
     (
       themeConfig?.components?.[component] as
@@ -84,9 +114,17 @@ export function useNonTextContrastColor(
  * `colorSplit` (dividers) and `colorTextQuaternary` (the unchecked switch
  * track). A value the theme sets itself, globally (`token.colorBorder`) or
  * per component (`components.Input.colorBorder`), takes precedence and is
- * left untouched. Hover, focus and status borders use other tokens and keep
- * antd's colors. Checkbox, radio and switch draw their disabled state from the same
+ * left untouched. Hover and status borders use other tokens and keep antd's
+ * colors. Checkbox, radio and switch draw their disabled state from the same
  * tokens; {@link withNonTextContrast} keeps those for disabled controls.
+ *
+ * It also gives the focus ring of selects, inputs, number inputs, date and
+ * time pickers and switches the primary color instead of antd's pale tint
+ * (see {@link RING_TARGETS}), at the width the theme's `controlOutlineWidth`
+ * gives (or the component's own `controlOutlineWidth`). A ring the theme
+ * configures, through `controlOutline` (globally or for the component) or the
+ * component's own token, is left untouched. TimePicker has no entry of its own:
+ * antd draws it from the DatePicker tokens and ignores a TimePicker entry.
  */
 export function NonTextContrastProvider({
   children,
@@ -105,7 +143,58 @@ export function NonTextContrastProvider({
   const { token } = antdTheme.useToken();
   const { theme: parentTheme } = useContext(ConfigProvider.ConfigContext);
   const parentKey = parentTheme?.cssVar?.key;
-  const { colorTextTertiary } = token;
+  const { colorTextTertiary, colorPrimary, controlOutlineWidth } = token;
+
+  const componentTokens = useMemo(() => {
+    const overrides: [ComponentName, Record<string, string>][] = [
+      ...CONTRAST_TARGETS.filter(
+        ([component, tokenName]) =>
+          !isSetByTheme(parentTheme, tokenName, component),
+      ).map(
+        ([component, tokenName]): [ComponentName, Record<string, string>] => [
+          component,
+          { [tokenName]: colorTextTertiary },
+        ],
+      ),
+      ...RING_TARGETS.filter(
+        ([component, tokenName]) =>
+          !isSetByTheme(parentTheme, tokenName, component) &&
+          (tokenName === 'colorPrimaryBorder' ||
+            !isSetByTheme(parentTheme, 'controlOutline', component)),
+      ).map(
+        ([component, tokenName]): [ComponentName, Record<string, string>] => {
+          // The width follows what antd would use for the component: its own
+          // controlOutlineWidth, else the global one.
+          const configuredWidth = componentSetting(
+            parentTheme,
+            component,
+            'controlOutlineWidth',
+          );
+          const width =
+            typeof configuredWidth === 'number'
+              ? configuredWidth
+              : controlOutlineWidth;
+          return [
+            component,
+            {
+              [tokenName]:
+                tokenName === 'activeShadow'
+                  ? `0 0 0 ${width}px ${colorPrimary}`
+                  : colorPrimary,
+            },
+          ];
+        },
+      ),
+    ];
+    // antd reads one entry per component, so a component with several targets
+    // (Select: border and ring) needs them merged rather than the last one
+    // replacing the earlier ones.
+    const merged: Record<string, Record<string, string>> = {};
+    overrides.forEach(([component, tokens]) => {
+      merged[component] = { ...merged[component], ...tokens };
+    });
+    return merged;
+  }, [parentTheme, colorTextTertiary, colorPrimary, controlOutlineWidth]);
 
   const themeConfig = useMemo<ThemeConfig>(
     () => ({
@@ -122,19 +211,9 @@ export function NonTextContrastProvider({
             },
           }
         : {}),
-      components: disabled
-        ? {}
-        : Object.fromEntries(
-            CONTRAST_TARGETS.filter(
-              ([component, tokenName]) =>
-                !isSetByTheme(parentTheme, tokenName, component),
-            ).map(([component, tokenName]) => [
-              component,
-              { [tokenName]: colorTextTertiary },
-            ]),
-          ),
+      components: disabled ? {} : componentTokens,
     }),
-    [parentKey, parentTheme, colorTextTertiary, disabled],
+    [parentKey, componentTokens, disabled],
   );
 
   // Controls nested in an already wrapped control (e.g. a Radio inside a

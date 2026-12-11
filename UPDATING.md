@@ -24,6 +24,25 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in default theme's `colorPrimary` and `colorLink` are now `#227e9a`
+  (was `#2893B3`) and its `colorError` is `#d72338` (was `#e04355`), so white button
+  labels, links and error text reach the 4.5:1 text contrast WCAG 2.2 requires. The
+  built-in dark theme keeps its previous values. A `THEME_DEFAULT` or stored theme
+  that sets some tokens but not `colorLink` or `colorError` receives the new
+  values; a `THEME_DARK` that omits them receives the dark theme's previous
+  values. To keep other colors, set `colorPrimary`, `colorLink` and `colorError` in
+  your theme. Related changes: the
+  secondary button label is chosen per state to reach 4.5:1 unless
+  `buttonSecondaryColor`, `buttonSecondaryHoverColor` or `buttonSecondaryActiveColor`
+  is set; the keyboard focus ring of buttons, selects, inputs, number inputs, date
+  and time pickers and switches uses the primary color instead of a pale tint (a
+  theme that sets `colorPrimaryBorder`, `controlOutline` or the component's own
+  `activeOutlineColor` or `activeShadow` keeps its ring); and links in tooltips and
+  toasts, which are drawn on a dark surface, are underlined and use the surface's
+  light text color when the theme's link color does not reach 4.5:1 on it (a theme
+  that sets `colorBgSpotlight` or `colorTextLightSolid` under `components.Tooltip`,
+  or is nested under one that does, keeps its link color on tooltips; a dashboard
+  theme is nested under the application theme).
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
