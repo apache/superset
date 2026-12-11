@@ -48,7 +48,7 @@ def test_teradata_epoch_to_dttm() -> None:
         ("PT1M", "TRUNC(CAST(ts as DATE), 'MI')"),
         ("PT1H", "TRUNC(CAST(ts as DATE), 'HH')"),
         ("P1D", "TRUNC(CAST(ts as DATE), 'DDD')"),
-        ("P1W", "TRUNC(CAST(ts as DATE), 'WW')"),
+        ("P1W", "TRUNC(CAST(ts as DATE), 'IW')"),
         ("P1M", "TRUNC(CAST(ts as DATE), 'MONTH')"),
         ("P3M", "TRUNC(CAST(ts as DATE), 'Q')"),
         ("P1Y", "TRUNC(CAST(ts as DATE), 'YEAR')"),
