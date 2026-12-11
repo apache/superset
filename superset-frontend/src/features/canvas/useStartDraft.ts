@@ -33,12 +33,18 @@ import { useCanvasLogger } from './useCanvasLogger';
  * has moved on, or left the page, the token belongs to a canvas that is no
  * longer shown, and opening it there would show another canvas's draft and
  * publish to it.
+ *
+ * A draft the user already has open on this canvas comes back instead of a
+ * new one, so a second tab lands on the changes the first one is holding
+ * rather than on an empty draft that would strand them. That is said out
+ * loud: the canvas arrives with edits already on it, which is a surprise
+ * worth naming.
  */
 export function useStartDraft(
   canvasId: number,
   onStarted: (token: string) => void,
 ) {
-  const { addDangerToast } = useToasts();
+  const { addDangerToast, addInfoToast } = useToasts();
   const [starting, setStarting] = useState(false);
   const current = useRef<number | undefined>(canvasId);
 
@@ -64,6 +70,11 @@ export function useStartDraft(
         // Opens the draft funnel that `canvas_draft_end` closes. The token
         // itself is never recorded.
         log(LOG_ACTIONS_CANVAS_DRAFT_START);
+        if (json?.result?.resumed) {
+          addInfoToast(
+            t('Picked up the draft you already had open on this canvas.'),
+          );
+        }
         onStarted(token);
       } else {
         log(LOG_ACTIONS_CANVAS_ERROR, { scope: 'draft_start', has_err: true });
@@ -81,7 +92,7 @@ export function useStartDraft(
     } finally {
       setStarting(false);
     }
-  }, [canvasId, log, onStarted, addDangerToast]);
+  }, [canvasId, log, onStarted, addDangerToast, addInfoToast]);
 
   return { start, starting };
 }

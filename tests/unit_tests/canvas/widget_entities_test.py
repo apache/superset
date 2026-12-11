@@ -596,7 +596,7 @@ def test_committing_a_canceled_new_widget_publishes_a_revision(
 
 
 @pytest.mark.parametrize("calls", ["batch", "separate"])
-def test_committing_a_canceled_new_widget_conflicts_where_an_empty_draft_closes(
+def test_committing_a_canceled_new_widget_conflicts_once_the_canvas_changed(
     client: Any,
     full_api_access: None,
     canvas: Any,
@@ -607,35 +607,33 @@ def test_committing_a_canceled_new_widget_conflicts_where_an_empty_draft_closes(
 ) -> None:
     """
     Once the canvas changes after the fork, committing changes that cancel out
-    is rejected as a canvas conflict and publishes nothing, while an empty
-    draft forked at the same revision closes successfully.
+    is rejected as a canvas conflict and publishes nothing.
+
+    What an empty draft forked at the same revision does instead is
+    ``test_empty_draft_commit_reports_the_observed_published_revision`` with
+    one write published after the fork. The two cannot be contrasted over a
+    pair of drafts here: a principal holds one open draft per canvas, since a
+    second one beside it is what strands the first one's changes.
     """
-    from superset.commands.canvas.draft import CreateCanvasDraftCommand, load_draft
-    from superset.commands.canvas.exceptions import CanvasDraftNotFoundError
+    from superset.commands.canvas.draft import load_draft
     from superset.widgets.models import Widget
 
     canceled = draft_canceling_a_new_widget(canvas, calls)
-    empty = CreateCanvasDraftCommand(canvas.id).run()
     publish_elsewhere(canvas)
-    assert (canceled.base_revision, empty.base_revision, canvas.revision) == (1, 1, 2)
+    assert (canceled.base_revision, canvas.revision) == (1, 2)
     published = (canvas.revision, canvas.definition)
     publish = mocker.patch("superset.commands.canvas.apply_ops.publish_realtime")
 
     rejected = commit_draft(client, canceled)
-    closed = commit_draft(client, empty)
 
     assert rejected.status_code == 409
     assert rejected.json["error_type"] == "CanvasRevisionConflict"
     assert rejected.json["canvasChanged"] is True
     assert rejected.json["revision"] == 2
-    assert closed.status_code == 200
-    assert closed.json["result"] == {"canvasId": canvas.id, "revision": 2}
     assert (canvas.revision, canvas.definition) == published
     assert session.query(Widget).count() == 0
     publish.assert_not_called()
     assert load_draft(canceled.token).to_value() == canceled.to_value()
-    with pytest.raises(CanvasDraftNotFoundError):
-        load_draft(empty.token)
 
 
 @pytest.mark.parametrize(

@@ -27,9 +27,18 @@ import { useStartDraft } from './useStartDraft';
 
 const endpoint = 'glob:*/api/v1/canvas/*/draft';
 
+const mockToasts = { addDangerToast: jest.fn(), addInfoToast: jest.fn() };
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  default: (Component: unknown) => Component,
+  useToasts: () => mockToasts,
+}));
+
 beforeEach(() => {
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
+  mockToasts.addDangerToast.mockClear();
+  mockToasts.addInfoToast.mockClear();
 });
 
 /** The hook's two outputs, as a button and a word. */
@@ -124,4 +133,33 @@ test('a draft that arrives after the canvas changed is not opened', async () => 
   // Only once the handler has run past the guard is the assertion meaningful.
   await settled();
   expect(onStarted).not.toHaveBeenCalled();
+});
+
+test('a draft already open on the canvas is opened and said to be resumed', async () => {
+  // The second tab on one canvas. Were it given a draft of its own, both
+  // would be based on the same canvas revision and whichever saved second
+  // could never be saved at all, stranding the changes it held.
+  fetchMock.post(endpoint, {
+    result: { token: 'tok-123', revision: 4, resumed: true },
+  });
+  const { onStarted } = renderHarness();
+
+  fireEvent.click(screen.getByRole('button'));
+
+  await waitFor(() => expect(onStarted).toHaveBeenCalledWith('tok-123'));
+  expect(mockToasts.addInfoToast).toHaveBeenCalledWith(
+    'Picked up the draft you already had open on this canvas.',
+  );
+});
+
+test('a newly started draft is not announced as a resumed one', async () => {
+  fetchMock.post(endpoint, {
+    result: { token: 'tok-123', revision: 0, resumed: false },
+  });
+  renderHarness();
+
+  fireEvent.click(screen.getByRole('button'));
+
+  await settled();
+  expect(mockToasts.addInfoToast).not.toHaveBeenCalled();
 });

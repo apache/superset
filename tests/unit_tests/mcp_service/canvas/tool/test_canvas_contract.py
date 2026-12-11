@@ -30,6 +30,7 @@ import pytest
 from cachelib import SimpleCache
 from fastmcp import Client, FastMCP
 from fastmcp.utilities.json_schema import dereference_refs
+from flask import g
 from flask_appbuilder.security.sqla.models import Role, User
 from jsonschema import Draft202012Validator
 from mcp.types import CallToolResult, TextContent
@@ -855,8 +856,39 @@ async def test_empty_draft_close_reports_the_revision_published_since_the_fork(
     structured: bool,
     proxy: bool,
     draft_state: Session,
+    app: SupersetApp,
+    principal: User,
 ) -> None:
-    """An empty close returns the observed published revision, not the fork's."""
+    """An empty close returns the observed published revision, not the fork's.
+
+    The writes after the fork are published without a draft, as another
+    writer's would be: a principal holds one open draft per canvas, so a
+    second draft beside ``empty`` would resume it rather than fork again.
+    """
+    from superset.canvas.definition.schemas import DraftOperationsRequest
+    from superset.commands.canvas.apply_ops import ApplyCanvasOperationsCommand
+
+    def publish_elsewhere(canvas_id: int, revision: int, note: int) -> None:
+        """Publish one markdown widget to ``canvas_id`` without a draft."""
+        with app.test_request_context():
+            g.user = principal
+            ApplyCanvasOperationsCommand(
+                canvas_id,
+                revision,
+                DraftOperationsRequest.model_validate(
+                    {
+                        "revision": 0,
+                        "ops": [
+                            {
+                                "op": "add",
+                                "id": f"note-{note}",
+                                "widgetType": "markdown",
+                            }
+                        ],
+                    }
+                ).ops,
+            ).run()
+
     server = await _server(structured=structured, proxy=proxy)
     async with Client(server) as client:
 
@@ -870,17 +902,8 @@ async def test_empty_draft_close_reports_the_revision_published_since_the_fork(
         empty = await invoke("create_canvas_draft", canvas_id=created["id"])
         assert (empty["base_revision"], empty["draft_revision"]) == (1, 0)
         for note in range(3):
-            other = await invoke("create_canvas_draft", canvas_id=created["id"])
-            await invoke(
-                "apply_canvas_draft_ops",
-                token=other["token"],
-                revision=0,
-                ops=[{"op": "add", "id": f"note-{note}", "widgetType": "markdown"}],
-            )
-            published = await invoke(
-                "commit_canvas_draft", token=other["token"], revision=1
-            )
-        assert published["canvas_revision"] == 4
+            publish_elsewhere(created["id"], note + 1, note)
+        assert (await invoke("get_canvas", canvas_id=created["id"]))["revision"] == 4
         before = published_state(draft_state)
 
         closed = await invoke("commit_canvas_draft", token=empty["token"], revision=0)

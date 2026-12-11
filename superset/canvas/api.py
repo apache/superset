@@ -852,14 +852,20 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     )
     @_handle_canvas_errors
     def create_draft(self, id_or_uuid: str) -> Response:
-        """Start a draft of a canvas.
+        """Start a draft of a canvas, or resume the one already open on it.
         ---
         post:
           summary: Start a private draft of a canvas
           description: >-
             Copies the canvas's current definition into a draft only the caller
             can see. Send the returned token in the `X-Canvas-Draft` header to
-            read, change, commit or delete the draft; it never goes in a URL.
+            read, change, commit or delete the draft.
+
+            A draft the caller already has open on this canvas is returned
+            instead, with `resumed` true: a second draft beside the first
+            would be based on the same canvas revision, so once either
+            committed the other could never be saved and the changes it held
+            would be stranded.
           parameters:
           - in: path
             schema:
@@ -867,16 +873,23 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             name: id_or_uuid
           responses:
             201:
-              description: The draft's token and revisions
+              description: >-
+                The draft's token and revisions, and whether it was already
+                open rather than newly started
             403:
               $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
         """
-        draft = CreateCanvasDraftCommand(id_or_uuid).run()
+        command = CreateCanvasDraftCommand(id_or_uuid)
+        draft = command.run()
         return self.response(
             201,
-            result={"token": draft.token, **draft_payload(draft, resolved=False)},
+            result={
+                "token": draft.token,
+                "resumed": command.resumed,
+                **draft_payload(draft, resolved=False),
+            },
         )
 
     @expose("/draft", methods=("GET",))

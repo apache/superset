@@ -147,6 +147,115 @@ def test_draft_reuses_the_authorized_canvas_without_caching_the_model(
     dao.find_by_id.assert_not_called()
 
 
+def test_reopening_a_canvas_resumes_the_draft_already_open_on_it(store: Store) -> None:
+    """
+    A second tab on the same canvas lands on the draft the first one opened.
+
+    Two drafts taken from one base revision both commit against that
+    revision, so whichever saves second is refused for good and the changes
+    it holds have nowhere left to go.
+    """
+    from superset.commands.canvas import draft as drafts
+
+    first = drafts.CreateCanvasDraftCommand(7).run()
+    first, _ = drafts.ApplyCanvasDraftOperationsCommand(first.token, 0, ops(ADD)).run()
+
+    reopened = drafts.CreateCanvasDraftCommand(7)
+    second = reopened.run()
+
+    assert second.token == first.token
+    assert second.revision == first.revision
+    assert list(second.definition["nodes"]) == ["chart"]
+    assert reopened.resumed is True
+
+
+def test_the_first_draft_on_a_canvas_is_not_reported_as_resumed(store: Store) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    command = drafts.CreateCanvasDraftCommand(7)
+    started = command.run()
+
+    assert command.resumed is False
+    assert drafts.load_draft(started.token).token == started.token
+
+
+@pytest.mark.parametrize("close", ["commit", "delete"])
+def test_a_closed_draft_is_not_resumed(
+    store: Store, mocker: MockerFixture, close: str
+) -> None:
+    """Resuming follows the open draft, so closing one starts the next fresh."""
+    from superset.commands.canvas import draft as drafts
+
+    mocker.patch(f"{DRAFT}.ApplyCanvasOperationsCommand")
+    draft = drafts.CreateCanvasDraftCommand(7).run()
+    closing: dict[str, Callable[[], object]] = {
+        "commit": drafts.CommitCanvasDraftCommand(draft.token, 0).run,
+        "delete": drafts.DeleteCanvasDraftCommand(draft.token).run,
+    }
+    closing[close]()
+    assert store.entries == {}
+
+    command = drafts.CreateCanvasDraftCommand(7)
+    started = command.run()
+
+    assert started.token != draft.token
+    assert command.resumed is False
+
+
+def test_a_draft_is_resumed_only_for_the_principal_that_opened_it(
+    store: Store,
+) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    mine = drafts.CreateCanvasDraftCommand(7).run()
+
+    store.user_id = 2
+    command = drafts.CreateCanvasDraftCommand(7)
+    theirs = command.run()
+
+    assert theirs.token != mine.token
+    assert command.resumed is False
+    store.user_id = 1
+    assert drafts.load_draft(mine.token).token == mine.token
+
+
+def test_a_draft_is_resumed_only_on_the_canvas_it_was_opened_on(
+    store: Store,
+) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    mine = drafts.CreateCanvasDraftCommand(7).run()
+
+    dao: Any = drafts.CanvasDAO
+    dao.find_by_id_or_uuid.return_value = MagicMock(
+        id=9, revision=1, is_managed_externally=False
+    )
+    command = drafts.CreateCanvasDraftCommand(9)
+    other = command.run()
+
+    assert other.token != mine.token
+    assert command.resumed is False
+
+
+def test_an_expired_draft_leaves_nothing_to_resume(store: Store) -> None:
+    """
+    A draft and the entry that finds it expire on their own clocks, so the
+    entry can outlive the draft it names. That starts a fresh draft rather
+    than failing, and drops the entry that no longer resolves.
+    """
+    from superset.commands.canvas import draft as drafts
+
+    stale = drafts.CreateCanvasDraftCommand(7).run()
+    store.delete(f"{drafts.KEY_PREFIX}{stale.token}")
+
+    command = drafts.CreateCanvasDraftCommand(7)
+    started = command.run()
+
+    assert started.token != stale.token
+    assert command.resumed is False
+    assert drafts.load_draft(started.token).token == started.token
+
+
 def test_a_write_must_be_based_on_the_draft_revision(store: Store) -> None:
     from superset.commands.canvas.draft import (
         ApplyCanvasDraftOperationsCommand,
@@ -341,9 +450,12 @@ def test_drafts_are_stored_as_json_strings(store: Store) -> None:
 
     draft = CreateCanvasDraftCommand(7).run()
 
-    ((key, value),) = store.entries.items()
-    assert key == f"canvas_draft:{draft.token}"
-    assert isinstance(value, str)
+    assert isinstance(store.entries[f"canvas_draft:{draft.token}"], str)
+    # The draft, and the entry that finds it again from its canvas.
+    assert set(store.entries) == {
+        f"canvas_draft:{draft.token}",
+        "canvas_draft:canvas:7:owner:1",
+    }
 
 
 def test_draft_payload_reports_whether_the_caller_may_edit(

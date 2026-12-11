@@ -262,11 +262,34 @@ def _cache_key(token: str) -> str:
         raise CanvasDraftNotFoundError() from ex
 
 
+def _open_draft_key(canvas_id: int, owner_id: int | None) -> str:
+    """
+    Where the principal's open draft on a canvas is looked up.
+
+    A draft is addressed by its token alone, and the token lives in the page
+    that started it, so nothing else can find it. This entry is the missing
+    direction: a canvas opened again -- in a second tab, or after a reload
+    that lost the fragment -- reaches the draft already open on it instead of
+    starting a second one from the same base revision. A token is never a
+    ``UUID``-shaped segment here, so these keys cannot collide with
+    ``_cache_key``'s.
+    """
+    return f"{KEY_PREFIX}canvas:{canvas_id}:owner:{owner_id}"
+
+
 def _save(draft: CanvasDraft) -> None:
     # Stored as a JSON string: the Explore cache rewrites dict values on read.
     cache_manager.explore_form_data_cache.set(
         _cache_key(draft.token),
         json.dumps(draft.to_value()),
+        timeout=current_app.config["CANVAS_DRAFT_TTL_SECONDS"],
+    )
+    # Written after the draft, and refreshed by every write, so the entry
+    # that finds it never names a draft that is not there yet and never
+    # lapses first.
+    cache_manager.explore_form_data_cache.set(
+        _open_draft_key(draft.canvas_id, draft.owner_id),
+        draft.token,
         timeout=current_app.config["CANVAS_DRAFT_TTL_SECONDS"],
     )
 
@@ -404,15 +427,21 @@ def draft_payload(draft: CanvasDraft, resolved: bool = True) -> dict[str, Any]:
 
 
 class CreateCanvasDraftCommand:
-    """Start a draft from a canvas's current definition."""
+    """Start a draft from a canvas's current definition, or resume the open one."""
 
     def __init__(self, canvas_ref: int | str) -> None:
         self._canvas_ref = canvas_ref
+        #: Whether ``run`` returned a draft that was already open rather than
+        #: a new one. Read after ``run``.
+        self.resumed = False
 
     def run(self) -> CanvasDraft:
         canvas = _editable_canvas(self._canvas_ref)
         # Refused here too, so nobody builds a draft that commit would reject.
         raise_if_managed_externally(canvas, CanvasForbiddenError)
+        if (open_draft := self._open_draft(canvas)) is not None:
+            self.resumed = True
+            return open_draft
         draft = CanvasDraft(
             token=str(uuid4()),
             owner_id=get_user_id(),
@@ -423,6 +452,34 @@ class CreateCanvasDraftCommand:
         )
         _save(draft)
         return draft
+
+    def _open_draft(self, canvas: Canvas) -> CanvasDraft | None:
+        """
+        The caller's draft already open on ``canvas``, if there still is one.
+
+        A second draft started beside the first is what strands the first
+        one's changes: both are based on the same canvas revision, so once
+        either commits the other's commit is refused for good and the work it
+        holds has nowhere to go. Resuming leaves one draft to save.
+
+        A draft and the entry naming it expire on their own clocks, so an
+        entry can outlive its draft. That is not an error -- there is simply
+        nothing to resume, and the entry that no longer resolves goes.
+        """
+        cache = cache_manager.explore_form_data_cache
+        key = _open_draft_key(canvas.id, get_user_id())
+        token = cache.get(key)
+        if not isinstance(token, str):
+            return None
+        try:
+            return load_draft(token)
+        except (
+            CanvasDraftNotFoundError,
+            CanvasForbiddenError,
+            CanvasNotFoundError,
+        ):
+            cache.delete(key)
+            return None
 
 
 class ApplyCanvasDraftOperationsCommand:
@@ -634,4 +691,9 @@ class DeleteCanvasDraftCommand:
 def _discard(token: str) -> CanvasDraft:
     draft = load_draft(token)
     cache_manager.explore_form_data_cache.delete(_cache_key(token))
+    # Dropped with the draft, or the next start on this canvas would resume
+    # a draft that is gone.
+    cache_manager.explore_form_data_cache.delete(
+        _open_draft_key(draft.canvas_id, draft.owner_id)
+    )
     return draft
