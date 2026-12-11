@@ -538,7 +538,7 @@ def map_semantic_result_to_query_result(
         if (
             isinstance(column, str)
             and column in dimension_names
-            and not (filter_.get("isExtra") and column in unreachable_filter_columns)
+            and not _is_skipped_dashboard_clause(filter_, unreachable_filter_columns)
         ):
             applied_filter_columns.append(column)
         else:
@@ -632,17 +632,22 @@ def _unreachable_dashboard_filter_columns(
     candidates: set[str] = {
         filter_["col"]
         for filter_ in query_object.filter
-        if filter_.get("isExtra")
-        and filter_.get("op") != FilterOperator.TEMPORAL_RANGE.value
-        and isinstance(filter_["col"], str)
-        and filter_["col"] in dimension_names
+        if isinstance(filter_["col"], str)
+        and _is_skipped_dashboard_clause(filter_, dimension_names)
     }
     view_metrics: dict[str, Metric] = members_by_key(metadata.metrics)
-    # The series-limit subquery inherits these filters, so its ranking metric
-    # must reach them too.
+    # A series-limit subquery inherits these filters, so when one runs its
+    # ranking metric must reach them too.
+    ranking: list[object] = (
+        [query_object.series_limit_metric]
+        if query_object.series_limit > 0
+        and query_object.series_columns
+        and query_object.columns
+        else []
+    )
     selected: set[Metric] = {
         view_metrics[name]
-        for name in [*(query_object.metrics or []), query_object.series_limit_metric]
+        for name in [*(query_object.metrics or []), *ranking]
         if isinstance(name, str) and name in view_metrics
     }
     if not candidates or not selected:
@@ -668,6 +673,20 @@ def _unreachable_dashboard_filter_columns(
         )
         return frozenset()
     return frozenset(candidates - compatible)
+
+
+def _is_skipped_dashboard_clause(
+    filter_: QueryObjectFilterClause | ValidatedQueryObjectFilterClause,
+    columns: Collection[str],
+) -> bool:
+    """Whether a filter clause is a dashboard filter on one of ``columns`` that
+    may be skipped. Time ranges never are: their bounds also reach the query
+    through the time axis, so skipping the clause would not remove them."""
+    return bool(
+        filter_.get("isExtra")
+        and filter_.get("op") != FilterOperator.TEMPORAL_RANGE.value
+        and filter_["col"] in columns
+    )
 
 
 def _map_query_object(
@@ -863,7 +882,7 @@ def _get_adhoc_filters(
     filters: set[FilterExpression] = set()
     converted: set[FilterExpression] | None
     for filter_ in query_object.filter:
-        if filter_.get("isExtra") and filter_["col"] in skipped_filter_columns:
+        if _is_skipped_dashboard_clause(filter_, skipped_filter_columns):
             continue
         if (
             replaced_time_axis is not None
