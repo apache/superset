@@ -44,13 +44,14 @@ import {
   getSemanticSelectionSources,
   isChartCustomization,
   isGrainOnlyExtraFormData,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import { styled, SupersetTheme } from '@apache-superset/core/theme';
 import { useTheme } from '@emotion/react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch } from 'src/views/store';
 import { shallowEqual } from 'src/utils/shallowEqual';
-import { isEqual, isEqualWith } from 'lodash-es';
+import { isEqual, isEqualWith, omit } from 'lodash-es';
 import { requestChartDataResolved } from 'src/components/Chart/chartAction';
 import { ErrorAlert, ErrorMessageWithStackTrace } from 'src/components';
 import { Loading, Constants, Flex, Button } from '@superset-ui/core/components';
@@ -67,6 +68,8 @@ import {
 } from 'src/dashboard/actions/nativeFilters';
 import { RESPONSIVE_WIDTH } from 'src/filters/components/common';
 import isSemanticRange from 'src/filters/components/Range/isSemanticRange';
+import { getSelectExtraFormData } from 'src/filters/utils';
+import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import { dispatchHoverAction, dispatchFocusAction } from './utils';
 import { FilterControlProps } from './types';
 import {
@@ -218,6 +221,16 @@ const FilterValue: FC<FilterValueProps> = ({
       ),
     shallowEqual,
   );
+  const parentAutoSelect = useSelector(
+    (state: RootState) =>
+      Object.fromEntries(
+        Object.entries(state.nativeFilters?.filters ?? {}).map(([fId, f]) => [
+          fId,
+          isAutoSelectSingleValueEnabled(f.filterType, f.controlValues),
+        ]),
+      ),
+    shallowEqual,
+  );
   const parentFilterTypes = useSelector(
     (state: RootState) =>
       Object.fromEntries(
@@ -264,6 +277,19 @@ const FilterValue: FC<FilterValueProps> = ({
     'requiredFirst' in filter &&
     filter.requiredFirst === true &&
     filter.filterType !== 'filter_time';
+  // Automatic ancestors must settle even if their own control is offscreen;
+  // otherwise a visible descendant can wait forever for their initial value.
+  const initializesDescendants = useSelector(
+    (state: RootState) =>
+      (isAutoSelectSingleValueEnabled(
+        filter.filterType,
+        filter.controlValues,
+      ) ||
+        !!filter.controlValues?.defaultToFirstItem) &&
+      Object.values(state.nativeFilters?.filters ?? {}).some(candidate =>
+        candidate.cascadeParentIds?.includes(id),
+      ),
+  );
   // A saved value whose clauses were never computed (a defaultDataMask or
   // restored state without extraFormData) loads even when off-screen, so the
   // plugin mounts and emits the clauses dependent filters wait for.
@@ -272,7 +298,7 @@ const FilterValue: FC<FilterValueProps> = ({
     hasSelection(filter.dataMask?.filterState?.value, filter.filterType) &&
     !hasClauses(filter.dataMask?.extraFormData);
   const [inViewFirstTime, setInViewFirstTime] = useState(
-    inView || isRequiredFirst || awaitsOwnClauses,
+    inView || isRequiredFirst || initializesDescendants || awaitsOwnClauses,
   );
   const [parentClausesWaitExpired, setParentClausesWaitExpired] =
     useState(false);
@@ -360,7 +386,10 @@ const FilterValue: FC<FilterValueProps> = ({
   }, [hasDeps]);
 
   useEffect(() => {
-    if (!inViewFirstTime && (inView || isRequiredFirst || awaitsOwnClauses)) {
+    if (
+      !inViewFirstTime &&
+      (inView || isRequiredFirst || initializesDescendants || awaitsOwnClauses)
+    ) {
       setInViewFirstTime(true);
     }
   }, [
@@ -368,11 +397,13 @@ const FilterValue: FC<FilterValueProps> = ({
     inViewFirstTime,
     setInViewFirstTime,
     isRequiredFirst,
+    initializesDescendants,
     awaitsOwnClauses,
   ]);
 
   // Block while a parent is still settling: a defaultToFirstItem parent that
-  // hasn't auto-selected yet, or a parent that has a selection but no clauses
+  // hasn't auto-selected yet, an auto-select parent that hasn't evaluated its
+  // (re-scoped) options yet, or a parent that has a selection but no clauses
   // yet. Plugins emit their reducer's initial mask (the saved value with empty
   // extraFormData) on mount before computing the clauses. Fetching in either
   // window scopes the options by nothing, and a defaultToFirstItem child then
@@ -384,7 +415,13 @@ const FilterValue: FC<FilterValueProps> = ({
       transitiveParentIds.some(pId => {
         const parentMask = dataMaskSelected?.[pId];
         const value = parentMask?.filterState?.value;
-        if (parentDefaultToFirstItem[pId] && value === undefined) {
+        if (
+          value === undefined &&
+          (parentDefaultToFirstItem[pId] ||
+            (parentAutoSelect[pId] &&
+              (!!parentMask?.filterState?.autoSelectPending ||
+                !parentMask?.filterState?.autoSelectEvaluated)))
+        ) {
           return true;
         }
         return (
@@ -397,6 +434,7 @@ const FilterValue: FC<FilterValueProps> = ({
       transitiveParentIds,
       dataMaskSelected,
       parentDefaultToFirstItem,
+      parentAutoSelect,
       parentFilterTypes,
       parentClausesWaitExpired,
     ],
@@ -412,6 +450,25 @@ const FilterValue: FC<FilterValueProps> = ({
     );
     return () => clearTimeout(timer);
   }, [hasPendingParent, parentClausesWaitExpired]);
+
+  const setDataMask = useCallback(
+    (dataMask: DataMask) =>
+      onFilterSelectionChange(
+        filter,
+        withNativeFilterProvenance(dataMask, filter.filterType, {
+          datasetId,
+          datasourceType,
+          semantic_selection_version,
+        }),
+      ),
+    [
+      filter,
+      onFilterSelectionChange,
+      datasetId,
+      datasourceType,
+      semantic_selection_version,
+    ],
+  );
 
   // Everything the filter's query is built from, in one place. The fetch below
   // issues a request for exactly this, and `loadedFor` records exactly this
@@ -454,11 +511,26 @@ const FilterValue: FC<FilterValueProps> = ({
     ],
   );
 
+  const { formData: newFormData, ownState: filterOwnState } = requestInputs;
+  const optionsScope = stringifyWithBigInt([
+    omit(newFormData, 'url_params'),
+    filterOwnState,
+  ]);
+  const selectionRef = useRef({
+    setDataMask,
+    filterState: filter.dataMask?.filterState,
+  });
+  selectionRef.current = {
+    setDataMask,
+    filterState: filter.dataMask?.filterState,
+  };
+  const optionsScopeRef = useRef(optionsScope);
+  optionsScopeRef.current = optionsScope;
+
   useEffect(() => {
     if (!inViewFirstTime) {
       return;
     }
-    const { formData: newFormData, ownState: filterOwnState } = requestInputs;
     if (transitiveParentIds.length) {
       // Prevent unnecessary backend requests by validating ancestor filter
       // selections first. We walk the full transitive ancestor chain (not just
@@ -510,7 +582,9 @@ const FilterValue: FC<FilterValueProps> = ({
         return;
       }
       setIsRefreshing(true);
+      setError(undefined);
       setRetryRequested(false);
+      const requestedScope = optionsScope;
       const query = isSemanticRange(newFormData)
         ? Promise.resolve(queriesDataPlaceholder)
         : requestChartDataResolved({
@@ -524,6 +598,10 @@ const FilterValue: FC<FilterValueProps> = ({
           });
       query
         .then(queriesResponse => {
+          if (requestedScope !== optionsScopeRef.current) {
+            handleFilterLoadFinish();
+            return;
+          }
           setState(queriesResponse as ChartDataResponseResult[]);
           // Recorded with the rows, and only on success: a request that failed
           // leaves the previous scope's rows in place, and nothing downstream
@@ -534,6 +612,35 @@ const FilterValue: FC<FilterValueProps> = ({
         })
         .catch((error: Response) => {
           getClientErrorObject(error).then(clientErrorObject => {
+            if (requestedScope !== optionsScopeRef.current) {
+              handleFilterLoadFinish();
+              return;
+            }
+            const currentFilterState = selectionRef.current.filterState;
+            if (
+              isAutoSelectSingleValueEnabled(
+                filter.filterType,
+                filter.controlValues,
+              ) &&
+              (currentFilterState?.autoSelectPending ||
+                (currentFilterState?.value === undefined &&
+                  !currentFilterState?.autoSelectEvaluated))
+            ) {
+              selectionRef.current.setDataMask({
+                extraFormData: getSelectExtraFormData(
+                  groupby ?? '',
+                  null,
+                  !!filter.controlValues?.enableEmptyFilter,
+                ),
+                filterState: {
+                  ...currentFilterState,
+                  value: null,
+                  autoSelected: undefined,
+                  autoSelectPending: undefined,
+                  autoSelectEvaluated: true,
+                },
+              });
+            }
             // Raw error details stay in devtools; they are not rendered.
             logging.warn('Failed to load filter values', clientErrorObject);
             // `fetch` rejects with a TypeError (in every browser) only when no
@@ -566,6 +673,9 @@ const FilterValue: FC<FilterValueProps> = ({
     asyncModeOverride,
     requestTimeout,
     retryRequested,
+    optionsScope,
+    newFormData,
+    filterOwnState,
   ]);
 
   useEffect(() => {
@@ -578,25 +688,6 @@ const FilterValue: FC<FilterValueProps> = ({
       );
     }
   }, [inputRef, outlinedFilterId, lastUpdated, filter.id, overflow]);
-
-  const setDataMask = useCallback(
-    (dataMask: DataMask) =>
-      onFilterSelectionChange(
-        filter,
-        withNativeFilterProvenance(dataMask, filter.filterType, {
-          datasetId,
-          datasourceType,
-          semantic_selection_version,
-        }),
-      ),
-    [
-      filter,
-      onFilterSelectionChange,
-      datasetId,
-      datasourceType,
-      semantic_selection_version,
-    ],
-  );
 
   const setFocusedFilter = useCallback(() => {
     if (isCustomization) {

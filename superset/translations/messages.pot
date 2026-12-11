@@ -2774,6 +2774,9 @@ msgstr ""
 msgid "Auto-detect"
 msgstr ""
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr ""
 
@@ -2781,6 +2784,9 @@ msgid "Autocomplete filters"
 msgstr ""
 
 msgid "Autocomplete query predicate"
+msgstr ""
+
+msgid "Automatic selection cleared: more than one option is available"
 msgstr ""
 
 msgid "Automatically adjust column width based on available space"
@@ -10840,6 +10846,9 @@ msgstr ""
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
 
+msgid "Not available with \"Inverse selection\" or \"Select first filter value by default\"."
+msgstr ""
+
 msgid "Not currently mapped to the partition column."
 msgstr ""
 
@@ -13943,6 +13952,9 @@ msgstr ""
 msgid "Selected"
 msgstr ""
 
+msgid "Selected automatically (only option)"
+msgstr ""
+
 msgid "Selecting a database is required"
 msgstr ""
 
@@ -15866,7 +15878,7 @@ msgstr ""
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard\n"
 "                    from rendering: %s"
 msgstr ""
 
@@ -18878,6 +18890,9 @@ msgid "When only a primary metric is provided, a categorical color scale is used
 msgstr ""
 
 msgid "When specifying SQL, the datasource acts as a view. Superset will use this statement as a subquery while grouping and filtering on the generated parent queries.If changes are made to your SQL query, columns in your dataset will be synced when saving the dataset."
+msgstr ""
+
+msgid "When the filter has no value and its options narrow to a single value, for example after a parent filter changes or because of data access rules, that value is selected automatically. Saved, shared and default values are never replaced."
 msgstr ""
 
 msgid "When the secondary temporal columns are filtered, apply the same filter to the main datetime column."
