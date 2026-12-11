@@ -830,3 +830,44 @@ test('an archive-only dashboard shows activity without a fabricated content vers
   expect(screen.queryByText('Restore this version')).not.toBeInTheDocument();
   expect(screen.queryByText('Preview')).not.toBeInTheDocument();
 });
+
+test('wraps Shift+Tab from the first panel control to the last instead of escaping to covered controls', () => {
+  const props = defaultProps([group()]);
+  props.activity.hasMore = true;
+  render(
+    <div>
+      <button type="button">Covered chart control</button>
+      <VersionHistoryPanel {...props} focusCloseOnOpen />
+    </div>,
+  );
+
+  const closeButton = screen.getByRole('button', {
+    name: 'Close version history',
+  });
+  const loadMoreButton = screen.getByRole('button', { name: 'Load more' });
+  expect(closeButton).toHaveFocus();
+
+  fireEvent.keyDown(closeButton, { key: 'Tab', shiftKey: true });
+  expect(loadMoreButton).toHaveFocus();
+});
+
+test('wraps Tab from the last panel control back to the first instead of escaping to covered controls', () => {
+  const props = defaultProps([group()]);
+  props.activity.hasMore = true;
+  render(
+    <div>
+      <VersionHistoryPanel {...props} />
+      <button type="button">Covered results control</button>
+    </div>,
+  );
+
+  const closeButton = screen.getByRole('button', {
+    name: 'Close version history',
+  });
+  const loadMoreButton = screen.getByRole('button', { name: 'Load more' });
+  loadMoreButton.focus();
+  expect(loadMoreButton).toHaveFocus();
+
+  fireEvent.keyDown(loadMoreButton, { key: 'Tab' });
+  expect(closeButton).toHaveFocus();
+});
