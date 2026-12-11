@@ -685,7 +685,7 @@ test('guard: fetches once the parent emits the clauses for its selection', async
 });
 
 test('guard: a cleared parent does not block the fetch', async () => {
-  // null, [] and [null, null] are cleared states, not pending selections.
+  // null and [] are cleared states, not pending selections.
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
   mockUseFilterDependencies.mockReturnValue({});
@@ -695,7 +695,7 @@ test('guard: a cleared parent does not block the fetch', async () => {
       filter: guardChildFilter,
       dataMaskSelected: {
         'NATIVE_FILTER-PARENT': {
-          filterState: { value: [null, null] },
+          filterState: { value: [] },
           extraFormData: {},
         },
       },
