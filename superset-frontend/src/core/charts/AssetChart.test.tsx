@@ -106,8 +106,8 @@ test('draws the form data it is given, queried as an unsaved chart', async () =>
   // One signal, given in both places: `requestParams` cancels the request,
   // the second argument cancels the wait for an async result. Asserting they
   // are the same object is what catches a regression that drops either one.
-  const [params, pollSignal] = (requestChartDataResolved as jest.Mock).mock
-    .calls[0];
+  const [[params, pollSignal]] = (requestChartDataResolved as jest.Mock).mock
+    .calls;
   expect(params.requestParams.signal).toBe(pollSignal);
   // Looked up from the form data's own `datasource`, not from the dataset the
   // page happens to hold.

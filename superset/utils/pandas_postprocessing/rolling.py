@@ -16,6 +16,7 @@
 # under the License.
 from typing import Any, Optional, Union
 
+import numpy as np
 from flask_babel import gettext as _
 from pandas import DataFrame
 
@@ -107,16 +108,16 @@ def rolling(  # pylint: disable=too-many-arguments
     if win_type is not None:
         kwargs["win_type"] = win_type
 
-    df_rolling = df_rolling.rolling(**kwargs)
+    rolling_obj = df_rolling.rolling(**kwargs)
     if rolling_type not in DENYLIST_ROLLING_FUNCTIONS or not hasattr(
-        df_rolling, rolling_type
+        rolling_obj, rolling_type
     ):
         raise InvalidPostProcessingError(
             _("Invalid rolling_type: %(type)s", type=rolling_type)
         )
     call_options = _translate_rolling_type_options(rolling_type, rolling_type_options)
     try:
-        df_rolling = getattr(df_rolling, rolling_type)(**call_options)
+        df_rolling = getattr(rolling_obj, rolling_type)(**call_options)
     except TypeError as ex:
         raise InvalidPostProcessingError(
             _(
@@ -129,5 +130,40 @@ def rolling(  # pylint: disable=too-many-arguments
     df_rolling = _append_columns(df, df_rolling, columns)
 
     if min_periods:
-        df_rolling = df_rolling[min_periods - 1 :]
+        # Count observations on a plain window (weighted ones have no count()).
+        # Rolling count() applies min_periods to every row, nulls included.
+        observed = df.loc[:, columns.keys()].notna() | (rolling_type == "count")
+        counts = observed.rolling(
+            window=window, min_periods=0, center=bool(center)
+        ).sum()
+        df_rolling = _trim_incomplete_windows(df_rolling, counts, min_periods)
     return df_rolling
+
+
+def _trim_incomplete_windows(
+    df_rolling: DataFrame, counts: DataFrame, min_periods: int
+) -> DataFrame:
+    """
+    Drop the leading and trailing rows whose rolling window is incomplete.
+
+    A row is incomplete when every rolling column holds fewer than
+    ``min_periods`` observations in its window. Only the incomplete prefix
+    and suffix are trimmed: incomplete rows in the middle of the series
+    (for example around gaps in the data) are kept, so the result stays a
+    contiguous slice of the input.
+
+    Trimming by observation count rather than by position keeps this
+    correct for centered windows, whose incomplete rows sit at both ends,
+    and for series whose edge rows are short of observations because the
+    data itself starts or ends with gaps.
+
+    :param df_rolling: DataFrame with the rolling columns appended.
+    :param counts: Per-column observation counts for each window.
+    :param min_periods: Minimum observations for a window to be complete.
+    :return: ``df_rolling`` without its incomplete edge rows.
+    """
+    complete = (counts.max(axis=1) >= min_periods).to_numpy()
+    complete_positions = np.flatnonzero(complete)
+    if complete_positions.size == 0:
+        return df_rolling.iloc[0:0]
+    return df_rolling.iloc[complete_positions[0] : complete_positions[-1] + 1]

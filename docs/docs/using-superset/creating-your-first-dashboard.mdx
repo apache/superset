@@ -224,6 +224,58 @@ metric columns to floating-point numbers first, as they do for SQL datasets, so
 their results follow normal floating-point rounding. Previously cached chart
 results can retain rounded values until the query is refreshed.
 
+### Selecting the only remaining value of a dashboard filter
+
+A **Value** filter can select its value automatically when only one is left.
+Turn on **Auto-select when only one value is available** in the filter's
+settings. It is off by default and is not available together with
+**Inverse selection** or **Select first filter value by default**.
+
+When the filter has no value and its options narrow to exactly one non-empty value, that
+value is selected. The options can be narrowed by a parent filter or by the
+viewer's data access, such as row-level security. Empty options (NULL, missing values, or blank strings) are ignored when counting
+values and are never selected. A result that reaches the configured row limit
+may be incomplete, so it does not trigger automatic selection.
+
+- In a horizontal filter bar, the automatic-selection hint appears on hover
+  rather than beneath the control, keeping controls aligned. In a vertical
+  filter bar, it remains beneath the control.
+- When the dashboard loads, charts wait for in-scope automatic filters to
+  evaluate their options, then use the selected value without **Apply filters**.
+  A 30-second fallback releases charts if an option loader does not finish.
+  If several options remain, charts stay unfiltered by that filter, including
+  when **Filter value is required** is on; its empty required predicate is only
+  applied when the viewer clicks **Apply filters**. Later automatic evaluations,
+  including after parent changes or opening another filter tab, do not block
+  the dashboard from rendering. Missing values for **Select first filter value
+  by default** still retain their load-error message, even if the filter bar
+  is hidden.
+- When a parent filter changes, the value is staged with the parent's change
+  and applied by **Apply filters**. If the parent's new value leaves more than
+  one option, the automatic selection is cleared. An evaluation that leaves
+  the filter empty still completes that parent change; a later automatic pick
+  waits for **Apply filters** again. A filter on another tab
+  evaluates its new options when that tab is opened, or earlier if descendants
+  need its automatic selection. If Apply was clicked
+  before that evaluation finishes and no sole option remains, the filter
+  settles unfiltered, even when **Filter value is required** is on. Evaluating
+  options does not apply the empty required predicate. If an option query fails,
+  the pending selection is cleared so dependent filters can continue loading.
+- The filter is highlighted and shows **Selected automatically (only option)**.
+  A viewer can clear it, and it stays cleared until a parent filter changes.
+  Shared selections show this hint only if the loaded list still has that sole
+  option. Searching all options never selects a search result automatically.
+- A saved, shared or URL filter state and the filter's default value are never
+  replaced.
+
+The MCP `manage_native_filters` tool accepts `auto_select_single_value` on
+select-filter additions and updates. Enabling it on an existing filter treats a
+stored null or empty-list default as unset, matching the filter editor. An explicit
+`default_value` in the same MCP update is preserved, including an empty list used
+to clear the default. Unrelated updates preserve the setting.
+Filter-value discovery reports `parent_unresolved` until an enabled automatic
+parent without an explicit value has settled.
+
 ### Native filters on semantic views
 
 When the `SEMANTIC_LAYERS` feature flag is enabled, Superset can connect to external semantic layers
@@ -647,7 +699,7 @@ an administrator to check the filter's dataset.
 Dashboards can be configured to refresh automatically at a fixed interval without user interaction. Open a dashboard, click the **⋮** (more options) menu in the top-right, and select **Set auto-refresh interval**. Choose an interval (e.g., every 10 seconds, 1 minute, or 10 minutes). The setting is per-session and resets when you close the tab.
 
 :::note
-Auto-refresh triggers a full data reload for all charts on the dashboard and re-fetches native filter options while preserving your filter selections. For dashboards with expensive queries, choose longer intervals to avoid overloading your database.
+Auto-refresh triggers a full data reload for all charts on the dashboard and re-fetches native filter options while preserving your filter selections. For dashboards with expensive queries, choose longer intervals to avoid overloading your database. A chart that is still loading when a refresh is due is left alone and refreshed at the next interval.
 :::
 
 ### Last Queried Timestamp

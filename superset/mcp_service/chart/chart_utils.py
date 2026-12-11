@@ -22,10 +22,10 @@ This module contains shared logic for chart configuration mapping and explore li
 generation that can be used by both generate_chart and generate_explore_link tools.
 """
 
-import hashlib
 import logging
 import math
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, cast, Dict, TYPE_CHECKING
 
@@ -51,6 +51,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CurrencyFormat,
     FilterConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GaugeChartConfig,
     HandlebarsChartConfig,
@@ -75,9 +76,14 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     resolve_exact_first_casefold,
 )
 from superset.mcp_service.common.error_schemas import DatasetContext
+from superset.mcp_service.utils.tool_errors import (
+    log_tool_exception,
+    tool_error_message,
+)
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.utils import json
 from superset.utils.core import DatasourceType, FilterOperator, remove_duplicates
+from superset.utils.hashing import md5_non_security
 
 logger = logging.getLogger(__name__)
 
@@ -228,13 +234,14 @@ def validate_chart_dataset(
         )
 
     except (AttributeError, ValueError, RuntimeError, SQLAlchemyError) as e:
-        logger.exception("Error validating chart dataset %s: %s", datasource_id, e)
+        summary = f"Error validating dataset (ID: {datasource_id})"
+        log_tool_exception(summary, e, dataset_id=datasource_id)
         return DatasetValidationResult(
             is_valid=False,
             dataset_id=datasource_id,
             dataset_name=None,
             warnings=[],
-            error=f"Error validating dataset (ID: {datasource_id}): {str(e)}",
+            error=tool_error_message(summary, e),
         )
 
 
@@ -1289,9 +1296,7 @@ def create_metric_object(col: ColumnRef) -> Dict[str, Any] | str:
             "label": col.label,
             "optionName": (
                 "metric_sql_"
-                + hashlib.md5(
-                    col.sql_expression.encode("utf-8"), usedforsecurity=False
-                ).hexdigest()[:8]
+                + md5_non_security(col.sql_expression.encode("utf-8")).hexdigest()[:8]
             ),
             "hasCustomLabel": has_custom_label,
             "datasourceWarning": False,
@@ -2268,6 +2273,10 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "comparison_type": (("comparison_type",),),
     },
     "MixedTimeseriesChartConfig": {
+        "zoomable": (),
+        "rich_tooltip": (),
+        "yAxisIndex": (),
+        "yAxisIndexB": (),
         "groupby": (("group_by",),),
         "groupby_b": (("group_by_secondary",),),
         "seriesType": (("primary_kind",),),
@@ -2280,9 +2289,9 @@ _MODELED_UPDATE_CONTROL_PATHS: dict[str, dict[str, tuple[tuple[str, ...], ...]]]
         "color_scheme": (("color_scheme",),),
         "currency_format": (("currency_format",),),
         "currency_format_secondary": (("currency_format_secondary",),),
-        "xAxisTitle": (("x_axis", "title"),),
+        "x_axis_title": (("x_axis", "title"),),
         "x_axis_time_format": (("x_axis", "format"),),
-        "yAxisTitle": (("y_axis", "title"),),
+        "y_axis_title": (("y_axis", "title"),),
         "y_axis_format": (("y_axis", "format"),),
         "logAxis": (("y_axis", "scale"),),
         "yAxisTitleSecondary": (("y_axis_secondary", "title"),),
@@ -2546,7 +2555,7 @@ def merge_form_data_for_update(
     return merged
 
 
-def overlay_update_form_data(
+def overlay_update_form_data(  # noqa: C901
     existing_form_data: Dict[str, Any],
     new_form_data: Dict[str, Any],
     config: Any,
@@ -2604,6 +2613,7 @@ def overlay_update_form_data(
 def retain_mixed_timeseries_secondary_update_state(
     existing_form_data: Mapping[str, Any],
     new_form_data: Mapping[str, Any],
+    config: MixedTimeseriesChartConfig | None = None,
 ) -> Dict[str, Any]:
     """Return saved query-B controls a same-viz Mixed Timeseries update keeps.
 
@@ -2617,8 +2627,27 @@ def retain_mixed_timeseries_secondary_update_state(
         MIXED_TIMESERIES_SECONDARY_QUERY_KEYS,
     )
 
+    fields_set = config.model_fields_set if config is not None else set()
+    replaced: set[str] = set()
+    for fields, keys in (
+        (
+            {"group_by_secondary"},
+            {"groupby_b", "columns_b", "all_columns_b", "series_columns_b"},
+        ),
+        (
+            {"filters_secondary", "adhoc_filters_b"},
+            {"adhoc_filters_b", "filters_b", "extra_filters_b", "where_b", "having_b"},
+        ),
+        ({"orderby_b"}, {"orderby_b", "order_by_cols_b"}),
+        (
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+            {"series_limit_metric_b", "timeseries_limit_metric_b"},
+        ),
+    ):
+        if fields & fields_set:
+            replaced.update(keys)
     retained: Dict[str, Any] = {}
-    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS:
+    for key in MIXED_TIMESERIES_SECONDARY_QUERY_KEYS - replaced:
         if key in new_form_data or key not in existing_form_data:
             continue
         value = existing_form_data[key]
@@ -2634,6 +2663,23 @@ def retain_mixed_timeseries_secondary_update_state(
             "annotation_layers_b",
             "time_compare_b",
         } and isinstance(value, list)
+        is_valid_native_control = (
+            key in {"truncate_metric_b", "group_others_when_limit_reached_b"}
+            and isinstance(value, bool)
+            or key in {"where_b", "having_b"}
+            and isinstance(value, str)
+            or key
+            in {
+                "series_columns_b",
+                "columns_b",
+                "order_by_cols_b",
+                "filters_b",
+                "extra_filters_b",
+            }
+            and isinstance(value, list)
+            or key in {"custom_params_b", "extra_form_data_b"}
+            and isinstance(value, dict)
+        )
         is_valid_modeled_control = False
         if field := MixedTimeseriesChartConfig.model_fields.get(
             {"groupby_b": "group_by_secondary"}.get(key, key)
@@ -2655,9 +2701,271 @@ def retain_mixed_timeseries_secondary_update_state(
             or is_valid_comparison
             or is_valid_list_state
             or is_valid_modeled_control
+            or is_valid_native_control
         ):
             retained[key] = value
     return retained
+
+
+def _physical_axis_name(axis: Any) -> str | None:
+    """Resolve saved physical axis references without treating SQL as a column."""
+    if isinstance(axis, str):
+        return axis
+    if isinstance(axis, Mapping):
+        if isinstance(name := axis.get("column_name"), str):
+            return name
+        expression = axis.get("sqlExpression")
+        if (
+            axis.get("columnType") == "BASE_AXIS"
+            and isinstance(expression, str)
+            and (axis.get("isColumnReference") is True or expression.isidentifier())
+            and axis.get("label") == expression
+        ):
+            return expression
+    return None
+
+
+def _retain_axis_time_binding(
+    existing: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: XYChartConfig | MixedTimeseriesChartConfig,
+) -> None:
+    """Keep native binding/absence on grain edits and restated axis selections."""
+    fields = config.model_fields_set
+    old_subject = (
+        existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT)
+        or existing.get("granularity_sqla")
+        or _physical_axis_name(existing.get("x_axis"))
+    )
+    column_changed = "temporal_column" in fields and (
+        config.temporal_column is None or config.temporal_column != old_subject
+    )
+    axis_changed = config.x is not None and config.x.name != _physical_axis_name(
+        existing.get("x_axis")
+    )
+    keys: list[str] = []
+    if not column_changed and not axis_changed:
+        keys.extend(
+            (
+                "granularity_sqla",
+                MCP_DASHBOARD_TIME_FILTER_SUBJECT,
+                "x_axis_sort_series_type",
+                "x_axis_sort_series_ascending",
+            )
+        )
+    if "time_grain" not in fields:
+        if not axis_changed:
+            keys.append("time_grain_sqla")
+    elif config.time_grain is None:
+        merged.pop("time_grain_sqla", None)
+    for key in keys:
+        if key in existing:
+            merged[key] = existing[key]
+        else:
+            merged.pop(key, None)
+
+
+def _apply_mixed_primary_time_range(
+    existing: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> None:
+    """Edit one existing A comparator only when its effective bounds stay A-only."""
+    if "time_range" not in config.model_fields_set:
+        return
+    from superset.common.form_data_query_context import (
+        retain_mixed_timeseries_secondary_form_data,
+    )
+    from superset.mcp_service.utils.tool_errors import MCPValidationError
+    from superset.utils.core import merge_extra_filters
+
+    guidance = (
+        "Cannot apply an A-only time_range to this saved binding. "
+        "Use a full configuration in Explore."
+    )
+    # Query-level bounds override every predicate, while an explicit time
+    # column makes the factory remove the axis predicate. Neither can be
+    # repaired by a comparator-only edit.
+    effective = deepcopy(dict(merged))
+    merge_extra_filters(effective)
+    if any(
+        effective.get(key)
+        for key in ("time_range", "since", "until", "granularity", "granularity_sqla")
+    ) or (merged.get("extra_form_data") or {}).get("time_range"):
+        raise MCPValidationError(guidance)
+    temporal = [
+        f for f in existing.get("adhoc_filters", []) or [] if _is_temporal_filter(f)
+    ]
+    subject = existing.get(MCP_DASHBOARD_TIME_FILTER_SUBJECT) or _physical_axis_name(
+        existing.get("x_axis")
+    )
+    matches = [f for f in temporal if f.get("subject") == subject]
+    if not matches and len(temporal) == 1:
+        matches = temporal
+    if len(matches) != 1:
+        raise MCPValidationError(guidance)
+    subject = matches[0]["subject"]
+    filters = deepcopy(merged.get("adhoc_filters") or [])
+    targets = [
+        f for f in filters if _is_temporal_filter(f) and f.get("subject") == subject
+    ]
+    if len(targets) != 1:
+        raise MCPValidationError(guidance)
+    secondary_before = retain_mixed_timeseries_secondary_form_data(merged)
+    targets[0]["comparator"] = config.time_range or NO_TIME_RANGE
+    candidate = {**merged, "adhoc_filters": filters}
+    if retain_mixed_timeseries_secondary_form_data(candidate) != secondary_before:
+        raise MCPValidationError(guidance)
+    merged["adhoc_filters"] = filters
+
+
+def finalize_mixed_timeseries_update_form_data(  # noqa: C901
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig,
+) -> Dict[str, Any]:
+    """Retain omitted native roles without reviving replaced alias families."""
+    merged.update(
+        retain_mixed_timeseries_secondary_update_state(existing, mapped, config)
+    )
+    fields_set = config.model_fields_set
+    # Explicit B replacements must also block unsuffixed A aliases from
+    # filling the missing keys in retainFormDataSuffix at query time.
+    if "orderby_b" in fields_set:
+        merged["order_by_cols_b"] = []
+    if {"series_limit_metric_b", "timeseries_limit_metric_b"} & fields_set:
+        for key in ("series_limit_metric_b", "timeseries_limit_metric_b"):
+            if key not in fields_set:
+                merged[key] = None
+    _retain_mixed_temporal_filters(existing, mapped, merged, config)
+    _apply_mixed_primary_time_range(existing, merged, config)
+    primary_families: tuple[tuple[set[str], set[str]], ...] = (
+        ({"group_by"}, {"columns", "series_columns", "series"}),
+        (
+            set(),
+            {
+                "orderby",
+                "order_by_cols",
+                "series_limit_metric",
+                "timeseries_limit_metric",
+            },
+        ),
+    )
+    for fields, keys in primary_families:
+        if not fields & fields_set:
+            for key in keys & existing.keys():
+                merged[key] = existing[key]
+
+    for key in ("metrics", "metrics_b"):
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        merged[key] = [
+            next((old for old in previous if _same_native_metric(old, metric)), metric)
+            for metric in merged.get(key, [])
+        ]
+    return merged
+
+
+def _retain_mixed_temporal_filters(  # noqa: C901
+    existing: Mapping[str, Any],
+    mapped: Mapping[str, Any],
+    merged: Dict[str, Any],
+    config: MixedTimeseriesChartConfig | XYChartConfig,
+    *,
+    secondary: bool = True,
+) -> None:
+    """Apply caller time edits to native predicates, never inferred default ranges."""
+    fields_set = config.model_fields_set
+    for suffix, filter_fields, column_field in (
+        ("", {"filters"}, "temporal_column"),
+        ("_b", {"filters_secondary", "adhoc_filters_b"}, "granularity_sqla_b"),
+    ):
+        if suffix and not secondary:
+            continue
+        key = f"adhoc_filters{suffix}"
+        if suffix and key in fields_set:
+            # Native filters are the complete Query B predicate state, unlike
+            # simplified filters_secondary, which cannot express time ranges.
+            # Keep an empty list for null too, blocking Query A inheritance.
+            merged[key] = config.adhoc_filters_b or []
+            continue
+        previous = existing.get(key)
+        if not isinstance(previous, list):
+            continue
+        replace_filters = bool(filter_fields & fields_set) and (
+            bool(suffix) or config.filters is not None
+        )
+        range_field = f"time_range{suffix}"
+        range_set = range_field in fields_set and not (not suffix and secondary)
+        column_set = column_field in fields_set
+        if not replace_filters and not range_set and not column_set:
+            continue
+        temporal = [
+            dict(filter_) for filter_ in previous if _is_temporal_filter(filter_)
+        ]
+        if not temporal:
+            continue
+        column = getattr(config, column_field) if column_set else None
+        old_subject = (
+            existing.get(f"{MCP_DASHBOARD_TIME_FILTER_SUBJECT}{suffix}")
+            or existing.get(f"granularity_sqla{suffix}")
+            or _physical_axis_name(existing.get("x_axis"))
+        )
+        if (
+            column
+            and column != old_subject
+            and any(f.get("subject") == column for f in temporal)
+        ):
+            # The destination already owns a window. Retire the old binding
+            # rather than moving a second, silently narrowing predicate onto it.
+            temporal = [f for f in temporal if f.get("subject") != old_subject]
+        for index, filter_ in enumerate(temporal):
+            if (
+                column
+                and column != old_subject
+                and (len(temporal) == 1 or filter_.get("subject") == old_subject)
+            ):
+                # The new binding wins, but its neutral mapper comparator
+                # must not erase the saved range on a column-only edit.
+                binding = next(
+                    (
+                        f
+                        for f in mapped.get(key, []) or []
+                        if _is_temporal_filter(f) and f.get("subject") == column
+                    ),
+                    filter_,
+                )
+                temporal[index] = {
+                    **binding,
+                    "subject": column,
+                    "comparator": filter_.get("comparator", NO_TIME_RANGE),
+                }
+            if range_set:
+                temporal[index]["comparator"] = (
+                    getattr(config, range_field) or NO_TIME_RANGE
+                )
+        if column_set and column is None and not suffix:
+            # Explicit null disables the primary dashboard time binding.
+            temporal = []
+        # A top-level time_range alone does not constrain a categorical query.
+        # Keep the actual date predicates, including "No filter" for range clears.
+        merged[key] = [
+            *(_without_temporal_filters(merged.get(key)) or []),
+            *temporal,
+        ]
+
+
+def _same_native_metric(previous: Any, requested: Any) -> bool:
+    """Compare query identity and label provenance, not generated UI metadata."""
+    if not isinstance(previous, dict) or not isinstance(requested, dict):
+        return isinstance(previous, str) and previous == requested
+    keys = ("expressionType", "aggregate", "sqlExpression", "label", "hasCustomLabel")
+    return all(previous.get(key) == requested.get(key) for key in keys) and (
+        (previous.get("column") or {}).get("column_name")
+        == (requested.get("column") or {}).get("column_name")
+    )
 
 
 def finalize_sunburst_update_form_data(  # noqa: C901
@@ -2840,6 +3148,25 @@ def scrub_dataset_bound_form_data(
         for key, value in form_data.items()
         if key not in query_roles and key not in _DATASET_BOUND_FORM_DATA_KEYS
     }
+
+
+def map_funnel_config(config: FunnelChartConfig) -> Dict[str, Any]:
+    """Map funnel config to Superset form_data (viz_type ``funnel``).
+
+    Matches the frontend Funnel buildQuery contract: a single ``groupby``
+    dimension (the funnel stages) and one ``metric``; when ``sort_by_metric``
+    is set the query orders by that metric descending.
+    """
+    form_data: Dict[str, Any] = {
+        "viz_type": "funnel",
+        "groupby": [config.dimension.name],
+        "metric": create_metric_object(config.metric),
+        "sort_by_metric": config.sort_by_metric,
+        "row_limit": config.row_limit,
+        "color_scheme": config.color_scheme or "supersetColors",
+    }
+    _add_adhoc_filters(form_data, config.filters)
+    return form_data
 
 
 def map_heatmap_config(config: HeatmapChartConfig) -> Dict[str, Any]:
@@ -3255,7 +3582,7 @@ def _apply_axis_to_form_data(
     """Apply a single axis configuration to form_data."""
     if not axis_config:
         return
-    if axis_config.title:
+    if axis_config.title is not None:
         form_data[title_key] = axis_config.title
     if axis_config.format:
         form_data[format_key] = axis_config.format
@@ -3269,10 +3596,10 @@ def _add_mixed_axis_config(
 ) -> None:
     """Add axis configurations to mixed timeseries form_data."""
     _apply_axis_to_form_data(
-        form_data, config.x_axis, "xAxisTitle", "x_axis_time_format"
+        form_data, config.x_axis, "x_axis_title", "x_axis_time_format"
     )
     _apply_axis_to_form_data(
-        form_data, config.y_axis, "yAxisTitle", "y_axis_format", "logAxis"
+        form_data, config.y_axis, "y_axis_title", "y_axis_format", "logAxis"
     )
     _apply_axis_to_form_data(
         form_data,
@@ -3288,6 +3615,14 @@ def map_mixed_timeseries_config(  # noqa: C901
     dataset_id: int | str | None = None,
 ) -> Dict[str, Any]:
     """Map mixed timeseries chart config to Superset form_data."""
+    if "time_range" in config.model_fields_set:
+        from superset.mcp_service.utils.tool_errors import MCPValidationError
+
+        raise MCPValidationError(
+            "Primary Mixed time_range edits an existing Query A filter only. "
+            "Use duplicate_chart/update_chart on a saved chart "
+            "or configure it in Explore."
+        )
     if not config.y:
         raise ValueError("Mixed timeseries must have at least one primary metric")
     if not config.y_secondary:
@@ -3548,6 +3883,15 @@ def _bubble_chart_what(config: BubbleChartConfig) -> str:
     x_label = config.x.label or config.x.name or config.x.sql_expression
     y_label = config.y.label or config.y.name or config.y.sql_expression
     return f"{config.entity.name}: {x_label} vs {y_label}"
+
+
+def _funnel_chart_what(config: FunnelChartConfig) -> str:
+    """Build the 'what' portion for a funnel chart name."""
+    dim = config.dimension.name
+    metric_label = (
+        config.metric.label or config.metric.name or config.metric.sql_expression
+    )
+    return f"{dim} by {metric_label}"
 
 
 def _heatmap_chart_what(config: HeatmapChartConfig) -> str:

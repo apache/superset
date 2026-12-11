@@ -9,10 +9,16 @@ on:
     types: [synchronize, opened, reopened, ready_for_review]
   workflow_dispatch:
 
-# cancel previous workflow jobs for PRs
+# A newer push to a PR cancels that PR's run. Pushes to master and release
+# branches share one group per branch without cancelling: the running run
+# always finishes, and GitHub keeps only the newest pending run, so commits
+# that merged while the queue was backed up collapse into one run instead of
+# each taking a full set of runners.
+# The surviving run's change detector diffs from the last run that wasn't
+# cancelled, so replaced pushes stay covered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   TAG: apache/superset:GHA-${{ github.run_id }}
@@ -29,6 +35,7 @@ jobs:
     # private forks return 403.
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       should-run: ${{ steps.check.outputs.frontend }}
@@ -45,6 +52,8 @@ jobs:
         uses: $/.github/actions/change-detector/
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Covers pushes whose queued runs were replaced (see concurrency).
+          since-last-run: true
 
       - name: Build Docker Image
         if: steps.check.outputs.frontend
@@ -57,15 +66,15 @@ jobs:
           echo "git show -s --format=raw HEAD"
           git show -s --format=raw HEAD
           docker buildx build \
-            -t $TAG \
-            --cache-from=type=registry,ref=apache/superset-cache:3.11-slim-trixie \
+            -t "$TAG" \
+            --cache-from=type=registry,ref=apache/superset-cache:3.12-slim-trixie \
             --target superset-node-ci \
             .
 
       - name: Save Docker Image as Artifact
         if: steps.check.outputs.frontend
         run: |
-          docker save $TAG | zstd -3 --threads=0 > docker-image.tar.zst
+          docker save "$TAG" | zstd -3 --threads=0 > docker-image.tar.zst
 
       - name: Upload Docker Image Artifact
         if: steps.check.outputs.frontend
@@ -91,7 +100,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: npm run test with coverage
         run: |
@@ -99,7 +108,7 @@ jobs:
           docker run \
           -v ${{ github.workspace }}/superset-frontend/coverage:/app/superset-frontend/coverage \
           -e CI=true \
-          --rm $TAG \
+          --rm "$TAG" \
           bash -c \
           "npm run test -- --coverage --shard=${{ matrix.shard }}/8 --coverageReporters=json"
 
@@ -111,7 +120,10 @@ jobs:
 
   frontend-tests-required:
     needs: [sharded-frontend-tests]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
@@ -127,7 +139,7 @@ jobs:
           echo "sharded-frontend-tests result: $RESULT"
 
   report-coverage:
-    needs: [sharded-frontend-tests]
+    needs: [frontend-build, sharded-frontend-tests]
     if: needs.frontend-build.outputs.should-run == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 15
@@ -141,7 +153,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2 # get current commit and its parent HEAD^1. Codecov uses a parent commit for coverage comparisons so this should be sufficient
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Download Coverage Artifacts
@@ -172,22 +184,22 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: Validate dependency tree
         run: |
-          docker run --rm $TAG bash -c \
+          docker run --rm "$TAG" bash -c \
           "npm ls --all --package-lock-only --depth=0 --json > /dev/null"
 
       # The last weird node command is to run tests for custom Superset lint rules
       - name: Lint
         run: |
-          docker run --rm $TAG bash -c \
+          docker run --rm "$TAG" bash -c \
           "npm run lint && node --import tsx --test custom-lint-rules/**/*.test.ts"
 
       - name: Build plugins and typecheck
         run: |
-          docker run --rm $TAG bash -c \
+          docker run --rm "$TAG" bash -c \
           "npm run plugins:build -- --skip-lib && npm run type"
 
   test-storybook:
@@ -203,12 +215,12 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       - name: Build Storybook and Run Tests
         run: |
-          docker run --rm -e CI=true $TAG bash -c \
-          "npx playwright install --with-deps chromium && npm run test-storybook"
+          docker run --rm -e CI=true "$TAG" bash -c \
+          "npx playwright install --with-deps --only-shell chromium && npm run test-storybook"
 
   # Chromatic used to live in its own workflow and build a second copy of the
   # CI image (about 50 s on a warm layer cache, 7 minutes after a lockfile
@@ -247,18 +259,18 @@ jobs:
       - name: Load Docker Image
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
       - name: Build Storybook
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
         run: |
           mkdir -p ${{ github.workspace }}/superset-frontend/storybook-static
           docker run \
           -v ${{ github.workspace }}/superset-frontend/storybook-static:/app/superset-frontend/storybook-static \
-          --rm $TAG \
+          --rm "$TAG" \
           bash -c "npm run build-storybook -- --webpack-stats-json"
       - name: Publish to Chromatic
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: chromaui/action@0a7067e5ffc663a631b14db505d8a94b26e1bf2f # v18.15.3
+        uses: chromaui/action@2f0d984e54aea2fabf88b41e3e0da424af44ede6 # v18.16.0
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -268,21 +280,6 @@ jobs:
           exitZeroOnChanges: true
           autoAcceptChanges: ${{ github.ref == 'refs/heads/master' }}
           zip: true
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: [report-coverage, lint-frontend, test-storybook, chromatic]
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
 
   # Compares a PR's own bundle size against the last nightly-recorded
   # baseline (see frontend-bundle-size-nightly.yml, which owns actually
@@ -312,7 +309,7 @@ jobs:
 
       - name: Load Docker Image
         run: |
-          zstd -d < docker-image.tar.zst | docker load
+          docker load --input docker-image.tar.zst
 
       # webpack's persistent filesystem cache (superset-frontend/webpack.config.js)
       # turns a warm production build into ~20s instead of several minutes,
@@ -354,7 +351,7 @@ jobs:
           docker run \
           -v ${{ github.workspace }}/superset-frontend/bundle-stats:/app/superset-frontend/bundle-stats \
           -v ${{ github.workspace }}/superset-frontend/.temp_cache:/app/superset-frontend/.temp_cache \
-          --rm $TAG \
+          --rm "$TAG" \
           bash -c \
           "BUNDLE_SIZE_STATS=true npm run build -- --json=bundle-stats/stats.json"
 

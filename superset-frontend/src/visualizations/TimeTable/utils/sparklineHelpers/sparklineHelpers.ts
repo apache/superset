@@ -93,10 +93,11 @@ export function createYScaleConfig(
 }
 
 /**
- * Transforms raw data into chart data points
+ * Transforms raw data into chart data points. Null values are kept as null so
+ * the series draws a gap there instead of a point at 0.
  */
 export function transformChartData(
   data: Array<number | null>,
-): Array<{ x: number; y: number }> {
-  return data.map((num, idx) => ({ x: idx, y: num ?? 0 }));
+): Array<{ x: number; y: number | null }> {
+  return data.map((num, idx) => ({ x: idx, y: num }));
 }

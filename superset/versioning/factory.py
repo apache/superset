@@ -31,6 +31,7 @@ from sqlalchemy_continuum.utils import versioned_column_properties
 
 from superset.utils import json
 from superset.versioning.diff import DASHBOARD_JSON_METADATA_AUDIT_KEYS
+from superset.versioning.written_row import written_row
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def _has_dirty_versioned_children(
     for a row added by foreign key).
 
     Used by :meth:`SkipUnmodifiedPlugin._is_no_op_update` so a parent
-    UPDATE that was force-flagged by
+    UPDATE that was queued by
     :func:`baseline.force_parent_dirty_on_child_change` is preserved
     even though the parent's own scalars match the previous version.
     """
@@ -256,7 +257,7 @@ class SkipUnmodifiedPlugin(Plugin):
 
         1. If any versioned child (e.g. a ``TableColumn`` whose ``table``
            is *target*) has an operation in ``uow.operations``, the parent
-           is being force-touched by
+           has a version queued by
            ``baseline.force_parent_dirty_on_child_change`` to anchor the
            child changes against a parent shadow row. Keep the row.
         2. ``is_modified(target)`` — cheap SQLAlchemy attribute-history
@@ -274,10 +275,10 @@ class SkipUnmodifiedPlugin(Plugin):
             return False
         if not is_modified(target):
             return True
-        return cls._matches_previous_version(target, session)
+        return cls._matches_previous_version(target, session, uow)
 
     @staticmethod
-    def _matches_previous_version(target: Any, session: Any) -> bool:
+    def _matches_previous_version(target: Any, session: Any, uow: Any) -> bool:
         """Return ``True`` when every non-excluded versioned column on
         *target* matches the value stored in its previous live version row
         (i.e., the row with ``end_transaction_id IS NULL``).
@@ -310,11 +311,18 @@ class SkipUnmodifiedPlugin(Plugin):
         row = session.connection().execute(select_stmt).first()
         if row is None:
             return False  # no previous version → let Continuum create one
+        # Compare with the row as written, which may hold a concurrent change
+        # to a column this session did not touch.
+        written: dict[str, Any] | None = (
+            uow.written_row(target, session)
+            if hasattr(uow, "written_row")
+            else written_row(target, session.connection())
+        )
+        if written is None:
+            return False
 
         for col_name, prev_value in zip(col_keys, row, strict=False):
-            post = _normalize_for_compare(
-                target, col_name, getattr(target, col_name, None)
-            )
+            post = _normalize_for_compare(target, col_name, written.get(col_name))
             pre = _normalize_for_compare(target, col_name, prev_value)
             if post != pre:
                 return False
