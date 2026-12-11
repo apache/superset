@@ -10,7 +10,7 @@ license: Apache-2.0
 
 **Output:** one of these results, stated plainly.
 
-- A check added to existing validation, with the cases that prove it, cited in the behavior note's `evidence`.
+- A check added to existing validation, with the cases that prove it, cited in the `evidence` of the behavior note that states the rule, or reported for the person when only a principle or a decision states it.
 - A recommended check, when the contribution does not include building it.
 - "Not enforceable", with the reason. The knowledge page stays the record of the rule.
 
@@ -26,7 +26,7 @@ license: Apache-2.0
 4. Look for an existing check to extend before you add a new one. `.pre-commit-config.yaml` lists the checks that run on each commit, and the Python tests are under `tests/`.
 5. Build the check only when the person running the task includes it in the contribution. Otherwise, recommend the check and stop.
 6. Prove the check. Show that it fails on a violation and passes on valid code. Run it on the current code, and report any existing violations instead of hiding them.
-7. Add the check to the `evidence` of the behavior note that states the rule, so that the note names its safeguard. If the check enforces everything the note says, propose removing the note and linking the check from the `## Where the code upholds it` section of the principle that the note supports, so that the rationale stays documented. That changes a principle, so leave it to the person. If other agents change knowledge pages too, follow "Work alongside other agents" in `.agents/skills/capture-knowledge/SKILL.md`. Then check the page with `.agents/skills/validate-knowledge/SKILL.md`.
+7. Add the check to the `evidence` of the behavior note that states the rule, so that the note names its safeguard. When the rule comes from a principle or a decision and no note states it, report that the page should name the check, and leave that edit to the person. If the check enforces everything a note says, propose removing the note and linking the check from the `## Where the code upholds it` section of the principle that the note supports, so that the rationale stays documented. That changes a principle, so leave it to the person. If other agents change knowledge pages too, follow "Work alongside other agents" in `.agents/skills/capture-knowledge/SKILL.md`. Then check the page with `.agents/skills/validate-knowledge/SKILL.md`.
 
 ## Limits
 
