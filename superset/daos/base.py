@@ -325,10 +325,8 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
             # by a buggy client) before they reach the database, where they'd
             # raise a DataError/InvalidTextRepresentation instead of cleanly
             # resolving to "not found".
-            try:
-                return int(value)
-            except (ValueError, TypeError):
-                return None
+            # isdecimal() (not bare int()) so "1_0" isn't coerced to 10.
+            return int(value) if value.isdecimal() else None
         return value
 
     @classmethod

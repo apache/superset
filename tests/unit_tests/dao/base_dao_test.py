@@ -302,6 +302,8 @@ def test_convert_value_for_column_rejects_non_numeric_string_for_int_column():
 
     assert TestDAO._convert_value_for_column(int_column, "undefined") is None
     assert TestDAO._convert_value_for_column(int_column, "not-a-number") is None
+    assert TestDAO._convert_value_for_column(int_column, "1_0") is None
+    assert TestDAO._convert_value_for_column(int_column, "10") == 10
 
 
 def test_convert_value_for_column_accepts_numeric_string_for_int_column():
