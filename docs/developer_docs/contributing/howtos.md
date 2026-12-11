@@ -551,11 +551,21 @@ translations in other languages. Those strings are more likely to be ambiguous
 (short labels, UI fragments) where the correct meaning can't be inferred
 without additional context.
 
+For a plural string, the prompt states how many forms the catalog's
+`Plural-Forms` header defines, with example numbers for each form. The model
+answers with one translation per form. Some answers have the wrong shape, such
+as more or fewer forms than the header defines, forms that do not map onto the
+catalog's forms, or an array for a singular string. The script leaves such an
+entry empty, prints a warning and counts it as failed. The next run tries the
+entry again.
+
 #### Step 4 — Review and commit
 
 Open the target `.po` file and search for `fuzzy`. For each generated entry:
 
-1. Verify the translation is correct for the UI context.
+1. Verify the translation is correct for the UI context. For a plural entry,
+   check each `msgstr[N]` against the numbers the `Plural-Forms` header sends
+   to form N.
 2. Remove the `# Machine-translated via backfill_po.py` comment and the
    `#, fuzzy` flag line once you are satisfied.
 3. If the translation is wrong, correct the `msgstr` before removing the flag.
