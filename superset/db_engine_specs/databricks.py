@@ -107,7 +107,7 @@ try:
         except AttributeError:
             pass
 
-    _DatabricksConnection.__del__ = _safe_databricks_connection_del  # type: ignore[method-assign]
+    _DatabricksConnection.__del__ = _safe_databricks_connection_del
 except ImportError:
     pass
 

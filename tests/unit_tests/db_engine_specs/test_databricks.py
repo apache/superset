@@ -2637,6 +2637,7 @@ def test_databricks_connection_del_swallows_missing_session_attribute_error() ->
     reported by Python as "unraisable" and gets captured by Sentry's
     sys.unraisablehook integration as a noisy, misleadingly-attributed error.
     """
+    pytest.importorskip("databricks.sql")
     from databricks.sql.client import Connection
 
     conn = Connection.__new__(Connection)
@@ -2650,6 +2651,7 @@ def test_databricks_connection_del_still_closes_open_session(
     mocker: MockerFixture,
 ) -> None:
     """Normal cleanup behavior is preserved when a session was assigned."""
+    pytest.importorskip("databricks.sql")
     from databricks.sql.client import Connection
 
     conn = Connection.__new__(Connection)
