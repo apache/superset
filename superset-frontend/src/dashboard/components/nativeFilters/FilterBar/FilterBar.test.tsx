@@ -4375,3 +4375,336 @@ test('a search the user ran does not decide whether a dependent default survives
     ).toEqual(['London']);
   });
 });
+
+const requiredFirstResetId = 'NATIVE_FILTER-required-first-reset';
+
+const tabbedLayoutWithInactiveChart = {
+  ROOT_ID: { id: 'ROOT_ID', type: 'ROOT', children: ['TABS-1'] },
+  'TABS-1': {
+    id: 'TABS-1',
+    type: 'TABS',
+    children: ['TAB-active', 'TAB-inactive'],
+  },
+  'TAB-active': {
+    id: 'TAB-active',
+    type: 'TAB',
+    children: ['CHART_ROW-1'],
+    meta: { text: 'Active Tab' },
+    parents: ['ROOT_ID', 'TABS-1'],
+  },
+  'TAB-inactive': {
+    id: 'TAB-inactive',
+    type: 'TAB',
+    children: ['CHART_ROW-2'],
+    meta: { text: 'Inactive Tab' },
+    parents: ['ROOT_ID', 'TABS-1'],
+  },
+  'CHART_ROW-1': {
+    id: 'CHART_ROW-1',
+    type: 'CHART',
+    meta: { chartId: 18 },
+    parents: ['ROOT_ID', 'TABS-1', 'TAB-active'],
+  },
+  'CHART_ROW-2': {
+    id: 'CHART_ROW-2',
+    type: 'CHART',
+    meta: { chartId: 19 },
+    parents: ['ROOT_ID', 'TABS-1', 'TAB-inactive'],
+  },
+};
+
+/**
+ * Renders a required "Select first filter value by default" filter, waits
+ * for its first value to be applied, and returns a helper that resets the
+ * applied value the way re-hydrating the dashboard (previewing or restoring
+ * a version) does.
+ */
+async function renderRequiredFirstFilter({
+  rows = [{ report_date: '2026-12-08' }, { report_date: '2026-12-07' }],
+  onInactiveTab = false,
+}: {
+  rows?: Record<string, string>[];
+  onInactiveTab?: boolean;
+} = {}) {
+  // Drop chart/data routes left by earlier tests so this response wins.
+  fetchMock.removeRoutes();
+  fetchMock.post(
+    'glob:*/api/v1/chart/data',
+    {
+      result: [{ data: rows, colnames: ['report_date'], coltypes: [1] }],
+    },
+    { name: 'required-first-reset-chart-data' },
+  );
+  const filter = createFilter({
+    id: requiredFirstResetId,
+    filterType: 'filter_select',
+    name: 'Report Date',
+    chartsInScope: [onInactiveTab ? 19 : 18],
+    targets: [{ datasetId: 7, column: { name: 'report_date' } }],
+    controlValues: {
+      enableEmptyFilter: true,
+      defaultToFirstItem: true,
+      multiSelect: false,
+    },
+    defaultDataMask: { filterState: {}, extraFormData: {} },
+    requiredFirst: true,
+  });
+  const baseState = createStateWithFilter(
+    filter,
+    createDataMask(requiredFirstResetId, undefined, {}),
+    { filterBarOrientation: FilterBarOrientation.Vertical },
+  );
+  const state = onInactiveTab
+    ? {
+        ...baseState,
+        dashboardLayout: {
+          present: tabbedLayoutWithInactiveChart,
+          past: [],
+          future: [],
+        },
+        dashboardState: {
+          ...baseState.dashboardState,
+          activeTabs: ['TAB-active'],
+        },
+      }
+    : baseState;
+  const store: Store = createStore(state, reducerIndex);
+  const appliedValue = () =>
+    (store.getState() as unknown as Pick<RootState, 'dataMask'>).dataMask[
+      requiredFirstResetId
+    ]?.filterState?.value;
+
+  renderFilterBar(createOpenedBarProps(), undefined, store);
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  const resetAppliedValue = async () => {
+    act(() => {
+      store.dispatch(
+        dataMaskActions.updateDataMask(requiredFirstResetId, {
+          filterState: { value: undefined },
+          extraFormData: {},
+        }),
+      );
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+  };
+
+  return { appliedValue, resetAppliedValue };
+}
+
+test('re-applies the first value of a requiredFirst filter after its applied value is reset', async () => {
+  // A requiredFirst filter must select and apply its first value again after
+  // a reset, otherwise the dashboard stays blocked on "Unable to load
+  // dashboard".
+  const { appliedValue, resetAppliedValue } = await renderRequiredFirstFilter();
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+
+  await resetAppliedValue();
+
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
+
+test('re-applies the first value of a requiredFirst filter scoped to an inactive tab after a reset', async () => {
+  // Out of scope, the filter carries no validation status, so the mask it
+  // rebuilds after the reset is identical to the one it published before.
+  const { appliedValue, resetAppliedValue } = await renderRequiredFirstFilter({
+    onInactiveTab: true,
+  });
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+
+  await resetAppliedValue();
+
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
+
+test('re-applies null for a requiredFirst filter without options after a reset', async () => {
+  // With no options the filter settles on null, which unblocks the dashboard;
+  // after a reset it rebuilds the same null and must publish it again.
+  const { appliedValue, resetAppliedValue } = await renderRequiredFirstFilter({
+    rows: [],
+  });
+  await waitFor(() => expect(appliedValue()).toBeNull());
+
+  await resetAppliedValue();
+
+  await waitFor(() => expect(appliedValue()).toBeNull());
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
+
+test('re-applies the first value of a requiredFirst filter cleared without applying and then reset', async () => {
+  const { appliedValue, resetAppliedValue } = await renderRequiredFirstFilter();
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+
+  const filterLabel = await screen.findByText('Report Date');
+  const filterFormItem = filterLabel.closest('.ant-form-item') as HTMLElement;
+  const clearIcon = filterFormItem.querySelector(
+    '.ant-select-clear',
+  ) as HTMLElement;
+  await act(async () => {
+    await userEvent.click(clearIcon);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+  // The clear is only staged; the applied value is unchanged.
+  expect(appliedValue()).toEqual(['2026-12-08']);
+
+  await resetAppliedValue();
+
+  await waitFor(() => expect(appliedValue()).toEqual(['2026-12-08']));
+  fetchMock.removeRoute('required-first-reset-chart-data');
+});
+
+test.each([true, false])(
+  'a cascade-cleared requiredFirst child (required: %s) never takes the previous parent first option',
+  async (required: boolean) => {
+    const childFirstId = 'NATIVE_FILTER-cascade-required-first';
+    const childFirst = createFilter({
+      id: childFirstId,
+      name: 'First City',
+      filterType: 'filter_select',
+      targets: [{ datasetId: 7, column: { name: 'city' } }],
+      cascadeParentIds: [parentId],
+      controlValues: { defaultToFirstItem: true, enableEmptyFilter: required },
+      requiredFirst: true,
+      chartsInScope: [18],
+    });
+
+    // City options for the UK are held back until released, so the child is
+    // inspected while it still only has the USA options on hand.
+    let releaseUkCities: () => void = () => {};
+    const ukCities = new Promise<void>(resolve => {
+      releaseUkCities = resolve;
+    });
+    const cityResponse = (city: string) => ({
+      result: [
+        {
+          data: [{ city }],
+          colnames: ['city'],
+          coltypes: [1],
+          applied_filters: [],
+        },
+      ],
+    });
+    fetchMock.removeRoutes();
+    fetchMock.post('glob:*/api/v1/chart/data', async ({ options }) => {
+      const body = String(options.body);
+      if (!body.includes('"city"')) {
+        return {
+          result: [
+            {
+              data: [{ country: 'USA' }, { country: 'UK' }],
+              colnames: ['country'],
+              coltypes: [1],
+              applied_filters: [],
+            },
+          ],
+        };
+      }
+      if (body.includes('"UK"')) {
+        await ukCities;
+        return cityResponse('London');
+      }
+      return cityResponse('Champaign');
+    });
+
+    const baseState = createCascadeState();
+    const state = {
+      ...baseState,
+      nativeFilters: {
+        filters: {
+          [parentId]: baseState.nativeFilters.filters[parentId],
+          [childFirstId]: childFirst,
+        },
+        filtersState: {},
+      },
+      dashboardInfo: {
+        ...baseState.dashboardInfo,
+        metadata: {
+          native_filter_configuration: [
+            baseState.dashboardInfo.metadata.native_filter_configuration[0],
+            childFirst,
+          ],
+          chart_configuration: {},
+        },
+      },
+      dataMask: {
+        [parentId]: createDataMask(parentId, ['USA'], {
+          filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+        }),
+        [childFirstId]: createDataMask(childFirstId, ['Champaign'], {
+          filters: [{ col: 'city', op: 'IN', val: ['Champaign'] }],
+        }),
+      },
+    };
+    const store: Store = createStore(state, reducerIndex);
+    const childValue = () =>
+      (store.getState() as RootState).dataMask[childFirstId]?.filterState
+        ?.value;
+    renderFilterBar(createOpenedBarProps(), undefined, store);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    const parentLabel = await screen.findByText('Country');
+    const parentFormItem = parentLabel.closest('.ant-form-item') as HTMLElement;
+    await act(async () => {
+      await userEvent.click(within(parentFormItem).getByRole('combobox'));
+    });
+    const ukOption = await screen.findByText('UK');
+    await act(async () => {
+      await userEvent.click(ukOption);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+
+    // The child is cleared, not re-seeded from the USA options still on hand.
+    const childFormItem = screen
+      .getByText('First City')
+      .closest('.ant-form-item') as HTMLElement;
+    expect(
+      within(childFormItem).queryByText('Champaign'),
+    ).not.toBeInTheDocument();
+    const applyButton = screen.getByTestId(getTestId('apply-button'));
+    if (required) {
+      expect(applyButton).toBeDisabled();
+    } else {
+      // Applying before the UK options load commits the cleared value.
+      await act(async () => {
+        await userEvent.click(applyButton);
+      });
+      expect(childValue()).toBeUndefined();
+    }
+
+    const appliedValues: unknown[] = [];
+    const unsubscribe = store.subscribe(() => {
+      appliedValues.push(childValue());
+    });
+    await act(async () => {
+      releaseUkCities();
+      jest.advanceTimersByTime(1000);
+    });
+    if (required) {
+      await waitFor(() =>
+        expect(screen.getByTestId(getTestId('apply-button'))).toBeEnabled(),
+      );
+      await act(async () => {
+        await userEvent.click(screen.getByTestId(getTestId('apply-button')));
+      });
+    }
+
+    await waitFor(() => expect(childValue()).toEqual(['London']));
+    unsubscribe();
+    if (!required) {
+      expect(appliedValues).not.toContainEqual(['Champaign']);
+    }
+  },
+);

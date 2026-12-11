@@ -1516,6 +1516,177 @@ test('Clear boolean TRUE value', async () => {
   });
 });
 
+test('re-selects the first item when the value is reset to undefined', async () => {
+  // Re-hydrating the dashboard resets the value to `undefined` while the
+  // options stay the same; the first item must be selected again, otherwise
+  // a "Select first filter value by default" filter blocks the dashboard.
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { defaultToFirstItem: true, multiSelect: false },
+    filterState: { value: ['girl'] },
+    setDataMask: setDataMaskMock,
+  });
+  const reduxState = {
+    useRedux: true,
+    initialState: {
+      nativeFilters: {
+        filters: { 'test-filter': { name: 'Test Filter' } },
+      },
+    },
+  };
+
+  const { rerender } = render(<SelectFilterPlugin {...props} />, reduxState);
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    );
+  });
+
+  rerender(
+    <SelectFilterPlugin {...props} filterState={{ value: undefined }} />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['boy'] }),
+      }),
+    );
+  });
+});
+
+const firstItemReduxState = {
+  useRedux: true,
+  initialState: {
+    nativeFilters: {
+      filters: { 'test-filter': { name: 'Test Filter' } },
+    },
+  },
+};
+
+test('publishes the first item again when a value already on the first item is reset to undefined', async () => {
+  // The rebuilt mask is identical to the one published before the reset, so
+  // it has to be published again for the filter bar to re-apply it.
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { defaultToFirstItem: true, multiSelect: false },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    firstItemReduxState,
+  );
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['boy'] }),
+      }),
+    );
+  });
+  const callsBeforeReset = setDataMaskMock.mock.calls.length;
+
+  rerender(
+    <SelectFilterPlugin {...props} filterState={{ value: undefined }} />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock.mock.calls.length).toBeGreaterThan(callsBeforeReset);
+  });
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: ['boy'] }),
+    }),
+  );
+});
+
+test('publishes null again when a filter without options is reset to undefined', async () => {
+  const setDataMaskMock = jest.fn();
+  const props = {
+    ...buildSelectFilterProps({
+      formData: { defaultToFirstItem: true, multiSelect: false },
+      filterState: { value: undefined },
+      setDataMask: setDataMaskMock,
+    }),
+    data: [],
+  };
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    firstItemReduxState,
+  );
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: null }),
+      }),
+    );
+  });
+  // The filter bar hands the settled null back down.
+  rerender(<SelectFilterPlugin {...props} filterState={{ value: null }} />);
+  const callsBeforeReset = setDataMaskMock.mock.calls.length;
+
+  rerender(
+    <SelectFilterPlugin {...props} filterState={{ value: undefined }} />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock.mock.calls.length).toBeGreaterThan(callsBeforeReset);
+  });
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: null }),
+    }),
+  );
+});
+
+test('re-selects the first item after a user clear when the value is reset to undefined', async () => {
+  // Resetting the value to "never set" discards a clear the user had not
+  // applied, so it must not keep the first item from being selected again.
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    // A "Select first filter value by default" filter has no default value;
+    // the fixture's default value would otherwise mask the bug.
+    formData: {
+      defaultToFirstItem: true,
+      multiSelect: false,
+      defaultValue: undefined,
+    },
+    filterState: { value: ['boy'] },
+    setDataMask: setDataMaskMock,
+  });
+
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    firstItemReduxState,
+  );
+  await userEvent.click(
+    screen.getByRole('img', { name: /close-circle/i, hidden: true }),
+  );
+  expect(setDataMaskMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      filterState: expect.objectContaining({ value: null }),
+    }),
+  );
+  // The filter bar hands the user's clear back down.
+  rerender(<SelectFilterPlugin {...props} filterState={{ value: null }} />);
+
+  rerender(
+    <SelectFilterPlugin {...props} filterState={{ value: undefined }} />,
+  );
+
+  await waitFor(() => {
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['boy'] }),
+      }),
+    );
+  });
+});
+
 test('preserves dependent filter value restored from URL when it exists in data', async () => {
   const setDataMaskMock = jest.fn();
   const testProps = {
