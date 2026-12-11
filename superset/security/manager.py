@@ -2417,6 +2417,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "can_grant_guest_token",
         "can_set_embedded",
         "can_warm_up_cache",
+        "can_export_as_example",
     }
 
     READ_ONLY_PERMISSION = {
@@ -6110,6 +6111,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         force_dataset_match: bool = False,
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -6165,6 +6167,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             catalog/schema fallthroughs, so ``schema_access`` still authorizes
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
+        :param rendered_sql: The already-rendered text of ``sql`` (requires
+            ``sql`` and ``database``) or of ``query.sql`` (with ``query``).
+            When given, the template is not rendered again: the tables named
+            in its partition macros are read from the template and
+            ``rendered_sql`` is checked as-is, so callers that execute
+            ``rendered_sql`` check exactly the text they run. An empty string
+            checks only the partition macro tables, which callers use to
+            authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6320,41 +6330,48 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the rendered ``executed_sql`` when it is set so
-                # re-validation (results fetch, CSV / streaming export)
-                # authorises against the SQL that actually ran, not a
-                # re-render of the Jinja source with the wrong (or
-                # missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to
-                # ``query.sql`` + ``template_params``. The same rendered
-                # SQL must also flow into engine-spec schema resolution
-                # (e.g. Postgres ``search_path`` detection) so it does
-                # not choke on unrendered ``{{ ... }}`` Jinja.
+                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
+                # over the text it is about to run), then the rendered
+                # ``executed_sql`` when it is set, so re-validation (results
+                # fetch, CSV / streaming export) authorises against the stored
+                # rendered SQL, not a re-render of the Jinja source with the
+                # wrong (or missing) ``template_params``. Without either, the
+                # check falls back to rendering ``query.sql`` with
+                # ``template_params``. The same rendered SQL also flows,
+                # as-is, into engine-spec schema resolution (e.g. Postgres
+                # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                sql_for_parse = (
-                    executed_sql
-                    if isinstance(executed_sql, str) and executed_sql
-                    else typed_query.sql
-                )
-                use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                if (
+                    rendered_sql is None
+                    and isinstance(executed_sql, str)
+                    and executed_sql
+                ):
+                    rendered_sql = executed_sql
+                # Already-rendered text is checked as-is, never rendered again,
+                # so the text checked here is the text that runs.
+                use_rendered_sql = rendered_sql is not None
+                parse_template_params = None if use_rendered_sql else template_params
                 parse_query: Any = (
                     SimpleNamespace(
-                        sql=sql_for_parse,
+                        sql=rendered_sql,
                         schema=typed_query.schema,
                         catalog=typed_query.catalog,
                     )
-                    if use_executed_sql
+                    if use_rendered_sql
                     else typed_query
                 )
 
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    rendered=use_rendered_sql,
                 )
                 parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
+                    typed_query.sql or "",
+                    database,
+                    parse_template_params,
+                    rendered_sql=rendered_sql,
                 )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
@@ -7332,6 +7349,22 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             claims["datasets"] = datasets
         return self.pyjwt_for_guest_token.encode(claims, secret, algorithm=algo)
 
+    def encode_guest_token(self, token: GuestToken) -> str:
+        """
+        Sign an already-validated guest token payload, unchanged.
+
+        Background jobs (e.g. dashboard screenshots) carry the decoded payload of
+        the guest token that made the request. This turns it back into a token
+        the request loader accepts, with the same claims: same user, resources,
+        RLS rules, issue time and expiry, so the job acts as exactly that guest.
+        """
+        secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
+        algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        encoded = self.pyjwt_for_guest_token.encode(
+            cast(dict[str, Any], token), secret, algorithm=algo
+        )
+        return encoded.decode() if isinstance(encoded, bytes) else encoded
+
     @staticmethod
     def _get_guest_token_revocation_version() -> int:
         """
@@ -7745,7 +7778,15 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             r for r in user.resources if r["type"] == GuestTokenResourceType.DASHBOARD
         ]
 
-        if not dashboard.embedded:
+        # Materialize the lazy-loaded relationship into a plain list once.
+        # Re-reading ``dashboard.embedded`` on each loop iteration below used
+        # to re-touch the ORM-backed collection; under concurrent requests
+        # sharing the same identity-mapped ``dashboard`` instance, a second
+        # lazy load firing mid-iteration could raise "RuntimeError: deque
+        # mutated during iteration" from SQLAlchemy's loader callables
+        # (Sentry SUPERSET-PYTHON-1DZ9).
+        embedded = list(dashboard.embedded)
+        if not embedded:
             return False
 
         # TODO (embedded): remove this check once uuids are rolled out
@@ -7754,7 +7795,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 return True
 
         for resource in dashboards:
-            if str(resource["id"]) == str(dashboard.embedded[0].uuid):
+            if str(resource["id"]) == str(embedded[0].uuid):
                 return True
         return False
 
