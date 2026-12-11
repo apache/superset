@@ -29,6 +29,7 @@ from superset.utils.number_format import (
     format_numeric,
     get_currency_locale,
     is_valid_d3_format,
+    LEGACY_FORMAT_SHIMS,
     NAMED_NUMBER_FORMATS,
     resolve_auto_currency,
     resolve_symbol_position,
@@ -253,11 +254,13 @@ def test_decimal_values_are_formatted() -> None:
 #
 # EXPECTED is the authoritative output of the frontend's ``d3-format`` (the same
 # library the Table/Pivot charts render with) for every number preset in
-# ``D3_FORMAT_OPTIONS``. Regenerate from ``superset-frontend`` with::
+# ``D3_FORMAT_OPTIONS``. ``+,`` is a legacy shim the frontend registers as
+# ``+,d``, so its row is d3's ``+,d`` output. Regenerate from
+# ``superset-frontend`` with::
 #
 #     node -e 'const {format}=require("d3-format");
 #     const p=["~g",",d",".1s",".3s",",.1%",".2%",".3%",".4r",
-#              ",.1f",",.2f",",.3f","+,","$,.2f"];
+#              ",.1f",",.2f",",.3f","+,d","$,.2f"];
 #     const v=[12345.432,0,4725.0,80679663,1234567890,-1234.5,
 #              0.0123,999.9,1000.0];
 #     const o={}; for(const f of p){o[f]={};
@@ -392,14 +395,14 @@ EXPECTED: dict[str, list[str]] = {
         "1,000.000",
     ],  # noqa: E501
     "+,": [
-        "+12,345.432",
+        "+12,345",
         "+0",
         "+4,725",
         "+80,679,663",
         "+1,234,567,890",
-        "−1,234.5",
-        "+0.0123",
-        "+999.9",
+        "−1,235",
+        "+0",
+        "+1,000",
         "+1,000",
     ],  # noqa: E501
     "$,.2f": [
@@ -467,15 +470,67 @@ def test_matches_frontend_d3_format(d3_format: str) -> None:
         (",", 4725.5, "4,725.5"),
         (",", 0.00005, "0.00005"),
         (",", -1234.5, "-1,234.5"),
-        ("+,", 4725.0, "+4,725"),
-        ("+,", 1000.0, "+1,000"),
-        ("+,", -1234.5, "-1,234.5"),
+        ("+", 4725.0, "+4725"),
+        ("+", 1000.0, "+1000"),
+        ("+", -1234.5, "-1234.5"),
     ],
 )
 def test_default_format_matches_d3_for_floats(
     d3_format: str, value: float, expected: str
 ) -> None:
     assert format_number_with_config(d3_format, None, value) == expected
+
+
+# Output of the frontend's ``getNumberFormatter(shim)(1234.5678)`` for every
+# shim registered in ``superset-frontend/src/setup/setupFormatters.ts``.
+LEGACY_SHIM_EXPECTED: dict[str, str] = {
+    ",0": "1,234.5678",
+    "null": "1,234.5678",
+    "%": "123457%",
+    ".": "1234.5678",
+    ",f": "1,235",
+    ",r": "1,234.5678",
+    "0f": "1,235",
+    ",#": "1,234.5678",
+    "$,f": "$1,235",
+    "0%": "123457%",
+    "f": "1,235",
+    ",.": "1,234.5678",
+    ".1%f": "123456.8%",
+    "1%": "123457%",
+    "3%": "123457%",
+    ",%": "123,457%",
+    ".r": "1234.5678",
+    "$,.0": "$1,235",
+    "$,.1": "$1,234.6",
+    ",0s": "1,234.5678",
+    "%%%": "123457%",
+    ",0f": "1,235",
+    "+,%": "+123,457%",
+    "$f": "$1,235",
+    "+,": "+1,235",
+    ",2f": "1,234.5678",
+    ",g": "1,234.5678",
+    "int": "1,235",
+    ".0%f": "123456.8%",
+    "$,0": "$1,234.5678",
+    "$,0f": "$1,234.5678",
+    "$,.f": "$1,234.5678",
+}
+
+
+def test_legacy_shim_expectations_cover_every_shim() -> None:
+    assert set(LEGACY_SHIM_EXPECTED) == set(LEGACY_FORMAT_SHIMS)
+
+
+@pytest.mark.parametrize("d3_format,expected", list(LEGACY_SHIM_EXPECTED.items()))
+def test_legacy_shims_render_like_the_frontend(d3_format: str, expected: str) -> None:
+    assert format_number_with_config(d3_format, None, 1234.5678) == expected
+
+
+def test_legacy_shim_with_currency_renders_like_the_frontend() -> None:
+    currency = {"symbol": "USD", "symbolPosition": "prefix"}
+    assert format_number_with_config("+,", currency, 1234.5) == "$ +1,235"
 
 
 @pytest.mark.parametrize(
@@ -600,6 +655,11 @@ def test_is_valid_d3_format_accepts_valid_specifiers(value: str | None) -> None:
 
 @pytest.mark.parametrize("value", sorted(NAMED_NUMBER_FORMATS))
 def test_is_valid_d3_format_accepts_named_formats(value: str) -> None:
+    assert is_valid_d3_format(value) is True
+
+
+@pytest.mark.parametrize("value", sorted(LEGACY_FORMAT_SHIMS))
+def test_is_valid_d3_format_accepts_legacy_shims(value: str) -> None:
     assert is_valid_d3_format(value) is True
 
 
