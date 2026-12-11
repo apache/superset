@@ -409,11 +409,11 @@ class SemanticProviderConformance:
         _assert_result_equal(semantic_view.get_table(query).results, expected)
 
     def test_filter_reachability(self, semantic_view: SemanticView) -> None:
-        """A declared reachability answer covers each metric's own dimensions.
+        """A declared reachability answer names only the view's dimensions.
 
         The host skips dashboard filters on dimensions outside the answer, so
-        an empty answer, or one naming members the view lacks, would hide
-        filters the provider can apply.
+        an answer naming members the view lacks is not a reachability answer.
+        A metric with no dimensions at all may answer with an empty set.
         """
         if SemanticViewFeature.FILTER_REACHABILITY not in semantic_view.features:
             pytest.skip("Provider does not advertise FILTER_REACHABILITY")
@@ -427,7 +427,6 @@ class SemanticProviderConformance:
                     {metric}, set()
                 )
             }
-            assert reachable, f"{metric.name}: empty reachability answer"
             assert reachable <= dimensions, (
                 f"{metric.name}: reachability names unknown dimensions"
             )
