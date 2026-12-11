@@ -406,7 +406,7 @@ to see which columns are calculated.
 | `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
 | `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
 
-Chart and dashboard version lists fit within the default MCP response-size limit.
+Chart and dashboard version lists fit within the configured MCP response-size limit.
 `returned_count` tells you how many versions arrived; `truncated` is true when the
 byte budget cut the page or a version's change details. Use the returned
 `next_offset` as `offset` in the next call, keeping the same `page_size`, until

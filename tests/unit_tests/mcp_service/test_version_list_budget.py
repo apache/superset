@@ -118,6 +118,11 @@ async def test_large_history_is_bounded_and_continuable(
                 assert content["returned_count"] == len(content["versions"]) > 0
                 if max_bytes == DEFAULT_MAX_RESPONSE_BYTES:
                     assert len(content["versions"][0]["changes"]) == 10
+                # Dropped change details are always counted.
+                assert all(
+                    len(v["changes"]) + v["changes_omitted"] == 12
+                    for v in content["versions"]
+                )
                 seen.extend(v["version_number"] for v in content["versions"])
                 if not content["has_more"]:
                     assert content["next_offset"] is None

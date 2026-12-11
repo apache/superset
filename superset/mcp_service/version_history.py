@@ -333,7 +333,10 @@ def _page_byte_budget() -> int:
     """The configured response guard limit, less the envelope reserve."""
     from flask import current_app
 
-    config: dict[str, Any] = current_app.config.get("MCP_RESPONSE_SIZE_CONFIG", {})
+    config: Any = current_app.config.get("MCP_RESPONSE_SIZE_CONFIG")
+    if not isinstance(config, dict):
+        config = {}
+    max_bytes: int
     try:
         max_bytes = int(config.get("max_bytes", DEFAULT_MAX_RESPONSE_BYTES))
     except (TypeError, ValueError):
