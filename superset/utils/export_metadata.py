@@ -29,6 +29,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, TYPE_CHECKING, TypedDict
 
+from flask import current_app
 from flask_babel import gettext as _
 
 from superset.utils.core import FilterOperator, get_column_name
@@ -183,8 +184,20 @@ def format_time_range(
     )
 
     try:
+        resolved_extras = {
+            key: value for key, value in (extras or {}).items() if value is not None
+        }
+        default_anchors = {
+            "relative_start": current_app.config["DEFAULT_RELATIVE_START_TIME"],
+            "relative_end": current_app.config["DEFAULT_RELATIVE_END_TIME"],
+        }
+        today = datetime.now().date().isoformat()
+        for bound, default in default_anchors.items():
+            anchor = resolved_extras.get(bound, default)
+            if anchor in (None, "today"):
+                resolved_extras[bound] = today
         since, until = get_since_until_from_time_range(
-            time_range=time_range, time_shift=time_shift, extras=extras
+            time_range=time_range, time_shift=time_shift, extras=resolved_extras
         )
     except Exception:  # pylint: disable=broad-except
         # An unparseable range still ran through the query's own handling;
