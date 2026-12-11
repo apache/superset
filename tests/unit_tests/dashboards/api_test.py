@@ -411,3 +411,65 @@ def test_export_status_is_never_cached(
 
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
+
+
+def test_get_etag_tracks_the_callers_chart_access(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    import gzip
+
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    Dashboard.metadata.create_all(db.session.get_bind())
+    dashboard = Dashboard(
+        dashboard_title="etag",
+        json_metadata="{}",
+        position_json="{}",
+        css="x" * 1000,
+        slices=[
+            Slice(slice_name=name, viz_type="table", datasource_type="table")
+            for name in ("chart A", "chart B")
+        ],
+    )
+    db.session.add(dashboard)
+    db.session.flush()
+
+    accessible = {"chart A"}
+    mocker.patch.object(security_manager, "is_admin", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    mocker.patch.object(
+        security_manager, "has_promiscuous_dashboard_access", return_value=False
+    )
+    mocker.patch.object(
+        security_manager,
+        "can_access_chart",
+        side_effect=lambda chart: chart.slice_name in accessible,
+    )
+    mocker.patch("superset.dashboards.api.current_entity_etag_uuid", return_value="v1")
+
+    def get(etag: str | None = None) -> Any:
+        headers = {"Accept-Encoding": "gzip"}
+        if etag:
+            headers["If-None-Match"] = etag
+        return client.get(f"/api/v1/dashboard/{dashboard.id}", headers=headers)
+
+    first = get()
+    assert first.status_code == 200
+    assert json.loads(gzip.decompress(first.data))["result"]["charts"] == ["chart A"]
+    etag = first.headers["ETag"]
+
+    assert get(etag).status_code == 304
+
+    accessible.add("chart B")
+    after_grant = get(etag)
+
+    assert after_grant.status_code == 200
+    assert after_grant.headers["ETag"] != etag
+    assert json.loads(gzip.decompress(after_grant.data))["result"]["charts"] == [
+        "chart A",
+        "chart B",
+    ]

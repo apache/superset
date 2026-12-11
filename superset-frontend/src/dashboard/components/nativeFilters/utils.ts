@@ -17,6 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
+import { isAutoSelectSingleValueEnabled } from 'src/filters/components/Select/autoSelect';
 import {
   AdhocFilter,
   getSemanticSelectionSources,
@@ -80,14 +81,27 @@ export const hasDefaultToResolve = (filter: Filters[string] | undefined) => {
   );
 };
 
-// The value a parent change stages on a dependent while it re-initializes.
-// Only a defaultToFirstItem filter stages `undefined`, which its own init
-// effect reads as "not initialized yet" and seeds from the first option of
-// the new scope; everything else stages the cleared value.
-export const getCascadeStagedValue = (filter: Filters[string] | undefined) =>
-  filter?.controlValues?.defaultToFirstItem
-    ? undefined
-    : getClearedValue(filter?.filterType);
+// What a parent change stages on a dependent's filter state while it
+// re-initializes. A defaultToFirstItem or auto-select filter stages
+// `undefined` and stays pending: its own plugin reads that as "not initialized
+// yet" and resolves it against the newly scoped options. Everything else
+// stages the cleared value, so whatever the latch does not reach is left
+// saying "empty".
+export const getCascadeStagedState = (filter: Filters[string] | undefined) => {
+  const awaitsAutoSelect = isAutoSelectSingleValueEnabled(
+    filter?.filterType,
+    filter?.controlValues,
+  );
+  const pending =
+    !!filter?.controlValues?.defaultToFirstItem || awaitsAutoSelect;
+  return {
+    value: pending ? undefined : getClearedValue(filter?.filterType),
+    // The plugin of a pending auto-select child still reads this marker to
+    // tell the viewer an automatic pick was cleared.
+    ...(awaitsAutoSelect ? {} : { autoSelected: undefined }),
+    autoSelectPending: awaitsAutoSelect || undefined,
+  };
+};
 
 // A Markdown link applies native filters straight to the applied state, with
 // no Apply step. It announces the dependents it cleared here, so FilterBar,

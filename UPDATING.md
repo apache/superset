@@ -24,6 +24,35 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Chart-data responses (`/api/v1/chart/data`, `/datasource/samples`,
+  `POST /api/v1/datasource/<type>/<id>/query` and the legacy `/api/v1/query/`)
+  include the generated SQL under `query` only when the requesting role has
+  the `can view query on Dashboard` permission. This was previously enforced
+  for embedded guest tokens only; it now applies to every role, including
+  Public. Admin, Alpha and Gamma hold the permission by default, as does a
+  Public role copied from Gamma through `PUBLIC_ROLE_LIKE = "Gamma"`, so they
+  see no change. Custom roles, and a Public role assembled by hand with
+  `PUBLIC_ROLE_LIKE` unset, that lack the permission receive chart data
+  without the SQL, and "View query" in Explore comes back empty for them
+  ("Run in SQL Lab" reports that no SQL query was found). To keep the
+  previous behavior for such a role, grant it `can view query on Dashboard`.
+- The built-in Public role (`PUBLIC_ROLE_LIKE = "Public"`) does not carry
+  `can view query on Dashboard`, so anonymous viewers no longer receive the
+  generated SQL. Granting the permission to that role by hand does not last:
+  `superset init` resets the built-in Public role to its defaults and removes
+  it. To keep the SQL for anonymous viewers, create a custom role with the
+  Public role's permissions plus `can view query on Dashboard` and set
+  `PUBLIC_ROLE_LIKE` to that role's name. `superset init` then copies the
+  custom role onto Public (keeping dataset grants already on Public) instead
+  of resetting it; permissions added to the built-in Public defaults in later
+  releases need to be added to the custom role by hand.
+- Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
+  `query_context` clears its saved query context. Send a context for the new
+  datasource in the same request, or re-save the chart in Explore before using
+  saved chart-data requests or reports. Concurrent updates that change the
+  datasource after validation are rejected with "Chart changed; reload before
+  retrying." Reload the chart before retrying the save.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied
@@ -583,6 +612,20 @@ assists people when migrating to a new version.
   not show the OAuth2 or embedded credential sections; and turning off **Impersonate
   logged in user** moves embedded viewers, and logged-in users, onto the base account.
 
+- **Chart-sourced annotation layers follow the host chart's time range and
+  time grain.** On an Event, Interval or Time Series annotation layer that
+  reads another chart, **Override time range** and **Override time grain** now
+  take effect: the source chart's query is run with the host chart's time
+  range (including a dashboard time range filter) or time grain. These
+  checkboxes previously had no effect on charts with a generic x-axis, and
+  **Override time range** is checked by default when a source chart is picked,
+  so existing layers that relied on the source chart's own saved time range
+  will start showing only the annotations inside the host's range (an
+  Interval layer keeps every interval that overlaps it). Uncheck
+  **Override time range** or **Override time grain** on the layer to keep the
+  source chart's own settings. Explicit `overrides` values sent through the
+  chart data API (for example `{"time_range": "Last year"}`) are also applied.
+
 - Aborting or timing out an async chart-data query on Impala now cancels the
   statement that is running. The cancel used to target the `USE <database>`
   operation the driver runs when it opens a cursor, so the query ran to
@@ -647,6 +690,12 @@ assists people when migrating to a new version.
   year and each year ended with a 1–2 day stub week. Existing Week-grain charts
   on these engines will regroup, and cached results may show the old buckets
   until they expire.
+
+- The `Week` time grain for Teradata now uses `TRUNC(..., 'IW')`, so weeks
+  always start on Monday, as they do for Oracle and Impala above. Previously
+  `'WW'` aligned weeks to the weekday of January 1. Existing Week-grain charts
+  on Teradata will regroup, and cached results may show the old buckets until
+  they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1823,6 +1872,14 @@ grain now shifts the first day of the week to Monday as part of this change.
 IBM Db2 for i inherits its engine spec from Db2 but does not support the DATE_TRUNC
 scalar function, so it will use the previous arithmetic expressions defined for Db2.
 Its `WEEK` time grain now uses `DAYOFWEEK_ISO` to align with the Db2 change.
+
+### IBM Db2 for i Week, Month, Quarter and Year grains on TIMESTAMP columns
+The `Week`, `Month`, `Quarter` and `Year` time grains for IBM Db2 for i now start
+from `DATE(col)`. Subtracting labeled durations from a `TIMESTAMP` keeps its time
+of day, so these grains used to leave rows of the same period in separate buckets.
+They now return the first day of the period as a `DATE`, like the `Day` grain.
+Existing charts using these grains on `TIMESTAMP` columns will regroup, and cached
+results may show the old buckets until they expire.
 
 ### Scheduled rendered reports fail closed after capture rejection
 

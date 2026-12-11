@@ -48,7 +48,7 @@ import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDrop
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
 import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
 import {
-  getCascadeStagedValue,
+  getCascadeStagedState,
   isCascadeExempt,
   requestCascadeReinit,
   withNativeFilterProvenance,
@@ -526,7 +526,7 @@ function Markdown({
               ...appliedDataMask[childId].filterState,
               // extractLabel prefers a label over the value.
               label: undefined,
-              value: getCascadeStagedValue(child),
+              ...getCascadeStagedState(child),
             },
           }),
         );
