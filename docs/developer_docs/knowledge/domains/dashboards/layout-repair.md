@@ -57,8 +57,6 @@ The two differ on a detached `CHART` without a usable `chartId`. The frontend re
 
 ## Rationale
 
-Superset renders only what hangs off `ROOT_ID`, so a detached component is invisible. It still stays in `position_json`, where code that walks every entry can find it. A detached subtree that holds a cycle crashed the filter scope modal with "Maximum call stack size exceeded" ([#44303](https://github.com/apache/superset/pull/44303)). The frontend repair handles a stored layout that still holds a detached subtree. The backend repair keeps a dashboard update from storing one.
-
-Reattaching keeps what a detached component owns. A chart keeps its layout id, its `chart_configuration` entry, and its dashboard membership. Markdown and header text exist only in `position_json`, so dropping them would lose the text.
+The docstring of `remove_unreachable_components` says why a detached component is removed, naming the filter scope modal crash that [#44303](https://github.com/apache/superset/pull/44303) fixed, and why charts, markdown, and headers are reattached instead of dropped. The frontend repair handles a stored layout that already holds a detached subtree, and the backend repair keeps a dashboard update from storing one.
 
 The two implementations must stay in step. The comment on the backend `RESERVED_IDS` says it mirrors the frontend set. `layout_test.py` and `removeUnreachableComponents.test.ts` cover most of the same cases. Only `layout_test.py` tests how reattached components wrap into rows by width and a child id that has no entry, and neither file tests a `CHART` whose `chartId` is `null`. A change to the rules in one file needs the same change in the other.

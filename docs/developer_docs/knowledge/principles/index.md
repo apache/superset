@@ -43,7 +43,7 @@ Adding a principle, changing what one means, or moving any page to or from `stat
 
 A principle becomes `accepted` through the project's existing decision process. A principle that turns behavior the code already has into a rule needs lazy consensus on dev@: the thread stays open for at least 72 hours with no unresolved objection. A principle that the code does not follow yet, or that changes direction, needs a SIP. These pages record the acceptance; they do not grant it.
 
-A change to a principle, or to the status of any page, goes in its own pull request, never in one with a code change. A committer reviews it. Editorial changes, such as typos, links, and refreshed evidence, need no discussion.
+A change to a principle, or to the status of any page, goes in its own pull request, never in one with a code change. A committer other than the author reviews it. Editorial changes, such as typos, links, and refreshed evidence, need no discussion.
 
 An agent does not add or change a principle, or change a page's status, on its own inside another task. It may draft one when a person asks. That person opens the discussion, owns the pull request, and answers for its content.
 
