@@ -1,0 +1,259 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+/**
+ * @fileoverview Superset's default number format for the numbers an ECharts
+ * option would otherwise print raw (`3919615.659999997`): series labels,
+ * tooltips and value-axis labels. A JSON option cannot carry the formatter
+ * functions this takes, so they are added here, at render time. A formatter
+ * the option sets itself wins, except that an ECharts template string's
+ * `{c}` (or an axis template's `{value}`) only places the value, so it gets
+ * the default format too.
+ */
+import { isPlainObject } from 'lodash-es';
+import { getNumberFormatter } from '@superset-ui/core';
+
+type Option = Record<string, unknown>;
+type Params = Record<string, unknown>;
+
+/** A number in Superset's default format; anything else as text. */
+export function formatNumberValue(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return getNumberFormatter()(value);
+  }
+  if (value === null || value === undefined || value === '') return '-';
+  return String(value);
+}
+
+const formatValue = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(item =>
+        typeof item === 'number' ? formatNumberValue(item) : item,
+      )
+    : typeof value === 'number'
+      ? formatNumberValue(value)
+      : value;
+
+const tooltipValue = (value: unknown): string | string[] =>
+  Array.isArray(value)
+    ? value.map(formatNumberValue)
+    : formatNumberValue(value);
+
+// ECharts' `{a}`..`{e}` name the params' `$vars` in order; `{c1}` reads the
+// second item of an axis tooltip.
+const TEMPLATE_ALIASES = 'abcde';
+const TEMPLATE_VAR = /\{([a-e])(\d*)\}/g;
+const DEFAULT_VARS = ['seriesName', 'name', 'value'];
+const VALUE_PLACEHOLDER = /\{c\d*\}/;
+
+/**
+ * An ECharts template string as the function ECharts would otherwise run it
+ * as, with the values formatted. Templates reading a dimension (`{@name}`)
+ * are left alone: only ECharts can resolve those. Tooltips are rich text
+ * (see `resolveOption`), so nothing is HTML-escaped.
+ */
+function valueTemplate(
+  template: unknown,
+): ((params: unknown) => string) | undefined {
+  if (
+    typeof template !== 'string' ||
+    !VALUE_PLACEHOLDER.test(template) ||
+    template.includes('{@')
+  ) {
+    return undefined;
+  }
+  const source: string = template;
+  return (params: unknown) => {
+    const list = (Array.isArray(params) ? params : [params]).filter(
+      isPlainObject,
+    ) as Params[];
+    if (list.length === 0) return '';
+    const vars = Array.isArray(list[0].$vars)
+      ? (list[0].$vars as string[])
+      : DEFAULT_VARS;
+    return source.replace(
+      TEMPLATE_VAR,
+      (match, alias: string, index: string) => {
+        const name = vars[TEMPLATE_ALIASES.indexOf(alias)];
+        const item = list[index === '' ? 0 : Number(index)];
+        if (!name || !item) return match;
+        const raw = item[name];
+        const value = name === 'value' ? formatValue(raw) : raw;
+        return value === null || value === undefined ? '' : String(value);
+      },
+    );
+  };
+}
+
+// Types whose label, unset, shows the data value; others (pie, treemap...)
+// show the name.
+const VALUE_LABEL_TYPES = new Set([
+  'bar',
+  'line',
+  'scatter',
+  'effectScatter',
+  'pictorialBar',
+]);
+
+const isScalarDatum = (datum: unknown): boolean =>
+  datum === null ||
+  datum === undefined ||
+  datum === '-' ||
+  typeof datum === 'number' ||
+  (isPlainObject(datum) &&
+    ((datum as Params).value === undefined ||
+      (datum as Params).value === null ||
+      typeof (datum as Params).value === 'number'));
+
+// Only one number per item, so the label's value is that number. Array items
+// and datasets label one of several dimensions, chosen by ECharts.
+const labelsScalarValues = (series: Option): boolean =>
+  typeof series.type === 'string' &&
+  VALUE_LABEL_TYPES.has(series.type) &&
+  series.encode === undefined &&
+  Array.isArray(series.data) &&
+  series.data.every(isScalarDatum);
+
+const labelDefault = (params: unknown): string =>
+  formatNumberValue(isPlainObject(params) ? (params as Params).value : params);
+
+function withLabelFormat(label: unknown, valueLabel: boolean): unknown {
+  if (label !== undefined && !isPlainObject(label)) return label;
+  const record = (label ?? {}) as Option;
+  if (record.formatter === undefined) {
+    return valueLabel ? { ...record, formatter: labelDefault } : label;
+  }
+  const formatter = valueTemplate(record.formatter);
+  return formatter ? { ...record, formatter } : label;
+}
+
+function withTooltipFormat(tooltip: unknown, templates: boolean): unknown {
+  if (!isPlainObject(tooltip)) return tooltip;
+  const record = tooltip as Option;
+  if (record.formatter === undefined) {
+    return record.valueFormatter === undefined
+      ? { ...record, valueFormatter: tooltipValue }
+      : tooltip;
+  }
+  const formatter = templates ? valueTemplate(record.formatter) : undefined;
+  return formatter ? { ...record, formatter } : tooltip;
+}
+
+function withSeriesFormat(item: unknown, templates: boolean): unknown {
+  if (!isPlainObject(item)) return item;
+  const series = item as Option;
+  const next: Option = { ...series };
+  const label = withLabelFormat(series.label, labelsScalarValues(series));
+  if (label !== undefined) next.label = label;
+  if (isPlainObject(series.upperLabel)) {
+    next.upperLabel = withLabelFormat(series.upperLabel, false);
+  }
+  if (isPlainObject(series.emphasis)) {
+    const emphasis = series.emphasis as Option;
+    if (isPlainObject(emphasis.label)) {
+      next.emphasis = {
+        ...emphasis,
+        label: withLabelFormat(emphasis.label, false),
+      };
+    }
+  }
+  // A series' tooltip settings layer over the root's, which already carries
+  // the default `valueFormatter`; only its own template needs formatting.
+  if (isPlainObject(series.tooltip)) {
+    const tooltip = series.tooltip as Option;
+    const formatter = templates ? valueTemplate(tooltip.formatter) : undefined;
+    if (formatter) next.tooltip = { ...tooltip, formatter };
+  }
+  return next;
+}
+
+const axisLabelDefault = (value: unknown): string => formatNumberValue(value);
+
+function withAxisFormat(axis: unknown, defaultType: string): unknown {
+  if (!isPlainObject(axis)) return axis;
+  const record = axis as Option;
+  const type = record.type ?? defaultType;
+  if (type !== 'value' && type !== 'log') return axis;
+  const axisLabel = isPlainObject(record.axisLabel)
+    ? (record.axisLabel as Option)
+    : {};
+  const { formatter } = axisLabel;
+  if (formatter === undefined) {
+    return {
+      ...record,
+      axisLabel: { ...axisLabel, formatter: axisLabelDefault },
+    };
+  }
+  if (typeof formatter === 'string' && formatter.includes('{value}')) {
+    return {
+      ...record,
+      axisLabel: {
+        ...axisLabel,
+        formatter: (value: unknown) =>
+          formatter.replace(/\{value\}/g, formatNumberValue(value)),
+      },
+    };
+  }
+  return axis;
+}
+
+const mapOneOrMany = (
+  value: unknown,
+  apply: (item: unknown) => unknown,
+): unknown => (Array.isArray(value) ? value.map(apply) : apply(value));
+
+const hasTimeAxis = (option: Option): boolean =>
+  ['xAxis', 'yAxis', 'singleAxis'].some(key => {
+    const axes = option[key];
+    return (Array.isArray(axes) ? axes : [axes]).some(
+      axis => isPlainObject(axis) && (axis as Option).type === 'time',
+    );
+  });
+
+/**
+ * `option` with Superset's default number format on every series label,
+ * tooltip and value-axis label that has no formatter of its own.
+ */
+export function withNumberFormats(option: Option): Option {
+  // On a time axis ECharts fills a tooltip template's date tokens before
+  // its `{c}`; a function standing in for the template can't.
+  const tooltipTemplates = !hasTimeAxis(option);
+  const next: Option = { ...option };
+  if (option.tooltip !== undefined) {
+    next.tooltip = mapOneOrMany(option.tooltip, tooltip =>
+      withTooltipFormat(tooltip, tooltipTemplates),
+    );
+  }
+  if (option.series !== undefined) {
+    next.series = mapOneOrMany(option.series, series =>
+      withSeriesFormat(series, tooltipTemplates),
+    );
+  }
+  if (option.xAxis !== undefined) {
+    next.xAxis = mapOneOrMany(option.xAxis, axis =>
+      withAxisFormat(axis, 'category'),
+    );
+  }
+  if (option.yAxis !== undefined) {
+    next.yAxis = mapOneOrMany(option.yAxis, axis =>
+      withAxisFormat(axis, 'value'),
+    );
+  }
+  return next;
+}

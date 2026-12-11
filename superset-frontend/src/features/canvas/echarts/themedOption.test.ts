@@ -106,6 +106,8 @@ test('colors labels outside shapes with the theme text color', () => {
     {
       type: 'pie',
       label: { show: true, color: '#eee', textBorderColor: '#141414' },
+      radius: '60%',
+      center: ['50%', '56%'],
     },
   ]);
 });
@@ -126,4 +128,37 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
     fontFamily: 'Inter',
     fontSize: 14,
   });
+});
+
+test('defaults to a scrolling legend', () => {
+  expect(themedOption({}, theme, []).legend).toMatchObject({ type: 'scroll' });
+  expect(
+    themedOption({ legend: { type: 'plain' } }, theme, []).legend,
+  ).toMatchObject({ type: 'plain' });
+});
+
+test('moves a pie away from its legend unless the option places it', () => {
+  const pie = (legend: Record<string, unknown>, series = {}) =>
+    (
+      themedOption({ legend, series: [{ type: 'pie', ...series }] }, theme, [])
+        .series as Record<string, unknown>[]
+    )[0];
+
+  expect(pie({})).toMatchObject({ radius: '60%', center: ['50%', '56%'] });
+  expect(pie({ top: 'bottom' })).toMatchObject({ center: ['50%', '44%'] });
+  expect(pie({ orient: 'vertical', left: 'left' })).toMatchObject({
+    center: ['58%', '50%'],
+  });
+  expect(pie({ top: 'middle', left: 'right' })).toMatchObject({
+    center: ['42%', '50%'],
+  });
+  expect(pie({ show: false })).not.toHaveProperty('center');
+  expect(pie({}, { radius: ['40%', '70%'] })).toMatchObject({
+    radius: ['40%', '70%'],
+  });
+  expect(pie({}, { radius: ['40%', '70%'] })).not.toHaveProperty('center');
+  expect(pie({}, { center: ['30%', '50%'] })).toMatchObject({
+    center: ['30%', '50%'],
+  });
+  expect(pie({}, { center: ['30%', '50%'] })).not.toHaveProperty('radius');
 });
