@@ -180,8 +180,10 @@ class HiveEngineSpec(PrestoEngineSpec):
         TimeGrain.MONTH: "from_unixtime(unix_timestamp({col}), 'yyyy-MM-01 00:00:00')",
         TimeGrain.QUARTER: "date_format(add_months(trunc({col}, 'MM'), -(month({col})-1)%3), 'yyyy-MM-dd 00:00:00')",  # noqa: E501
         TimeGrain.YEAR: "from_unixtime(unix_timestamp({col}), 'yyyy-01-01 00:00:00')",
-        TimeGrain.WEEK_ENDING_SATURDAY: "date_format(date_add({col}, INT(6-from_unixtime(unix_timestamp({col}), 'u'))), 'yyyy-MM-dd 00:00:00')",  # noqa: E501
-        TimeGrain.WEEK_STARTING_SUNDAY: "date_format(date_add({col}, -INT(from_unixtime(unix_timestamp({col}), 'u'))), 'yyyy-MM-dd 00:00:00')",  # noqa: E501
+        # 'u' is the ISO day of week (Monday=1 ... Sunday=7); pmod(..., 7) makes
+        # Sunday 0 so that it starts its own week rather than closing the last one
+        TimeGrain.WEEK_ENDING_SATURDAY: "date_format(date_add({col}, 6-pmod(INT(from_unixtime(unix_timestamp({col}), 'u')), 7)), 'yyyy-MM-dd 00:00:00')",  # noqa: E501
+        TimeGrain.WEEK_STARTING_SUNDAY: "date_format(date_add({col}, -pmod(INT(from_unixtime(unix_timestamp({col}), 'u')), 7)), 'yyyy-MM-dd 00:00:00')",  # noqa: E501
     }
 
     # Scoping regex at class level to avoid recompiling

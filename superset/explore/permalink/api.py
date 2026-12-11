@@ -32,7 +32,10 @@ from superset.commands.explore.permalink.create import CreateExplorePermalinkCom
 from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
 from superset.exceptions import SupersetSecurityException, SupersetTemplateException
-from superset.explore.permalink.exceptions import ExplorePermalinkInvalidStateError
+from superset.explore.permalink.exceptions import (
+    ExplorePermalinkInvalidStateError,
+    ExplorePermalinkNotFoundError,
+)
 from superset.explore.permalink.schemas import ExplorePermalinkStateSchema
 from superset.extensions import event_logger
 from superset.key_value.exceptions import KeyValueAccessDeniedError
@@ -170,7 +173,11 @@ class ExplorePermalinkRestApi(BaseSupersetApi):
             SupersetSecurityException,
         ) as ex:
             return self.response(403, message=str(ex))
-        except (ChartNotFoundError, DatasetNotFoundError) as ex:
+        except (
+            ChartNotFoundError,
+            DatasetNotFoundError,
+            ExplorePermalinkNotFoundError,
+        ) as ex:
             return self.response(404, message=str(ex))
         except (SupersetTemplateException, SemanticLayersDisabledError) as ex:
             return self.response(ex.status, message=str(ex))
