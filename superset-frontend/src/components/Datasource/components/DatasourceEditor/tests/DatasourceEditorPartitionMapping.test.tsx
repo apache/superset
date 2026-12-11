@@ -173,7 +173,10 @@ const renderEditor = async (props: DatasourceEditorProps) => {
     { common: { currencies: ['USD', 'GBP', 'EUR'] } },
     reducerIndex,
   );
-  render(<DatasourceEditor {...props} />, { store, useRouter: true });
+  const { unmount } = render(<DatasourceEditor {...props} />, {
+    store,
+    useRouter: true,
+  });
   await dismissDatasourceWarning();
   await userEvent.click(await screen.findByTestId('collection-tab-Columns'));
   await screen.findByTestId('default-column-settings');
@@ -182,7 +185,7 @@ const renderEditor = async (props: DatasourceEditorProps) => {
       .messageToasts;
   const toast = (text: string) =>
     toasts().find(candidate => candidate.text === text);
-  return { store, toasts, toast };
+  return { store, toasts, toast, unmount };
 };
 
 const card = () => screen.getByTestId('partition-filter');
@@ -300,6 +303,19 @@ test('remove clears everything, and Undo restores exactly what was there', async
   expect(conversions(lastSavedColumns(props))).toEqual({
     state: ['lower(:value)', false],
   });
+});
+
+test('the Undo toast goes away with the editor', async () => {
+  // After Save or Cancel there is no editor state left for Undo to restore.
+  const props = configuredProps();
+  const { toast, toasts, unmount } = await renderEditor(props);
+
+  await userEvent.click(screen.getByTestId('partition-filter-remove'));
+  expect(toast('Partition filter removed.')).toBeDefined();
+
+  unmount();
+
+  expect(toasts()).toHaveLength(0);
 });
 
 test('remove never falls back to the default datetime column', async () => {

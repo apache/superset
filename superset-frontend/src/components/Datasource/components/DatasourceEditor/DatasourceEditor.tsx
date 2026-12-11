@@ -52,6 +52,7 @@ import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
 import withToasts, {
   type ToastProps,
 } from 'src/components/MessageToasts/withToasts';
+import { removeToast } from 'src/components/MessageToasts/actions';
 import CurrencyControl from 'src/explore/components/controls/CurrencyControl';
 import {
   Badge,
@@ -1070,6 +1071,7 @@ const mapDispatchToProps = (
     dispatch(
       formatQuery(sql, options),
     ) as unknown as Promise<FormatQueryResponse>,
+  removeToast: (id: string) => dispatch(removeToast(id)),
 });
 
 const mapStateToProps = (state: RootState) => ({
@@ -1092,6 +1094,7 @@ function DatasourceEditor({
   runQuery,
   resetQuery,
   formatQuery: formatQueryAction,
+  removeToast: dismissToast,
 }: DatasourceEditorProps) {
   const theme = useTheme();
   const isComponentMounted = useRef(false);
@@ -1393,6 +1396,14 @@ function DatasourceEditor({
     [],
   );
 
+  // Undo and Keep act on this editor's state, so their toasts go when it does:
+  // after Save or Cancel they could only do nothing.
+  const actionToasts = useRef<string[]>([]);
+  useEffect(
+    () => () => actionToasts.current.forEach(id => dismissToast(id)),
+    [dismissToast],
+  );
+
   // The partition filter card, which the table's tags and row-expand links
   // scroll up to and outline for a moment.
   const partitionCardRef = useRef<HTMLDivElement>(null);
@@ -1556,7 +1567,7 @@ function DatasourceEditor({
     }));
     setDatabaseColumns(prev => removePartitionFilter(prev));
     setCalculatedColumns(prev => removePartitionFilter(prev));
-    addSuccessToast(t('Partition filter removed.'), {
+    const removed = addSuccessToast(t('Partition filter removed.'), {
       action: {
         label: t('Undo'),
         onClick: () => {
@@ -1570,6 +1581,7 @@ function DatasourceEditor({
         },
       },
     });
+    if (removed?.payload) actionToasts.current.push(removed.payload.id);
   }, [addSuccessToast, calculatedColumns, databaseColumns, datasource]);
 
   const handlePartitionColumnChange = useCallback(
@@ -1621,7 +1633,7 @@ function DatasourceEditor({
       if (!previous) {
         return;
       }
-      addInfoToast(
+      const changed = addInfoToast(
         t(
           'Default datetime column changed, so the partition filter now uses %(column)s.',
           { column: value },
@@ -1639,6 +1651,7 @@ function DatasourceEditor({
           },
         },
       );
+      if (changed?.payload) actionToasts.current.push(changed.payload.id);
     },
     [addInfoToast, currentConversion, datasource, moveConversionTo],
   );
