@@ -1609,3 +1609,104 @@ def test_preview_refuses_a_templated_partition_column(
     assert result["reason"] == "validation"
     assert "Jinja" in result["error"]
     probe.assert_not_called()
+
+
+def test_a_range_preview_returns_both_bounds_from_one_probe(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """
+    The editor's example line shows a time range, which the query path mirrors
+    as two bounds resolved in a single probe. One request carries both, so the
+    example costs one unit of the preview budget, and the predicate is the one
+    the chart emits: a non-strict upper bound and the NULL partition.
+    """
+    with patch(PROBE, return_value=[1767225600, 1769904000]) as probe:
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json["result"] == {
+        "data_validation": {"status": "not_checked"},
+        "valid": True,
+        "sample_input": (
+            "event_time >= '2026-01-01 00:00:00' AND event_time < '2026-02-01 00:00:00'"
+        ),
+        "emitted_predicate": (
+            "dt_epoch >= 1767225600 AND dt_epoch <= 1769904000 OR dt_epoch IS NULL"
+        ),
+    }
+    probe.assert_called_once()
+    assert len(probe.call_args.args[4]) == 2
+
+
+def test_a_range_preview_is_refused_without_order_preservation(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """A time range does not mirror unless the transform keeps order."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": False,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "operator"
+    assert result["sample_input"].endswith("event_time < '2026-02-01 00:00:00'")
+
+
+@pytest.mark.parametrize(
+    "range_end", ["02/01/2026", "2026-02-01T00:00:00+01:00", "next month"]
+)
+def test_a_range_preview_declines_a_bound_it_cannot_read(
+    client: Any, full_api_access: None, dataset: Any, range_end: str
+) -> None:
+    """Only offset-free ISO 8601 bounds, the shape a chart's time range has."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value)",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": range_end,
+                "is_monotonic": True,
+            },
+        )
+
+    result = response.json["result"]
+    assert result["valid"] is False
+    assert result["reason"] == "validation"
+
+
+def test_a_range_preview_still_validates_the_transform_first(
+    client: Any, full_api_access: None, dataset: Any
+) -> None:
+    """Range mode skips nothing the single-operator preview checks first."""
+    with patch(PROBE, side_effect=AssertionError("probe must not run")):
+        response = client.post(
+            f"/api/v1/dataset/{dataset.id}/partition_mapping/preview/",
+            json={
+                "mapped_column": "event_time",
+                "value_transform": "unix_timestamp(:value",
+                "sample_values": ["2026-01-01 00:00:00"],
+                "range_end": "2026-02-01 00:00:00",
+                "is_monotonic": True,
+            },
+        )
+
+    assert response.json["result"]["reason"] == "parse"

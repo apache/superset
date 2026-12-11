@@ -2389,6 +2389,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             operator=FilterOperator(payload["operator"]),
             is_monotonic=payload["is_monotonic"],
             partition_column=payload["partition_column"],
+            range_end=payload["range_end"],
         )
         result["data_validation"] = {"status": "not_checked"}
         if keys := payload["validation_partition_values"]:

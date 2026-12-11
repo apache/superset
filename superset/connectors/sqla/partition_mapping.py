@@ -3647,7 +3647,7 @@ def _preview_declined_before_validation(
     return None
 
 
-def preview_partition_mapping(  # pylint: disable=too-many-return-statements
+def preview_partition_mapping(  # noqa: C901  # pylint: disable=too-many-return-statements
     datasource: SqlaTable,
     *,
     mapped_column: str,
@@ -3656,9 +3656,15 @@ def preview_partition_mapping(  # pylint: disable=too-many-return-statements
     operator: FilterOperator = FilterOperator.EQUALS,
     is_monotonic: bool = False,
     partition_column: str | None = None,
+    range_end: str | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate a candidate mapping and describe the predicate it would emit.
+
+    With ``range_end``, the preview is of a time range from ``sample_values[0]``
+    to ``range_end`` instead of one ``operator``: both bounds are resolved the
+    way a chart's time range resolves them, in one probe and one request, and
+    the predicate is the pair the query would carry.
 
     Shares the evaluator -- and therefore the probe cache -- with the query
     path, so preview and runtime cannot drift and a previewed transform warms
@@ -3753,6 +3759,15 @@ def preview_partition_mapping(  # pylint: disable=too-many-return-statements
             columns_by_name[mapped_column], datasource.database.db_engine_spec
         ),
     )
+    if range_end is not None:
+        return _preview_range(
+            datasource,
+            mapping,
+            columns_by_name[mapped_column],
+            sample_values[0],
+            range_end,
+        )
+
     sample_input = _render_sample_input(
         datasource, mapped_column, operator, sample_values
     )
@@ -3846,14 +3861,78 @@ def _preview_probe(
         datasource,
         mapping,
         mapped_col,
-        operator,
-        datasource.mirror_probe_request(
-            operator,
-            range_input if range_input is not None else probe_input,
-            mapped_col,
-        ),
+        [
+            (
+                operator,
+                datasource.mirror_probe_request(
+                    operator,
+                    range_input if range_input is not None else probe_input,
+                    mapped_col,
+                ),
+            )
+        ],
         sample_input,
     )
+
+
+def _preview_range(
+    datasource: SqlaTable,
+    mapping: PartitionMapping,
+    mapped_col: "TableColumn",
+    start: str,
+    end: str,
+) -> dict[str, Any]:
+    """
+    Preview a time range from ``start`` to ``end`` on the mapped column.
+
+    The bounds go through `_collect_partition_mirror_range`, the step a chart's
+    time range takes -- dataset timezone, rounding outward and the column's
+    stored representation included -- so the predicate shown is the one the
+    query carries, its non-strict upper bound and the NULL partition with it.
+    """
+    # Imported here: `superset.models.helpers` imports this module.
+    from superset.models.helpers import (  # pylint: disable=import-outside-toplevel
+        _instant_from_filter_value,
+    )
+
+    sample_input = " AND ".join(
+        [
+            _render_sample_input(
+                datasource,
+                mapped_col.column_name,
+                FilterOperator.GREATER_THAN_OR_EQUALS,
+                [start],
+            ),
+            _render_sample_input(
+                datasource, mapped_col.column_name, FilterOperator.LESS_THAN, [end]
+            ),
+        ]
+    )
+    if not mapped_col.is_dttm or not mapping.mirrors(FilterOperator.TEMPORAL_RANGE):
+        return {
+            "valid": False,
+            "reason": "operator",
+            "sample_input": sample_input,
+            "error": _(
+                "A time range is only mirrored from a temporal column through "
+                "a transform that preserves ordering."
+            ),
+        }
+    bounds = [_instant_from_filter_value(start), _instant_from_filter_value(end)]
+    if any(bound is None or bound.tzinfo is not None for bound in bounds):
+        return {
+            "valid": False,
+            "reason": "validation",
+            "sample_input": sample_input,
+            "error": _(
+                "Range bounds have to be ISO 8601 date-times without a UTC offset."
+            ),
+        }
+    requests: list[tuple[FilterOperator, Any]] = []
+    datasource._collect_partition_mirror_range(  # noqa: SLF001
+        mapping, requests, mapped_col.column_name, bounds[0], bounds[1]
+    )
+    return _preview_probe_value(datasource, mapping, mapped_col, requests, sample_input)
 
 
 def _as_range_bound(
@@ -3884,12 +3963,22 @@ def _preview_probe_value(  # noqa: C901
     datasource: SqlaTable,
     mapping: PartitionMapping,
     mapped_col: "TableColumn",
-    operator: FilterOperator,
-    value: Any,
+    requests: list[tuple[FilterOperator, Any]],
     sample_input: str,
 ) -> dict[str, Any]:
-    """`_preview_probe` for one shape of the probe input."""
-    if is_unmirrorable(value):
+    """
+    `_preview_probe` for one shape of the probe input.
+
+    Takes ``(operator, value)`` requests rather than one value so a range
+    preview can hand over both of its bounds, which the query path also
+    resolves in a single `build_mirrored_predicates` call.
+    """
+    declined = next(
+        ((operator, value) for operator, value in requests if is_unmirrorable(value)),
+        None,
+    )
+    if declined is not None:
+        operator, value = declined
         # The same step the chart path applies, so the preview cannot promise a
         # mirror the query declines -- and it reports the reason that step
         # recorded rather than deriving one of its own, which is what let the
@@ -3956,7 +4045,7 @@ def _preview_probe_value(  # noqa: C901
         predicates = build_mirrored_predicates(
             datasource,
             mapping,
-            [(operator, value)],
+            requests,
             errors=errors,
             type_errors=type_errors,
             escaping_errors=escaping_errors,

@@ -740,6 +740,20 @@ class PartitionMappingPreviewSchema(Schema):
             )
         },
     )
+    range_end = fields.String(
+        load_default=None,
+        allow_none=True,
+        validate=Length(1, 250),
+        metadata={
+            "description": (
+                "Preview a time range instead of one operator: the first "
+                "sample value is the start, this is the exclusive end, and "
+                "the response carries the predicate both bounds produce, the "
+                "way a chart's time range resolves them. `operator` is "
+                "ignored."
+            )
+        },
+    )
 
 
 class DatasetCacheWarmUpRequestSchema(Schema):
