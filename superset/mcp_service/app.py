@@ -118,6 +118,7 @@ Dashboard Management:
 - get_dashboard_info: Get detailed dashboard information by ID
 - generate_dashboard: Create a dashboard from chart IDs
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard
+- manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select and filter_time)
 
 Database Connections:
 - list_databases: List database connections with advanced filters (1-based pagination)
@@ -587,6 +588,7 @@ from superset.mcp_service.dashboard.tool import (  # noqa: F401, E402
     generate_dashboard,
     get_dashboard_info,
     list_dashboards,
+    manage_native_filters,
 )
 from superset.mcp_service.database.tool import (  # noqa: F401, E402
     get_database_info,
