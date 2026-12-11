@@ -50,12 +50,19 @@ from superset.time_range_limits.enforcement import (
 )
 from superset.time_range_limits.notice import acknowledge_editor_notice
 from superset.time_range_limits.policy import (
+    bound_payload,
     check_time_ranges,
     CheckedRange,
+    date_range_failures,
+    failure_payload,
     FEATURE_FLAG,
     global_limits_payload,
     midnight,
+    parse_check_levels,
+    resolve_time_range_limits,
+    ResolvedTimeRangeLimits,
     server_timezone,
+    TimeRangeLimitsInvalidError,
     TimeRangeLimitsUnavailableError,
     unavailable_error,
     without_stored_value,
@@ -264,6 +271,104 @@ def _modern_ranges(key: Any, body: Any) -> dict[str, Any]:
     return _answer(key, found, datasource, non_temporal=non_temporal)
 
 
+_OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
+    "since": None,
+    "until": None,
+    "time_offset": None,
+    "source": [{"kind": "time_range", "query_index": 0, "index": None}],
+}
+
+
+def _judged_limits(
+    answer: dict[str, Any], levels: dict[str, Any], now: datetime
+) -> ResolvedTimeRangeLimits | None:
+    """
+    The limits the query check holds one chart to: the global policy, the
+    policy of the chart's dataset, and the dashboard's only when the server
+    applies it. ``None`` when no level sets a rule. Raises
+    ``TimeRangeLimitsInvalidError`` when a level can't be used.
+    """
+    dataset = next(
+        (
+            item
+            for item in levels["datasets"]
+            if answer["dataset_id"] is not None and item["id"] == answer["dataset_id"]
+        ),
+        None,
+    )
+    if dataset is not None and dataset.get("error"):
+        raise TimeRangeLimitsInvalidError("The dataset's policy can't be loaded")
+    chart_levels = [
+        {"source": "global", "policy": levels["global_"]},
+        {"source": "dataset", "policy": dataset["policy"] if dataset else None},
+    ]
+    if answer["dashboard_id"] is not None:
+        chart_levels.append({"source": "dashboard", "policy": levels["dashboard"]})
+    return resolve_time_range_limits(parse_check_levels(chart_levels), now)
+
+
+def _parse(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def _judge(
+    answer: dict[str, Any],
+    levels: dict[str, Any],
+    now: datetime,
+    *,
+    open_time_filter: bool,
+    explore: bool,
+) -> dict[str, Any]:
+    """
+    One chart's ranges judged as the query check would: every failure of every
+    range, in order. A range open at both ends that fails first is
+    ``unbounded``, any other failure ``invalid``. An open Time Range filter
+    adds an open range first. ``explore`` words an open range as Explore does.
+    """
+    if answer.get("non_temporal"):
+        return {"judgement": {"status": "valid"}, "limits": {"earliest_start": None}}
+    unavailable = {
+        "judgement": {"status": "unavailable"},
+        "limits": {"earliest_start": None},
+    }
+    try:
+        limits = _judged_limits(answer, levels, now)
+    except TimeRangeLimitsInvalidError:
+        return unavailable
+    if limits is None:
+        return {"judgement": {"status": "valid"}, "limits": {"earliest_start": None}}
+    ranges = [_OPEN_TIME_FILTER_RANGE] if open_time_filter else []
+    ranges += answer["ranges"]
+    failures: list[dict[str, Any]] = []
+    try:
+        for chart_range in ranges:
+            failures += [
+                {**failure_payload(failure), "range": chart_range}
+                for failure in date_range_failures(
+                    _parse(chart_range["since"]),
+                    _parse(chart_range["until"]),
+                    limits,
+                    time_offset=chart_range["time_offset"],
+                    dashboard_id=answer["dashboard_id"],
+                    filter_preview=explore,
+                )
+            ]
+    except ValueError:
+        return unavailable
+    judged_limits = {"earliest_start": bound_payload(limits.earliest_start, end=False)}
+    if not failures:
+        return {"judgement": {"status": "valid"}, "limits": judged_limits}
+    first = failures[0]
+    both_open = first["range"]["since"] is None and first["range"]["until"] is None
+    status = (
+        "unbounded" if first["reason"] == "UNBOUNDED_RANGE" and both_open else "invalid"
+    )
+    return {
+        "judgement": {"status": status, "failures": failures},
+        "limits": judged_limits,
+    }
+
+
 class ChartRangesRestApi(BaseSupersetApi):
     """The time ranges chart data requests will be checked against, on the
     chart data route's own permission."""
@@ -296,8 +401,9 @@ class ChartRangesRestApi(BaseSupersetApi):
           description: >-
             Each entry is the body a chart sends to its data route. Each chart
             gets its ranges, as the time range limits check of that route
-            reads them, or the status and body that route answers with. No
-            query runs.
+            reads them, or the status and body that route answers with. With
+            the caller's policies in `levels`, each chart also gets its
+            judgement and the earliest start it allows. No query runs.
           requestBody:
             required: true
             content:
@@ -327,16 +433,29 @@ class ChartRangesRestApi(BaseSupersetApi):
         if body is None:
             return self.response_400(message=_("Request is not JSON"))
         try:
-            charts = ChartRangesRequestSchema().load(body)["charts"]
+            data = ChartRangesRequestSchema().load(body)
         except ValidationError as error:
             return self.response_400(message=error.messages)
-        answers = []
-        for entry in charts:
-            entry = entry if isinstance(entry, dict) else {}
-            answers.append(_modern_ranges(entry.get("key"), entry.get("query_context")))
+        entries = [entry if isinstance(entry, dict) else {} for entry in data["charts"]]
+        answers = [
+            _modern_ranges(entry.get("key"), entry.get("query_context"))
+            for entry in entries
+        ]
         # Read after every range is built, as the query check reads it after its
         # ranges, so the call's own run time never breaks a look-forward bound.
         now = datetime.now()
+        if (levels := data["levels"]) is not None:
+            for entry, answer in zip(entries, answers, strict=True):
+                if answer["status"] == "ok":
+                    answer.update(
+                        _judge(
+                            answer,
+                            levels,
+                            now,
+                            open_time_filter=entry.get("open_time_filter") is True,
+                            explore=entry.get("wording") == "explore",
+                        )
+                    )
         return self.response(
             200,
             result={

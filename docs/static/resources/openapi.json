@@ -3655,6 +3655,52 @@
         },
         "type": "object"
       },
+      "ChartRangeFailure": {
+        "properties": {
+          "bound": {
+            "description": "The earliest start the span or look-back allows, or the exclusive latest end the look-forward allows; naive ISO.",
+            "nullable": true,
+            "type": "string"
+          },
+          "field": {
+            "description": "range, start or end.",
+            "type": "string"
+          },
+          "length_text": {
+            "description": "A span failure's range length in words.",
+            "nullable": true,
+            "type": "string"
+          },
+          "limit": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckLimit"
+              }
+            ],
+            "nullable": true
+          },
+          "message": {
+            "type": "string"
+          },
+          "range": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRange"
+              }
+            ],
+            "description": "The range that fails."
+          },
+          "reason": {
+            "description": "NO_VALID_RANGE, UNBOUNDED_RANGE, MAX_SPAN_EXCEEDED, MAX_LOOK_BACK_EXCEEDED or MAX_LOOK_FORWARD_EXCEEDED.",
+            "type": "string"
+          },
+          "rule": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ChartRangeSource": {
         "properties": {
           "index": {
@@ -3687,8 +3733,24 @@
           "error": {
             "$ref": "#/components/schemas/ChartRangesError"
           },
+          "judgement": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesJudgement"
+              }
+            ],
+            "description": "With `levels` in the request, on ok only."
+          },
           "key": {
             "type": "string"
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesLimits"
+              }
+            ],
+            "description": "With `levels` in the request, on ok only: the limits the chart is judged with."
           },
           "non_temporal": {
             "description": "True only for a verified non-temporal request.",
@@ -3707,6 +3769,26 @@
         },
         "type": "object"
       },
+      "ChartRangesDatasetLevel": {
+        "properties": {
+          "error": {
+            "default": null,
+            "description": "Set when the dataset's policy can't be loaded.",
+            "nullable": true
+          },
+          "id": {
+            "type": "integer"
+          },
+          "policy": {
+            "default": null,
+            "nullable": true
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "ChartRangesError": {
         "properties": {
           "body": {
@@ -3720,13 +3802,71 @@
         },
         "type": "object"
       },
+      "ChartRangesJudgement": {
+        "properties": {
+          "failures": {
+            "description": "Every failure of every range, in order.",
+            "items": {
+              "$ref": "#/components/schemas/ChartRangeFailure"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "valid, invalid, unbounded (a range open at both ends fails first) or unavailable.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesLevels": {
+        "properties": {
+          "dashboard": {
+            "default": null,
+            "nullable": true
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/ChartRangesDatasetLevel"
+            },
+            "type": "array"
+          },
+          "global": {
+            "default": null,
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
+      "ChartRangesLimits": {
+        "properties": {
+          "earliest_start": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeCheckBound"
+              }
+            ],
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
       "ChartRangesRequestSchema": {
         "properties": {
           "charts": {
-            "description": "One entry per chart, at most 50: a key with its `query_context`.",
+            "description": "One entry per chart, at most 50: a key with its `query_context`. `open_time_filter: true` adds an open range, for a chart in the scope of a Time Range filter with no value. `wording: \"explore\"` words an open range as Explore does.",
             "items": {},
             "maxItems": 50,
             "type": "array"
+          },
+          "levels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChartRangesLevels"
+              }
+            ],
+            "default": null,
+            "description": "The policies the caller holds: global, dashboard and each dataset's. With them, each chart gets a judgement: the global policy, its dataset's, and the dashboard's when `dashboard_id` is set.",
+            "nullable": true
           }
         },
         "required": [
@@ -43597,7 +43737,7 @@
     },
     "/api/v1/time_range_limits/chart_ranges/": {
       "post": {
-        "description": "Each entry is the body a chart sends to its data route. Each chart gets its ranges, as the time range limits check of that route reads them, or the status and body that route answers with. No query runs.",
+        "description": "Each entry is the body a chart sends to its data route. Each chart gets its ranges, as the time range limits check of that route reads them, or the status and body that route answers with. With the caller's policies in `levels`, each chart also gets its judgement and the earliest start it allows. No query runs.",
         "requestBody": {
           "content": {
             "application/json": {

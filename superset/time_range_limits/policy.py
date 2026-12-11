@@ -1681,7 +1681,8 @@ def limit_payload(limit: Constraint) -> dict[str, Any]:
     }
 
 
-def _bound_payload(bound: Bound | None, *, end: bool) -> dict[str, Any] | None:
+def bound_payload(bound: Bound | None, *, end: bool) -> dict[str, Any] | None:
+    """A look-back (or, with ``end``, look-forward) bound with its words."""
     if bound is None:
         return None
     return {
@@ -1854,8 +1855,8 @@ def check_time_ranges(
     limits = resolved or ResolvedTimeRangeLimits()
     answer_limits: dict[str, Any] = {
         "status": status,
-        "earliest_start": _bound_payload(limits.earliest_start, end=False),
-        "latest_end": _bound_payload(limits.latest_end, end=True),
+        "earliest_start": bound_payload(limits.earliest_start, end=False),
+        "latest_end": bound_payload(limits.latest_end, end=True),
         "today_span": None,
         "use_last": use_last(limits, today),
         "line_parts": describe_limit_parts(limits, None, today),

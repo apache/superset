@@ -266,85 +266,6 @@ class TimeRangeLimitsChartsSchema(Schema):
     )
 
 
-class ChartRangesEntrySchema(Schema):
-    key = fields.String(metadata={"description": "The caller's name for the chart."})
-    query_context = fields.Dict(
-        metadata={"description": "The body the chart sends to /api/v1/chart/data."}
-    )
-
-
-class ChartRangesRequestSchema(Schema):
-    class Meta:  # pylint: disable=too-few-public-methods
-        unknown = EXCLUDE
-
-    charts = fields.List(
-        fields.Raw(),
-        required=True,
-        validate=validate.Length(max=CHART_RANGES_MAX_CHARTS),
-        metadata={
-            "description": "One entry per chart, at most 50: a key with its "
-            "`query_context`."
-        },
-    )
-
-
-class ChartRangeSourceSchema(Schema):
-    kind = fields.String(
-        metadata={
-            "description": "time_range, adhoc_filter, granularity, time_comparison "
-            "or time_shift."
-        }
-    )
-    query_index = fields.Integer(metadata={"description": "The query it is in."})
-    index = fields.Integer(
-        allow_none=True,
-        metadata={
-            "description": "The filter's index in the query's filters, or the time "
-            "comparison's index; null otherwise."
-        },
-    )
-
-
-class ChartRangeSchema(Schema):
-    since = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
-    until = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
-    time_offset = fields.String(
-        allow_none=True, metadata={"description": "The time comparison, if any."}
-    )
-    source = fields.List(
-        fields.Nested(ChartRangeSourceSchema),
-        allow_none=True,
-        metadata={"description": "Where the range comes from; null when unknown."},
-    )
-
-
-class ChartRangesErrorSchema(Schema):
-    status = fields.Integer(metadata={"description": "The chart route's status."})
-    body = fields.Dict(metadata={"description": "The chart route's JSON body."})
-
-
-class ChartRangesChartSchema(Schema):
-    key = fields.String()
-    status = fields.String(metadata={"description": "ok or error."})
-    ranges = fields.List(fields.Nested(ChartRangeSchema))
-    non_temporal = fields.Boolean(
-        metadata={"description": "True only for a verified non-temporal request."}
-    )
-    dataset_id = fields.Integer(allow_none=True)
-    dashboard_id = fields.Integer(
-        allow_none=True,
-        metadata={"description": "The dashboard whose limits apply, if any."},
-    )
-    error = fields.Nested(ChartRangesErrorSchema)
-
-
-class ChartRangesResponseSchema(Schema):
-    now = fields.String(metadata={"description": "The server clock, naive ISO."})
-    today = fields.String(metadata={"description": "Midnight of now, naive ISO."})
-    timezone = fields.String()
-    charts = fields.List(fields.Nested(ChartRangesChartSchema))
-
-
 class TimeRangeCheckLevelSchema(Schema):
     source = fields.String(
         required=True,
@@ -498,3 +419,152 @@ class TimeRangeCheckResponseSchema(Schema):
     timezone = fields.String()
     limits = fields.Nested(TimeRangeCheckLimitsSchema)
     ranges = fields.List(fields.Nested(TimeRangeCheckRangeResultSchema))
+
+
+class ChartRangesEntrySchema(Schema):
+    key = fields.String(metadata={"description": "The caller's name for the chart."})
+    query_context = fields.Dict(
+        metadata={"description": "The body the chart sends to /api/v1/chart/data."}
+    )
+
+
+class ChartRangesDatasetLevelSchema(Schema):
+    class Meta:  # pylint: disable=too-few-public-methods
+        unknown = EXCLUDE
+
+    id = fields.Integer(required=True)
+    policy = fields.Raw(allow_none=True, load_default=None)
+    error = fields.Raw(
+        allow_none=True,
+        load_default=None,
+        metadata={"description": "Set when the dataset's policy can't be loaded."},
+    )
+
+
+class ChartRangesLevelsSchema(Schema):
+    class Meta:  # pylint: disable=too-few-public-methods
+        unknown = EXCLUDE
+
+    global_ = fields.Raw(data_key="global", allow_none=True, load_default=None)
+    dashboard = fields.Raw(allow_none=True, load_default=None)
+    datasets = fields.List(
+        fields.Nested(ChartRangesDatasetLevelSchema), load_default=list
+    )
+
+
+class ChartRangesRequestSchema(Schema):
+    class Meta:  # pylint: disable=too-few-public-methods
+        unknown = EXCLUDE
+
+    charts = fields.List(
+        fields.Raw(),
+        required=True,
+        validate=validate.Length(max=CHART_RANGES_MAX_CHARTS),
+        metadata={
+            "description": "One entry per chart, at most 50: a key with its "
+            "`query_context`. `open_time_filter: true` adds an open range, for "
+            "a chart in the scope of a Time Range filter with no value. "
+            '`wording: "explore"` words an open range as Explore does.'
+        },
+    )
+    levels = fields.Nested(
+        ChartRangesLevelsSchema,
+        allow_none=True,
+        load_default=None,
+        metadata={
+            "description": "The policies the caller holds: global, dashboard and "
+            "each dataset's. With them, each chart gets a judgement: the global "
+            "policy, its dataset's, and the dashboard's when `dashboard_id` is set."
+        },
+    )
+
+
+class ChartRangeSourceSchema(Schema):
+    kind = fields.String(
+        metadata={
+            "description": "time_range, adhoc_filter, granularity, time_comparison "
+            "or time_shift."
+        }
+    )
+    query_index = fields.Integer(metadata={"description": "The query it is in."})
+    index = fields.Integer(
+        allow_none=True,
+        metadata={
+            "description": "The filter's index in the query's filters, or the time "
+            "comparison's index; null otherwise."
+        },
+    )
+
+
+class ChartRangeSchema(Schema):
+    since = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    until = fields.String(allow_none=True, metadata={"description": "Naive ISO."})
+    time_offset = fields.String(
+        allow_none=True, metadata={"description": "The time comparison, if any."}
+    )
+    source = fields.List(
+        fields.Nested(ChartRangeSourceSchema),
+        allow_none=True,
+        metadata={"description": "Where the range comes from; null when unknown."},
+    )
+
+
+class ChartRangesErrorSchema(Schema):
+    status = fields.Integer(metadata={"description": "The chart route's status."})
+    body = fields.Dict(metadata={"description": "The chart route's JSON body."})
+
+
+class ChartRangeFailureSchema(TimeRangeCheckFailureSchema):
+    range = fields.Nested(
+        ChartRangeSchema, metadata={"description": "The range that fails."}
+    )
+
+
+class ChartRangesJudgementSchema(Schema):
+    status = fields.String(
+        metadata={
+            "description": "valid, invalid, unbounded (a range open at both ends "
+            "fails first) or unavailable."
+        }
+    )
+    failures = fields.List(
+        fields.Nested(ChartRangeFailureSchema),
+        metadata={"description": "Every failure of every range, in order."},
+    )
+
+
+class ChartRangesLimitsSchema(Schema):
+    earliest_start = fields.Nested(TimeRangeCheckBoundSchema, allow_none=True)
+
+
+class ChartRangesChartSchema(Schema):
+    key = fields.String()
+    status = fields.String(metadata={"description": "ok or error."})
+    ranges = fields.List(fields.Nested(ChartRangeSchema))
+    non_temporal = fields.Boolean(
+        metadata={"description": "True only for a verified non-temporal request."}
+    )
+    dataset_id = fields.Integer(allow_none=True)
+    dashboard_id = fields.Integer(
+        allow_none=True,
+        metadata={"description": "The dashboard whose limits apply, if any."},
+    )
+    error = fields.Nested(ChartRangesErrorSchema)
+    judgement = fields.Nested(
+        ChartRangesJudgementSchema,
+        metadata={"description": "With `levels` in the request, on ok only."},
+    )
+    limits = fields.Nested(
+        ChartRangesLimitsSchema,
+        metadata={
+            "description": "With `levels` in the request, on ok only: the limits "
+            "the chart is judged with."
+        },
+    )
+
+
+class ChartRangesResponseSchema(Schema):
+    now = fields.String(metadata={"description": "The server clock, naive ISO."})
+    today = fields.String(metadata={"description": "Midnight of now, naive ISO."})
+    timezone = fields.String()
+    charts = fields.List(fields.Nested(ChartRangesChartSchema))
