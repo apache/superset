@@ -183,7 +183,6 @@ const config: ControlPanelConfig = {
               type: 'TextControl',
               label: t('Minimum Width'),
               isFloat: true,
-              validators: [validateNonEmpty],
               renderTrigger: true,
               default: 1,
               description: t(
@@ -198,7 +197,6 @@ const config: ControlPanelConfig = {
               type: 'TextControl',
               label: t('Maximum Width'),
               isFloat: true,
-              validators: [validateNonEmpty],
               renderTrigger: true,
               default: 10,
               description: t(
