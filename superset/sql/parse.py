@@ -285,6 +285,20 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 
+# Reserved words that a dialect evaluates as niladic functions when written
+# without parentheses, but that sqlglot parses as plain column references. Each
+# keyword maps to the names of the functions it is equivalent to, so a
+# disallowed-function entry for either spelling matches. Only unquoted,
+# unqualified references count; a quoted or table-qualified ``user`` is a column.
+NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
+    Dialects.ORACLE: {"USER": set()},
+    Dialects.POSTGRES: {
+        "USER": {"CURRENT_USER"},
+        "CURRENT_ROLE": {"CURRENT_USER"},
+    },
+    Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
+
 
 @lru_cache(maxsize=None)
 def folds_unquoted_object_names(engine: str) -> bool:
@@ -2700,7 +2714,45 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         for param in self._parsed.find_all(exp.SessionParameter):
             present.add(param.name.upper())
 
+        present |= self._get_bare_function_names()
+
         return {function for function in functions if function.upper() in present}
+
+    def _get_bare_function_names(self) -> set[str]:
+        """
+        Return the names of functions referenced without call syntax.
+
+        Covers niladic functions written without parentheses and statement
+        forms that sqlglot does not parse into ``exp.Func`` nodes.
+
+        :return: Uppercased function names
+        """
+        names: set[str] = set()
+
+        # Niladic functions written without parentheses (e.g. ``SELECT user`` in
+        # Postgres) parse as column references, so match the dialect's reserved
+        # keywords when they appear unquoted and unqualified.
+        if keywords := NILADIC_FUNCTION_KEYWORDS.get(self._dialect):
+            for column in self._parsed.find_all(exp.Column):
+                identifier = column.this
+                if (
+                    isinstance(identifier, exp.Identifier)
+                    and not identifier.quoted
+                    and not column.table
+                    and (name := identifier.name.upper()) in keywords
+                ):
+                    names.add(name)
+                    names.update(keywords[name])
+
+        # Statements such as ``KILL 123`` parse to statement nodes, and syntax
+        # sqlglot does not model falls back to ``exp.Command``; neither is an
+        # ``exp.Func``, so match them by their leading keyword.
+        if self._parsed.find(exp.Kill):
+            names.add("KILL")
+        for command in self._parsed.find_all(exp.Command):
+            names.add(command.name.upper())
+
+        return names
 
     def _get_oracle_package_calls(self) -> set[str]:
         """
@@ -4509,6 +4561,20 @@ def remove_quotes(val: T) -> T:
     return val
 
 
+def partition_macro_table(name: str) -> Table:
+    """
+    The table a partition macro (e.g. ``latest_partition``) names.
+
+    The name is ``[[catalog.]schema.]table``; whitespace and quotes around each
+    part are removed. Unqualified parts are left unset for the caller to
+    resolve.
+
+    :param name: The table name passed to the macro
+    :returns: The table, as named
+    """
+    return Table(*[remove_quotes(part.strip()) for part in str(name).split(".")[::-1]])
+
+
 # Jinja macros that execute statements against the analytical database when
 # rendered; their table references are extracted before rendering, and the
 # macros are stubbed out during a validation-time render.
@@ -4520,8 +4586,36 @@ PARTITION_MACRO_NAMES = (
 )
 
 
+def _stub_partition_macros(context: dict[str, Any], stub: Callable[..., Any]) -> None:
+    """
+    Replace live partition macros in a template context with ``stub``.
+
+    A call that survives neutralization (e.g. via a subscript or dynamic
+    attribute lookup) then does not execute during a validation render. Every
+    namespace holding them is stubbed, not only the processor's own: some
+    processors expose the same macros under a second name (``presto`` on Trino,
+    ``hive`` on Spark).
+
+    :param context: The template context, updated in place
+    :param stub: The callable that replaces each partition macro
+    """
+    for name, value in list(context.items()):
+        if isinstance(value, dict) and any(
+            callable(value.get(key)) for key in PARTITION_MACRO_NAMES
+        ):
+            context[name] = {
+                key: (
+                    stub if key in PARTITION_MACRO_NAMES and callable(macro) else macro
+                )
+                for key, macro in value.items()
+            }
+
+
 def process_jinja_sql(
-    sql: str, database: Database, template_params: Optional[dict[str, Any]] = None
+    sql: str,
+    database: Database,
+    template_params: Optional[dict[str, Any]] = None,
+    rendered_sql: Optional[str] = None,
 ) -> JinjaSQLResult:
     """
     Process Jinja-templated SQL and extract table references.
@@ -4537,6 +4631,11 @@ def process_jinja_sql(
     :param sql: The Jinjafied SQL statement
     :param database: The database associated with the SQL statement
     :param template_params: Optional template parameters for Jinja templating
+    :param rendered_sql: The already-rendered text of ``sql``. When given, ``sql``
+        is not rendered again: the tables named in its partition macros are read
+        from the template, and ``rendered_sql`` is parsed as-is, so the result
+        describes exactly the text that is executed. An empty string yields only
+        the partition macro tables.
     :returns: JinjaSQLResult containing the processed script and table references
     :raises SupersetSecurityException: If SQLGlot is unable to parse the SQL statement
     :raises jinja2.exceptions.TemplateError: If the Jinjafied SQL could not be rendered
@@ -4550,7 +4649,13 @@ def process_jinja_sql(
     )
 
     processor = get_template_processor(database)
-    ast = processor.env.parse(sql)
+    # With templating off nothing renders, so no macro can run and the SQL is
+    # never read as a template: a literal such as ``'{{1,2}}'`` stays plain SQL.
+    ast = (
+        None
+        if isinstance(processor, NoOpTemplateProcessor)
+        else processor.env.parse(sql)
+    )
 
     tables = set()
 
@@ -4564,7 +4669,7 @@ def process_jinja_sql(
             ),
         )
 
-    for node in ast.find_all(nodes.Call):
+    for node in ast.find_all(nodes.Call) if ast is not None else ():
         if (
             isinstance(node.node, nodes.Getattr)
             and node.node.attr in PARTITION_MACRO_NAMES
@@ -4574,14 +4679,7 @@ def process_jinja_sql(
             try:
                 if len(node.args) != 1:
                     raise nodes.Impossible()
-                tables.add(
-                    Table(
-                        *[
-                            remove_quotes(part.strip())
-                            for part in node.args[0].as_const().split(".")[::-1]
-                        ]
-                    )
-                )
+                tables.add(partition_macro_table(node.args[0].as_const()))
             except nodes.Impossible:
                 raise_for_unresolvable_macro()
 
@@ -4593,36 +4691,23 @@ def process_jinja_sql(
     # Render the neutralized template once, using the same context
     # ``process_template`` builds at execution time, so the validated SQL
     # matches the executed SQL. A no-op processor runs the raw SQL at
-    # execution time, so validate that raw SQL directly.
-    if isinstance(processor, NoOpTemplateProcessor):
-        rendered_sql = processor.process_template(sql)
-    else:
-        code = processor.env.compile(ast)
-        template = Template.from_code(
-            processor.env,
-            code,
-            globals=processor.env.globals,
-        )
-        # Replace live partition macros with stubs so a call that survives
-        # neutralization (e.g. via a subscript or dynamic attribute lookup)
-        # does not execute during this render. Every namespace holding them
-        # is stubbed, not only the processor's own: some processors expose
-        # the same macros under a second name (``presto`` on Trino, ``hive``
-        # on Spark).
-        context = processor.get_template_context(**(template_params or {}))
-        for name, value in list(context.items()):
-            if isinstance(value, dict) and any(
-                callable(value.get(key)) for key in PARTITION_MACRO_NAMES
-            ):
-                context[name] = {
-                    key: (
-                        (lambda *args, **kwargs: raise_for_unresolvable_macro())
-                        if key in PARTITION_MACRO_NAMES and callable(macro)
-                        else macro
-                    )
-                    for key, macro in value.items()
-                }
-        rendered_sql = template.render(context)
+    # execution time, so validate that raw SQL directly. SQL the caller
+    # already rendered is parsed as-is.
+    if rendered_sql is None:
+        if ast is None:
+            rendered_sql = processor.process_template(sql)
+        else:
+            code = processor.env.compile(ast)
+            template = Template.from_code(
+                processor.env,
+                code,
+                globals=processor.env.globals,
+            )
+            context = processor.get_template_context(**(template_params or {}))
+            _stub_partition_macros(
+                context, lambda *args, **kwargs: raise_for_unresolvable_macro()
+            )
+            rendered_sql = template.render(context)
 
     parsed_script = SQLScript(
         rendered_sql,

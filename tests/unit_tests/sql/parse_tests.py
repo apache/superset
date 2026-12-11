@@ -3004,6 +3004,59 @@ def test_check_functions_present_session_parameter(
 
 
 @pytest.mark.parametrize(
+    "sql, engine, functions, expected",
+    [
+        # Postgres evaluates bare ``user`` and ``current_role`` as
+        # ``current_user``; sqlglot parses them as column references.
+        ("SELECT user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT user", "postgresql", {"user"}, {"user"}),
+        ("SELECT USER FROM t", "postgresql", {"current_user"}, {"current_user"}),
+        (
+            "SELECT 1 FROM t WHERE owner = user",
+            "postgresql",
+            {"current_user"},
+            {"current_user"},
+        ),
+        ("SELECT current_role", "postgresql", {"current_user"}, {"current_user"}),
+        # Forms sqlglot already parses as function nodes keep matching.
+        ("SELECT current_user", "postgresql", {"current_user"}, {"current_user"}),
+        ("SELECT session_user", "postgresql", {"session_user"}, {"session_user"}),
+        ("SELECT CURRENT_USER()", "mysql", {"current_user"}, {"current_user"}),
+        # T-SQL ``USER`` is equivalent to ``USER_NAME()``.
+        ("SELECT user", "mssql", {"user_name"}, {"user_name"}),
+        ("SELECT user FROM dual", "oracle", {"user"}, {"user"}),
+        # Quoted or qualified references are columns, not functions.
+        ('SELECT "user" FROM t', "postgresql", {"current_user", "user"}, set()),
+        ("SELECT t.user FROM t", "postgresql", {"current_user", "user"}, set()),
+        ('SELECT "current_role" FROM t', "postgresql", {"current_user"}, set()),
+        ("SELECT [user] FROM t", "mssql", {"user_name"}, set()),
+        # Similarly named identifiers do not match.
+        ("SELECT user_id, username FROM t", "postgresql", {"current_user"}, set()),
+        # MySQL requires parentheses for USER(), so a bare ``user`` is a column.
+        ("SELECT user FROM t", "mysql", {"user"}, set()),
+        ("SELECT `user` FROM t", "mysql", {"user"}, set()),
+        ("SELECT user()", "mysql", {"user"}, {"user"}),
+        # Statement forms are matched by their leading keyword.
+        ("KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL QUERY 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL CONNECTION 123", "mysql", {"kill"}, {"kill"}),
+        ("SELECT 1; KILL 123", "mysql", {"kill"}, {"kill"}),
+        ("KILL 123", "mysql", {"sleep"}, set()),
+        ("VACUUM t", "postgresql", {"vacuum"}, {"vacuum"}),
+        ("VACUUM t", "postgresql", {"pg_sleep"}, set()),
+    ],
+)
+def test_get_disallowed_functions_niladic_and_statements(
+    sql: str, engine: str, functions: set[str], expected: set[str]
+) -> None:
+    """
+    Niladic functions written without parentheses and statement forms such as
+    ``KILL`` are matched against the configured function names.
+    """
+    assert SQLScript(sql, engine).get_disallowed_functions(functions) == expected
+
+
+@pytest.mark.parametrize(
     "sql, functions, expected",
     [
         # A package-qualified call parses as an `exp.Anonymous` leaf (`REQUEST`)
@@ -7714,6 +7767,60 @@ def test_process_jinja_sql_renders_exactly_once(mocker: MockerFixture) -> None:
 
     assert Table("restricted") in result.tables
     assert Table("granted") in result.tables
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_process_jinja_sql_parses_rendered_sql_as_is(mocker: MockerFixture) -> None:
+    """
+    With ``rendered_sql``, that text is parsed exactly as given, even when it
+    still contains Jinja syntax, and the template is not rendered.
+    """
+    database = mocker.MagicMock(backend="postgresql")
+    database.db_engine_spec.engine = "postgresql"
+    processor = JinjaTemplateProcessor(database)
+    render = mocker.patch.object(processor, "get_template_context")
+    mocker.patch(
+        "superset.jinja_context.get_template_processor",
+        return_value=processor,
+    )
+    rendered_sql = (
+        "SELECT * FROM granted /* {% if 0 %} */ "
+        "UNION SELECT * FROM restricted /* {% endif %} */"
+    )
+
+    result = process_jinja_sql(
+        sql="SELECT * FROM {{ 'granted' }}",
+        database=database,
+        rendered_sql=rendered_sql,
+    )
+
+    render.assert_not_called()
+    assert result.tables == {Table("granted"), Table("restricted")}
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("engine", ["hive", "presto", "trino"])
+def test_process_jinja_sql_rendered_sql_keeps_partition_macro_tables(
+    mocker: MockerFixture,
+    engine: str,
+) -> None:
+    """
+    The table a partition macro names is read from the template, since the
+    rendered text only holds the value the macro returned. An empty
+    ``rendered_sql`` yields only those tables.
+    """
+    database = mocker.MagicMock(backend=engine)
+    sql = "SELECT * FROM t WHERE ds = '{{ ENGINE.latest_partition('foo.bar') }}'"
+    sql = sql.replace("ENGINE", engine)
+
+    assert process_jinja_sql(
+        sql=sql,
+        database=database,
+        rendered_sql="SELECT * FROM t WHERE ds = '2024-01-01'",
+    ).tables == {Table("t"), Table(table="bar", schema="foo")}
+    assert process_jinja_sql(sql=sql, database=database, rendered_sql="").tables == {
+        Table(table="bar", schema="foo")
+    }
 
 
 @pytest.mark.parametrize(
