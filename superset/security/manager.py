@@ -1455,6 +1455,32 @@ def _orderby_terms(orderby: Any) -> Optional[list[Any]]:
     return [entry[0] for entry in orderby]
 
 
+def _unresolved_chart_row_expanding_result_type(query_context: "QueryContext") -> bool:
+    """
+    Whether a request that names a chart (a non-zero ``slice_id``) which did
+    not resolve to a stored chart asks for a result type that expands a query
+    to every column on the datasource.
+
+    The query context factory looks ``slice_id`` up through the chart filter,
+    so for a guest only charts placed on one of the token's dashboards
+    resolve. A deck.gl Multiple Layers layer chart that is referenced only by
+    its container's ``deck_slices`` does not, so its requests arrive here with
+    no stored chart to compare against. The container renders each layer with
+    a plain ``results`` query (see ``Multi.tsx``), never ``samples`` or
+    ``drill_detail``, so those result types are rejected, as
+    ``_result_type_modified`` does for a stored chart that never uses them.
+
+    Drill By (``slice_id`` sentinel ``0``) is covered by
+    ``_drill_by_row_expanding_result_type``; Drill to Detail carries no
+    ``slice_id``.
+    """
+    form_data = query_context.form_data or {}
+    slice_id = form_data.get("slice_id")
+    if slice_id is None or slice_id == 0:
+        return False
+    return _any_row_expanding_result_type(query_context)
+
+
 def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     """
     Validate a chartless data request that targets a native filter.
@@ -1463,8 +1489,10 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     type marker or a ``native_filter_id``) are constrained here; other chartless
     paths (drill-to-detail, drill-by, samples) carry neither and are validated by
     the datasource-access checks in raise_for_access, so they are not treated as
-    modified here; Drill By has its own checks in
-    ``_drill_by_row_expanding_result_type`` and ``_drill_by_query_modified``.
+    modified here beyond the result-type guards in
+    ``_drill_by_row_expanding_result_type`` and
+    ``_unresolved_chart_row_expanding_result_type``; Drill By also has its
+    query check in ``_drill_by_query_modified``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -2394,7 +2422,10 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # (see _drill_by_query_modified), and it may not ask for a row-expanding
     # result type, which would return every column instead of the drillable
     # dimensions raise_for_access checked for it
-    # (see _drill_by_row_expanding_result_type).
+    # (see _drill_by_row_expanding_result_type). A request naming a chart that
+    # did not resolve (a deck.gl layer chart reached through its container) is
+    # likewise limited to non-row-expanding result types
+    # (see _unresolved_chart_row_expanding_result_type).
     #
     # SQL extras (extras.where/having) are NOT validated on chartless paths:
     # without a stored chart there is nothing to validate against, and
@@ -2407,6 +2438,7 @@ def query_context_modified(query_context: "QueryContext") -> bool:
             _native_filter_request_modified(query_context)
             or _drill_by_row_expanding_result_type(query_context)
             or _drill_by_query_modified(query_context)
+            or _unresolved_chart_row_expanding_result_type(query_context)
         )
 
     if form_data is None:
