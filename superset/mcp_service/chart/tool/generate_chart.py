@@ -141,7 +141,7 @@ async def generate_chart(  # noqa: C901
       ad-hoc aggregation and SQL metrics are not supported on semantic views.
     - MUST include chart_type in config (one of: 'xy', 'table', 'pie', 'bullet',
       'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'heatmap_v2', 'radar',
-      'pivot_table',
+      'sankey_v2', 'pivot_table',
       'mixed_timeseries',
       'handlebars', 'big_number', 'histogram', 'box_plot', 'waterfall',
       'gantt', 'country_map', 'world_map', 'deck_scatter', plus host-gated
@@ -172,6 +172,7 @@ async def generate_chart(  # noqa: C901
     - "bubble" / "bubble chart" -> chart_type='bubble_v2'
     - "heatmap" / "density grid" -> chart_type='heatmap_v2'
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
+    - "sankey" / "flow diagram" -> chart_type='sankey_v2'
     - "custom HTML template" -> chart_type='handlebars'
     - "histogram" / "distribution" -> chart_type='histogram'
     - "box plot" / "box and whisker" -> chart_type='box_plot'
