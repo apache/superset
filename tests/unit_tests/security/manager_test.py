@@ -68,6 +68,7 @@ from superset.security.manager import (
 from superset.sql.parse import Table
 from superset.superset_typing import AdhocColumn, AdhocMetric
 from superset.utils.core import DatasourceName, override_user
+from tests.integration_tests.conftest import with_feature_flags
 
 
 def test_security_manager(app_context: None) -> None:
@@ -1338,6 +1339,120 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
         )
 
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_checks_executed_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    A query's ``executed_sql`` is already rendered, so it is checked exactly as
+    it runs: Jinja syntax left in it by the render is not rendered again.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT 1"
+    query.executed_sql = (
+        "SELECT * FROM ab_user /* {% if 0 %} */ "
+        "UNION SELECT * FROM ab_role /* {% endif %} */"
+    )
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("ab_user", "public", None), Table("ab_role", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The engine's per-query schema gate reads the caller's ``rendered_sql`` as
+    it runs. Rendering it again would drop the ``{% if 0 %}`` span the render
+    left in it, so the gate would not see the ``SET``.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "get_table_access_error_object")
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        sm.raise_for_access(
+            database=database,
+            sql=(
+                "{% raw %}SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */{% endraw %} SELECT * FROM t"
+            ),
+            schema="public",
+            force_dataset_match=True,
+            rendered_sql=(
+                "SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */ SELECT * FROM t"
+            ),
+        )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_postgres_rendered_sql_with_jinja_delimiters(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    Rendered SQL that still contains Jinja delimiters (from ``{% raw %}``) is
+    read as-is on Postgres: the schema resolution does not render it again,
+    so it neither errors nor reads different text from the text that runs.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    render = mocker.patch(
+        "superset.models.core.process_jinja_sql",
+        side_effect=AssertionError("rendered again"),
+    )
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    sm.raise_for_access(
+        database=database,
+        sql="SELECT '{% raw %}{{1,2},{3,4}}{% endraw %}'::int[][]",
+        schema="public",
+        rendered_sql="SELECT '{{1,2},{3,4}}'::int[][]",
+    )
+    render.assert_not_called()
 
 
 def _name_match_datasource(
