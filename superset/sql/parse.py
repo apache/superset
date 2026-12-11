@@ -2551,7 +2551,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     # batch that needs more counts as mutating rather than costing a
     # quadratic amount of parsing.
     _TSQL_BATCH_MAX_PARSES = 256
-    _TSQL_BATCH_PARSED_CHARS_PER_CHAR = 16
+    _TSQL_BATCH_PARSED_CHARS_PER_CHAR = 4
     _TSQL_BATCH_PARSED_CHARS_ALLOWANCE = 64 * 1024
 
     # Keywords that can begin a T-SQL statement. Without delimiters, sqlglot
@@ -2822,6 +2822,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             ]
             cuts.append(len(batch))
             start = 0
+            # Where the last piece taken as the next line alone started, and
+            # how many statements had been collected before it.
+            shortcut: tuple[int, int] | None = None
+            longest_first = False
             while start < len(cuts) - 1:
                 # The next line alone is tried first: most batches hold one
                 # statement per keyword-led line, and taking it keeps a long
@@ -2829,7 +2833,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 # UNION spread over many lines) from re-parsing almost the
                 # whole batch on every shorter try. Then the longest piece
                 # first, down to two lines.
-                ends = [start + 1, *range(len(cuts) - 1, start + 1, -1)]
+                longer = range(len(cuts) - 1, start + 1, -1)
+                ends = list(longer) if longest_first else [start + 1, *longer]
                 for end in ends:
                     piece = text[
                         batch[cuts[start]][0].start : batch[cuts[end] - 1][-1].end + 1
@@ -2839,13 +2844,28 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     if parses_left < 0 or chars_left < 0:
                         return True
                     if (parsed := self._parse_tsql_piece(piece)) is not None:
+                        shortcut = (
+                            (start, len(statements))
+                            if end == start + 1 and not longest_first
+                            else None
+                        )
                         statements.extend(parsed)
                         start = end
+                        longest_first = False
                         break
                 else:
-                    # No piece starting here parses into structured
-                    # statements, so this part of the batch is unknown.
-                    return True
+                    if shortcut is None:
+                        # No piece starting here parses into structured
+                        # statements, so this part of the batch is unknown.
+                        return True
+                    # The line taken alone before this one may have been only
+                    # the start of its statement (a SELECT whose `FETCH NEXT`,
+                    # `WITH (NOLOCK)` or `WITH ROLLUP` sits on the next line),
+                    # so go back and try the longer pieces from there.
+                    start, collected = shortcut
+                    del statements[collected:]
+                    shortcut = None
+                    longest_first = True
 
         return any(
             SQLStatement(ast=ast, engine=self.engine).is_mutating()

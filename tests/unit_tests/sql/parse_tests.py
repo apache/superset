@@ -2506,6 +2506,15 @@ def test_is_mutating_fails_closed_on_gate_blind_spots(sql: str, engine: str) -> 
         # the statement keyword it starts with.
         ("SET NOCOUNT ON\nIF 1 = 1\nUPDATE STATISTICS t", "mssql"),
         ("SET NOCOUNT ON\nWHILE 1 = 1\nUPDATE STATISTICS t", "mssql"),
+        # Going back to read a SELECT's continuation line with it still finds
+        # a write after it.
+        (
+            "SET NOCOUNT ON\nSELECT a FROM t ORDER BY a OFFSET 0 ROWS\n"
+            "FETCH NEXT 5 ROWS ONLY\nDELETE FROM t",
+            "mssql",
+        ),
+        ("SET NOCOUNT ON\nSELECT a FROM t\nWITH (NOLOCK)\nDELETE FROM t", "mssql"),
+        ("SET NOCOUNT ON\nIF 1 = 1\nSELECT 1 AS a\nELSE\nDELETE FROM t", "mssql"),
         # A batch with a piece that cannot be parsed into a statement is
         # refused as a whole.
         ("SET STATISTICS IO ON\nSELECT 1", "mssql"),
@@ -2572,6 +2581,13 @@ def test_has_mutation_tsql_reads(sql: str) -> None:
         "DECLARE @start DATE = '2024-01-01', @end DATE = '2024-02-01'\n"
         "SELECT * FROM t WHERE d BETWEEN @start AND @end",
         "SET NOCOUNT ON\nSELECT enable, get FROM t",
+        "SET NOCOUNT ON\nSELECT start_date AS [Start], end_date AS [End] FROM t",
+        # A SELECT whose continuation opens a line with a statement keyword.
+        "SET NOCOUNT ON\nSELECT a FROM t ORDER BY a OFFSET 0 ROWS\n"
+        "FETCH NEXT 5 ROWS ONLY",
+        "SET NOCOUNT ON\nSELECT a FROM t\nWITH (NOLOCK)",
+        "SET NOCOUNT ON\nSELECT a, COUNT(*) AS n FROM t GROUP BY a\nWITH ROLLUP",
+        "SET NOCOUNT ON\nIF 1 = 1\nSELECT 1 AS a\nELSE\nSELECT 2 AS a",
         # A quoted GO on a line of its own is a value, not a batch separator.
         "SET NOCOUNT ON\nSELECT a FROM t WHERE status =\n'GO'",
         "SET NOCOUNT ON\nSELECT a FROM t WHERE b =\n[GO]",
