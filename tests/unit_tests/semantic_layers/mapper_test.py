@@ -267,6 +267,11 @@ class MockSemanticView:
     def get_metrics(self) -> set[Metric]:
         return self._metrics
 
+    def get_compatible_dimensions(
+        self, selected_metrics: set[Metric], selected_dimensions: set[Dimension]
+    ) -> set[Dimension]:
+        return self._dimensions
+
 
 class AbcOnlyView(SemanticView):
     """Strictly ABC-compliant view: implements ONLY the abstract surface.
