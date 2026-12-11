@@ -467,8 +467,11 @@ async def _generate_for_semantic_view(
     await ctx.report_progress(3, 4, "Converting configuration to form data")
     # No dataset ID here: use the authorized view metadata to correct any
     # dataset-backed temporal defaults applied by the chart plugin.
+    config = DatasetValidator.normalize_column_names(
+        request.config, target.id, dataset_context=_context
+    )
     form_data: dict[str, Any] = map_config_to_form_data(
-        request.config,
+        config,
         dataset_id=None,
         temporal_columns={
             column["name"]

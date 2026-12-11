@@ -31,6 +31,7 @@ from superset.mcp_service.chart.chart_utils import DatasetValidationResult
 from superset.mcp_service.chart.compile import CompileResult
 from superset.mcp_service.chart.schemas import (
     DuplicateChartRequest,
+    GenerateChartRequest,
     GenerateChartResponse,
     MixedTimeseriesChartConfig,
     UpdateChartRequest,
@@ -408,7 +409,7 @@ async def test_legacy_radius_replacement_through_tool(
 
 @pytest.mark.parametrize("tool", ["duplicate", "update"])
 @pytest.mark.parametrize("technical_collision", [False, True])
-@pytest.mark.parametrize("name", [" gross margin ", " Gross Margin "])
+@pytest.mark.parametrize("name", [" gross margin ", " GROSS MARGIN "])
 async def test_metric_tool_rejects_ambiguous_display_names(
     metric_tool_env: dict[str, Any], tool: str, technical_collision: bool, name: str
 ) -> None:
@@ -443,4 +444,168 @@ async def test_metric_tool_rejects_ambiguous_display_names(
     assert "gross_margin" in response.error.details
     assert other_name in response.error.details
     for key in ("cache", "preview", "create", "update"):
+        env[key].assert_not_called()
+
+
+@pytest.fixture
+def semantic_metric_tool_env(
+    metric_tool_env: dict[str, Any], mocker: MockerFixture
+) -> dict[str, Any]:
+    """Keep semantic validation and mapping real, replacing only IO boundaries."""
+    env = metric_tool_env
+    source = env["source"]
+    view = Mock(id=source.datasource_id, columns=source.datasource.columns)
+    view.name = view.datasource_name = view.table_name = "events"
+    view.implementation.selection_identity_version = None
+    view.metrics = [
+        SqlMetric(metric_name="revenue", expression="revenue"),
+        SqlMetric(
+            metric_name="gross_margin", verbose_name="Gross Margin", expression="margin"
+        ),
+    ]
+    source.datasource = view
+    source.datasource_type = "semantic_view"
+    source.viz_type = "echarts_timeseries_line"
+    source.params = json.dumps(
+        {
+            "viz_type": source.viz_type,
+            "datasource": "22__semantic_view",
+            "x_axis": "order_date",
+            "metrics": ["revenue"],
+        }
+    )
+    mocker.patch(
+        "superset.daos.datasource.DatasourceDAO.get_datasource", return_value=view
+    )
+    mocker.patch(
+        "superset.daos.dataset.DatasetDAO.find_by_id",
+        side_effect=AssertionError("Semantic references must not query table metadata"),
+    )
+    module = importlib.import_module("superset.mcp_service.chart.tool.generate_chart")
+    env["modules"]["generate"] = module
+    mocker.patch.object(
+        module, "_compile_chart", return_value=CompileResult(success=True)
+    )
+    create = mocker.patch("superset.commands.chart.create.CreateChartCommand")
+    create.return_value.run.return_value = source
+    mocker.patch("superset.extensions.db.session.refresh")
+    mocker.patch(
+        "superset.mcp_service.chart.schemas.serialize_chart_object", return_value=None
+    )
+    cache = mocker.patch(
+        "superset.mcp_service.commands.create_form_data.MCPCreateFormDataCommand"
+    )
+    cache.return_value.run.return_value = "semantic-key"
+    env["generate_create"] = create
+    return env
+
+
+def _semantic_metric_request(
+    tool: str, mode: str, name: str
+) -> GenerateChartRequest | DuplicateChartRequest | UpdateChartRequest:
+    """Build equivalent saved-metric inputs through each public request schema."""
+    config = {
+        "chart_type": "xy",
+        "x": {"name": "order_date"},
+        "y": [{"name": name, "saved_metric": True}],
+    }
+    edits: dict[str, Any] = (
+        {"config": config}
+        if mode == "config"
+        else {
+            "replace_metrics": [
+                {"old": "revenue", "new": {"name": name, "saved_metric": True}}
+            ]
+        }
+    )
+    if tool == "generate":
+        return GenerateChartRequest.model_validate(
+            {
+                "view_id": 22,
+                "config": config,
+                "save_chart": True,
+                "generate_preview": False,
+            }
+        )
+    elif tool == "duplicate":
+        return DuplicateChartRequest.model_validate(
+            dict(identifier=42, save_chart=True, generate_preview=False, **edits)
+        )
+    else:
+        return UpdateChartRequest.model_validate(
+            dict(identifier=42, generate_preview=False, **edits)
+        )
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode"),
+    [
+        ("generate", "config"),
+        ("update", "config"),
+        ("duplicate", "config"),
+        ("update", "replace"),
+        ("duplicate", "replace"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "canonical"),
+    [
+        ("Gross Margin", "gross_margin"),
+        (" gRoSs MaRgIn ", "gross_margin"),
+        (" revenue ", "revenue"),
+    ],
+)
+async def test_semantic_metric_tools_persist_canonical_names(
+    semantic_metric_tool_env: dict[str, Any],
+    tool: str,
+    mode: str,
+    name: str,
+    canonical: str,
+) -> None:
+    """Public semantic tool paths persist canonical identity, not display aliases."""
+    env = semantic_metric_tool_env
+    request = _semantic_metric_request(tool, mode, name)
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert response.success, response.error
+    command = env[
+        {"generate": "generate_create", "duplicate": "create", "update": "update"}[tool]
+    ]
+    payload = command.call_args.args[1 if tool == "update" else 0]
+    form_data = json.loads(payload["params"])
+    assert form_data["metrics"] == [canonical]
+    assert form_data["datasource"] == "22__semantic_view"
+
+
+@pytest.mark.parametrize(
+    ("tool", "mode"),
+    [
+        ("generate", "config"),
+        ("update", "config"),
+        ("duplicate", "config"),
+        ("update", "replace"),
+        ("duplicate", "replace"),
+    ],
+)
+async def test_semantic_metric_tools_reject_ambiguous_display_names(
+    semantic_metric_tool_env: dict[str, Any], tool: str, mode: str
+) -> None:
+    """Ambiguous aliases list candidates before any semantic chart is persisted."""
+    env = semantic_metric_tool_env
+    env["source"].datasource.metrics.append(
+        SqlMetric(
+            metric_name="net_margin", verbose_name="Gross Margin", expression="net"
+        )
+    )
+    request = _semantic_metric_request(tool, mode, "Gross Margin")
+    response = await getattr(env["modules"][tool], f"{tool}_chart")(
+        request, AsyncMock()
+    )
+    assert not response.success
+    assert response.error is not None
+    assert response.error.error_code == "AMBIGUOUS_DATASET_REFERENCE"
+    assert "gross_margin" in response.error.details
+    assert "net_margin" in response.error.details
+    for key in ("generate_create", "create", "update"):
         env[key].assert_not_called()

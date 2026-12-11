@@ -266,7 +266,6 @@ def sanitize_user_input(
     max_length: int = 255,
     check_sql_keywords: bool = False,
     allow_empty: bool = False,
-    strip_whitespace: bool = True,
 ) -> str | None:
     """
     Centralized sanitization for user-provided text inputs.
@@ -279,7 +278,6 @@ def sanitize_user_input(
         max_length: Maximum allowed sanitized length; raw input is bounded separately
         check_sql_keywords: Whether to check for SQL injection keywords
         allow_empty: Whether to allow empty/None values
-        strip_whitespace: Whether to trim surrounding whitespace after sanitization
 
     Returns:
         Sanitized string, or None if allow_empty=True and value is empty
@@ -300,9 +298,9 @@ def sanitize_user_input(
             return None
         raise PydanticCustomError("empty_text", f"{field_name} cannot be empty")
 
-    value = value.strip() if strip_whitespace else value
+    value = value.strip()
 
-    if not value or (not strip_whitespace and not value.strip()):
+    if not value:
         if allow_empty:
             return None
         raise PydanticCustomError("empty_text", f"{field_name} cannot be empty")
@@ -326,7 +324,7 @@ def sanitize_user_input(
     # zero-width character) to "" — recheck emptiness so that case still
     # honors the documented non-empty / allow_empty contract instead of
     # silently returning "".
-    if not value or (not strip_whitespace and not value.strip()):
+    if not value:
         if allow_empty:
             return None
         raise PydanticCustomError("empty_text", f"{field_name} cannot be empty")
@@ -343,8 +341,8 @@ def sanitize_user_input(
     value = _strip_html_tags(value)
     value = _remove_dangerous_unicode(value)
     # Tag removal and entity decoding can expose surrounding whitespace.
-    # Apply the text cap to the value that callers persist.
-    value = value.strip() if strip_whitespace else value
+    # Apply the text cap to the trimmed value that callers persist.
+    value = value.strip()
 
     # Reject rather than store tag-shaped text: a later sanitizer pass would
     # decode and strip it, so the stored value would not be stable.

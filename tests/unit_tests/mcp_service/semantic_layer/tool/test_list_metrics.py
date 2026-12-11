@@ -1018,3 +1018,9 @@ def test_search_metric_display_name(source: str, search: str) -> None:
     assert [(result.name, result.verbose_name) for result in results] == [
         ("gross_margin", "Gross Margin")
     ]
+
+
+@pytest.mark.parametrize("text", [None, "", "Gross Margin"])
+def test_blank_metric_search_is_absent(text: str | None) -> None:
+    """Blank search places no constraint even on absent metadata fields."""
+    assert list_metrics_module._matches_search(text, "  \t ") is True

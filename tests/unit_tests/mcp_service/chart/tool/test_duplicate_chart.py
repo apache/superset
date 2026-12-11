@@ -34,6 +34,7 @@ from superset.mcp_service.chart.schemas import (
     DuplicateChartRequest,
     GenerateChartResponse,
 )
+from superset.mcp_service.common.error_schemas import DatasetContext
 from superset.utils import json
 from tests.unit_tests.mcp_service.chart.test_mixed_copy_merge import (
     mixed_yoy_percentage_config,
@@ -49,7 +50,7 @@ module = importlib.import_module("superset.mcp_service.chart.tool.duplicate_char
 
 @pytest.fixture
 def copy_env(mocker: MockerFixture) -> dict[str, Any]:
-    """Mock access/persistence boundaries, not the native merge/context builders."""
+    """Mock IO/reference validation, not the native merge/context builders."""
     mocker.patch(
         "superset.mcp_service.auth.get_user_from_request",
         return_value=regular_user(id=1, username="admin"),
@@ -86,7 +87,7 @@ def copy_env(mocker: MockerFixture) -> dict[str, Any]:
     )
     mocker.patch(
         "superset.mcp_service.chart.validation.dataset_validator.DatasetValidator.normalize_column_names",
-        side_effect=lambda config, _: config,
+        side_effect=lambda config, _, dataset_context=None: config,
     )
     mocker.patch(
         "superset.mcp_service.chart.chart_utils.is_column_truly_temporal",
@@ -94,7 +95,23 @@ def copy_env(mocker: MockerFixture) -> dict[str, Any]:
     )
     mocker.patch(
         "superset.mcp_service.chart.validation.dataset_validator.DatasetValidator.normalize_metric_references",
-        side_effect=lambda refs, _: (refs, None),
+        side_effect=lambda refs, _, dataset_context=None: (refs, None),
+    )
+    context = DatasetContext(
+        id=22,
+        table_name="events",
+        schema=None,
+        database_name="test",
+        available_columns=[],
+        available_metrics=[],
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.tool.update_chart.validate_semantic_view_config",
+        return_value=(True, None, context),
+    )
+    mocker.patch(
+        "superset.mcp_service.chart.tool.update_chart.build_context_from_explorable",
+        return_value=context,
     )
     cache = mocker.patch.object(module, "MCPCreateFormDataCommand")
     cache.return_value.run.return_value = "new-cache-key"

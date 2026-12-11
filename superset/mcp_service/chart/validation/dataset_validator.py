@@ -244,16 +244,18 @@ NORMALIZATION_EXCEPTIONS = (
 class AmbiguousDatasetReferenceError(MCPValidationError):
     """A non-exact reference matches multiple canonical names or display aliases."""
 
-    def __init__(self, name: str, matches: list[str], reference_kind: str) -> None:
+    def __init__(
+        self,
+        name: str,
+        matches: list[str],
+        reference_kind: str,
+        *,
+        reason: str = "it matches multiple names that differ only by case",
+    ) -> None:
         self.name = name
         self.matches = sorted(matches)
         self.reference_kind = reference_kind
         choices = ", ".join(repr(match) for match in self.matches)
-        reason = (
-            "it matches multiple dataset names or display names"
-            if reference_kind == "saved metric"
-            else "the dataset contains names that differ only by case"
-        )
         super().__init__(
             f"{reference_kind.capitalize()} reference {name!r} is ambiguous because "
             f"{reason}: {choices}. "
@@ -368,7 +370,7 @@ class DatasetValidator:
         joined = ", ".join(repr(name) for name in matches)
         details = (
             "The case-insensitive reference matches multiple candidates: "
-            f"{joined}. Use the exact dataset spelling."
+            f"{joined}. Use the exact technical spelling."
         )
         if reference_kind:
             details += (
@@ -377,7 +379,7 @@ class DatasetValidator:
             )
         return ChartGenerationError(
             error_type="ambiguous_dataset_reference",
-            message=f"Dataset reference {reference!r} is ambiguous",
+            message=f"Reference {reference!r} is ambiguous",
             details=details,
             suggestions=[f"Use the exact name {name!r}" for name in matches[:10]],
             error_code="AMBIGUOUS_DATASET_REFERENCE",
@@ -385,14 +387,20 @@ class DatasetValidator:
 
     @staticmethod
     def normalize_metric_references(
-        refs: list[ColumnRef], dataset_id: int | str
+        refs: list[ColumnRef],
+        dataset_id: int | str,
+        dataset_context: DatasetContext | None = None,
     ) -> tuple[list[ColumnRef], ChartGenerationError | None]:
         """Normalize and validate distinct patch refs without a chart/config mapper.
 
         Labels are query-local: identical refs across Mixed queries are validated
         once, while different expressions sharing a label remain distinct refs.
         """
-        context = DatasetValidator._get_dataset_context(dataset_id)
+        context = (
+            dataset_context
+            if dataset_context is not None
+            else DatasetValidator._get_dataset_context(dataset_id)
+        )
         if context is None:
             from superset.mcp_service.utils.error_builder import ChartErrorBuilder
 
@@ -651,9 +659,13 @@ class DatasetValidator:
             )
             if column is not None:
                 continue
-            metric, _metric_ambiguity = DatasetValidator._resolve_metric_entry(
+            metric, metric_ambiguity = DatasetValidator._resolve_metric_entry(
                 col_ref.name, dataset_context.available_metrics
             )
+            if metric_ambiguity:
+                return DatasetValidator._ambiguous_reference_error(
+                    col_ref.name, metric_ambiguity, "saved metric"
+                )
             if metric is not None:
                 # Name matches a saved metric but the ref didn't opt into
                 # saved-metric resolution. Surface a tailored hint so the
@@ -946,7 +958,10 @@ class DatasetValidator:
             return str(entry["name"])
         if folded_matches:
             raise AmbiguousDatasetReferenceError(
-                metric_name, folded_matches, "saved metric"
+                metric_name,
+                folded_matches,
+                "saved metric",
+                reason="it matches multiple technical or display names",
             )
         return metric_name
 

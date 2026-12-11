@@ -57,9 +57,10 @@ logger = logging.getLogger(__name__)
 
 def _matches_search(text: str | None, search: str) -> bool:
     """Match a trimmed, case-insensitive discovery substring."""
-    if not text:
-        return False
-    return search.strip().casefold() in text.casefold()
+    search = search.strip()
+    if not search:
+        return True
+    return text is not None and search.casefold() in text.casefold()
 
 
 def _builtin_compatible_dims(dataset: Any) -> list[DimensionInfo]:
@@ -299,6 +300,8 @@ async def list_metrics(
     2. get_compatible_dimensions -> discover dimensions for the chosen metric
     3. get_table -> query data using chosen metrics and dimensions
 
+    An exact technical name wins over another metric's display name when resolving
+    saved references in chart tools.
     Use ``search`` to filter by metric name, display name, or description. Use ``dataset_id``
     or ``view_id`` to scope to a specific data source.
 

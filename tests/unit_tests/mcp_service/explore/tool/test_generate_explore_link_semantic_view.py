@@ -245,3 +245,39 @@ async def test_permalink_failure_falls_back_to_a_semantic_view_form_data_key() -
     assert "form_data_key=fdk123" in content["url"]
     assert content["form_data_key"] == "fdk123"
     create_form_data.assert_called_once()
+
+
+@pytest.mark.parametrize("name", ["Gross Margin", " gross margin ", " revenue "])
+@pytest.mark.parametrize("ambiguous", [False, True])
+async def test_semantic_explore_link_resolves_saved_metric_display_names(
+    name: str, ambiguous: bool
+) -> None:
+    """Explore links use canonical view names and return ambiguity candidates."""
+    view = _mock_view()
+    view.metrics[0].verbose_name = "Gross Margin"
+    if ambiguous:
+        view.metrics.append(
+            Mock(
+                metric_name="net_margin", verbose_name="Gross Margin", description=None
+            )
+        )
+    config = {**LINE_CONFIG, "y": [{"name": name, "saved_metric": True}]}
+    with (
+        patch(GET_DATASOURCE, return_value=view),
+        patch(
+            "superset.daos.dataset.DatasetDAO.find_by_id",
+            side_effect=AssertionError("View metadata must not use table lookup"),
+        ),
+        patch(PERMALINK, return_value="metric_permalink") as permalink,
+    ):
+        content = await _call({"view_id": 1, "config": config})
+    if ambiguous and name.strip() != "revenue":
+        assert content["success"] is False
+        assert content["error"]["error_code"] == "AMBIGUOUS_DATASET_REFERENCE"
+        assert "net_margin" in content["error"]["details"]
+        assert "revenue" in content["error"]["details"]
+        permalink.assert_not_called()
+    else:
+        assert content["success"], content["error"]
+        assert content["form_data"]["metrics"] == ["revenue"]
+        permalink.assert_called_once()

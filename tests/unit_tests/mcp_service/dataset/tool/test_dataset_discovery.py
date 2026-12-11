@@ -445,3 +445,19 @@ def test_column_discovery_preserves_search_whitespace(
     assert [item.column_name for item in result.items] == ["gross revenue total"]
     assert result.has_more is False
     assert result.next_page is None
+
+
+def test_blank_metric_discovery_search_is_absent(
+    catalog: tuple[object, list[str]],
+) -> None:
+    """Whitespace-only metric searches must not add a SQL LIKE predicate."""
+    _, statements = catalog
+    statements.clear()
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1,
+            discovery={"section": "metrics", "search": "  \t ", "page_size": 100},
+        )
+    )
+    assert len(result.items) == 30
+    assert not any("LIKE" in statement.upper() for statement in statements)

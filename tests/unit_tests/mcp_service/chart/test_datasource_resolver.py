@@ -659,26 +659,3 @@ def test_retained_bubble_invalid_sort_is_rejected(orderby: object) -> None:
     )
     assert error is not None
     assert error.error_type == SEMANTIC_VIEW_ADHOC_ERROR
-
-
-@pytest.mark.parametrize("name", ["Gross Margin", "  gRoSs MaRgIn  "])
-def test_semantic_view_saved_metric_display_name(name: str) -> None:
-    """Published metric display names validate and retain canonical identity."""
-    from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
-
-    view = _mock_view(name="sales")
-    view.metrics[0].metric_name = "gross_margin"
-    view.metrics[0].verbose_name = "Gross Margin"
-    target = ChartDatasource(view, DatasourceType.SEMANTIC_VIEW, 7, "sales")
-    config = XYChartConfig(
-        x=ColumnRef(name="customer__region"),
-        y=[ColumnRef(name=name, saved_metric=True)],
-    )
-    valid, error, context = validate_semantic_view_config(config, target)
-    assert valid, error
-    assert error is None
-    normalized = DatasetValidator.normalize_column_names(
-        config, target.id, dataset_context=context
-    )
-    assert normalized.y[0].name == "gross_margin"
-    assert normalized.y[0].saved_metric is True
