@@ -318,6 +318,9 @@ export default function DraftBanner({
           setReview(undefined);
         }}
         name="canvas-save-notes"
+        // A closed dialog keeps its last contents otherwise, so the notes of
+        // a save already made would linger in the page.
+        destroyOnHidden
       >
         <p>
           {t('Widgets you changed say this about what they ask of viewers.')}
