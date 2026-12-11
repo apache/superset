@@ -371,7 +371,9 @@ def get_push_event() -> dict[str, Any]:
         return json.load(event_file)
 
 
-def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
+def last_evaluated_sha(
+    repo: str, sha: str, before_sha: str, skip_failed: bool = False
+) -> str:
     """The newest commit an earlier push run of this workflow covered.
 
     Workflows that collapse queued push runs (a concurrency group without
@@ -385,9 +387,11 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
     running, against everything up to its head). "Not cancelled" is taken as
     "evaluated": a run that failed before its suites ran (a checkout or runner
     failure) still counts as covering its head. It shows as failed on the
-    branch, and re-running it recomputes the base.
+    branch, and re-running it recomputes the base. With `skip_failed`, only a
+    run that succeeded (or is still running) counts, for workflows whose
+    output a failed run never produced, such as published images.
 
-    Returns `EVALUATE_ALL` when every earlier run listed was cancelled, or
+    Returns `EVALUATE_ALL` when no earlier run listed counts, or
     when the API cannot answer: either way the last run that covered anything
     is out of reach, so diffing from `before_sha` could skip the replaced
     pushes for good. Falls back to `before_sha` only when there are no
@@ -414,7 +418,10 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return EVALUATE_ALL
     earlier_runs = [run for run in runs if run["id"] < int(run_id)]
     for run in earlier_runs:
-        if run.get("conclusion") == "cancelled":
+        conclusion = run.get("conclusion")
+        if conclusion == "cancelled" or (
+            skip_failed and conclusion not in (None, "success")
+        ):
             continue
         if run["head_sha"] in (sha, before_sha):
             return before_sha
@@ -422,7 +429,8 @@ def last_evaluated_sha(repo: str, sha: str, before_sha: str) -> str:
         return run["head_sha"]
     if earlier_runs:
         print(
-            f"All {len(earlier_runs)} earlier runs were cancelled; checking everything"
+            f"None of {len(earlier_runs)} earlier runs covered anything; "
+            "checking everything"
         )
         return EVALUATE_ALL
     return before_sha
@@ -437,7 +445,12 @@ def push_changed_files(repo: str, sha: str) -> Optional[List[str]]:
         and before_sha != ZERO_SHA
         and os.getenv("CHANGE_DETECTOR_SINCE_LAST_RUN") == "true"
     ):
-        before_sha = last_evaluated_sha(repo, sha, before_sha)
+        before_sha = last_evaluated_sha(
+            repo,
+            sha,
+            before_sha,
+            skip_failed=os.getenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS") == "true",
+        )
     if before_sha == EVALUATE_ALL:
         # No earlier run in reach covered anything, so the replaced pushes
         # can't be diffed: every group is changed.

@@ -19,10 +19,11 @@ permissions:
 # run, so commits that merged while the queue was backed up collapse into one
 # run. Only a branch's tip is ever published (see check-freshness and the
 # publish guards), so a replaced run loses no image.
-# The surviving run's change detector diffs from the last run that wasn't
-# cancelled, so replaced pushes stay covered. A run that skips its build
-# because its commit was superseded cancels itself (cancel-if-superseded), so
-# the next run doesn't count it as having built anything.
+# The surviving run's change detector diffs from the last run that
+# succeeded, so replaced pushes and failed builds stay covered. A run that
+# skips its build because its commit was superseded cancels itself
+# (cancel-if-superseded), so the next run doesn't count it as having built
+# anything.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -54,6 +55,9 @@ jobs:
           # concurrency): a code commit followed closely by a docs-only one
           # still gets its image from the docs-only commit's run.
           since-last-run: true
+          # A run whose build failed published nothing, so the next run
+          # still builds its changes.
+          skip-failed-runs: true
 
   # Master (and each release branch) gets frequent, sometimes bursty pushes,
   # and docker-build's per-preset concurrency groups below are keyed on the
@@ -1095,10 +1099,10 @@ jobs:
 
   # A run that skipped its build because a newer commit landed on the branch
   # ends as cancelled rather than successful. The change detector's
-  # since-last-run treats every run that wasn't cancelled as having covered
-  # its commit, so without this a code commit followed quickly by a
-  # docs-only one would never be built: the code commit's run skips as
-  # stale, and the docs-only run diffs only from there. Kept in its own job
+  # since-last-run treats a successful run as having covered its commit, so
+  # without this a code commit followed quickly by a docs-only one would
+  # never be built: the code commit's run skips as stale, and the docs-only
+  # run diffs only from there. Kept in its own job
   # so `actions: write` is held by a step that runs no repository code.
   cancel-if-superseded:
     needs: [check-freshness, docker-build, docker-build-arm64]

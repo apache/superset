@@ -729,6 +729,56 @@ def test_last_evaluated_sha_skips_cancelled_and_newer_runs(
     assert base == "ran"
 
 
+def test_last_evaluated_sha_skip_failed_passes_over_failed_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed build published nothing, so the diff starts at the last run
+    that succeeded."""
+    _run_env(monkeypatch)
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "replaced", "conclusion": "cancelled"},
+            {"id": 497, "head_sha": "timed-out", "conclusion": "timed_out"},
+            {"id": 496, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    with mock.patch.object(
+        change_detector, "fetch_files_github_api", return_value=runs
+    ):
+        base = change_detector.last_evaluated_sha(
+            "apache/superset", "this", "prev", skip_failed=True
+        )
+
+    assert base == "built"
+
+
+def test_main_push_skip_failed_runs_rebuilds_after_a_failed_code_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docs-only push after a code push whose build failed still diffs from
+    the last successful run, so the code change is built."""
+    _run_env(monkeypatch)
+    monkeypatch.setenv("CHANGE_DETECTOR_SINCE_LAST_RUN", "true")
+    monkeypatch.setenv("CHANGE_DETECTOR_SKIP_FAILED_RUNS", "true")
+    monkeypatch.setattr(change_detector, "get_push_event", lambda: {"before": "failed"})
+    runs = {
+        "workflow_runs": [
+            {"id": 499, "head_sha": "failed", "conclusion": "failure"},
+            {"id": 498, "head_sha": "built", "conclusion": "success"},
+        ]
+    }
+    monkeypatch.setattr(change_detector, "fetch_files_github_api", lambda url: runs)
+    diff_mock = mock.MagicMock(return_value=["docs/README.md", "superset/app.py"])
+    monkeypatch.setattr(change_detector, "changed_files_push", diff_mock)
+
+    assert change_detector.push_changed_files("apache/superset", "this") == [
+        "docs/README.md",
+        "superset/app.py",
+    ]
+    diff_mock.assert_called_once_with("apache/superset", "this", "built")
+
+
 def test_last_evaluated_sha_counts_an_in_progress_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
