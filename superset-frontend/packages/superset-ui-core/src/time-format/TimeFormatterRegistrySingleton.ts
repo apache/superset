@@ -31,7 +31,11 @@ const getInstance = makeSingleton(TimeFormatterRegistry);
 
 export default getInstance;
 
-/** Format ranges, optionally shortening same-day ends in the start format's timezone. */
+/**
+ * Format ranges, optionally shortening same-day ends in the start format's timezone.
+ * A `local!` prefix on endFormatId is ignored: the end and the same-day check
+ * follow formatId's timezone.
+ */
 export function getTimeRangeFormatter(formatId?: string, endFormatId?: string) {
   const useLocalTime = formatId?.startsWith(LOCAL_PREFIX);
   const prefix = useLocalTime ? LOCAL_PREFIX : '';

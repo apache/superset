@@ -60,8 +60,8 @@ promise that database changes were rolled back.
 
 ### Time-grain formatting
 
-In aggregate Table and Interactive Table charts, **Adaptive formatting** displays
-5-second and 30-second buckets with a full start datetime and a time-only end.
+When **Adaptive formatting** is used (or no timestamp format is set), 5-second
+and 30-second buckets display a full start datetime and a time-only end.
 If a bucket crosses midnight, both ends include the date. For example, a 5-second
 bucket starting at `2026-12-07 08:35:05` displays
 `2026-12-07 08:35:05 — 08:35:09`. **Drill to detail** includes that
