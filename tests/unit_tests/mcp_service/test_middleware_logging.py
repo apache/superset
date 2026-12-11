@@ -1557,3 +1557,92 @@ async def test_logging_clears_guest_principal(
         assert _mcp_guest_var.get() is None
     finally:
         _mcp_guest_var.reset(token)
+
+
+_TOOL_CALL_SECRETS: dict[str, Any] = {
+    "request": {
+        "dataset_id": 7,
+        "sqlalchemy_uri": "postgresql://scott:tiger@db.example.com:5432/prod",
+        "api_key": "sk-live-1234",
+        "client_secret": "oauth-secret",
+        "encrypted_extra": '{"credentials_info": {"private_key": "-----BEGIN"}}',
+        "extra": '{"auth": {"refresh_token": "rt-5678"}}',
+    },
+    "headers": {"Authorization": "Bearer abc", "Cookie": "session=xyz"},
+    "draft_token": "draft-9",
+}
+_TOOL_CALL_SECRET_VALUES = (
+    "tiger",
+    "sk-live-1234",
+    "oauth-secret",
+    "-----BEGIN",
+    "rt-5678",
+    "Bearer abc",
+    "session=xyz",
+    "draft-9",
+)
+
+
+def _assert_params_redacted_like_event_log(params: dict[str, Any]) -> None:
+    """MCP params get the masking of the HTTP event log, not a list of their own."""
+    from superset.utils.log import REDACTION_MASK
+
+    assert not any(secret in str(params) for secret in _TOOL_CALL_SECRET_VALUES)
+    assert params["request"]["api_key"] == REDACTION_MASK
+    assert params["request"]["client_secret"] == REDACTION_MASK
+    assert params["headers"]["Authorization"] == REDACTION_MASK
+    assert params["draft_token"] == REDACTION_MASK
+    # Non-secret context stays readable.
+    assert params["request"]["dataset_id"] == 7
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_call_tool_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    ctx = _make_context(name="update_database", params=_TOOL_CALL_SECRETS)
+
+    await LoggingMiddleware().on_call_tool(ctx, AsyncMock(return_value="ok"))
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    assert payload["tool"] == "update_database"
+    assert payload["success"] is True
+    _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_on_message_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    ctx = _make_context(
+        method="resources/read", name="database", params=_TOOL_CALL_SECRETS
+    )
+
+    await LoggingMiddleware().on_message(ctx, AsyncMock(return_value="ok"))
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    _assert_params_redacted_like_event_log(payload["params"])
+
+
+@patch("superset.mcp_service.middleware.event_logger")
+@patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+@pytest.mark.asyncio
+async def test_size_exceeded_event_redacts_params_like_event_log(
+    mock_get_user_id, mock_event_logger
+) -> None:
+    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+
+    ctx = _make_context(name="update_database", params=_TOOL_CALL_SECRETS)
+
+    with pytest.raises(ToolError):
+        await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(
+            ctx, AsyncMock(return_value={"data": "x" * 10000})
+        )
+
+    payload = mock_event_logger.log.call_args.kwargs["curated_payload"]
+    assert payload["tool"] == "update_database"
+    _assert_params_redacted_like_event_log(payload["params"])

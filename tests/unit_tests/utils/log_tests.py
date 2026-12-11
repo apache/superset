@@ -1258,6 +1258,9 @@ def test_redact_request_payload_masks_sensitive_keys_at_any_depth() -> None:
         "sas_token",
         "private_key_pwd",
         "passwd",
+        "authorization",
+        "cookie",
+        "draft_token",
     ]
     nested = {
         "outer": [{"keep": "visible", name: f"CANARY-name-{name}"} for name in names],
