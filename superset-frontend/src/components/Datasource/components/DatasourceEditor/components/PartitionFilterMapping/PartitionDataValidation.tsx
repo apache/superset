@@ -20,8 +20,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { t, tn } from '@apache-superset/core/translation';
-import { Alert } from '@apache-superset/core/components';
-import { Button, Flex, Input, Typography } from '@superset-ui/core/components';
+import { useTheme } from '@apache-superset/core/theme';
+import {
+  Button,
+  Flex,
+  Icons,
+  Input,
+  Tooltip,
+  Typography,
+} from '@superset-ui/core/components';
 import type {
   PartitionDataValidationResult,
   PartitionMappingPreview,
@@ -53,8 +60,48 @@ function isPartitionKey(key: string): boolean {
   );
 }
 
-/** Explicitly check actual row pairs; never scan a table while typing a transform. */
+/** The one-line answer for a finished check. */
+function resultLine(result: PartitionDataValidationResult): string {
+  if (result.status === 'matched') {
+    return tn(
+      'Matched %(rows)s sampled rows across %(partitions)s partition',
+      'Matched %(rows)s sampled rows across %(partitions)s partitions',
+      result.partitions_checked ?? 0,
+      {
+        rows: result.checked_rows ?? 0,
+        partitions: result.partitions_checked ?? 0,
+      },
+    );
+  }
+  const example = result.examples?.[0];
+  if (result.status === 'mismatch' && example) {
+    return t(
+      'Partition mismatch found: %(source)s converts to %(actual)s, but its stored key is %(stored)s.',
+      {
+        source: example.source_value,
+        actual: example.transformed_value ?? 'NULL',
+        stored: example.stored_key,
+      },
+    );
+  }
+  const headline =
+    result.status === 'mismatch'
+      ? t('Partition mismatch found.')
+      : result.status === 'refused'
+        ? t("This conversion isn't used, so filters aren't sped up.")
+        : t('Check inconclusive.');
+  return result.message ? `${headline} ${result.message}` : headline;
+}
+
+/**
+ * "Check against data": compare the conversion with stored rows on request.
+ *
+ * Explicit, never on typing -- it reads rows from up to three partitions. A
+ * link until asked for, so the card shows nothing about it by default.
+ */
 export default function PartitionDataValidation(props: Props) {
+  const theme = useTheme();
+  const [open, setOpen] = useState(false);
   const [keys, setKeys] = useState('');
   const [result, setResult] = useState<PartitionDataValidationResult>();
   const [loading, setLoading] = useState(false);
@@ -76,7 +123,7 @@ export default function PartitionDataValidation(props: Props) {
   const disabledReason =
     props.disabledReason ??
     (!props.datasetId
-      ? t('Save the dataset before validating against data.')
+      ? t('Save the dataset before checking against data.')
       : !keys.trim()
         ? t('Enter one to three existing partition keys.')
         : !keysValid
@@ -125,30 +172,44 @@ export default function PartitionDataValidation(props: Props) {
     }
   };
   const visible = resultIdentity === identity ? result : undefined;
+  if (!open) {
+    return (
+      <div>
+        <Button
+          buttonStyle="link"
+          buttonSize="small"
+          onClick={() => setOpen(true)}
+          data-test="partition-check-against-data"
+        >
+          {t('Check against data')}
+        </Button>
+      </div>
+    );
+  }
   return (
-    <Flex vertical gap="small">
-      <Typography.Text>
-        {t('Existing partition keys (up to three, comma separated)')}
-      </Typography.Text>
-      <Input
-        aria-label={t('Existing partition keys')}
-        value={keys}
-        onChange={event => setKeys(event.target.value)}
-        placeholder={t('Enter stored epoch partition keys, not timestamps')}
-      />
-      <Typography.Text type="secondary">
-        {t(
-          'Checks up to 50 rows per selected partition. Sampling cannot verify every row or future ingestion.',
-        )}
-      </Typography.Text>
-      <Button
-        onClick={validate}
-        loading={loading}
-        disabled={Boolean(disabledReason)}
-      >
-        {t('Validate against data')}
-      </Button>
-      {disabledReason && (
+    <Flex vertical gap={theme.sizeUnit}>
+      <Flex gap={theme.sizeUnit * 2} align="center">
+        <Input
+          aria-label={t('Existing partition keys')}
+          value={keys}
+          onChange={event => setKeys(event.target.value)}
+          onPressEnter={() => !disabledReason && validate()}
+          placeholder={t('Up to 3 stored partition keys, e.g. 1768435200')}
+        />
+        <Tooltip title={disabledReason}>
+          <span>
+            <Button
+              buttonSize="small"
+              onClick={validate}
+              loading={loading}
+              disabled={Boolean(disabledReason)}
+            >
+              {t('Check against data')}
+            </Button>
+          </span>
+        </Tooltip>
+      </Flex>
+      {disabledReason && keys.trim() && (
         <Typography.Text
           type="secondary"
           data-test="partition-validation-disabled"
@@ -157,44 +218,18 @@ export default function PartitionDataValidation(props: Props) {
         </Typography.Text>
       )}
       {visible && (
-        <Alert
+        <Typography.Text
+          aria-live="polite"
           type={visible.status === 'matched' ? 'success' : 'warning'}
-          showIcon
-          message={
-            visible.status === 'matched'
-              ? tn(
-                  'Matched %(rows)s sampled rows across %(partitions)s partition',
-                  'Matched %(rows)s sampled rows across %(partitions)s partitions',
-                  visible.partitions_checked ?? 0,
-                  {
-                    rows: visible.checked_rows ?? 0,
-                    partitions: visible.partitions_checked ?? 0,
-                  },
-                )
-              : visible.status === 'mismatch'
-                ? t('Partition mismatch found')
-                : visible.status === 'refused'
-                  ? t('Filters will not be mirrored')
-                  : t('Validation inconclusive')
-          }
-          description={
-            <Flex vertical>
-              <Typography.Text>{visible.message}</Typography.Text>
-              {visible.examples?.map((example, index) => (
-                <Typography.Text key={index} code>
-                  {t(
-                    'Source: %(source)s; stored key: %(stored)s; transform: %(actual)s',
-                    {
-                      source: example.source_value,
-                      stored: example.stored_key,
-                      actual: example.transformed_value ?? 'NULL',
-                    },
-                  )}
-                </Typography.Text>
-              ))}
-            </Flex>
-          }
-        />
+          data-test="partition-validation-result"
+        >
+          {visible.status === 'matched' ? (
+            <Icons.CheckOutlined iconSize="s" />
+          ) : (
+            <Icons.WarningOutlined iconSize="s" />
+          )}{' '}
+          {resultLine(visible)}
+        </Typography.Text>
       )}
     </Flex>
   );

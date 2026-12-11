@@ -1236,9 +1236,8 @@ test('partition mapping UI is withheld on an engine that does not support it', a
 });
 
 test('the partition column section is shown when the engine supports it', async () => {
-  // The "Partition column" / "Maps to partition" block in Default Column
-  // Settings is a second render site that must honour the same engine gate as
-  // the per-column tag above.
+  // The Partition filter card in Default Column Settings is a second render
+  // site that must honour the same engine gate as the per-column tag above.
   (isFeatureEnabled as jest.Mock).mockImplementation(
     flag => flag === FeatureFlag.PartitionFilterMapping,
   );
@@ -1255,7 +1254,7 @@ test('the partition column section is shown when the engine supports it', async 
   await userEvent.click(screen.getByTestId('collection-tab-Columns'));
 
   expect(
-    await screen.findByTestId('partition-column-fields'),
+    await screen.findByTestId('partition-filter-fields'),
   ).toBeInTheDocument();
 });
 
@@ -1283,7 +1282,7 @@ test('the partition column section is hidden on an engine that does not support 
     await screen.findByPlaceholderText('Search columns by name'),
   ).toBeInTheDocument();
   expect(
-    screen.queryByTestId('partition-column-fields'),
+    screen.queryByTestId('partition-filter-fields'),
   ).not.toBeInTheDocument();
 });
 

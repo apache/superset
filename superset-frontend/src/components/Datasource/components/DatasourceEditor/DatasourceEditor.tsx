@@ -49,7 +49,9 @@ import DateFilterControl from 'src/explore/components/controls/DateFilterControl
 import { getDatasetDefaultTimeFilter } from '@superset-ui/chart-controls';
 import TextControl from 'src/explore/components/controls/TextControl';
 import TextAreaControl from 'src/explore/components/controls/TextAreaControl';
-import withToasts from 'src/components/MessageToasts/withToasts';
+import withToasts, {
+  type ToastProps,
+} from 'src/components/MessageToasts/withToasts';
 import CurrencyControl from 'src/explore/components/controls/CurrencyControl';
 import {
   Badge,
@@ -71,7 +73,6 @@ import {
   Tooltip,
   Typography,
   Label,
-  Modal,
 } from '@superset-ui/core/components';
 import { FilterableTable, ListViewFilterOperator } from 'src/components';
 import {
@@ -98,21 +99,25 @@ import {
 } from '../../utils';
 import DatasetUsageTab, { type UsageChart } from './components/DatasetUsageTab';
 import {
-  PartitionColumnFields,
-  PartitionMappingSection,
+  PartitionFilterFields,
+  PartitionRowNote,
 } from './components/PartitionFilterMapping';
+import FieldLabelWithTooltip from './components/FieldLabelWithTooltip';
 import {
-  applyImplicitMappingMove,
   applyMappingMove,
-  clearMappingTransforms,
   clearUnmappedTransformsAcrossMove,
-  defaultTransformFor,
-  discardedMappedTransform,
+  mappingTransformOf,
   nextMappedColumnOverride,
   partitionFilterMappingEnabled,
   partitionMappingErrors,
+  presetForPartitionColumn,
+  removePartitionFilter,
   resolveMappedColumn,
+  restorePartitionFilter,
+  snapshotPartitionFilter,
+  suggestPartitionColumn,
 } from './components/PartitionFilterMapping/utils';
+import type { PartitionValueTransformPreset } from './components/PartitionFilterMapping/types';
 import {
   DEFAULT_COLUMNS_FOLDER_UUID,
   DEFAULT_FOLDERS_COUNT,
@@ -220,8 +225,10 @@ interface DatasourceObject {
   always_filter_main_dttm?: boolean;
   partition_column?: string | null;
   partition_mapped_column?: string | null;
-  // Engine-supplied pre-fill for a temporal column's value transform. Read-only.
-  partition_value_transform_default?: string | null;
+  // Engine-supplied named value transforms for the partition filter. Read-only.
+  partition_value_transform_presets?: PartitionValueTransformPreset[];
+  // The engine's display name, which the partition filter example names.
+  engine_name?: string | null;
   // Whether the engine's tables are partition-directory laid out. Gates whether
   // the partition filter mapping UI is offered at all. Engine-supplied, read-only.
   supports_partition_filter_mapping?: boolean;
@@ -282,7 +289,8 @@ export function hydrateMetricExtra(metric: Metric): Metric {
 interface DatasourceEditorOwnProps {
   datasource: DatasourceObject;
   onChange?: (datasource: DatasourceObject, errors: string[]) => void;
-  addSuccessToast: (msg: string) => void;
+  addSuccessToast: ToastProps['addSuccessToast'];
+  addInfoToast: ToastProps['addInfoToast'];
   addDangerToast: (msg: string) => void;
   setIsEditing?: (isEditing: boolean) => void;
   currencies?: string[];
@@ -348,18 +356,12 @@ interface ColumnCollectionTableProps {
   filterTerm?: string;
   filterFields?: string[];
   /**
-   * Partition filter mapping. Only the physical columns table gets these --
-   * a calculated column cannot be a partition key.
+   * Partition filter. Only the physical columns table gets these -- a
+   * calculated column cannot be a partition key.
    */
   datasource?: DatasourceObject;
-  onMoveMappingHere?: (columnName: string) => void;
-  onRemoveMapping?: () => void;
-  onMonotonicChange?: (columnName: string, isMonotonic: boolean) => void;
-  /** Relayed from the mapped column's preview; see `PartitionColumnFields`. */
-  onPreviewVerdict?: (mirrors: boolean | null) => void;
-  expandedColumnName?: string | null;
-  /** Bumped per reveal request, so the same column can be asked for twice. */
-  expandedColumnNonce?: number;
+  /** Scroll to the partition filter card, from a tag or a row expand. */
+  onEditPartitionFilter?: () => void;
 }
 
 interface StackedFieldProps {
@@ -457,31 +459,21 @@ const ColumnButtonWrapper = styled.div`
 const StyledLabelWrapper = styled.div`
   display: flex;
   align-items: center;
-  /* Space the row's items (certified badge, column-name control, PARTITION tag)
-     with a flex gap rather than a span margin: the name is rendered via
+  /* Space the row's items (certified badge, column-name control, partition
+     tags) with a flex gap rather than a span margin: the name is rendered via
      EditableTitle/TextControl, not a plain span, so the old span-only rule left
      the tag touching the name. */
   gap: ${({ theme }) => theme.sizeUnit * 2}px;
 `;
 
-// The partition column is a technical key rather than something an analyst
-// works with, so its row recedes. Muted, not hidden: an owner who wants the raw
-// column exposed can still toggle it back on.
 const StyledColumnsTableWrapper = styled.div`
-  ${({ theme }) => `
-    .partition-column-row > td {
-      background-color: ${theme.colorFillQuaternary};
-      color: ${theme.colorTextTertiary};
-    }
-    /* An expanded row sizes to its content, so a long line inside it -- an
-       engine error, say, whose length we do not control -- widens the whole
-       table and pushes everything past the modal edge. A zero max-width on
-       the cell is the standard way to make it respect the table width and
-       wrap instead. */
-    .ant-table-expanded-row > td {
-      max-width: 0;
-    }
-  `}
+  /* An expanded row sizes to its content, so a long line inside it widens the
+     whole table and pushes everything past the modal edge. A zero max-width
+     on the cell is the standard way to make it respect the table width and
+     wrap instead. */
+  .ant-table-expanded-row > td {
+    max-width: 0;
+  }
 `;
 
 const StyledTableTabWrapper = styled.div`
@@ -527,16 +519,6 @@ const DefaultColumnSettingsTitle = styled.h4`
     font-size: ${theme.fontSizeLG}px;
     font-weight: ${theme.fontWeightStrong};
     color: ${theme.colorText};
-  `}
-`;
-
-const FieldLabelWithTooltip = styled.div`
-  ${({ theme }) => css`
-    display: flex;
-    align-items: center;
-    gap: ${theme.sizeUnit}px;
-    font-size: ${theme.fontSizeSM}px;
-    color: ${theme.colorTextLabel};
   `}
 `;
 
@@ -642,12 +624,7 @@ function ColumnCollectionTable({
   filterTerm,
   filterFields,
   datasource,
-  onMoveMappingHere,
-  onRemoveMapping,
-  onMonotonicChange,
-  onPreviewVerdict,
-  expandedColumnName,
-  expandedColumnNonce,
+  onEditPartitionFilter,
 }: ColumnCollectionTableProps): JSX.Element {
   const tableColumns = [
     'column_name',
@@ -677,13 +654,47 @@ function ColumnCollectionTable({
     />
   );
 
-  const partitionMappingEnabled = partitionFilterMappingEnabled(datasource);
+  const partitionMappingEnabled = Boolean(
+    datasource &&
+    onEditPartitionFilter &&
+    partitionFilterMappingEnabled(datasource),
+  );
   const partitionColumn = partitionMappingEnabled
     ? datasource?.partition_column
     : null;
+  const mappedColumn =
+    partitionMappingEnabled && datasource
+      ? resolveMappedColumn(datasource)
+      : null;
+  // Tags are navigation upwards only: they scroll to the card that owns the
+  // setting, never to another editing surface.
+  const renderPartitionTag = (
+    label: string,
+    icon: ReactNode,
+    tooltip: string,
+    dataTest: string,
+  ) => (
+    <Tooltip title={tooltip}>
+      <Label
+        type="primary"
+        icon={icon}
+        tabIndex={0}
+        onClick={onEditPartitionFilter}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onEditPartitionFilter?.();
+          }
+        }}
+        data-test={dataTest}
+      >
+        {label}
+      </Label>
+    </Tooltip>
+  );
 
   // The two `itemRenderers` variants below differ only in which widget edits
-  // the name, so the certified badge and the PARTITION tag are shared here
+  // the name, so the certified badge and the partition tags are shared here
   // rather than written out four times.
   const renderColumnName =
     (EditControl: 'editableTitle' | 'textControl') =>
@@ -713,17 +724,24 @@ function ColumnCollectionTable({
         ) : (
           (v as ReactNode)
         )}
-        {partitionColumn === record.column_name && (
-          <Tooltip
-            title={t(
-              'Filters on the mapped column are mirrored onto this column so the engine can prune partitions.',
-            )}
-          >
-            <Label data-test="partition-tag">
-              <Icons.FilterOutlined iconSize="s" /> {t('PARTITION')}
-            </Label>
-          </Tooltip>
-        )}
+        {partitionColumn &&
+          partitionColumn === record.column_name &&
+          renderPartitionTag(
+            t('Partition'),
+            <Icons.FilterOutlined iconSize="s" />,
+            t('Partition column. Click to edit the partition filter.'),
+            'partition-tag',
+          )}
+        {partitionColumn &&
+          mappedColumn === record.column_name &&
+          renderPartitionTag(
+            t('Mapped'),
+            <Icons.LinkOutlined iconSize="s" />,
+            t('Filters on this column also filter %(partition)s.', {
+              partition: partitionColumn,
+            }),
+            'mapped-tag',
+          )}
       </StyledLabelWrapper>
     );
 
@@ -739,19 +757,23 @@ function ColumnCollectionTable({
         columnLabelTooltips={columnLabelTooltips}
         filterTerm={filterTerm}
         filterFields={filterFields}
-        rowClassName={record =>
-          partitionColumn === record.column_name ? 'partition-column-row' : ''
-        }
-        expandItemWhere={
-          expandedColumnName
-            ? record => record.column_name === expandedColumnName
-            : undefined
-        }
-        expandItemNonce={expandedColumnNonce}
         stickyHeader
         expandFieldset={
           <FormContainer>
-            <Fieldset compact>
+            <Fieldset
+              compact
+              renderWarning={
+                partitionMappingEnabled && datasource && onEditPartitionFilter
+                  ? item => (
+                      <PartitionRowNote
+                        datasource={datasource}
+                        columnName={item.column_name}
+                        onEdit={onEditPartitionFilter}
+                      />
+                    )
+                  : undefined
+              }
+            >
               {showExpression && (
                 <Field
                   fieldKey="expression"
@@ -877,27 +899,6 @@ function ColumnCollectionTable({
                   />
                 }
               />
-              {partitionMappingEnabled && datasource ? (
-                <Field
-                  fieldKey="partition_value_transform"
-                  label={t('Partition filter mapping')}
-                  // The section keys off the whole column record -- its name
-                  // decides which of the three treatments it gets -- not just the
-                  // transform it edits.
-                  passItemToControl
-                  control={
-                    <PartitionMappingSection
-                      datasource={datasource}
-                      onMoveMappingHere={onMoveMappingHere ?? (() => {})}
-                      onRemoveMapping={onRemoveMapping ?? (() => {})}
-                      onMonotonicChange={onMonotonicChange ?? (() => {})}
-                      onPreviewVerdict={onPreviewVerdict}
-                    />
-                  }
-                />
-              ) : (
-                <></>
-              )}
             </Fieldset>
           </FormContainer>
         }
@@ -1084,6 +1085,7 @@ function DatasourceEditor({
   datasource: propsDatasource,
   onChange = () => {},
   addSuccessToast,
+  addInfoToast,
   addDangerToast,
   setIsEditing = () => {},
   database,
@@ -1313,11 +1315,11 @@ function DatasourceEditor({
     });
   }, []);
 
-  // The partition mapping capability and its transform pre-fill belong to the
-  // engine, and arrive on the dataset payload for the database it was loaded
-  // with. Pointing the dataset at another database has to re-derive both from
-  // the selected database's engine, or the editor keeps offering (or keeps
-  // hiding) partition mapping according to the engine it just left.
+  // The partition filter capability and its presets belong to the engine, and
+  // arrive on the dataset payload for the database it was loaded with.
+  // Pointing the dataset at another database has to re-derive both from the
+  // selected database's engine, or the editor keeps offering (or keeps hiding)
+  // the partition filter according to the engine it just left.
   const onDatabaseChange = useCallback((db: DatabaseObject | undefined) => {
     if (db === undefined) return;
     setDatasource(prev => ({
@@ -1326,8 +1328,11 @@ function DatasourceEditor({
       supports_partition_filter_mapping: Boolean(
         db.supports_partition_filter_mapping,
       ),
-      partition_value_transform_default:
-        db.partition_value_transform_default ?? null,
+      partition_value_transform_presets:
+        db.partition_value_transform_presets ?? [],
+      // Only the dataset payload names the engine; the example falls back to
+      // "this database" until the dataset is saved and reopened.
+      engine_name: null,
     }));
   }, []);
 
@@ -1388,300 +1393,254 @@ function DatasourceEditor({
     [],
   );
 
-  // Which column's row expand to open, for the "map a different column" links.
-  // Consumed by the Columns tab, which scrolls the row into view and expands it.
-  //
-  // Carries a nonce because the request is an event, not a state: clicking the
-  // same link twice -- after collapsing the row by hand in between -- asks for
-  // the same column name, and a bare string would make the second
-  // `setColumnToReveal` a no-op. React would bail out of the render, nothing
-  // downstream would see a change, and the row would stay shut.
-  const [columnToReveal, setColumnToReveal] = useState<{
-    name: string;
-    nonce: number;
-  } | null>(null);
-
-  // What the mapped column's own preview said, relayed up from its row expand
-  // so the dataset-level banner cannot claim a mirror that panel has already
-  // refused. Reported rather than lifted: the transform the preview judges is
-  // the debounced local one that panel owns. `null` means no verdict yet.
-  const [previewMirrors, setPreviewMirrors] = useState<boolean | null>(null);
-  // A verdict about the old mapping says nothing about the new one, and the
-  // banner now reads a `true` as well as a `false` -- so a mapping moved off a
-  // column whose preview passed must not inherit that pass.
-  const mappedColumnName = resolveMappedColumn(datasource);
-  useEffect(() => {
-    setPreviewMirrors(null);
-  }, [mappedColumnName, datasource.partition_column]);
-
-  const [modal, modalContextHolder] = Modal.useModal();
-  // One confirmation at a time: clearing a select reports through both its
-  // `onChange` and its `onClear`, and each would otherwise open a dialog.
-  const isConfirmingDiscard = useRef(false);
-  // Bumped when the owner cancels, to remount the selects that asked. Superset's
-  // `Select` keeps its own copy of the value and only re-reads the prop when it
-  // changes, and a cancelled change leaves the prop exactly where it was -- so
-  // without this the select would go on showing the choice that was refused.
-  const [discardCancelCount, setDiscardCancelCount] = useState(0);
-
-  // Runs `apply` straight away unless the columns it leads to have lost the
-  // transform the mapping is mirroring, in which case the owner confirms first
-  // and cancelling leaves every field as it was. See
-  // `discardedMappedTransform` for why only that transform counts. `apply`
-  // still writes through the functional setters, so a confirmation lands on
-  // the live column state rather than the snapshot `nextColumns` came from.
-  const confirmMappingDiscard = useCallback(
-    (nextColumns: Column[], apply: () => void) => {
-      const discarded = discardedMappedTransform(
-        datasource,
-        [...databaseColumns, ...calculatedColumns],
-        nextColumns,
-      );
-      if (!discarded) {
-        apply();
-        return;
-      }
-      if (isConfirmingDiscard.current) {
-        return;
-      }
-      isConfirmingDiscard.current = true;
-      modal.confirm({
-        title: t('Discard the value transform?'),
-        content: t(
-          'This change discards the value transform on %s. Once you save, filters on %s will no longer be applied to the partition column, so charts on this dataset can scan every partition and time out. Selecting %s again will not restore the transform.',
-          discarded,
-          discarded,
-          discarded,
-        ),
-        okText: t('Discard transform'),
-        okButtonProps: { danger: true },
-        cancelText: t('Cancel'),
-        autoFocusButton: 'cancel',
-        onOk: () => {
-          isConfirmingDiscard.current = false;
-          apply();
-        },
-        onCancel: () => {
-          isConfirmingDiscard.current = false;
-          setDiscardCancelCount(count => count + 1);
-        },
-      });
-    },
-    [calculatedColumns, databaseColumns, datasource, modal],
-  );
-
-  const handlePartitionColumnChange = useCallback(
-    (columnName: string | null) => {
-      const next = {
-        ...datasource,
-        partition_column: columnName,
-        partition_mapped_column: nextMappedColumnOverride(
-          datasource.partition_mapped_column,
-          columnName,
-        ),
-      };
-      // Choosing or clearing the partition column moves which column the
-      // mapping mirrors, so the one-transform invariant is enforced on both
-      // sides of it -- the same reason the column sync does, and the same
-      // reason `DatasetDAO.update` runs its own pass twice. Designating a
-      // partition column where there was none makes the default datetime
-      // column the mapped one, and a transform stranded there by an earlier
-      // writer would otherwise arrive live from a single select. Clearing the
-      // partition column leaves no mapped column at all, so no column may hold
-      // a transform -- which is what the server does too. When that costs the
-      // transform the mapping is mirroring, the owner confirms it first.
-      //
-      // A transform on a column that is mapped on both sides is untouched, so
-      // re-pointing the partition column does not cost the owner what they
-      // wrote, and does not ask.
-      confirmMappingDiscard(
-        [
-          ...clearUnmappedTransformsAcrossMove(
-            datasource,
-            next,
-            databaseColumns,
-          ),
-          ...clearUnmappedTransformsAcrossMove(
-            datasource,
-            next,
-            calculatedColumns,
-          ),
-        ],
-        () => {
-          setDatasource(prev => ({
-            ...prev,
-            partition_column: next.partition_column,
-            partition_mapped_column: next.partition_mapped_column,
-          }));
-          setDatabaseColumns(prev =>
-            clearUnmappedTransformsAcrossMove(datasource, next, prev),
-          );
-          setCalculatedColumns(prev =>
-            clearUnmappedTransformsAcrossMove(datasource, next, prev),
-          );
-          // Deliberately nothing else. Designating a partition column must not
-          // touch that column's own `filterable`/`groupby` flags: hiding it from
-          // Explore is a per-column decision the owner makes, not a side effect of
-          // the mapping, and forcing it here silently changed behaviour for a
-          // dataset that already exposes its partition column.
-          //
-          // No feature-flag gate, unlike `handleMainDttmColChange`: the select that
-          // calls this only renders inside `PartitionColumnFields`, which mounts
-          // only when the flag is on.
-        },
-      );
-    },
-    [calculatedColumns, confirmMappingDiscard, databaseColumns, datasource],
-  );
-
-  const handleNavigateToColumn = useCallback((columnName: string) => {
-    setActiveTabKey(TABS_KEYS.COLUMNS);
-    // Filter to the column as well as expanding it: on a wide table the row
-    // would otherwise open somewhere below the fold, which reads as the link
-    // having done nothing.
-    setColumnSearchTerm(columnName);
-    setColumnToReveal(previous => ({
-      name: columnName,
-      nonce: (previous?.nonce ?? 0) + 1,
-    }));
+  // The partition filter card, which the table's tags and row-expand links
+  // scroll up to and outline for a moment.
+  const partitionCardRef = useRef<HTMLDivElement>(null);
+  const [partitionCardHighlighted, setPartitionCardHighlighted] =
+    useState(false);
+  const highlightTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(highlightTimer.current), []);
+  const handleEditPartitionFilter = useCallback(() => {
+    partitionCardRef.current?.scrollIntoView?.({
+      behavior: 'smooth',
+      block: 'center',
+    });
+    setPartitionCardHighlighted(true);
+    clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(
+      () => setPartitionCardHighlighted(false),
+      1200,
+    );
   }, []);
 
-  const handleMoveMappingHere = useCallback(
-    (columnName: string) => {
-      const moveOnto = (columns: Column[]) =>
-        applyMappingMove(
-          datasource,
-          columns,
-          columnName,
-          defaultTransformFor(
-            datasource,
-            columns.find(column => column.column_name === columnName),
-          ),
-        );
-      // The move clears the transform it leaves, even when the column it lands
-      // on gets a default of its own -- so it asks first whenever that
-      // transform is one the mapping is mirroring.
-      confirmMappingDiscard(
-        [
-          ...moveOnto(databaseColumns),
-          ...clearMappingTransforms(calculatedColumns),
-        ],
-        () => {
-          setDatabaseColumns(moveOnto);
-          // A calculated column can be the default datetime column, and so can
-          // be holding the transform the mapping is being moved off.
-          // `applyMappingMove` only sees the physical list.
-          setCalculatedColumns(prev => clearMappingTransforms(prev));
-          // Always explicit from here: the owner picked this column, so the
-          // mapping must not drift back the next time the default datetime
-          // column moves.
-          setDatasource(prev => ({
-            ...prev,
-            partition_mapped_column: columnName,
-          }));
-        },
-      );
-    },
-    [calculatedColumns, confirmMappingDiscard, databaseColumns, datasource],
-  );
-
-  const handleRemoveMapping = useCallback(() => {
-    // Every column, not just the one that resolved as mapped: with the override
-    // gone the mapping falls back to the default datetime column, so a
-    // transform left anywhere else would come straight back to life -- which is
-    // the one thing "remove" has to rule out. `main_dttm_col` can name a
-    // calculated column, so both lists are cleared.
-    setDatabaseColumns(prev => clearMappingTransforms(prev));
-    setCalculatedColumns(prev => clearMappingTransforms(prev));
-    // The partition column stays designated and the override is cleared. A null
-    // `partition_mapped_column` means "follow `main_dttm_col`", so when the
-    // dataset has a default datetime column the mapping returns to it rather
-    // than going away. Only without one does this reach the 1g state -- no
-    // mapped column, nothing mirrored onto the partition column. The column's
-    // own `filterable`/`groupby` flags are untouched: designating a partition
-    // column has never hidden it from Explore (see `handlePartitionColumnChange`).
-    setDatasource(prev => ({ ...prev, partition_mapped_column: null }));
-  }, []);
-
-  const handleMonotonicChange = useCallback(
-    (columnName: string, isMonotonic: boolean) => {
+  // Moves the filter's conversion onto `nextColumnName` in both column lists:
+  // the default datetime column, and so the mapped column, can be a
+  // calculated one. The conversion belongs to the filter, so it travels with
+  // the column charts filter on rather than staying behind.
+  const moveConversionTo = useCallback(
+    (
+      nextColumnName: string | null | undefined,
+      conversion: { transform: string | null; isMonotonic: boolean },
+    ) => {
       setDatabaseColumns(prev =>
-        prev.map(column =>
-          column.column_name === columnName
-            ? { ...column, partition_transform_is_monotonic: isMonotonic }
-            : column,
+        applyMappingMove(
+          prev,
+          nextColumnName,
+          conversion.transform,
+          conversion.isMonotonic,
+        ),
+      );
+      setCalculatedColumns(prev =>
+        applyMappingMove(
+          prev,
+          nextColumnName,
+          conversion.transform,
+          conversion.isMonotonic,
         ),
       );
     },
     [],
   );
 
-  const handleMainDttmColChange = useCallback(
-    (value?: string) => {
-      // Without an override the mapped column *is* the default datetime column,
-      // so re-pointing it moves the mapping. The value transform stays behind
-      // and is cleared: it was written about the old column, and the mapping
-      // arrives inert rather than mirroring an expression nobody checked
-      // against its new home. Tested on the partition column plus the absent
-      // override rather than on `mappedColumnIsImplicit`, which needs a
-      // datetime column already set and so misses the transition that sets the
-      // first one.
-      //
-      // Gated on the flag for the reason `clear_unmapped_partition_transforms`
-      // is gated server-side: this discards stored configuration rather than
-      // repairing a broken reference, and with the flag off nothing mirrors,
-      // so there is no armed mapping to disarm and clearing is pure loss. The
-      // backend gate does not cover it either -- the cleared value travels as
-      // an explicit null inside the `columns` payload, which `update_columns`
-      // writes whatever the flag says. The datetime column select itself is
-      // not gated, since it predates this feature.
-      //
-      // The engine gate applies for the same reason. On an engine without the
-      // capability the mapping is hidden and ignored but kept, so it comes
-      // back if the dataset is pointed at a supported engine; clearing it here
-      // would save the loss as explicit nulls behind a control nobody can see.
-      //
-      // Changing the default datetime column is rarely meant as a change to
-      // the mapping, so when it would cost the transform the mapping mirrors,
-      // the owner confirms that first and cancelling keeps the old column.
-      if (
-        !partitionFilterMappingEnabled(datasource) ||
-        !datasource.partition_column ||
-        datasource.partition_mapped_column
-      ) {
-        setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+  const currentConversion = useCallback(
+    () =>
+      mappingTransformOf(datasource, [
+        ...databaseColumns,
+        ...calculatedColumns,
+      ]),
+    [calculatedColumns, databaseColumns, datasource],
+  );
+
+  const handleSetUpPartitionFilter = useCallback(() => {
+    // Pre-filled so the filter works straight away: follow the default
+    // datetime column, guess the partition column from its name or type, and
+    // pick the preset its type suggests. The example previews the guess at
+    // once, so a wrong one shows inline rather than as a warning.
+    const source = datasource.main_dttm_col ?? null;
+    const partitionColumn = suggestPartitionColumn(databaseColumns, source);
+    const preset = presetForPartitionColumn(
+      datasource.partition_value_transform_presets,
+      databaseColumns.find(column => column.column_name === partitionColumn),
+    );
+    setDatasource(prev => ({
+      ...prev,
+      partition_column: partitionColumn,
+      partition_mapped_column: null,
+    }));
+    moveConversionTo(source, {
+      transform: preset?.expression ?? null,
+      isMonotonic: Boolean(preset?.monotonic),
+    });
+    addSuccessToast(t('Partition filter added.'));
+  }, [
+    addSuccessToast,
+    databaseColumns,
+    datasource.main_dttm_col,
+    datasource.partition_value_transform_presets,
+    moveConversionTo,
+  ]);
+
+  const handlePartitionSourceChange = useCallback(
+    (columnName: string | null) => {
+      // Picking the default datetime column again, or clearing, goes back to
+      // following it, so A -> B -> A restores A exactly: same storage, same
+      // "(default)" suffix, same conversion.
+      const following = !columnName || columnName === datasource.main_dttm_col;
+      const conversion = currentConversion();
+      setDatasource(prev => ({
+        ...prev,
+        partition_mapped_column: following ? null : columnName,
+      }));
+      moveConversionTo(
+        following ? datasource.main_dttm_col : columnName,
+        conversion,
+      );
+    },
+    [currentConversion, datasource.main_dttm_col, moveConversionTo],
+  );
+
+  const handlePresetChange = useCallback(
+    (preset: PartitionValueTransformPreset) => {
+      moveConversionTo(resolveMappedColumn(datasource), {
+        transform: preset.expression,
+        // Every preset declares whether it keeps date order, so choosing one
+        // sets the flag rather than leaving the owner a checkbox to find.
+        isMonotonic: preset.monotonic,
+      });
+    },
+    [datasource, moveConversionTo],
+  );
+
+  const handleCustomExpression = useCallback(() => {
+    // The preset's SQL stays, to edit. "Keeps date order" starts unticked --
+    // the safe answer for an expression nobody has vouched for -- and from
+    // here only the checkbox changes it.
+    moveConversionTo(resolveMappedColumn(datasource), {
+      transform: currentConversion().transform,
+      isMonotonic: false,
+    });
+  }, [currentConversion, datasource, moveConversionTo]);
+
+  const handleTransformChange = useCallback(
+    (transform: string | null) => {
+      moveConversionTo(resolveMappedColumn(datasource), {
+        transform,
+        isMonotonic: currentConversion().isMonotonic,
+      });
+    },
+    [currentConversion, datasource, moveConversionTo],
+  );
+
+  const handleMonotonicChange = useCallback(
+    (isMonotonic: boolean) => {
+      moveConversionTo(resolveMappedColumn(datasource), {
+        transform: currentConversion().transform,
+        isMonotonic,
+      });
+    },
+    [currentConversion, datasource, moveConversionTo],
+  );
+
+  const handleRemovePartitionFilter = useCallback(() => {
+    // Remove means removed: no partition column, no override, no conversion
+    // anywhere -- and nothing falls back to the default datetime column. Undo
+    // puts back exactly what was there, touching nothing edited since.
+    const snapshot = snapshotPartitionFilter(datasource, [
+      ...databaseColumns,
+      ...calculatedColumns,
+    ]);
+    setDatasource(prev => ({
+      ...prev,
+      partition_column: null,
+      partition_mapped_column: null,
+    }));
+    setDatabaseColumns(prev => removePartitionFilter(prev));
+    setCalculatedColumns(prev => removePartitionFilter(prev));
+    addSuccessToast(t('Partition filter removed.'), {
+      action: {
+        label: t('Undo'),
+        onClick: () => {
+          setDatasource(prev => ({
+            ...prev,
+            partition_column: snapshot.partition_column,
+            partition_mapped_column: snapshot.partition_mapped_column,
+          }));
+          setDatabaseColumns(prev => restorePartitionFilter(snapshot, prev));
+          setCalculatedColumns(prev => restorePartitionFilter(snapshot, prev));
+        },
+      },
+    });
+  }, [addSuccessToast, calculatedColumns, databaseColumns, datasource]);
+
+  const handlePartitionColumnChange = useCallback(
+    (columnName: string | null) => {
+      if (!columnName) {
+        // Clearing the partition column is the same act as the delete icon.
+        handleRemovePartitionFilter();
         return;
       }
-      const moveFrom = datasource.main_dttm_col;
-      confirmMappingDiscard(
-        [
-          ...applyImplicitMappingMove(databaseColumns, moveFrom, value),
-          ...applyImplicitMappingMove(calculatedColumns, moveFrom, value),
-        ],
-        () => {
-          setDatabaseColumns(prev =>
-            applyImplicitMappingMove(prev, moveFrom, value),
-          );
-          // A calculated column can be the default datetime column but can
-          // never show a transform, and anything already stored on one still
-          // has to go on a move, because it is saved and the query path reads
-          // it.
-          setCalculatedColumns(prev =>
-            applyImplicitMappingMove(prev, moveFrom, value),
-          );
-          setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+      // A different partition column keeps the conversion where it is; only
+      // an override naming the column just chosen has to go, since a column
+      // cannot stand in for itself.
+      setDatasource(prev => ({
+        ...prev,
+        partition_column: columnName,
+        partition_mapped_column: nextMappedColumnOverride(
+          prev.partition_mapped_column,
+          columnName,
+        ),
+      }));
+      // Deliberately nothing else. Designating a partition column must not
+      // touch that column's own `filterable`/`groupby` flags: hiding it from
+      // Explore is a per-column decision the owner makes, not a side effect of
+      // the mapping.
+    },
+    [handleRemovePartitionFilter],
+  );
+
+  const handleMainDttmColChange = useCallback(
+    (value?: string) => {
+      const previous = datasource.main_dttm_col;
+      const isFollowing =
+        partitionFilterMappingEnabled(datasource) &&
+        Boolean(datasource.partition_column) &&
+        !datasource.partition_mapped_column;
+      setDatasource(prev => ({ ...prev, main_dttm_col: value }));
+      // Gated on the flag and the engine for the reason
+      // `clear_unmapped_partition_transforms` is gated server-side: with
+      // either off the filter is hidden and ignored but kept, so it comes back
+      // intact if the dataset is pointed at a supported engine.
+      if (!isFollowing || !value || value === previous) {
+        return;
+      }
+      // A filter that follows the default datetime column moves with it, and
+      // its conversion with it. Never silently: the toast says so, and
+      // "Keep" pins the old column, conversion and all.
+      const conversion = currentConversion();
+      moveConversionTo(value, conversion);
+      if (!previous) {
+        return;
+      }
+      addInfoToast(
+        t(
+          'Default datetime column changed, so the partition filter now uses %(column)s.',
+          { column: value },
+        ),
+        {
+          action: {
+            label: t('Keep %(column)s', { column: previous }),
+            onClick: () => {
+              setDatasource(prev => ({
+                ...prev,
+                partition_mapped_column: previous,
+              }));
+              moveConversionTo(previous, conversion);
+            },
+          },
         },
       );
     },
-    [
-      calculatedColumns,
-      confirmMappingDiscard,
-      databaseColumns,
-      datasource.main_dttm_col,
-      datasource.partition_column,
-      datasource.partition_mapped_column,
-      datasource.supports_partition_filter_mapping,
-    ],
+    [addInfoToast, currentConversion, datasource, moveConversionTo],
   );
 
   // Effect to trigger validation after user-initiated column changes
@@ -2233,160 +2192,176 @@ function DatasourceEditor({
     [database?.error, renderOpenInSqlLabLink],
   );
 
-  const renderDefaultColumnSettings = useCallback(() => {
-    const allColumns = [...databaseColumns, ...calculatedColumns];
+  // `withPartitionFilter` only on the Columns tab: a calculated column cannot
+  // be a partition key, and the card the table's tags scroll to has to be one.
+  const renderDefaultColumnSettings = useCallback(
+    (withPartitionFilter = false) => {
+      const allColumns = [...databaseColumns, ...calculatedColumns];
 
-    const datetimeColumns = allColumns
-      .filter(col => col.is_dttm)
-      .map(col => ({
-        value: col.column_name,
-        label: col.verbose_name || col.column_name,
-      }));
+      const datetimeColumns = allColumns
+        .filter(col => col.is_dttm)
+        .map(col => ({
+          value: col.column_name,
+          label: col.verbose_name || col.column_name,
+        }));
 
-    const stringColumns = allColumns
-      .filter(
-        col =>
-          col.type_generic === GenericDataType.String ||
-          (col.expression && col.type_generic == null),
-      )
-      .map(col => ({
-        value: col.column_name,
-        label: col.verbose_name || col.column_name,
-      }));
+      const stringColumns = allColumns
+        .filter(
+          col =>
+            col.type_generic === GenericDataType.String ||
+            (col.expression && col.type_generic == null),
+        )
+        .map(col => ({
+          value: col.column_name,
+          label: col.verbose_name || col.column_name,
+        }));
 
-    // An unset default time filter inherits the instance default. The field is
-    // hidden while the Extra JSON is malformed.
-    const extra = parseExtra(datasource.extra);
-    const showDefaultTimeFilter = isSqla && !!extra;
-    const defaultTimeFilter = getDatasetDefaultTimeFilter({ extra });
-    const setDefaultTimeFilter = (range?: string) => {
-      // An empty range is unset. Leave the Extra JSON as written when the
-      // range does not change.
-      const default_time_filter = range || undefined;
-      if (default_time_filter === defaultTimeFilter) return;
-      onDatasourceChange({
-        ...datasource,
-        extra: JSON.stringify({ ...extra, default_time_filter }),
-      });
-    };
-    const DateFilterComponent =
-      extensionsRegistry.get('filter.dateFilterControl') ?? DateFilterControl;
+      // An unset default time filter inherits the instance default. The field is
+      // hidden while the Extra JSON is malformed.
+      const extra = parseExtra(datasource.extra);
+      const showDefaultTimeFilter = isSqla && !!extra;
+      const defaultTimeFilter = getDatasetDefaultTimeFilter({ extra });
+      const setDefaultTimeFilter = (range?: string) => {
+        // An empty range is unset. Leave the Extra JSON as written when the
+        // range does not change.
+        const default_time_filter = range || undefined;
+        if (default_time_filter === defaultTimeFilter) return;
+        onDatasourceChange({
+          ...datasource,
+          extra: JSON.stringify({ ...extra, default_time_filter }),
+        });
+      };
+      const DateFilterComponent =
+        extensionsRegistry.get('filter.dateFilterControl') ?? DateFilterControl;
 
-    return (
-      <DefaultColumnSettingsContainer data-test="default-column-settings">
-        <DefaultColumnSettingsTitle>
-          {t('Default Column Settings')}
-        </DefaultColumnSettingsTitle>
-        <Flex vertical gap={(theme?.sizeUnit ?? 4) * 3}>
-          <Row gutter={[16, (theme?.sizeUnit ?? 4) * 3]}>
-            <Col xs={24} md={showDefaultTimeFilter ? 12 : 24}>
-              <Flex vertical gap={theme?.sizeUnit ?? 4}>
-                <FieldLabelWithTooltip>
-                  <span>{t('Default datetime column')}</span>
-                  <InfoTooltip
-                    tooltip={t(
-                      'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
-                    )}
-                  />
-                </FieldLabelWithTooltip>
-                <Select
-                  key={discardCancelCount}
-                  ariaLabel={t('Default datetime column')}
-                  options={datetimeColumns}
-                  value={datasource.main_dttm_col}
-                  onChange={value =>
-                    handleMainDttmColChange(value as string | undefined)
-                  }
-                  placeholder={t('Select datetime column')}
-                  allowClear
-                  data-test="default-datetime-column-select"
-                />
-              </Flex>
-            </Col>
-            {showDefaultTimeFilter && (
-              <Col xs={24} md={12}>
-                <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
+      return (
+        <DefaultColumnSettingsContainer data-test="default-column-settings">
+          <DefaultColumnSettingsTitle>
+            {t('Default Column Settings')}
+          </DefaultColumnSettingsTitle>
+          <Flex vertical gap={(theme?.sizeUnit ?? 4) * 3}>
+            <Row gutter={[16, (theme?.sizeUnit ?? 4) * 3]}>
+              <Col xs={24} md={showDefaultTimeFilter ? 12 : 24}>
+                <Flex vertical gap={theme?.sizeUnit ?? 4}>
                   <FieldLabelWithTooltip>
-                    <span id="filter-name-default_time_filter">
-                      {t('Default time filter')}
-                    </span>
+                    <span>{t('Default datetime column')}</span>
                     <InfoTooltip
                       tooltip={t(
-                        'Time range of the time filters Explore adds for this dataset, such as on new charts.',
+                        'Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters.',
                       )}
                     />
                   </FieldLabelWithTooltip>
-                  <DateFilterComponent
-                    name="default_time_filter"
-                    placeholder={t('Use instance default')}
-                    value={defaultTimeFilter}
-                    onChange={setDefaultTimeFilter}
+                  <Select
+                    ariaLabel={t('Default datetime column')}
+                    options={datetimeColumns}
+                    value={datasource.main_dttm_col}
+                    onChange={value =>
+                      handleMainDttmColChange(value as string | undefined)
+                    }
+                    placeholder={t('Select datetime column')}
+                    allowClear
+                    data-test="default-datetime-column-select"
                   />
-                  {defaultTimeFilter && (
-                    <div>
-                      <Button
-                        buttonStyle="link"
-                        onClick={() => setDefaultTimeFilter()}
-                      >
-                        {t('Use instance default')}
-                      </Button>
-                    </div>
-                  )}
-                </DefaultTimeFilterField>
+                </Flex>
               </Col>
-            )}
-          </Row>
-          <Flex vertical gap={theme?.sizeUnit ?? 4}>
-            <FieldLabelWithTooltip>
-              <span>{t('Currency code column')}</span>
-              <InfoTooltip
-                tooltip={t(
-                  "Select the column containing currency codes such as USD, EUR, GBP, etc. Used when building charts when 'Auto-detect' currency formatting is enabled. If this column is not set or if a chart metric contains multiple currencies, charts will fall back to neutral numeric formatting.",
-                )}
+              {showDefaultTimeFilter && (
+                <Col xs={24} md={12}>
+                  <DefaultTimeFilterField vertical gap={theme?.sizeUnit ?? 4}>
+                    <FieldLabelWithTooltip>
+                      <span id="filter-name-default_time_filter">
+                        {t('Default time filter')}
+                      </span>
+                      <InfoTooltip
+                        tooltip={t(
+                          'Time range of the time filters Explore adds for this dataset, such as on new charts.',
+                        )}
+                      />
+                    </FieldLabelWithTooltip>
+                    <DateFilterComponent
+                      name="default_time_filter"
+                      placeholder={t('Use instance default')}
+                      value={defaultTimeFilter}
+                      onChange={setDefaultTimeFilter}
+                    />
+                    {defaultTimeFilter && (
+                      <div>
+                        <Button
+                          buttonStyle="link"
+                          onClick={() => setDefaultTimeFilter()}
+                        >
+                          {t('Use instance default')}
+                        </Button>
+                      </div>
+                    )}
+                  </DefaultTimeFilterField>
+                </Col>
+              )}
+            </Row>
+            <Flex vertical gap={theme?.sizeUnit ?? 4}>
+              <FieldLabelWithTooltip>
+                <span>{t('Currency code column')}</span>
+                <InfoTooltip
+                  tooltip={t(
+                    "Select the column containing currency codes such as USD, EUR, GBP, etc. Used when building charts when 'Auto-detect' currency formatting is enabled. If this column is not set or if a chart metric contains multiple currencies, charts will fall back to neutral numeric formatting.",
+                  )}
+                />
+              </FieldLabelWithTooltip>
+              <Select
+                ariaLabel={t('Currency code column')}
+                options={stringColumns}
+                value={datasource.currency_code_column}
+                onChange={value =>
+                  onDatasourceChange({
+                    ...datasource,
+                    currency_code_column: value as string | undefined,
+                  })
+                }
+                placeholder={t('Select currency code column')}
+                allowClear
+                data-test="currency-code-column-select"
               />
-            </FieldLabelWithTooltip>
-            <Select
-              ariaLabel={t('Currency code column')}
-              options={stringColumns}
-              value={datasource.currency_code_column}
-              onChange={value =>
-                onDatasourceChange({
-                  ...datasource,
-                  currency_code_column: value as string | undefined,
-                })
-              }
-              placeholder={t('Select currency code column')}
-              allowClear
-              data-test="currency-code-column-select"
-            />
+            </Flex>
+            {withPartitionFilter &&
+              partitionFilterMappingEnabled(datasource) && (
+                <PartitionFilterFields
+                  ref={partitionCardRef}
+                  datasource={datasource}
+                  columns={databaseColumns}
+                  allColumns={allColumns}
+                  highlighted={partitionCardHighlighted}
+                  onSetUp={handleSetUpPartitionFilter}
+                  onSourceChange={handlePartitionSourceChange}
+                  onPresetChange={handlePresetChange}
+                  onCustomExpression={handleCustomExpression}
+                  onTransformChange={handleTransformChange}
+                  onMonotonicChange={handleMonotonicChange}
+                  onPartitionColumnChange={handlePartitionColumnChange}
+                  onRemove={handleRemovePartitionFilter}
+                />
+              )}
           </Flex>
-          {partitionFilterMappingEnabled(datasource) && (
-            <PartitionColumnFields
-              key={discardCancelCount}
-              datasource={datasource}
-              columns={databaseColumns}
-              allColumns={[...databaseColumns, ...calculatedColumns]}
-              onPartitionColumnChange={handlePartitionColumnChange}
-              onNavigateToColumn={handleNavigateToColumn}
-              previewMirrors={previewMirrors}
-            />
-          )}
-        </Flex>
-      </DefaultColumnSettingsContainer>
-    );
-  }, [
-    databaseColumns,
-    calculatedColumns,
-    discardCancelCount,
-    handlePartitionColumnChange,
-    handleNavigateToColumn,
-    handleMainDttmColChange,
-    previewMirrors,
-    theme?.sizeUnit,
-    datasource,
-    onDatasourceChange,
-    isSqla,
-  ]);
+        </DefaultColumnSettingsContainer>
+      );
+    },
+    [
+      databaseColumns,
+      calculatedColumns,
+      partitionCardHighlighted,
+      handleSetUpPartitionFilter,
+      handlePartitionSourceChange,
+      handlePresetChange,
+      handleCustomExpression,
+      handleTransformChange,
+      handleMonotonicChange,
+      handlePartitionColumnChange,
+      handleRemovePartitionFilter,
+      handleMainDttmColChange,
+      theme?.sizeUnit,
+      datasource,
+      onDatasourceChange,
+      isSqla,
+    ],
+  );
 
   const renderCertificationFieldset = useCallback(() => {
     const certificationError = !isDatasetExtraValid(datasource.extra)
@@ -3246,7 +3221,7 @@ function DatasourceEditor({
         ),
         children: (
           <StyledTableTabWrapper className="wide-sql-layout">
-            {renderDefaultColumnSettings()}
+            {renderDefaultColumnSettings(true)}
             <DefaultColumnSettingsTitle>
               {t('Column Settings')}
             </DefaultColumnSettingsTitle>
@@ -3292,12 +3267,7 @@ function DatasourceEditor({
                 ),
               }}
               datasource={datasource}
-              onMoveMappingHere={handleMoveMappingHere}
-              onRemoveMapping={handleRemoveMapping}
-              onMonotonicChange={handleMonotonicChange}
-              onPreviewVerdict={setPreviewMirrors}
-              expandedColumnName={columnToReveal?.name ?? null}
-              expandedColumnNonce={columnToReveal?.nonce}
+              onEditPartitionFilter={handleEditPartitionFilter}
             />
             {metadataLoading && <Loading />}
           </StyledTableTabWrapper>
@@ -3432,10 +3402,7 @@ function DatasourceEditor({
       folderCount,
       handleFoldersChange,
       renderCertificationFieldset,
-      handleMoveMappingHere,
-      handleRemoveMapping,
-      handleMonotonicChange,
-      columnToReveal,
+      handleEditPartitionFilter,
       renderSettingsFieldset,
       renderAdvancedFieldset,
       // `renderSpatialTab` is intentionally retained (see its definition above)
@@ -3447,7 +3414,6 @@ function DatasourceEditor({
 
   return (
     <DatasourceContainer data-test="datasource-editor">
-      {modalContextHolder}
       {renderErrors()}
       <Alert
         css={themeParam => ({ marginBottom: themeParam.sizeUnit * 4 })}
@@ -3466,13 +3432,7 @@ function DatasourceEditor({
         id="table-tabs"
         data-test="edit-dataset-tabs"
         onChange={handleTabSelect}
-        // Controlled, not `defaultActiveKey`: antd ignores that after mount, so
-        // `handleNavigateToColumn` setting `activeTabKey` moved nothing.
-        // Clicking *Customize the value transform* from the Calculated columns
-        // tab left the owner on that tab while the hidden Columns table's
-        // search and reveal state changed underneath them. `handleTabSelect`
-        // above already writes the state back on a click, so this only adds the
-        // missing direction: state -> tab.
+        // Controlled, so `activeTabKey` and the visible tab cannot disagree.
         activeKey={activeTabKey}
         items={tabItems}
       />

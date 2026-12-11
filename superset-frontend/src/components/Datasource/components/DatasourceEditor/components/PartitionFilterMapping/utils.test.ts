@@ -17,26 +17,33 @@
  * under the License.
  */
 import {
-  applyImplicitMappingMove,
   applyMappingMove,
   clearMappingTransforms,
   clearUnmappedTransforms,
   clearUnmappedTransformsAcrossMove,
-  defaultTransformFor,
-  discardedMappedTransform,
+  defaultPreset,
   mappedColumnIsImplicit,
   mappingIsActive,
+  mappingTransformOf,
   nextMappedColumnOverride,
   partitionMappingErrors,
   partitionRowState,
+  presetForPartitionColumn,
+  presetForTransform,
   previewOperatorFor,
+  removePartitionFilter,
+  restorePartitionFilter,
   sampleValuesFor,
   resolveMappedColumn,
-  suggestedMappedColumn,
+  snapshotPartitionFilter,
+  suggestPartitionColumn,
   transformCanPreview,
   valueTransformIssues,
 } from './utils';
-import type { PartitionMappingColumn } from './types';
+import type {
+  PartitionMappingColumn,
+  PartitionValueTransformPreset,
+} from './types';
 
 const COLUMNS = [
   {
@@ -148,136 +155,6 @@ test('no column has a row treatment without a partition column', () => {
   expect(partitionRowState({ main_dttm_col: 'event_time' }, 'event_time')).toBe(
     'none',
   );
-});
-
-test('moving the mapping discards the previous transform', () => {
-  // Both cardinalities are one, so reassignment replaces rather than
-  // accumulating a second mapping.
-  const columns = [
-    {
-      column_name: 'event_time',
-      is_dttm: true,
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-    { column_name: 'country' },
-  ];
-
-  const moved = applyMappingMove(MAPPED_TO_EVENT_TIME, columns, 'country', '');
-
-  expect(moved[0]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('moving the mapping clears a transform on any column, not just the last one', () => {
-  // Reaching "no mapping" and then mapping a new column must not leave the
-  // old transform behind to come back to life later.
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-    { column_name: 'country' },
-  ];
-
-  const moved = applyMappingMove(
-    MAPPED_TO_EVENT_TIME,
-    columns,
-    'country',
-    'lower(:value)',
-  );
-
-  expect(moved[0].partition_value_transform).toBeNull();
-  expect(moved[1].partition_value_transform).toBe('lower(:value)');
-});
-
-test('moving the mapping pre-fills the new column when we have a default', () => {
-  const columns: PartitionMappingColumn[] = [
-    { column_name: 'event_time', is_dttm: true },
-  ];
-
-  const moved = applyMappingMove(
-    { main_dttm_col: null, partition_column: 'dt_epoch' },
-    columns,
-    'event_time',
-    'unix_timestamp(:value)',
-  );
-
-  expect(moved[0].partition_value_transform).toBe('unix_timestamp(:value)');
-});
-
-test('moving the mapping does not pick up a leftover transform', () => {
-  // The mapping has one mirrored column, so a transform on any *other* column
-  // is a leftover some writer stranded there -- not an expression written about
-  // this column. Picking it up made "Move mapping to this column" a live
-  // mapping with no typing, emitting predicates nobody authored while the
-  // pruning indicator stayed green: NEW-R11-01.
-  const columns = [
-    { column_name: 'event_time', is_dttm: true },
-    {
-      column_name: 'country',
-      partition_value_transform: 'lower(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyMappingMove(MAPPED_TO_EVENT_TIME, columns, 'country', '');
-
-  expect(moved[1]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('moving the mapping installs the engine default over a leftover', () => {
-  // The move is not refused, only disarmed: it arrives holding whatever the
-  // engine offers, which is the same thing a clean column would get.
-  const columns = [
-    { column_name: 'event_time', is_dttm: true },
-    {
-      column_name: 'other_time',
-      is_dttm: true,
-      partition_value_transform: 'to_unixtime(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyMappingMove(
-    MAPPED_TO_EVENT_TIME,
-    columns,
-    'other_time',
-    'unix_timestamp(:value)',
-  );
-
-  expect(moved[1]).toMatchObject({
-    partition_value_transform: 'unix_timestamp(:value)',
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('re-selecting the column already mapped keeps its transform', () => {
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyMappingMove(
-    MAPPED_TO_EVENT_TIME,
-    columns,
-    'event_time',
-    '',
-  );
-
-  expect(moved[0]).toMatchObject({
-    partition_value_transform: 'unix_timestamp(:value)',
-    partition_transform_is_monotonic: true,
-  });
 });
 
 test('removing a mapping clears the transform on every column, not just the mapped one', () => {
@@ -449,169 +326,6 @@ test('clearing strays when there are none hands back the same columns', () => {
   expect(clearUnmappedTransforms(MAPPED_TO_EVENT_TIME, columns)).toBe(columns);
 });
 
-test('the value transform does not follow the default datetime column', () => {
-  // A transform states how *this* column relates to the partition column, so
-  // re-asserting it on a different one turns mirroring on with an expression
-  // nobody wrote for it -- and the rows it prunes are silently wrong.
-  const columns = [
-    {
-      column_name: 'event_time',
-      is_dttm: true,
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-    { column_name: 'event_time2', is_dttm: true },
-  ];
-
-  const moved = applyImplicitMappingMove(columns, 'event_time', 'event_time2');
-
-  expect(moved[0]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-  // The destination never held a mapping, so it is handed back untouched --
-  // which is the same thing as holding no transform.
-  expect(moved[1].partition_value_transform ?? null).toBeNull();
-  expect(moved[1].partition_transform_is_monotonic ?? false).toBe(false);
-});
-
-test('following the default datetime column leaves no transform behind anywhere', () => {
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-    },
-    { column_name: 'event_time2' },
-    {
-      column_name: 'legacy_time',
-      partition_value_transform: 'to_unixtime(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyImplicitMappingMove(columns, 'event_time', 'event_time2');
-
-  expect(moved[2]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('moving the default datetime column onto a column this list has no row for clears too', () => {
-  // A calculated column can be the default datetime column but never renders a
-  // transform editor, so a transform left live there is one the owner has no
-  // way to see or undo.
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyImplicitMappingMove(columns, 'event_time', 'calc_time');
-
-  expect(moved[0]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('moving the default datetime column when nothing holds a mapping is not a change', () => {
-  // `clearMappingTransforms` hands back the same array when no column held
-  // anything, and the editor's validation effect keys off column identity.
-  const columns = [
-    { column_name: 'event_time' },
-    { column_name: 'event_time2' },
-  ];
-
-  expect(applyImplicitMappingMove(columns, 'event_time', 'event_time2')).toBe(
-    columns,
-  );
-});
-
-test('re-selecting the same default datetime column leaves the mapping alone', () => {
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-    },
-  ];
-
-  expect(applyImplicitMappingMove(columns, 'event_time', 'event_time')).toBe(
-    columns,
-  );
-});
-
-test('clearing the default datetime column clears the mapping transform with it', () => {
-  // With no default datetime column and no override there is no mapped column,
-  // so the transform has nowhere to live and must not wait for one.
-  const columns = [
-    {
-      column_name: 'event_time',
-      partition_value_transform: 'unix_timestamp(:value)',
-      partition_transform_is_monotonic: true,
-    },
-  ];
-
-  const moved = applyImplicitMappingMove(columns, 'event_time', undefined);
-
-  expect(moved[0]).toMatchObject({
-    partition_value_transform: null,
-    partition_transform_is_monotonic: false,
-  });
-});
-
-test('only temporal columns get a pre-filled transform', () => {
-  const datasource = {
-    partition_value_transform_default: 'unix_timestamp(:value)',
-  };
-
-  expect(defaultTransformFor(datasource, COLUMNS[0])).toBe(
-    'unix_timestamp(:value)',
-  );
-  expect(defaultTransformFor(datasource, COLUMNS[2])).toBe('');
-});
-
-test('a temporal column stored as a number or as text gets no pre-fill', () => {
-  // The engine default takes a timestamp. On an epoch `BIGINT` both Hive and
-  // Impala reject `unix_timestamp(:value)`, so the pre-fill left the mapping
-  // broken until the owner replaced it.
-  const datasource = {
-    partition_value_transform_default: 'unix_timestamp(:value)',
-  };
-  expect(
-    defaultTransformFor(datasource, {
-      column_name: 'event_time',
-      type: 'BIGINT',
-      is_dttm: true,
-      python_date_format: 'epoch_s',
-    }),
-  ).toBe('');
-  expect(
-    defaultTransformFor(datasource, {
-      column_name: 'ds',
-      type: 'STRING',
-      is_dttm: true,
-      python_date_format: '%Y%m%d',
-    }),
-  ).toBe('');
-  expect(
-    defaultTransformFor(datasource, {
-      column_name: 'event_time',
-      type: 'DATETIME',
-      is_dttm: true,
-    }),
-  ).toBe('unix_timestamp(:value)');
-  // An undeclared type keeps the default, as before.
-  expect(
-    defaultTransformFor(datasource, {
-      column_name: 'event_time',
-      is_dttm: true,
-    }),
-  ).toBe('unix_timestamp(:value)');
-});
-
 test('a mapping onto an array partition column is never active', () => {
   // The banner said filters would apply to `region_keys TEXT[]`,
   // which no mirror can compare against.
@@ -631,12 +345,6 @@ test('a mapping onto an array partition column is never active', () => {
   expect(mappingIsActive(datasource, columns('TEXT'))).toBe(true);
   expect(mappingIsActive(datasource, columns('TEXT[]'))).toBe(false);
   expect(mappingIsActive(datasource, columns('ARRAY<STRING>'))).toBe(false);
-});
-
-test('an engine with no default offers no pre-fill', () => {
-  // `unix_timestamp(:value)` would not parse on Postgres, and a wrong default
-  // is worse than none.
-  expect(defaultTransformFor({}, COLUMNS[0])).toBe('');
 });
 
 test('a range is only previewed when the transform preserves ordering', () => {
@@ -777,33 +485,6 @@ test('a temporal column stored as formatted text previews in that format', () =>
   ).toEqual(['2026-01-15 00:00:00']);
 });
 
-test('"map a column" suggests a temporal column over whatever sorts first', () => {
-  // The alternative lands on `revenue`, which nobody would mirror onto a
-  // partition key.
-  const columns = [
-    { column_name: 'revenue', type: 'DOUBLE PRECISION' },
-    { column_name: 'dt_epoch', type: 'BIGINT' },
-    { column_name: 'event_time', type: 'TIMESTAMP', is_dttm: true },
-  ];
-
-  expect(suggestedMappedColumn(columns, 'dt_epoch')).toBe('event_time');
-});
-
-test('with no temporal column it falls back to the first non-partition one', () => {
-  const columns = [
-    { column_name: 'region_key', type: 'TEXT' },
-    { column_name: 'country', type: 'TEXT' },
-  ];
-
-  expect(suggestedMappedColumn(columns, 'region_key')).toBe('country');
-});
-
-test('a dataset of nothing but the partition column suggests nothing', () => {
-  expect(
-    suggestedMappedColumn([{ column_name: 'dt_epoch' }], 'dt_epoch'),
-  ).toBeNull();
-});
-
 test('a transform without the placeholder is not worth a preview request', () => {
   // Nothing to substitute, so the transform is inert however well-formed it is
   // -- and every settled keystroke on the way to writing one would otherwise
@@ -896,7 +577,7 @@ test('a partition column that is not on the dataset stops the save', () => {
   const issues = partitionMappingErrors(
     { main_dttm_col: 'event_time', partition_column: 'dropped_col' },
     COLUMNS,
-  );
+  ).filter(issue => issue.blocking !== false);
 
   expect(issues).toHaveLength(1);
   expect(issues[0].field).toBe('partition_column');
@@ -984,7 +665,10 @@ test('a non-temporal mapped column must carry a transform', () => {
 
   expect(issues).toHaveLength(1);
   expect(issues[0].field).toBe('partition_value_transform');
-  expect(issues[0].message).toContain('country');
+  expect(issues[0].message).toBe(
+    'Add an expression. Use :value where the filter value goes.',
+  );
+  expect(issues[0].blocking).toBe(true);
 });
 
 test('a temporal mapped column with no transform saves and stays inactive', () => {
@@ -997,7 +681,12 @@ test('a temporal mapped column with no transform saves and stays inactive', () =
       },
       withTransform('event_time', null),
     ),
-  ).toEqual([]);
+  ).toEqual([
+    expect.objectContaining({
+      blocking: false,
+      message: 'Add an expression. Use :value where the filter value goes.',
+    }),
+  ]);
 });
 
 test("an unparseable transform is the server's call, not the editor's", () => {
@@ -1028,7 +717,7 @@ test('a missing placeholder is explained without blocking Save', () => {
   ).toEqual([
     expect.objectContaining({
       blocking: false,
-      message: 'Include :value in the transform to represent the filter value.',
+      message: 'Add :value where the filter value goes.',
     }),
   ]);
 });
@@ -1087,44 +776,284 @@ test('samples follow the mapped column type, not just whether it is temporal', (
   ]);
 });
 
-test('discardedMappedTransform names the mapped column only when its transform goes', () => {
-  // SC-130258: the editor asks before a change costs the transform the mapping
-  // mirrors, and only then.
-  const datasource = {
-    main_dttm_col: 'event_time',
-    partition_column: 'dt',
-    partition_mapped_column: null,
-  };
-  const mapped = [
-    { column_name: 'event_time', partition_value_transform: 'to_date(:value)' },
-    { column_name: 'ingest_time', partition_value_transform: null },
-  ];
-  const cleared = clearMappingTransforms(mapped);
+const PRESETS: PartitionValueTransformPreset[] = [
+  {
+    key: 'epoch_seconds_day',
+    label: 'Epoch seconds · day',
+    expression: 'CAST(floor(unix_timestamp(:value) / 86400) * 86400 AS BIGINT)',
+    monotonic: true,
+    temporal_only: true,
+  },
+  {
+    key: 'date_string',
+    label: 'Date string (yyyy-MM-dd)',
+    expression: "date_format(:value, 'yyyy-MM-dd')",
+    monotonic: true,
+    temporal_only: true,
+  },
+  {
+    key: 'same_value',
+    label: 'Same value',
+    expression: ':value',
+    monotonic: true,
+    temporal_only: false,
+  },
+];
 
-  expect(discardedMappedTransform(datasource, mapped, cleared)).toBe(
-    'event_time',
-  );
-  // Nothing lost: no confirmation.
-  expect(discardedMappedTransform(datasource, mapped, mapped)).toBeNull();
-  // A transform stranded on a column the mapping does not mirror is a cleanup
-  // the owner cannot see, not a loss to confirm.
-  const stranded = [
-    { column_name: 'event_time', partition_value_transform: null },
-    { column_name: 'ingest_time', partition_value_transform: 'lower(:value)' },
+const EPOCH_DAY = PRESETS[0].expression;
+
+test('the conversion moves with the column charts filter on', () => {
+  // It belongs to the filter, not to a column: switching columns keeps
+  // "Epoch seconds · day" and its ordering flag as they were.
+  const columns = [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+    { column_name: 'start_time' },
   ];
+
+  const moved = applyMappingMove(columns, 'start_time', EPOCH_DAY, true);
+
+  expect(moved[0]).toMatchObject({
+    partition_value_transform: null,
+    partition_transform_is_monotonic: false,
+  });
+  expect(moved[1]).toMatchObject({
+    partition_value_transform: EPOCH_DAY,
+    partition_transform_is_monotonic: true,
+  });
+});
+
+test('A -> B -> A puts the conversion back exactly where it was', () => {
+  const columns = [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+    { column_name: 'start_time' },
+  ];
+
+  const there = applyMappingMove(columns, 'start_time', EPOCH_DAY, true);
+  const back = applyMappingMove(there, 'event_time', EPOCH_DAY, true);
+
+  expect(back).toEqual([
+    columns[0],
+    {
+      column_name: 'start_time',
+      partition_value_transform: null,
+      partition_transform_is_monotonic: false,
+    },
+  ]);
+});
+
+test('moving onto the column that already holds the conversion is not a change', () => {
+  // Column state's identity triggers the editor's validation pass.
+  const columns = [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+    { column_name: 'start_time' },
+  ];
+
+  expect(applyMappingMove(columns, 'event_time', EPOCH_DAY, true)).toBe(
+    columns,
+  );
+});
+
+test('a list without the target column ends up holding nothing', () => {
+  // The physical and calculated lists are moved separately; the one that does
+  // not hold the new column must not keep the old conversion.
+  const calculated = [
+    {
+      column_name: 'calc_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+  ];
+
+  expect(applyMappingMove(calculated, 'event_time', EPOCH_DAY, true)).toEqual([
+    {
+      column_name: 'calc_time',
+      partition_value_transform: null,
+      partition_transform_is_monotonic: false,
+    },
+  ]);
+});
+
+test('the conversion is read off the mapped column, or wherever it is parked', () => {
+  const columns = [
+    { column_name: 'event_time' },
+    {
+      column_name: 'start_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+  ];
+
+  expect(mappingTransformOf(MAPPED_TO_EVENT_TIME, columns)).toEqual({
+    transform: EPOCH_DAY,
+    isMonotonic: true,
+  });
+  expect(mappingTransformOf(MAPPED_TO_EVENT_TIME, [columns[0]])).toEqual({
+    transform: null,
+    isMonotonic: false,
+  });
+});
+
+test('removing the partition filter leaves no conversion anywhere', () => {
+  const columns = [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+    { column_name: 'start_time', partition_value_transform: 'lower(:value)' },
+  ];
+
+  expect(removePartitionFilter(columns)).toEqual([
+    {
+      column_name: 'event_time',
+      partition_value_transform: null,
+      partition_transform_is_monotonic: false,
+    },
+    {
+      column_name: 'start_time',
+      partition_value_transform: null,
+      partition_transform_is_monotonic: false,
+    },
+  ]);
+});
+
+test('Undo restores exactly the snapshot and nothing edited since', () => {
+  const datasource = {
+    ...MAPPED_TO_EVENT_TIME,
+    partition_mapped_column: 'start_time',
+  };
+  const columns = [
+    { column_name: 'event_time', description: 'old' },
+    {
+      column_name: 'start_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: false,
+    },
+  ];
+  const snapshot = snapshotPartitionFilter(datasource, columns);
+
+  expect(snapshot).toEqual({
+    partition_column: 'dt_epoch',
+    partition_mapped_column: 'start_time',
+    transforms: {
+      start_time: {
+        partition_value_transform: EPOCH_DAY,
+        partition_transform_is_monotonic: false,
+      },
+    },
+  });
+
+  // Removed, then an unrelated edit to another column.
+  const edited = removePartitionFilter(columns).map(column =>
+    column.column_name === 'event_time'
+      ? { ...column, description: 'new' }
+      : column,
+  );
+  const restored = restorePartitionFilter(snapshot, edited);
+
+  expect(restored[0]).toMatchObject({ description: 'new' });
+  expect(restored[1]).toMatchObject({
+    partition_value_transform: EPOCH_DAY,
+    partition_transform_is_monotonic: false,
+  });
+});
+
+test.each([
+  [['ds', 'partitionkey', 'region_key'], 'partitionkey'],
+  [['ds', 'region_key', 'dt'], 'dt'],
+  [['ds', 'region_key'], 'region_key'],
+])(
+  'the likely partition column is pre-filled by name (%j)',
+  (names, expected) => {
+    const columns = names.map(column_name => ({ column_name, type: 'TEXT' }));
+    expect(suggestPartitionColumn(columns, null)).toBe(expected);
+  },
+);
+
+test('failing a name, the first non-temporal integer column is pre-filled', () => {
+  const columns = [
+    { column_name: 'event_time', type: 'TIMESTAMP', is_dttm: true },
+    { column_name: 'epoch', type: 'BIGINT', is_dttm: true },
+    { column_name: 'country', type: 'TEXT' },
+    { column_name: 'bucket', type: 'INTEGER' },
+  ];
+
+  expect(suggestPartitionColumn(columns, 'event_time')).toBe('bucket');
+});
+
+test('the column charts filter on is never suggested as the partition column', () => {
+  const columns = [{ column_name: 'partition_ts', type: 'TIMESTAMP' }];
+
+  expect(suggestPartitionColumn(columns, 'partition_ts')).toBeNull();
+});
+
+test('a stored transform reopens as its preset, ignoring whitespace and case', () => {
   expect(
-    discardedMappedTransform(
-      datasource,
-      stranded,
-      clearMappingTransforms(stranded),
-    ),
-  ).toBeNull();
-  // Nothing is mapped without a partition column.
+    presetForTransform(
+      PRESETS,
+      '  cast(FLOOR(unix_timestamp(:value) /  86400) * 86400 as bigint) ',
+      true,
+    )?.key,
+  ).toBe('epoch_seconds_day');
+  expect(presetForTransform(PRESETS, 'lower(:value)', true)).toBeUndefined();
+  expect(presetForTransform(PRESETS, null, true)).toBeUndefined();
+});
+
+test("a preset's SQL without its ordering flag is a custom expression", () => {
+  // Showing the preset's name would claim date ranges are sped up.
+  expect(presetForTransform(PRESETS, EPOCH_DAY, false)).toBeUndefined();
+});
+
+test('the pre-filled preset follows what the partition column holds', () => {
+  const pick = (type: string) =>
+    presetForPartitionColumn(PRESETS, { column_name: 'p', type })?.key;
+
+  expect(pick('BIGINT')).toBe('epoch_seconds_day');
+  expect(pick('STRING')).toBe('date_string');
+  expect(pick('DATE')).toBe('same_value');
+  expect(pick('TIMESTAMP')).toBe('same_value');
+  expect(presetForPartitionColumn(PRESETS, undefined)?.key).toBe(
+    'epoch_seconds_day',
+  );
+});
+
+test('Clear on the conversion goes back to the first date preset', () => {
+  expect(defaultPreset(PRESETS)?.key).toBe('epoch_seconds_day');
+  expect(defaultPreset([PRESETS[2]])?.key).toBe('same_value');
+  expect(defaultPreset([])).toBeUndefined();
+});
+
+test('an expression emptied while it is retyped keeps its ordering flag', () => {
+  // The debounced commit can land between "select all" and the first new
+  // character; editing the expression must never untick "Keeps date order".
+  const columns = [
+    {
+      column_name: 'event_time',
+      partition_value_transform: EPOCH_DAY,
+      partition_transform_is_monotonic: true,
+    },
+  ];
+
+  expect(applyMappingMove(columns, 'event_time', null, true)[0]).toMatchObject({
+    partition_value_transform: null,
+    partition_transform_is_monotonic: true,
+  });
   expect(
-    discardedMappedTransform(
-      { ...datasource, partition_column: null },
-      mapped,
-      cleared,
+    mappingTransformOf(
+      MAPPED_TO_EVENT_TIME,
+      applyMappingMove(columns, 'event_time', null, true),
     ),
-  ).toBeNull();
+  ).toEqual({ transform: null, isMonotonic: true });
 });

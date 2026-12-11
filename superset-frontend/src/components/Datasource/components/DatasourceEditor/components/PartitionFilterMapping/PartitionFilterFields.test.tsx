@@ -1,0 +1,462 @@
+/**
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import { useState } from 'react';
+import fetchMock from 'fetch-mock';
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from 'spec/helpers/testing-library';
+import PartitionFilterFields from './PartitionFilterFields';
+import type {
+  PartitionMappingColumn,
+  PartitionMappingDatasource,
+  PartitionValueTransformPreset,
+} from './types';
+
+const PREVIEW_URL = 'glob:*/api/v1/dataset/1/partition_mapping/preview/';
+
+const EPOCH_DAY =
+  'CAST(floor(unix_timestamp(:value) / 86400) * 86400 AS BIGINT)';
+
+const PRESETS: PartitionValueTransformPreset[] = [
+  {
+    key: 'epoch_seconds_day',
+    label: 'Epoch seconds · day',
+    expression: EPOCH_DAY,
+    monotonic: true,
+    temporal_only: true,
+  },
+  {
+    key: 'same_value',
+    label: 'Same value',
+    expression: ':value',
+    monotonic: true,
+    temporal_only: false,
+  },
+];
+
+const COLUMNS: PartitionMappingColumn[] = [
+  {
+    column_name: 'event_time',
+    type: 'TIMESTAMP',
+    is_dttm: true,
+    partition_value_transform: EPOCH_DAY,
+    partition_transform_is_monotonic: true,
+  },
+  { column_name: 'start_time', type: 'TIMESTAMP', is_dttm: true },
+  { column_name: 'dt_epoch', type: 'BIGINT' },
+  { column_name: 'country', type: 'TEXT' },
+];
+
+const DATASOURCE: PartitionMappingDatasource = {
+  id: 1,
+  main_dttm_col: 'event_time',
+  partition_column: 'dt_epoch',
+  partition_mapped_column: null,
+  partition_value_transform_presets: PRESETS,
+  engine_name: 'Apache Impala',
+};
+
+const handlers = () => ({
+  onSetUp: jest.fn(),
+  onSourceChange: jest.fn(),
+  onPresetChange: jest.fn(),
+  onCustomExpression: jest.fn(),
+  onTransformChange: jest.fn(),
+  onMonotonicChange: jest.fn(),
+  onPartitionColumnChange: jest.fn(),
+  onRemove: jest.fn(),
+});
+
+const renderCard = (
+  datasource: PartitionMappingDatasource = DATASOURCE,
+  columns: PartitionMappingColumn[] = COLUMNS,
+  callbacks = handlers(),
+) => {
+  render(
+    <PartitionFilterFields
+      datasource={datasource}
+      columns={columns}
+      allColumns={columns}
+      {...callbacks}
+    />,
+  );
+  return callbacks;
+};
+
+const VALID = {
+  result: {
+    valid: true,
+    sample_input:
+      "event_time >= '2026-01-01 00:00:00' AND event_time < '2026-02-01 00:00:00'",
+    emitted_predicate:
+      'dt_epoch >= 1767225600 AND dt_epoch <= 1769904000 OR dt_epoch IS NULL',
+  },
+};
+
+afterEach(() => {
+  fetchMock.clearHistory().removeRoutes();
+});
+
+test('with no partition column the card is a single set-up link', async () => {
+  const callbacks = renderCard({ ...DATASOURCE, partition_column: null });
+
+  expect(screen.getByText('Partition filter')).toBeInTheDocument();
+  expect(screen.queryByTestId('partition-filter')).not.toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole('button', { name: /Set up partition filter/ }),
+  );
+  expect(callbacks.onSetUp).toHaveBeenCalled();
+});
+
+test('following the default datetime column reads "(default)", and cannot be cleared', () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard();
+
+  const source = screen.getByTestId('partition-filter-source');
+  expect(within(source).getByText('event_time')).toBeInTheDocument();
+  expect(within(source).getByText('(default)')).toBeInTheDocument();
+  // eslint-disable-next-line testing-library/no-node-access
+  expect(source.querySelector('.ant-select-clear')).toBeNull();
+});
+
+test('an explicit column drops the suffix, and Clear goes back to following', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const columns = COLUMNS.map(column =>
+    column.column_name === 'event_time'
+      ? { column_name: 'event_time', type: 'TIMESTAMP', is_dttm: true }
+      : column.column_name === 'start_time'
+        ? {
+            ...column,
+            partition_value_transform: EPOCH_DAY,
+            partition_transform_is_monotonic: true,
+          }
+        : column,
+  );
+  const callbacks = renderCard(
+    { ...DATASOURCE, partition_mapped_column: 'start_time' },
+    columns,
+  );
+
+  const source = screen.getByTestId('partition-filter-source');
+  expect(within(source).queryByText('(default)')).not.toBeInTheDocument();
+  await userEvent.hover(source);
+  await userEvent.click(
+    // eslint-disable-next-line testing-library/no-node-access
+    source.querySelector('.ant-select-clear') as HTMLElement,
+  );
+  expect(callbacks.onSourceChange).toHaveBeenCalledWith(null);
+});
+
+test('with no default datetime column to follow, the source asks to be picked', () => {
+  renderCard({ ...DATASOURCE, main_dttm_col: null });
+
+  expect(
+    screen.getByText('Pick the column charts filter on.'),
+  ).toBeInTheDocument();
+});
+
+test('the delete icon is named, and works from the keyboard', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const callbacks = renderCard();
+
+  const remove = screen.getByRole('button', {
+    name: 'Remove partition filter',
+  });
+  remove.focus();
+  await userEvent.keyboard('{Enter}');
+  await userEvent.keyboard(' ');
+  expect(callbacks.onRemove).toHaveBeenCalledTimes(2);
+});
+
+test('the arrows between the selects are decorative', () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard();
+
+  // eslint-disable-next-line testing-library/no-node-access
+  const arrows = document.querySelectorAll('[aria-label="arrow-right"]');
+  expect(arrows).toHaveLength(0);
+});
+
+test('"Custom expression…" leads the conversions, and hides while searching', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const callbacks = renderCard();
+
+  const convert = screen.getByRole('combobox', { name: 'Convert the value' });
+  await userEvent.click(convert);
+  expect(
+    await screen.findByTestId('partition-filter-custom-option'),
+  ).toBeInTheDocument();
+
+  await userEvent.type(convert, 'same');
+  await waitFor(() => {
+    expect(
+      screen.queryByTestId('partition-filter-custom-option'),
+    ).not.toBeInTheDocument();
+  });
+
+  await userEvent.clear(convert);
+  await userEvent.click(
+    await screen.findByTestId('partition-filter-custom-option'),
+  );
+  expect(callbacks.onCustomExpression).toHaveBeenCalled();
+});
+
+test('the example names the engine, the timezone and both bounds', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard();
+
+  const example = await screen.findByTestId('partition-filter-example');
+  expect(
+    within(example).getByText(VALID.result.emitted_predicate),
+  ).toBeInTheDocument();
+  expect(
+    within(example).getByText(VALID.result.sample_input),
+  ).toBeInTheDocument();
+  expect(within(example).getByText('UTC')).toBeInTheDocument();
+  expect(
+    within(example).getByText('Works on Apache Impala'),
+  ).toBeInTheDocument();
+});
+
+test('a dataset timezone is what the example says values are read in', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard({
+    ...DATASOURCE,
+    extra: JSON.stringify({ timezone: 'America/New_York' }),
+  });
+
+  const example = await screen.findByTestId('partition-filter-example');
+  expect(within(example).getByText('America/New_York')).toBeInTheDocument();
+});
+
+test('without "Keeps date order" the example is a single exact match', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const columns = COLUMNS.map(column =>
+    column.column_name === 'event_time'
+      ? {
+          ...column,
+          partition_value_transform: 'lower(:value)',
+          partition_transform_is_monotonic: false,
+        }
+      : column,
+  );
+  renderCard(DATASOURCE, columns);
+
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(PREVIEW_URL)).toHaveLength(1);
+  });
+  const body = JSON.parse(
+    fetchMock.callHistory.lastCall(PREVIEW_URL)?.options.body as string,
+  );
+  expect(body.operator).toBe('==');
+  expect(body.range_end).toBeUndefined();
+});
+
+test('no example is requested while the expression cannot work', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const columns = COLUMNS.map(column =>
+    column.column_name === 'event_time'
+      ? { ...column, partition_value_transform: 'unix_timestamp(event_time)' }
+      : column,
+  );
+  renderCard(DATASOURCE, columns);
+
+  expect(
+    await screen.findByText('Add :value where the filter value goes.'),
+  ).toBeInTheDocument();
+  await new Promise(resolve => setTimeout(resolve, 700));
+  expect(fetchMock.callHistory.calls(PREVIEW_URL)).toHaveLength(0);
+});
+
+test('a superseded example does not overwrite the current one', async () => {
+  // Responses come from a live warehouse query and can arrive out of order.
+  let releaseFirst: (value: unknown) => void = () => {};
+  let call = 0;
+  fetchMock.post(PREVIEW_URL, () => {
+    call += 1;
+    if (call === 1) {
+      return new Promise(resolve => {
+        releaseFirst = resolve;
+      });
+    }
+    return {
+      body: { result: { ...VALID.result, emitted_predicate: 'dt_epoch = 2' } },
+    };
+  });
+  const custom = (transform: string) =>
+    COLUMNS.map(column =>
+      column.column_name === 'event_time'
+        ? {
+            ...column,
+            partition_value_transform: transform,
+            partition_transform_is_monotonic: false,
+          }
+        : column,
+    );
+  const callbacks = handlers();
+  const { rerender } = render(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={custom('first(:value)')}
+      allColumns={custom('first(:value)')}
+      {...callbacks}
+    />,
+  );
+  await waitFor(() => {
+    expect(fetchMock.callHistory.calls(PREVIEW_URL)).toHaveLength(1);
+  });
+
+  rerender(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={custom('second(:value)')}
+      allColumns={custom('second(:value)')}
+      {...callbacks}
+    />,
+  );
+  expect(await screen.findByText('dt_epoch = 2')).toBeInTheDocument();
+
+  releaseFirst({
+    body: { result: { ...VALID.result, emitted_predicate: 'dt_epoch = 1' } },
+  });
+  await waitFor(() => {
+    expect(screen.queryByText('dt_epoch = 1')).not.toBeInTheDocument();
+  });
+  expect(screen.getByText('dt_epoch = 2')).toBeInTheDocument();
+});
+
+test('a column that is not saved yet says so instead of previewing', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  renderCard({
+    ...DATASOURCE,
+    columns: [{ column_name: 'dt_epoch' }, { column_name: 'country' }],
+  });
+
+  expect(
+    await screen.findByText(/Save the dataset to preview this mapping/),
+  ).toBeInTheDocument();
+  expect(fetchMock.callHistory.calls(PREVIEW_URL)).toHaveLength(0);
+});
+
+test('a failed request offers Retry rather than an error on the expression', async () => {
+  fetchMock.post(PREVIEW_URL, { status: 500, body: { message: 'Boom' } });
+  renderCard();
+
+  expect(
+    await screen.findByRole('button', { name: 'Retry' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByTestId('partition-filter-example'),
+  ).not.toBeInTheDocument();
+});
+
+test('"Check against data" is offered only for a numeric partition key', async () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const { unmount } = render(
+    <PartitionFilterFields
+      datasource={DATASOURCE}
+      columns={COLUMNS}
+      allColumns={COLUMNS}
+      {...handlers()}
+    />,
+  );
+  expect(
+    await screen.findByTestId('partition-check-against-data'),
+  ).toBeInTheDocument();
+  unmount();
+
+  const textKey = COLUMNS.map(column =>
+    column.column_name === 'dt_epoch' ? { ...column, type: 'STRING' } : column,
+  );
+  renderCard(DATASOURCE, textKey);
+  await screen.findByTestId('partition-filter-example');
+  expect(
+    screen.queryByTestId('partition-check-against-data'),
+  ).not.toBeInTheDocument();
+});
+
+test('typing an expression keeps every keystroke through the commit round trip', async () => {
+  // The editor echoes a commit back several renders later; an input driven
+  // straight off the prop would drop what was typed in the meantime.
+  fetchMock.post(PREVIEW_URL, VALID);
+  function Harness() {
+    const [columns, setColumns] = useState<PartitionMappingColumn[]>(
+      COLUMNS.map(column =>
+        column.column_name === 'event_time'
+          ? {
+              ...column,
+              partition_value_transform: 'x(:value)',
+              partition_transform_is_monotonic: false,
+            }
+          : column,
+      ),
+    );
+    return (
+      <PartitionFilterFields
+        datasource={DATASOURCE}
+        columns={columns}
+        allColumns={columns}
+        {...handlers()}
+        onTransformChange={transform =>
+          setColumns(previous =>
+            previous.map(column =>
+              column.column_name === 'event_time'
+                ? { ...column, partition_value_transform: transform }
+                : column,
+            ),
+          )
+        }
+      />
+    );
+  }
+  render(<Harness />);
+
+  const input = screen.getByTestId('partition-filter-expression');
+  await userEvent.clear(input);
+  await userEvent.type(input, 'lower(:value)');
+  fireEvent.blur(input);
+
+  await waitFor(() => {
+    expect(input).toHaveValue('lower(:value)');
+  });
+});
+
+test('a calculated column charts filter on is not reported as missing', () => {
+  fetchMock.post(PREVIEW_URL, VALID);
+  const calculated = {
+    column_name: 'calc_time',
+    type: 'TIMESTAMP',
+    is_dttm: true,
+  };
+  render(
+    <PartitionFilterFields
+      datasource={{ ...DATASOURCE, partition_mapped_column: 'calc_time' }}
+      columns={COLUMNS}
+      allColumns={[...COLUMNS, calculated]}
+      {...handlers()}
+    />,
+  );
+
+  expect(screen.queryByText(/is not a column on this dataset/)).toBeNull();
+});

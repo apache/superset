@@ -29,13 +29,32 @@ export interface PartitionMappingColumn {
   partition_transform_is_monotonic?: boolean;
 }
 
+/**
+ * A named value transform the engine offers, from
+ * `BaseEngineSpec.partition_value_transform_presets`.
+ */
+export interface PartitionValueTransformPreset {
+  key: string;
+  label: string;
+  /** Engine SQL around `:value`. */
+  expression: string;
+  /** The order preservation choosing this preset declares. */
+  monotonic: boolean;
+  /** Only meaningful for a date or timestamp source column. */
+  temporal_only: boolean;
+}
+
 /** The dataset-level half of the mapping. */
 export interface PartitionMappingDatasource {
   id?: number;
   main_dttm_col?: string | null;
   partition_column?: string | null;
   partition_mapped_column?: string | null;
-  partition_value_transform_default?: string | null;
+  partition_value_transform_presets?: PartitionValueTransformPreset[];
+  /** The engine's display name, for the example's "Works on ..." line. */
+  engine_name?: string | null;
+  /** The dataset's Extra JSON, read for its `timezone`. */
+  extra?: string | null;
   /**
    * The dataset's columns *as saved*. `DatasourceEditor` never writes
    * `columns` back onto its `datasource` state -- the props-sync effect
@@ -86,19 +105,34 @@ export interface PartitionMappingPreview {
     | 'transform_escaping'
     | 'unsaved'
     | 'null_result'
+    | 'shape'
     | 'engine'
     | 'type'
     | 'unconfigured';
 }
 
 /**
- * What a column's row expand should show.
- *
- * `mapped` holds the transform; `unmapped` offers to take it over; the
- * partition column itself shows nothing, because it is the target of the
- * mapping rather than a source for one.
+ * The part a column plays in the partition filter, which decides its tag in
+ * the Columns table and the line in its row expand.
  */
 export type PartitionRowState = 'mapped' | 'unmapped' | 'partition' | 'none';
+
+/**
+ * Everything the partition filter consists of, taken before it is removed so
+ * Undo can put back exactly what was there.
+ */
+export interface PartitionFilterSnapshot {
+  partition_column: string | null;
+  partition_mapped_column: string | null;
+  /** Keyed by column name; only the columns that held part of the filter. */
+  transforms: Record<
+    string,
+    {
+      partition_value_transform: string | null;
+      partition_transform_is_monotonic: boolean;
+    }
+  >;
+}
 
 /**
  * One problem with the mapping that stops the save.
@@ -107,12 +141,9 @@ export type PartitionRowState = 'mapped' | 'unmapped' | 'partition' | 'none';
  * `superset/connectors/sqla/partition_mapping.py`, without its `blocking` flag:
  * the backend reports two tiers because a half-written transform is allowed to
  * save and sit inactive, and only the blocking tier is worth stopping the owner
- * in the editor for. Everything this carries blocks, so the flag has nothing to
- * distinguish. `field` names the input at fault: `PartitionColumnFields` shows
- * the column-level messages under the select they are about, and
- * `PartitionMappingSection` shows the transform's under the transform box,
- * rather than leaving an owner to guess which of the three the Save button's
- * tooltip means.
+ * in the editor for. `field` names the input at fault, so `PartitionFilterFields`
+ * can show each message under the control it is about rather than leaving an
+ * owner to guess which one the Save button's tooltip means.
  */
 export interface PartitionMappingIssue {
   field:

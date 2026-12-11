@@ -39,6 +39,23 @@ const props = {
 };
 afterEach(() => fetchMock.clearHistory().removeRoutes());
 
+const BUTTON = { name: 'Check against data' };
+
+/** The check starts as a link and opens into the keys input on request. */
+async function renderOpen(element: JSX.Element) {
+  const result = render(element);
+  await userEvent.click(screen.getByTestId('partition-check-against-data'));
+  return result;
+}
+
+test('the check is a link until asked for', () => {
+  render(<PartitionDataValidation {...props} />);
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(
+    screen.getByTestId('partition-check-against-data'),
+  ).toBeInTheDocument();
+});
+
 test('validation is explicit and preserves integer keys as strings', async () => {
   fetchMock.post(endpoint, {
     result: {
@@ -57,19 +74,16 @@ test('validation is explicit and preserves integer keys as strings', async () =>
       },
     },
   });
-  render(<PartitionDataValidation {...props} />);
+  await renderOpen(<PartitionDataValidation {...props} />);
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '9007199254740993' },
   });
   expect(fetchMock.callHistory.called(endpoint)).toBe(false);
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  );
+  await userEvent.click(screen.getByRole('button', BUTTON));
   expect(
-    await screen.findByText('Partition mismatch found'),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/stored key: 1768471200; transform: 1768474043/),
+    await screen.findByText(
+      /Partition mismatch found: 2026-01-15 10:47:23 converts to 1768474043, but its stored key is 1768471200\./,
+    ),
   ).toBeInTheDocument();
   const call = fetchMock.callHistory.lastCall(endpoint);
   expect(
@@ -88,13 +102,11 @@ test('changing a candidate clears sampled success', async () => {
       },
     },
   });
-  const { rerender } = render(<PartitionDataValidation {...props} />);
+  const { rerender } = await renderOpen(<PartitionDataValidation {...props} />);
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '1768471200' },
   });
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  );
+  await userEvent.click(screen.getByRole('button', BUTTON));
   expect(
     await screen.findByText('Matched 50 sampled rows across 1 partition'),
   ).toBeInTheDocument();
@@ -116,13 +128,11 @@ test('late validation cannot describe a changed candidate', async () => {
         resolveResponse = resolve;
       }),
   );
-  const { rerender } = render(<PartitionDataValidation {...props} />);
+  const { rerender } = await renderOpen(<PartitionDataValidation {...props} />);
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '1768471200' },
   });
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  );
+  await userEvent.click(screen.getByRole('button', BUTTON));
   rerender(<PartitionDataValidation {...props} partitionColumn="other_key" />);
   resolveResponse({
     result: {
@@ -134,27 +144,26 @@ test('late validation cannot describe a changed candidate', async () => {
       },
     },
   });
-  await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Validate against data' }),
-    ).toBeEnabled(),
-  );
+  await waitFor(() => expect(screen.getByRole('button', BUTTON)).toBeEnabled());
   expect(screen.queryByText(/Matched 1/)).not.toBeInTheDocument();
 });
 
-test('empty, invalid, and excessive partition selections cannot run', () => {
-  render(<PartitionDataValidation {...props} />);
+test('empty, invalid, and excessive partition selections cannot run', async () => {
+  await renderOpen(<PartitionDataValidation {...props} />);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+  expect(screen.getByRole('button', BUTTON)).toBeDisabled();
+  // Nothing typed yet is not a mistake to explain.
+  expect(
+    screen.queryByTestId('partition-validation-disabled'),
+  ).not.toBeInTheDocument();
   for (const value of [
-    '',
     'abc',
     '1,2,3,4',
     '12345678901234567890',
     '9223372036854775808',
   ]) {
     fireEvent.change(screen.getByRole('textbox'), { target: { value } });
-    expect(
-      screen.getByRole('button', { name: 'Validate against data' }),
-    ).toBeDisabled();
+    expect(screen.getByRole('button', BUTTON)).toBeDisabled();
     expect(
       screen.getByTestId('partition-validation-disabled'),
     ).toBeInTheDocument();
@@ -162,16 +171,14 @@ test('empty, invalid, and excessive partition selections cannot run', () => {
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '-9223372036854775808, 9223372036854775807' },
   });
-  expect(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  ).toBeEnabled();
+  expect(screen.getByRole('button', BUTTON)).toBeEnabled();
   expect(
     screen.queryByTestId('partition-validation-disabled'),
   ).not.toBeInTheDocument();
 });
 
-test('a disabled button says why', () => {
-  render(
+test('a disabled button says why', async () => {
+  await renderOpen(
     <PartitionDataValidation
       {...props}
       disabledReason="Correct the value transform before validating against data."
@@ -180,9 +187,7 @@ test('a disabled button says why', () => {
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '1768471200' },
   });
-  expect(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  ).toBeDisabled();
+  expect(screen.getByRole('button', BUTTON)).toBeDisabled();
   expect(
     screen.getByText(
       'Correct the value transform before validating against data.',
@@ -200,15 +205,15 @@ test('a refused transform is never reported as matched', async () => {
       },
     },
   });
-  render(<PartitionDataValidation {...props} />);
+  await renderOpen(<PartitionDataValidation {...props} />);
   fireEvent.change(screen.getByRole('textbox'), {
     target: { value: '1768471200' },
   });
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Validate against data' }),
-  );
+  await userEvent.click(screen.getByRole('button', BUTTON));
   expect(
-    await screen.findByText('Filters will not be mirrored'),
+    await screen.findByText(
+      "This conversion isn't used, so filters aren't sped up. Filters will not be mirrored.",
+    ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/Matched/)).not.toBeInTheDocument();
 });

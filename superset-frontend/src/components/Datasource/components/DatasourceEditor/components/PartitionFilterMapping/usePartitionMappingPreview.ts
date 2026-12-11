@@ -34,6 +34,12 @@ interface PreviewRequest {
   valueTransform: string;
   sampleValues: string[];
   operator: string;
+  /**
+   * Preview a time range from `sampleValues[0]` to this instead of one
+   * operator: one request resolves both bounds the way a chart's time range
+   * does.
+   */
+  rangeEnd?: string;
   isMonotonic: boolean;
   /**
    * Whether both mapped and partition column exist in the *saved* dataset.
@@ -48,6 +54,9 @@ interface PreviewRequest {
   /** Skip entirely when the section isn't showing a mapping. */
   enabled: boolean;
 }
+
+/** How long a rate-limited example waits before asking again. */
+const RATE_LIMIT_RETRY_MS = 15000;
 
 /**
  * Preview the predicate a transform would emit, debounced.
@@ -66,6 +75,7 @@ export function usePartitionMappingPreview({
   valueTransform,
   sampleValues,
   operator,
+  rangeEnd,
   isMonotonic,
   enabled,
   columnsAreSaved,
@@ -73,6 +83,9 @@ export function usePartitionMappingPreview({
   const [preview, setPreview] = useState<PartitionMappingPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
+  // Over the per-user budget. The last example stays up, and the request is
+  // asked again on its own once the window has had time to move on.
+  const [rateLimited, setRateLimited] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   // Which request the displayed state belongs to. `AbortController` alone is
   // not enough: aborting settles nothing, so a handler still runs and has to
@@ -94,6 +107,7 @@ export function usePartitionMappingPreview({
     latestRequest.current += 1;
     const requestId = latestRequest.current;
     setRequestError(null);
+    setRateLimited(false);
 
     if (
       enabled &&
@@ -135,8 +149,9 @@ export function usePartitionMappingPreview({
     }
 
     const controller = new AbortController();
+    // The previous answer stays on screen, dimmed, until this one lands: a
+    // spinner in its place makes the example jump on every keystroke.
     setLoading(true);
-    setPreview(null);
 
     SupersetClient.post({
       endpoint: `/api/v1/dataset/${datasetId}/partition_mapping/preview/`,
@@ -149,6 +164,7 @@ export function usePartitionMappingPreview({
         sample_values: samples,
         operator,
         is_monotonic: isMonotonic,
+        ...(rangeEnd ? { range_end: rangeEnd } : {}),
       },
       signal: controller.signal,
     })
@@ -173,14 +189,15 @@ export function usePartitionMappingPreview({
         if (requestId !== latestRequest.current) {
           return;
         }
+        if (clientError.status === 429) {
+          setRateLimited(true);
+          return;
+        }
         setPreview(null);
         setRequestError(
           selectClientErrorMessage(
             clientError,
-            t('The preview could not be loaded. Try again.'),
-            {
-              429: t('Too many preview requests. Wait a moment and try again.'),
-            },
+            t('The example could not be loaded. Try again.'),
           ),
         );
       })
@@ -198,16 +215,29 @@ export function usePartitionMappingPreview({
     debouncedTransform,
     samples,
     operator,
+    rangeEnd,
     isMonotonic,
     enabled,
     columnsAreSaved,
     retryCount,
   ]);
 
+  useEffect(() => {
+    if (!rateLimited) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setRetryCount(count => count + 1),
+      RATE_LIMIT_RETRY_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [rateLimited]);
+
   return {
     preview,
     loading,
     requestError,
+    rateLimited,
     retry: () => setRetryCount(count => count + 1),
   };
 }
