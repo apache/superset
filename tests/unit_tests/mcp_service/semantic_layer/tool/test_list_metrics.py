@@ -504,7 +504,7 @@ async def test_list_metrics_external_compatible_dimensions_are_sorted(
     mcp_server: FastMCP,
 ) -> None:
     """Dimension order (and so response truncation) ignores set iteration order."""
-    mock_view = _make_view(5)
+    mock_view: MagicMock = _make_view(5)
     # A list stands in for a set whose iteration order varies with the hash seed.
     mock_view.get_compatible_dimension_metadata.side_effect = lambda *_: [
         Dimension(name, name, pa.string()) for name in ("zeta", "alpha", "mid")
@@ -514,7 +514,7 @@ async def test_list_metrics_external_compatible_dimensions_are_sorted(
         mock_view_dao.find_by_id.return_value = mock_view
 
         async with Client(mcp_server) as client:
-            result = await client.call_tool(
+            result: CallToolResult = await client.call_tool(
                 "list_metrics",
                 {
                     "request": {
@@ -524,9 +524,10 @@ async def test_list_metrics_external_compatible_dimensions_are_sorted(
                     }
                 },
             )
-        data = json.loads(result.content[0].text)
+        data: dict[str, Any] = json.loads(result.content[0].text)
 
     assert data["success"] is True
+    metric: dict[str, Any]
     for metric in data["metrics"]:
         assert [d["name"] for d in metric["compatible_dimensions"]] == [
             "alpha",

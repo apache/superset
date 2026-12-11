@@ -20,6 +20,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, time, timezone
 from itertools import permutations
+from logging import LogRecord
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 from zoneinfo import ZoneInfo
@@ -6594,6 +6595,7 @@ def test_no_filter_range_on_context_excluded_column(
         with pytest.raises(SemanticQueryInputError, match="not supported"):
             map_query_object(query)
         return
+    result: SemanticQuery
     (result,) = map_query_object(query)
     assert not result.filters
 
@@ -6619,6 +6621,7 @@ def test_no_filter_range_needs_no_grain(mocker: MockerFixture, val: str | None) 
         with pytest.raises(GrainSelectionError, match="explicit time grain"):
             map_query_object(query)
         return
+    result: SemanticQuery
     (result,) = map_query_object(query)
     assert not result.filters
 
@@ -6652,6 +6655,7 @@ def test_query_rejection_logs_code_view_and_provider(
     with caplog.at_level("WARNING"), pytest.raises(SemanticLayerQueryRejectedError):
         mapper._dispatch_semantic_query(datasource, dispatcher, query, row_count=True)
 
+    record: LogRecord
     (record,) = [r for r in caplog.records if r.name == mapper.logger.name]
     assert record.levelname == "WARNING"
     assert record.getMessage() == (

@@ -1232,6 +1232,7 @@ def test_late_bound_uses_the_first_bucket_end_when_buckets_are_sparse() -> None:
         """Compares month starts on both sides, so it keeps January whole."""
 
         def get_table(self, query: SemanticQuery) -> SemanticResult:
+            leaf: Filter
             (leaf,) = [
                 item for item in query.filters or set() if isinstance(item, Filter)
             ]

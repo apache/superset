@@ -200,6 +200,7 @@ def test_contextual_support_rejects_catalog_only_grain() -> None:
 
 def _month_only_context(view: GrainView) -> None:
     """The query's metrics answer whole months; implicit filters use months."""
+    dimension: Dimension
     (dimension,) = view.catalog
     view.contextual = {
         replace(
