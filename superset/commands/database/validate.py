@@ -42,6 +42,7 @@ from superset.databases.utils import (
 )
 from superset.db_engine_specs import get_engine_spec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.extensions import event_logger
 from superset.models.core import Database
 from superset.utils import json
@@ -213,39 +214,35 @@ class ValidateDatabaseParametersCommand(BaseCommand):
 
         alive = False
         try:
-            # get_sqla_engine() can itself raise while building/connecting the
-            # engine (e.g. a malformed host resolving to a connection or STS
-            # error for cloud warehouses), not just while pinging it below -
-            # keep engine creation inside the try so those errors are also
-            # reported as a 400 instead of escaping as an unhandled 500.
             with database.get_sqla_engine() as engine:
-                with closing(engine.raw_connection()) as conn:
-                    alive = engine.dialect.do_ping(conn)
-                    if alive:
-                        database.db_engine_spec.validate_connection_target(
-                            database, conn
-                        )
+                try:
+                    with closing(engine.raw_connection()) as conn:
+                        alive = engine.dialect.do_ping(conn)
+                        if alive:
+                            database.db_engine_spec.validate_connection_target(
+                                database, conn
+                            )
+                except Exception as ex:
+                    # If the connection failed because OAuth2 is needed, we can
+                    # save the database and trigger the OAuth2 flow whenever a
+                    # user tries to run a query. Returning here, inside the
+                    # engine context, keeps ``check_for_oauth2`` from replacing
+                    # the driver error with an ``OAuth2RedirectError``.
+                    if (
+                        database.is_oauth2_enabled()
+                        and database.db_engine_spec.needs_oauth2(ex)
+                    ):
+                        return
+                    raise self._connection_failed(database, sqlalchemy_uri, ex) from ex
+        except SupersetException:
+            # Typed errors (e.g. from SSH tunnel setup, or the failure raised
+            # above) already carry their own status and payload.
+            raise
         except Exception as ex:
-            # If the connection failed because OAuth2 is needed, we can save the
-            # database and trigger the OAuth2 flow whenever a user tries to run a
-            # query.
-            if database.is_oauth2_enabled() and database.db_engine_spec.needs_oauth2(
-                ex
-            ):
-                return
-
-            url = make_url_safe(sqlalchemy_uri)
-            context = {
-                "hostname": url.host,
-                "password": url.password,
-                "port": url.port,
-                "username": url.username,
-                "database": url.database,
-            }
-            errors = database.db_engine_spec.extract_errors(
-                ex, context, database_name=database.unique_name
-            )
-            raise DatabaseTestConnectionFailedError(errors, status=400) from ex
+            # Building or connecting the engine can itself fail (e.g. a
+            # malformed host resolving to a connection or STS error for cloud
+            # warehouses); report it as a 400 rather than an unhandled 500.
+            raise self._connection_failed(database, sqlalchemy_uri, ex) from ex
 
         if not alive:
             raise DatabaseOfflineError(
@@ -255,6 +252,23 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                     level=ErrorLevel.ERROR,
                 ),
             )
+
+    @staticmethod
+    def _connection_failed(
+        database: Database, sqlalchemy_uri: str, ex: Exception
+    ) -> DatabaseTestConnectionFailedError:
+        url = make_url_safe(sqlalchemy_uri)
+        context = {
+            "hostname": url.host,
+            "password": url.password,
+            "port": url.port,
+            "username": url.username,
+            "database": url.database,
+        }
+        errors = database.db_engine_spec.extract_errors(
+            ex, context, database_name=database.unique_name
+        )
+        return DatabaseTestConnectionFailedError(errors, status=400)
 
     def _load_model(self) -> None:
         """Load the existing database model if updating."""
