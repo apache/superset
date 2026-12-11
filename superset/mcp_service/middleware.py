@@ -1470,7 +1470,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 },
             )
         except Exception as log_error:
-            logger.warning("Failed to log error event: %s", log_error)
+            logger.warning("Failed to log error event: %s", type(log_error).__name__)
 
         # No stats emission here: this handler re-raises every failure as
         # ToolError, which the outer LoggingMiddleware catches and counts
@@ -1794,7 +1794,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if isinstance(truncated, dict):
             truncated["_response_truncated"] = True
@@ -1881,7 +1883,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -1960,7 +1964,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -2025,7 +2031,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         # Rewrap whenever the tool returned a ToolResult, including the case
         # where its payload could not be parsed: returning a bare dict there

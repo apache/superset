@@ -1677,37 +1677,108 @@ async def test_on_call_tool_masks_credential_objects_whole(
     assert "inner-" not in str(logged)
 
 
-@pytest.mark.parametrize("path", ["tool_call", "message", "size_exceeded"])
+_LOG_FAILURE_MARKER = "CANARY-log-failure-text-7a2e"
+
+
+async def _run_logged_path(path: str) -> None:
+    """Drive one middleware path that writes an event-log row."""
+    from superset.mcp_service.middleware import (
+        GlobalErrorHandlerMiddleware,
+        ResponseSizeGuardMiddleware,
+    )
+
+    params = {"password": _LOG_FAILURE_MARKER}
+    ok = AsyncMock(return_value={"data": "x" * 10000})
+    if path == "tool_call":
+        ctx = _make_context(name="update_database", params=params)
+        await LoggingMiddleware().on_call_tool(ctx, ok)
+    elif path == "message":
+        ctx = _make_context(name="update_database", params=params)
+        await LoggingMiddleware().on_message(ctx, ok)
+    elif path == "size_exceeded":
+        ctx = _make_context(name="update_database", params=params)
+        with pytest.raises(ToolError):
+            await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(ctx, ok)
+    elif path == "size_exceeded_png":
+        ctx = _make_context(name="get_chart_preview", params=params)
+        png = AsyncMock(return_value={"content": {"type": "png", "data": "x" * 5000}})
+        with pytest.raises(ToolError):
+            await ResponseSizeGuardMiddleware(
+                max_bytes=10_000_000, png_max_bytes=100
+            ).on_call_tool(ctx, png)
+    elif path == "truncation":
+        ctx = _make_context(name="execute_sql", params=params)
+        row = {f"col_{i}": f"value_{i}" for i in range(10)}
+        rows = AsyncMock(
+            return_value={"status": "success", "rows": [row] * 200, "row_count": 200}
+        )
+        await ResponseSizeGuardMiddleware(max_bytes=500).on_call_tool(ctx, rows)
+    elif path == "error_event":
+        ctx = _make_context(name="update_database", params=params)
+        with pytest.raises(ToolError):
+            await GlobalErrorHandlerMiddleware().on_message(
+                ctx, AsyncMock(side_effect=ValueError("bad param"))
+            )
+    else:  # pragma: no cover
+        raise AssertionError(path)
+
+
+class _FailingEventLogger:
+    """An event sink whose writes raise, as a failing database or logger would."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.calls: list[str] = []
+
+    def log(self, *args: Any, **kwargs: Any) -> None:
+        self.calls.append(kwargs.get("action", ""))
+        raise self.error
+
+
+_PARAMS_PATHS = ["tool_call", "message", "size_exceeded"]
+_SINK_PATHS = [
+    *_PARAMS_PATHS,
+    "size_exceeded_png",
+    "truncation",
+    "error_event",
+]
+
+
+@pytest.mark.parametrize(
+    ("failure", "path"),
+    [("redactor", path) for path in _PARAMS_PATHS]
+    + [("sink", path) for path in _SINK_PATHS],
+)
 @pytest.mark.asyncio
-async def test_params_redaction_failure_warning_omits_exception_text(
-    path: str,
+async def test_log_failure_warning_omits_exception_text(
+    failure: str, path: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A redactor failure is logged by type; its message may quote the input."""
-    from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
+    """A failed event write is logged by exception type and a fixed message.
 
-    marker = "CANARY-redactor-text-7a2e"
-    ctx = _make_context(name="update_database", params={"password": marker})
-    call_next = AsyncMock(return_value={"data": "x" * 10000})
+    The exception text can quote the logged params, so it never reaches the log:
+    not in the message, and not through ``exc_info``.
+    """
+    error = RuntimeError(f"cannot write {_LOG_FAILURE_MARKER}")
+    event_logger: Any = _FailingEventLogger(error) if failure == "sink" else MagicMock()
     with (
-        patch("superset.mcp_service.middleware.event_logger"),
+        patch("superset.mcp_service.middleware.event_logger", event_logger),
         patch("superset.mcp_service.middleware.get_user_id", return_value=42),
-        patch(
-            "superset.mcp_service.middleware.redact_request_payload",
-            side_effect=RuntimeError(f"cannot redact {marker}"),
-        ),
-        patch("superset.mcp_service.middleware.logger") as mock_logger,
+        caplog.at_level("DEBUG"),
     ):
-        if path == "tool_call":
-            await LoggingMiddleware().on_call_tool(ctx, call_next)
-        elif path == "message":
-            await LoggingMiddleware().on_message(ctx, call_next)
+        if failure == "sink":
+            await _run_logged_path(path)
         else:
-            with pytest.raises(ToolError):
-                await ResponseSizeGuardMiddleware(max_bytes=100).on_call_tool(
-                    ctx, call_next
-                )
+            with patch(
+                "superset.mcp_service.middleware.redact_request_payload",
+                side_effect=error,
+            ):
+                await _run_logged_path(path)
+    if failure == "sink":
+        assert event_logger.calls, "the event write was attempted"
 
-    warnings = [str(call) for call in mock_logger.warning.call_args_list]
-    assert any("Failed to log" in warning for warning in warnings)
-    assert any("RuntimeError" in warning for warning in warnings)
-    assert not any(marker in warning for warning in warnings)
+    failures = [r for r in caplog.records if "Failed to log" in r.getMessage()]
+    assert failures, "the failed write is reported"
+    assert all("RuntimeError" in r.getMessage() for r in failures)
+    assert all(r.exc_info is None and not r.exc_text for r in failures)
+    assert _LOG_FAILURE_MARKER not in caplog.text
+    assert "Traceback" not in caplog.text

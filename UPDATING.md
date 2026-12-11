@@ -3501,10 +3501,11 @@ Charts and dashboards using these anchors will compute a different (correct) tim
 MCP tool-call event logs now redact `params` with the same redaction as the
 request event log, in place of the MCP-specific key list. Masked values read
 `XXXXXXXXXX` instead of `[REDACTED]`, and empty values are no longer masked.
-Nested keys, connection-URI credentials and the JSON fields (such as `extra` and
-`encrypted_extra`) are now covered. `authorization`, `cookie` and `draft_token`
-join the shared sensitive keys, so they are masked on every route that logs a
-request payload.
+Newly covered are connection-URI credentials, the JSON fields (such as `extra`
+and `encrypted_extra`) and the keys on the shared list that the MCP list lacked.
+`authorization`, `cookie` and `draft_token` join the shared sensitive keys, so
+they are masked wherever the shared event-log redaction applies: request payload
+logging and MCP.
 
 ## 6.1.0
 
