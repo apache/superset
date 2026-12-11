@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import { TimeGranularity } from '@superset-ui/core';
+import { SMART_DATE_ID, TimeGranularity } from '@superset-ui/core';
 import { getDateFormatter } from '../../src/BigNumber/utils';
 
 test('explicit Big Number time formats cover only the five-second bucket', () => {
@@ -26,3 +26,18 @@ test('explicit Big Number time formats cover only the five-second bucket', () =>
     '08:35:05 — 08:35:09',
   );
 });
+
+test.each([
+  [TimeGranularity.FIVE_SECONDS, '08:35:09'],
+  [TimeGranularity.THIRTY_SECONDS, '08:35:34'],
+] as const)(
+  'adaptive Big Number %s labels omit the repeated date',
+  (grain, end) => {
+    expect(
+      getDateFormatter(
+        SMART_DATE_ID,
+        grain,
+      )(new Date(Date.UTC(2026, 11, 7, 8, 35, 5))),
+    ).toBe(`2026-12-07 08:35:05 — ${end}`);
+  },
+);

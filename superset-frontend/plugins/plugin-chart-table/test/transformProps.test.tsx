@@ -63,11 +63,7 @@ test('renders authorized chart display labels in table headers without changing 
 });
 
 test.each([
-  [
-    QueryMode.Aggregate,
-    SMART_DATE_ID,
-    '2020-05-10 08:35:05 — 2020-05-10 08:35:09',
-  ],
+  [QueryMode.Aggregate, SMART_DATE_ID, '2020-05-10 08:35:05 — 08:35:09'],
   [QueryMode.Aggregate, '%H:%M:%S', '08:35:05'],
   [QueryMode.Raw, SMART_DATE_ID, '2020-05-10T08:35:05'],
 ] as const)(

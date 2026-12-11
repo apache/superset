@@ -51,4 +51,12 @@ const TimeFormatsForGranularity: Record<TimeGranularity, string> = {
   [TimeGranularity.WEEK_ENDING_SUNDAY]: DATABASE_DATE,
 };
 
+/** Same-day end formats for grain-derived bucket labels only. */
+export const TimeRangeEndFormatsForGranularity: Partial<
+  Record<TimeGranularity, string>
+> = {
+  [TimeGranularity.FIVE_SECONDS]: TimeFormats.TIME,
+  [TimeGranularity.THIRTY_SECONDS]: TimeFormats.TIME,
+};
+
 export default TimeFormatsForGranularity;
