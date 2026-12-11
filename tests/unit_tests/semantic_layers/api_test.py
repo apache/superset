@@ -315,6 +315,8 @@ def test_get_types(
     mock_cls = MagicMock()
     mock_cls.name = "Snowflake Semantic Layer"
     mock_cls.description = "Connect to Snowflake."
+    mock_cls.short_name = None
+    mock_cls.logo_url = None
 
     mocker.patch.dict(
         "superset.semantic_layers.api.registry",
@@ -331,7 +333,56 @@ def test_get_types(
         "id": "snowflake",
         "name": "Snowflake Semantic Layer",
         "description": "Connect to Snowflake.",
+        "short_name": None,
+        "logo_url": None,
     }
+
+
+@SEMANTIC_LAYERS_APP
+def test_get_types_display_metadata(
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+) -> None:
+    """GET /types returns the provider's declared short name and logo URL."""
+
+    class Declared:
+        name = "Acme Semantic Layer"
+        description = None
+        short_name = "Acme"
+        logo_url = "/api/v1/extensions/acme/analytics/logo.svg"
+
+    class Undeclared:
+        """Registered without the decorator, so it has no display metadata."""
+
+        name = "Plain"
+        description = None
+
+    mocker.patch.dict(
+        "superset.semantic_layers.api.registry",
+        {"acme": Declared, "plain": Undeclared},
+        clear=True,
+    )
+
+    response = client.get("/api/v1/semantic_layer/types")
+
+    assert response.status_code == 200
+    assert response.json["result"] == [
+        {
+            "id": "acme",
+            "name": "Acme Semantic Layer",
+            "description": None,
+            "short_name": "Acme",
+            "logo_url": "/api/v1/extensions/acme/analytics/logo.svg",
+        },
+        {
+            "id": "plain",
+            "name": "Plain",
+            "description": None,
+            "short_name": None,
+            "logo_url": None,
+        },
+    ]
 
 
 @SEMANTIC_LAYERS_APP

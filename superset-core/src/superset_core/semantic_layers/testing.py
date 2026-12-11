@@ -85,14 +85,27 @@ _RANGE_REFUSALS: frozenset[SemanticQueryErrorCode] = frozenset(
 
 
 def _registration(
-    id: str, name: str, description: str | None = None
+    id: str,
+    name: str,
+    description: str | None = None,
+    short_name: str | None = None,
+    logo: str | None = None,
 ) -> Callable[[_T], _T]:
-    """Set display metadata without registering the class with any host."""
+    """Set display metadata without registering the class with any host.
+
+    ``logo`` is accepted but neither validated nor resolved, so ``logo_url`` is
+    always ``None`` here: resolving it needs a host. Unlike the host, this stub
+    rejects unknown arguments, so provider tests catch misspelled ones.
+    """
 
     def decorate(provider: _T) -> _T:
         # The decorator adds metadata; the input type need not declare it.
         setattr(provider, "name", name)  # noqa: B010
         setattr(provider, "description", description)  # noqa: B010
+        # Match the host: blank or non-text short names are dropped.
+        cleaned: str = short_name.strip() if isinstance(short_name, str) else ""
+        setattr(provider, "short_name", cleaned or None)  # noqa: B010
+        setattr(provider, "logo_url", None)  # noqa: B010
         return provider
 
     return decorate

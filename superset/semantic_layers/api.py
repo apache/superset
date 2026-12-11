@@ -1125,11 +1125,49 @@ class SemanticLayerRestApi(BaseSupersetApi):
           responses:
             200:
               description: A list of semantic layer types
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            description:
+                              type: string
+                              nullable: true
+                            short_name:
+                              type: string
+                              nullable: true
+                              description: >-
+                                Short display name the provider declares,
+                                for compact UI such as a provider picker.
+                            logo_url:
+                              type: string
+                              nullable: true
+                              description: >-
+                                Path of the provider's logo on this server,
+                                relative to the application root (clients
+                                prefix it as they do other API paths), or
+                                null when the provider declares none.
             401:
               $ref: '#/components/responses/401'
         """
         result = [
-            {"id": key, "name": cls.name, "description": cls.description}  # type: ignore[attr-defined]
+            {
+                "id": key,
+                "name": cls.name,  # type: ignore[attr-defined]
+                "description": cls.description,  # type: ignore[attr-defined]
+                # Classes registered without the decorator lack these fields.
+                "short_name": getattr(cls, "short_name", None),
+                "logo_url": getattr(cls, "logo_url", None),
+            }
             for key, cls in registry.items()
         ]
         return self.response(200, result=result)
