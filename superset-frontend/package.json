@@ -159,6 +159,7 @@
     "antd": "^6.7.2",
     "chrono-node": "^2.10.3",
     "classnames": "^2.5.1",
+    "colord": "^2.14.0",
     "content-disposition": "^3.1.0",
     "d3-scale": "^4.0.3",
     "dayjs": "^1.11.23",
@@ -219,7 +220,6 @@
     "scroll-into-view-if-needed": "^3.2.1",
     "simple-zstd": "^1.4.2",
     "stream-browserify": "^3.0.0",
-    "tinycolor2": "^1.6.0",
     "urijs": "^1.19.8",
     "use-immer": "^0.11.0",
     "use-query-params": "^2.2.2",
@@ -276,7 +276,6 @@
     "@types/redux-localstorage": "^1.0.8",
     "@types/redux-mock-store": "^1.0.6",
     "@types/rison": "0.1.0",
-    "@types/tinycolor2": "^1.4.3",
     "@types/unzipper": "^0.10.11",
     "babel-jest": "^30.5.2",
     "babel-plugin-dynamic-import-node": "^2.3.3",
@@ -290,7 +289,6 @@
     "history": "^5.3.0",
     "html-webpack-plugin": "^5.6.8",
     "http-proxy-middleware": "^4.2.2",
-    "imports-loader": "^5.0.0",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "jest-html-reporter": "^4.4.2",
@@ -384,8 +382,8 @@
     "last 3 edge versions"
   ],
   "engines": {
-    "node": "^24.22.3",
-    "npm": "^11.19.1"
+    "node": "^26.14.0",
+    "npm": "^11.21.3"
   },
   "readme": "ERROR: No README data found!",
   "scarfSettings": {
