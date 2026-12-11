@@ -46,10 +46,15 @@ from superset.semantic_layers.models import SemanticView
 from superset.utils.core import QueryObjectFilterClause
 
 CATEGORY: Dimension = Dimension("category", "category", pa.string())
+ORDERED_AT: Dimension = Dimension("ordered_at", "ordered_at", pa.timestamp("ms"))
 REGION: Dimension = Dimension("region", "region", pa.string())
 # Offered by the view, but not reachable from the chart's metric.
 LOCATION: Dimension = Dimension("location", "location", pa.string())
 TOTAL: Metric = Metric("total_amount", "total_amount", pa.int64(), "SUM(amount)")
+MARGIN: Metric = Metric("margin", "margin", pa.int64(), "SUM(margin)")
+REACHABILITY: frozenset[SemanticViewFeature] = frozenset(
+    {SemanticViewFeature.FILTER_REACHABILITY}
+)
 
 
 @pytest.fixture
@@ -57,9 +62,14 @@ def semantic_view(mocker: MockerFixture) -> tuple[SemanticView, MagicMock]:
     """Use real host metadata and query mapping with an observable provider."""
     implementation: MagicMock = MagicMock(selection_identity_version=None)
     implementation.uid.return_value = "unreachable-filter-view"
-    implementation.features = frozenset()
-    implementation.get_dimensions.return_value = {CATEGORY, REGION, LOCATION}
-    implementation.get_metrics.return_value = {TOTAL}
+    implementation.features = REACHABILITY
+    implementation.get_dimensions.return_value = {
+        CATEGORY,
+        REGION,
+        LOCATION,
+        ORDERED_AT,
+    }
+    implementation.get_metrics.return_value = {TOTAL, MARGIN}
     implementation.get_compatible_dimensions.return_value = {CATEGORY, REGION}
     implementation.get_table.return_value = SemanticResult(
         requests=[],
@@ -221,6 +231,11 @@ def test_chart_filter_keeps_a_shared_column_when_the_dashboard_one_is_skipped(
         if isinstance(flt, Filter) and flt.column == LOCATION
     }
     assert sent == {frozenset({"Queens"})}
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"][0]
+    # The chart's own clause applied; the dashboard's clause did not.
+    assert result["applied_filters"] == [{"column": "location"}]
+    assert result["rejected_filter_columns"] == ["location"]
 
 
 def test_group_limit_inherits_filters_without_the_unreachable_one(
@@ -229,7 +244,7 @@ def test_group_limit_inherits_filters_without_the_unreachable_one(
     provider: MagicMock,
 ) -> None:
     """The series-limit subquery inherits the main query's filters."""
-    provider.features = frozenset({SemanticViewFeature.GROUP_LIMIT})
+    provider.features = REACHABILITY | {SemanticViewFeature.GROUP_LIMIT}
     response: TestResponse = client.post(
         "/api/v1/chart/data",
         json=_request(
@@ -254,7 +269,7 @@ def test_separate_group_limit_filters_skip_the_unreachable_dashboard_filter(
 ) -> None:
     """Separate inner time bounds rebuild the filters; the skip still holds."""
     view, implementation = semantic_view
-    implementation.features = frozenset({SemanticViewFeature.GROUP_LIMIT})
+    implementation.features = REACHABILITY | {SemanticViewFeature.GROUP_LIMIT}
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=view,
         columns=["category"],
@@ -315,5 +330,127 @@ def test_compatibility_failure_fails_the_chart_instead_of_dropping_filters(
         ),
     )
 
-    assert response.status_code >= 400
+    # A provider fault: the generic backend error, without the provider's text.
+    assert response.status_code == 500
+    assert "listing failed" not in response.get_data(as_text=True)
     provider.get_table.assert_not_called()
+
+
+def test_without_the_reachability_feature_dashboard_filters_are_sent(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """A compatibility answer only means reachability when the provider says so.
+
+    Some providers narrow the dimension picker for other reasons (for example
+    drill-down members); their dashboard filters keep being applied.
+    """
+    provider.features = frozenset()
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "location", "op": "IN", "val": ["Brooklyn"], "isExtra": True}]
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    assert response.json["result"][0]["rejected_filter_columns"] == []
+    assert _filtered_columns(_sent_query(provider).filters) == {"location"}
+    provider.get_compatible_dimensions.assert_not_called()
+
+
+def test_dashboard_time_range_is_never_skipped(
+    semantic_view: tuple[SemanticView, MagicMock],
+) -> None:
+    """Time bounds also reach the query through the time axis, so a dashboard
+    time range keeps today's behavior rather than being reported not applied."""
+    view, implementation = semantic_view
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=view,
+        columns=["category"],
+        metrics=["total_amount"],
+        from_dttm=datetime(2025, 10, 1),
+        to_dttm=datetime(2025, 11, 1),
+        filters=[
+            {
+                "col": "ordered_at",
+                "op": "TEMPORAL_RANGE",
+                "val": "2025-10-01 : 2025-11-01",
+                "isExtra": True,
+            },
+        ],
+    )
+
+    (query,) = map_query_object(query_object)
+
+    assert "ordered_at" in _filtered_columns(query.filters)
+    implementation.get_compatible_dimensions.assert_not_called()
+
+
+def test_reachability_includes_the_series_ranking_metric(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """The series-limit subquery inherits the filters, so its metric must reach them."""
+    provider.features = REACHABILITY | {SemanticViewFeature.GROUP_LIMIT}
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "region", "op": "IN", "val": ["East"], "isExtra": True}],
+            series_limit=1,
+            series_columns=["category"],
+            series_limit_metric="margin",
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    provider.get_compatible_dimensions.assert_called_once_with({TOTAL, MARGIN}, set())
+
+
+def test_answer_missing_the_charts_own_dimensions_skips_nothing(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """An answer that omits the chart's own grouping can't be a reachability
+    answer, so dashboard filters are sent rather than silently skipped."""
+    provider.get_compatible_dimensions.return_value = set()
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "location", "op": "IN", "val": ["Brooklyn"], "isExtra": True}]
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    assert response.json["result"][0]["rejected_filter_columns"] == []
+    assert _filtered_columns(_sent_query(provider).filters) == {"location"}
+
+
+def test_time_offset_queries_skip_the_unreachable_dashboard_filter(
+    semantic_view: tuple[SemanticView, MagicMock],
+) -> None:
+    """Every comparison query is filtered like the main query."""
+    view, _ = semantic_view
+    query_object: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=view,
+        columns=["category"],
+        metrics=["total_amount"],
+        time_offsets=["1 year ago"],
+        filters=[
+            {"col": "location", "op": "IN", "val": ["Brooklyn"], "isExtra": True},
+            {"col": "region", "op": "IN", "val": ["East"], "isExtra": True},
+        ],
+    )
+
+    queries = map_query_object(query_object)
+
+    assert len(queries) == 2
+    assert [_filtered_columns(query.filters) for query in queries] == [
+        {"region"},
+        {"region"},
+    ]
