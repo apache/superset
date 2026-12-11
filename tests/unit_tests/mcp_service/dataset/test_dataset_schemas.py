@@ -22,6 +22,7 @@ Unit tests for MCP dataset schema validation.
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
 from superset.mcp_service.dataset.schemas import (
     DatasetFilter,
@@ -323,3 +324,37 @@ class TestDatasetCertificationIsServed:
 def test_dataset_info_carries_a_fractional_hours_offset() -> None:
     """A dataset with a 3.5 hour offset must still serialize."""
     assert DatasetInfo.model_validate({"offset": 3.5}).offset == 3.5
+
+
+class TestDatasetFilterCertificationColumns:
+    """The generic filters interface accepts the certified filter column."""
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_certified_filter_is_accepted(self, value: bool) -> None:
+        dataset_filter = DatasetFilter.model_validate(
+            {"col": "certified", "opr": "eq", "value": value}
+        )
+
+        assert dataset_filter.col == "certified"
+        assert dataset_filter.value is value
+
+    @pytest.mark.parametrize("value", ["true", 1, 0, [True]])
+    def test_certified_filter_requires_boolean(self, value: object) -> None:
+        with pytest.raises(ValidationError, match="must be true or false") as excinfo:
+            DatasetFilter.model_validate(
+                {"col": "certified", "opr": "eq", "value": value}
+            )
+        assert excinfo.value.errors()[0]["type"] == "bool_type"
+
+    @pytest.mark.parametrize("opr", ["ne", "like", "in", "is_null"])
+    def test_certified_filter_rejects_other_operators(self, opr: str) -> None:
+        with pytest.raises(ValidationError, match="only supports 'eq'") as excinfo:
+            DatasetFilter.model_validate(
+                {"col": "certified", "opr": opr, "value": True}
+            )
+        assert excinfo.value.errors()[0]["type"] == "literal_error"
+
+    @pytest.mark.parametrize("col", ["certified_by", "certification_owner"])
+    def test_unknown_filter_column_still_rejected(self, col: str) -> None:
+        with pytest.raises(ValueError, match="literal_error"):
+            DatasetFilter.model_validate({"col": col, "opr": "eq", "value": "x"})
