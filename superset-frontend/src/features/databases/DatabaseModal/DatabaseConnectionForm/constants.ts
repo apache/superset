@@ -44,8 +44,8 @@ import { MSSQL_ENGINE, MSSQL_FORM_FIELD_MAP } from './MssqlParameters';
 import { TRINO_ENGINE, TRINO_FORM_FIELD_MAP } from './TrinoParameters';
 import SSHTunnelSwitch from '../SSHTunnelSwitch';
 
-// Credentials first, then connection details and options; the display name,
-// which has a usable default, comes last.
+// Credentials first, then connection details and options. The display name
+// follows these fields, then the SSH switch sits above its tunnel fields.
 export const FormFieldOrder = [
   'username',
   'password',
