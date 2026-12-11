@@ -314,7 +314,10 @@ def _large_number_as_text(value: Any) -> Any:
         # Excel stores 15 significant digits: a Decimal beyond that, or
         # beyond the 10**15 magnitude bound used for integers, keeps its
         # exact digits as fixed-point text. The rest become numeric cells.
-        if abs(value) > 10**15 or len(value.as_tuple().digits) > 15:
+        # Count normalized digits so insignificant trailing zeros added
+        # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
+        # representable value into text.
+        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
             return format(value, "f")
         as_float = float(value)
         # Magnitudes below the float64 normal range underflow to 0.0 or

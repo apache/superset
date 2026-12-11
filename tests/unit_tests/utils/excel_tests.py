@@ -593,6 +593,45 @@ def test_apply_column_types_decimal_underflow_stays_exact() -> None:
     assert sheet["A5"].data_type == "n"
 
 
+def test_apply_column_types_decimal_scale_padding_stays_numeric() -> None:
+    """Scale-padded Decimals within 15 significant digits stay numeric.
+
+    A ``DECIMAL(18, 6)`` value such as ``1234567890.500000`` carries
+    trailing zeros from the column scale; counting them as significant
+    digits tips an exactly representable value into text, where
+    spreadsheet formulas such as ``SUM`` skip it. Only the normalized
+    (significant) digits count against Excel's 15-digit storage, so a
+    value with 16 significant digits still exports as exact text.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1234567890.500000"),
+                    Decimal("123456789012.340000"),
+                    Decimal("999999999999999.9"),
+                    Decimal("123.450000"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        1234567890.5,
+        123456789012.34,
+        "999999999999999.9",
+        123.45,
+    ]
+    # the scale-padded decimals stay numeric cells
+    assert sheet["A2"].data_type == "n"
+    assert sheet["A3"].data_type == "n"
+    assert sheet["A5"].data_type == "n"
+
+
 def test_apply_column_types_numeric_type_error_falls_back_to_text() -> None:
     """A numeric column ``to_numeric`` cannot convert falls back to text.
 
