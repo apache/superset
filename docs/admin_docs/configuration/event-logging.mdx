@@ -44,6 +44,53 @@ End by updating your config to pass in an instance of the logger you want to use
 EVENT_LOGGER = JSONStdOutEventLogger()
 ```
 
+### Chart data events
+
+Each server-side chart data request (`/api/v1/chart/data` and
+`/api/v1/chart/<pk>/data/`) writes one `ChartDataRestApi.data` event. Besides
+the request parameters, its `json` record carries fields that explain how the
+request was served, so cache behavior and query latency can be analyzed per
+chart, dashboard or dataset with SQL on the `logs` table, or in your own sink
+through a custom `EVENT_LOGGER`. Values that describe a query are lists aligned
+with the request's `queries`.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `is_cached` | list of `true` or null | `true` when the query was served from the results cache, null otherwise. A single value instead of a list when a single-query async request is answered from the cache |
+| `db_engine` | string or null | Engine of the datasource's database, for example `postgresql`; null for datasources without a database, such as semantic views |
+| `cache_age_s` | list of int or null | Seconds since the result was cached, by the server clock, when the query was served from the cache. Null when the query ran, and for `results` requests, whose payloads do not carry the cache time. Unlike `is_cached`, always a list |
+| `row_count` | list of int or null | Rows returned by each query |
+| `query_ms` | list of float or null | Milliseconds spent fetching data from the datasource when the query ran (query execution, fetching rows and annotation layers). Null when the query was served from the cache |
+| `async_submitted` | bool | Only on requests that scheduled async queries (`GLOBAL_ASYNC_QUERIES`) and returned 202. These rows carry `db_engine` but no per-query fields |
+
+Use `query_ms` or `cache_age_s`, not `is_cached`, to tell whether a query ran:
+a cached entry that is discarded and queried again keeps `is_cached: true`, and
+`results` requests give null for `cache_age_s`.
+
+The fields contain no SQL and no data values. Requests that fail (for example
+with a 400 or 422 response) do not carry them.
+
+With `GLOBAL_ASYNC_QUERIES`, a query that misses the cache runs in a worker,
+outside the request: the request that schedules it is logged with
+`async_submitted`, and the follow-up request that reads the result is logged as
+a cache hit. A cache hit rate computed from `is_cached` alone is therefore not
+valid on such deployments unless it accounts for `async_submitted` rows: each
+one means at least one of the request's queries was not served from the cache,
+either because it missed or because the request forced a refresh (`force`).
+`query_ms` is not recorded for those queries.
+
+A chart that shows percentages under server pagination first runs a window
+totals query, then reads it back from the cache in the same request, so that
+query is logged as a hit with an age of about 0 seconds and no `query_ms`.
+
+A chart that shows percentages over all records (a contribution query with a
+totals query) runs the totals query against the database on every request,
+before its queries are read from the cache, so the time of that query is not in
+`query_ms`. A request served from the cache is still logged as all hits with no
+`query_ms`, although one database query ran. On a request with a cold cache the
+totals query runs twice: once for the totals, and once as the request's own
+query, which is the one logged.
+
 With `GLOBAL_ASYNC_QUERIES` enabled, a chart load that misses the cache writes two
 `ChartDataRestApi.data` rows: the request with `async_mode: true` that schedules the
 query (HTTP 202), and, once the task finishes, the client's synchronous re-issue that
@@ -51,6 +98,17 @@ reads the result back from the cache. The re-issue is sent with the `async_read_
 query parameter, so its row's JSON (and `curated_payload`) has `async_read_back` set to the
 string `"true"`; exclude those rows when computing cache hit rates. A read-back that finds its entry
 evicted recomputes under the same marker, so pair it with `is_cached` when that matters.
+
+### Redaction of request payloads
+
+Event loggers receive request payloads with sensitive values masked in `records`. The
+masked values are those under sensitive key names (such as `password`, `token`,
+`api_key` and `guest_token`), the credentials and query values of a connection URI,
+and the values under sensitive key names inside JSON fields such as `extra`,
+`engine_params`, `metadata_params`, `templateParams` and `template_params`, and the
+target of a report `Webhook` recipient. Code that
+calls an event logger's `log()` directly, or builds its own payload with
+`collect_request_payload()`, bypasses this and must redact its own data.
 
 ## StatsD Logging
 
