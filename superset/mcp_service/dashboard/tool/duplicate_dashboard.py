@@ -281,24 +281,14 @@ async def _resolve_source(
             )
 
 
-def _invalid_copy_response(
-    exc: CommandInvalidError | TimeRangeLimitsUnavailableError,
-) -> DuplicateDashboardResponse:
+def _invalid_copy_response(exc: CommandInvalidError) -> DuplicateDashboardResponse:
     """The tool error for a copy the command refused as invalid. A refused time
-    range limits value carries field-keyed messages, a copy whose time ranges
-    would change lists the changes, and limits that can't be loaded ask for a
-    retry."""
+    range limits value carries field-keyed messages, and a copy whose time
+    ranges would change lists the changes."""
     from superset.time_range_limits.adjustments import (
         TimeRangeAdjustmentsRequiredError,
     )
 
-    if isinstance(exc, TimeRangeLimitsUnavailableError):
-        return DuplicateDashboardResponse(
-            error=(
-                "The time range limits could not be checked, so the dashboard "
-                f"was not duplicated: {exc.error.message} Try again later."
-            ),
-        )
     if isinstance(exc, TimeRangeAdjustmentsRequiredError):
         changes = "; ".join(item.describe() for item in exc.adjustments)
         return DuplicateDashboardResponse(
@@ -318,6 +308,21 @@ def _invalid_copy_response(
             "Provide a non-empty dashboard_title."
         ),
     )
+
+
+def _refused_copy_response(
+    exc: CommandInvalidError | TimeRangeLimitsUnavailableError,
+) -> DuplicateDashboardResponse:
+    """The tool error for a copy the command refused. Limits that can't be
+    loaded ask for a retry; an invalid copy goes to ``_invalid_copy_response``."""
+    if isinstance(exc, TimeRangeLimitsUnavailableError):
+        return DuplicateDashboardResponse(
+            error=(
+                "The time range limits could not be checked, so the dashboard "
+                "was not duplicated. Try again later."
+            ),
+        )
+    return _invalid_copy_response(exc)
 
 
 @tool(
@@ -452,7 +457,7 @@ async def duplicate_dashboard(
         TimeRangeAdjustmentsRequiredError,
         TimeRangeLimitsUnavailableError,
     ) as exc:
-        return _invalid_copy_response(exc)
+        return _refused_copy_response(exc)
     except DashboardCopyError as exc:
         _safe_rollback("dashboard duplication")
         await report_tool_error(
