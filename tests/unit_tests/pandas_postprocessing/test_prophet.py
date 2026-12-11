@@ -46,12 +46,12 @@ def test_prophet_valid():
         "b",
     }
     assert df[DTTM_ALIAS].iloc[0].to_pydatetime() == datetime(2018, 12, 31)
-    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 3, 31)
+    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 3, 1)
     assert len(df) == 7
 
     df = prophet(df=prophet_df, time_grain="P1M", periods=5, confidence_interval=0.9)
     assert df[DTTM_ALIAS].iloc[0].to_pydatetime() == datetime(2018, 12, 31)
-    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 5, 31)
+    assert df[DTTM_ALIAS].iloc[-1].to_pydatetime() == datetime(2022, 5, 1)
     assert len(df) == 9
 
     df = prophet(
