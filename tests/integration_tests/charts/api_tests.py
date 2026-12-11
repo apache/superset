@@ -2116,8 +2116,11 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             row_loads = []
 
             def record_row_load(conn, cursor, statement, *args):
+                # Match any paramstyle (?, %s, %(pk_1)s) and optional quoting.
                 if re.search(
-                    r"FROM (tables|slices)\s+WHERE (tables|slices)\.id = \?", statement
+                    r"FROM [`\"]?(tables|slices)[`\"]?\s+"
+                    r"WHERE [`\"]?(tables|slices)[`\"]?\.[`\"]?id[`\"]? = ",
+                    statement,
                 ):
                     row_loads.append(statement)
 
