@@ -124,7 +124,8 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "user-facing restore refusals written by superset.versioning.restore "
-        "(missing datasource, pruned or recycled child history, purge race); "
+        "(missing datasource, pruned or recycled child history, purge race) "
+        "and by the dashboard refresh policy check (coded field messages); "
         "every other exception returns None first"
     ),
     (
