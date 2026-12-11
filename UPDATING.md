@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47285](https://github.com/apache/superset/pull/47285): The DuckDB and
+  MotherDuck connectors use the [`duckdb-sqlalchemy`](https://pypi.org/project/duckdb-sqlalchemy/)
+  driver instead of `duckdb-engine`, which is no longer maintained. The
+  `duckdb` extra (`pip install "apache-superset[duckdb]"`) installs
+  `duckdb-sqlalchemy>=2.0.1`; deployments that install DuckDB support
+  separately should replace `duckdb-engine` with `duckdb-sqlalchemy`.
+  `duckdb://` URIs need no change.
+
 - [43932](https://github.com/apache/superset/pull/43932): `tables.offset` (and `tables_version.offset`) changed from integer to float so fractional-hour timezone offsets such as `3.5` are stored. The dataset API may now return `3.0` where it previously returned `3`, and the migration's downgrade rounds fractional offsets to whole hours.
 
 - Dashboard "Export as Example" (`GET /api/v1/dashboard/<pk>/export_as_example/`)
