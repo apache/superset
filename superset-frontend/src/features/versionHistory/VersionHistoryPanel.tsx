@@ -53,24 +53,6 @@ import {
   VERSION_HISTORY_TRIGGER_IDS,
 } from './constants';
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(', ');
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(
-    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-  ).filter(
-    element =>
-      element.tabIndex >= 0 && !element.closest('[aria-hidden="true"], [inert]'),
-  );
-}
-
 const Panel = styled.aside`
   ${({ theme }) => `
     width: ${VERSION_HISTORY_PANEL_WIDTH}px;
@@ -222,48 +204,18 @@ export default function VersionHistoryPanel({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    // Portalled controls and open popups handle their own keyboard events first.
+    // Portalled controls and open popups handle their own Escape first.
     const { currentTarget, target } = event;
     if (
-      event.defaultPrevented ||
-      !(target instanceof Element) ||
-      !currentTarget.contains(target)
-    ) {
-      return;
-    }
-
-    if (
       event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      target instanceof Element &&
+      currentTarget.contains(target) &&
       !target.closest('[aria-haspopup][aria-expanded="true"]')
     ) {
       event.preventDefault();
       event.stopPropagation();
       closePanel();
-      return;
-    }
-
-    if (event.key === 'Tab') {
-      const focusables = getFocusableElements(currentTarget);
-      if (focusables.length === 0) {
-        return;
-      }
-      const [first] = focusables;
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey) {
-        if (
-          document.activeElement === first ||
-          !currentTarget.contains(document.activeElement)
-        ) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (
-        document.activeElement === last ||
-        !currentTarget.contains(document.activeElement)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
     }
   };
 
