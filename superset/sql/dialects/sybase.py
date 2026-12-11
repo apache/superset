@@ -83,10 +83,12 @@ class Sybase(TSQL):
 
         # ASE has TEXT, not SQL Server's VARCHAR(MAX) replacement, and spells
         # its row timestamp type TIMESTAMP rather than ROWVERSION.
+        # Date-time TIMESTAMP nodes from other dialects must use DATETIME;
+        # ASE-native TIMESTAMP parses as ROWVERSION, not a date-time type.
         TYPE_MAPPING = {
             **TSQL.Generator.TYPE_MAPPING,
             exp.DType.TEXT: "TEXT",
-            exp.DType.TIMESTAMP: "TIMESTAMP",
+            exp.DType.TIMESTAMP: "DATETIME",
             exp.DType.ROWVERSION: "TIMESTAMP",
         }
 

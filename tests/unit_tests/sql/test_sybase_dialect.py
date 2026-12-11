@@ -435,14 +435,35 @@ def test_ase_date_and_timestamp_expression_helpers(
     )
 
 
-@pytest.mark.parametrize("dtype_name", ["TIMESTAMP", "ROWVERSION"])
-def test_ase_timestamp_ast_generation(dtype_name: str) -> None:
-    """Both sqlglot timestamp representations must generate ASE's type name."""
+@pytest.mark.parametrize(
+    ("dtype_name", "expected"),
+    [("TIMESTAMP", "DATETIME"), ("ROWVERSION", "TIMESTAMP")],
+)
+def test_ase_timestamp_ast_generation(dtype_name: str, expected: str) -> None:
+    """Date-time AST types must remain distinct from ASE's binary row version."""
     from sqlglot import exp
 
     from superset.sql.dialects.sybase import Sybase
 
-    assert Sybase().generate(exp.DataType(this=exp.DType[dtype_name])) == "TIMESTAMP"
+    assert Sybase().generate(exp.DataType(this=exp.DType[dtype_name])) == expected
+
+
+@pytest.mark.parametrize("source_engine", [None, "postgresql"])
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("CAST(x AS TIMESTAMP)", "CAST(x AS DATETIME)"),
+        ("CREATE TABLE t (c TIMESTAMP)", "CREATE TABLE t (c DATETIME)"),
+    ],
+)
+def test_ase_cross_dialect_timestamp_transpilation(
+    source_engine: str | None, sql: str, expected: str
+) -> None:
+    """Generic and PostgreSQL timestamps represent date-time values, not bytes."""
+    from superset.sql.parse import transpile_to_dialect
+
+    assert transpile_to_dialect(sql, "sybase", source_engine) == expected
+    assert transpile_to_dialect(expected, "sybase", "sybase") == expected
 
 
 @pytest.mark.parametrize(
