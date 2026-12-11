@@ -1488,7 +1488,7 @@ def test_tidy_evens_out_rows_and_closes_gaps_in_one_step() -> None:
     assert applied[0].touched == []
 
 
-def test_tidy_pushes_down_rather_than_sideways_and_a_second_does_nothing() -> None:
+def test_tidy_leaves_a_stack_beside_a_tall_widget_and_a_second_does_nothing() -> None:
     doc = build(
         add("chart-1", layout=_layout(1, 1, 8, 2)),
         add("chart-2", layout=_layout(9, 1, 8, 5)),
@@ -1499,10 +1499,11 @@ def test_tidy_pushes_down_rather_than_sideways_and_a_second_does_nothing() -> No
     once, _ = apply(doc, {"op": "tidy"})
     twice, _ = apply(once, {"op": "tidy"})
 
+    # chart-1 has chart-3 under it, so neither moves; chart-4 stands alone.
     assert _rows(once) == {
-        "n0": (1, 1, 5),
+        "n0": (1, 1, 2),
         "n1": (9, 1, 5),
-        "n2": (1, 6, 2),
+        "n2": (1, 3, 2),
         "n3": (17, 1, 5),
     }
     assert _rows(twice) == _rows(once)

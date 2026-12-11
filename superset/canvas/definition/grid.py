@@ -245,12 +245,28 @@ def compact_grid(
 
 
 def equalized(rects: list[Rect], limits: list[SpanLimits]) -> list[int]:
-    """Row spans giving everything that starts on a row that row's tallest."""
+    """
+    Row spans giving everything that starts on a row that row's tallest.
+
+    A widget with another stacked under it inside that height keeps its own:
+    the stack beside the tall one is already a column, and growing its top
+    only pushes the rest of it down.
+    """
     tallest: dict[int, int] = {}
     for rect in rects:
         tallest[rect.row] = max(tallest.get(rect.row, 0), rect.row_span)
+
+    def stacked_under(rect: Rect) -> bool:
+        end = rect.row + tallest[rect.row]
+        return any(
+            rect.bottom <= other.row < end
+            and other.col < rect.right
+            and rect.col < other.right
+            for other in rects
+        )
+
     return [
-        limit.clamp(tallest[rect.row])
+        rect.row_span if stacked_under(rect) else limit.clamp(tallest[rect.row])
         for rect, limit in zip(rects, limits, strict=True)
     ]
 

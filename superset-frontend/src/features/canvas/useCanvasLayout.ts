@@ -370,7 +370,8 @@ export interface CanvasLayout {
   remove: (nodeId: string) => void;
   /**
    * Tidies up the whole layout in one undoable step: each row's widgets take
-   * its tallest height, then every gap closes upward.
+   * its tallest height, except one with others stacked under it, then every
+   * gap closes upward.
    */
   tidy: () => void;
   /** Removed here, but still in the definition the grid renders from. */

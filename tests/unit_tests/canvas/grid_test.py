@@ -259,6 +259,13 @@ def test_equalized_gives_a_row_its_tallest_height_within_limits() -> None:
     ) == [5, 5, 4, 1]
 
 
+def test_equalized_leaves_a_stack_beside_a_tall_widget_alone() -> None:
+    # A short tile with a chart under it, beside one tall chart.
+    rects = [Rect(1, 1, 6, 2), Rect(1, 3, 12, 9), Rect(13, 1, 12, 12)]
+
+    assert equalized(rects, [SpanLimits()] * 3) == [2, 9, 12]
+
+
 def test_drop_into_row_only_on_a_drop() -> None:
     siblings = [{"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6}]
     before = {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2}
