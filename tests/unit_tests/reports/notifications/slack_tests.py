@@ -871,6 +871,38 @@ def test_slack_mixin_get_body_truncates_large_table(
     )
 
 
+def test_slack_mixin_truncated_table_keeps_row_labels(
+    mock_header_data: HeaderDataType,
+) -> None:
+    """
+    A truncated table keeps its row labels, such as the row names of a pivot table.
+    """
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack_mixin import (
+        MAXIMUM_MESSAGE_SIZE,
+        SlackMixin,
+    )
+
+    df = pd.DataFrame(
+        {"SUM(num)": range(300)},
+        index=[f"name_{i:03d}" for i in range(300)],
+    )
+    content = NotificationContent(
+        name="test",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    body = SlackMixin()._get_body(content=content)
+
+    assert "(table was truncated)" in body
+    assert len(body) <= MAXIMUM_MESSAGE_SIZE
+    # the first table line is the header, the second the alignment row
+    labels = [
+        line.split("|")[1].strip() for line in body.splitlines() if line.startswith("|")
+    ][2:]
+    assert labels == [f"name_{i:03d}" for i in range(len(labels) - 1)] + ["..."]
+
+
 @patch("superset.reports.notifications.slackv2.g")
 @patch("superset.reports.notifications.slackv2.get_slack_client")
 def test_slackv2_body_omits_cta_when_include_cta_is_false(
