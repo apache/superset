@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from pytest_mock import MockerFixture
@@ -1049,6 +1050,59 @@ def test_starting_a_draft_resumes_the_callers_open_one(store: Store) -> None:
     store.user_id = 2
     other = drafts.CreateCanvasDraftCommand(7).run()
     assert (other.resumed, other.token == first.token) == (False, False)
+
+
+def test_two_starts_at_once_open_one_draft(store: Store, mocker: MockerFixture) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    real = drafts._open_draft
+    raced: list[Any] = []
+
+    def racing(canvas: Any) -> Any:
+        found = real(canvas)
+        if not raced:
+            # The other start lands between this one's check and its save.
+            raced.append(None)
+            raced[0] = drafts.CreateCanvasDraftCommand(7).run()
+        return found
+
+    mocker.patch.object(drafts, "_open_draft", side_effect=racing)
+    first = drafts.CreateCanvasDraftCommand(7).run()
+    (other,) = raced
+
+    assert (other.resumed, first.resumed) == (False, True)
+    assert first.token == other.token
+    assert [key for key in store.entries if key.startswith(drafts.KEY_PREFIX)] == [
+        drafts._cache_key(other.token)
+    ]
+
+
+def test_a_write_to_another_draft_does_not_take_the_open_one(store: Store) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    first = drafts.CreateCanvasDraftCommand(7).run()
+    stray = drafts.CanvasDraft(
+        token=str(uuid4()),
+        owner_id=1,
+        canvas=MagicMock(id=7, revision=3),
+        base_revision=3,
+        revision=0,
+        definition=empty_definition(),
+    )
+    drafts._save(stray)
+
+    assert drafts.CreateCanvasDraftCommand(7).run().token == first.token
+
+
+def test_a_lapsed_open_draft_is_replaced(store: Store) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    first = drafts.CreateCanvasDraftCommand(7).run()
+    store.delete(drafts._cache_key(first.token))
+
+    fresh = drafts.CreateCanvasDraftCommand(7).run()
+    assert (fresh.resumed, fresh.token == first.token) == (False, False)
+    assert drafts.CreateCanvasDraftCommand(7).run().token == fresh.token
 
 
 @pytest.mark.parametrize("ending", ["commit", "discard"])

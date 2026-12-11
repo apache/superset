@@ -282,10 +282,16 @@ def _save(draft: CanvasDraft) -> None:
     timeout = current_app.config["CANVAS_DRAFT_TTL_SECONDS"]
     # Stored as a JSON string: the Explore cache rewrites dict values on read.
     cache.set(_cache_key(draft.token), json.dumps(draft.to_value()), timeout=timeout)
-    if draft.owner_id is not None:
-        cache.set(
-            _open_key(draft.owner_id, draft.canvas_id), draft.token, timeout=timeout
-        )
+    if draft.owner_id is None:
+        return
+    # Kept alive by this draft's writes, and taken back if it lapsed, but never
+    # moved off another open draft: resume must keep finding the same one.
+    open_key = _open_key(draft.owner_id, draft.canvas_id)
+    current = cache.get(open_key)
+    if current == draft.token:
+        cache.set(open_key, draft.token, timeout=timeout)
+    elif current is None:
+        cache.add(open_key, draft.token, timeout=timeout)
 
 
 def _open_draft(canvas: Canvas) -> CanvasDraft | None:
@@ -449,14 +455,7 @@ class CreateCanvasDraftCommand:
         # Refused here too, so nobody builds a draft that commit would reject.
         raise_if_managed_externally(canvas, CanvasForbiddenError)
         if (draft := _open_draft(canvas)) is not None:
-            if draft.base_revision != canvas.revision:
-                try:
-                    draft = RebaseCanvasDraftCommand(draft.token, draft.revision).run()
-                except DraftConflictError:
-                    # Another write holds the draft; commit will rebase later.
-                    pass
-            draft.resumed = True
-            return draft
+            return _resume(draft, canvas)
         draft = CanvasDraft(
             token=str(uuid4()),
             owner_id=get_user_id(),
@@ -466,7 +465,34 @@ class CreateCanvasDraftCommand:
             definition=CanvasDAO.load(canvas),
         )
         _save(draft)
+        if draft.owner_id is None:
+            return draft
+        cache = cache_manager.explore_form_data_cache
+        open_key = _open_key(draft.owner_id, draft.canvas_id)
+        if cache.get(open_key) != draft.token:
+            # Another start for the same user and canvas got there first.
+            if (other := _open_draft(canvas)) is not None:
+                cache.delete(_cache_key(draft.token))
+                return _resume(other, canvas)
+            # What it claimed has lapsed since; take its place.
+            cache.set(
+                open_key,
+                draft.token,
+                timeout=current_app.config["CANVAS_DRAFT_TTL_SECONDS"],
+            )
         return draft
+
+
+def _resume(draft: CanvasDraft, canvas: Canvas) -> CanvasDraft:
+    """``draft`` resumed, rebased first if its canvas has moved on."""
+    if draft.base_revision != canvas.revision:
+        try:
+            draft = RebaseCanvasDraftCommand(draft.token, draft.revision).run()
+        except DraftConflictError:
+            # Another write holds the draft; commit will rebase later.
+            pass
+    draft.resumed = True
+    return draft
 
 
 class ApplyCanvasDraftOperationsCommand:
