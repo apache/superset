@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [45155](https://github.com/apache/superset/pull/45155): Superset deprecates telemetry
+  collection via `@scarf/scarf.sh`. `SCARF_ANALYTICS` config along with corresponding
+  handlers are removed completely. In addition, the `@superset-ui/core` package no
+  longer export now deleted `TelemetryPixel` component.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied
