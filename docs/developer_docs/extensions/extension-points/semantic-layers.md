@@ -100,6 +100,48 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
 The decorator registers the class in the semantic layers registry, making it available in the UI for users to create connections. The `configuration_class` should be a Pydantic model that defines the fields needed to connect (credentials, project, database, etc.). Superset uses the model's JSON schema to render the configuration form dynamically.
 
+### Display name and logo
+
+A provider can declare a short display name and a logo, for compact UI such as a provider picker:
+
+```python
+@semantic_layer(
+    id="my_platform",
+    name="My Data Platform Semantic Layer",
+    short_name="My Data Platform",
+    logo="images/my-platform.svg",
+)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+`GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case. Superset's own UI does not use these fields yet.
+
+- **`short_name`** is non-empty plain text. Anything else is ignored with a warning.
+- **`logo`** is a path to an image inside the extension's own bundle, relative to `frontend/dist` (here, `frontend/dist/images/my-platform.svg`). Superset returns it as `/api/v1/extensions/<publisher>/<name>/<logo>?v=<extension version>`, so the browser never loads a provider logo from another host. Like other API paths, `logo_url` is relative to the application root.
+- The path may contain only letters, digits, `_`, `-`, `.` and `/`, must not start with `storage/`, and must end in `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`. Superset ignores any other value (a URL, an absolute path, `..`, `%` escapes, and so on) with a warning and registers the provider anyway. It does not check that the file exists in the bundle, so a misspelled path gives a broken image.
+- Bundle files are served with a one-year cache. The `?v=` parameter changes with each extension release, so bump the extension version when the logo changes.
+- A provider built into Superset (registered outside any extension) gives an image under the host's static path instead, such as `/static/assets/images/my-platform.svg`. An extension that registers its provider outside its entrypoint import is treated the same way, so register providers when the entrypoint is imported.
+
+**Compatibility:** `short_name` and `logo` are new in the `apache-superset-core` release after 0.2.0. Hosts from 0.2.0 and earlier raise `TypeError` when a provider passes them, which stops the rest of the extension's entrypoint from loading. Either declare them only when your extension's minimum supported `apache-superset-core` includes them, or pass them only when the host supports them:
+
+```python
+import inspect
+
+from superset_core.semantic_layers import decorators
+
+display = {"short_name": "My Data Platform", "logo": "images/my-platform.svg"}
+supported = inspect.signature(decorators.semantic_layer).parameters
+display = {key: value for key, value in display.items() if key in supported}
+
+
+@decorators.semantic_layer(id="my_platform", name="My Data Platform Semantic Layer", **display)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
+    ...
+```
+
+Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
+
 ## API permissions and runtime availability
 
 The semantic APIs check endpoint permissions before evaluating `SEMANTIC_LAYERS` through the feature flag manager. See [runtime semantic-layer availability](/admin-docs/configuration/feature-flags#runtime-semantic-layer-availability) for permission, Public-role, `OPTIONS`, and `IS_FEATURE_ENABLED_FUNC` behavior.

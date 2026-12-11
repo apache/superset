@@ -496,6 +496,10 @@ def test_send_chart_response_excludes_timing_by_default(app: SupersetApp) -> Non
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._send_chart_response(result)
     finally:
@@ -532,6 +536,10 @@ def test_send_chart_response_serialize_timer_excludes_event_log_write(
         patch(
             "superset.charts.data.api.security_manager.is_guest_user",
             return_value=False,
+        ),
+        patch(
+            "superset.charts.data.api.security_manager.can_access",
+            return_value=True,
         ),
         patch("superset.charts.data.api.event_logger", event_logger),
         patch("superset.utils.timing_metrics.emit_timing", side_effect=emit_timing),
@@ -583,6 +591,10 @@ def test_send_chart_response_reports_semantic_cache_status(
             "superset.charts.data.api.security_manager.is_guest_user",
             return_value=False,
         ),
+        patch(
+            "superset.charts.data.api.security_manager.can_access",
+            return_value=True,
+        ),
     ):
         response: Response = ChartDataRestApi()._send_chart_response(result)
 
@@ -602,6 +614,10 @@ def test_send_chart_response_includes_opt_in_timing(app: SupersetApp) -> None:
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result)
@@ -900,6 +916,10 @@ def test_send_chart_response_pairs_each_timing_with_its_query(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._send_chart_response(result)
     finally:
@@ -969,6 +989,10 @@ def test_send_chart_response_projects_timing_for_query_preview_error(
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result)
@@ -1062,6 +1086,10 @@ def test_run_async_projects_opt_in_timing_for_a_cached_result(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
             ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
+            ),
         ):
             response = api._run_async({"force": False}, command)
     finally:
@@ -1103,6 +1131,10 @@ def test_send_chart_response_projects_timing_after_client_processing(
             patch(
                 "superset.charts.data.api.security_manager.is_guest_user",
                 return_value=False,
+            ),
+            patch(
+                "superset.charts.data.api.security_manager.can_access",
+                return_value=True,
             ),
         ):
             response = api._send_chart_response(result, form_data={"viz_type": "table"})
