@@ -39,9 +39,12 @@ logger = logging.getLogger(__name__)
 
 
 class UpdateAnnotationCommand(BaseCommand):
-    def __init__(self, model_id: int, data: dict[str, Any]):
+    def __init__(
+        self, model_id: int, data: dict[str, Any], layer_id: Optional[int] = None
+    ):
         self._model_id = model_id
         self._properties = data.copy()
+        self._layer_id = layer_id
         self._model: Optional[Annotation] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationUpdateFailedError))
@@ -58,6 +61,8 @@ class UpdateAnnotationCommand(BaseCommand):
         # Validate/populate model exists
         self._model = AnnotationDAO.find_by_id(self._model_id)
         if not self._model:
+            raise AnnotationNotFoundError()
+        if self._layer_id is not None and self._model.layer_id != self._layer_id:
             raise AnnotationNotFoundError()
         # Validate/populate layer exists
         if layer_id:
@@ -76,9 +81,14 @@ class UpdateAnnotationCommand(BaseCommand):
         else:
             self._properties["layer"] = self._model.layer
 
-        # validate date time sanity
-        start_dttm: Optional[datetime] = self._properties.get("start_dttm")
-        end_dttm: Optional[datetime] = self._properties.get("end_dttm")
+        # validate date time sanity against the effective range, so a
+        # partial update cannot invert the stored start/end dates
+        start_dttm: Optional[datetime] = (
+            self._properties.get("start_dttm") or self._model.start_dttm
+        )
+        end_dttm: Optional[datetime] = (
+            self._properties.get("end_dttm") or self._model.end_dttm
+        )
 
         if start_dttm and end_dttm and end_dttm < start_dttm:
             exceptions.append(AnnotationDatesValidationError())
