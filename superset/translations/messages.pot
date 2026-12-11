@@ -228,14 +228,6 @@ msgid "%(dataset)s: %(rules)s"
 msgstr ""
 
 #, python-format
-msgid "%(date)s (%(duration)s ago)"
-msgstr ""
-
-#, python-format
-msgid "%(date)s (%(duration)s from now)"
-msgstr ""
-
-#, python-format
 msgid "%(dialect)s cannot be used as a data source for security reasons."
 msgstr ""
 
@@ -3928,9 +3920,6 @@ msgid "Chart with ID %(chart_id)s (referenced by annotation layer '%(layer_name)
 msgstr ""
 
 msgid "Charts"
-msgstr ""
-
-msgid "Charts could not be checked against these limits."
 msgstr ""
 
 msgid "Charts could not be deleted."
