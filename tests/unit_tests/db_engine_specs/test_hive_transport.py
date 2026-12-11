@@ -76,7 +76,7 @@ def hive_connection_for_mode(mode: str) -> Iterator[tuple[Any, Any]]:
         transport = THttpClient(
             f"http://127.0.0.1:{server.httpd.server_address[1]}/cliservice"
         )
-        transport.setTimeout(2000)
+        transport.setTimeout(transport_tests.CLIENT_TIMEOUT_SECONDS * 1000)
         conn = hive.connect(thrift_transport=transport, username="user")
         try:
             yield handler, conn
@@ -103,7 +103,7 @@ def hive_connection_for_mode(mode: str) -> Iterator[tuple[Any, Any]]:
     # pyhive sets no socket timeout, so a stale read would block forever.
     transport = conn._transport
     sock = getattr(transport, "_trans", None) or transport._TBufferedTransport__trans
-    sock.setTimeout(2000)
+    sock.setTimeout(transport_tests.CLIENT_TIMEOUT_SECONDS * 1000)
     try:
         yield handler, conn
     finally:
