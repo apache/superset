@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import Column, create_engine, DateTime, Integer, String
@@ -33,6 +34,7 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from superset.db_engine_specs.base import BaseEngineSpec
+from superset.errors import ErrorLevel
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     LockAlreadyHeldException,
@@ -578,6 +580,47 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     assert "provider-payload-sentinel" not in "".join(
         traceback.format_exception(exc_info.value)
     )
+
+
+def test_refresh_oauth2_token_marks_network_error_retryable(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Test that a transient network failure talking to the OAuth2 provider
+    (connection reset, timeout, etc.) is surfaced as a retryable 503 logged
+    at WARNING, not an ERROR-level 500.
+    """
+    db = mocker.patch("superset.utils.oauth2.db")
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+
+    class OAuth2ExceptionError(Exception):
+        pass
+
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.engine = "postgresql"
+    db_engine_spec.oauth2_exception = OAuth2ExceptionError
+    db_engine_spec.get_oauth2_fresh_token.side_effect = (
+        requests.exceptions.ConnectionError("Connection aborted.")
+    )
+    token = mocker.MagicMock()
+    token.access_token = None
+    token.refresh_token = "refresh-token-sentinel"  # noqa: S105
+    db.session.query().filter_by().one_or_none.return_value = token
+
+    with (
+        caplog.at_level(logging.WARNING, logger="superset.utils.oauth2"),
+        pytest.raises(OAuth2Error) as exc_info,
+    ):
+        refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
+
+    db.session.delete.assert_not_called()
+    assert exc_info.value.status == 503
+    assert exc_info.value.error.level == ErrorLevel.WARNING
+    assert (
+        "OAuth2 token refresh failed: database_id=1 engine=postgresql "
+        "error_type=ConnectionError; retryable network error"
+    ) in caplog.messages
 
 
 def test_refresh_oauth2_token_no_access_token_in_response(

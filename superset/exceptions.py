@@ -503,14 +503,18 @@ class OAuth2Error(SupersetErrorException):
 
     query_id: int | None = None
 
-    def __init__(self, error: str):
+    def __init__(self, error: str, *, retryable: bool = False):
+        # A transient failure talking to the OAuth2 provider (connection reset,
+        # timeout, DNS blip) is not a Superset bug and should not page as an
+        # ERROR-level 500; the client can simply retry.
         super().__init__(
             SupersetError(
                 message="Something went wrong while doing OAuth2",
                 error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR,
-                level=ErrorLevel.ERROR,
+                level=ErrorLevel.WARNING if retryable else ErrorLevel.ERROR,
                 extra={"error": error},
-            )
+            ),
+            status=503 if retryable else None,
         )
 
 
