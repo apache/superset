@@ -841,7 +841,7 @@ class ChartDataRestApi(ChartRestApi):
             message=exc.message,
             errors=[dataclasses.asdict(error) for error in exc.errors],
         )
- 
+
     @staticmethod
     def _log_query_details(
         result: ChartDataExecutionResult,
