@@ -585,6 +585,43 @@ def test_lease_backend_changes_trigger_semantic_cache_coordination(path: str) ->
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/db_engine_specs/presto.py",
+        "superset/sql/parse.py",
+        "superset/models/core.py",
+        "superset/connectors/sqla/models.py",
+        "superset/common/query_context_processor.py",
+        "superset/sqllab/sql_json_executer.py",
+        "requirements/base.txt",
+        "tests/integration_tests/charts/data/api_tests.py",
+        ".github/workflows/superset-python-presto-hive.yml",
+    ],
+)
+def test_engine_flow_changes_trigger_presto_hive(path: str) -> None:
+    """The Presto/Hive legs run on pull requests for what they exercise."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "tests/unit_tests/dao/base_dao_test.py",
+    ],
+)
+def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
+    """Python changes outside the group leave the legs to the master push."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
 def test_detect_languages_classifies_js_outside_frontend_dir() -> None:
     """A .js file outside superset-frontend/ is still "javascript", even
     though PATTERNS groups it under "python" by directory -- the gap
