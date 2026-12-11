@@ -17,8 +17,10 @@
  * under the License.
  */
 import { renderHook, act } from '@testing-library/react';
+import { useSelector } from 'react-redux';
 import { SupersetClient } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
+import { hasStatefulCharts } from 'src/dashboard/util/chartStateConverter';
 import { useDownloadScreenshot } from './useDownloadScreenshot';
 import { DownloadScreenshotFormat } from '../components/menu/DownloadMenuItems/types';
 
@@ -58,9 +60,33 @@ jest.mock('src/utils/urlUtils', () => ({
   getDashboardUrlParams: jest.fn(() => []),
 }));
 
+jest.mock('src/dashboard/util/chartStateConverter', () => ({
+  hasStatefulCharts: jest.fn(() => false),
+}));
+
 const RETRY_INTERVAL = 3000;
 const DASHBOARD_ID = 123;
 const CACHE_KEY = 'test-cache-key';
+const CHART_STATES = {
+  42: {
+    vizType: 'ag-grid-table',
+    state: { sortModel: [{ colId: 'game', sort: 'desc' }] },
+    lastModified: 1,
+  },
+};
+
+const mockDashboardState = (chartStates: object) =>
+  (useSelector as jest.Mock).mockImplementation(selector =>
+    selector({
+      dashboardState: {
+        activeTabs: ['TAB-1'],
+        directPathToChild: ['ROOT_ID', 'TAB-1', 'CHART-42'],
+        chartStates,
+      },
+      dataMask: {},
+      sliceEntities: { slices: { 42: { viz_type: 'ag-grid-table' } } },
+    }),
+  );
 
 let createObjectURLDescriptor: PropertyDescriptor | undefined;
 let revokeObjectURLDescriptor: PropertyDescriptor | undefined;
@@ -120,6 +146,8 @@ beforeEach(() => {
     'revokeObjectURL',
   );
   jest.clearAllMocks();
+  (useSelector as jest.Mock).mockImplementation(() => undefined);
+  (hasStatefulCharts as jest.Mock).mockReturnValue(false);
   // Default: GET hangs so microtask chains don't throw on undefined in tests
   // that only care about POST behavior.
   (SupersetClient.get as jest.Mock).mockReturnValue(new Promise(() => {}));
@@ -330,4 +358,42 @@ test('logs dashboardId, format, and the error when the initial screenshot reques
     'Failed to trigger dashboard screenshot',
     { dashboardId: DASHBOARD_ID, format: DownloadScreenshotFormat.PDF, error },
   );
+});
+
+test('sends chartStates when the dashboard has stateful charts with saved state', async () => {
+  mockPostSuccess();
+  mockDashboardState(CHART_STATES);
+  (hasStatefulCharts as jest.Mock).mockReturnValue(true);
+
+  await triggerDownload();
+
+  const [[{ jsonPayload }]] = (SupersetClient.post as jest.Mock).mock.calls;
+  expect(jsonPayload).toEqual({
+    anchor: 'CHART-42',
+    activeTabs: ['TAB-1'],
+    dataMask: {},
+    urlParams: [],
+    chartStates: CHART_STATES,
+  });
+});
+
+test('omits chartStates when the dashboard has no stateful charts', async () => {
+  mockPostSuccess();
+  mockDashboardState(CHART_STATES);
+
+  await triggerDownload();
+
+  const [[{ jsonPayload }]] = (SupersetClient.post as jest.Mock).mock.calls;
+  expect(jsonPayload).not.toHaveProperty('chartStates');
+});
+
+test('omits chartStates when no chart state has been saved', async () => {
+  mockPostSuccess();
+  mockDashboardState({});
+  (hasStatefulCharts as jest.Mock).mockReturnValue(true);
+
+  await triggerDownload();
+
+  const [[{ jsonPayload }]] = (SupersetClient.post as jest.Mock).mock.calls;
+  expect(jsonPayload).not.toHaveProperty('chartStates');
 });

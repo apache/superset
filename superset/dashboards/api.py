@@ -2486,6 +2486,8 @@ class DashboardRestApi(
             "anchor": payload.get("anchor", ""),
             "urlParams": payload.get("urlParams", []),
         }
+        if payload.get("chartStates"):
+            dashboard_state["chartStates"] = payload["chartStates"]
 
         # if the permalink key is provided, dashboard_state will be ignored
         # else, create a permalink key from the dashboard_state
