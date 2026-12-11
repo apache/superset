@@ -25,6 +25,7 @@ on:
     paths:
       - "**/package.json"
       - "**/package-lock.json"
+      - "**/yarn.lock"
       - "pyproject.toml"
       - "requirements/**"
       - ".github/workflows/**"
