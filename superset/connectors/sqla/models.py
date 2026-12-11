@@ -3495,6 +3495,30 @@ class SqlaTable(
             for clause in self.get_sqla_row_level_filters()
         )
 
+    def _reads_request_resolved_tables(self, sql: str) -> bool:
+        """Whether ``sql`` reads a table that only a request value names.
+
+        Mirrors ``_authorize_request_resolved_tables``: tables in ``sql`` that
+        the dataset SQL does not declare without request values. True when
+        either side cannot be parsed. Both sides are qualified with the stored
+        catalog and schema only, so no connection is opened before the cache
+        lookup.
+        """
+        raw_sql = self.sql or ""
+        if "{{" not in raw_sql and "{%" not in raw_sql:
+            return False
+        if not any(
+            macro in raw_sql
+            for macro in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+        ):
+            return False
+        catalog, schema = self.catalog, self.schema or None
+        tables = self._parse_qualified_tables(sql, catalog, schema)
+        declared_tables = self._declared_tables(raw_sql, catalog, schema)
+        if tables is None or declared_tables is None:
+            return True
+        return bool(tables - declared_tables)
+
     def get_inner_rls_cache_key(
         self,
         *,
@@ -3503,7 +3527,10 @@ class SqlaTable(
         query_obj: QueryObjectDict | None = None,
     ) -> list[str]:
         """Key caches on table-bound inner RLS, with viewer isolation on failure."""
-        from superset.utils.rls import collect_rls_predicates_for_sql
+        from superset.utils.rls import (
+            _get_cache_identity,
+            collect_rls_predicates_for_sql,
+        )
 
         if not (self.is_virtual and self.sql):
             return []
@@ -3516,6 +3543,11 @@ class SqlaTable(
             except Exception:  # pylint: disable=broad-except  # noqa: BLE001, S110
                 # Keep the stored SQL; a parse failure keys per viewer.
                 pass
+        if self._reads_request_resolved_tables(sql):
+            # Tables named by a request value are access-checked only when the
+            # query is built, so entries reading them stay in a per-viewer
+            # cache partition.
+            return [f"rls-predicate-parse-failed-for-user-{_get_cache_identity()}"]
         return collect_rls_predicates_for_sql(
             sql,
             self.database,

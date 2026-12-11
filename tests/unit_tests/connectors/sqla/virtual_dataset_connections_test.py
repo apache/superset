@@ -1042,6 +1042,48 @@ def test_templated_dataset_sql_cache_key_renders_before_rls_discovery(
 
 
 @pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT col1 FROM {{ filter_values('tbl')[0] }}",
+        "SELECT col1 FROM {{ get_filters('tbl')[0]['val'][0] }}",
+        "SELECT col1 FROM \"{{ filter_values('tbl')[0] }}\"",
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_request_resolved_table_keeps_viewer_cache_partition(
+    static_schema_datasource: tuple[SqlaTable | Query, MagicMock],
+    mocker: MockerFixture,
+    sql: str,
+) -> None:
+    """A table named by a request filter keeps the per-viewer cache partition."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    virtual, _ = static_schema_datasource
+    virtual.sql = sql
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    query = QueryObject(
+        datasource=virtual,
+        columns=["col1"],
+        metrics=[],
+        is_timeseries=False,
+        filters=[{"col": "tbl", "op": "IN", "val": ["physical"]}],
+    )
+    keys = []
+    for user_id in (1, 2):
+        g.user = User(id=user_id, username=f"viewer{user_id}")
+        keys.append(virtual.get_extra_cache_keys(query.to_dict()))
+    assert keys == [
+        ["rls-predicate-parse-failed-for-user-1"],
+        ["rls-predicate-parse-failed-for-user-2"],
+    ]
+
+
+@pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
 @pytest.mark.parametrize("source", ["nested_parameter", "literal_numeric"])
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_nested_template_parameter_subquery_cache_keys(
