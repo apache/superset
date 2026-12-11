@@ -694,8 +694,29 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             )["name"].tolist()
             cls._function_names = names
             return names
-        except ClickHouseError:
-            logger.exception("Error retrieving system.functions")
+        except (ClickHouseError, DBAPIError) as ex:
+            # Queries executed through the SQLAlchemy engine (e.g. `get_df`)
+            # surface driver errors wrapped as `sqlalchemy.exc.DBAPIError`
+            # (with the original `ClickHouseError` as `.orig`), not as a bare
+            # `ClickHouseError`. A customer-side condition like an unreachable
+            # host or a server-enforced resource limit (e.g. ClickHouse's
+            # MEMORY_LIMIT_EXCEEDED) is expected/transient, so log it as a
+            # warning and degrade gracefully instead of letting it escape as
+            # an unhandled 500.
+            logger.warning(
+                "Unable to fetch function names from `system.functions`: %s",
+                str(ex),
+            )
+            return []
+        except Exception as ex:  # pylint: disable=broad-except
+            # function_names is used in bulk/metadata APIs and should not
+            # hard crash; more info in:
+            # https://github.com/apache/superset/issues/9678
+            logger.error(
+                "Failed to fetch function names with error: %s",
+                str(ex),
+                exc_info=True,
+            )
             return []
 
     @classmethod
