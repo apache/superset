@@ -27,9 +27,15 @@ import { useParams } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import type { ScopeKind } from 'src/core/canvas/types';
-import { FeatureFlag, isFeatureEnabled } from '@superset-ui/core';
+import {
+  FeatureFlag,
+  getClientErrorObject,
+  isFeatureEnabled,
+  SupersetClient,
+} from '@superset-ui/core';
 import {
   CertifiedBadge,
+  DynamicEditableTitle,
   EmptyState,
   Loading,
   Tag,
@@ -37,6 +43,7 @@ import {
 import type { MenuItem } from '@superset-ui/core/components/Menu';
 import { chat, setActiveCanvas, useChat } from 'src/core';
 import CrudThemeProvider from 'src/components/CrudThemeProvider';
+import { useToasts } from 'src/components/MessageToasts/withToasts';
 import injectCustomCss from 'src/dashboard/util/injectCustomCss';
 import { useApiV1Resource } from 'src/hooks/apiResources';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
@@ -211,7 +218,37 @@ function CanvasContent({ id }: { id: number }) {
     [customCss],
   );
 
-  const title = metadata.result?.title;
+  const { addDangerToast } = useToasts();
+  // The metadata resource has no refetch; a rename shows what was saved.
+  const [renamed, setRenamed] = useState<{ id: number; title: string }>();
+  const title = renamed?.id === id ? renamed.title : metadata.result?.title;
+  // The title input keeps what was typed; remounting it shows the saved title
+  // again when a rename is refused or fails.
+  const [titleInput, setTitleInput] = useState(0);
+  const rename = useCallback(
+    async (next: string) => {
+      const trimmed = next.trim();
+      if (trimmed === title) return;
+      if (!trimmed) {
+        setTitleInput(key => key + 1);
+        return;
+      }
+      try {
+        await SupersetClient.put({
+          endpoint: `/api/v1/canvas/${id}`,
+          jsonPayload: { title: trimmed },
+        });
+        setRenamed({ id, title: trimmed });
+      } catch (response) {
+        const { error } = await getClientErrorObject(response);
+        addDangerToast(
+          t('The canvas could not be renamed: %s', error || t('Unknown error')),
+        );
+        setTitleInput(key => key + 1);
+      }
+    },
+    [addDangerToast, id, title],
+  );
   const revision =
     state.status === 'complete' ? state.result.revision : undefined;
   const previewed = history.preview?._version;
@@ -330,7 +367,19 @@ function CanvasContent({ id }: { id: number }) {
                     />{' '}
                   </>
                 )}
-                {title}
+                {editing ? (
+                  <DynamicEditableTitle
+                    key={titleInput}
+                    title={title ?? ''}
+                    maxLength={500}
+                    placeholder={t('Untitled canvas')}
+                    label={t('Canvas title')}
+                    canEdit
+                    onSave={rename}
+                  />
+                ) : (
+                  title
+                )}
               </Title>
               {editing && (
                 <Tag color="processing" data-test="canvas-editing-tag">

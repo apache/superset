@@ -237,6 +237,14 @@ beforeAll(() => {
   HTMLElement.prototype.releasePointerCapture = jest.fn();
 });
 
+test('hovering the grip says it moves the widget', async () => {
+  renderSurface();
+
+  fireEvent.mouseEnter(handles('Move widget')[0]);
+
+  expect(await screen.findByText('Drag to move')).toBeInTheDocument();
+});
+
 test('dragging a widget persists the cells it was dropped on', () => {
   const onPlace = renderSurface();
 

@@ -55,7 +55,7 @@ import {
   useTheme,
 } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
-import { Icons } from '@superset-ui/core/components';
+import { Icons, Tooltip } from '@superset-ui/core/components';
 import ChangeTag from './ChangeTag';
 import type {
   DraftChange,
@@ -2003,19 +2003,25 @@ export default function CanvasGridSurface({
               )}
               {editable && placements[childId] && (
                 <>
-                  <Grip
-                    type="button"
-                    depth={depth}
-                    shift={handleShift}
-                    rowTop={handlesTop}
-                    className="canvas-handle"
-                    aria-label={t('Move widget')}
-                    data-test="canvas-drag-handle"
-                    onPointerDown={begin(childId, 'move')}
-                    onKeyDown={onKeyDown(childId, 'move')}
+                  <Tooltip
+                    title={t('Drag to move')}
+                    placement="top"
+                    mouseEnterDelay={0.4}
                   >
-                    <Icons.HolderOutlined iconSize="s" />
-                  </Grip>
+                    <Grip
+                      type="button"
+                      depth={depth}
+                      shift={handleShift}
+                      rowTop={handlesTop}
+                      className="canvas-handle"
+                      aria-label={t('Move widget')}
+                      data-test="canvas-drag-handle"
+                      onPointerDown={begin(childId, 'move')}
+                      onKeyDown={onKeyDown(childId, 'move')}
+                    >
+                      <Icons.HolderOutlined iconSize="s" />
+                    </Grip>
+                  </Tooltip>
                   <Remove
                     type="button"
                     depth={depth}

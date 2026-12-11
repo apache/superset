@@ -746,3 +746,103 @@ test('previewing versions names the one on screen, and none once back', async ()
   ]);
   stop();
 });
+
+test('an editor renames the canvas from its title while editing', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  fetchMock.put(metadataEndpoint, { id: 7, result: { title: 'Sales' } });
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  fireEvent.click(input);
+  fireEvent.change(input, { target: { value: 'Sales ' } });
+  fireEvent.blur(input);
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  const [call] = fetchMock.callHistory.calls(metadataEndpoint, {
+    method: 'PUT',
+  });
+  expect(JSON.parse(call.options.body as string)).toEqual({ title: 'Sales' });
+  await waitFor(() =>
+    expect(canvas.getActiveCanvas()).toMatchObject({ title: 'Sales' }),
+  );
+});
+
+test('a title is saved whole up to the 500 characters a canvas takes', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  fetchMock.put(metadataEndpoint, { id: 7, result: {} });
+  const long = 'a'.repeat(499);
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  fireEvent.click(input);
+  fireEvent.change(input, { target: { value: `${long}bc` } });
+  fireEvent.blur(input);
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+    ).toHaveLength(1),
+  );
+  const [call] = fetchMock.callHistory.calls(metadataEndpoint, {
+    method: 'PUT',
+  });
+  expect(JSON.parse(call.options.body as string)).toEqual({
+    title: `${long}b`,
+  });
+});
+
+test('a failed rename shows the saved title again', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+  fetchMock.put(metadataEndpoint, {
+    status: 422,
+    body: { message: 'Nope' },
+  });
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  fireEvent.click(input);
+  fireEvent.change(input, { target: { value: 'Sales' } });
+  fireEvent.blur(input);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Canvas title')).toHaveValue(TITLE),
+  );
+});
+
+test('clearing the title keeps the saved one', async () => {
+  window.location.hash = '#draft=tok-a';
+  serveDrafts({ 'tok-a': [draftDefinition(0)] });
+
+  renderPage();
+
+  const input = await screen.findByLabelText('Canvas title');
+  fireEvent.click(input);
+  fireEvent.change(input, { target: { value: '  ' } });
+  fireEvent.blur(input);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Canvas title')).toHaveValue(TITLE),
+  );
+  expect(
+    fetchMock.callHistory.calls(metadataEndpoint, { method: 'PUT' }),
+  ).toHaveLength(0);
+});
+
+test('the title is not editable outside a draft', async () => {
+  fetchMock.get(definitionEndpoint, definition([], 1, true));
+
+  renderPage();
+
+  expect(await screen.findByText(TITLE)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Canvas title')).not.toBeInTheDocument();
+});
