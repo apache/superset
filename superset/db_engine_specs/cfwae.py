@@ -85,11 +85,11 @@ class CloudflareWorkersAnalyticsEngineSpec(BaseEngineSpec):
     def _mutate_label(label: str) -> str:
         """Use a stable SQL alias for display labels WAE cannot quote."""
         if (
-            re.fullmatch(r"[a-z_][a-z0-9_]*", label)
+            re.fullmatch(r"[a-z][a-z0-9_]*", label)
             and label not in IdentifierPreparer.reserved_words
         ):
             return label
-        return f"_{hash_from_str(label)}"
+        return f"wae_{hash_from_str(label)}"
 
     @classmethod
     def get_metrics(
