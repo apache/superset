@@ -32,6 +32,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
+from superset.commands.database.export import ExportDatabasesCommand
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
@@ -150,6 +151,23 @@ def test_export_names_the_linked_rules(database: Database) -> None:
     assert content["rls_filters"] == ["REGION_RLS", "TENANT_RLS"]
 
 
+def test_database_export_names_the_linked_rules(database: Database) -> None:
+    linked = add_dataset(database, "orders")
+    add_dataset(database, "customers")
+    add_rule("TENANT_RLS", linked)
+    db.session.expire(database, ["tables"])
+
+    contents = {
+        path: yaml.safe_load(content())
+        for path, content in ExportDatabasesCommand._export(database)
+        if path.startswith("datasets/")
+    }
+
+    by_name = {content["table_name"]: content for content in contents.values()}
+    assert by_name["orders"]["rls_filters"] == ["TENANT_RLS"]
+    assert "rls_filters" not in by_name["customers"]
+
+
 def test_export_without_rules_has_no_field(database: Database) -> None:
     content = yaml.safe_load(
         ExportDatasetsCommand._file_content(add_dataset(database, "orders"))
@@ -206,7 +224,7 @@ def test_missing_rule_message_explains_the_fresh_instance_order(
 
     assert excinfo.value.status == 400
     assert "MISSING_RLS" in excinfo.value.message
-    assert "create the rule with any dataset you can access" in excinfo.value.message
+    assert "placeholder virtual dataset (`SELECT 1` works)" in excinfo.value.message
 
 
 def test_names_differing_only_in_case_are_reported(
@@ -263,7 +281,7 @@ def test_new_link_requires_rls_write_permission_before_the_import(
     with pytest.raises(ForbiddenError, match="can_write on Row Level Security"):
         import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
 
-    # Refused before anything is imported, including data loaded outside the
+    # Refused before this dataset is imported, so it loads no data outside the
     # metadata transaction.
     import_.assert_not_called()
 
@@ -468,5 +486,7 @@ def test_bundle_rolls_back_when_a_later_dataset_is_refused(
     with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
         ImportDatasetsCommand(bundle(first, second)).run()
 
+    # The metadata and the RLS links roll back. Data an earlier dataset loaded
+    # into a database other than the metadata database would not.
     assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
     assert RLSDAO.get_tables(rule) == []
