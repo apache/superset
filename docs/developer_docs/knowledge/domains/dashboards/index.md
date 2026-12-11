@@ -23,17 +23,16 @@ under the License.
 
 A dashboard is a `Dashboard` row. Its layout is stored in the `position_json` column, and its filters, colors, and other settings in the `json_metadata` column. The charts it shows are saved charts that it links through the `dashboard_slices` table. The dashboard does not own those charts.
 
-## Pages
+## Behavior notes
 
-| When you change | Read | Main code |
-| --- | --- | --- |
-| How a dashboard save applies `json_metadata` | [Metadata updates](./metadata-updates.md) | `UpdateDashboardCommand`, `DashboardDAO.set_dash_metadata` |
-| Which charts a saved layout links to a dashboard | [Chart membership](./chart-membership.md) | `DashboardDAO.set_dash_metadata` |
-| How the API treats `positions` and `position_json` in one request | [Layout precedence](./layout-precedence.md) | `UpdateDashboardCommand.run`, `reconcile_position_json` |
-| Layout repair, reserved layout ids, or detached components | [Layout repair](./layout-repair.md) | `superset/dashboards/layout.py`, `removeUnreachableComponents.ts` |
-| How the frontend builds dashboard state on load | [Hydration](./hydration.md) | `hydrateDashboard` in `superset-frontend/src/dashboard/actions/hydrate.ts` |
-| Native filter or cross-filter scope, or the chart lists derived from it | [Native filter scope](./native-filter-scope.md) | `superset/dashboards/filter_scope.py`, `calculateScopes` |
-| How an import finds, overwrites, or restores a dashboard | [Import identity](./import-identity.md) | `import_dashboard` in `superset/commands/dashboard/importers/v1/utils.py` |
+| When you change | Read | Supports | Main code |
+| --- | --- | --- | --- |
+| Which charts a saved layout links to a dashboard | [Chart membership](./chart-membership.md) | [References](../../principles/references-do-not-grant-access.md), [soft delete](../../principles/soft-deleted-rows-keep-their-links.md) | `DashboardDAO.set_dash_metadata` |
+| Layout repair, reserved layout ids, or detached components | [Layout repair](./layout-repair.md) | [Stored layout](../../principles/stored-layout-is-untrusted.md) | `superset/dashboards/layout.py`, `removeUnreachableComponents.ts` |
+| Native filter or cross-filter scope, or the chart lists derived from it | [Native filter scope](./native-filter-scope.md) | [Derived data](../../principles/derived-data-is-a-cache.md) | `superset/dashboards/filter_scope.py`, `calculateScopes` |
+| How an import finds, overwrites, or restores a dashboard | [Import identity](./import-identity.md) | [References](../../principles/references-do-not-grant-access.md), [soft delete](../../principles/soft-deleted-rows-keep-their-links.md) | `import_dashboard` in `superset/commands/dashboard/importers/v1/utils.py` |
+
+How a dashboard save applies `json_metadata`, and which of `positions` and `position_json` it uses, has no behavior note. The reasons are in comments in `UpdateDashboardCommand.run` and `DashboardDAO.set_dash_metadata`, and the [partial updates](../../principles/partial-updates.md) principle points to them.
 
 ## Related documentation
 

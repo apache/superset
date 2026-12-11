@@ -40,7 +40,7 @@ Ambiguous. It can mean any of these:
 
 ## Chart customization
 
-An entry in `json_metadata.chart_customization_config`. The dashboard frontend keeps chart customizations in the `nativeFilters` Redux slice, next to the native filters. See [hydration](./domains/dashboards/hydration.md).
+An entry in `json_metadata.chart_customization_config`. The dashboard frontend keeps chart customizations in the `nativeFilters` Redux slice, next to the native filters: `hydrateDashboard` merges the two lists.
 
 ## Cross-filter
 
@@ -51,7 +51,7 @@ A filter that a chart on a dashboard emits. Its data mask is keyed by the id of 
 Ambiguous. It can mean any of these:
 
 - The `dashboardState` Redux slice, which holds UI state such as `editMode`.
-- All the Redux slices that `HYDRATE_DASHBOARD` fills. See [hydration](./domains/dashboards/hydration.md).
+- All the Redux slices that `HYDRATE_DASHBOARD` fills.
 - The stored dashboard: the `position_json` and `json_metadata` columns.
 
 ## Data mask
@@ -64,18 +64,18 @@ Ambiguous. On a dashboard it means a native filter or a cross-filter. The two ha
 
 ## Hydration
 
-Building the dashboard's Redux state from the API responses when a dashboard opens. `hydrateDashboard` does it in one `HYDRATE_DASHBOARD` action. See [hydration](./domains/dashboards/hydration.md).
+Building the dashboard's Redux state from the API responses when a dashboard opens. `hydrateDashboard` does it in one `HYDRATE_DASHBOARD` action, after it repairs the stored layout. See [layout repair](./domains/dashboards/layout-repair.md).
 
 ## `json_metadata`
 
-The JSON column on `Dashboard` that holds settings with no column of their own, such as native filters, chart customizations, cross-filter configuration, colors, and the refresh frequency. See [metadata updates](./domains/dashboards/metadata-updates.md).
+The JSON column on `Dashboard` that holds settings with no column of their own, such as native filters, chart customizations, cross-filter configuration, colors, and the refresh frequency. A save merges the keys it sends into the stored value. See [partial updates](./principles/partial-updates.md).
 
 ## Layout
 
 The tree of components that places charts and other content on a dashboard. Components are keyed by id and hang off `ROOT_ID`. Their types include `GRID`, `HEADER`, `ROW`, `COLUMN`, `TABS`, `TAB`, `CHART`, `MARKDOWN`, and `DIVIDER`. The layout has three names:
 
 - `position_json` is the stored column.
-- `positions` is the same tree sent inside `json_metadata` on a save. See [layout precedence](./domains/dashboards/layout-precedence.md).
+- `positions` is the same tree sent inside `json_metadata` on a save. When a save sends both, `positions` wins. See [partial updates](./principles/partial-updates.md).
 - `dashboardLayout` is the Redux slice.
 
 ## Missing-chart placeholder

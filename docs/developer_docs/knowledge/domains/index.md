@@ -21,8 +21,8 @@ specific language governing permissions and limitations
 under the License.
 -->
 
-A domain page covers one product concept, such as a dashboard, and the frontend and backend code that implement it together.
+A domain folder covers one product concept, such as a dashboard, and the frontend and backend code that implement it together. It holds the behavior notes for that concept, at most 10 of them. Each note supports one or more [principles](../principles/index.md).
 
-| Domain | Covers |
+| Domain | Behavior notes on |
 | --- | --- |
-| [Dashboards](./dashboards/index.md) | Saving metadata and layout, chart membership, layout repair, hydration, native filter scope, and import |
+| [Dashboards](./dashboards/index.md) | Chart membership, layout repair, native filter scope, and import |

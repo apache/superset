@@ -1,6 +1,9 @@
 ---
 title: Saving a layout rebuilds dashboard chart membership
 status: implemented
+supports:
+  - docs/developer_docs/knowledge/principles/references-do-not-grant-access.md
+  - docs/developer_docs/knowledge/principles/soft-deleted-rows-keep-their-links.md
 scope:
   - dashboards
   - dashboard updates
@@ -11,15 +14,9 @@ evidence:
   - path: superset/daos/dashboard.py
     symbol: _unreadable_new_chart_ids
   - path: superset/daos/dashboard.py
-    symbol: _repair_dangling_chart_nodes
-  - path: superset/security/manager.py
-    symbol: SupersetSecurityManager.raise_for_access
+    symbol: DashboardDAO.copy_dashboard
   - path: superset/security/manager.py
     symbol: SupersetSecurityManager.has_promiscuous_dashboard_access
-  - path: superset/daos/dashboard.py
-    symbol: DashboardDAO.copy_dashboard
-  - path: superset/daos/dashboard.py
-    symbol: _raise_for_unreadable_copy_content
   - path: tests/unit_tests/dao/dashboard_test.py
     symbol: test_set_dash_metadata_unreadable_chart_saves_like_a_missing_one
   - path: tests/unit_tests/dao/dashboard_test.py
@@ -28,7 +25,13 @@ evidence:
     symbol: test_set_dash_metadata_preserves_archived_member_missing_from_layout
   - path: tests/integration_tests/dashboards/api_tests.py
     symbol: TestDashboardApi.test_copy_dashboard_layout_chart_access
-  - url: https://github.com/apache/superset/issues/39464
+  - path: superset/daos/dashboard.py
+    symbol: _raise_for_unreadable_copy_charts
+  - path: superset/daos/dashboard.py
+    symbol: _raise_for_unreadable_copy_content
+  - url: https://github.com/apache/superset/pull/45538
+  - url: https://github.com/apache/superset/pull/45800
+  - url: https://github.com/apache/superset/pull/45543
 ---
 
 <!--
@@ -52,17 +55,10 @@ under the License.
 
 ## Statement
 
-A dashboard's charts are the rows of the `dashboard_slices` table. When `DashboardDAO.set_dash_metadata` receives `positions`, it rebuilds that membership from the `CHART` nodes of the layout:
-
-- A live member that the layout no longer contains stops being a member.
-- A chart that the layout adds becomes a member only if it is already a member, the caller is an admin, or the caller can read it (`security_manager.can_access_chart`). When a copy duplicates charts, the new clones also count as allowed.
-- When the layout adds a chart that is neither a member nor a new clone of the copy being saved, and the caller cannot read that chart, the chart stays unlinked and its tile is saved as the missing-chart placeholder, exactly like the tile of a chart that does not exist.
-- A soft-deleted member stays a member, even when the layout omits it.
-
-`DashboardDAO.copy_dashboard` refuses a copy whose layout carries a live source chart that the caller cannot read.
+A dashboard's charts are its rows in the `dashboard_slices` table. When a save sends the layout as `positions`, `DashboardDAO.set_dash_metadata` in `superset/daos/dashboard.py` rebuilds those rows from the layout. It links a chart that the layout adds only if the caller can read it, and it keeps a soft-deleted member linked even when the layout leaves it out. `DashboardDAO.copy_dashboard` refuses a copy that would carry a chart of the source dashboard that the caller cannot read.
 
 ## Rationale
 
-Membership can grant data access. With `VIEWER_PROMISCUOUS_MODE` and the `ENABLE_VIEWERS` flag on, a listed viewer of a published dashboard gets the dashboard's data. A layout must therefore not attach a chart that the caller cannot read. Saving its tile like a missing chart keeps the save from revealing that the chart exists.
+The comments next to the code give the reason for each rule: the docstring of `_unreadable_new_chart_ids`, the comments in `set_dash_metadata` on unreadable charts and on soft-deleted members, and for a copy the docstrings of `_raise_for_unreadable_copy_charts` and `_raise_for_unreadable_copy_content`. What no single file shows is what membership controls. With `VIEWER_PROMISCUOUS_MODE` and the `ENABLE_VIEWERS` feature flag on, `SupersetSecurityManager.has_promiscuous_dashboard_access` gives a listed viewer of a published dashboard the data of its member charts. Before [#45538](https://github.com/apache/superset/pull/45538), a layout could add any chart to a dashboard. Since [#45800](https://github.com/apache/superset/pull/45800), the save stores the tile of an unreadable chart like the tile of a missing one, so it does not reveal that the chart exists.
 
-Soft delete, from [SIP-208](https://github.com/apache/superset/issues/39464), leaves the junction rows in place, so restoring a chart puts it back on its dashboards.
+Soft delete keeps a chart's `dashboard_slices` rows so that a restore puts the chart back on its dashboards. A save that read the members without the soft-deleted ones failed on those rows until [#45543](https://github.com/apache/superset/pull/45543).

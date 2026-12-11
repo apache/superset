@@ -1,6 +1,8 @@
 ---
 title: Layout repair runs on load and on save
 status: implemented
+supports:
+  - docs/developer_docs/knowledge/principles/stored-layout-is-untrusted.md
 scope:
   - dashboards
   - dashboard layout
@@ -23,6 +25,7 @@ evidence:
   - path: tests/unit_tests/dashboards/layout_test.py
     symbol: test_detached_subtree_with_a_cycle_is_removed
   - path: superset-frontend/src/dashboard/util/removeUnreachableComponents.test.ts
+  - url: https://github.com/apache/superset/pull/44303
 ---
 
 <!--
@@ -46,7 +49,7 @@ under the License.
 
 ## Statement
 
-Superset repairs a dashboard layout in two places. The frontend repairs it on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before the rest of `hydrateDashboard` reads it. The backend repairs it on save: `_repair_dangling_chart_nodes` calls `repair_position`, which wraps `remove_unreachable_components`. Both implementations apply these rules:
+The frontend repairs a dashboard layout on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before it builds any dashboard state from it, so the rest of the dashboard page reads only the repaired layout. The comment above that call says why. The backend repairs it when a save goes through `DashboardDAO.set_dash_metadata` or `reconcile_position_json`: both call `_repair_dangling_chart_nodes`, which calls `repair_position`, a wrapper around `remove_unreachable_components`. Both implementations apply these rules:
 
 - A component that cannot be reached from `ROOT_ID` is removed.
 - The reserved ids `ROOT_ID`, `GRID_ID`, and `HEADER_ID` are never removed. A detached reserved id keeps its entry with no children. A dashboard with top-level tabs keeps an empty, detached `GRID_ID`.
@@ -57,7 +60,7 @@ The two differ on a detached `CHART` without a usable `chartId`. The frontend re
 
 ## Rationale
 
-Superset renders only what hangs off `ROOT_ID`, so a detached component is invisible. It still stays in `position_json`, where code that walks every entry can find it. A detached subtree that holds a cycle crashed the filter scope modal with "Maximum call stack size exceeded". The frontend repair handles a stored layout that still holds a detached subtree. The backend repair keeps a dashboard update from storing one.
+Superset renders only what hangs off `ROOT_ID`, so a detached component is invisible. It still stays in `position_json`, where code that walks every entry can find it. A detached subtree that holds a cycle crashed the filter scope modal with "Maximum call stack size exceeded" ([#44303](https://github.com/apache/superset/pull/44303)). The frontend repair handles a stored layout that still holds a detached subtree. The backend repair keeps a dashboard update from storing one.
 
 Reattaching keeps what a detached component owns. A chart keeps its layout id, its `chart_configuration` entry, and its dashboard membership. Markdown and header text exist only in `position_json`, so dropping them would lose the text.
 

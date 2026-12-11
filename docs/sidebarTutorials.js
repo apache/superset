@@ -168,28 +168,13 @@ const sidebars = {
               items: [
                 {
                   type: 'doc',
-                  id: 'knowledge/domains/dashboards/metadata-updates',
-                  label: 'Metadata updates',
-                },
-                {
-                  type: 'doc',
                   id: 'knowledge/domains/dashboards/chart-membership',
                   label: 'Chart membership',
                 },
                 {
                   type: 'doc',
-                  id: 'knowledge/domains/dashboards/layout-precedence',
-                  label: 'Layout precedence',
-                },
-                {
-                  type: 'doc',
                   id: 'knowledge/domains/dashboards/layout-repair',
                   label: 'Layout repair',
-                },
-                {
-                  type: 'doc',
-                  id: 'knowledge/domains/dashboards/hydration',
-                  label: 'Hydration',
                 },
                 {
                   type: 'doc',

@@ -1,6 +1,8 @@
 ---
 title: A native filter's scope is authoritative and its chart lists are derived
 status: implemented
+supports:
+  - docs/developer_docs/knowledge/principles/derived-data-is-a-cache.md
 scope:
   - dashboards
   - native filters
@@ -27,6 +29,7 @@ evidence:
     symbol: test_stale_charts_in_scope_is_replaced
   - path: tests/unit_tests/dashboards/filter_scope_test.py
     symbol: test_derive_json_metadata_round_trip
+  - url: https://github.com/apache/superset/pull/43252
 ---
 
 <!--
@@ -56,4 +59,4 @@ The dashboard page and `GET /api/v1/dashboard/<id_or_slug>` compute the chart li
 
 ## Rationale
 
-The caches go stale when charts are added or removed, and when a dashboard is seeded, exported, or imported. Code that reads `chartsInScope` straight from the stored `json_metadata` can get a stale list.
+The caches go stale when charts are added or removed, and when a dashboard is seeded, exported, or imported. Code that reads `chartsInScope` straight from the stored `json_metadata` can get a stale list. Before [#43252](https://github.com/apache/superset/pull/43252), the API served the stored lists and returned chart ids that the dashboard did not contain. The module docstring of `superset/dashboards/filter_scope.py` gives the same reason.
