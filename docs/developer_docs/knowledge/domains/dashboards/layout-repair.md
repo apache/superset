@@ -49,12 +49,9 @@ under the License.
 
 ## Statement
 
-The frontend repairs a dashboard layout on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before it builds any dashboard state from it, so the rest of the dashboard page reads only the repaired layout. The comment above that call says why. The backend repairs it when a save goes through `DashboardDAO.set_dash_metadata` or `reconcile_position_json`: both call `_repair_dangling_chart_nodes`, which calls `repair_position`, a wrapper around `remove_unreachable_components`. Both implementations apply these rules:
+The frontend repairs a dashboard layout on load: `hydrateDashboard` passes the stored layout through `removeUnreachableComponents` before it builds any dashboard state from it, so the rest of the dashboard page reads only the repaired layout. The comment above that call says why. The backend repairs it when a save goes through `DashboardDAO.set_dash_metadata` or `reconcile_position_json`: both call `_repair_dangling_chart_nodes`, which calls `repair_position`, a wrapper around `remove_unreachable_components`.
 
-- A component that cannot be reached from `ROOT_ID` is removed.
-- The reserved ids `ROOT_ID`, `GRID_ID`, and `HEADER_ID` are never removed. A detached reserved id keeps its entry with no children. A dashboard with top-level tabs keeps an empty, detached `GRID_ID`.
-- A detached chart, markdown component, or header is reattached rather than dropped. It goes into the deepest `GRID` or `TAB` in its stored `parents` that is still reachable. A reachable row or column in `parents` does not count. Without such a container, it goes into the first component under `ROOT_ID`, or into that component's first tab when it holds tabs. A detached chart that also appears in a reachable position is not added twice.
-- Entries that are not components, such as `DASHBOARD_VERSION_KEY`, are kept. The frontend lists that key in its `RESERVED_IDS`. The backend skips every entry that is not a dict.
+Both implementations remove what cannot be reached from `ROOT_ID`, except the reserved ids and entries that are not components, and reattach detached charts, markdown, and headers instead of dropping them. The docstrings of `remove_unreachable_components` and `removeUnreachableComponents`, and the comments on their `RESERVED_IDS`, state the rules.
 
 The two differ on a detached `CHART` without a usable `chartId`. The frontend reattaches one whose `chartId` is `null`, because it tests only for `undefined`, and drops one whose `meta` has no `chartId`. `remove_unreachable_components` drops both. On save, `_repair_dangling_chart_nodes` first turns a `CHART` whose `meta` has a `null` or missing `chartId` into the missing-chart placeholder, a `MARKDOWN` node, and the repair then reattaches the placeholder.
 

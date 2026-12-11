@@ -67,7 +67,7 @@ The REST API does not validate a layout's structure, and the dashboard editor is
 
 ## Where the code upholds it
 
-- [Layout repair](../domains/dashboards/layout-repair.md) describes the repair that the frontend runs on load and the backend runs on save, and the rules the two implementations share.
+- [Layout repair](../domains/dashboards/layout-repair.md) describes the repair that the frontend runs on load and the backend runs on save, and where the rules the two implementations share are stated.
 - `Dashboard.tabs` skips nodes it cannot read instead of failing ([#43575](https://github.com/apache/superset/pull/43575)).
 - The MCP tools that change a layout check its structure with `validate_dashboard_layout` and refuse a malformed one.
 
