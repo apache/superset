@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import fetchMock from 'fetch-mock';
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import PartitionPruningIndicator, {
   isMirroredColumn,
   isMirroredFilter,
@@ -66,16 +72,65 @@ test('no mapping at all shows nothing', () => {
   expect(container).toBeEmptyDOMElement();
 });
 
-test('the tooltip explains the speed-up without saying "partition column" twice', async () => {
+test('the tooltip says what got faster and how to see it', async () => {
   render(<PartitionPruningIndicator mapping={ACTIVE} />);
 
   await userEvent.hover(screen.getByTestId('partition-pruning-indicator'));
 
   expect(
     await screen.findByText(
-      /also applied to a partition column for faster queries/,
+      'Faster: this filter also narrows dt_epoch, so only matching partitions are read. Click to view the query.',
     ),
   ).toBeInTheDocument();
+});
+
+test('the glyph is a lightning bolt in the primary colour', () => {
+  render(<PartitionPruningIndicator mapping={ACTIVE} />);
+
+  expect(
+    screen
+      .getByTestId('partition-pruning-indicator')
+      // eslint-disable-next-line testing-library/no-node-access
+      .querySelector('[aria-label="thunderbolt"], .anticon-thunderbolt'),
+  ).not.toBeNull();
+});
+
+test('clicking the glyph opens View query for the chart being explored', async () => {
+  fetchMock.post('glob:*/api/v1/chart/data*', {
+    result: [{ query: 'SELECT 1 WHERE dt_epoch >= 1', language: 'sql' }],
+  });
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'table',
+    slice_id: 0,
+  };
+  const onParentClick = jest.fn();
+  render(
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div onClick={onParentClick}>
+      <PartitionPruningIndicator mapping={ACTIVE} />
+    </div>,
+    {
+      useRedux: true,
+      initialState: {
+        explore: { form_data: formData, slice: null },
+        charts: { 0: { latestQueryFormData: formData } },
+      },
+    },
+  );
+
+  await userEvent.click(screen.getByTestId('partition-pruning-indicator'));
+
+  expect(await screen.findByText('View query')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/chart/data*'),
+    ).toHaveLength(1);
+  });
+  // The chip around the glyph opens its filter editor on a click; the glyph
+  // keeps its own clicks.
+  expect(onParentClick).not.toHaveBeenCalled();
+  fetchMock.clearHistory().removeRoutes();
 });
 
 test('only the mapped column counts as mirrored', () => {
@@ -232,7 +287,7 @@ test('the glyph explains itself to a keyboard user', async () => {
   render(<PartitionPruningIndicator mapping={ACTIVE} />);
 
   const glyph = screen.getByRole('button', {
-    name: /also applied to a partition column/,
+    name: /this filter also narrows dt_epoch/,
   });
 
   await userEvent.tab();

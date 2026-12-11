@@ -18,8 +18,10 @@
  */
 
 import { forwardRef } from 'react';
-import { css } from '@apache-superset/core/theme';
+import { t } from '@apache-superset/core/translation';
+import { css, useTheme } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { Tooltip } from '@superset-ui/core/components';
 import { getFilterValueForDisplay } from 'src/dashboard/components/nativeFilters/utils';
 import {
   FilterValue,
@@ -31,10 +33,16 @@ import { Indicator } from 'src/dashboard/components/nativeFilters/selectors';
 export interface IndicatorProps {
   indicator: Indicator;
   onClick?: (path: string[]) => void;
+  /** Set when the filter also narrows this partition column: shows the ⚡. */
+  partitionColumn?: string | null;
 }
 
 const FilterIndicator = forwardRef<HTMLButtonElement, IndicatorProps>(
-  ({ indicator: { column, name, value, path = [] }, onClick }, ref) => {
+  (
+    { indicator: { column, name, value, path = [] }, onClick, partitionColumn },
+    ref,
+  ) => {
+    const theme = useTheme();
     const resultValue = getFilterValueForDisplay(value);
     return (
       <FilterItem
@@ -63,6 +71,27 @@ const FilterIndicator = forwardRef<HTMLButtonElement, IndicatorProps>(
           </FilterName>
           <FilterValue>{resultValue}</FilterValue>
         </div>
+        {partitionColumn && (
+          <Tooltip
+            title={t('Faster: also narrows %(partition)s.', {
+              partition: partitionColumn,
+            })}
+          >
+            <Icons.ThunderboltOutlined
+              iconSize="s"
+              iconColor={theme.colorPrimary}
+              aria-label={t('Faster: also narrows %(partition)s.', {
+                partition: partitionColumn,
+              })}
+              data-test="filter-indicator-partition"
+              css={css`
+                margin-left: auto;
+                padding-left: ${theme.sizeUnit * 2}px;
+                align-self: center;
+              `}
+            />
+          </Tooltip>
+        )}
       </FilterItem>
     );
   },

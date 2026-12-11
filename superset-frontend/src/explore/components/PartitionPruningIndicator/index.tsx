@@ -16,12 +16,21 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useState, type SyntheticEvent } from 'react';
+import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { css, useTheme } from '@apache-superset/core/theme';
-import { NO_TIME_RANGE } from '@superset-ui/core';
-import { Button, Icons, Tooltip } from '@superset-ui/core/components';
+import {
+  NO_TIME_RANGE,
+  type DataMaskStateWithId,
+  type QueryFormData,
+} from '@superset-ui/core';
+import { Button, Icons, Modal, Tooltip } from '@superset-ui/core/components';
 import type { PartitionFilterMapping } from '@superset-ui/chart-controls';
 import { ExpressionTypes } from 'src/explore/components/controls/FilterControl/types';
+import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
+import { getChartKey } from 'src/explore/exploreUtils';
+import type { ExplorePageState } from 'src/explore/types';
 import { NULL_STRING } from 'src/utils/common';
 
 interface PartitionPruningIndicatorProps {
@@ -66,61 +75,117 @@ function mirrorsAnything(
 }
 
 /**
- * The glyph on a filter whose column is mirrored onto a partition column
- * (wireframe 1d).
+ * View query for the chart being explored, opened from the glyph.
  *
- * Chart authors do not configure any of this and ideally never learn the word
- * "partition"; the indicator exists only to explain why their query got faster,
- * and to point at the generated SQL where the extra predicate is visible.
+ * Mounted only while open, so the glyph itself reads no store and renders
+ * anywhere; the form data is the chart's last run, as the ⋯ menu's View query
+ * uses, falling back to the controls before the first run.
+ */
+function PartitionViewQuery({ onHide }: { onHide: () => void }) {
+  const { formData, ownState, chartId } = useSelector(
+    (state: ExplorePageState & { dataMask?: DataMaskStateWithId }) => {
+      const key = getChartKey(state.explore);
+      return {
+        chartId: key,
+        formData: (state.charts?.[key]?.latestQueryFormData ??
+          state.explore.form_data) as QueryFormData,
+        ownState: state.dataMask?.[key]?.ownState,
+      };
+    },
+  );
+  return (
+    <Modal
+      show
+      onHide={onHide}
+      name={t('View query')}
+      title={t('View query')}
+      hideFooter
+      draggable
+      resizable
+      responsive
+      destroyOnHidden
+    >
+      <ViewQueryModal
+        chartId={chartId || undefined}
+        latestQueryFormData={formData}
+        ownState={ownState}
+      />
+    </Modal>
+  );
+}
+
+/** Keeps an event inside the glyph from reaching the chip it sits in. */
+const stop = (event: SyntheticEvent) => event.stopPropagation();
+
+/**
+ * The ⚡ on a filter that also narrows the partition column.
+ *
+ * It sits at the end of the filter chip or the Time range control. Chart
+ * authors configure none of this and ideally never learn the word
+ * "partition"; the glyph explains why their query is faster, and clicking it
+ * opens View query, where the extra predicate is visible.
  */
 export default function PartitionPruningIndicator({
   mapping,
 }: PartitionPruningIndicatorProps) {
   const theme = useTheme();
+  const [viewQuery, setViewQuery] = useState(false);
 
   if (!mirrorsAnything(mapping)) {
     return null;
   }
 
   const explanation = t(
-    'This filter is also applied to a partition column for faster queries. See "View query" for the generated SQL.',
+    'Faster: this filter also narrows %(partition)s, so only matching partitions are read. Click to view the query.',
+    { partition: mapping.partition_column },
   );
 
   return (
-    <Tooltip placement="top" title={explanation}>
-      {/* A text-variant `Button` rather than a `span`, the same shape
-          `InfoTooltip` uses: the glyph's only explanation is this tooltip, and
-          on a non-focusable element with no accessible name a keyboard or
-          screen-reader user has no way to reach it. */}
-      <Button
-        type="text"
-        variant="text"
-        data-test="partition-pruning-indicator"
-        aria-label={explanation}
-        css={css`
-          box-shadow: none;
-          padding: 0;
-          height: auto;
-          background: none;
-          vertical-align: middle;
-          &&&:hover,
-          &&&:focus,
-          &&&:active {
+    // Clicks, key presses and pointer presses stay here, the modal's included
+    // (React events bubble out of portals): the chip around the glyph opens
+    // its filter editor, or starts a drag, on all of them.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <span
+      onClick={stop}
+      onKeyDown={stop}
+      onMouseDown={stop}
+      onPointerDown={stop}
+      css={css`
+        display: inline-flex;
+        align-items: center;
+      `}
+    >
+      <Tooltip placement="top" title={explanation}>
+        <Button
+          type="text"
+          variant="text"
+          data-test="partition-pruning-indicator"
+          aria-label={explanation}
+          onClick={() => setViewQuery(true)}
+          css={css`
             box-shadow: none;
+            padding: 0 ${theme.sizeUnit}px;
+            height: auto;
             background: none;
+            vertical-align: middle;
+            &&&:hover,
+            &&&:focus,
+            &&&:active {
+              box-shadow: none;
+              background: none;
+            }
+          `}
+          icon={
+            <Icons.ThunderboltOutlined
+              iconSize="s"
+              iconColor={theme.colorPrimary}
+              aria-hidden
+            />
           }
-        `}
-        icon={
-          <Icons.FilterOutlined
-            iconSize="s"
-            iconColor={theme.colorSuccess}
-            css={css`
-              margin-left: ${theme.sizeUnit}px;
-            `}
-          />
-        }
-      />
-    </Tooltip>
+        />
+      </Tooltip>
+      {viewQuery && <PartitionViewQuery onHide={() => setViewQuery(false)} />}
+    </span>
   );
 }
 
