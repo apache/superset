@@ -92,11 +92,11 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
     "cumsum",
 )
 
-# Superset dates every grain at the start of its period, so forecasts use
-# start-anchored frequencies: an end-anchored one ("ME", "QE", "YE") would date
-# the first forecast point inside the last period of history. P1W is truncated
-# to Monday by some engines and to Sunday by others, so it steps a fixed seven
-# days from whatever weekday the history is aligned to.
+# Month, quarter and year buckets are truncated to the start of the period, so
+# forecasts use start-anchored frequencies; the forecast keeps the history's
+# offset from the nearest period start (see `prophet._future_dates`). P1W is
+# truncated to Monday by some engines and to Sunday by others, so it steps a
+# fixed seven days from whatever weekday the history is aligned to.
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.SECOND: "s",
     TimeGrain.FIVE_SECONDS: "5s",
