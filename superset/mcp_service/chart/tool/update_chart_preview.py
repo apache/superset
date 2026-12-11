@@ -26,6 +26,7 @@ from typing import Any, Dict
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.exceptions import CommandException
 from superset.exceptions import OAuth2Error, OAuth2RedirectError
 from superset.extensions import event_logger
 from superset.mcp_service.chart.chart_utils import (
@@ -58,7 +59,6 @@ INVALID_FORM_DATA_KEY_WARNING = (
 
 def _get_previous_form_data(form_data_key: str) -> dict[str, Any] | None:
     """Retrieve the previously cached form_data."""
-    from superset.commands.exceptions import CommandException
     from superset.commands.explore.form_data.get import GetFormDataCommand
     from superset.commands.explore.form_data.parameters import CommandParameters
 
