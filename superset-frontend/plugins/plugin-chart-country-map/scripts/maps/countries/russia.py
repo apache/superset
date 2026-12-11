@@ -44,7 +44,7 @@ def build(ctx: BuildContext) -> dict[str, gpd.GeoDataFrame]:
     # The 1:10m rows are far denser than the 1:50m ones around them; simplify
     # them so the payload stays close to the 1:50m baseline.
     russia_10m_corrections["geometry"] = russia_10m_corrections.geometry.simplify(
-        _CORRECTION_SIMPLIFY_TOLERANCE, preserve_topology=False
+        _CORRECTION_SIMPLIFY_TOLERANCE, preserve_topology=True
     )
     russia = pd.concat(
         [
