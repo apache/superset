@@ -20,8 +20,8 @@ When scheduling an alert or report, you can choose the format used to deliver th
 
 - **PDF** – a full-page screenshot rendered as a PDF attachment. Available for both dashboards and charts.
 - **PNG** – a screenshot delivered as an attachment. Emails embed the image inline in the message body; Slack and webhook recipients receive it as an uploaded file. Available for both dashboards and charts.
-- **CSV** – chart data attached as a `.csv` file. Available for charts only.
-- **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. If the chart's data spans multiple server-paginated files, email delivery detects the bundle and renames the attachment to `.zip`; Slack and webhook deliveries always name the file with an `.xlsx` extension even when the contents are a multi-file ZIP archive.
+- **CSV** – chart data attached as a `.csv` file. Available for charts only. If the exported data comes from more than one query (e.g. Mixed Chart), the attachment is a ZIP archive with one file per query. Email and Slack deliveries name it `.zip`; webhook deliveries always use `.csv`.
+- **XLSX (Excel)** – chart data attached as a `.xlsx` file. Available for charts only. Data from more than one query is sent as a ZIP archive in the same way; webhook deliveries always use `.xlsx`.
 - **Text** – chart data embedded directly in the email or Slack message body. Available only for charts using a text-based visualization type (e.g. Table, Pivot Table, Paired t-test).
 
 Dashboard reports and alerts are limited to the PDF and PNG formats; the CSV, XLSX, and Text options are only available when scheduling a report or alert for an individual chart.
