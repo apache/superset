@@ -356,6 +356,42 @@ def test_exempt_pages_are_skipped(repo: Path) -> None:
     assert ckp.check(repo) == []
 
 
+ORIENTATION_PAGES = [
+    f"{KNOWLEDGE}/core.md",
+    f"{KNOWLEDGE}/architecture.md",
+    f"{KNOWLEDGE}/guidelines/index.md",
+    f"{KNOWLEDGE}/guidelines/testing.md",
+    f"{KNOWLEDGE}/workflows/adding-a-visualization-plugin.md",
+    f"{KNOWLEDGE}/workflows/frontend/setup.mdx",
+]
+
+
+def test_orientation_pages_are_skipped(repo: Path) -> None:
+    for page in ORIENTATION_PAGES:
+        write(repo, page, "no front matter")
+    pages = ckp.find_pages(repo)
+    assert pages.claims == (PRINCIPLE,)
+    assert sorted(pages.exempt) == sorted(ORIENTATION_PAGES)
+    assert ckp.check(repo) == []
+    assert ckp.check_files(repo, ORIENTATION_PAGES) == []
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        f"{KNOWLEDGE}/domains/area/core.md",
+        f"{KNOWLEDGE}/domains/architecture.md",
+        f"{KNOWLEDGE}/domains/guidelines/claim.md",
+        f"{KNOWLEDGE}/domains/area/workflows/claim.md",
+        f"{KNOWLEDGE}/guidelines.md",
+    ],
+)
+def test_orientation_names_elsewhere_are_claim_pages(repo: Path, page: str) -> None:
+    write(repo, page, "no front matter")
+    assert page in ckp.find_pages(repo).claims
+    assert "front matter: the page has no front matter" in problems(repo, page)
+
+
 def test_glossary_in_a_subfolder_is_a_claim_page(repo: Path) -> None:
     page = f"{KNOWLEDGE}/domains/glossary.md"
     write(repo, page, "no front matter")
@@ -417,7 +453,8 @@ def test_superseded_without_replacement_fails(repo: Path) -> None:
     [
         (f"{KNOWLEDGE}/domains/area/gone.md", "is not a claim page under"),
         (PAGE, "superseded_by names the page itself"),
-        (f"{KNOWLEDGE}/index.md", "is an index or the glossary, not a claim page"),
+        (f"{KNOWLEDGE}/index.md", "is an orientation page, not a claim page"),
+        (f"{KNOWLEDGE}/workflows/guide.md", "is an orientation page, not a claim page"),
         ("/abs/page.md", "is not a repository-relative path"),
     ],
 )
@@ -425,6 +462,7 @@ def test_superseded_by_must_name_another_claim_page(
     repo: Path, target: str, problem: str
 ) -> None:
     write(repo, f"{KNOWLEDGE}/index.md", "index")
+    write(repo, f"{KNOWLEDGE}/workflows/guide.md", "guide")
     write_page(repo, valid_meta(status="superseded", superseded_by=target))
     [finding] = findings(repo)
     assert finding.where == "front matter field superseded_by"
@@ -979,8 +1017,7 @@ def test_behavior_note_that_supports_principles_passes(repo: Path) -> None:
         (["/abs/rule.md"], "/abs/rule.md is not a repository-relative path"),
         (
             [f"{KNOWLEDGE}/principles/index.md"],
-            f"{KNOWLEDGE}/principles/index.md is an index or the glossary, not a "
-            "principle",
+            f"{KNOWLEDGE}/principles/index.md is an orientation page, not a principle",
         ),
         (
             [f"{KNOWLEDGE}/principles/gone.md"],

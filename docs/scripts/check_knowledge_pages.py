@@ -17,8 +17,11 @@
 """Check the structure of the architectural knowledge pages.
 
 Every *.md and *.mdx file under docs/developer_docs/knowledge/ is a claim
-page, except any file named index.md and the glossary.md at the root of that
-folder. The check decides by path only. A claim page under principles/ is a
+page, except the orientation pages that SIP-249 section 2.1 places outside the
+page format: any file named index.md, the glossary.md, core.md, and
+architecture.md at the root of that folder, and every page under its
+guidelines/ and workflows/ folders. The check decides by path only. A claim
+page under principles/ is a
 principle. A claim page with status implemented is a behavior note, unless it
 is a principle or sits under decisions/ or topics/, which hold records of
 another kind.
@@ -120,6 +123,10 @@ from typing import Callable, Iterable, Iterator, Protocol, Sequence
 import yaml
 
 KNOWLEDGE_DIR = PurePosixPath("docs/developer_docs/knowledge")
+# Orientation pages outside the page format (SIP-249, section 2.1), relative to
+# KNOWLEDGE_DIR. Any file named index.md is one as well.
+ORIENTATION_FILES = ("glossary.md", "core.md", "architecture.md")
+ORIENTATION_DIRS = ("guidelines", "workflows")
 PRINCIPLES_DIR = KNOWLEDGE_DIR / "principles"
 # Records that are neither principles nor behavior notes (SIP-249, section 2.1).
 RECORD_DIRS = (KNOWLEDGE_DIR / "decisions", KNOWLEDGE_DIR / "topics")
@@ -186,7 +193,7 @@ class Pages:
 
 
 def find_pages(root: Path) -> Pages:
-    """Split the pages under the knowledge folder into claim and exempt pages."""
+    """Split the pages under the knowledge folder into claim and orientation pages."""
     base = root / KNOWLEDGE_DIR
     claims: list[str] = []
     exempt: list[str] = []
@@ -201,9 +208,11 @@ def find_pages(root: Path) -> Pages:
 
 
 def _is_exempt(relative_to_knowledge: str) -> bool:
+    path = PurePosixPath(relative_to_knowledge)
     return (
-        PurePosixPath(relative_to_knowledge).name == "index.md"
-        or relative_to_knowledge == "glossary.md"
+        path.name == "index.md"
+        or relative_to_knowledge in ORIENTATION_FILES
+        or path.parts[0] in ORIENTATION_DIRS
     )
 
 
@@ -920,7 +929,7 @@ def _check_status(meta: dict[str, object], page: str, pages: Pages, add: Add) ->
     if target == page:
         add(where, "superseded_by names the page itself", action)
     elif target in pages.exempt:
-        add(where, f"{target} is an index or the glossary, not a claim page", action)
+        add(where, f"{target} is an orientation page, not a claim page", action)
     elif target not in pages.claims:
         add(where, f"{target} is not a claim page under {KNOWLEDGE_DIR}", action)
 
@@ -966,7 +975,7 @@ def _check_supports(meta: dict[str, object], page: str, pages: Pages, add: Add) 
         elif (principle := PurePosixPath(target).as_posix()) in pages.exempt:
             add(
                 where,
-                f"{principle} is an index or the glossary, not a principle",
+                f"{principle} is an orientation page, not a principle",
                 action,
             )
         elif principle not in pages.claims or not _is_principle(principle):

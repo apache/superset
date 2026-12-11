@@ -12,9 +12,9 @@ license: Apache-2.0
 
 ## Structural checks
 
-Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the indexes and the root glossary against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, that each behavior note's `supports` names existing principles, that each principle and each `accepted` page has a `discussion` URL, the `## Statement` and `## Rationale` headings, that each evidence path exists, that each symbol resolves, and that no folder holds more than 10 behavior notes. An entry pinned to a `revision` is not checked against the working tree. `--help` prints the rule it uses to resolve a symbol and the heading form it accepts. Report every error it prints.
+Run `python docs/scripts/check_knowledge_pages.py` from the repository root. It checks every page except the orientation pages against the format in `docs/developer_docs/knowledge/index.md`: the front matter fields, the `status` value, `superseded_by`, that each behavior note's `supports` names existing principles, that each principle and each `accepted` page has a `discussion` URL, the `## Statement` and `## Rationale` headings, that each evidence path exists, that each symbol resolves, and that no folder holds more than 10 behavior notes. An entry pinned to a `revision` is not checked against the working tree. `--help` prints the rule it uses to resolve a symbol and the heading form it accepts. Report every error it prints.
 
-Indexes and the root glossary need only a `title` and working links. Then check what the script does not:
+The orientation pages are the indexes and, in `docs/developer_docs/knowledge/`, `glossary.md`, `core.md`, `architecture.md`, and the pages under `guidelines/` and `workflows/`. They need only a `title` and working links. Then check what the script does not:
 
 1. A principle has a `## Where the code upholds it` section.
 2. The page has the ASF license header.
