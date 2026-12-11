@@ -30,7 +30,11 @@ assists people when migrating to a new version.
   `move_dashboard_component` receipts contain at most 200 characters, with
   `text_truncated=true` for longer content; stored markdown/header text is
   unchanged. Clients should treat omitted optional fields as absent and not
-  use these previews as full source for updates.
+  use these previews as full source for updates. With `include_components=true`,
+  component placements are paginated within the selected scope (default and
+  maximum `components_limit=100`). Follow `components_next_offset` with
+  `components_offset` until null; `components_total` counts the scoped placements.
+  Chart positions are not paginated by these controls.
 
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new

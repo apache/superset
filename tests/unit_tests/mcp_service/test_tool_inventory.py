@@ -105,7 +105,8 @@ TOOL_BUDGETS = {
     # Includes bounded dropdown discovery/proposal schemas: 4,926 bytes,
     # with an explicit 5,000-byte budget for the full snapshot guidance.
     "get_dashboard_info": 5_000,
-    "get_dashboard_layout": 1_600,
+    # Includes component page bounds and offsets.
+    "get_dashboard_layout": 2_000,
     "get_database_info": 1_400,
     # Progressive discovery adds bounded summary/member request fields (2,935 bytes).
     "get_dataset_info": 3_100,

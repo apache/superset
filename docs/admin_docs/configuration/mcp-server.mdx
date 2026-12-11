@@ -2036,9 +2036,15 @@ HEADER and DIVIDER layout IDs, 200-character text previews, sizes and row/column
 always include `component_id` for moves, even without `include_components`.
 Absent optional chart/placement fields and a false `text_truncated` are omitted.
 Components are opt-in so large markdown sources and duplicated chart placements
-do not inflate the default response beyond its byte limit. Explicit component
-responses remain subject to that limit. Components follow the same scopes as
-charts and are always empty for `tabs_only=true`.
+do not inflate the default response beyond its byte limit. Component placements
+are paginated after applying the selected scope: `components_limit` (1–100,
+default 100) caps each page, and `components_offset` (default 0) selects its
+starting position. `components_total` reports the count in scope; pass the returned
+`components_next_offset` for the next page until it is null. Chart positions are
+not paginated by these controls. Explicit component responses remain subject to
+the byte limit: reduce `components_limit` or set `include_components=false` if a
+page is too large. Components follow the same scopes as charts and are always
+empty for `tabs_only=true`.
 Use those IDs with `move_dashboard_component`, or use the shared `placement`
 option when adding tiles with `manage_dashboard_markdown`. Moves require
 Dashboard write permission and dashboard editorship, refuse externally managed

@@ -675,6 +675,17 @@ class GetDashboardLayoutRequest(BaseModel):
             "Include component coordinates and text previews; ignored with tabs_only."
         ),
     )
+    components_limit: int = Field(
+        default=100,
+        ge=1,
+        le=100,
+        description="Component page size; only used with include_components=true.",
+    )
+    components_offset: int = Field(
+        default=0,
+        ge=0,
+        description="Component offset in scope; ignored with tabs_only.",
+    )
     tabs_only: bool = Field(
         default=False,
         description=("Only tab_tree (no placements)."),
@@ -2073,8 +2084,15 @@ class DashboardLayout(BaseModel):
         default_factory=list,
         description=(
             "Chart and text placements in scope; populated only with "
-            "include_components=true, and empty for tabs_only"
+            "include_components=true, paginated after scoping, and empty for tabs_only"
         ),
+    )
+    components_total: int = Field(
+        0,
+        description="Total component placements in scope when include_components=true",
+    )
+    components_next_offset: int | None = Field(
+        None, description="Next components_offset in this scope; null on the last page"
     )
     untabbed_chart_count: int = Field(
         0,

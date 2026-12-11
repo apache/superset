@@ -131,6 +131,8 @@ def extract_query_params(params: Dict[str, Any] | None) -> Dict[str, Any]:
         "tab",
         "tabs_only",
         "untabbed_only",
+        "include_components",
+        "components_limit",
     ]
     return {k: params[k] for k in extract_keys if k in params}
 
@@ -537,6 +539,12 @@ def _get_tool_specific_suggestions(
         )
 
     elif tool_name == "get_dashboard_layout":
+        if query_params.get("include_components") and not query_params.get("tabs_only"):
+            suggestions.append(
+                "Set include_components=false to omit component placements, or "
+                "reduce components_limit (1-100) and page with components_offset "
+                "using components_next_offset. Chart positions are not paginated."
+            )
         suggestions.extend(_dashboard_layout_suggestions(query_params, response))
 
     elif tool_name in ("get_chart_info", "get_dashboard_info", "get_dataset_info"):

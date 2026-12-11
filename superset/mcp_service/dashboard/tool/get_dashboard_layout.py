@@ -222,8 +222,12 @@ async def get_dashboard_layout(
     Get parsed dashboard layout by ID, UUID, slug, or dashboard permalink.
 
     Returns tabs and chart positions extracted from position_json. Pass
-    include_components=true for every rendered CHART/MARKDOWN/HEADER/DIVIDER
-    component (200-character text previews, sizes and row/column coordinates).
+    include_components=true for a page of rendered CHART/MARKDOWN/HEADER/DIVIDER
+    components (200-character text previews, sizes and row/column coordinates).
+    components_limit (1-100, default 100) and components_offset (default 0)
+    page placements within the selected scope. components_total counts them;
+    pass components_next_offset to retrieve the next page until it is null.
+    Chart positions are not paginated by these controls.
     text_truncated marks longer content. Chart positions always include layout
     component_id. Absent optional placement fields are omitted. Components are
     opt-in to preserve the default response size. get_dashboard_info omits
@@ -310,6 +314,22 @@ async def get_dashboard_layout(
                         "its active-tab and filter state."
                     )
             result = _scope_layout(result, request)
+            if (
+                isinstance(result, DashboardLayout)
+                and request.include_components
+                and not request.tabs_only
+            ):
+                total = len(result.components)
+                end = request.components_offset + request.components_limit
+                result = result.model_copy(
+                    update={
+                        "components": result.components[
+                            request.components_offset : end
+                        ],
+                        "components_total": total,
+                        "components_next_offset": end if end < total else None,
+                    }
+                )
 
         if isinstance(result, DashboardLayout):
             await ctx.info(

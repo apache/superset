@@ -456,7 +456,7 @@ or move existing components; use `move_dashboard_component` for those operations
 ### Reading and moving dashboard components
 
 `get_dashboard_layout` with `include_components=true` populates a `components`
-list of every rendered `CHART`,
+page of rendered `CHART`,
 `MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
 nearest tab and row, row index within that row's parent (which may be a column),
 enclosing column ID, direct parent and
@@ -467,7 +467,12 @@ width/height) and a false `text_truncated` are omitted. The reserved dashboard-t
 is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
 components as well as charts; `tabs_only` omits both lists. Components are empty
 by default, preserving the compact chart-position response. Opt-in component
-responses remain subject to the response byte limit. Default chart positions
+responses remain subject to the response byte limit. Use `components_limit`
+(1–100, default 100) and `components_offset` (default 0) to page within the selected
+scope. `components_total` counts its placements; pass `components_next_offset`
+until it is null to discover every component. Reduce `components_limit` or omit
+`include_components` if a page is too large. These controls do not paginate chart
+positions. Default chart positions
 always include `component_id` for moves, with absent optional fields omitted.
 
 Use `move_dashboard_component` for both charts and tiles:
