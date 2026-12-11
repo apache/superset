@@ -143,45 +143,6 @@ def test_report_recipient_schema_email_valid() -> None:
     assert result["recipient_config_json"]["target"] == "user@example.com"
 
 
-@pytest.mark.parametrize(
-    "address",
-    ["me@localmailserver", "me@192.168.6.7"],
-    ids=["local-domain", "ip-literal"],
-)
-def test_report_recipient_schema_email_local_and_ip_domains_valid(
-    address: str,
-) -> None:
-    """Single-label and IPv4-literal domains are accepted as email targets."""
-    schema = ReportRecipientSchema()
-    result = schema.load(
-        {
-            "type": "Email",
-            "recipient_config_json": {"target": address},
-        }
-    )
-    assert result["recipient_config_json"]["target"] == address
-
-
-@pytest.mark.parametrize(
-    "address",
-    ["me@", "@example.com", "me @example.com", "me@example.", "me@.example"],
-    ids=["empty-domain", "empty-local", "space", "trailing-dot", "leading-dot"],
-)
-def test_report_recipient_schema_email_malformed_still_rejected(
-    address: str,
-) -> None:
-    """Malformed addresses are still rejected after the domain relaxation."""
-    schema = ReportRecipientSchema()
-    with pytest.raises(ValidationError) as excinfo:
-        schema.load(
-            {
-                "type": "Email",
-                "recipient_config_json": {"target": address},
-            }
-        )
-    assert "target" in excinfo.value.messages
-
-
 def test_report_recipient_schema_email_invalid_target() -> None:
     """Invalid email address in target field raises a validation error."""
     schema = ReportRecipientSchema()

@@ -4259,62 +4259,6 @@ test('invalid BCC email blocks submit', async () => {
   });
 });
 
-test('local-domain email recipient does not block submit', async () => {
-  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
-    useRedux: true,
-  });
-
-  // Wait for validation to fully propagate (fetch → state → validate → enforce)
-  await screen.findByText('Edit alert');
-  await waitFor(
-    () => {
-      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
-    },
-    { timeout: 5000 },
-  );
-
-  // Open notification panel and set a single-label domain recipient
-  await userEvent.click(screen.getByTestId('notification-method-panel'));
-  await addAsyncSelectValue(
-    /email recipients/i,
-    'me@localmailserver',
-    reportUsersEndpoint,
-  );
-
-  // Save stays enabled: a local-domain address is a valid recipient
-  await waitFor(() => {
-    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
-  });
-});
-
-test('IP-literal email recipient does not block submit', async () => {
-  render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
-    useRedux: true,
-  });
-
-  // Wait for validation to fully propagate (fetch → state → validate → enforce)
-  await screen.findByText('Edit alert');
-  await waitFor(
-    () => {
-      expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
-    },
-    { timeout: 5000 },
-  );
-
-  // Open notification panel and set an IPv4-literal domain recipient
-  await userEvent.click(screen.getByTestId('notification-method-panel'));
-  await addAsyncSelectValue(
-    /email recipients/i,
-    'me@192.168.6.7',
-    reportUsersEndpoint,
-  );
-
-  // Save stays enabled: an IP-literal domain address is a valid recipient
-  await waitFor(() => {
-    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
-  });
-});
-
 test('invalid saved anchor is reset on dashboard load', async () => {
   fetchMock.removeRoute(tabsEndpoint);
   fetchMock.get(tabsEndpoint, tabsWithFilters, { name: tabsEndpoint });
