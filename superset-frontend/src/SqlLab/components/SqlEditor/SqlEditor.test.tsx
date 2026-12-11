@@ -47,6 +47,7 @@ import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import { views } from 'src/core';
 import { ViewLocations } from 'src/core/viewLocations';
 import type { Action, Middleware, Store } from 'redux';
+import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import SqlEditor, { Props } from '.';
 
 jest.mock('react-virtualized-auto-sizer', () => ({
@@ -134,6 +135,11 @@ jest.mock('@superset-ui/core', () => ({
   isFeatureEnabled: jest.fn(),
 }));
 const mockIsFeatureEnabled = isFeatureEnabled as jest.Mock;
+
+jest.mock('src/extensions/useExtensionsReady', () => ({
+  useExtensionsReady: jest.fn(() => true),
+}));
+const mockUseExtensionsReady = useExtensionsReady as jest.Mock;
 
 const setup = (props: Props, store: Store) =>
   render(<SqlEditor {...props} />, {
@@ -481,6 +487,42 @@ test('does not open a northPane view requested for a different tab', () => {
     expect(localStorage.getItem(storageKey)).toBeNull();
   } finally {
     disposable.dispose();
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('shows a loading state, not a runnable editor, while the extension view is still loading', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  // After a reload the tab remembers its view, but the extension providing
+  // it hasn't registered yet.
+  localStorage.setItem(storageKey, 'test.northPane');
+  mockUseExtensionsReady.mockReturnValue(false);
+
+  const bind = jest.spyOn(Mousetrap, 'bind');
+  try {
+    const { findByTestId, queryByTestId } = setup(mockedProps, store);
+    expect(await findByTestId('loading-indicator')).toBeInTheDocument();
+    expect(queryByTestId('react-ace')).not.toBeInTheDocument();
+    expect(document.getElementById('js-sql-toolbar')).not.toBeInTheDocument();
+    expect(bind).not.toHaveBeenCalledWith('ctrl+enter', expect.any(Function));
+  } finally {
+    bind.mockRestore();
+    mockUseExtensionsReady.mockReturnValue(true);
+    localStorage.removeItem(storageKey);
+  }
+});
+
+test('falls back to the query pane once extensions load without the view', async () => {
+  const { queryEditor } = mockedProps;
+  const storageKey = northPaneStorageKey(queryEditor.id);
+  localStorage.setItem(storageKey, 'test.northPane');
+
+  try {
+    const { findByTestId, queryByTestId } = setup(mockedProps, store);
+    expect(await findByTestId('react-ace')).toBeInTheDocument();
+    expect(queryByTestId('loading-indicator')).not.toBeInTheDocument();
+  } finally {
     localStorage.removeItem(storageKey);
   }
 });

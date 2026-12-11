@@ -58,6 +58,7 @@ import {
   EmptyState,
   Flex,
   Input,
+  Loading,
   Modal,
   Splitter,
 } from '@superset-ui/core/components';
@@ -127,6 +128,7 @@ import KeyboardShortcutButton, {
 import SqlEditorTopBar from '../SqlEditorTopBar';
 import SqlEditorLeftBar from '../SqlEditorLeftBar';
 import { resolveView } from 'src/core/views';
+import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
 import useNorthPaneView from './useNorthPaneView';
 
 const bootstrapData = getBootstrapData();
@@ -289,6 +291,14 @@ const SqlEditor: FC<Props> = ({
   const hasExtensionEditor =
     !!northPaneViewId &&
     northPaneViews.some(view => view.id === northPaneViewId);
+
+  // A tab bound to an extension view whose extension hasn't loaded yet (e.g.
+  // right after a reload) shows a loading state, with no editor shortcuts
+  // bound, rather than a runnable SQL editor.
+  const extensionsReady = useExtensionsReady();
+  const awaitingExtensionView =
+    !!northPaneViewId && !hasExtensionEditor && !extensionsReady;
+  const hideQueryPane = hasExtensionEditor || awaitingExtensionView;
 
   const [autorun, setAutorun] = useState(queryEditor.autorun);
   const [ctas, setCtas] = useState('');
@@ -658,14 +668,14 @@ const SqlEditor: FC<Props> = ({
     if (!isActive) return undefined;
     const bindings = getHotkeyConfig().filter(
       ({ name }) =>
-        !hasExtensionEditor ||
+        !hideQueryPane ||
         ['newTab', 'switchTabToLeft', 'switchTabToRight'].includes(name),
     );
     bindings.forEach(({ key, func }) => Mousetrap.bind(key, func));
     return () => {
       bindings.forEach(({ key }) => Mousetrap.unbind(key));
     };
-  }, [getHotkeyConfig, hasExtensionEditor, isActive]);
+  }, [getHotkeyConfig, hideQueryPane, isActive]);
 
   const onResizeStart = () => {
     // Set the heights on the ace editor and the ace content area after drag starts
@@ -1095,10 +1105,11 @@ const SqlEditor: FC<Props> = ({
             {resolveView(northPaneViewId)}
           </div>
         </Flex>
+      ) : awaitingExtensionView ? (
+        <Loading position="inline-centered" />
       ) : northPaneViewId ? (
-        // The extension providing this view hasn't registered it yet (views
-        // load asynchronously after mount); fall back to the query pane
-        // instead of an empty state so the pane isn't blank while it loads.
+        // Extensions have loaded but none registered this view; fall back to
+        // the query pane instead of an empty state.
         queryPane()
       ) : showEmptyState && !hasSqlStatement ? (
         <EmptyState
