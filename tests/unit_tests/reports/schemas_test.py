@@ -166,6 +166,22 @@ def test_report_recipient_schema_email_accepts_dotless_and_ip_hosts(
     }
 
 
+@pytest.mark.parametrize(
+    "address", ["me@.b", "me@a..b", "me@-mail", "me@mail-", "me@a.-b.com"]
+)
+def test_report_recipient_schema_email_rejects_malformed_host(address: str) -> None:
+    """Hosts with empty or hyphen-edged labels are rejected."""
+    schema = ReportRecipientSchema()
+    with pytest.raises(ValidationError) as excinfo:
+        schema.load(
+            {
+                "type": "Email",
+                "recipient_config_json": {"target": address},
+            }
+        )
+    assert "target" in excinfo.value.messages
+
+
 def test_report_recipient_schema_email_invalid_target() -> None:
     """Invalid email address in target field raises a validation error."""
     schema = ReportRecipientSchema()
