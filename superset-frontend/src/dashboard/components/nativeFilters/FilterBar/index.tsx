@@ -78,6 +78,7 @@ import {
 } from './utils';
 import { extractLabel } from '../selectors';
 import {
+  getClearedValue,
   isHiddenSemanticCustomization,
   withNativeFilterProvenance,
 } from '../utils';
@@ -110,20 +111,6 @@ const EXCLUDED_URL_PARAMS: string[] = [
 ];
 
 const EMPTY_DATA_MASK_RECORD: Record<string, DataMask> = {};
-
-// Canonical cleared value for a filter of a given type. Range filters stage
-// [null, null] (bare null is ignored by RangeFilterPlugin's sync effect),
-// everything else stages null so the select plugin treats it as a cleared
-// value rather than an uninitialized one that re-applies defaults. A
-// defaultToFirstItem stage is one exception: it resolves to the first option
-// of its new scope and must stage undefined for the select's init effect to
-// re-seed it.
-const getClearedValue = (filterType?: string, defaultToFirstItem?: boolean) =>
-  defaultToFirstItem
-    ? undefined
-    : filterType === 'filter_range'
-      ? [null, null]
-      : null;
 
 const publishDataMask = debounce(
   async (

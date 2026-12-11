@@ -18,9 +18,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ErrorInfo } from 'react';
-import { connect, shallowEqual, useDispatch, useSelector } from 'react-redux';
+import {
+  connect,
+  shallowEqual,
+  useDispatch,
+  useSelector,
+  useStore,
+} from 'react-redux';
 import cx from 'classnames';
-import type { JsonObject } from '@superset-ui/core';
+import { isEqual } from 'lodash-es';
+import type { Filter, JsonObject } from '@superset-ui/core';
 import type { ResizeStartCallback, ResizeCallback } from 're-resizable';
 import { ErrorBoundary } from 'src/components';
 
@@ -39,7 +46,12 @@ import HoverMenu from 'src/dashboard/components/menu/HoverMenu';
 import ResizableContainer from 'src/dashboard/components/resizable/ResizableContainer';
 import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDropdown';
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
-import type { LayoutItem } from 'src/dashboard/types';
+import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
+import {
+  getClearedValue,
+  withNativeFilterProvenance,
+} from 'src/dashboard/components/nativeFilters/utils';
+import type { LayoutItem, RootState } from 'src/dashboard/types';
 import type { DropResult } from 'src/dashboard/components/dnd/dragDroppableConfig';
 import { ROW_TYPE, COLUMN_TYPE } from 'src/dashboard/util/componentTypes';
 import {
@@ -234,6 +246,7 @@ function Markdown({
   const [editorMode, setEditorMode] = useState<'preview' | 'edit'>('preview');
   const [hasError, setHasError] = useState(false);
   const dispatch = useDispatch();
+  const store = useStore<RootState>();
   const { dashboardId, dashboardSlug } = useSelector<
     { dashboardInfo: { id?: number; slug?: string | null } },
     { dashboardId?: number; dashboardSlug?: string | null }
@@ -448,7 +461,8 @@ function Markdown({
       if (
         editMode ||
         !anchor ||
-        anchor.target === '_blank' ||
+        // _blank, _top, _parent and named targets navigate another context.
+        (anchor.target !== '' && anchor.target.toLowerCase() !== '_self') ||
         event.button !== 0 ||
         event.metaKey ||
         event.ctrlKey ||
@@ -472,11 +486,53 @@ function Markdown({
         return;
       }
       event.preventDefault();
-      Object.entries(filters).forEach(([filterId, dataMask]) =>
+      const { nativeFilters, dataMask: appliedDataMask } = store.getState();
+      // Like page-load hydration, ignore ids this dashboard does not
+      // configure, such as an old link to a deleted filter.
+      const linked = Object.entries(filters).filter(([filterId]) =>
+        Object.prototype.hasOwnProperty.call(nativeFilters.filters, filterId),
+      );
+      // Like FilterBar, a parent whose extraFormData changes clears its
+      // dependent filters. The linked masks are applied after, so a
+      // dependent the link sets still ends up with the link's value.
+      const clearedIds = new Set<string>();
+      linked.forEach(([filterId, dataMask]) => {
+        const applied = appliedDataMask[filterId]?.extraFormData;
+        if (isEqual(applied, dataMask.extraFormData ?? applied)) return;
+        resolveTransitiveChildIds(filterId, nativeFilters.filters).forEach(
+          childId => {
+            if (appliedDataMask[childId]) {
+              clearedIds.add(childId);
+            }
+          },
+        );
+      });
+      clearedIds.forEach(childId => {
+        const child = nativeFilters.filters[childId] as Filter;
+        dispatch(
+          updateDataMask(childId, {
+            extraFormData: withNativeFilterProvenance(
+              { extraFormData: {} },
+              child.filterType ?? '',
+              child.targets?.[0],
+            ).extraFormData,
+            filterState: {
+              ...appliedDataMask[childId].filterState,
+              // extractLabel prefers a label over the value.
+              label: undefined,
+              value: getClearedValue(
+                child.filterType,
+                child.controlValues?.defaultToFirstItem,
+              ),
+            },
+          }),
+        );
+      });
+      linked.forEach(([filterId, dataMask]) =>
         dispatch(updateDataMask(filterId, { ...dataMask, id: filterId })),
       );
     },
-    [dashboardId, dashboardSlug, dispatch, editMode],
+    [dashboardId, dashboardSlug, dispatch, editMode, store],
   );
 
   // inherit the size of parent columns
