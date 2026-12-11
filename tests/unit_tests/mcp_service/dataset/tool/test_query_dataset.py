@@ -2619,6 +2619,7 @@ async def test_query_dataset_bracket_hour_resolves_without_parse_error(
 @pytest.mark.parametrize("use_filter", [False, True])
 @pytest.mark.parametrize("result_kind", ["fresh", "cached", "empty"])
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("utc_timezone")
 async def test_query_dataset_returns_engine_time_bounds(
     mcp_server: FastMCP,
     expression: str,
