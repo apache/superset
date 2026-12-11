@@ -1861,7 +1861,7 @@ def _validate_group_limit(
         raise SemanticQueryInputError(
             _(
                 'Group remaining as "Others" is not supported on this semantic '
-                "view. Turn it off to run this chart."
+                "view. Turn it off to continue."
             )
         )
 
