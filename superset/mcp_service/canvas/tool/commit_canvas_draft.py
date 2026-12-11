@@ -59,8 +59,10 @@ def _commit_canvas_draft_impl(token: str, revision: int) -> dict[str, Any]:
 )
 def commit_canvas_draft(token: str, revision: int) -> CanvasDraftResponse:
     """Publish a canvas draft and delete it. Call this only when the person
-    asks to publish. On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``,
-    start a fresh draft; on ``DraftRevisionConflict``, reload the draft.
+    asks to publish. On ``CanvasRevisionConflict``, call ``create_canvas_draft``
+    to rebase the draft; on ``WidgetRevisionConflict``, delete it and start a
+    fresh draft; on ``DraftRevisionConflict``, reload the draft. Tell the user
+    about any operations a rebase lists in ``dropped``.
 
     Returns the canvas ``url`` and ``canvas_revision`` observed by the command.
     An empty draft (one with no accepted operations) closes without a published

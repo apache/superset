@@ -314,6 +314,16 @@ class CanvasDraftResponse(_Compact):
         default=None,
         description="Commit was rejected because the canvas changed meanwhile.",
     )
+    resumed: bool | None = Field(
+        default=None,
+        description="The user's open draft of the canvas was returned rather "
+        "than a new one; it may already hold changes.",
+    )
+    dropped: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Operations left out when the draft was carried onto the "
+        "latest canvas, each with its nodeId, title and reason.",
+    )
     error: str | None = None
     error_type: CanvasErrorType | None = None
     errors: list[dict[str, Any]] | None = None

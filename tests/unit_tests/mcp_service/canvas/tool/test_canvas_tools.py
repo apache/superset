@@ -430,6 +430,39 @@ def test_create_canvas_draft_returns_a_token_and_a_fragment_url() -> None:
     assert (result["base_revision"], result["revision"]) == (3, 0)
 
 
+def test_create_canvas_draft_says_when_it_resumed_and_what_a_rebase_dropped() -> None:
+    from superset.commands.canvas.draft import CanvasDraft
+    from superset.mcp_service.canvas.schemas import CanvasDraftResponse
+    from superset.mcp_service.canvas.tool.create_canvas_draft import (
+        _create_canvas_draft_impl,
+    )
+
+    dropped = [{"op": "place", "nodeId": "b", "title": None, "reason": "gone"}]
+    draft = CanvasDraft(
+        token="tok",  # noqa: S106
+        owner_id=1,
+        canvas=Canvas(id=7, slug="sales"),
+        base_revision=4,
+        revision=3,
+        definition={"version": 1, "root": {}, "nodes": {}},
+        resumed=True,
+        dropped=dropped,
+    )
+    with (
+        _writable(),
+        patch(
+            "superset.mcp_service.canvas.tool.create_canvas_draft."
+            "CreateCanvasDraftCommand"
+        ) as command,
+    ):
+        command.return_value.run.return_value = draft
+        result = _create_canvas_draft_impl(7)
+
+    assert (result["resumed"], result["dropped"]) == (True, dropped)
+    response = CanvasDraftResponse.model_validate(result).model_dump()
+    assert (response["resumed"], response["dropped"]) == (True, dropped)
+
+
 def test_draft_errors_come_back_as_data() -> None:
     from superset.commands.canvas.exceptions import (
         CanvasDraftNotFoundError,

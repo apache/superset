@@ -306,8 +306,9 @@ DRAFT_RECOVERY_GUIDANCE = {
     "commit_canvas_draft": (
         "Publish a canvas draft and delete it",
         "only when the person asks to publish",
-        "On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``, "
-        "start a fresh draft",
+        "On ``CanvasRevisionConflict``, call ``create_canvas_draft`` "
+        "to rebase the draft",
+        "``WidgetRevisionConflict``, delete it and start a fresh draft",
         "``DraftRevisionConflict``, reload the draft",
     ),
 }
@@ -870,7 +871,9 @@ async def test_empty_draft_close_reports_the_revision_published_since_the_fork(
         empty = await invoke("create_canvas_draft", canvas_id=created["id"])
         assert (empty["base_revision"], empty["draft_revision"]) == (1, 0)
         for note in range(3):
-            other = await invoke("create_canvas_draft", canvas_id=created["id"])
+            # Drafts beside the open one, as another editor's would be.
+            with patch("superset.commands.canvas.draft._open_draft", return_value=None):
+                other = await invoke("create_canvas_draft", canvas_id=created["id"])
             await invoke(
                 "apply_canvas_draft_ops",
                 token=other["token"],
