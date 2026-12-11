@@ -421,9 +421,8 @@ def test_get_dashboard_returns_typed_500_on_statement_timeout(
 ) -> None:
     """A `QueryCanceled` statement-timeout surfaces as `OperationalError`.
 
-    Without `@handle_api_exception` on `DashboardRestApi.get`, this escaped
-    as an unhandled 500 instead of the typed JSON error response (Sentry
-    SUPERSET-PYTHON-1E12)."""
+    Without `OperationalError` handling in `handle_metadata_db_error` this escaped
+    as an unhandled 500 instead of a generic JSON 500."""
     from sqlalchemy.exc import OperationalError
 
     mocker.patch(
@@ -436,4 +435,5 @@ def test_get_dashboard_returns_typed_500_on_statement_timeout(
     response = client.get("/api/v1/dashboard/1")
 
     assert response.status_code == 500
-    assert "error" in json.loads(response.data)
+    body = json.loads(response.data)
+    assert body == {"message": "Fatal error"}  # no driver SQL/params leaked
