@@ -125,6 +125,41 @@ def test_compare_decimal_raw_query() -> None:
     )
 
 
+def test_compare_percentage_decimal_raw_query_null_baseline() -> None:
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable
+
+    query = QueryObject(
+        columns=["current", "previous"],
+        metrics=[],
+        post_processing=[
+            {
+                "operation": "compare",
+                "options": {
+                    "source_columns": ["current"],
+                    "compare_columns": ["previous"],
+                    "compare_type": PPC.PCT,
+                    "drop_original_columns": True,
+                },
+            }
+        ],
+    )
+    df = pd.DataFrame(
+        {
+            "current": [Decimal("10"), Decimal("-50")],
+            "previous": [None, Decimal("-100")],
+        }
+    )
+    df = SqlaTable().normalize_df(df, query)
+    assert df.loc[0, "previous"] is None
+
+    result = query.exec_post_processing(df)
+
+    pd.testing.assert_frame_equal(
+        result, pd.DataFrame({"percentage__current__previous": [float("nan"), 0.5]})
+    )
+
+
 @pytest.mark.parametrize("compare_type, expected", [(PPC.PCT, 1.0), (PPC.RAT, 2.0)])
 @pytest.mark.parametrize("exponent", [500, -500])
 def test_compare_decimal_range(

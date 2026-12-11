@@ -28,7 +28,8 @@ assists people when migrating to a new version.
   absolute value of the earlier period, as Big Number with Time Comparison and
   the Table charts already do. Timeseries charts whose earlier period is negative
   show the opposite sign from before (previous -100, current -50 is +50%, not
-  -50%). Positive and zero earlier values give the same results as before.
+  -50%). Positive earlier values give the same results as before, and a zero
+  earlier value still gives an infinite or empty result.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
