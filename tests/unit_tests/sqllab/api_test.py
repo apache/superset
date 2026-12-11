@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
+
 from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
