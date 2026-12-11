@@ -103,7 +103,7 @@ function ExecutionLogHistory({ addDangerToast }: ExecutionLogHistoryProps) {
 
   useEffect(() => {
     if (alertId !== null && !alertLoading) {
-      fetchResource(alertId);
+      fetchResource(Number(alertId));
     }
   }, [alertId]);
 

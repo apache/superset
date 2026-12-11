@@ -127,7 +127,7 @@ test('fetches 500 executed runs for the alert and renders the page controls', as
       ],
     });
   });
-  expect(fetchResource).toHaveBeenCalledWith('42');
+    expect(fetchResource).toHaveBeenCalledWith(42);
 });
 
 test('refetches executed runs when the run count changes', async () => {
