@@ -788,7 +788,81 @@ def test_bullet_dataset_normalization_canonicalizes_every_reference() -> None:
     assert normalized.model_fields_set == config.model_fields_set
 
 
-def test_bullet_dataset_normalization_rejects_ambiguous_casefold_candidates() -> None:
+@pytest.mark.parametrize("validate_first", [True, False], ids=["generate", "direct"])
+def test_bullet_delimited_columns_reach_mapped_form_data(validate_first: bool) -> None:
+    context = DatasetContext(
+        id=7,
+        table_name="sales",
+        schema=None,
+        database_name="main",
+        available_columns=[
+            {"name": "amount", "type": "NUMERIC", "is_numeric": True},
+            {"name": "Region", "type": "VARCHAR"},
+            {"name": "Status", "type": "VARCHAR"},
+            {"name": "OrderDate", "type": "TIMESTAMP", "is_temporal": True},
+        ],
+        available_metrics=[],
+    )
+    config = BulletChartConfig(
+        chart_type="bullet",
+        metric={"name": "[amount]", "aggregate": "SUM", "label": "[Total]"},
+        dimensions=[{"name": '"region"', "label": "Area"}],
+        temporal_column='"orderdate"',
+        filters=[{"column": "[status]", "op": "=", "value": "active"}],
+        order_by=[{"column": "Area", "ascending": True}],
+    )
+    with (
+        patch.object(DatasetValidator, "_get_dataset_context", return_value=context),
+        patch.object(ValidationPipeline, "_get_dataset_context", return_value=context),
+        patch.object(
+            ValidationPipeline, "_validate_runtime", return_value=(True, None)
+        ),
+    ):
+        if validate_first:
+            validation = ValidationPipeline.validate_request_with_warnings(
+                {"dataset_id": 7, "config": config.model_dump(exclude_unset=True)}
+            )
+            assert validation.is_valid
+            assert validation.request is not None
+            assert isinstance(validation.request.config, BulletChartConfig)
+            config = validation.request.config
+        form_data = map_config_to_form_data(
+            config, dataset_id=7, temporal_columns={"OrderDate"}
+        )
+    assert form_data["metric"]["column"]["column_name"] == "amount"
+    assert form_data["metric"]["label"] == "[Total]"
+    assert form_data["groupby"] == ["Region"]
+    assert form_data["orderby"] == [["Region", True]]
+    assert [f["subject"] for f in form_data["adhoc_filters"]] == ["Status", "OrderDate"]
+    assert form_data[MCP_DASHBOARD_TIME_FILTER_SUBJECT] == "OrderDate"
+    query = build_query_dicts_from_form_data(form_data, 7, "table")[0]
+    assert query["metrics"] == [form_data["metric"]]
+    assert query["columns"] == ["Region"]
+
+
+def test_bullet_literal_dataset_names_win_over_unquoting() -> None:
+    context = DatasetContext(
+        id=7,
+        table_name="sales",
+        schema=None,
+        database_name="main",
+        available_columns=[{"name": "[Area]"}, {"name": "area"}, {"name": "Total"}],
+        available_metrics=[{"name": "[Total]"}, {"name": "Total"}],
+    )
+    config = BulletChartConfig(
+        metric={"name": "[total]", "saved_metric": True},
+        dimensions=[{"name": "[area]"}],
+    )
+    normalized = DatasetValidator.normalize_column_names(config, 7, context)
+    form_data = map_bullet_config(normalized)
+    assert form_data["metric"] == "[Total]"
+    assert form_data["groupby"] == ["[Area]"]
+
+
+@pytest.mark.parametrize("name", ["REVENUE", "[REVENUE]"])
+def test_bullet_dataset_normalization_rejects_ambiguous_casefold_candidates(
+    name: str,
+) -> None:
     from superset.mcp_service.chart.registry import get
 
     context = DatasetContext(
@@ -804,12 +878,37 @@ def test_bullet_dataset_normalization_rejects_ambiguous_casefold_candidates() ->
     )
     plugin = get("bullet")
     assert plugin is not None
-    config = BulletChartConfig(metric={"name": "REVENUE", "aggregate": "SUM"})
+    config = BulletChartConfig(metric={"name": name, "aggregate": "SUM"})
     with pytest.raises(ValueError, match="'Revenue', 'revenue'"):
         plugin.normalize_column_refs(config, context)
+    with patch.object(DatasetValidator, "_get_dataset_context", return_value=context):
+        error = plugin.post_map_validate(config, {}, dataset_id=7)
+    assert error is not None
+    assert error.error_type == "ambiguous_bullet_reference"
 
 
-def test_bullet_numeric_output_constraint_rejects_text_min() -> None:
+def test_bullet_quoted_metric_with_duplicate_exact_columns_is_ambiguous() -> None:
+    context = DatasetContext(
+        id=7,
+        table_name="sales",
+        schema=None,
+        database_name="main",
+        available_columns=[
+            {"name": "amount", "type": "NUMERIC", "is_numeric": True},
+            {"name": "amount", "type": "VARCHAR"},
+        ],
+        available_metrics=[],
+    )
+    config = BulletChartConfig(metric={"name": "[amount]", "aggregate": "SUM"})
+    with (
+        patch.object(DatasetValidator, "_get_dataset_context", return_value=context),
+        pytest.raises(ValueError, match="ambiguous in dataset metadata"),
+    ):
+        map_config_to_form_data(config, dataset_id=7)
+
+
+@pytest.mark.parametrize("name", ["status", "[status]"])
+def test_bullet_numeric_output_constraint_rejects_text_min(name: str) -> None:
     from superset.mcp_service.chart.registry import get
 
     context = DatasetContext(
@@ -822,11 +921,13 @@ def test_bullet_numeric_output_constraint_rejects_text_min() -> None:
     )
     plugin = get("bullet")
     assert plugin is not None
-    config = BulletChartConfig(metric={"name": "status", "aggregate": "MIN"})
+    config = BulletChartConfig(metric={"name": name, "aggregate": "MIN"})
+    form_data: dict[str, Any] = {}
     with patch.object(DatasetValidator, "_get_dataset_context", return_value=context):
-        error = plugin.post_map_validate(config, {}, dataset_id=7)
+        error = plugin.post_map_validate(config, form_data, dataset_id=7)
     assert error is not None
     assert error.error_type == "non_numeric_bullet_metric"
+    assert not form_data
 
 
 @pytest.mark.parametrize("reverse_metadata", [False, True])
@@ -4028,6 +4129,7 @@ def test_bullet_exact_case_dimensions_survive_normalization_and_query() -> None:
     "ambiguous_config,role",
     [
         ({"dimensions": [{"name": "rEgIoN"}]}, "dimension"),
+        ({"dimensions": [{"name": "[rEgIoN]"}]}, "dimension"),
         (
             {"filters": [{"column": "rEgIoN", "operator": "=", "value": "North"}]},
             "filter column",
