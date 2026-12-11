@@ -1255,10 +1255,9 @@ response should be checked against those totals before switching modes.
   error. Revoked permissions take effect on the next request.
 - Tools in `ALLOWED_UNPROTECTED` (`generate_bug_report`) intentionally run
   without authentication for every caller in both modes.
-- When no authentication source is configured at all (development only),
-  native `tools/list` shows every tool, while `search_tools` returns only tools
-  without a permission requirement. Protected calls are rejected in both modes
-  until a user can be resolved.
+- When no authentication source is configured (development only), native
+  `tools/list` and compatibility-mode `search_tools` return only public tools.
+  Protected calls in either mode require an authenticated user.
 - `call_tool` returns the same result as a direct call, including `isError`,
   validation details, and `structuredContent` when structured output is
   enabled.
