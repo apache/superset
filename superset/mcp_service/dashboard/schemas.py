@@ -4154,3 +4154,193 @@ class DashboardData(BaseModel):
     )
     schema_version: str = Field("1.0", description="Response schema version")
     api_version: str = Field("v1", description="MCP API version")
+
+
+# ---------------------------------------------------------------------------
+# Saved dashboard views (personal named filter selections)
+# ---------------------------------------------------------------------------
+
+
+class DashboardViewInfo(BaseModel):
+    """One of the calling user's saved views of a dashboard."""
+
+    id: str = Field(description="View ID (UUID)")
+    name: str = Field(description="View name")
+    is_default: bool = Field(
+        description="True when the dashboard opens with this view for the user"
+    )
+    filters: str = Field(
+        description="Summary of the saved selections, e.g. 'Region: EMEA'"
+    )
+
+
+class DashboardViewReference(BaseModel):
+    """Identifies a dashboard, and optionally one of the user's views on it."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    dashboard_id: int | str = Field(
+        ...,
+        description="Dashboard ID, UUID or slug",
+        validation_alias=AliasChoices("dashboard_id", "identifier", "id"),
+    )
+
+    @field_validator("dashboard_id", mode="before")
+    @classmethod
+    def reject_bool_dashboard_id(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("dashboard_id must be an integer ID, UUID or slug")
+        return value
+
+
+class ListSavedViewsRequest(DashboardViewReference):
+    """Request schema for list_saved_views."""
+
+
+class ListSavedViewsResponse(BaseModel):
+    """Response schema for list_saved_views."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    views: List[DashboardViewInfo] = Field(
+        default_factory=list, description="The user's views, sorted by name"
+    )
+    max_count: int | None = Field(
+        None, description="How many views a user can keep on one dashboard"
+    )
+    error: str | None = Field(None, description="Error message, if any")
+
+
+class CreateSavedViewRequest(DashboardViewReference):
+    """Request schema for create_saved_view."""
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=250,
+        description="View name, unique per user and dashboard",
+    )
+    permalink_key: str | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "Filter selections to save: an apply_dashboard_filters "
+            "permalink_key (or permalink URL). Omit to save the dashboard's "
+            "default selections."
+        ),
+    )
+    is_default: bool = Field(
+        False, description="Open the dashboard with this view for the user"
+    )
+
+    @field_validator("name")
+    @classmethod
+    def reject_blank_name(cls, value: str) -> str:
+        """Match the REST API's rejection of whitespace-only view names."""
+        if not value.strip():
+            raise ValueError("Name cannot be blank")
+        return value
+
+
+class CreateSavedViewResponse(BaseModel):
+    """Response schema for create_saved_view."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    view: DashboardViewInfo | None = Field(None, description="The saved view")
+    error: str | None = Field(None, description="Error message, if any")
+
+
+class ApplySavedViewRequest(DashboardViewReference):
+    """Request schema for apply_saved_view."""
+
+    view_id: str | None = Field(
+        None, min_length=1, description="View ID from list_saved_views"
+    )
+    view_name: str | None = Field(
+        None,
+        min_length=1,
+        description="View name (case-insensitive), instead of view_id",
+    )
+    include_data: bool = Field(
+        True,
+        description=(
+            "Also return the charts' data with the view applied, as "
+            "get_dashboard_data does"
+        ),
+    )
+    max_charts: int = Field(
+        default=15, ge=1, le=30, description="Charts to fetch data for"
+    )
+    sample_rows: int = Field(
+        default=10, ge=0, le=20, description="Example rows per chart"
+    )
+
+    @model_validator(mode="after")
+    def require_one_view(self) -> "ApplySavedViewRequest":
+        if bool(self.view_id) == bool(self.view_name):
+            raise ValueError("Pass exactly one of view_id or view_name")
+        return self
+
+
+class SkippedViewFilter(BaseModel):
+    """A saved selection that could not be applied."""
+
+    filter_id: str = Field(description="Filter ID")
+    filter_name: str = Field(description="Filter name")
+    reason: Literal["filter_removed", "values_missing"] = Field(
+        description=(
+            "filter_removed: the filter is no longer on the dashboard; "
+            "values_missing: the listed values no longer exist"
+        )
+    )
+    values: List[Any] = Field(default_factory=list, description="Skipped values")
+
+
+class ApplySavedViewResponse(BaseModel):
+    """Response schema for apply_saved_view."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    view: DashboardViewInfo | None = Field(None, description="The applied view")
+    dashboard_url: str | None = Field(
+        None,
+        description="Permalink URL opening the dashboard with the view applied",
+    )
+    permalink_key: str | None = Field(
+        None, description="Permalink key, usable as a base_permalink_key"
+    )
+    skipped: List[SkippedViewFilter] = Field(
+        default_factory=list,
+        description="Saved selections left out; the rest was applied",
+    )
+    data: DashboardData | None = Field(
+        None, description="Chart data with the view applied (include_data)"
+    )
+    error: str | None = Field(None, description="Error message, if any")
+
+
+class SetMyDefaultSavedViewRequest(DashboardViewReference):
+    """Request schema for set_my_default_saved_view."""
+
+    view_id: str | None = Field(
+        None,
+        min_length=1,
+        description="View to open the dashboard with; omit both to clear",
+    )
+    view_name: str | None = Field(
+        None, min_length=1, description="View name, instead of view_id"
+    )
+
+    @model_validator(mode="after")
+    def at_most_one_view(self) -> "SetMyDefaultSavedViewRequest":
+        if self.view_id and self.view_name:
+            raise ValueError("Pass at most one of view_id or view_name")
+        return self
+
+
+class SetMyDefaultSavedViewResponse(BaseModel):
+    """Response schema for set_my_default_saved_view."""
+
+    dashboard_id: int | None = Field(None, description="Dashboard ID")
+    default_view: DashboardViewInfo | None = Field(
+        None, description="The default view, or null when cleared"
+    )
+    error: str | None = Field(None, description="Error message, if any")

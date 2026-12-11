@@ -38,6 +38,7 @@ import dashboardInfo from 'src/dashboard/reducers/dashboardInfo';
 import dashboardState from 'src/dashboard/reducers/dashboardState';
 import dashboardFilters from 'src/dashboard/reducers/dashboardFilters';
 import nativeFilters from 'src/dashboard/reducers/nativeFilters';
+import dashboardSavedViews from 'src/dashboard/reducers/savedViews';
 import dashboardDatasources from 'src/dashboard/reducers/datasources';
 import sliceEntities from 'src/dashboard/reducers/sliceEntities';
 import dashboardLayout from 'src/dashboard/reducers/undoableDashboardLayout';
@@ -155,6 +156,7 @@ const reducers = {
   dashboardFilters,
   dataMask,
   nativeFilters,
+  dashboardSavedViews,
   dashboardState,
   dashboardLayout,
   sliceEntities,

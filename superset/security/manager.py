@@ -4131,6 +4131,18 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         self.create_custom_permissions()
 
+        # Preserve custom-role grants when upgrading the saved-view permission
+        # name. FAB convergence is idempotent; built-in roles are rebuilt below.
+        if self.find_view_menu("DashboardSavedViewRestApi"):
+            self.security_converge(
+                [
+                    view
+                    for view in self.appbuilder.baseviews
+                    if view.class_permission_name == "DashboardSavedView"
+                ],
+                [],
+            )
+
         pvms = [
             pvm for pvm in self._get_all_pvms() if not self._is_legacy_password_pvm(pvm)
         ]

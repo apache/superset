@@ -538,6 +538,8 @@ _SENSITIVE_PARAM_KEYS = frozenset(
         "authorization",
         "cookie",
         "draft_token",
+        "name",
+        "view_name",
     }
 )
 

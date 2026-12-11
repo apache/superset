@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 17:40+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -131,35 +131,35 @@ msgstr ""
 msgid "\"%s\" is now the system default theme"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% calculation"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of column"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of column total"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of grand total"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of parent"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of row total"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "% of total"
 msgstr ""
 
@@ -586,6 +586,14 @@ msgid "%s min ago"
 msgid_plural "%s min ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s no longer exist."
+msgstr ""
+
+#, python-format
+msgid "%s no longer exists."
+msgstr ""
 
 #, python-format
 msgid "%s operator(s)"
@@ -2543,10 +2551,10 @@ msgstr ""
 msgid "Apply filters"
 msgstr ""
 
-msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgid "Apply metrics on"
 msgstr ""
 
-msgid "Apply metrics on"
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
@@ -5193,6 +5201,9 @@ msgstr ""
 msgid "Dashboard data exported to Excel"
 msgstr ""
 
+msgid "Dashboard default"
+msgstr ""
+
 msgid "Dashboard does not exist"
 msgstr ""
 
@@ -5231,6 +5242,9 @@ msgstr ""
 
 #, python-format
 msgid "Dashboard renamed to '%s'"
+msgstr ""
+
+msgid "Dashboard saved view parameters are invalid."
 msgstr ""
 
 msgid "Dashboard scheme"
@@ -5814,6 +5828,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "Delete the other semantic views?"
+msgstr ""
+
+#, python-format
+msgid "Delete the view \"%s\"?"
 msgstr ""
 
 msgid "Delete theme"
@@ -7796,6 +7814,9 @@ msgstr ""
 msgid "Filters by metrics"
 msgstr ""
 
+msgid "Filters changed"
+msgstr ""
+
 msgid "Filters for comparison must have a value"
 msgstr ""
 
@@ -9726,6 +9747,9 @@ msgstr ""
 msgid "Manage filters and customizations to set scoping, descriptions, and limitations. Create new elements for better dashboard insights."
 msgstr ""
 
+msgid "Manage my views"
+msgstr ""
+
 msgid "Mandatory"
 msgstr ""
 
@@ -10349,6 +10373,13 @@ msgstr ""
 msgid "My metric"
 msgstr ""
 
+msgid "My views"
+msgstr ""
+
+#, python-format
+msgid "My views on %s"
+msgstr ""
+
 msgid "N/A"
 msgstr ""
 
@@ -10366,6 +10397,9 @@ msgid "Name"
 msgstr ""
 
 msgid "Name a group of items at this level."
+msgstr ""
+
+msgid "Name cannot be blank."
 msgstr ""
 
 msgid "Name cannot consist of whitespace only."
@@ -10623,6 +10657,9 @@ msgid "No filters are currently added to this dashboard."
 msgstr ""
 
 msgid "No filters or customizations created yet"
+msgstr ""
+
+msgid "No filters selected"
 msgstr ""
 
 msgid "No form settings were maintained"
@@ -11094,6 +11131,9 @@ msgstr ""
 msgid "Only admins can set this field to a user other than themselves"
 msgstr ""
 
+msgid "Only affects you. Shared links still open exactly as sent."
+msgstr ""
+
 msgid "Only applies when \"Label Type\" is not set to a percentage."
 msgstr ""
 
@@ -11200,6 +11240,12 @@ msgstr ""
 msgid "Open query in SQL Lab"
 msgstr ""
 
+msgid "Open the dashboard with this view"
+msgstr ""
+
+msgid "Open this dashboard with this view by default"
+msgstr ""
+
 msgid "Opening value for each period."
 msgstr ""
 
@@ -11256,7 +11302,7 @@ msgstr ""
 msgid "Optional warning about use of this metric"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "Optional. When set together with Low color, Mid color, and High color below, colors diverge from Mid color at this value toward Low color below it and High color above it, instead of a single color fading in and out. For % of column with Column sum, the resolved center must still fall inside the color range; otherwise the rule uses its single color."
 msgstr ""
 
@@ -12183,7 +12229,7 @@ msgstr ""
 msgid "Ranges"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "Ranges as % of target"
 msgstr ""
 
@@ -12482,6 +12528,9 @@ msgstr ""
 
 #, python-format
 msgid "Removed: %s"
+msgstr ""
+
+msgid "Rename"
 msgstr ""
 
 msgid "Rename tab"
@@ -13248,6 +13297,9 @@ msgstr ""
 msgid "Save as new"
 msgstr ""
 
+msgid "Save as new view…"
+msgstr ""
+
 msgid "Save as..."
 msgstr ""
 
@@ -13267,6 +13319,9 @@ msgid "Save chart"
 msgstr ""
 
 msgid "Save color breakpoint values"
+msgstr ""
+
+msgid "Save current filters as a view…"
 msgstr ""
 
 msgid "Save dashboard"
@@ -13302,6 +13357,9 @@ msgstr ""
 msgid "Save this query as a virtual dataset to continue exploring"
 msgstr ""
 
+msgid "Save view"
+msgstr ""
+
 msgid "Saved"
 msgstr ""
 
@@ -13333,6 +13391,16 @@ msgid "Saved semantic selections use a different identity format. Reset the char
 msgstr ""
 
 msgid "Saved semantic selections use an older identity format. Reset and explicitly reselect the metrics and dimensions, then save the chart. Display titles cannot be recovered automatically. For API requests, select current member IDs and supply semantic_selection_version from datasource metadata or MCP list_metrics."
+msgstr ""
+
+msgid "Saved views"
+msgstr ""
+
+msgid "Saved views are only available to signed-in users."
+msgstr ""
+
+#, python-format
+msgid "Saves: %s"
 msgstr ""
 
 msgid "Saving your changes…"
@@ -14135,6 +14203,10 @@ msgid "Service version"
 msgstr ""
 
 #, python-format
+msgid "Set %s as default"
+msgstr ""
+
+#, python-format
 msgid "Set '%s'"
 msgstr ""
 
@@ -14351,6 +14423,9 @@ msgstr ""
 msgid "Show columns subtotal"
 msgstr ""
 
+msgid "Show dashboard default"
+msgstr ""
+
 msgid "Show empty columns"
 msgstr ""
 
@@ -14482,6 +14557,9 @@ msgstr ""
 
 #, python-format
 msgid "Showing %s of %s items"
+msgstr ""
+
+msgid "Showing your default view"
 msgstr ""
 
 msgid "Shows a list of all series available at that point in time"
@@ -14934,6 +15012,9 @@ msgid "Stepped-line graph (also called step chart) is a variation of line chart 
 msgstr ""
 
 msgid "Stop"
+msgstr ""
+
+msgid "Stop opening the dashboard with this view"
 msgstr ""
 
 msgid "Stop query"
@@ -15579,6 +15660,9 @@ msgstr ""
 msgid "The category of source nodes used to assign colors. If a node is associated with more than one category, only the first will be used."
 msgstr ""
 
+msgid "The change could not be saved."
+msgstr ""
+
 msgid "The chart could not be loaded."
 msgstr ""
 
@@ -15681,6 +15765,9 @@ msgstr ""
 msgid "The dashboard you are looking for may have been deleted or moved."
 msgstr ""
 
+msgid "The data mask must be an object keyed by filter ID."
+msgstr ""
+
 msgid "The data source seems to have been deleted"
 msgstr ""
 
@@ -15778,15 +15865,11 @@ msgid "The default catalog that should be used for the connection."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" is not a column of this dataset. "
-"Choose another default datetime column."
+msgid "The default datetime column \"%s\" is not a column of this dataset. Choose another default datetime column."
 msgstr ""
 
 #, python-format
-msgid ""
-"The default datetime column \"%s\" will be removed. Choose another "
-"default datetime column."
+msgid "The default datetime column \"%s\" will be removed. Choose another default datetime column."
 msgstr ""
 
 msgid "The default schema that should be used for the connection."
@@ -15833,6 +15916,9 @@ msgid "The extent of the map on application start. FIT DATA automatically sets t
 msgstr ""
 
 msgid "The feature property to use for point labels"
+msgstr ""
+
+msgid "The filter selections are too large to save as a view."
 msgstr ""
 
 msgid "The filters from the link you opened could not be loaded, so this link shares the default view."
@@ -16179,6 +16265,9 @@ msgstr ""
 msgid "The report will be sent to your email at"
 msgstr ""
 
+msgid "The rest of the view was applied."
+msgstr ""
+
 msgid "The result of this query must be a value capable of numeric interpretation e.g. 1, 1.0, or \"1\" (compatible with Python's float() function)."
 msgstr ""
 
@@ -16215,6 +16304,15 @@ msgstr ""
 
 #, python-format
 msgid "The sample row limit was reached. This %s may contain more rows."
+msgstr ""
+
+msgid "The saved view could not be created."
+msgstr ""
+
+msgid "The saved view could not be deleted."
+msgstr ""
+
+msgid "The saved view could not be updated."
 msgstr ""
 
 #, python-format
@@ -16471,6 +16569,15 @@ msgid "The version of the service"
 msgstr ""
 
 msgid "The view configuration must be a JSON object."
+msgstr ""
+
+msgid "The view could not be applied."
+msgstr ""
+
+msgid "The view could not be saved."
+msgstr ""
+
+msgid "The view could not be updated."
 msgstr ""
 
 msgid "The virtual dataset query could not be safely parsed, so the tables it references cannot be resolved. Qualify tables explicitly and avoid dynamic SQL or statements that change the default schema (e.g. USE, search_path)."
@@ -17613,6 +17720,9 @@ msgid_plural "To request access, reach out to the chart owners: %s."
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "To share one, open it and use Share › Copy link with current filters. Views are never visible to anyone else."
+msgstr ""
+
 msgid "Toggle to show/hide the \"All/Invert\" buttons in the legend."
 msgstr ""
 
@@ -18148,6 +18258,10 @@ msgid "Unsaved dashboard edits"
 msgstr ""
 
 #, python-format
+msgid "Unset %s as default"
+msgstr ""
+
+#, python-format
 msgid "Unsupported clause type: %(clause)s"
 msgstr ""
 
@@ -18214,10 +18328,17 @@ msgstr ""
 msgid "Update"
 msgstr ""
 
+#, python-format
+msgid "Update \"%s\""
+msgstr ""
+
 msgid "Update auto-refresh"
 msgstr ""
 
 msgid "Update chart"
+msgstr ""
+
+msgid "Update view"
 msgstr ""
 
 msgid "Updating chart was stopped"
@@ -18513,11 +18634,11 @@ msgstr ""
 msgid "Value transform"
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "Value: type the exact numbers used for coloring below. % of column is unavailable with Server pagination enabled, since each page would compute a different percentage. Existing percentage rules use the automatic data range while Server pagination is enabled."
 msgstr ""
 
-#, no-python-format
+#, python-format
 msgid "Value: type the exact numbers used for coloring below. % of column: type a percentage of the column maximum or sum selected below, so the rule keeps working as the data changes. Column sum adds the absolute values so positive and negative values do not cancel each other out."
 msgstr ""
 
@@ -18586,6 +18707,9 @@ msgstr ""
 msgid "View in SQL Lab"
 msgstr ""
 
+msgid "View name"
+msgstr ""
+
 msgid "View query"
 msgstr ""
 
@@ -18593,6 +18717,10 @@ msgid "View theme properties"
 msgstr ""
 
 msgid "View version history"
+msgstr ""
+
+#, python-format
+msgid "View: %s"
 msgstr ""
 
 msgid "Viewed"
@@ -18848,6 +18976,9 @@ msgid "What should be shown on the label?"
 msgstr ""
 
 msgid "What should happen if the table already exists"
+msgstr ""
+
+msgid "What the dashboard editor set up"
 msgstr ""
 
 msgid "When `Calculation type` is set to \"Percentage change\", the Y Axis Format is forced to `.1%`"
@@ -19279,6 +19410,12 @@ msgstr ""
 msgid "You"
 msgstr ""
 
+msgid "You already have a view with this name on this dashboard."
+msgstr ""
+
+msgid "You already have a view with this name."
+msgstr ""
+
 #, python-format
 msgid "You are adding tags to %s %ss"
 msgstr ""
@@ -19356,6 +19493,14 @@ msgid "You can enter a value that is not listed."
 msgstr ""
 
 msgid "You can preview the list of dashboards in the chart settings dropdown."
+msgstr ""
+
+#, python-format
+msgid "You can save at most %(limit)s views per user per dashboard. Delete a view to save a new one."
+msgstr ""
+
+#, python-format
+msgid "You can save up to %s views per user per dashboard."
 msgstr ""
 
 msgid "You can't apply cross-filter on this data point."
@@ -19495,6 +19640,9 @@ msgstr ""
 msgid "You have been removed from task: %s"
 msgstr ""
 
+msgid "You have no saved views on this dashboard."
+msgstr ""
+
 msgid "You have removed this filter."
 msgstr ""
 
@@ -19597,6 +19745,9 @@ msgstr ""
 
 #, python-format
 msgid "Your dashboard is too large to save: the serialized layout length is %s but the limit is %s. Reduce the dashboard size (for example, split it into multiple dashboards) or raise the SUPERSET_DASHBOARD_POSITION_DATA_LIMIT config setting."
+msgstr ""
+
+msgid "Your default view"
 msgstr ""
 
 #, python-format
@@ -20750,6 +20901,10 @@ msgstr ""
 msgid "was created"
 msgstr ""
 
+#, python-format
+msgid "was removed from this dashboard after you saved “%s”."
+msgstr ""
+
 msgid "week"
 msgstr ""
 
@@ -20806,4 +20961,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+msgid "★ = opens by default for you. Only you see your views."
 msgstr ""

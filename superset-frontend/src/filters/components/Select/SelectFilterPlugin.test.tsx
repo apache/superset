@@ -21,6 +21,7 @@ import {
   AppSection,
   Behavior,
   ChartProps,
+  NativeFilterType,
   type DataMask,
   type FilterState,
 } from '@superset-ui/core';
@@ -36,6 +37,7 @@ import {
 } from 'spec/helpers/testing-library';
 import { NULL_STRING } from 'src/utils/common';
 import { FilterBarOrientation } from 'src/dashboard/types';
+import { getDataMaskForView } from 'src/dashboard/components/nativeFilters/FilterBar/SavedViews/utils';
 import SelectFilterPlugin from './SelectFilterPlugin';
 import transformProps from './transformProps';
 import {
@@ -3549,4 +3551,66 @@ test('a re-initialization drops a search restored with the dashboard, not just o
       }),
     );
   });
+});
+
+test('a saved view selection wins on load and a parent change restores the dependent filter default', async () => {
+  const savedMask = getDataMaskForView(
+    {
+      'test-filter': {
+        id: 'test-filter',
+        type: NativeFilterType.NativeFilter,
+        name: 'Dependent filter',
+        description: '',
+        scope: { rootPath: ['ROOT_ID'], excluded: [] },
+        filterType: 'filter_select',
+        cascadeParentIds: ['parent-filter'],
+        targets: [],
+        controlValues: {},
+        defaultDataMask: { filterState: { value: ['girl'] } },
+      },
+    },
+    {
+      'test-filter': {
+        filterState: { value: ['boy'] },
+        extraFormData: { filters: [{ col: 'gender', op: 'IN', val: ['boy'] }] },
+      },
+    },
+  )['test-filter'];
+  const setDataMaskMock = jest.fn();
+  const props = buildSelectFilterProps({
+    formData: { multiSelect: false, defaultValue: ['girl'] },
+    filterState: savedMask.filterState,
+    setDataMask: setDataMaskMock,
+  });
+  const { rerender } = render(
+    <SelectFilterPlugin {...props} />,
+    cascadeDefaultReduxState,
+  );
+  await waitFor(() =>
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['boy'] }),
+      }),
+    ),
+  );
+  setDataMaskMock.mockClear();
+
+  // The filter bar stages an unset child mask after its parent changes;
+  // the plugin receives the latch once options for that parent have loaded.
+  rerender(
+    <SelectFilterPlugin
+      {...props}
+      filterState={{ value: undefined }}
+      data={[{ gender: 'girl' }]}
+      cascadeReinitPending={1}
+      cascadeReinitTrigger={1}
+    />,
+  );
+  await waitFor(() =>
+    expect(setDataMaskMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filterState: expect.objectContaining({ value: ['girl'] }),
+      }),
+    ),
+  );
 });

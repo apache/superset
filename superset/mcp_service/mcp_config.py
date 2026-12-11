@@ -449,6 +449,11 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "get_canvas_draft",
         "update_canvas",
         "apply_dashboard_filters",
+        "apply_saved_view",
+        # Per-user saved views change with every save.
+        "list_saved_views",
+        "create_saved_view",
+        "set_my_default_saved_view",
         "create_dataset",
         "create_dataset_column",
         "create_dataset_metric",

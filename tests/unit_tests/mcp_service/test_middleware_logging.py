@@ -1557,3 +1557,40 @@ async def test_logging_clears_guest_principal(
         assert _mcp_guest_var.get() is None
     finally:
         _mcp_guest_var.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("proxy", [False, True])
+async def test_saved_view_names_are_redacted_from_audit_params(proxy: bool) -> None:
+    """Direct and discovery-proxy calls must not persist personal view names."""
+    request = {
+        "dashboard_id": 3,
+        "name": "Private selection",
+        "view_name": "Personal default",
+    }
+    params: dict[str, Any] = {"request": request}
+    if proxy:
+        params = {"name": "create_saved_view", "arguments": params}
+    context = _make_context(
+        name="call_tool" if proxy else "create_saved_view", params=params
+    )
+    with (
+        patch("superset.mcp_service.middleware.event_logger") as event_logger,
+        patch("superset.mcp_service.middleware.get_user_id", return_value=42),
+    ):
+        await LoggingMiddleware().on_call_tool(
+            context, AsyncMock(return_value="tool_result")
+        )
+    payload = event_logger.log.call_args.kwargs["curated_payload"]
+    logged = payload["params"]
+    if proxy:
+        assert payload["mcp_tool"] == "create_saved_view"
+        logged = logged["arguments"]
+    assert logged["request"] == {
+        "dashboard_id": 3,
+        "name": "[REDACTED]",
+        "view_name": "[REDACTED]",
+    }
+    assert "Private selection" not in str(payload)
+    assert "Personal default" not in str(payload)
+    assert request["name"] == "Private selection"

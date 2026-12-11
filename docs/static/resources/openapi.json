@@ -5503,6 +5503,132 @@
         },
         "type": "object"
       },
+      "DashboardSavedViewPostSchema": {
+        "properties": {
+          "data_mask": {
+            "additionalProperties": {
+              "type": "object"
+            },
+            "description": "Native filter selections keyed by filter ID, in the dashboard's data mask shape ({extraFormData, filterState, ownState}). Entries for unknown filters, cross filters and chart customizations are ignored.",
+            "type": "object"
+          },
+          "is_default": {
+            "default": false,
+            "description": "Open the dashboard with this view for the current user",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The view name, unique per user and dashboard",
+            "maxLength": 250,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data_mask",
+          "name"
+        ],
+        "type": "object"
+      },
+      "DashboardSavedViewPutSchema": {
+        "properties": {
+          "data_mask": {
+            "additionalProperties": {
+              "type": "object"
+            },
+            "description": "Native filter selections keyed by filter ID, in the dashboard's data mask shape ({extraFormData, filterState, ownState}). Entries for unknown filters, cross filters and chart customizations are ignored.",
+            "type": "object"
+          },
+          "is_default": {
+            "description": "Open the dashboard with this view for the current user",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The view name, unique per user and dashboard",
+            "maxLength": 250,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DashboardSavedViewResolvedSchema": {
+        "properties": {
+          "data_mask": {
+            "description": "The selections to apply: the view's selections without the skipped filters and values",
+            "type": "object"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardSavedViewSkippedFilterSchema"
+            },
+            "type": "array"
+          },
+          "view": {
+            "$ref": "#/components/schemas/DashboardSavedViewResponseSchema"
+          }
+        },
+        "type": "object"
+      },
+      "DashboardSavedViewResponseSchema": {
+        "properties": {
+          "changed_on": {
+            "description": "Last change",
+            "format": "date-time",
+            "type": "string"
+          },
+          "data_mask": {
+            "description": "The saved native filter selections",
+            "type": "object"
+          },
+          "filter_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Each saved filter's name when the view was saved",
+            "type": "object"
+          },
+          "id": {
+            "description": "The view UUID",
+            "type": "string"
+          },
+          "is_default": {
+            "description": "Open the dashboard with this view for the current user",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The view name, unique per user and dashboard",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DashboardSavedViewSkippedFilterSchema": {
+        "properties": {
+          "filter_id": {
+            "type": "string"
+          },
+          "filter_name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "filter_removed: the filter is no longer on the dashboard. values_missing: some saved values no longer exist.",
+            "enum": [
+              "filter_removed",
+              "values_missing"
+            ],
+            "type": "string"
+          },
+          "values": {
+            "description": "The values that were skipped",
+            "items": {},
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "DashboardScreenshotPostSchema": {
         "properties": {
           "activeTabs": {
@@ -23087,6 +23213,348 @@
         ],
         "tags": [
           "Dashboards"
+        ]
+      }
+    },
+    "/api/v1/dashboard/{id_or_slug}/saved_views/": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The dashboard ID or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "max_count": {
+                      "description": "How many views a user can keep per dashboard",
+                      "type": "integer"
+                    },
+                    "result": {
+                      "items": {
+                        "$ref": "#/components/schemas/DashboardSavedViewResponseSchema"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The user's views, sorted by name"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "List the current user's saved views of a dashboard",
+        "tags": [
+          "Dashboard Saved Views"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "description": "The dashboard ID or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardSavedViewPostSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/DashboardSavedViewResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The view was saved"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Save filter selections as a view of a dashboard",
+        "tags": [
+          "Dashboard Saved Views"
+        ]
+      }
+    },
+    "/api/v1/dashboard/{id_or_slug}/saved_views/{view_id}": {
+      "delete": {
+        "parameters": [
+          {
+            "description": "The dashboard ID or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The view was deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Delete one of the current user's saved views",
+        "tags": [
+          "Dashboard Saved Views"
+        ]
+      },
+      "put": {
+        "parameters": [
+          {
+            "description": "The dashboard ID or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardSavedViewPutSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/DashboardSavedViewResponseSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The view was updated"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Update one of the current user's saved views",
+        "tags": [
+          "Dashboard Saved Views"
+        ]
+      }
+    },
+    "/api/v1/dashboard/{id_or_slug}/saved_views/{view_id}/resolved": {
+      "get": {
+        "description": "Selections of filters removed from the dashboard are skipped, and select filter values that no longer exist are dropped. The skipped entries name what was left out; nothing is replaced.",
+        "parameters": [
+          {
+            "description": "The dashboard ID or slug",
+            "in": "path",
+            "name": "id_or_slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Re-read a filter column once when a saved value is missing from its cached values. Set it for an explicit apply, not for the check of the default view on dashboard load.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "$ref": "#/components/schemas/DashboardSavedViewResolvedSchema"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The selections to apply"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Get a saved view's selections as they apply to the dashboard now",
+        "tags": [
+          "Dashboard Saved Views"
         ]
       }
     },

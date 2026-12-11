@@ -1,0 +1,72 @@
+---
+title: Saved Dashboard Views
+hide_title: true
+sidebar_position: 8
+version: 1
+---
+
+# Saved Dashboard Views
+
+A saved view keeps your native filter selections on a dashboard under a name,
+so you can get back to "your" numbers in one click, or open the dashboard
+that way every time. Views are personal: nobody else sees them, and they never
+change the dashboard for anyone else.
+
+## Saving and switching views
+
+- Set the filters, then use **Save view** in the **View** picker at the top of
+  a vertical filter bar, or the menu to the right of **Apply** in a horizontal
+  filter bar. Give the view a name and, optionally, tick **Open this dashboard
+  with this view by default**.
+- When the applied filters differ from the view you are on, the picker shows a
+  dot and offers **Update "name"** and **Save as new view…**.
+- Pick a view, or **Dashboard default**, to apply it at once.
+- **Manage my views** renames and deletes views and changes your default (★).
+
+A view stores filter selections only. Charts run with current data and with
+your own permissions and row level security each time a view is applied.
+
+## Which filters a dashboard opens with
+
+| You open… | You see |
+| --- | --- |
+| The dashboard from the list, a bookmark, or a plain link | Your default view, if you have one, with a bar to go back to the dashboard default |
+| A shared filter link (permalink) or a URL with filter state | Exactly what the link holds; your default is not applied |
+| A report, alert or thumbnail | The report's own settings, never a personal view |
+
+The view list is requested while the dashboard loads and never holds it up.
+When the list arrives first, the dashboard opens with your default view's
+stored selections; otherwise it opens as usual and switches to your default
+as soon as the list arrives, unless you changed a filter or picked a view in
+the meantime. Datasource validation runs in the background; a warning may
+appear afterward if selections are skipped. A later filter change or view
+choice is never replaced by this background check.
+
+Deleting the active view returns the applied filters to **Dashboard default**.
+Deleting another view leaves your applied filters unchanged. Deleting your
+**My default** view also clears that preference. The preference is stored
+separately from saved views, with one pointer per user per dashboard; changing
+it does not modify the view's stored selections.
+
+## When the dashboard changes
+
+Filters are matched by their internal ID, so renaming a filter keeps your view
+working. If a filter in a view was removed, or a saved value no longer exists,
+the rest of the view is applied and a warning names what was skipped, with
+**Update view** to save the view as it is now. If none of a filter’s saved
+values remain, that filter is cleared; the dashboard’s default is not
+substituted for the missing values.
+
+:::note
+
+Saved views are gated by the `DASHBOARD_SAVED_VIEWS` feature flag. They are
+shown only to users with both `can_read` and `can_write` on
+`DashboardSavedView`. They are not available to anonymous users or on embedded
+dashboards, are removed when their dashboard is purged or their user is deleted, and are not part of
+dashboard export and import. The cap is
+`DASHBOARD_SAVED_VIEWS_MAX_PER_USER` (25 by default), per user per dashboard.
+
+:::
+
+Turning the feature flag off keeps saved views and default preferences in the
+metadata database. Downgrading the saved-view migration drops both tables.

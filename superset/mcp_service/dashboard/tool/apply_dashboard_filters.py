@@ -278,7 +278,12 @@ def _filter_bar_dataset(
 
 
 def _column_values(
-    dataset: "SqlaTable", column: str, search: str | None = None
+    dataset: "SqlaTable",
+    column: str,
+    search: str | None = None,
+    *,
+    expected: Sequence[FilterSelectValue] = (),
+    force: bool = False,
 ) -> tuple[list[Any], bool]:
     """Return ``column``'s distinct values and whether that list is complete.
 
@@ -291,31 +296,40 @@ def _column_values(
     and timeout), so a heavy virtual dataset is not re-queried per filter or
     per tool call, and the UI and this tool warm each other. The key is
     partitioned by the effective RLS, so entries are not shared across users
-    with different row-level security; the caller authorizes the dataset
-    before this runs. Searches are cached too, under the API's short
-    search-term timeout.
+    with different row-level security or OAuth2 identities; the caller
+    authorizes the dataset before this runs. Searches are cached too, under
+    the API's short search-term timeout.
     """
-    from superset.datasource.api import get_cached_column_values
+    from superset.datasource.api import as_json_values, get_cached_column_values
 
     limit = apply_max_row_limit(current_app.config["FILTER_SELECT_ROW_LIMIT"])
     if limit <= 0:
         raise ValueError("Column-value validation requires a positive row limit")
-    values, _ = get_cached_column_values(
+    values, cache_hit = get_cached_column_values(
         dataset,
         column_name=column,
         limit=limit,
         denormalize_column=not dataset.normalize_columns,
         search=search or None,
+        force=force,
     )
     # Match the JSON scalar options the column-values API sends to the UI,
     # rather than returning driver-specific date/decimal/numpy objects to the
     # response schema or using their differing Python display labels.
-    candidates = json.loads(json.dumps(values))
+    candidates = as_json_values(values)
     if any(
         v is not None and not isinstance(v, (str, int, float, bool)) for v in candidates
     ):
         raise NotImplementedError("Structured column values are not scalar selections")
-    return candidates, len(values) < limit
+    complete = len(values) < limit
+    if (
+        not force
+        and cache_hit
+        and complete
+        and any(_match_value(value, candidates) is _NOT_FOUND for value in expected)
+    ):
+        return _column_values(dataset, column, search, expected=expected, force=True)
+    return candidates, complete
 
 
 def _normalize_value(value: FilterSelectValue) -> str:
@@ -512,7 +526,7 @@ def _search_value(
                 return value, []
             # Count failed attempts too, and reuse their unchecked result.
             cache[key] = ([], False)
-            cache[key] = _column_values(dataset, column, search=term)
+            cache[key] = _column_values(dataset, column, search=term, expected=[value])
         searched, complete = cache[key]
     except Exception:  # noqa: BLE001 pylint: disable=broad-except
         logger.warning(
@@ -562,7 +576,7 @@ def _verify_select_values(
             return values
         # The column-values API gates on the same check before reading values.
         dataset.raise_for_access()
-        candidates, complete = _column_values(dataset, column)
+        candidates, complete = _column_values(dataset, column, expected=values)
     except SupersetSecurityException:
         return values
     except Exception:  # noqa: BLE001 pylint: disable=broad-except

@@ -1309,6 +1309,30 @@ def test_definition_changes_are_refused_under_scope(tool_name: str) -> None:
         _rewrite(tool_name, {"anything": True})
 
 
+@pytest.mark.parametrize("include_data", [True, None])
+def test_saved_view_rows_are_refused_under_scope(include_data: bool | None) -> None:
+    """A saved view cannot replace the active scope's row constraints."""
+    request: dict[str, Any] = {"dashboard_id": DASHBOARD_ID, "view_name": "Saved"}
+    if include_data is not None:
+        request["include_data"] = include_data
+    with (
+        scope_header(encode(CHART_SCOPE)),
+        pytest.raises(MCPDashboardScopeError, match="include_data=false"),
+    ):
+        _rewrite("apply_saved_view", request)
+
+
+def test_saved_view_permalink_is_allowed_under_scope() -> None:
+    """Returning a link without chart rows does not replace scoped data."""
+    request = {
+        "dashboard_id": DASHBOARD_ID,
+        "view_name": "Saved",
+        "include_data": False,
+    }
+    with scope_header(encode(CHART_SCOPE)):
+        assert _rewrite("apply_saved_view", request) is request
+
+
 def test_definition_changes_are_allowed_without_a_scope() -> None:
     with scope_header():
         request = {"dataset_id": 3}
