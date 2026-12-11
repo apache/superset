@@ -20,6 +20,15 @@ name: Auto-approve Dependabot patch bumps
 on:
   pull_request:
     types: [opened, synchronize]
+    # Every manifest an ecosystem in .github/dependabot.yml updates. The
+    # job-level `if:` still limits the job to Dependabot.
+    paths:
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "pyproject.toml"
+      - "requirements/**"
+      - ".github/workflows/**"
+      - ".github/actions/**"
 
 # Cancel a superseded run if Dependabot pushes to the same PR again before
 # the previous run finished (matches the pattern used elsewhere in
