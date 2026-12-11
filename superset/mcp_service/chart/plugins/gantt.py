@@ -120,28 +120,31 @@ class GanttChartPlugin(BaseChartPlugin):
             return None
 
         non_temporal: list[str] = []
-        for ref in (config.start_time, config.end_time):
-            try:
-                resolved_name = resolve_dataset_reference(
-                    ref.name or "",
-                    (column["name"] for column in dataset_context.available_columns),
-                    "physical column",
-                )
-            except AmbiguousDatasetReferenceError as ex:
-                return DatasetValidator._build_ambiguous_reference_error(ex)
-            column = next(
-                (
-                    column
-                    for column in dataset_context.available_columns
-                    if column["name"] == resolved_name
-                ),
-                None,
+        updates: dict[str, Any] = {}
+        for field, ref in (
+            ("start_time", config.start_time),
+            ("end_time", config.end_time),
+        ):
+            name = ref.name or ""
+            column, matches = DatasetValidator._resolve_column_entry(
+                name, dataset_context.available_columns
             )
+            if matches:
+                return DatasetValidator._build_ambiguous_reference_error(
+                    AmbiguousDatasetReferenceError(name, matches, "physical column")
+                )
             # Existence validation owns missing columns; avoid double-reporting.
             if column is not None and not column.get("is_temporal", False):
-                non_temporal.append(ref.name or "")
+                non_temporal.append(name)
+            elif column is not None and column["name"] != name:
+                updates[field] = ref.model_copy(update={"name": column["name"]})
+                if config.temporal_column == name:
+                    updates["temporal_column"] = column["name"]
 
         if not non_temporal:
+            if updates:
+                # Map the generated dashboard time filter with the same physical name.
+                form_data.update(map_gantt_config(config.model_copy(update=updates)))
             return None
         temporal_columns = sorted(
             column["name"]
