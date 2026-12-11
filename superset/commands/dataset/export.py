@@ -40,6 +40,17 @@ logger = logging.getLogger(__name__)
 JSON_KEYS = {"params", "template_params", "extra"}
 
 
+def add_rls_filter_names(payload: dict[str, Any], model: SqlaTable) -> None:
+    """
+    Name the row level security rules linked to the dataset in its export.
+
+    By name, because rule ids differ between instances; the rules themselves
+    are not exported. Left out when there are none.
+    """
+    if rls_filters := sorted(f.name for f in model.row_level_security_filters):
+        payload["rls_filters"] = rls_filters
+
+
 def _omit_default_partition_fields(payload: dict[str, Any]) -> None:
     """
     Leave the partition mapping fields out while they hold their defaults.
@@ -142,6 +153,8 @@ class ExportDatasetsCommand(ExportModelsCommand):
 
         # Always set cache_timeout from the property to ensure correct value
         payload["cache_timeout"] = model.cache_timeout
+
+        add_rls_filter_names(payload, model)
 
         # SQLAlchemy returns column names as quoted_name objects which PyYAML cannot
         # serialize. Convert all keys to regular strings to fix YAML serialization.

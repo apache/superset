@@ -1,0 +1,492 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Export and import of the RLS rules linked to a dataset, by rule name."""
+
+# pylint: disable=import-outside-toplevel, unused-argument, redefined-outer-name
+
+from __future__ import annotations
+
+import copy
+import uuid
+from datetime import datetime
+from typing import Any
+
+import pytest
+import yaml
+from flask_appbuilder.security.sqla.models import Role, User
+from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
+
+from superset import db, security_manager
+from superset.commands.database.export import ExportDatabasesCommand
+from superset.commands.dataset.export import ExportDatasetsCommand
+from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
+from superset.commands.dataset.importers.v1.utils import import_dataset
+from superset.commands.exceptions import ForbiddenError, ImportRefusedError
+from superset.commands.security.exceptions import RLSDatasourceForbiddenError
+from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
+from superset.daos.security import RLSDAO
+from superset.datasets.schemas import ImportV1DatasetSchema
+from superset.models.core import Database
+from superset.subjects.models import Subject
+from superset.subjects.types import SubjectType
+from superset.utils.core import override_user, RowLevelSecurityFilterType
+from tests.integration_tests.fixtures.importexport import (
+    database_config,
+    dataset_config as bundle_dataset_config,
+    dataset_metadata_config,
+)
+
+UTILS = "superset.commands.dataset.importers.v1.utils"
+
+
+@pytest.fixture
+def database(mocker: MockerFixture, session: Session) -> Database:
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch.object(security_manager, "raise_for_access")
+    mocker.patch.object(security_manager, "can_access_datasource", return_value=True)
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    return database
+
+
+@pytest.fixture
+def subject(database: Database) -> Subject:
+    role = Role(name="tenant_one")
+    subject = Subject(label="tenant_one", type=SubjectType.ROLE, role=role)
+    db.session.add_all([role, subject])
+    db.session.flush()
+    return subject
+
+
+def add_rule(
+    name: str,
+    *tables: SqlaTable,
+    subjects: list[Subject] | None = None,
+    filter_type: RowLevelSecurityFilterType = RowLevelSecurityFilterType.REGULAR,
+    group_key: str | None = None,
+    clause: str = "tenant_id = 1",
+) -> RowLevelSecurityFilter:
+    if subjects is None and filter_type == RowLevelSecurityFilterType.REGULAR:
+        # A Regular rule applies only to its subjects; give it one by default.
+        subjects = [Subject(label=f"{name}_role", type=SubjectType.ROLE)]
+    rule = RowLevelSecurityFilter(
+        name=name,
+        filter_type=filter_type,
+        clause=clause,
+        group_key=group_key,
+        tables=list(tables),
+        subjects=subjects or [],
+    )
+    db.session.add(rule)
+    db.session.flush()
+    return rule
+
+
+def add_dataset(database: Database, table_name: str) -> SqlaTable:
+    dataset = SqlaTable(table_name=table_name, database=database, uuid=uuid.uuid4())
+    db.session.add(dataset)
+    db.session.flush()
+    return dataset
+
+
+def dataset_config(database: Database, **extra: Any) -> dict[str, Any]:
+    return {
+        "table_name": "orders",
+        "uuid": str(uuid.uuid4()),
+        "version": "1.0.0",
+        "database_uuid": str(database.uuid),
+        "database_id": database.id,
+        "columns": [],
+        "metrics": [],
+        **extra,
+    }
+
+
+def deny_rls_write(mocker: MockerFixture) -> None:
+    mocker.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda perm, view: view != "Row Level Security",
+    )
+
+
+def deny_datasource(mocker: MockerFixture, table_name: str) -> None:
+    mocker.patch.object(
+        security_manager,
+        "can_access_datasource",
+        side_effect=lambda datasource: datasource.table_name != table_name,
+    )
+
+
+def linked_names(rule: RowLevelSecurityFilter) -> list[str]:
+    """The rule's datasets, archived ones included, from the association table."""
+    return sorted(table.table_name for table in RLSDAO.get_tables(rule))
+
+
+def test_export_names_the_linked_rules(database: Database) -> None:
+    dataset = add_dataset(database, "orders")
+    add_rule("TENANT_RLS", dataset)
+    add_rule("REGION_RLS", dataset)
+    add_rule("OTHER_RLS")
+
+    content = yaml.safe_load(ExportDatasetsCommand._file_content(dataset))
+
+    assert content["rls_filters"] == ["REGION_RLS", "TENANT_RLS"]
+
+
+def test_database_export_names_the_linked_rules(database: Database) -> None:
+    linked = add_dataset(database, "orders")
+    add_dataset(database, "customers")
+    add_rule("TENANT_RLS", linked)
+    db.session.expire(database, ["tables"])
+
+    contents = {
+        path: yaml.safe_load(content())
+        for path, content in ExportDatabasesCommand._export(database)
+        if path.startswith("datasets/")
+    }
+
+    by_name = {content["table_name"]: content for content in contents.values()}
+    assert by_name["orders"]["rls_filters"] == ["TENANT_RLS"]
+    assert "rls_filters" not in by_name["customers"]
+
+
+def test_export_without_rules_has_no_field(database: Database) -> None:
+    content = yaml.safe_load(
+        ExportDatasetsCommand._file_content(add_dataset(database, "orders"))
+    )
+
+    assert "rls_filters" not in content
+
+
+def test_round_trip_keeps_the_link_and_the_rule_applies(
+    database: Database, subject: Subject, mocker: MockerFixture
+) -> None:
+    dataset = add_dataset(database, "orders")
+    rule = add_rule("TENANT_RLS", dataset, subjects=[subject])
+    content = yaml.safe_load(ExportDatasetsCommand._file_content(dataset))
+
+    # Another instance: the rule exists there (created by hand), unlinked.
+    rule.tables = []
+    db.session.delete(dataset)
+    db.session.flush()
+
+    config = ImportV1DatasetSchema().load(content)
+    config["database_id"] = database.id
+    imported = import_dataset(config)
+    db.session.flush()
+
+    assert imported.id is not None
+    assert rule.tables == [imported]
+    assert imported.row_level_security_filters == [rule]
+
+    # The rule applies to a user it names, which a Regular rule without subjects
+    # would not.
+    mocker.patch(
+        "superset.subjects.utils.get_current_user_subject_ids",
+        return_value=[subject.id],
+    )
+    with override_user(User(username="tenant_one_user", roles=[subject.role])):
+        clauses = [str(clause) for clause in imported.get_sqla_row_level_filters()]
+    assert clauses == ["(tenant_id = 1)"]
+
+
+def test_missing_rule_is_refused(database: Database) -> None:
+    config = dataset_config(database, rls_filters=["TENANT_RLS", "MISSING_RLS"])
+    add_rule("TENANT_RLS")
+
+    with pytest.raises(ImportRefusedError, match="do not exist on this instance: "):
+        import_dataset(config)
+
+
+def test_missing_rule_message_explains_the_fresh_instance_order(
+    database: Database,
+) -> None:
+    with pytest.raises(ImportRefusedError) as excinfo:
+        import_dataset(dataset_config(database, rls_filters=["MISSING_RLS"]))
+
+    assert excinfo.value.status == 400
+    assert "MISSING_RLS" in excinfo.value.message
+    assert "placeholder virtual dataset (`SELECT 1` works)" in excinfo.value.message
+
+
+def test_names_differing_only_in_case_are_reported(
+    database: Database, mocker: MockerFixture
+) -> None:
+    # What a case-insensitive collation (MySQL) returns for the lookup.
+    similar = RowLevelSecurityFilter(name="tenant_rls")
+    query = mocker.patch.object(db.session, "query")
+    query.return_value.filter.return_value.all.return_value = [similar]
+
+    with pytest.raises(ImportRefusedError) as excinfo:
+        import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    assert "do not exist on this instance: TENANT_RLS" in excinfo.value.message
+    assert "differ only in case exist: tenant_rls" in excinfo.value.message
+
+
+def test_reimport_keeps_other_links_without_duplicates(database: Database) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("TENANT_RLS", other)
+    config = dataset_config(database, rls_filters=["TENANT_RLS"])
+
+    first = import_dataset(dict(config))
+    second = import_dataset(dict(config), overwrite=True)
+    db.session.flush()
+
+    assert first.id == second.id
+    assert linked_names(rule) == ["customers", "orders"]
+    assert db.session.query(RowLevelSecurityFilter).count() == 1
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_already_linked_needs_no_rls_write_permission(
+    database: Database, mocker: MockerFixture, overwrite: bool
+) -> None:
+    existing = add_dataset(database, "orders")
+    rule = add_rule("TENANT_RLS", existing)
+    deny_rls_write(mocker)
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS"]
+    )
+
+    assert import_dataset(config, overwrite=overwrite) is existing
+    assert linked_names(rule) == ["orders"]
+
+
+def test_new_link_requires_rls_write_permission_before_the_import(
+    database: Database, mocker: MockerFixture
+) -> None:
+    add_rule("TENANT_RLS")
+    deny_rls_write(mocker)
+    import_ = mocker.patch(f"{UTILS}._import_dataset")
+
+    with pytest.raises(ForbiddenError, match="can_write on Row Level Security"):
+        import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    # Refused before this dataset is imported, so it loads no data outside the
+    # metadata transaction.
+    import_.assert_not_called()
+
+
+def test_only_missing_links_need_rls_write_permission(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("TENANT_RLS", existing)
+    region = add_rule("REGION_RLS")
+    deny_rls_write(mocker)
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS", "REGION_RLS"]
+    )
+
+    with pytest.raises(ForbiddenError, match="'REGION_RLS'"):
+        import_dataset(config)
+
+    assert region.tables == []
+
+
+def test_linking_an_existing_dataset_requires_access_to_it(
+    database: Database, mocker: MockerFixture
+) -> None:
+    existing = add_dataset(database, "orders")
+    rule = add_rule("TENANT_RLS")
+    deny_datasource(mocker, "orders")
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS"]
+    )
+
+    with pytest.raises(RLSDatasourceForbiddenError):
+        import_dataset(config)
+
+    assert rule.tables == []
+
+
+def test_linking_requires_access_to_the_rule_tables_before_the_import(
+    database: Database, mocker: MockerFixture
+) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("TENANT_RLS", other)
+    deny_datasource(mocker, "customers")
+    import_ = mocker.patch(f"{UTILS}._import_dataset")
+
+    with pytest.raises(RLSDatasourceForbiddenError):
+        import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    import_.assert_not_called()
+    assert linked_names(rule) == ["customers"]
+
+
+def test_trusted_imports_skip_the_access_checks(
+    database: Database, mocker: MockerFixture
+) -> None:
+    other = add_dataset(database, "customers")
+    rule = add_rule("TENANT_RLS", other)
+    deny_rls_write(mocker)
+    deny_datasource(mocker, "customers")
+
+    import_dataset(
+        dataset_config(database, rls_filters=["TENANT_RLS"]), ignore_permissions=True
+    )
+
+    assert linked_names(rule) == ["customers", "orders"]
+
+
+def test_regular_rule_without_subjects_is_refused(database: Database) -> None:
+    rule = add_rule("TENANT_RLS", subjects=[])
+
+    with pytest.raises(ImportRefusedError, match="Regular rule without subjects"):
+        import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    assert rule.tables == []
+
+
+def test_base_rule_without_subjects_is_linked(database: Database) -> None:
+    rule = add_rule("TENANT_RLS", filter_type=RowLevelSecurityFilterType.BASE)
+
+    dataset = import_dataset(dataset_config(database, rls_filters=["TENANT_RLS"]))
+
+    assert rule.tables == [dataset]
+
+
+def test_rule_in_a_group_the_dataset_has_but_bundle_does_not_name_is_refused(
+    database: Database,
+) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("REGION_A", existing, group_key="region")
+    region_b = add_rule("REGION_B", group_key="region")
+    config = dataset_config(database, uuid=str(existing.uuid), rls_filters=["REGION_B"])
+
+    with pytest.raises(ImportRefusedError, match="group 'region': REGION_A"):
+        import_dataset(config)
+
+    assert region_b.tables == []
+
+
+def test_rules_of_one_group_named_together_are_linked(database: Database) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("REGION_A", existing, group_key="region")
+    region_b = add_rule("REGION_B", group_key="region")
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["REGION_A", "REGION_B"]
+    )
+
+    import_dataset(config)
+
+    assert region_b.tables == [existing]
+
+
+def test_rules_of_other_groups_do_not_block_the_link(database: Database) -> None:
+    existing = add_dataset(database, "orders")
+    add_rule("REGION_A", existing, group_key="region")
+    add_rule("UNGROUPED", existing)
+    tenant = add_rule("TENANT_RLS", group_key="tenant")
+    config = dataset_config(
+        database, uuid=str(existing.uuid), rls_filters=["TENANT_RLS"]
+    )
+
+    import_dataset(config)
+
+    assert tenant.tables == [existing]
+
+
+def test_bundle_without_rules_still_imports(database: Database) -> None:
+    config = ImportV1DatasetSchema().load(
+        {k: v for k, v in dataset_config(database).items() if k != "database_id"}
+    )
+    config["database_id"] = database.id
+
+    dataset = import_dataset(config)
+
+    assert dataset.table_name == "orders"
+    assert dataset.row_level_security_filters == []
+
+
+# Command-level tests: the bundle loop, the shared session and the rollback.
+
+
+def bundle(*datasets: dict[str, Any]) -> dict[str, str]:
+    contents = {
+        "metadata.yaml": yaml.safe_dump(dataset_metadata_config),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+    }
+    for config in datasets:
+        contents[f"datasets/{config['table_name']}.yaml"] = yaml.safe_dump(config)
+    return contents
+
+
+def bundle_dataset(table_name: str, **extra: Any) -> dict[str, Any]:
+    return {
+        **copy.deepcopy(bundle_dataset_config),
+        "table_name": table_name,
+        "uuid": str(uuid.uuid4()),
+        **extra,
+    }
+
+
+def imported_dataset(table_name: str) -> SqlaTable:
+    return db.session.query(SqlaTable).filter_by(table_name=table_name).one()
+
+
+def test_bundle_restores_a_linked_soft_deleted_dataset(database: Database) -> None:
+    first = bundle_dataset("first")
+    second = bundle_dataset("second")
+    ImportDatasetsCommand(bundle(first, second)).run()
+    first["rls_filters"] = second["rls_filters"] = ["TENANT_RLS"]
+    rule = add_rule("TENANT_RLS", imported_dataset("first"), imported_dataset("second"))
+    imported_dataset("second").deleted_at = datetime.now()
+    db.session.flush()
+    db.session.expire_all()
+
+    ImportDatasetsCommand(bundle(first, second), overwrite=True).run()
+
+    assert imported_dataset("second").deleted_at is None
+    assert linked_names(rule) == ["first", "second"]
+
+
+def test_bundle_reimport_without_rls_write_permission(
+    database: Database, mocker: MockerFixture
+) -> None:
+    config = bundle_dataset("orders", rls_filters=["TENANT_RLS"])
+    rule = add_rule("TENANT_RLS")
+    ImportDatasetsCommand(bundle(config)).run()
+    assert linked_names(rule) == ["orders"]
+
+    # A user without RLS write permission (e.g. Alpha) re-imports the export.
+    deny_rls_write(mocker)
+    ImportDatasetsCommand(bundle(config), overwrite=True).run()
+
+    assert linked_names(rule) == ["orders"]
+
+
+def test_bundle_rolls_back_when_a_later_dataset_is_refused(
+    database: Database,
+) -> None:
+    rule = add_rule("TENANT_RLS")
+    first = bundle_dataset("first", rls_filters=["TENANT_RLS"])
+    second = bundle_dataset("second", rls_filters=["MISSING_RLS"])
+
+    with pytest.raises(ImportRefusedError, match="MISSING_RLS"):
+        ImportDatasetsCommand(bundle(first, second)).run()
+
+    # The metadata and the RLS links roll back. Data an earlier dataset loaded
+    # into a database other than the metadata database would not.
+    assert db.session.query(SqlaTable).filter_by(table_name="first").count() == 0
+    assert RLSDAO.get_tables(rule) == []

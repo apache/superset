@@ -43,13 +43,18 @@ from superset.commands.dataset.exceptions import (
     MultiCatalogDisabledValidationError,
     TEMPLATE_RENDER_ERRORS,
 )
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    ForbiddenError,
+    ImportFailedError,
+    ImportRefusedError,
+)
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.commands.importers.v1.utils import (
     find_existing_by_import_identity,
     find_existing_for_import,
 )
-from superset.connectors.sqla.models import SqlaTable
+from superset.commands.security.utils import raise_for_datasource_access
+from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
     is_unfinished,
@@ -58,6 +63,7 @@ from superset.connectors.sqla.partition_mapping import (
 )
 from superset.constants import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.daos.dataset import DatasetDAO
+from superset.daos.security import RLSDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.models.core import Database
 from superset.models.helpers import (
@@ -68,7 +74,7 @@ from superset.models.helpers import (
 )
 from superset.sql.parse import Table
 from superset.utils import json
-from superset.utils.core import get_user
+from superset.utils.core import get_user, RowLevelSecurityFilterType
 from superset.utils.network import is_safe_host, is_safe_ip
 
 logger = logging.getLogger(__name__)
@@ -533,7 +539,165 @@ def drop_unusable_partition_transforms(
             column["partition_transform_is_monotonic"] = False
 
 
-def import_dataset(  # noqa: C901
+def import_dataset(
+    config: dict[str, Any],
+    overwrite: bool = False,
+    force_data: bool = False,
+    ignore_permissions: bool = False,
+) -> SqlaTable:
+    """
+    Import a dataset from a config dict and link it to its RLS rules.
+
+    ``rls_filters`` names existing row level security rules. The dataset is
+    added to each rule it is not already linked to; the rules themselves are
+    never created or changed, and their other datasets stay linked. Names are
+    resolved on the target instance, so its definition of each rule is the one
+    that applies. Every importer that goes through here links the dataset,
+    including the chart, database and dashboard importers that return an
+    existing dataset unchanged. See ``_import_dataset`` for how an existing
+    dataset is matched.
+
+    :raises ImportRefusedError: if a named rule does not exist, is a Regular
+        rule without subjects, or would be ORed with a rule in the same group
+        that the dataset already has and the bundle does not name
+    :raises ForbiddenError: if a link has to be added and the user may not
+        change row level security rules
+    :raises RLSDatasourceForbiddenError: if a link has to be added and the user
+        cannot access the dataset or the tables the rule already applies to
+    """
+    names = set(config.get("rls_filters") or [])
+    rls_filters = _find_rls_filters(config["table_name"], names)
+    if rls_filters:
+        # Checked before ``_import_dataset`` as well as after it: a dataset that
+        # carries ``data`` can load its table into the target database outside
+        # the metadata transaction, where a later refusal cannot undo it. This
+        # covers only this dataset: data an earlier dataset of the same bundle
+        # loaded stays loaded when a later one is refused.
+        _rls_filters_to_link(
+            rls_filters,
+            names,
+            config["table_name"],
+            _find_existing_dataset(config, ignore_permissions),
+            ignore_permissions,
+        )
+    dataset = _import_dataset(config, overwrite, force_data, ignore_permissions)
+    for rls_filter in _rls_filters_to_link(
+        rls_filters, names, dataset.table_name, dataset, ignore_permissions
+    ):
+        rls_filter.tables.append(dataset)
+    return dataset
+
+
+def _find_rls_filters(table_name: str, names: set[str]) -> list[RowLevelSecurityFilter]:
+    """The RLS rules with the given names, which must all exist."""
+    if not names:
+        return []
+    found = (
+        db.session.query(RowLevelSecurityFilter)
+        .filter(RowLevelSecurityFilter.name.in_(names))
+        .all()
+    )
+    # A case-insensitive collation (MySQL) also returns names differing in case.
+    rls_filters = [rls_filter for rls_filter in found if rls_filter.name in names]
+    if missing := names - {rls_filter.name for rls_filter in rls_filters}:
+        message = (
+            f"Dataset {table_name!r} is linked to row level security rules that "
+            f"do not exist on this instance: {', '.join(sorted(missing))}. "
+        )
+        if similar := sorted({rls_filter.name for rls_filter in found} - names):
+            message += (
+                "Rules whose names differ only in case exist: "
+                f"{', '.join(similar)}. Rename the rules or the names in the "
+                "bundle so they match. "
+            )
+        raise ImportRefusedError(
+            message + "Create rules with these names before importing, or remove "
+            "them from `rls_filters` in the dataset file. A rule needs a dataset "
+            "when it is created, and its clause applies to that dataset right "
+            "away: if none of the bundle's datasets exist here yet, create the "
+            "rule with a placeholder virtual dataset (`SELECT 1` works), import "
+            "the bundle, then edit the rule to remove the placeholder."
+        )
+    return rls_filters
+
+
+def _find_existing_dataset(
+    config: dict[str, Any], ignore_permissions: bool
+) -> SqlaTable | None:
+    """The dataset ``_import_dataset`` will match the config to, if any."""
+    if existing := find_existing_for_import(SqlaTable, config["uuid"]):
+        return existing
+    # The same condition as the identity lookup in ``_import_dataset``.
+    if ignore_permissions or security_manager.can_access("can_write", "Dataset"):
+        return find_existing_by_import_identity(SqlaTable, config)
+    return None
+
+
+def _rls_filters_to_link(
+    rls_filters: list[RowLevelSecurityFilter],
+    names: set[str],
+    table_name: str,
+    dataset: SqlaTable | None,
+    ignore_permissions: bool,
+) -> list[RowLevelSecurityFilter]:
+    """
+    The rules the dataset still has to be added to, once that is allowed.
+
+    ``dataset`` is ``None`` for a dataset the import will create. Membership is
+    read with ``RLSDAO.get_tables``, which includes archived datasets:
+    ``RowLevelSecurityFilter.tables`` hides them, so a soft-deleted dataset the
+    import restores would otherwise be linked a second time.
+
+    :raises ImportRefusedError: if a rule cannot protect the dataset as named
+    :raises ForbiddenError: if the user may not change RLS rules
+    :raises RLSDatasourceForbiddenError: if the user cannot access the dataset
+        or the rule's tables
+    """
+    to_link = []
+    for rls_filter in rls_filters:
+        linked = RLSDAO.get_tables(rls_filter)
+        if dataset is not None and dataset in linked:
+            continue
+        if (
+            getattr(rls_filter.filter_type, "value", rls_filter.filter_type)
+            == RowLevelSecurityFilterType.REGULAR.value
+            and not rls_filter.subjects
+        ):
+            raise ImportRefusedError(
+                f"Row level security rule {rls_filter.name!r} is a Regular rule "
+                "without subjects, so it applies to nobody. Add the roles it "
+                "should apply to before importing."
+            )
+        if dataset is not None and rls_filter.group_key:
+            # Rules sharing a group key are ORed, so adding this one next to a
+            # rule the bundle does not name would widen what that rule allows.
+            if grouped := sorted(
+                other.name
+                for other in dataset.row_level_security_filters
+                if other.group_key == rls_filter.group_key and other.name not in names
+            ):
+                raise ImportRefusedError(
+                    f"Dataset {table_name!r} is already linked to row level "
+                    f"security rules in group {rls_filter.group_key!r}: "
+                    f"{', '.join(grouped)}. Rules in one group are ORed, so "
+                    f"adding {rls_filter.name!r} would widen them. Name them in "
+                    "the bundle as well, or link the rule by hand."
+                )
+        if not ignore_permissions:
+            # The same checks as adding a table to the rule through the RLS
+            # API. An existing dataset matched without ``overwrite`` is
+            # returned without any access check of its own.
+            if not security_manager.can_access("can_write", "Row Level Security"):
+                raise ForbiddenError(
+                    f"Linking dataset {table_name!r} to row level security rule "
+                    f"{rls_filter.name!r} requires can_write on Row Level Security"
+                )
+            raise_for_datasource_access([*([dataset] if dataset else []), *linked])
+        to_link.append(rls_filter)
+    return to_link
+
+
+def _import_dataset(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     force_data: bool = False,

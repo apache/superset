@@ -39,6 +39,35 @@ assists people when migrating to a new version.
   dashboard as YAML can no longer export it as an example. Run `superset init`
   to create the permission, and grant it to additional roles if needed.
 
+- [47190](https://github.com/apache/superset/pull/47190): Exported dataset YAML
+  carries `rls_filters`, the names of the row level security rules linked to the
+  dataset (the rules themselves are not exported). Chart, dashboard, database and
+  full-asset exports embed the same dataset YAML, so they carry the names too, and
+  anyone who can export sees them. On import the dataset is added to each named
+  rule it is not linked to yet. This also applies when a chart, database or
+  dashboard import reuses an existing dataset unchanged.
+  - Names are resolved on the target instance, and its definition of each rule
+    is the one that applies.
+  - An import fails (HTTP 400) when a named rule does not exist on the target,
+    for example when copying a production dashboard into a development
+    instance. Create rules with those names first, or remove the names from
+    `rls_filters`. A rule needs a dataset when it is created, and its clause
+    applies to that dataset right away, so on an instance where none of the
+    bundle's datasets exist yet: create the rule with a placeholder virtual
+    dataset (`SELECT 1` works), import the bundle, then edit the rule to remove
+    the placeholder.
+  - Adding a link requires `can_write` on Row Level Security (Admin only by
+    default) and access to the dataset and to the rule's other datasets.
+    Re-importing a dataset that is already linked needs neither.
+  - When adding a link, the import also fails if the named rule is a Regular
+    rule without subjects, or if the dataset is already linked to a rule with
+    the same group key that the bundle does not name, since rules in one group
+    are ORed. Re-importing a dataset that is already linked skips these checks.
+  - As with `folders`, Superset releases without this change reject the affected
+    `datasets/` files (`Unknown field: rls_filters`). Importing them there with
+    `ignore_unknown_fields` drops the field, and the datasets are imported
+    without their RLS links: link them by hand.
+
 - [46163](https://github.com/apache/superset/pull/46163): Deleting a user who has
   created or changed anything no longer fails with a foreign key error, from the
   Users API and from the legacy `/users/delete/<pk>` view alike. Their personal

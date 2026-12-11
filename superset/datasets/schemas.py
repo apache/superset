@@ -625,6 +625,8 @@ class ImportV1DatasetSchema(Schema):
     partition_column = fields.String(allow_none=True)
     partition_mapped_column = fields.String(allow_none=True)
     folders = fields.List(fields.Nested(FolderSchema), required=False, allow_none=True)
+    # Names of the row level security rules to link the dataset to
+    rls_filters = fields.List(fields.String(), required=False, allow_none=True)
     # data_file is used by the example loading system to reference Parquet files
     data_file = fields.String(allow_none=True, load_default=None)
 

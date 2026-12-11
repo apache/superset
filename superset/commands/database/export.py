@@ -23,6 +23,7 @@ from collections.abc import Iterator
 import yaml
 
 from superset.commands.database.exceptions import DatabaseNotFoundError
+from superset.commands.dataset.export import add_rls_filter_names
 from superset.daos.database import DatabaseDAO
 from superset.commands.export.models import ExportModelsCommand
 from superset.models.core import Database
@@ -145,6 +146,7 @@ class ExportDatabasesCommand(ExportModelsCommand):
                 )
                 payload["version"] = EXPORT_VERSION
                 payload["database_uuid"] = str(model.uuid)
+                add_rls_filter_names(payload, dataset)
 
                 yield (
                     file_path,
