@@ -5535,7 +5535,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         sql = re.sub(r"\{#.*?#\}", " ", sql, flags=re.DOTALL)
         return sql
 
-    def _render_declared_sql(self, raw_sql: str) -> Optional[str]:
+    def _render_declared_sql(
+        self, raw_sql: str, *, discovery: bool = False
+    ) -> Optional[str]:
         """
         Render the stored SQL with only the request-controllable macros
         (``JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS``) replaced by a
@@ -5545,6 +5547,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         identity (e.g. ``tenant_{{ current_username() }}.sales``) therefore
         resolve to the same name as the live render and are not mistaken for a
         request-introduced table; only tables a request value can steer differ.
+
+        With ``discovery``, every other macro is stubbed as in
+        ``render_for_discovery``, so no macro opens a connection; a template
+        using one fails the render.
 
         Returns ``None`` when a template processor is unavailable or the render
         fails, so the caller falls back to static neutralization.
@@ -5568,6 +5574,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             context[macro_name] = stub
 
         try:
+            if discovery:
+                return processor.render_for_discovery(
+                    raw_sql,
+                    overrides={
+                        name: stub
+                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
+                    },
+                )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001
             return None
@@ -5586,7 +5600,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         return self._qualified_tables(script, catalog, schema)
 
     def _declared_tables(
-        self, raw_sql: str, catalog: Optional[str], schema: Optional[str]
+        self,
+        raw_sql: str,
+        catalog: Optional[str],
+        schema: Optional[str],
+        *,
+        discovery: bool = False,
     ) -> Optional[set[Table]]:
         """
         Tables the dataset SQL references independently of any request value.
@@ -5595,9 +5614,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         static neutralization of all Jinja when that render is unavailable.
         Returns ``None`` when neither parse succeeds, signalling the caller to
         treat every rendered table as request-resolved (fail closed).
+        ``discovery`` is passed to ``_render_declared_sql``.
         """
         rendered = self._parse_qualified_tables(
-            self._render_declared_sql(raw_sql), catalog, schema
+            self._render_declared_sql(raw_sql, discovery=discovery), catalog, schema
         )
         if rendered is not None:
             return rendered

@@ -3501,8 +3501,8 @@ class SqlaTable(
         Mirrors ``_authorize_request_resolved_tables``: tables in ``sql`` that
         the dataset SQL does not declare without request values. True when
         either side cannot be parsed. Both sides are qualified with the stored
-        catalog and schema only, so no connection is opened before the cache
-        lookup.
+        catalog and schema only, and the declared side renders with macros
+        stubbed, so no connection is opened before the cache lookup.
         """
         raw_sql = self.sql or ""
         if "{{" not in raw_sql and "{%" not in raw_sql:
@@ -3514,7 +3514,9 @@ class SqlaTable(
             return False
         catalog, schema = self.catalog, self.schema or None
         tables = self._parse_qualified_tables(sql, catalog, schema)
-        declared_tables = self._declared_tables(raw_sql, catalog, schema)
+        declared_tables = self._declared_tables(
+            raw_sql, catalog, schema, discovery=True
+        )
         if tables is None or declared_tables is None:
             return True
         return bool(tables - declared_tables)

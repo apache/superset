@@ -1084,6 +1084,50 @@ def test_request_resolved_table_keeps_viewer_cache_partition(
 
 
 @pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_cache_key_with_filter_helper_does_not_render_partition_macro(
+    static_schema_datasource: tuple[SqlaTable | Query, MagicMock],
+    mocker: MockerFixture,
+) -> None:
+    """Checking for request-resolved tables must not run a warehouse macro."""
+    from flask import g
+    from flask_appbuilder.security.sqla.models import User
+
+    virtual, _ = static_schema_datasource
+    virtual.sql = (
+        "SELECT col1 FROM physical "
+        "WHERE col1 = {{ presto.latest_sub_partition('physical', ds='2020-01-01') }}"
+        "{% if filter_values('col1') %} AND col1 = 1{% endif %}"
+    )
+    mocker.patch(
+        "superset.jinja_context.get_template_processors",
+        return_value={"sqlite": PrestoTemplateProcessor},
+    )
+    partition_query = mocker.patch.object(
+        virtual.database.db_engine_spec,
+        "latest_sub_partition",
+        create=True,
+        return_value="1",
+    )
+    query = QueryObject(
+        datasource=virtual,
+        columns=["col1"],
+        metrics=[],
+        is_timeseries=False,
+        filters=[{"col": "col1", "op": "IN", "val": [1]}],
+    )
+    keys = []
+    for user_id in (1, 2):
+        g.user = User(id=user_id, username=f"viewer{user_id}")
+        keys.append(virtual.get_extra_cache_keys(query.to_dict()))
+    partition_query.assert_not_called()
+    assert keys == [
+        ["rls-predicate-parse-failed-for-user-1"],
+        ["rls-predicate-parse-failed-for-user-2"],
+    ]
+
+
+@pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)
 @pytest.mark.parametrize("source", ["nested_parameter", "literal_numeric"])
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_nested_template_parameter_subquery_cache_keys(
