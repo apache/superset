@@ -270,7 +270,7 @@ jobs:
           bash -c "npm run build-storybook -- --webpack-stats-json"
       - name: Publish to Chromatic
         if: ${{ env.CHROMATIC_PROJECT_TOKEN != '' }}
-        uses: chromaui/action@be7717762c5efa8c59c1e51b7ee173ae9968aa73 # v18.15.5
+        uses: chromaui/action@2f0d984e54aea2fabf88b41e3e0da424af44ede6 # v18.16.0
         with:
           projectToken: ${{ env.CHROMATIC_PROJECT_TOKEN }}
           token: ${{ secrets.GITHUB_TOKEN }}

@@ -170,6 +170,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
   const [errors, setErrors] = useState<any[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [isLoadingDatasource, setIsLoadingDatasource] = useState(false);
@@ -548,7 +549,8 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               limits.loading ||
               limits.saveWaiting ||
               saveErrors.length > 0 ||
-              currentDatasource.is_managed_externally
+              currentDatasource.is_managed_externally ||
+              hasPendingSync
             }
             tooltip={
               currentDatasource.is_managed_externally
@@ -557,7 +559,11 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                   )
                 : saveErrors.length > 0
                   ? saveErrors.join('\n')
-                  : ''
+                  : hasPendingSync
+                    ? t(
+                        'Apply or Discard the changes from "Sync columns from source" first.',
+                      )
+                    : ''
             }
           >
             {t('Save')}
@@ -585,6 +591,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
           datasource={currentDatasource}
           onChange={onDatasourceChange}
           setIsEditing={setIsEditing}
+          onPendingSyncChange={setHasPendingSync}
           currencies={currencies}
           timeRangeLimits={
             limits.enabled && (

@@ -170,20 +170,16 @@ Error: %(text)s
         # need to truncate the data
         for i in range(len(df) - 1):
             truncated_df = df[: i + 1].fillna("")
-            truncated_row = pd.Series(dict.fromkeys(df.columns, "..."))
-            truncated_df = pd.concat(
-                [truncated_df, truncated_row.to_frame().T], ignore_index=True
-            )
+            truncated_row = pd.Series(dict.fromkeys(df.columns, "..."), name="...")
+            truncated_df = pd.concat([truncated_df, truncated_row.to_frame().T])
             tabulated = truncated_df.to_markdown()
             table = f"```\n{tabulated}\n```\n\n(table was truncated)"
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
                 # Decrement i and build a message that is under the limit
                 truncated_df = df[:i].fillna("")
-                truncated_row = pd.Series(dict.fromkeys(df.columns, "..."))
-                truncated_df = pd.concat(
-                    [truncated_df, truncated_row.to_frame().T], ignore_index=True
-                )
+                truncated_row = pd.Series(dict.fromkeys(df.columns, "..."), name="...")
+                truncated_df = pd.concat([truncated_df, truncated_row.to_frame().T])
                 tabulated = truncated_df.to_markdown()
                 table = (
                     f"```\n{tabulated}\n```\n\n(table was truncated)"
