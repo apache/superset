@@ -145,6 +145,9 @@ def _scope_layout(
             update={
                 "tabs": [],
                 "charts": [chart for chart in layout.charts if chart.tab_id is None],
+                "text_blocks": [
+                    block for block in layout.text_blocks if block.tab_id is None
+                ],
                 "scope": DashboardLayoutScope(untabbed_only=True),
             }
         )
@@ -177,6 +180,7 @@ def _scope_layout(
                 "tabs": [],
                 "tab_tree": _tab_summaries(tabs, children),
                 "charts": [],
+                "text_blocks": [],
                 "scope": scope,
             }
         )
@@ -187,6 +191,9 @@ def _scope_layout(
             "tabs": tabs,
             "charts": [
                 chart for chart in layout.charts if chart.tab_id in selected_ids
+            ],
+            "text_blocks": [
+                block for block in layout.text_blocks if block.tab_id in selected_ids
             ],
             "scope": scope,
         }
@@ -209,11 +216,14 @@ async def get_dashboard_layout(
     """
     Get parsed dashboard layout by ID, UUID, slug, or dashboard permalink.
 
-    Returns the tabs and chart positions extracted from the dashboard's
-    position_json. get_dashboard_info omits position_json to keep responses
-    small; call this tool when you need the structured layout (e.g. to
-    explain which charts live under which tab, or to locate a chart by
-    its parent tab).
+    Returns the tabs, chart positions, and markdown/header text blocks
+    extracted from the dashboard's position_json, tabs in the order the
+    dashboard shows them. get_dashboard_info omits position_json to keep
+    responses small; call this tool when you need the structured layout (e.g.
+    to explain which charts live under which tab, or to rebuild the dashboard
+    elsewhere). Charts and text blocks share ``order`` (reading order) and
+    ``row_id`` (items side by side), so sorting both by ``order`` gives the
+    page as it reads.
 
     For large dashboards, pass ``tabs_only=true`` to discover the complete tab
     tree with nesting depths and descendant chart counts, without chart positions.
