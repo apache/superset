@@ -109,6 +109,29 @@ PATTERNS = {
         r"^superset-extensions-cli/",
         r"^superset-core/",
     ],
+    # Scopes E2E's `/app/prefix` leg (subdirectory deployment) on pull
+    # requests. Pushes run it on any Python or frontend change, so a
+    # regression from outside these paths still shows up on master.
+    "e2e-app-root": [
+        r"^\.github/workflows/(superset-e2e\.yml|bashlib\.sh)$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^superset/(app|config)\.py$",
+        r"^superset/initialization/",
+        r"^superset/middleware/",
+        r"^superset/templates/",
+        r"^superset/utils/urls\.py$",
+        r"^superset/views/(base|pwa_manifest)\.py$",
+        r"^superset-frontend/package(-lock)?\.json$",
+        r"^superset-frontend/webpack\.config\.js$",
+        r"^superset-frontend/playwright\.config\.ts$",
+        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|utils/)",
+        r"^superset-frontend/src/(preamble\.ts|setup/|views/)",
+        r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
+        r"^superset-frontend/packages/superset-ui-core/src/connection/",
+    ],
 }
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")
 
