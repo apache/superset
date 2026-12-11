@@ -554,6 +554,14 @@ removing it, is not empty: committing it publishes a new canvas revision, as
 publishing the same operations without a draft would, and returns
 `CanvasRevisionConflict` if the canvas changed since the fork.
 
+For a trend by period, set `"timeGrain"` in `dataBinding` (`PT1H`, `P1D`, `P1W`,
+`P1M`, `P3M` or `P1Y`) and put the temporal column first in `dimensions`: a
+monthly trend is `"dimensions": ["order_date"], "timeGrain": "P1M"`. The query
+groups that column by the period and, without an `orderBy`, sorts by it. A grain
+on a column that isn't temporal, or one the dataset's database lacks, is an error.
+A grained dimension comes back as period labels (`2024-03`, `2024 Q1`), so chart
+it on a category axis, not a time axis.
+
 For ranked results, specify both ordering and a limit in `dataBinding`, for
 example `"orderBy": [{"field": "total_amount", "descending": true}], "rowLimit": 5`.
 Use a saved metric name or the equivalent ad hoc metric label as the sort field.
@@ -2873,31 +2881,64 @@ It does not include unsaved Explore edits or transient dashboard overlays.
 By default this creates an **unsaved, standalone Explore preview**, not a database
 chart. Its URL contains a form-data cache key, never the source chart ID. Saving
 that preview in Explore creates a new chart, rather than editing the source.
-To save directly, repeat the same request with `save_chart: true`. The copy has a
-fresh ID/UUID and ordinary creation ownership/sharing defaults. It inherits no
-source dashboard attachments, tags, certification or external-management state.
-
-Optional `config` overrides use the same merge and validation rules as
-`update_chart`. There is no datasource rebinding or dashboard placement input;
-unknown top-level fields are rejected. For a Mixed chart metric swap, provide the
-existing `x` and the **complete desired** primary and secondary metric lists:
+To save exactly what was previewed, use the returned key:
 
 ```json
 {
   "request": {
     "identifier": "SOURCE-CHART-UUID",
-    "config": {
-      "chart_type": "mixed_timeseries",
-      "x": { "name": "order_date" },
-      "y": [
-        { "name": "new_revenue", "saved_metric": true },
-        { "name": "sales", "aggregate": "SUM", "label": "SUM(sales)", "has_custom_label": false }
-      ],
-      "y_secondary": [{ "name": "new_margin", "saved_metric": true }]
-    }
+    "form_data_key": "RETURNED-PREVIEW-KEY",
+    "chart_name": "Revenue copy",
+    "save_chart": true,
+    "generate_preview": false
   }
 }
 ```
+
+Do not repeat `config` or `replace_metrics` with a key. The persisted native settings
+are byte-identical to the cached preview; an optional `chart_name` changes only the
+chart model's name. Omit it to use the preview's name. The cached Explore URL still
+reflects its original form data/name. A key with `save_chart: false` returns the
+same preview without writing a chart; a proposed name on replay is not retained
+for a later save. Missing, expired or invalid keys require a fresh preview, not
+silent reconstruction. Direct source-based saves without a key remain available.
+
+The copy has a fresh ID/UUID and ordinary creation ownership/sharing defaults. It inherits no
+source dashboard attachments, tags, certification or external-management state.
+
+Optional `config` overrides use the same merge and validation rules as
+`update_chart`. There is no datasource rebinding or dashboard placement input;
+unknown top-level fields are rejected. For **pure metric swaps**, both
+`duplicate_chart` and `update_chart` accept a narrow patch instead of `config`:
+
+```json
+{
+  "request": {
+    "identifier": "SOURCE-CHART-UUID",
+    "replace_metrics": [
+      { "query": "A", "old": "old_revenue", "new": { "name": "new_revenue", "saved_metric": true } },
+      { "query": "B", "old": "old_margin", "new": { "name": "new_margin", "saved_metric": true } }
+    ]
+  }
+}
+```
+
+Selectors match exact effective metric names/labels. Omitting `query` searches
+both Mixed queries and requires a unique match; non-Mixed charts use Query A.
+Missing or ambiguous selectors, repeated targets and new destination-label
+collisions are errors. Replacements are simultaneous, keep native slot order and
+scalar/list shape, and leave untouched metric objects intact. If B inherits A's
+metrics, the patch makes independent copies so changing one query cannot change
+the other. Known retained sort/ranking/formatting references produce warnings,
+not automatic rewrites. `label_colors` remains unchanged.
+
+`replace_metrics` cannot be combined with `config`, `add_columns`, or an actual
+update datasource rebind. **Swaps plus style/date/structural edits still require a
+full config**, including Mixed's existing `x` and complete desired `y` and
+`y_secondary` lists. Use nested `y_axis.title` and `y_axis_secondary.title` for the
+left and right axis titles, respectively—not Query A/B titles. Series axis
+assignments are independent. Omitted titles retain their saved values; explicit
+titles, empty strings and null clears replace stale native aliases.
 
 Use exact metric names from the source dataset. Preserve untouched adhoc metrics'
 expressions, aggregates, labels and label provenance. Omit unchanged optional
@@ -2911,6 +2952,26 @@ unless a time control is explicitly changed. Changing chart type uses the existi
 bounded cross-visualization merge, not the same-type fidelity guarantee. New metric
 labels can naturally produce new series colors; no color remapping is invented.
 
+For a same-type saved Mixed chart update or copy, `config.time_range` edits only
+Query A's existing temporal-filter comparator; it is not a chart-wide date range.
+Query B's independent range remains unchanged unless explicitly edited with
+`time_range_b`. The primary edit is refused when the saved query-level range or
+time-column override would defeat it, when B would inherit the change, or when
+no existing A filter can be selected unambiguously. Use Explore for those cases.
+`null` or `"No filter"` clears A's comparator and may fail ordinary Time Comparison
+validation, which requires an enclosed range. Fresh-chart creation does not have
+a saved A filter to edit. Mixed charts created with `generate_chart` commonly
+retain a query-level time-column binding rather than a standalone A predicate;
+those charts are also refused after saving. This is a supported-saved-state edit,
+not a general date-range setter. Changing only `time_grain` preserves the saved
+time binding and both queries' windows.
+
+These same-type corrections also apply to `update_chart`: omitted XY/table native
+visualization variants remain saved, explicit Mixed left/right axis titles replace
+saved aliases, and XY filters-only edits retain temporal predicates. Changing an
+XY temporal column uses its existing window, when present, rather than adding a
+second predicate from the old binding; an explicit null clears the time binding.
+
 Both preview and save require Chart write capability, normal source visibility
 and datasource access; source editorship is not additionally required. Only table
 datasets and semantic views are supported, as for creation. Semantic overrides
@@ -2922,11 +2983,15 @@ rebuilding a lossy copy or bypassing scope.
 
 Limitations:
 
-- Save re-reads the source. Repeat the **identical preview config**, but do not
-  assume source settings are frozen between preview and save. Client approval
-  authorizes arguments, not a source revision.
+- Saving by key freezes preview settings, not data rows or the calendar
+  evaluation of relative ranges. A source change returns a warning and saves the
+  earlier snapshot; description/cache timeout are frozen but their independent
+  changes do not trigger this warning. Direct saves without a key read the source.
+- Keys are not single-use or idempotency tokens: repeated explicit saves can
+  create multiple copies. Cache reads use ordinary datasource/chart access,
+  without an extra cache-owner restriction; save-time creation checks still apply.
 - `generate_preview` controls output, not persistence. `save_chart` alone decides
-  whether to insert a new chart. Both flags cannot be false.
+  whether to insert a new chart. Both flags may be false only when replaying a key.
 - URL is the full Mixed preview. Existing `ascii`, `table` and `vega_lite`
   representations may show Query A only; rendering failures are reported in
   `preview_errors` without undoing a successful save.

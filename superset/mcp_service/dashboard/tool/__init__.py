@@ -26,6 +26,7 @@ from .get_dashboard_datasets import get_dashboard_datasets
 from .get_dashboard_info import get_dashboard_info
 from .get_dashboard_layout import get_dashboard_layout
 from .list_dashboard_views import list_dashboard_views
+from .list_dashboard_versions import list_dashboard_versions
 from .list_dashboards import list_dashboards
 from .manage_dashboard_certification import manage_dashboard_certification
 from .manage_dashboard_markdown import manage_dashboard_markdown
@@ -36,10 +37,12 @@ from .remove_chart_from_dashboard import remove_chart_from_dashboard
 from .restore_dashboard import restore_dashboard
 from .save_dashboard_view import save_dashboard_view
 from .set_dashboard_default_view import set_dashboard_default_view
+from .restore_dashboard_version import restore_dashboard_version
 from .update_dashboard import update_dashboard
 
 __all__ = [
     "list_dashboards",
+    "list_dashboard_versions",
     "get_dashboard_data",
     "get_dashboard_datasets",
     "get_dashboard_info",
@@ -59,6 +62,7 @@ __all__ = [
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_dashboard",
+    "restore_dashboard_version",
     "update_dashboard",
     "delete_dashboard",
 ]

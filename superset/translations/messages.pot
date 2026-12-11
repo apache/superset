@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-08 22:01+0530\n"
+"POT-Creation-Date: 2026-12-10 10:36+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -33,83 +33,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.17.0\n"
-
-msgid "%s chart has a cache timeout of 0, so its cached data never expires."
-msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "%s loaded chart freshly queried"
-msgid_plural "%s loaded charts freshly queried"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "%s loaded chart served from cache"
-msgid_plural "%s loaded charts served from cache"
-msgstr[0] ""
-msgstr[1] ""
-
-msgid "0.5 (more detail)"
-msgstr ""
-
-msgid "1 (default)"
-msgstr ""
-
-msgid "2 (smoother)"
-msgstr ""
-
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
-msgstr ""
-
-msgid "Box"
-msgstr ""
-
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
-msgstr ""
-
-msgid "Cached %s, expires %s"
-msgstr ""
-
-msgid "Cached %s, no expiry set"
-msgstr ""
-
-msgid "Cached data: up to %s old"
-msgstr ""
-
-msgid "Curve smoothness"
-msgstr ""
-
-msgid "Density requires numeric values"
-msgstr ""
-
-msgid "Distribution style"
-msgstr ""
-
-msgid "Draws a narrow box plot inside each violin to mark the median and quartiles."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for charts of this dataset. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the database's timeout, then the global timeout if undefined."
-msgstr ""
-
-msgid "Duration (in seconds) of the caching timeout for this chart. A timeout of 0 indicates that the cache never expires, and -1 bypasses the cache. Note this defaults to the dataset's timeout, then the database's timeout, then the global timeout if undefined."
-msgstr ""
-
-#, python-format
-msgid "Multiplies the automatically chosen kernel bandwidth. Higher values give a smoother curve; lower values follow the data more closely. Must be between %s and %s."
-msgstr ""
-
-msgid "Show inner box"
-msgstr ""
-
-#, python-format
-msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
-msgstr ""
-
-msgid "Violin"
-msgstr ""
-
-msgid "Violin style"
-msgstr ""
 
 #, python-format
 msgid ""
@@ -370,6 +293,10 @@ msgstr ""
 msgid "%(start)s to %(end)s of %(total)s"
 msgstr ""
 
+#, python-format
+msgid "%(start)s to %(end)s of %(total)s+"
+msgstr ""
+
 #. i18n: %(suggestion)s is one quoted parameter name.
 #, python-format
 msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
@@ -395,6 +322,10 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -416,6 +347,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
 msgstr ""
 
 #, python-format
@@ -515,6 +450,12 @@ msgstr ""
 #, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s chart has a cache timeout of 0, so its cached data never expires."
+msgid_plural "%s charts have a cache timeout of 0, so their cached data never expires."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -619,6 +560,18 @@ msgstr ""
 #, python-format
 msgid "%s key"
 msgid_plural "%s keys"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart freshly queried"
+msgid_plural "%s loaded charts freshly queried"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s loaded chart served from cache"
+msgid_plural "%s loaded charts served from cache"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -1733,6 +1686,10 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] ""
 msgstr[1] ""
 
+#, python-format
+msgid "Added: %s"
+msgstr ""
+
 msgid "Additional Parameters"
 msgstr ""
 
@@ -2594,6 +2551,9 @@ msgstr ""
 msgid "Apply filters"
 msgstr ""
 
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
+
 msgid "Apply metrics on"
 msgstr ""
 
@@ -3253,6 +3213,10 @@ msgstr ""
 msgid "Cached %s, no expiry set"
 msgstr ""
 
+#, python-format
+msgid "Cached data: up to %s old"
+msgstr ""
+
 msgid "Calculate contribution per series or row"
 msgstr ""
 
@@ -3551,6 +3515,10 @@ msgstr ""
 
 #, python-format
 msgid "Changed time range to '%s'"
+msgstr ""
+
+#, python-format
+msgid "Changed: %s"
 msgstr ""
 
 msgid "Changes saved."
@@ -5062,6 +5030,9 @@ msgstr ""
 msgid "Custom time filter plugin"
 msgstr ""
 
+msgid "Custom time presets"
+msgstr ""
+
 msgid "Custom width of the screenshot in pixels"
 msgstr ""
 
@@ -5173,9 +5144,7 @@ msgstr ""
 msgid "Dark mode"
 msgstr ""
 
-msgid ""
-"Dark mode is turned off by the THEME_DARK configuration setting, so a "
-"system dark theme would have no effect"
+msgid "Dark mode is turned off by the THEME_DARK configuration setting, so a system dark theme would have no effect"
 msgstr ""
 
 msgid "Dashboard"
@@ -6918,6 +6887,9 @@ msgid "Enter a value transform before validating against data."
 msgstr ""
 
 msgid "Enter alert name"
+msgstr ""
+
+msgid "Enter custom relative time ranges (e.g., \"Last 5 minutes\", \"Last 2 hours\"). The number can be up to 4 digits (1 to 9999), and the range cannot reach before year 1."
 msgstr ""
 
 msgid "Enter duration in seconds"
@@ -8852,6 +8824,9 @@ msgstr ""
 msgid "Invalid currency code in saved metrics"
 msgstr ""
 
+msgid "Invalid custom time preset"
+msgstr ""
+
 #, python-format
 msgid "Invalid dashboard id: %(id)s"
 msgstr ""
@@ -8949,6 +8924,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid temporal filter value for column %(column)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid time preset: %s. Use the format \"Last <number> <unit>\", e.g. \"Last 5 minutes\"."
 msgstr ""
 
 #, python-format
@@ -10842,6 +10821,10 @@ msgstr ""
 msgid "None -> None"
 msgstr ""
 
+#, python-format
+msgid "None of the %(parents)s on this page has %(children)s. Check the \"Linked to %(parent)s by\" column of the %(children)s level."
+msgstr ""
+
 msgid "None of this dashboard's charts can be downloaded directly. Ask an administrator to enable background exports."
 msgstr ""
 
@@ -12546,6 +12529,10 @@ msgstr ""
 msgid "Rename"
 msgstr ""
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr ""
 
@@ -12934,6 +12921,9 @@ msgid "Reverse Lat & Long"
 msgstr ""
 
 msgid "Reverse lat/long "
+msgstr ""
+
+msgid "Review the changes from the source before applying them"
 msgstr ""
 
 msgid "Revoke"
@@ -15660,6 +15650,10 @@ msgstr ""
 msgid "The canvas will be restored to %s."
 msgstr ""
 
+#, python-format
+msgid "The catalog '%(catalog)s' does not exist on this Trino server. Check the Catalog name."
+msgstr ""
+
 msgid "The catalog does not exist on this Trino server. Check the Catalog name."
 msgstr ""
 
@@ -15868,6 +15862,18 @@ msgid "The datasource is too large to query."
 msgstr ""
 
 msgid "The default catalog that should be used for the connection."
+msgstr ""
+
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
+
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
 msgstr ""
 
 msgid "The default schema that should be used for the connection."
@@ -16288,6 +16294,10 @@ msgid "The role has been duplicated successfully."
 msgstr ""
 
 msgid "The role has been updated successfully."
+msgstr ""
+
+#, python-format
+msgid "The row limit of %s was reached, so more rows may match. Filter by ID to find a specific row, or raise the row limit."
 msgstr ""
 
 msgid "The row limit selected for this pane was reached. There may be more matching rows."
@@ -17234,6 +17244,12 @@ msgstr ""
 msgid "This filter might be incompatible with current %s"
 msgstr ""
 
+#, python-format
+msgid "This filter needs a value before the changes can be applied: %s"
+msgid_plural "These filters need a value before the changes can be applied: %s"
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "This folder is currently empty"
 msgstr ""
 
@@ -17720,6 +17736,9 @@ msgstr ""
 msgid "Tokens expired or expiring soon"
 msgstr ""
 
+msgid "Too many custom time presets"
+msgstr ""
+
 msgid "Too many preview requests for this dataset. Wait a moment and try again."
 msgstr ""
 
@@ -17731,6 +17750,10 @@ msgstr ""
 
 #, python-format
 msgid "Too many sub-slices requested. The maximum allowed is %(max)s, but %(count)s were requested."
+msgstr ""
+
+#, python-format
+msgid "Too many time presets: %s. A dashboard can have at most %s."
 msgstr ""
 
 #, python-format
@@ -20277,6 +20300,9 @@ msgstr ""
 msgid "e.g., CI/CD Pipeline, Analytics Script"
 msgstr ""
 
+msgid "e.g., Last 5 minutes"
+msgstr ""
+
 msgid "edit mode"
 msgstr ""
 
@@ -20497,6 +20523,9 @@ msgstr ""
 msgid "month"
 msgstr ""
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr ""
@@ -20631,6 +20660,9 @@ msgid "provide authorization"
 msgstr ""
 
 msgid "quarter"
+msgstr ""
+
+msgid "quarter to date"
 msgstr ""
 
 msgid "queries"
@@ -20886,6 +20918,9 @@ msgstr ""
 msgid "week starting Sunday"
 msgstr ""
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr ""
 
@@ -20902,6 +20937,9 @@ msgid "y: values are normalized within each row"
 msgstr ""
 
 msgid "year"
+msgstr ""
+
+msgid "year to date"
 msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
