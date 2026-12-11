@@ -186,7 +186,10 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         return ChartDAO.update(self._model, self._properties)
 
     def _fence_values(self, expected: dict[str, object]) -> None:
-        """Conditionally acquire the write fence without changing stored values."""
+        """Conditionally acquire the write fence without changing stored values.
+
+        See docs/decisions/chart-query-write-consistency.md for write invariants.
+        """
         table: Table = Slice.__table__
         # Core UPDATE avoids ORM history for the guard. Pin onupdate columns to
         # themselves so acquiring the fence does not change audit timestamps.
