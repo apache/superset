@@ -717,6 +717,118 @@ class TestQueryContextFactory:
         assert query_object.granularity is None
         assert query_object.filter == [temporal_filter]
 
+    @staticmethod
+    def _expression_axis_query(
+        filters: list[dict[str, Any]],
+        time_range: str | None,
+        x_axis: Any = None,
+    ) -> tuple[Mock, Any, Any]:
+        """Build a bounded query on a custom SQL x-axis over a dataset with ``ds``."""
+        expression = {
+            "columnType": "BASE_AXIS",
+            "expressionType": "SQL",
+            "sqlExpression": "DATE_TRUNC('day', ds)",
+            "label": "DATE_TRUNC('day', ds)",
+        }
+        axis = expression if x_axis is None else x_axis
+        query_object = Mock(spec=QueryObject)
+        query_object.granularity = None
+        query_object.from_dttm = datetime(2024, 1, 10, tzinfo=timezone.utc)
+        query_object.to_dttm = datetime(2024, 1, 20, tzinfo=timezone.utc)
+        query_object.time_range = time_range
+        query_object.columns = [axis]
+        query_object.post_processing = []
+        query_object.filter = filters
+
+        datasource = Mock()
+        datasource.main_dttm_col = "ds"
+        datasource.columns = [
+            {"column_name": "ds", "is_dttm": True},
+            {"column_name": "event_end", "is_dttm": True},
+        ]
+        return query_object, axis, datasource
+
+    @pytest.mark.parametrize(
+        "val", ["2024-01-10 : 2024-01-20", "2024-01-10 : tomorrow"]
+    )
+    def test_inferred_granularity_carries_dropped_range_as_time_range(
+        self, val: str
+    ) -> None:
+        """The dropped main-column range stays resolvable, verbatim, as time_range."""
+        query_object, axis, datasource = self._expression_axis_query(
+            [{"col": "ds", "op": "TEMPORAL_RANGE", "val": val}], None
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity == "ds"
+        assert query_object.filter == []
+        assert query_object.time_range == val
+
+    def test_inferred_granularity_keeps_explicit_time_range(self) -> None:
+        """An explicit time_range wins over the value of the dropped filter."""
+        other = {
+            "col": "event_end",
+            "op": "TEMPORAL_RANGE",
+            "val": "2024-02-01 : 2024-02-02",
+        }
+        query_object, axis, datasource = self._expression_axis_query(
+            [
+                {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2024-01-10 : 2024-01-20"},
+                other,
+            ],
+            "2024-01-01 : 2024-01-31",
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity == "ds"
+        assert query_object.filter == [other]
+        assert query_object.time_range == "2024-01-01 : 2024-01-31"
+
+    def test_granularity_not_inferred_without_time_range_next_to_other_filter(
+        self,
+    ) -> None:
+        """Without a time_range, another temporal filter blocks inference.
+
+        This pins that the carry-over never runs while an independent temporal
+        filter exists, so ``_apply_filters`` has nothing to overwrite.
+        """
+        filters = [
+            {"col": "ds", "op": "TEMPORAL_RANGE", "val": "2024-01-10 : 2024-01-20"},
+            {
+                "col": "event_end",
+                "op": "TEMPORAL_RANGE",
+                "val": "2024-02-01 : 2024-02-02",
+            },
+        ]
+        query_object, axis, datasource = self._expression_axis_query(
+            list(filters), None
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity is None
+        assert query_object.filter == filters
+        assert query_object.time_range is None
+
+    def test_physical_axis_keeps_temporal_filter_and_time_range(self) -> None:
+        """A physical temporal axis keeps its filter and does not gain a time_range."""
+        temporal_filter = {
+            "col": "ds",
+            "op": "TEMPORAL_RANGE",
+            "val": "2024-01-10 : 2024-01-20",
+        }
+        query_object, axis, datasource = self._expression_axis_query(
+            [temporal_filter], None, x_axis="ds"
+        )
+
+        self.factory._apply_granularity(query_object, {"x_axis": axis}, datasource)
+
+        assert query_object.granularity is None
+        assert query_object.filter == [temporal_filter]
+        assert query_object.time_range is None
+
     def test_apply_granularity_falls_back_to_legacy_granularity_sqla(self) -> None:
         """A timeseries query with no granularity adopts the legacy time column."""
         query_object = Mock(spec=QueryObject)
