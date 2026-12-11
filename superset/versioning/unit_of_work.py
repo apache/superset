@@ -100,19 +100,24 @@ def _lock_key(target: Any) -> tuple[float, str, tuple[Any, ...]]:
     return (_table_rank(table), table.name, tuple(state.identity))
 
 
-def _changed_versioned_rows(session: Session) -> list[Any]:
+def _changed_versioned_rows(session: Session, operations: Operations) -> list[Any]:
     """Persistent versioned objects this flush will version: deletes, and
     updates of versioned columns or relationships (including parents the
-    baseline listener force-flags for child changes). Objects that are merely
+    baseline listener queues for child changes). Objects that are merely
     in ``session.dirty`` with no versioned change are left alone."""
     deleted: set[Any] = set(session.deleted)
+    pending: set[Any] = {
+        operation.target
+        for _, operation in operations.items()
+        if not operation.processed
+    }
     return sorted(
         (
             obj
-            for obj in chain(session.dirty, session.deleted)
+            for obj in set(chain(session.dirty, session.deleted, pending))
             if is_versioned(obj)
             and sa.inspect(obj).identity is not None
-            and (obj in deleted or is_modified(obj))
+            and (obj in deleted or obj in pending or is_modified(obj))
         ),
         key=_lock_key,
     )
@@ -186,6 +191,21 @@ class CaptureUnitOfWork(UnitOfWork):
         self._written_rows: dict[tuple[Any, ...], dict[str, Any] | None] = {}
         self._locked: set[tuple[Any, ...]] = set()
 
+    def queue_parent_version(self, target: Any) -> None:
+        """Anchor child edits without replacing this transaction's parent operation.
+
+        A parent inserted in an earlier flush must keep its creation version.
+        An earlier UPDATE may have been skipped as a no-op, so reconsider it
+        when children change. Continuum reuses any existing version in this
+        transaction; the operation's type and identity remain intact.
+        """
+        if target not in self.operations:
+            self.operations.add(Operation(target, Operation.UPDATE))
+        else:
+            operation: Operation = self.operations[self.operations.format_key(target)]
+            if operation.type == Operation.UPDATE:
+                operation.processed = False
+
     def _capture_enabled(self, session: Session) -> bool:
         """Use one decision for every session sharing this connection's unit."""
         if self._capture_allowed is None:
@@ -233,7 +253,7 @@ class CaptureUnitOfWork(UnitOfWork):
         baseline counting and Continuum's predecessor lookup are plain
         snapshot reads that a waiting writer can see stale.
         """
-        targets: list[Any] = _changed_versioned_rows(session)
+        targets: list[Any] = _changed_versioned_rows(session, self.operations)
         if not targets:
             return
         connection: Connection = session.connection()

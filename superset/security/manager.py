@@ -1241,6 +1241,32 @@ def _drill_by_row_expanding_result_type(query_context: "QueryContext") -> bool:
     return _any_row_expanding_result_type(query_context)
 
 
+def _unresolved_chart_row_expanding_result_type(query_context: "QueryContext") -> bool:
+    """
+    Whether a request that names a chart (a non-zero ``slice_id``) which did
+    not resolve to a stored chart asks for a result type that expands a query
+    to every column on the datasource.
+
+    The query context factory looks ``slice_id`` up through the chart filter,
+    so for a guest only charts placed on one of the token's dashboards
+    resolve. A deck.gl Multiple Layers layer chart that is referenced only by
+    its container's ``deck_slices`` does not, so its requests arrive here with
+    no stored chart to compare against. The container renders each layer with
+    a plain ``results`` query (see ``Multi.tsx``), never ``samples`` or
+    ``drill_detail``, so those result types are rejected, as
+    ``_result_type_modified`` does for a stored chart that never uses them.
+
+    Drill By (``slice_id`` sentinel ``0``) is covered by
+    ``_drill_by_row_expanding_result_type``; Drill to Detail carries no
+    ``slice_id``.
+    """
+    form_data = query_context.form_data or {}
+    slice_id = form_data.get("slice_id")
+    if slice_id is None or slice_id == 0:
+        return False
+    return _any_row_expanding_result_type(query_context)
+
+
 def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     """
     Validate a chartless data request that targets a native filter.
@@ -1249,8 +1275,9 @@ def _native_filter_request_modified(query_context: "QueryContext") -> bool:
     type marker or a ``native_filter_id``) are constrained here; other chartless
     paths (drill-to-detail, drill-by, samples) carry neither and are validated by
     the datasource-access checks in raise_for_access, so they are not treated as
-    modified here beyond the Drill By result-type guard in
-    ``_drill_by_row_expanding_result_type``.
+    modified here beyond the result-type guards in
+    ``_drill_by_row_expanding_result_type`` and
+    ``_unresolved_chart_row_expanding_result_type``.
 
     A native filter may only read the column(s) it targets on the dashboard it
     belongs to. The request is treated as modified (and therefore rejected for
@@ -2178,7 +2205,10 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # behavior (see _native_filter_request_modified), except Drill By is still
     # rejected when it asks for a row-expanding result type, since that would
     # bypass the drillable-column allowlist raise_for_access checked for it
-    # (see _drill_by_row_expanding_result_type).
+    # (see _drill_by_row_expanding_result_type). A request naming a chart that
+    # did not resolve (a deck.gl layer chart reached through its container) is
+    # likewise limited to non-row-expanding result types
+    # (see _unresolved_chart_row_expanding_result_type).
     #
     # SQL extras (extras.where/having) are NOT validated on chartless paths:
     # without a stored chart there is nothing to validate against, and
@@ -2187,9 +2217,11 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # are still protected by datasource-access checks in raise_for_access.
     # The _sql_filters_modified check below covers chart payloads only.
     if stored_chart is None:
-        return _native_filter_request_modified(
-            query_context
-        ) or _drill_by_row_expanding_result_type(query_context)
+        return (
+            _native_filter_request_modified(query_context)
+            or _drill_by_row_expanding_result_type(query_context)
+            or _unresolved_chart_row_expanding_result_type(query_context)
+        )
 
     if form_data is None:
         return False
@@ -6111,6 +6143,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         force_dataset_match: bool = False,
         allow_query_authorship_bypass: bool = False,
         allow_editorship: bool = True,
+        rendered_sql: Optional[str] = None,
     ) -> None:
         """
         Raise an exception if the user cannot access the resource.
@@ -6166,6 +6199,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             catalog/schema fallthroughs, so ``schema_access`` still authorizes
             defining a dataset. Ignored when ``force_dataset_match`` is True
             (editorship is already excluded there).
+        :param rendered_sql: The already-rendered text of ``sql`` (requires
+            ``sql`` and ``database``) or of ``query.sql`` (with ``query``).
+            When given, the template is not rendered again: the tables named
+            in its partition macros are read from the template and
+            ``rendered_sql`` is checked as-is, so callers that execute
+            ``rendered_sql`` check exactly the text they run. An empty string
+            checks only the partition macro tables, which callers use to
+            authorize them before rendering runs those macros.
         :raises SupersetSecurityException: If the user cannot access the resource
         """
         # pylint: disable=import-outside-toplevel
@@ -6321,41 +6362,48 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # inspector to read it.
                 from superset.models.sql_lab import Query
 
-                # Prefer the rendered ``executed_sql`` when it is set so
-                # re-validation (results fetch, CSV / streaming export)
-                # authorises against the SQL that actually ran, not a
-                # re-render of the Jinja source with the wrong (or
-                # missing) ``template_params``. At execute time
-                # ``executed_sql`` is unset and we fall back to
-                # ``query.sql`` + ``template_params``. The same rendered
-                # SQL must also flow into engine-spec schema resolution
-                # (e.g. Postgres ``search_path`` detection) so it does
-                # not choke on unrendered ``{{ ... }}`` Jinja.
+                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
+                # over the text it is about to run), then the rendered
+                # ``executed_sql`` when it is set, so re-validation (results
+                # fetch, CSV / streaming export) authorises against the stored
+                # rendered SQL, not a re-render of the Jinja source with the
+                # wrong (or missing) ``template_params``. Without either, the
+                # check falls back to rendering ``query.sql`` with
+                # ``template_params``. The same rendered SQL also flows,
+                # as-is, into engine-spec schema resolution (e.g. Postgres
+                # ``search_path`` detection).
                 typed_query = cast(Query, query)
                 executed_sql = getattr(typed_query, "executed_sql", None)
-                sql_for_parse = (
-                    executed_sql
-                    if isinstance(executed_sql, str) and executed_sql
-                    else typed_query.sql
-                )
-                use_executed_sql = sql_for_parse is executed_sql
-                parse_template_params = None if use_executed_sql else template_params
+                if (
+                    rendered_sql is None
+                    and isinstance(executed_sql, str)
+                    and executed_sql
+                ):
+                    rendered_sql = executed_sql
+                # Already-rendered text is checked as-is, never rendered again,
+                # so the text checked here is the text that runs.
+                use_rendered_sql = rendered_sql is not None
+                parse_template_params = None if use_rendered_sql else template_params
                 parse_query: Any = (
                     SimpleNamespace(
-                        sql=sql_for_parse,
+                        sql=rendered_sql,
                         schema=typed_query.schema,
                         catalog=typed_query.catalog,
                     )
-                    if use_executed_sql
+                    if use_rendered_sql
                     else typed_query
                 )
 
                 default_schema = database.get_default_schema_for_query(
                     cast(Query, parse_query),
                     parse_template_params,
+                    rendered=use_rendered_sql,
                 )
                 parse_result = process_jinja_sql(
-                    sql_for_parse, database, parse_template_params
+                    typed_query.sql or "",
+                    database,
+                    parse_template_params,
+                    rendered_sql=rendered_sql,
                 )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
@@ -7332,6 +7380,22 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if datasets is not None:
             claims["datasets"] = datasets
         return self.pyjwt_for_guest_token.encode(claims, secret, algorithm=algo)
+
+    def encode_guest_token(self, token: GuestToken) -> str:
+        """
+        Sign an already-validated guest token payload, unchanged.
+
+        Background jobs (e.g. dashboard screenshots) carry the decoded payload of
+        the guest token that made the request. This turns it back into a token
+        the request loader accepts, with the same claims: same user, resources,
+        RLS rules, issue time and expiry, so the job acts as exactly that guest.
+        """
+        secret = get_conf()["GUEST_TOKEN_JWT_SECRET"]
+        algo = get_conf()["GUEST_TOKEN_JWT_ALGO"]
+        encoded = self.pyjwt_for_guest_token.encode(
+            cast(dict[str, Any], token), secret, algorithm=algo
+        )
+        return encoded.decode() if isinstance(encoded, bytes) else encoded
 
     @staticmethod
     def _get_guest_token_revocation_version() -> int:
