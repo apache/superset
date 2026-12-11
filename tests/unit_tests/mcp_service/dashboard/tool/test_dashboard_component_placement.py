@@ -93,20 +93,17 @@ async def test_read_all_components(mcp_server: FastMCP, tabs: bool) -> None:
     assert set(components) == {"CHART", "MARKDOWN", "HEADER", "DIVIDER"}
     assert components["MARKDOWN"]["text"] == "Hello"
     assert components["HEADER"]["text"] == "Old header"
-    assert components["DIVIDER"]["width"] is None
+    assert components["DIVIDER"].get("width") is None
     assert components["CHART"] == {
         "id": "CHART-1",
         "type": "CHART",
-        "tab_id": "TAB-a" if tabs else None,
-        "tab_name": "Overview" if tabs else None,
+        **({"tab_id": "TAB-a", "tab_name": "Overview"} if tabs else {}),
         "row_id": "ROW-chart",
         "row_index": 3,
         "parent_id": "ROW-chart",
-        "column_id": None,
         "column_index": 0,
         "width": 4,
         "height": 50,
-        "text": None,
     }
 
 
@@ -157,8 +154,8 @@ async def test_read_chart_and_component_sizes_agree(
         )
     component = next(c for c in data["components"] if c["id"] == "CHART-1")
     chart = next(c for c in data["charts"] if c["chart_id"] == 10)
-    assert (component["width"], component["height"]) == expected
-    assert (chart["width"], chart["height"]) == expected
+    assert (component.get("width"), component.get("height")) == expected
+    assert (chart.get("width"), chart.get("height")) == expected
 
 
 @pytest.mark.asyncio
@@ -213,7 +210,7 @@ async def test_move_components(
             },
         )
     assert data["error"] is None
-    assert data["component"]["tab_id"] == ("TAB-b" if tab_move else None)
+    assert data["component"].get("tab_id") == ("TAB-b" if tab_move else None)
     saved = json.loads(dashboard.position_json)
     assert validate_dashboard_layout(saved, {10}) is None
     assert saved[component_id]["meta"] == original[component_id]["meta"]
@@ -684,7 +681,7 @@ async def test_move_chart_to_untabbed_grid(mcp_server: FastMCP) -> None:
             },
         )
     assert data["error"] is None
-    assert data["component"]["tab_id"] is None
+    assert data["component"].get("tab_id") is None
     assert json.loads(dashboard.position_json)["TAB-a"]["children"] == []
 
 
@@ -706,10 +703,10 @@ async def test_read_malformed_component_metadata(mcp_server: FastMCP) -> None:
         )
     assert len(data["components"]) == 4
     component = next(item for item in data["components"] if item["type"] == "MARKDOWN")
-    assert component["text"] is None
-    assert component["width"] is None
-    assert component["height"] is None
-    assert component["tab_name"] is None
+    assert component.get("text") is None
+    assert component.get("width") is None
+    assert component.get("height") is None
+    assert component.get("tab_name") is None
 
 
 @pytest.mark.parametrize("tabs", [False, True])
@@ -1058,9 +1055,99 @@ async def test_move_without_target_tab_keeps_source_section(
             },
         )
     assert data["error"] is None
-    assert data["component"]["tab_id"] == (None if section == "GRID_ID" else section)
+    assert data["component"].get("tab_id") == (
+        None if section == "GRID_ID" else section
+    )
     assert data["component"]["width"] == 5
     saved = json.loads(dashboard.position_json)
     assert validate_dashboard_layout(saved, {10}) is None
     assert data["component"]["row_id"] in saved[section]["children"]
     session.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tool_name", ["manage_dashboard_markdown", "move_dashboard_component"]
+)
+@pytest.mark.parametrize("component_type", ["header", "divider"])
+@pytest.mark.parametrize("tabs", [False, True])
+async def test_bands_beside_column_chart_span_section(
+    mcp_server: FastMCP, tool_name: str, component_type: str, tabs: bool
+) -> None:
+    """Bands beside nested charts belong outside both column and row wrappers."""
+    layout = _layout(tabs=tabs)
+    layout["ROW-chart"]["children"] = ["COLUMN-1"]
+    layout["COLUMN-1"] = {
+        "id": "COLUMN-1",
+        "type": "COLUMN",
+        "children": ["CHART-1"],
+        "meta": {"width": 12},
+    }
+    dashboard = _mock_dashboard(layout=layout)
+    placement = {"beside": "CHART-1", "before": True}
+    request: dict[str, Any] = {"dashboard_id": 1}
+    component_id = f"{component_type.upper()}-existing1"
+    if tool_name == "manage_dashboard_markdown":
+        spec: dict[str, Any] = {
+            "component_type": component_type,
+            "placement": placement,
+        }
+        if component_type == "header":
+            spec["text"] = "Section"
+        request["add"] = [spec]
+    else:
+        request.update(component_id=component_id, placement=placement)
+    with (
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session"),
+    ):
+        data = await _call(mcp_server, tool_name, request)
+    assert data["error"] is None
+    if tool_name == "manage_dashboard_markdown":
+        component_id = data["added_component_ids"][0]
+    saved = json.loads(dashboard.position_json)
+    section_id = "TAB-a" if tabs else "GRID_ID"
+    children = saved[section_id]["children"]
+    assert children.index(component_id) + 1 == children.index("ROW-chart")
+    assert saved["COLUMN-1"]["children"] == ["CHART-1"]
+    assert validate_dashboard_layout(saved, {10}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "component_type,meta_key", [("MARKDOWN", "code"), ("HEADER", "text")]
+)
+@pytest.mark.parametrize(
+    "tool_name", ["get_dashboard_layout", "move_dashboard_component"]
+)
+async def test_component_text_preview_preserves_stored_source(
+    mcp_server: FastMCP, component_type: str, meta_key: str, tool_name: str
+) -> None:
+    """Read and move receipts cap Unicode previews without rewriting source."""
+    layout = _layout()
+    component_id = f"{component_type}-existing1"
+    source = "é" * 200 + "tail"
+    layout[component_id]["meta"][meta_key] = source
+    dashboard = _mock_dashboard(layout=layout)
+    dashboard.uuid = None
+    request: dict[str, Any] = (
+        {"identifier": 1, "include_components": True}
+        if tool_name == "get_dashboard_layout"
+        else {"dashboard_id": 1, "component_id": component_id, "placement": {"row": 0}}
+    )
+    with (
+        patch(DAO_READ, return_value=dashboard),
+        patch(DAO_GET, return_value=dashboard),
+        patch("superset.extensions.db.session"),
+    ):
+        data = await _call(mcp_server, tool_name, request)
+    if tool_name == "get_dashboard_layout":
+        component = next(
+            item for item in data["components"] if item["id"] == component_id
+        )
+    else:
+        assert data["error"] is None
+        component = data["component"]
+    assert component["text"] == source[:200]
+    assert component["text_truncated"] is True
+    assert json.loads(dashboard.position_json)[component_id]["meta"][meta_key] == source

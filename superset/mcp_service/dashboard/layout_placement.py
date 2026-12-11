@@ -388,7 +388,8 @@ def describe_layout_components(layout: Dict[str, Any]) -> list[Dict[str, Any]]:
                     "column_index": index,
                     "width": grid_units(meta.get("width")),
                     "height": grid_units(meta.get("height")),
-                    "text": text if isinstance(text, str) else None,
+                    "text": text[:200] if isinstance(text, str) else None,
+                    "text_truncated": isinstance(text, str) and len(text) > 200,
                 }
             )
         children = node.get("children", [])
@@ -543,8 +544,8 @@ def place_layout_component(  # noqa: C901
         ):
             raise ComponentPlacementError(f"Invalid beside component ID: '{anchor}'.")
         destination = find_parent_key(layout, anchor)
-        # Bands sit alongside the chart's containing row, never inside it.
-        while band and destination and layout[destination]["type"] == "ROW":
+        # Beside bands span the section, outside the anchor's ROW/COLUMN wrappers.
+        while band and destination and layout[destination]["type"] in {"ROW", "COLUMN"}:
             anchor = destination
             destination = find_parent_key(layout, destination)
         if destination is None:

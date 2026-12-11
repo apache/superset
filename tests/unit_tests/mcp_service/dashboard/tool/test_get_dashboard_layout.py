@@ -197,7 +197,7 @@ async def test_get_dashboard_layout_basic(mock_find, mcp_server):
     chart = data["charts"][0]
     assert chart["chart_id"] == 42
     assert chart["slice_name"] == _wrapped("Revenue Chart")
-    assert chart["tab_id"] is None
+    assert chart.get("tab_id") is None
     assert chart["tab_path"] == []
     assert chart["width"] == 4
     assert chart["height"] == 50
@@ -573,10 +573,10 @@ async def test_layout_tab_filter_large_tree(
 
 @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
 @pytest.mark.asyncio
-async def test_layout_default_response_unchanged(
+async def test_layout_default_response_includes_component_identity(
     mock_find: Mock, mcp_server: FastMCP
 ) -> None:
-    """Omitting scope options preserves the complete existing response shape."""
+    """Omitting scope options returns the full layout with chart move identities."""
     dashboard = _build_dashboard_mock(position_json=_tabbed_layout())
     mock_find.return_value = dashboard
     async with Client(mcp_server) as client:
@@ -612,6 +612,7 @@ async def test_layout_default_response_unchanged(
         ],
         "charts": [
             {
+                "component_id": "CHART-a",
                 "chart_id": 10,
                 "slice_name": "Top KPIs",
                 "tab_id": "TAB-1",
@@ -620,6 +621,7 @@ async def test_layout_default_response_unchanged(
                 "height": 40,
             },
             {
+                "component_id": "CHART-b",
                 "chart_id": 20,
                 "slice_name": "Detail Chart",
                 "tab_id": "TAB-2",
@@ -815,12 +817,11 @@ async def test_layout_untabbed_charts_are_reachable(
     }
     assert untabbed["charts"] == [
         {
+            "component_id": "CHART-u",
             "chart_id": 30,
             "slice_name": "Headline KPI",
-            "tab_id": None,
             "tab_path": [],
             "width": 12,
-            "height": None,
         }
     ]
     # Scoping only removes placements; it never adds one the full layout lacks.
@@ -851,7 +852,7 @@ def test_layout_untabbed_count_is_distinct_charts() -> None:
     full = _scoped_payload(position_json)
     untabbed = _scoped_payload(position_json, untabbed_only=True)
     assert full["untabbed_chart_count"] == 1
-    assert [chart["chart_id"] for chart in untabbed["charts"]] == [30, 30, None]
+    assert [chart.get("chart_id") for chart in untabbed["charts"]] == [30, 30, None]
 
     message = format_size_limit_error(
         tool_name="get_dashboard_layout",
@@ -1227,10 +1228,11 @@ async def test_get_dashboard_layout_superset_error_reaches_signed_in_users_only(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("chart_count,markdown_count", [(20, 20), (200, 0)])
-async def test_default_layout_size_guard_without_components(
-    mcp_server: FastMCP, chart_count: int, markdown_count: int
+@pytest.mark.parametrize("include_components", [False, True])
+async def test_layout_component_discovery_size_guard(
+    mcp_server: FastMCP, chart_count: int, markdown_count: int, include_components: bool
 ) -> None:
-    """Layouts below the legacy byte budget survive default MCP discovery."""
+    """Default and opt-in discovery retain every move ID within the byte budget."""
     from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
     from superset.mcp_service.middleware import ResponseSizeGuardMiddleware
     from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
@@ -1267,9 +1269,27 @@ async def test_default_layout_size_guard_without_components(
     ):
         async with Client(guarded) as client:
             result = await client.call_tool(
-                "get_dashboard_layout", {"request": {"identifier": 1}}
+                "get_dashboard_layout",
+                {
+                    "request": {
+                        "identifier": 1,
+                        "include_components": include_components,
+                    }
+                },
             )
     data = json.loads(result.content[0].text)
     assert len(data["charts"]) == chart_count
-    assert data["components"] == []
+    assert [chart["component_id"] for chart in data["charts"]] == [
+        f"CHART-{index}" for index in range(chart_count)
+    ]
+    if include_components:
+        assert [component["id"] for component in data["components"]] == [
+            f"CHART-{index}" if index < chart_count else f"MARKDOWN-{index}"
+            for index in range(chart_count + markdown_count)
+        ]
+        for component in data["components"][chart_count:]:
+            assert component["text"] == "x" * 200
+            assert component["text_truncated"] is True
+    else:
+        assert data["components"] == []
     assert get_response_size_bytes(data) < DEFAULT_MAX_RESPONSE_BYTES

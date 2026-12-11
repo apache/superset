@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP `get_dashboard_layout` chart positions include `component_id` for moves.
+  Optional chart-position and component-placement fields with no value are
+  omitted rather than serialized as null. Opt-in component text and
+  `move_dashboard_component` receipts contain at most 200 characters, with
+  `text_truncated=true` for longer content; stored markdown/header text is
+  unchanged. Clients should treat omitted optional fields as absent and not
+  use these previews as full source for updates.
+
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
   request sets via `datasource_id`/`datasource_type`. This check already applied

@@ -2023,7 +2023,10 @@ dashboards, pass `tabs_only=true` to retrieve just the tab tree in `tab_tree`:
 `chart_count` (distinct charts in the tab and its descendants). In this mode
 `tabs`, `charts`, and `components` are empty by request, not because the dashboard is empty.
 Pass `include_components=true` to populate `components` with CHART, MARKDOWN,
-HEADER and DIVIDER layout IDs, full text, sizes and row/column coordinates.
+HEADER and DIVIDER layout IDs, 200-character text previews, sizes and row/column coordinates.
+`text_truncated=true` marks longer markdown or header content. Chart positions
+always include `component_id` for moves, even without `include_components`.
+Absent optional chart/placement fields and a false `text_truncated` are omitted.
 Components are opt-in so large markdown sources and duplicated chart placements
 do not inflate the default response beyond its byte limit. Explicit component
 responses remain subject to that limit. Components follow the same scopes as

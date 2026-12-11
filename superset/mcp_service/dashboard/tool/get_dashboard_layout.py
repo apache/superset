@@ -223,11 +223,12 @@ async def get_dashboard_layout(
 
     Returns tabs and chart positions extracted from position_json. Pass
     include_components=true for every rendered CHART/MARKDOWN/HEADER/DIVIDER
-    component (full text, sizes and row/column coordinates). Components are
-    opt-in to preserve the default response size; large text may exceed the
-    response byte limit. get_dashboard_info omits position_json to keep responses
-    small; call this tool when you need the structured layout (e.g. to
-    explain which charts live under which tab, or to locate a chart by
+    component (200-character text previews, sizes and row/column coordinates).
+    text_truncated marks longer content. Chart positions always include layout
+    component_id. Absent optional placement fields are omitted. Components are
+    opt-in to preserve the default response size. get_dashboard_info omits
+    position_json to keep responses small; call this tool for structured layout
+    (e.g. to explain which charts live under which tab, or locate a chart by
     its parent tab).
 
     For large dashboards, pass ``tabs_only=true`` to discover the complete tab

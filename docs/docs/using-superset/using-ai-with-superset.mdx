@@ -460,12 +460,15 @@ list of every rendered `CHART`,
 `MARKDOWN`, `HEADER`, and `DIVIDER`. Each entry contains its layout `id`, type,
 nearest tab and row, row index within that row's parent (which may be a column),
 enclosing column ID, direct parent and
-`column_index`, stored width/height, and markdown source or header text.
-Unsized bands have null width/height. The reserved dashboard-title `HEADER_ID`
+`column_index`, stored width/height, and the first 200 characters of markdown
+source or header text. `text_truncated=true` marks longer content; the stored
+source is unchanged. Absent optional placement fields (including unsized bands'
+width/height) and a false `text_truncated` are omitted. The reserved dashboard-title `HEADER_ID`
 is metadata, not a rendered tile. `tab`, `tabs_only`, and `untabbed_only` scope
 components as well as charts; `tabs_only` omits both lists. Components are empty
 by default, preserving the compact chart-position response. Opt-in component
-responses include full text and remain subject to the response byte limit.
+responses remain subject to the response byte limit. Default chart positions
+always include `component_id` for moves, with absent optional fields omitted.
 
 Use `move_dashboard_component` for both charts and tiles:
 

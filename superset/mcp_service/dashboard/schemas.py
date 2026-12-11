@@ -82,6 +82,7 @@ from pydantic import (
     field_validator,
     model_serializer,
     model_validator,
+    SerializerFunctionWrapHandler,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -671,7 +672,7 @@ class GetDashboardLayoutRequest(BaseModel):
     include_components: bool = Field(
         default=False,
         description=(
-            "Include component coordinates and full text; ignored with tabs_only."
+            "Include component coordinates and text previews; ignored with tabs_only."
         ),
     )
     tabs_only: bool = Field(
@@ -1908,6 +1909,9 @@ class DuplicateDashboardResponse(BaseModel):
 class ChartPosition(BaseModel):
     """Position and identity of a chart within a dashboard layout."""
 
+    component_id: str | None = Field(
+        None, description="Layout component ID for move_dashboard_component"
+    )
     chart_id: int | None = Field(None, description="Chart (slice) ID")
     slice_name: str | None = Field(
         None,
@@ -1931,6 +1935,13 @@ class ChartPosition(BaseModel):
     )
     width: int | None = Field(None, description="Grid column width")
     height: int | None = Field(None, description="Grid row height")
+
+    @model_serializer(mode="wrap")
+    def serialize_position(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Dict[str, Any]:
+        """Keep chart identity discovery compact by omitting absent optional fields."""
+        return {key: value for key, value in handler(self).items() if value is not None}
 
 
 class DashboardTab(BaseModel):
@@ -2010,7 +2021,23 @@ class DashboardLayoutComponent(BaseModel):
     height: int | None = Field(
         None, description="Stored height in grid units, if sized"
     )
-    text: str | None = Field(None, description="Markdown source or header text")
+    text: str | None = Field(
+        None, description="First 200 characters of markdown or header text"
+    )
+    text_truncated: bool = Field(
+        False, description="True when text exceeds 200 characters"
+    )
+
+    @model_serializer(mode="wrap")
+    def serialize_placement(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Dict[str, Any]:
+        """Omit absent coordinates and false flags to bound discovery size."""
+        return {
+            key: value
+            for key, value in handler(self).items()
+            if value is not None and not (key == "text_truncated" and value is False)
+        }
 
 
 class DashboardLayout(BaseModel):
@@ -2218,6 +2245,7 @@ def _record_tab(
 
 
 def _record_chart(
+    node_id: str,
     meta: Dict[str, Any],
     tab_ancestry: tuple[str, ...],
     tabs_by_id: Dict[str, DashboardTab],
@@ -2229,6 +2257,7 @@ def _record_chart(
     display_name = meta.get("sliceNameOverride") or meta.get("sliceName")
     charts.append(
         ChartPosition(
+            component_id=node_id,
             chart_id=chart_id,
             slice_name=display_name if isinstance(display_name, str) else None,
             tab_id=tab_ancestry[-1] if tab_ancestry else None,
@@ -2285,7 +2314,7 @@ def _extract_layout_from_position(
             _record_tab(node_id, meta, tab_ancestry, tabs_by_id)
             next_ancestry = tab_ancestry + (node_id,)
         elif node_type == "CHART":
-            _record_chart(meta, tab_ancestry, tabs_by_id, charts)
+            _record_chart(node_id, meta, tab_ancestry, tabs_by_id, charts)
 
         children = node.get("children")
         if isinstance(children, list):
