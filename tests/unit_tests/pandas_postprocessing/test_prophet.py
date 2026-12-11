@@ -510,6 +510,13 @@ def test_prophet_forecast_continues_at_period_start(
             ],
             [datetime(2022, 3, 31, 19), datetime(2022, 4, 30, 19)],
         ),
+        # History in the first half of a period keeps its day of the month
+        # rather than snapping to the next period start.
+        (
+            "P1M",
+            [datetime(2022, 1, 15), datetime(2022, 2, 15), datetime(2022, 3, 15)],
+            [datetime(2022, 4, 15), datetime(2022, 5, 15)],
+        ),
         # Month buckets resampled to month end before the forecast.
         (
             "P1M",
@@ -554,9 +561,9 @@ def test_prophet_forecast_keeps_the_history_offset_from_period_start(
 def test_prophet_forecast_keeps_offset_for_timezone_aware_history() -> None:
     """Month buckets truncated in Tokyo time arrive as UTC timestamps on the
     afternoon before each first of the month."""
-    history = pd.to_datetime(
-        ["2022-01-01", "2022-02-01", "2022-03-01"]
-    ).tz_localize("Asia/Tokyo")
+    history = pd.to_datetime(["2022-01-01", "2022-02-01", "2022-03-01"]).tz_localize(
+        "Asia/Tokyo"
+    )
     df = prophet(
         df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
         time_grain="P1M",
