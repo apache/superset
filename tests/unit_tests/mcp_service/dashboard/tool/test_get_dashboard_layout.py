@@ -616,6 +616,8 @@ async def test_layout_default_response_unchanged(
                 "tab_path": ["Overview"],
                 "width": 6,
                 "height": 40,
+                "row_id": "ROW-1",
+                "order": 0,
             },
             {
                 "chart_id": 20,
@@ -624,8 +626,11 @@ async def test_layout_default_response_unchanged(
                 "tab_path": ["Details"],
                 "width": 12,
                 "height": 60,
+                "row_id": "ROW-2",
+                "order": 1,
             },
         ],
+        "text_blocks": [],
     }
 
 
@@ -819,6 +824,8 @@ async def test_layout_untabbed_charts_are_reachable(
             "tab_path": [],
             "width": 12,
             "height": None,
+            "row_id": "ROW-top",
+            "order": 0,
         }
     ]
     # Scoping only removes placements; it never adds one the full layout lacks.
@@ -1221,3 +1228,118 @@ async def test_get_dashboard_layout_superset_error_reaches_signed_in_users_only(
     else:
         expected = f"Failed to get dashboard layout: {leak_marker}"
         assert all(expected in text for text in reported)
+
+
+def _page_with_text_and_tabs() -> str:
+    """Two tabs whose keys are stored in the opposite order to children."""
+    return json.dumps(
+        {
+            "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["TABS-1"]},
+            "TAB-second": {
+                "type": "TAB",
+                "id": "TAB-second",
+                "children": ["CHART-3"],
+                "meta": {"text": "Second"},
+            },
+            "TAB-first": {
+                "type": "TAB",
+                "id": "TAB-first",
+                "children": ["HEADER-1", "ROW-1"],
+                "meta": {"text": "First"},
+            },
+            "TABS-1": {
+                "type": "TABS",
+                "id": "TABS-1",
+                "children": ["TAB-first", "TAB-second"],
+            },
+            "HEADER-1": {
+                "type": "HEADER",
+                "id": "HEADER-1",
+                "children": [],
+                "meta": {"text": "Sales overview"},
+            },
+            "ROW-1": {
+                "type": "ROW",
+                "id": "ROW-1",
+                "children": ["MARKDOWN-1", "CHART-1"],
+            },
+            "MARKDOWN-1": {
+                "type": "MARKDOWN",
+                "id": "MARKDOWN-1",
+                "children": [],
+                "meta": {"code": "# Notes\n\nLine one\nLine two", "width": 4},
+            },
+            "CHART-1": {
+                "type": "CHART",
+                "id": "CHART-1",
+                "children": [],
+                "meta": {"chartId": 1, "sliceName": "Revenue", "width": 8},
+            },
+            "CHART-3": {
+                "type": "CHART",
+                "id": "CHART-3",
+                "children": [],
+                "meta": {"chartId": 3, "sliceName": "Orders"},
+            },
+        }
+    )
+
+
+def test_layout_tabs_follow_children_not_key_order() -> None:
+    tabs, _ = _extract_layout_from_position(_page_with_text_and_tabs())
+
+    assert [tab.name for tab in tabs] == ["First", "Second"]
+
+
+def test_layout_returns_markdown_and_headers_with_full_text() -> None:
+    from superset.mcp_service.dashboard.schemas import dashboard_layout_serializer
+
+    layout = dashboard_layout_serializer(
+        _build_dashboard_mock(position_json=_page_with_text_and_tabs())
+    )
+
+    assert [(b.id, b.kind, b.text) for b in layout.text_blocks] == [
+        ("HEADER-1", "header", "Sales overview"),
+        ("MARKDOWN-1", "markdown", "# Notes\n\nLine one\nLine two"),
+    ]
+    markdown = layout.text_blocks[1]
+    assert markdown.tab_id == "TAB-first"
+    assert markdown.tab_path == ["First"]
+    assert markdown.width == 4
+
+
+def test_layout_orders_charts_and_text_together_and_marks_rows() -> None:
+    from superset.mcp_service.dashboard.schemas import dashboard_layout_serializer
+
+    layout = dashboard_layout_serializer(
+        _build_dashboard_mock(position_json=_page_with_text_and_tabs())
+    )
+    items = sorted(
+        [(b.order, b.id, b.row_id) for b in layout.text_blocks]
+        + [(c.order, f"chart-{c.chart_id}", c.row_id) for c in layout.charts]
+    )
+
+    assert items == [
+        (0, "HEADER-1", None),
+        (1, "MARKDOWN-1", "ROW-1"),
+        (2, "chart-1", "ROW-1"),
+        (3, "chart-3", None),
+    ]
+
+
+@pytest.mark.asyncio
+@patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+async def test_layout_tab_scope_limits_text_blocks(mock_find, mcp_server):
+    mock_find.return_value = _build_dashboard_mock(
+        position_json=_page_with_text_and_tabs()
+    )
+
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_dashboard_layout",
+            {"request": {"identifier": 1, "tab": "Second"}},
+        )
+        data = json.loads(result.content[0].text)
+
+    assert data["text_blocks"] == []
+    assert [chart["chart_id"] for chart in data["charts"]] == [3]

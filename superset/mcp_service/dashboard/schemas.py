@@ -1932,6 +1932,53 @@ class ChartPosition(BaseModel):
     )
     width: int | None = Field(None, description="Grid column width")
     height: int | None = Field(None, description="Grid row height")
+    row_id: str | None = Field(
+        None,
+        description=(
+            "ID of the ROW this sits in; items sharing a row_id are side by side."
+        ),
+    )
+    order: int = Field(
+        0,
+        description=(
+            "Reading order across charts and text_blocks, top to bottom and left "
+            "to right; sort both lists by it to rebuild the page."
+        ),
+    )
+
+
+class DashboardTextBlock(BaseModel):
+    """A markdown or header component within a dashboard layout."""
+
+    id: str = Field(..., description="Component ID from position_json")
+    kind: Literal["markdown", "header"] = Field(
+        ..., description="markdown for a MARKDOWN block, header for a HEADER"
+    )
+    text: str = Field(
+        "",
+        description="Full markdown source, or the header's text, as authored",
+    )
+    tab_id: str | None = Field(
+        None, description="ID of the enclosing tab, or None outside every tab"
+    )
+    tab_path: List[str] = Field(
+        default_factory=list, description="Names of ancestor tabs, outermost first"
+    )
+    width: int | None = Field(None, description="Grid column width")
+    height: int | None = Field(None, description="Grid row height")
+    row_id: str | None = Field(
+        None,
+        description=(
+            "ID of the ROW this sits in; items sharing a row_id are side by side."
+        ),
+    )
+    order: int = Field(
+        0,
+        description=(
+            "Reading order across charts and text_blocks, top to bottom and left "
+            "to right; sort both lists by it to rebuild the page."
+        ),
+    )
 
 
 class DashboardTab(BaseModel):
@@ -2009,6 +2056,13 @@ class DashboardLayout(BaseModel):
             "Charts placed in the dashboard layout with their tab context, limited "
             "to the requested scope. Always empty when tabs_only is requested; "
             "see scope."
+        ),
+    )
+    text_blocks: List[DashboardTextBlock] = Field(
+        default_factory=list,
+        description=(
+            "Markdown and header components with their full text, limited to the "
+            "requested scope like charts. Always empty when tabs_only is requested."
         ),
     )
     untabbed_chart_count: int = Field(
@@ -2184,6 +2238,8 @@ def _record_chart(
     tab_ancestry: tuple[str, ...],
     tabs_by_id: Dict[str, DashboardTab],
     charts: List[ChartPosition],
+    row_id: str | None = None,
+    order: int = 0,
 ) -> None:
     """Record a CHART node's position and update enclosing tabs."""
     raw_chart_id = meta.get("chartId")
@@ -2199,6 +2255,8 @@ def _record_chart(
             tab_path=[tabs_by_id[t].name or t for t in tab_ancestry if t in tabs_by_id],
             width=raw_width if isinstance(raw_width, int) else None,
             height=raw_height if isinstance(raw_height, int) else None,
+            row_id=row_id,
+            order=order,
         )
     )
     if chart_id is None:
@@ -2209,10 +2267,47 @@ def _record_chart(
             tab.chart_ids.append(chart_id)
 
 
+def _record_text_block(
+    node_id: str,
+    node_type: str,
+    meta: Dict[str, Any],
+    tab_ancestry: tuple[str, ...],
+    tabs_by_id: Dict[str, DashboardTab],
+    blocks: List[DashboardTextBlock],
+    row_id: str | None,
+    order: int,
+) -> None:
+    """Record a MARKDOWN or HEADER node with its full text."""
+    raw_text = meta.get("code" if node_type == "MARKDOWN" else "text")
+    raw_width = meta.get("width")
+    raw_height = meta.get("height")
+    blocks.append(
+        DashboardTextBlock(
+            id=node_id,
+            kind="markdown" if node_type == "MARKDOWN" else "header",
+            text=raw_text if isinstance(raw_text, str) else "",
+            tab_id=tab_ancestry[-1] if tab_ancestry else None,
+            tab_path=[tabs_by_id[t].name or t for t in tab_ancestry if t in tabs_by_id],
+            width=raw_width if isinstance(raw_width, int) else None,
+            height=raw_height if isinstance(raw_height, int) else None,
+            row_id=row_id,
+            order=order,
+        )
+    )
+
+
 def _extract_layout_from_position(
     position_json_str: str | None,
 ) -> tuple[List[DashboardTab], List[ChartPosition]]:
-    """Walk position_json and return (tabs, chart_positions).
+    """Walk position_json and return (tabs, chart_positions)."""
+    tabs, charts, _ = _walk_layout(position_json_str)
+    return tabs, charts
+
+
+def _walk_layout(
+    position_json_str: str | None,
+) -> tuple[List[DashboardTab], List[ChartPosition], List[DashboardTextBlock]]:
+    """Walk position_json and return (tabs, chart_positions, text_blocks).
 
     Traverses the component tree iteratively starting from ROOT_ID. Tab
     ancestry is tracked so chart placement and nested tab references stay
@@ -2222,16 +2317,20 @@ def _extract_layout_from_position(
     """
     position = _parse_position_json(position_json_str)
     if not position or "ROOT_ID" not in position:
-        return [], []
+        return [], [], []
 
     tabs_by_id: Dict[str, DashboardTab] = {}
     charts: List[ChartPosition] = []
+    blocks: List[DashboardTextBlock] = []
+    order = 0
 
-    stack: List[tuple[str, tuple[str, ...]]] = [("ROOT_ID", ())]
+    # Depth first in ``children`` order, which is the order the dashboard
+    # shows tabs and components in; the dict's key order is not.
+    stack: List[tuple[str, tuple[str, ...], str | None]] = [("ROOT_ID", (), None)]
     visited: set[str] = set()
 
     while stack:
-        node_id, tab_ancestry = stack.pop()
+        node_id, tab_ancestry, row_id = stack.pop()
         if node_id in visited:
             continue
         visited.add(node_id)
@@ -2244,28 +2343,41 @@ def _extract_layout_from_position(
         raw_meta = node.get("meta")
         meta: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
         next_ancestry = tab_ancestry
+        next_row = node_id if node_type == "ROW" else row_id
 
         if node_type == "TAB":
             _record_tab(node_id, meta, tab_ancestry, tabs_by_id)
             next_ancestry = tab_ancestry + (node_id,)
+            next_row = None
         elif node_type == "CHART":
-            _record_chart(meta, tab_ancestry, tabs_by_id, charts)
+            _record_chart(meta, tab_ancestry, tabs_by_id, charts, row_id, order)
+            order += 1
+        elif node_type in {"MARKDOWN", "HEADER"}:
+            _record_text_block(
+                node_id,
+                node_type,
+                meta,
+                tab_ancestry,
+                tabs_by_id,
+                blocks,
+                row_id,
+                order,
+            )
+            order += 1
 
-        children = node.get("children")
-        if isinstance(children, list):
-            for child_id in reversed(children):
-                if isinstance(child_id, str):
-                    stack.append((child_id, next_ancestry))
+        stack.extend(
+            (child_id, next_ancestry, next_row) for child_id in _children_reversed(node)
+        )
 
-    tab_order = [
-        node_id
-        for node_id in position
-        if isinstance(position.get(node_id), dict)
-        and position[node_id].get("type") == "TAB"
-        and node_id in tabs_by_id
-    ]
-    tabs = [tabs_by_id[node_id] for node_id in tab_order]
-    return tabs, charts
+    return list(tabs_by_id.values()), charts, blocks
+
+
+def _children_reversed(node: Dict[str, Any]) -> List[str]:
+    """A node's child IDs, last first, so popping a stack visits them in order."""
+    children = node.get("children")
+    if not isinstance(children, list):
+        return []
+    return [child for child in reversed(children) if isinstance(child, str)]
 
 
 def _build_omitted_fields(
@@ -2607,7 +2719,7 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
 def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
     """Serialize a Dashboard model to a parsed DashboardLayout."""
     position_json_str = getattr(dashboard, "position_json", None)
-    tabs, charts = _extract_layout_from_position(position_json_str)
+    tabs, charts, text_blocks = _walk_layout(position_json_str)
     untabbed_chart_ids = {
         chart.chart_id
         for chart in charts
@@ -2619,6 +2731,7 @@ def dashboard_layout_serializer(dashboard: "Dashboard") -> DashboardLayout:
         uuid=str(dashboard.uuid) if dashboard.uuid else None,
         tabs=tabs,
         charts=charts,
+        text_blocks=text_blocks,
         untabbed_chart_count=len(untabbed_chart_ids),
         has_layout=bool(position_json_str),
     )
