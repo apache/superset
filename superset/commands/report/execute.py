@@ -979,8 +979,18 @@ class BaseReportState:
         cannot be honored. Delivering anyway would send the unfiltered
         dashboard, or its whole layout, and record the run as a success, so the
         recipients would have no way to tell the numbers were wrong.
+
+        Only ids delivery actually applies are worth refusing over. An
+        attachment-free alert links to the plain dashboard and never applies
+        its stored ids, and ``get_dashboard_urls`` ignores the tab anchors
+        while ``ALERT_REPORT_TABS`` is off. Refusing on an id that is never
+        applied would stop a report that had been delivering correctly.
         """
-        if missing := self._report_schedule.missing_dashboard_references():
+        if not self._attachments_enabled():
+            return
+        if missing := self._report_schedule.missing_dashboard_references(
+            include_tabs=feature_flag_manager.is_feature_enabled("ALERT_REPORT_TABS")
+        ):
             raise ReportScheduleDashboardReferenceMissingError(missing)
 
     def _record_success(self) -> None:

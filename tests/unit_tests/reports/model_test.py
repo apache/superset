@@ -955,7 +955,7 @@ def _reference_report(
         dashboard_state["anchor"] = anchor
     if active_tabs is not None:
         dashboard_state["activeTabs"] = active_tabs
-    report_schedule.extra = {"dashboard": dashboard_state}  # type: ignore[typeddict-unknown-key]
+    report_schedule.extra = {"dashboard": dashboard_state}  # type: ignore[typeddict-item]
     return report_schedule
 
 
@@ -1063,8 +1063,6 @@ def test_missing_dashboard_references_flags_a_tab_on_an_empty_layout() -> None:
 
 def test_missing_dashboard_references_without_a_dashboard() -> None:
     report_schedule = ReportSchedule()
-    report_schedule.extra = {  # type: ignore[typeddict-unknown-key]
-        "dashboard": {"anchor": "TAB-deleted"}
-    }
+    report_schedule.extra = {"dashboard": {"anchor": "TAB-deleted"}}
 
     assert report_schedule.missing_dashboard_references() == []

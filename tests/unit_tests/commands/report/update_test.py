@@ -33,6 +33,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.reports.models import (
     ReportCreationMethod,
+    ReportDataFormat,
     ReportScheduleType,
     ReportState,
 )
@@ -684,13 +685,23 @@ def test_reenable_rejected_when_stored_filter_was_deleted(
     assert "NATIVE_FILTER-deleted" in messages["extra"]
 
 
-def test_reenable_rejected_when_stored_anchor_tab_was_deleted(
-    mocker: MockerFixture,
-) -> None:
+def _deleted_anchor_model(mocker: MockerFixture) -> Mock:
+    """A deactivated report whose stored anchor points at a deleted tab."""
     model = _make_model(mocker, model_type=ReportScheduleType.REPORT, database_id=None)
     model.active = False
     model.dashboard.position_json = '{"TAB-live": {}}'
     model.extra = {"dashboard": {"anchor": "TAB-deleted"}}
+    return model
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_rejected_when_stored_anchor_tab_was_deleted(
+    mocker: MockerFixture,
+) -> None:
+    model = _deleted_anchor_model(mocker)
     _setup_mocks(mocker, model)
 
     cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
@@ -700,6 +711,52 @@ def test_reenable_rejected_when_stored_anchor_tab_was_deleted(
     messages = _get_validation_messages(exc_info)
     assert "extra" in messages
     assert "invalid tab ids" in messages["extra"].lower()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": False},
+)
+def test_reenable_accepted_for_deleted_tab_while_tabs_flag_is_off(
+    mocker: MockerFixture,
+) -> None:
+    """A stale tab id must not block the toggle when tabs are never applied.
+
+    ``get_dashboard_urls`` ignores ``anchor``/``activeTabs`` while
+    ``ALERT_REPORT_TABS`` is off, and the modal shows no tab picker, so
+    refusing the re-enable would strand a report the user cannot repair.
+    """
+    model = _deleted_anchor_model(mocker)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_accepted_for_attachment_free_alert(
+    mocker: MockerFixture,
+) -> None:
+    """An alert that sends no attachment never applies its stored ids.
+
+    It links to the plain dashboard, so a deleted filter or tab cannot change
+    what it delivers and must not block switching it back on.
+    """
+    model = _stale_extra_model(mocker, active=False)
+    model.type = ReportScheduleType.ALERT
+    # An alert requires a database; without one it would fail validation for
+    # an unrelated reason and prove nothing about the stored extra.
+    model.database_id = 5
+    model.report_format = ReportDataFormat.NONE
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    cmd.validate()
 
 
 def test_reenable_accepted_when_stored_references_are_live(

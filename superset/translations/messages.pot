@@ -1088,6 +1088,9 @@ msgstr ""
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
 msgstr ""
 
+msgid "A dashboard filter or tab this report refers to no longer exists. Update the report to refer to active filters and tabs."
+msgstr ""
+
 msgid "A database operation failed. Test the destination database connection and check its credentials and permissions. If it still fails, contact an administrator with the reference below."
 msgstr ""
 
@@ -15649,6 +15652,9 @@ msgstr ""
 msgid "The dashboard has been saved"
 msgstr ""
 
+msgid "The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard."
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
@@ -17204,6 +17210,10 @@ msgid "This pivot table used a legacy per-table aggregation setting that could b
 msgstr ""
 
 msgid "This placement has no data binding."
+msgstr ""
+
+#, python-format
+msgid "This report refers to %(missing)s, which no longer exists on the dashboard. Update the report to refer to active filters and tabs."
 msgstr ""
 
 #, python-format

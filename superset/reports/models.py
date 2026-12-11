@@ -349,7 +349,7 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
                 tab_ids.add(anchor)
         return tab_ids
 
-    def missing_dashboard_references(self) -> list[str]:
+    def missing_dashboard_references(self, *, include_tabs: bool = True) -> list[str]:
         """
         Describe referenced dashboard objects that no longer exist.
 
@@ -358,6 +358,10 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         would otherwise leave the report delivering the unfiltered dashboard or
         its whole layout as if nothing were wrong. Anything that cannot be read
         yields no references rather than failing the run.
+
+        ``include_tabs`` lets a caller leave the tab anchors out. Delivery
+        ignores them while ``ALERT_REPORT_TABS`` is off, and refusing a report
+        over an id that is never applied would only stop it being sent.
         """
         dashboard_state = self.extra.get("dashboard") or {}
         if not isinstance(dashboard_state, dict):
@@ -375,7 +379,7 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
                 and filter_id not in live_filter_ids
             )
 
-        if (live_tab_ids := self._live_tab_ids()) is not None:
+        if include_tabs and (live_tab_ids := self._live_tab_ids()) is not None:
             missing.extend(
                 f"dashboard tab {tab_id}"
                 for tab_id in sorted(self._referenced_tab_ids(dashboard_state))
