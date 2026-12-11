@@ -17,12 +17,6 @@
 #
 set -e
 
-# Packages needed for puppeteer:
-if [ "$PUPPETEER_SKIP_CHROMIUM_DOWNLOAD" = "false" ]; then
-    apt update
-    apt install -y chromium
-fi
-
 if [ "$BUILD_SUPERSET_FRONTEND_IN_DOCKER" = "true" ]; then
     echo "Building Superset frontend in dev mode inside docker container"
     cd /app/superset-frontend

@@ -285,6 +285,26 @@ class XYChartPlugin(BaseChartPlugin):
                 refs.append(ColumnRef(name=sort_col, saved_metric=is_saved))
         return refs
 
+    def finalize_update_form_data(
+        self,
+        existing_form_data: dict[str, Any],
+        new_form_data: dict[str, Any],
+        merged: dict[str, Any],
+        config: Any,
+    ) -> dict[str, Any]:
+        """Retain saved time binding and predicate metadata on same-type edits."""
+        from superset.mcp_service.chart.chart_utils import (
+            _retain_axis_time_binding,
+            _retain_mixed_temporal_filters,
+        )
+
+        if existing_form_data.get("viz_type") == new_form_data.get("viz_type"):
+            _retain_axis_time_binding(existing_form_data, merged, config)
+            _retain_mixed_temporal_filters(
+                existing_form_data, new_form_data, merged, config, secondary=False
+            )
+        return merged
+
     def to_form_data(
         self, config: Any, dataset_id: int | str | None = None
     ) -> dict[str, Any]:
