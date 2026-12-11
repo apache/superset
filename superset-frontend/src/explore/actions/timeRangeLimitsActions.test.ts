@@ -309,12 +309,8 @@ test('timeRangeCheckErrors: a modern main range goes on its filter, a native tim
   });
 });
 
-const OPEN = failure(
-  range(null, null, null),
-  'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.',
-  'UNBOUNDED_RANGE',
-);
 const OPEN_TEXT = 'Choose a start and an end date. Time range limits are on.';
+const OPEN = failure(range(null, null, null), OPEN_TEXT, 'UNBOUNDED_RANGE');
 
 test('timeRangeCheckErrors: never on start_date_offset; an unnamed or unmapped source goes on the filters of a modern chart', () => {
   const errors = timeRangeCheckErrors(
@@ -449,7 +445,7 @@ test('timeRangeCheckErrors: an open end reads as the picker words it in Explore'
         range('2025-04-16T00:00:00', null, [
           { kind: 'adhoc_filter', query_index: 0, index: 0 },
         ]),
-        'dashboard text',
+        'An end date is required.',
         'UNBOUNDED_RANGE',
       ),
     ],

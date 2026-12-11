@@ -22,7 +22,10 @@ import { act, screen, userEvent, waitFor } from 'spec/helpers/testing-library';
 import { setControlValue } from 'src/explore/actions/exploreActions';
 import type { ExploreTimeRangeLimits } from 'src/explore/actions/timeRangeLimitsActions';
 
+import { rangeFailure } from 'spec/helpers/timeRangeCheck';
 import {
+  type Answer,
+  answerRange,
   chartDataCalls,
   checkCalls,
   checked,
@@ -49,7 +52,9 @@ import {
   restoreUnsavedPrompt,
   server,
   settle,
+  sentLevels,
   SPAN_30,
+  SPAN_30_FAILURE_45_DAYS,
   SPAN_TEXT,
   state,
   updateChart,
@@ -267,6 +272,11 @@ async function renderRefused() {
     result: { time_range_limits: { global: limits.policy, dataset: null } },
   }));
   server.answer = LAST_45_DAYS;
+  server.judgements.push({
+    ranges: LAST_45_DAYS,
+    levels: sentLevels({ global: SPAN_60 }),
+    judgement: { status: 'valid' },
+  });
   const { store } = renderExplore(
     state({
       limits: {
@@ -328,6 +338,13 @@ test('no Retry once the user picks a range the check refuses itself', async () =
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
+const UNMAPPED_45_DAYS: Answer = [
+  {
+    ...LAST_45_DAYS[0],
+    source: [{ kind: 'time_comparison', query_index: 0, index: 0 }],
+  },
+];
+
 test.each([
   ['a modern chart (Filters)', MODERN, {}, OPEN_RANGE, ['adhoc_filters']],
   [
@@ -341,18 +358,26 @@ test.each([
     'a modern chart with a named source that maps to no control',
     MODERN,
     {},
-    [
-      {
-        ...LAST_45_DAYS[0],
-        source: [{ kind: 'time_comparison', query_index: 0, index: 0 }],
-      },
-    ],
+    UNMAPPED_45_DAYS,
     ['adhoc_filters'],
   ],
 ])(
   'an unnamed or unmapped source on %s: the error on the first time control, "Add required control values" in the chart area',
   async (_name, vizType, extraControls, ranges, expected) => {
     server.answer = ranges;
+    server.judgements.push({
+      ranges: UNMAPPED_45_DAYS,
+      levels: sentLevels(),
+      judgement: {
+        status: 'invalid',
+        failures: [
+          rangeFailure(
+            SPAN_30_FAILURE_45_DAYS,
+            answerRange(UNMAPPED_45_DAYS[0]),
+          ),
+        ],
+      },
+    });
     const initial = state();
     initial.explore.controls = {
       ...controls('No filter'),

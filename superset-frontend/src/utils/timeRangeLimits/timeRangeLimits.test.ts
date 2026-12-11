@@ -22,7 +22,15 @@ import path from 'path';
 import 'dayjs/locale/fr';
 import { DatasourceType, SupersetClient } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
-import { checkLimit, mockTimeRangeCheck } from 'spec/helpers/timeRangeCheck';
+import {
+  checkBound,
+  checkLimit,
+  judged,
+  mockTimeRangeCheck,
+  rangeFailure,
+  spanFailure,
+  unboundedFailure,
+} from 'spec/helpers/timeRangeCheck';
 import {
   allFailures,
   allowedUnits,
@@ -33,8 +41,10 @@ import {
   ChartRange,
   ChartRangesCall,
   ChartRangesEntry,
+  ChartRangesJudgement,
+  chartRangesEarliestStart,
+  chartRangesJudgements,
   fetchChartRanges,
-  judgeChartRanges,
   dashboardLimitLevels,
   describeFailure,
   describeFirstFailure,
@@ -1593,7 +1603,6 @@ test('zero window', () => {
 
 const SERVER_NOW = '2026-10-30T12:00:00';
 const SERVER_TODAY = '2026-10-30T00:00:00';
-const SPAN_30 = policy({ max_span: rule(30, 'P1D') });
 const SPAN_60 = policy({ max_span: rule(60, 'P1D') });
 
 const range = (
@@ -1628,238 +1637,195 @@ const call = (
   },
 });
 
-test('judgeChartRanges: each chart with its own dataset, the dashboard only when the server applies it', () => {
-  const judgements = judgeChartRanges(
-    [
-      call([
-        { key: 'on', ranges: [LAST_45_DAYS], dashboard_id: 1 },
-        { key: 'probe N', ranges: [LAST_45_DAYS] },
-        { key: 'strict dataset', ranges: [LAST_45_DAYS], dataset_id: 8 },
-      ]),
-    ],
-    {
-      global: SPAN_60,
-      dashboard: SPAN_30,
-      datasets: [
-        { id: 7, name: 'events', policy: policy() },
-        { id: 8, name: 'strict', policy: SPAN_30 },
-      ],
-    },
-  );
+const EARLIEST_START = checkBound(
+  '2025-09-25T00:00:00',
+  'Sep 25, 2025 (400 days ago)',
+  'Before the earliest start allowed (Sep 25, 2025)',
+);
 
-  expect(judgements['probe N']).toEqual({ status: 'valid' });
-  expect(judgements.on).toMatchObject({
+const DASHBOARD_SPAN_FAILURE = rangeFailure(
+  spanFailure(
+    checkLimit('dashboard', 30, 'P1D', '30 days'),
+    '45 days',
+    '2026-09-30T00:00:00',
+  ),
+  LAST_45_DAYS,
+);
+
+const OPEN_RANGE = range(null, null, { source: null });
+
+test('chartRangesJudgements reads each answer: valid, invalid with its failures, unbounded', () => {
+  const judgements = chartRangesJudgements([
+    call([
+      judged({ key: 'ok', ranges: [LAST_45_DAYS] }, { status: 'valid' }),
+      judged(
+        { key: 'too long', ranges: [LAST_45_DAYS], dashboard_id: 1 },
+        { status: 'invalid', failures: [DASHBOARD_SPAN_FAILURE] },
+        EARLIEST_START,
+      ),
+      judged(
+        { key: 'open', ranges: [OPEN_RANGE] },
+        {
+          status: 'unbounded',
+          failures: [
+            rangeFailure(
+              unboundedFailure(
+                'Choose a start and an end date. Time range limits are on.',
+              ),
+              OPEN_RANGE,
+            ),
+          ],
+        },
+      ),
+    ]),
+  ]);
+
+  expect(judgements.ok).toEqual({ status: 'valid' });
+  expect(judgements['too long']).toMatchObject({
     status: 'invalid',
     failures: [
       {
         reason: 'MAX_SPAN_EXCEEDED',
-        limit: { source: 'dashboard' },
+        rule: 'max_span',
+        field: 'range',
+        limit: { source: 'dashboard', quantity: 30, text: '30 days' },
+        lengthText: '45 days',
         message: "Range can't be longer than 30 days. This one is 45 days.",
         range: LAST_45_DAYS,
       },
     ],
   });
-  expect(judgements['strict dataset']).toMatchObject({
-    status: 'invalid',
-    failures: [{ reason: 'MAX_SPAN_EXCEEDED', limit: { source: 'dataset' } }],
-  });
-});
-
-test('judgeChartRanges: no limit for the chart runs it, an open range too', () => {
-  const judgements = judgeChartRanges(
-    [
-      call([
-        { key: 'open', ranges: [range(null, null, { source: null })] },
-        { key: 'other dataset', ranges: [range(null, null)], dataset_id: 9 },
-      ]),
-    ],
-    {
-      global: null,
-      dashboard: SPAN_30,
-      datasets: [{ id: 8, name: 'strict', policy: SPAN_30 }],
-    },
-  );
-
-  expect(judgements).toEqual({
-    open: { status: 'valid' },
-    'other dataset': { status: 'valid' },
-  });
-});
-
-test('judgeChartRanges: open at both ends is unbounded, open at one end invalid', () => {
-  const judgements = judgeChartRanges(
-    [
-      call([
-        { key: 'K', ranges: [range(null, null, { source: null })] },
-        { key: 'J', ranges: [range(null, null)], dashboard_id: 1 },
-        { key: 'no end', ranges: [range('2026-10-23T00:00:00', null)] },
-        { key: 'no start', ranges: [range(null, '2026-10-30T00:00:00')] },
-      ]),
-    ],
-    { global: SPAN_60, dashboard: policy() },
-  );
-
-  expect(judgements.K).toMatchObject({
-    status: 'unbounded',
-    failures: [
-      {
-        reason: 'UNBOUNDED_RANGE',
-        message: 'Choose a start and an end date. Time range limits are on.',
-      },
-    ],
-  });
-  expect(judgements.J).toMatchObject({
-    status: 'unbounded',
-    failures: [
-      {
-        message:
-          'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.',
-      },
-    ],
-  });
-  expect(judgements['no end']).toMatchObject({
-    status: 'invalid',
-    failures: [
-      {
-        reason: 'UNBOUNDED_RANGE',
-        field: 'end',
-        message: 'An end date is required.',
-      },
-    ],
-  });
-  expect(judgements['no start']).toMatchObject({
-    status: 'invalid',
-    failures: [{ reason: 'UNBOUNDED_RANGE', field: 'range' }],
-  });
-});
-
-test('judgeChartRanges: every failure of every range, offsets named, first failure first', () => {
-  const offset = range('2020-01-01T00:00:00', '2020-01-08T00:00:00', {
-    time_offset: '2020-01-01',
-    source: [{ kind: 'time_comparison', query_index: 0, index: 0 }],
-  });
-  const judgements = judgeChartRanges(
-    [
-      call([
-        {
-          key: 'D3',
-          ranges: [range('2026-10-23T00:00:00', '2026-10-30T00:00:00'), offset],
-        },
-        {
-          key: 'two rules',
-          ranges: [range('2024-01-01T00:00:00', '2026-10-30T00:00:00')],
-        },
-      ]),
-    ],
-    {
-      global: policy({
-        max_span: rule(60, 'P1D'),
-        max_look_back: rule(400, 'P1D'),
-      }),
-    },
-  );
-
-  expect(judgements.D3).toMatchObject({
-    status: 'invalid',
-    failures: [
-      {
-        reason: 'MAX_LOOK_BACK_EXCEEDED',
-        message:
-          'Time comparison "2020-01-01": Start can\'t be earlier than Sep 25, 2025 (400 days ago).',
-        range: offset,
-      },
-    ],
-  });
   expect(
-    (
-      judgements['two rules'] as { failures: { reason: string }[] }
-    ).failures.map(failure => failure.reason),
-  ).toEqual(['MAX_SPAN_EXCEEDED', 'MAX_LOOK_BACK_EXCEEDED']);
-});
-
-test('judgeChartRanges: the server clock decides, not the browser clock', () => {
-  const lastWeek = range('2026-10-23T00:00:00', '2026-10-30T00:00:00');
-  const judge = (now: string, today: string) =>
-    judgeChartRanges(
-      [
-        {
-          keys: ['c'],
-          result: {
-            now,
-            today,
-            timezone: 'UTC',
-            charts: [
-              {
-                key: 'c',
-                status: 'ok',
-                ranges: [lastWeek],
-                dataset_id: null,
-                dashboard_id: null,
-              },
-            ],
-          },
-        },
-      ],
-      { global: policy({ max_look_back: rule(10, 'P1D') }) },
-    ).c.status;
-
-  expect(judge(SERVER_NOW, SERVER_TODAY)).toBe('valid');
-  expect(judge('2026-11-20T12:00:00', '2026-11-20T00:00:00')).toBe('invalid');
-});
-
-test('judgeChartRanges: an unknown time grain or a failed call is unavailable', () => {
-  const judgements = judgeChartRanges(
-    [
-      call([{ key: 'odd grain', ranges: [LAST_45_DAYS] }]),
-      { keys: ['a', 'b'], failed: true },
-      call([], ['lost']),
+    iso(
+      (
+        judgements['too long'] as Extract<
+          ChartRangesJudgement,
+          { status: 'invalid' }
+        >
+      ).failures[0].bound,
+    ),
+  ).toBe('2026-09-30T00:00:00');
+  expect(judgements.open).toMatchObject({
+    status: 'unbounded',
+    failures: [
+      {
+        reason: 'UNBOUNDED_RANGE',
+        field: 'range',
+        message: 'Choose a start and an end date. Time range limits are on.',
+        range: OPEN_RANGE,
+      },
     ],
-    {
-      global: policy({ max_span: rule(1, 'P2Q') }),
-    },
-  );
+  });
+});
+
+test('chartRangesJudgements: unavailable for an unavailable judgement, a missing one, a failed call or a key with no answer', () => {
+  const judgements = chartRangesJudgements([
+    call([
+      judged(
+        { key: 'odd grain', ranges: [LAST_45_DAYS] },
+        {
+          status: 'unavailable',
+        },
+      ),
+      { key: 'no judgement', ranges: [LAST_45_DAYS] },
+    ]),
+    { keys: ['a', 'b'], failed: true },
+    call([], ['lost']),
+  ]);
 
   expect(judgements).toEqual({
     'odd grain': { status: 'unavailable' },
+    'no judgement': { status: 'unavailable' },
     a: { status: 'unavailable' },
     b: { status: 'unavailable' },
     lost: { status: 'unavailable' },
   });
 });
 
-test('judgeChartRanges: a chart the server could not read gets its route error', () => {
+test('chartRangesJudgements: a chart the server could not read gets its route error', () => {
   const error = {
     status: 403,
     body: { errors: [{ error_type: 'DATASOURCE_SECURITY_ACCESS_ERROR' }] },
   };
-  const judgements = judgeChartRanges(
-    [
-      {
-        keys: ['denied', 'good'],
-        result: {
-          now: SERVER_NOW,
-          today: SERVER_TODAY,
-          timezone: 'UTC',
-          charts: [
-            { key: 'denied', status: 'error', error },
-            {
-              key: 'good',
-              status: 'ok',
-              ranges: [range('2026-10-23T00:00:00', '2026-10-30T00:00:00')],
-              dataset_id: 7,
-              dashboard_id: null,
-            },
-          ],
-        },
+  const judgements = chartRangesJudgements([
+    {
+      keys: ['denied', 'good'],
+      result: {
+        now: SERVER_NOW,
+        today: SERVER_TODAY,
+        timezone: 'UTC',
+        charts: [
+          { key: 'denied', status: 'error', error },
+          {
+            key: 'good',
+            status: 'ok',
+            ranges: [range('2026-10-23T00:00:00', '2026-10-30T00:00:00')],
+            dataset_id: 7,
+            dashboard_id: null,
+            judgement: { status: 'valid' },
+            limits: { earliest_start: null },
+          },
+        ],
       },
-    ],
-    { global: SPAN_60 },
-  );
+    },
+  ]);
 
   expect(judgements).toEqual({
     denied: { status: 'error', error },
     good: { status: 'valid' },
   });
+});
+
+test('chartRangesJudgements: a non-temporal answer is valid and says so', () => {
+  const judgements = chartRangesJudgements([
+    call([
+      { key: 'no time', ranges: [], non_temporal: true },
+      judged(
+        { key: 'no time judged', ranges: [], non_temporal: true },
+        {
+          status: 'unavailable',
+        },
+      ),
+    ]),
+  ]);
+
+  expect(judgements).toEqual({
+    'no time': { status: 'valid', nonTemporal: true },
+    'no time judged': { status: 'valid', nonTemporal: true },
+  });
+});
+
+test('chartRangesEarliestStart reads the earliest start of the chart answer', () => {
+  const calls: ChartRangesCall[] = [
+    { keys: ['gone'], failed: true },
+    call([
+      judged(
+        { key: 'bound', ranges: [LAST_45_DAYS], dashboard_id: 1 },
+        { status: 'invalid', failures: [DASHBOARD_SPAN_FAILURE] },
+        EARLIEST_START,
+      ),
+      judged({ key: 'free', ranges: [LAST_45_DAYS] }, { status: 'valid' }),
+      { key: 'old answer', ranges: [LAST_45_DAYS] },
+    ]),
+    {
+      keys: ['denied'],
+      result: {
+        now: SERVER_NOW,
+        today: SERVER_TODAY,
+        timezone: 'UTC',
+        charts: [
+          { key: 'denied', status: 'error', error: { status: 403, body: {} } },
+        ],
+      },
+    },
+  ];
+
+  expect(chartRangesEarliestStart(calls, 'bound')).toEqual(EARLIEST_START);
+  expect(chartRangesEarliestStart(calls, 'free')).toBeNull();
+  expect(chartRangesEarliestStart(calls, 'old answer')).toBeNull();
+  expect(chartRangesEarliestStart(calls, 'denied')).toBeNull();
+  expect(chartRangesEarliestStart(calls, 'gone')).toBeNull();
+  expect(chartRangesEarliestStart(calls, 'unknown')).toBeNull();
 });
 
 const CHART_RANGES_URL = 'glob:*/api/v1/time_range_limits/chart_ranges/';
@@ -1904,6 +1870,8 @@ const answer = (charts: ChartRangesEntry[]) => ({
       ranges: [],
       dataset_id: 7,
       dashboard_id: null,
+      judgement: { status: 'valid' },
+      limits: { earliest_start: null },
     })),
   },
 });
@@ -1934,6 +1902,56 @@ test('fetchChartRanges: one POST per 50 entries, with no retry and a 10 s timeou
       [],
     );
     post.mockRestore();
+  });
+});
+
+const DATASET_ERROR = {
+  message: 'Dataset limits are unavailable.',
+  error_type: 'GENERIC_BACKEND_ERROR',
+};
+
+test('fetchChartRanges sends the levels when given, and no levels key otherwise', async () => {
+  await withClient(async () => {
+    fetchMock.post(CHART_RANGES_URL, ({ options }) =>
+      answer(JSON.parse(String(options.body)).charts),
+    );
+    const sent = () =>
+      fetchMock.callHistory
+        .calls(CHART_RANGES_URL)
+        .map(item => JSON.parse(String(item.options.body)));
+    const openEntry = { ...entries(1)[0], open_time_filter: true };
+
+    await fetchChartRanges([openEntry], {
+      global: SPAN_60,
+      dashboard: POLICY_A,
+      datasets: [
+        { id: 7, name: 'events', policy: SPAN_60 },
+        { id: 8, name: 'broken', policy: null, error: DATASET_ERROR },
+      ],
+    });
+    await fetchChartRanges(entries(1), { global: null });
+    await fetchChartRanges(entries(1));
+    await fetchChartRanges(entries(1), null);
+
+    expect(sent()).toEqual([
+      {
+        charts: [openEntry],
+        levels: {
+          global: SPAN_60,
+          dashboard: POLICY_A,
+          datasets: [
+            { id: 7, policy: SPAN_60 },
+            { id: 8, policy: null, error: DATASET_ERROR },
+          ],
+        },
+      },
+      {
+        charts: entries(1),
+        levels: { global: null, dashboard: null, datasets: [] },
+      },
+      { charts: entries(1) },
+      { charts: entries(1) },
+    ]);
   });
 });
 
@@ -2089,8 +2107,8 @@ test('fetchChartRanges: a failed call fails only its own keys', async () => {
         : answer(JSON.parse(String(options.body)).charts);
     });
 
-    const calls = await fetchChartRanges(entries(150));
-    const judgements = judgeChartRanges(calls, { global: SPAN_60 });
+    const calls = await fetchChartRanges(entries(150), { global: SPAN_60 });
+    const judgements = chartRangesJudgements(calls);
 
     expect('failed' in calls[1]).toBe(true);
     expect(judgements.c0).toEqual({ status: 'valid' });

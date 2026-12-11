@@ -30,17 +30,14 @@ import { isEmpty, omit } from 'lodash-es';
 import { Dispatch } from 'redux';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import {
-  allFailures,
   ChartRangeFailure,
   ChartRangeSource,
-  Constraint,
+  CheckBound,
   DashboardLimitsPayload,
   describeFailure,
   exploreLimitLevels,
   hasLimits,
   LIMIT_REQUEST_OPTIONS,
-  NO_LIMITS,
-  parseServerDate,
 } from 'src/utils/timeRangeLimits';
 
 /** `time_range_limits` of `GET /api/v1/explore/`. */
@@ -93,7 +90,7 @@ export type ExploreTimeRangeCheck = {
   optionReasons: Record<string, Record<string, string>>;
   // The chart's earliest allowed start, with its date as the server sent it;
   // the time comparison's custom date greys the days before it.
-  earliestStart?: { value: string; limit: Constraint } | null;
+  earliestStart?: CheckBound | null;
 };
 
 /** The run a guard held back: the page-open run, or `onQuery`. */
@@ -278,23 +275,6 @@ const sameRange = (a: ChartRangeFailure, b: ChartRangeFailure) =>
   a.range.until === b.range.until &&
   a.range.time_offset === b.range.time_offset;
 
-const failureMessage = (failure: ChartRangeFailure) => {
-  if (failure.reason !== 'UNBOUNDED_RANGE') {
-    return describeFailure(failure);
-  }
-  // The judge words an open range for the dashboard screen when the dashboard
-  // limit applies; Explore keeps the picker's own text.
-  const [unbounded] = allFailures(
-    {
-      since: parseServerDate(failure.range.since),
-      until: parseServerDate(failure.range.until),
-    },
-    NO_LIMITS,
-    { timeOffset: failure.range.time_offset ?? undefined },
-  );
-  return unbounded ? describeFailure(unbounded) : describeFailure(failure);
-};
-
 /**
  * The control each failing range came from, read from the range's `source`.
  * A series limit range of a chart with no series limit goes on its
@@ -360,7 +340,7 @@ export function timeRangeCheckErrors(
     }
   };
   shown.forEach(failure => {
-    const message = failureMessage(failure);
+    const message = describeFailure(failure);
     const named = [
       ...new Set(
         (failure.range.source ?? [])

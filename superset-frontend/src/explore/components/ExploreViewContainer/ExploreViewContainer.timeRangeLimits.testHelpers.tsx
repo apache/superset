@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import { isEqual } from 'lodash-es';
 import {
   ChartMetadata,
   FeatureFlag,
@@ -39,6 +40,17 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  checkBound,
+  checkLimit,
+  type ChartJudgement,
+  type ChartRangePayload,
+  judged,
+  rangeFailure,
+  spanFailure,
+  unboundedFailure,
+} from 'spec/helpers/timeRangeCheck';
+import type { CheckBound } from 'src/utils/timeRangeLimits';
 import type { Store } from 'redux';
 import type { ExploreTimeRangeLimits } from 'src/explore/actions/timeRangeLimitsActions';
 import type { ExploreState } from 'src/explore/reducers/exploreReducer';
@@ -84,6 +96,7 @@ export const NOW = {
 export type Answer = {
   since: string | null;
   until: string | null;
+  time_offset?: string | null;
   source?: object[] | null;
 }[];
 
@@ -94,31 +107,202 @@ export const LAST_45_DAYS: Answer = [
   { since: '2025-04-16T00:00:00', until: '2025-05-31T00:00:00' },
 ];
 
+export const OPEN_RANGE: Answer = [{ since: null, until: null, source: null }];
+export const OPEN_TEXT =
+  'Choose a start and an end date. Time range limits are on.';
+
+export const NULL_POLICY = {
+  max_span: null,
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+type LimitPolicy = {
+  max_span: { quantity: number; time_grain: string } | null;
+  max_look_back: { quantity: number; time_grain: string } | null;
+  max_look_forward: { quantity: number; time_grain: string } | null;
+};
+
+/** `levels` of a chart ranges request, as Explore sends them. */
+export type SentLevels = {
+  global: LimitPolicy | null;
+  dashboard: LimitPolicy | null;
+  datasets: { id: number; policy: LimitPolicy; error?: string }[];
+};
+
+export const sentLevels = ({
+  global = SPAN_30 as LimitPolicy | null,
+  dashboard = null as LimitPolicy | null,
+  datasetId = 1,
+} = {}): SentLevels => ({
+  global,
+  dashboard,
+  datasets: [{ id: datasetId, policy: NULL_POLICY }],
+});
+
+/** The judgement the server gives `ranges` with `levels`, written out. */
+export type CannedJudgement = {
+  ranges: Answer;
+  levels: SentLevels;
+  dashboardId?: number | null;
+  judgement: ChartJudgement;
+  earliestStart?: CheckBound | null;
+};
+
+export const ADHOC_SOURCE = [
+  { kind: 'adhoc_filter', query_index: 0, index: 0 },
+];
+
+/** A range of the answer, as the mocked server sends it. */
+export const answerRange = (item: Answer[number]): ChartRangePayload =>
+  ({
+    time_offset: null,
+    source: ADHOC_SOURCE,
+    ...item,
+  }) as ChartRangePayload;
+
+const LIMIT_30_DAYS = checkLimit('global', 30, 'P1D', '30 days');
+const BOUND_30_DAYS = '2025-05-01T00:00:00';
+
+export const SPAN_30_FAILURE_45_DAYS = spanFailure(
+  LIMIT_30_DAYS,
+  '45 days',
+  BOUND_30_DAYS,
+);
+
+export const VALID: ChartJudgement = { status: 'valid' };
+
+export const LOOK_BACK_13_MONTHS = {
+  ...SPAN_30,
+  max_look_back: { quantity: 13, time_grain: 'P1M' },
+};
+
+export const EARLIEST_START_13_MONTHS = checkBound(
+  '2024-04-30T00:00:00',
+  'Apr 30, 2024 (13 months ago)',
+  'Before the earliest start allowed (Apr 30, 2024)',
+);
+
+const DASHBOARD_SPAN_5 = {
+  ...SPAN_30,
+  max_span: { quantity: 5, time_grain: 'P1D' },
+};
+
+export const DEFAULT_JUDGEMENTS: CannedJudgement[] = [
+  { ranges: LAST_WEEK, levels: sentLevels(), judgement: VALID },
+  {
+    ranges: LAST_45_DAYS,
+    levels: sentLevels(),
+    judgement: {
+      status: 'invalid',
+      failures: [
+        rangeFailure(SPAN_30_FAILURE_45_DAYS, answerRange(LAST_45_DAYS[0])),
+      ],
+    },
+  },
+  {
+    ranges: OPEN_RANGE,
+    levels: sentLevels(),
+    judgement: {
+      status: 'unbounded',
+      failures: [
+        rangeFailure(unboundedFailure(OPEN_TEXT), answerRange(OPEN_RANGE[0])),
+      ],
+    },
+  },
+  {
+    ranges: LAST_WEEK,
+    levels: sentLevels({ global: LOOK_BACK_13_MONTHS }),
+    judgement: VALID,
+    earliestStart: EARLIEST_START_13_MONTHS,
+  },
+  {
+    ranges: LAST_WEEK,
+    levels: sentLevels({ dashboard: DASHBOARD_SPAN_5 }),
+    dashboardId: 7,
+    judgement: {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          spanFailure(
+            checkLimit('dashboard', 5, 'P1D', '5 days'),
+            '7 days',
+            '2025-05-26T00:00:00',
+          ),
+          answerRange(LAST_WEEK[0]),
+        ),
+      ],
+    },
+  },
+];
+
 // What the mocked server answers; each test file resets it before each test.
 export const server = {
   answer: LAST_WEEK,
   dashboardId: null as number | null,
   datasetId: 1,
+  judgements: [...DEFAULT_JUDGEMENTS],
 };
 
-export const chartRangesAnswer = (ranges: Answer) => ({
-  result: {
-    ...NOW,
-    charts: [
-      {
-        key: 'explore',
-        status: 'ok',
-        ranges: ranges.map(item => ({
-          time_offset: null,
-          source: [{ kind: 'adhoc_filter', query_index: 0, index: 0 }],
-          ...item,
-        })),
-        dataset_id: server.datasetId,
-        dashboard_id: server.dashboardId,
-      },
-    ],
-  },
-});
+const setsNoRule = (levels: SentLevels) =>
+  [
+    levels.global,
+    levels.dashboard,
+    ...levels.datasets.map(item => item.policy),
+  ].every(policy => !policy || isEqual(policy, NULL_POLICY));
+
+/**
+ * The canned judgement of `ranges` with the `levels` sent; levels that set no
+ * rule judge every range valid. No canned case reads as unavailable.
+ */
+export function judgementOf(ranges: Answer, levels: SentLevels) {
+  const sent = ranges.map(answerRange);
+  const canned = server.judgements.find(
+    item =>
+      isEqual(item.ranges.map(answerRange), sent) &&
+      isEqual(item.levels, levels) &&
+      (item.dashboardId === undefined ||
+        item.dashboardId === server.dashboardId),
+  );
+  if (canned) {
+    return { judgement: canned.judgement, earliestStart: canned.earliestStart };
+  }
+  return {
+    judgement: setsNoRule(levels)
+      ? VALID
+      : ({ status: 'unavailable' } as ChartJudgement),
+    earliestStart: null,
+  };
+}
+
+/** The levels of a chart ranges request, or `null` when it sent none. */
+export const levelsOfCall = (call: {
+  options: { body?: unknown };
+}): SentLevels | null => JSON.parse(String(call.options.body)).levels ?? null;
+
+/**
+ * The chart ranges answer for `ranges`, judged with `levels` (Explore's
+ * default levels unless given); a request without levels gets no judgement.
+ */
+export const chartRangesAnswer = (
+  ranges: Answer,
+  levels: SentLevels | null = sentLevels(),
+) => {
+  const answer = {
+    key: 'explore',
+    status: 'ok',
+    ranges: ranges.map(answerRange),
+    dataset_id: server.datasetId,
+    dashboard_id: server.dashboardId,
+  };
+  if (!levels) {
+    return { result: { ...NOW, charts: [answer] } };
+  }
+  const { judgement, earliestStart } = judgementOf(ranges, levels);
+  return {
+    result: { ...NOW, charts: [judged(answer, judgement, earliestStart)] },
+  };
+};
 
 export const controls = (filter = 'Last week') => ({
   datasource: { value: '1__table' },
@@ -260,8 +444,10 @@ export const mockRoutes = (
   chartData: object = {
     result: [{ data: [], colnames: [], coltypes: [], rowcount: 0 }],
   },
-  chartRanges: number | ((call: never) => object) = () =>
-    chartRangesAnswer(server.answer),
+  chartRanges:
+    | number
+    | ((call: { options: { body?: unknown } }) => object) = call =>
+    chartRangesAnswer(server.answer, levelsOfCall(call)),
 ) => {
   fetchMock.post('glob:*/api/v1/explore/form_data*', { key: 'k' });
   fetchMock.put('glob:*/api/v1/explore/form_data*', { key: 'k' });
@@ -275,6 +461,7 @@ export function resetServer() {
   server.answer = LAST_WEEK;
   server.dashboardId = null;
   server.datasetId = 1;
+  server.judgements = [...DEFAULT_JUDGEMENTS];
   mockIsFeatureEnabled.mockImplementation(
     flag => flag === FeatureFlag.TimeRangeLimits,
   );
@@ -290,10 +477,6 @@ export function clearServer() {
 export const RENDERED = [
   { data: [{ a: 1 }], colnames: ['a'], coltypes: [0], is_cached: true },
 ];
-
-export const OPEN_RANGE: Answer = [{ since: null, until: null, source: null }];
-export const OPEN_TEXT =
-  'Choose a start and an end date. Time range limits are on.';
 
 // a chart type with control panel sections, for the focus moves.
 export const SECTIONS = 'guarded_sections' as VizType;

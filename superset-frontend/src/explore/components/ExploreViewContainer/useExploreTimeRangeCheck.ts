@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AnyAction } from 'redux';
 import type { ThunkDispatch } from 'redux-thunk';
@@ -27,11 +27,11 @@ import {
   ChartRangesCall,
   ChartRangesEntry,
   ChartRangesJudgement,
-  chartRangesLimits,
+  ChartRangesLevels,
+  chartRangesEarliestStart,
+  chartRangesJudgements,
   describeFailure,
   fetchChartRanges,
-  hasLimits,
-  judgeChartRanges,
   isNonTemporalAnswer,
 } from 'src/utils/timeRangeLimits';
 import {
@@ -47,8 +47,6 @@ import {
 } from 'src/explore/actions/timeRangeLimitsActions';
 
 export const CHECK_DEBOUNCE_MS = 300;
-
-const SERVER_DATE_FORMAT = 'YYYY-MM-DDTHH:mm:ss';
 
 const ENTRY_KEY = 'explore';
 
@@ -72,7 +70,7 @@ export async function chartRangesEntry(
     ownState: ownState ?? {},
     cachedChanges: {},
   });
-  return { key, query_context: queryContext };
+  return { key, query_context: queryContext, wording: 'explore' };
 }
 
 const OFFSET_CONTROLS = ['time_compare', 'time_compare_b'];
@@ -142,13 +140,14 @@ function optionReasonsOf(
 }
 
 type Answer =
-  | { key: string; run: number; calls: ChartRangesCall[] }
+  | { key: string; run: number; calls: ChartRangesCall[]; levelsKey: string }
   | { key: string; run: number };
 
 /**
  * Check the ranges of the request Explore would send now with the chart
- * ranges endpoint, and judge them with the global, dataset and (when the
- * server applies it) dashboard limits. The status is `pending` as soon as the
+ * ranges endpoint, which judges them with the global, dataset and (when it
+ * applies it) dashboard limits sent with the request. With a dashboard in the
+ * page, the check waits for that dashboard's limits. The status is `pending` as soon as the
  * key changes; only the request waits for the edits to settle. Returns a
  * callback that sends the check again.
  */
@@ -198,10 +197,36 @@ export default function useExploreTimeRangeCheck({
   const dashboardId = exploreDashboardId(formData);
   const waitingForDashboard =
     !!levels &&
-    !hasLimits(levels) &&
     dashboardId !== undefined &&
     (dashboard?.id !== dashboardId ||
       (dashboard.status !== 'loaded' && dashboard.status !== 'absent'));
+  const dashboardPolicy =
+    dashboard?.status === 'loaded' ? dashboard.policy : null;
+  const chartLevels = useMemo(
+    (): ChartRangesLevels | null =>
+      policy && {
+        global: policy.levels[0]?.policy ?? null,
+        datasets:
+          policy.datasetId === null
+            ? []
+            : [
+                {
+                  id: policy.datasetId,
+                  name: datasetName,
+                  policy: policy.levels[1]?.policy ?? {
+                    max_span: null,
+                    max_look_back: null,
+                    max_look_forward: null,
+                  },
+                },
+              ],
+        dashboard: dashboardPolicy,
+      },
+    [policy, datasetName, dashboardPolicy],
+  );
+  const levelsKey = JSON.stringify(chartLevels);
+  const latestLevels = useRef(chartLevels);
+  latestLevels.current = chartLevels;
 
   useEffect(() => {
     if (!enabled) {
@@ -254,9 +279,15 @@ export default function useExploreTimeRangeCheck({
       } catch {
         // Without option entries the options stay enabled.
       }
-      const calls = await fetchChartRanges([entry, ...options]);
+      const sentLevels = latestLevels.current;
+      const calls = await fetchChartRanges([entry, ...options], sentLevels);
       if (current && latest.current.checkKey === checkKey) {
-        setAnswer({ key: checkKey, run, calls });
+        setAnswer({
+          key: checkKey,
+          run,
+          calls,
+          levelsKey: JSON.stringify(sentLevels),
+        });
       }
     }, CHECK_DEBOUNCE_MS);
     return () => {
@@ -272,6 +303,7 @@ export default function useExploreTimeRangeCheck({
     dispatch,
     waitingForDashboard,
     dashboardId,
+    levelsKey,
   ]);
 
   useEffect(() => {
@@ -317,6 +349,15 @@ export default function useExploreTimeRangeCheck({
       return;
     }
     if (waitingForDashboard) {
+      if (dashboard?.id === dashboardId && dashboard.status === 'failed') {
+        dispatch(
+          setTimeRangeCheck({
+            key: checkKey,
+            status: 'pending',
+            optionReasons: {},
+          }),
+        );
+      }
       return;
     }
     if (chart?.status === 'ok') {
@@ -360,33 +401,12 @@ export default function useExploreTimeRangeCheck({
         }
       }
     }
-    const chartLevels = {
-      global: policy.levels[0]?.policy ?? null,
-      datasets:
-        policy.datasetId === null
-          ? []
-          : [
-              {
-                id: policy.datasetId,
-                name: datasetName,
-                policy: policy.levels[1]?.policy ?? {
-                  max_span: null,
-                  max_look_back: null,
-                  max_look_forward: null,
-                },
-              },
-            ],
-      dashboard: dashboard?.status === 'loaded' ? dashboard.policy : null,
-    };
-    const judgements = judgeChartRanges(answer.calls, chartLevels);
-    const bound = chartRangesLimits(
-      answer.calls,
-      chartLevels,
-      ENTRY_KEY,
-    )?.earliestStart;
-    const earliestStart = bound
-      ? { value: bound.value.format(SERVER_DATE_FORMAT), limit: bound.limit }
-      : null;
+    if (answer.levelsKey !== levelsKey) {
+      // Judged with other limits; the check for these is on its way.
+      return;
+    }
+    const judgements = chartRangesJudgements(answer.calls);
+    const earliestStart = chartRangesEarliestStart(answer.calls, ENTRY_KEY);
     const judgement = judgements[ENTRY_KEY] ?? {
       status: 'unavailable' as const,
     };
@@ -431,7 +451,7 @@ export default function useExploreTimeRangeCheck({
     limits?.refreshing,
     dashboard,
     dashboardId,
-    datasetName,
+    levelsKey,
     waitingForDashboard,
     dispatch,
   ]);

@@ -53,7 +53,7 @@ export const LIMIT_REQUEST_OPTIONS: TimeRangeRequestOptions = {
 
 export const CHECK_ENDPOINT = '/api/v1/time_range_limits/check/';
 
-type CheckFailurePayload = {
+export type CheckFailurePayload = {
   reason: LimitReason;
   rule: LimitFailure['rule'];
   field: LimitField;
@@ -81,7 +81,7 @@ type CheckRangePayload =
 
 type CheckResult = { limits: CheckedLimits; ranges: CheckRangePayload[] };
 
-const asFailure = (failure: CheckFailurePayload): LimitFailure => ({
+export const asLimitFailure = (failure: CheckFailurePayload): LimitFailure => ({
   reason: failure.reason,
   rule: failure.rule,
   field: failure.field,
@@ -110,7 +110,7 @@ function rangeCheck(
     range: { since: answer.since, until: answer.until },
     limits,
     line: answer.line,
-    failures: answer.failures.map(asFailure),
+    failures: answer.failures.map(asLimitFailure),
   };
 }
 

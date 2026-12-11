@@ -24,6 +24,14 @@ import { refreshChart } from 'src/components/Chart/chartAction';
 import { onRefresh } from 'src/dashboard/actions/dashboardState';
 import { dashboardInfoChanged } from 'src/dashboard/actions/dashboardInfo';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
+import {
+  checkLimit,
+  judged,
+  rangeFailure,
+  spanFailure,
+  unboundedFailure,
+  type ChartJudgement,
+} from 'spec/helpers/timeRangeCheck';
 import type { ChartRange } from 'src/utils/timeRangeLimits';
 import {
   acknowledgeEditorNotice,
@@ -77,6 +85,56 @@ const LAST_YEAR: ChartRange = {
   source: [{ kind: 'granularity', query_index: 0, index: null }],
 };
 
+const OPEN_FILTER_RANGE: ChartRange = {
+  since: null,
+  until: null,
+  time_offset: null,
+  source: [{ kind: 'time_range', query_index: 0, index: null }],
+};
+const DASHBOARD_UNBOUNDED =
+  'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.';
+
+/*
+ * The server's judgement at 2026-10-30T12:00:00 of each range fixture, for a
+ * chart of dataset 7 on dashboard 9 with the dashboard's 90 day span.
+ */
+const cannedJudgement = (
+  chartRanges: ChartRange[],
+  openTimeFilter: boolean,
+): ChartJudgement => {
+  if (openTimeFilter) {
+    return {
+      status: 'unbounded',
+      failures: [
+        rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), OPEN_FILTER_RANGE),
+      ],
+    };
+  }
+  const [first] = chartRanges;
+  if (first?.since === null) {
+    return {
+      status: 'unbounded',
+      failures: [rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), first)],
+    };
+  }
+  if (first?.since === LAST_YEAR.since) {
+    return {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          spanFailure(
+            checkLimit('dashboard', 90, 'P1D', '90 days'),
+            '365 days',
+            '2026-08-01T00:00:00',
+          ),
+          first,
+        ),
+      ],
+    };
+  }
+  return { status: 'valid' };
+};
+
 let ranges: Record<number, ChartRange[]> = {};
 let nonTemporalCharts: number[] = [];
 
@@ -88,16 +146,20 @@ const answerRanges = ({ options }: { options: { body?: unknown } }) => ({
     charts: JSON.parse(String(options.body)).charts.map((entry: JsonObject) => {
       const formData = (entry.form_data ??
         (entry.query_context as JsonObject).form_data) as JsonObject;
-      return {
-        key: entry.key,
-        status: 'ok',
-        ranges: ranges[formData.slice_id as number] ?? [],
-        ...(nonTemporalCharts.includes(formData.slice_id as number) && {
-          non_temporal: true,
-        }),
-        dataset_id: 7,
-        dashboard_id: DASHBOARD_ID,
-      };
+      const chartRanges = ranges[formData.slice_id as number] ?? [];
+      return judged(
+        {
+          key: entry.key,
+          status: 'ok',
+          ranges: chartRanges,
+          ...(nonTemporalCharts.includes(formData.slice_id as number) && {
+            non_temporal: true,
+          }),
+          dataset_id: 7,
+          dashboard_id: DASHBOARD_ID,
+        },
+        cannedJudgement(chartRanges, entry.open_time_filter === true),
+      );
     }),
   },
 });
@@ -390,11 +452,24 @@ test('N charts asking in the same tick make one endpoint call', async () => {
 
 test('each chart is judged with its own dataset policy, and the dashboard policy only when the server applies it', async () => {
   const SPAN_3 = { ...SPAN_90, max_span: { quantity: 3, time_grain: 'P1D' } };
-  const answers: Record<number, [number, number | null]> = {
-    1: [7, null],
-    2: [8, null],
-    3: [7, DASHBOARD_ID],
-    4: [8, DASHBOARD_ID],
+  const tooLong = (source: 'dataset' | 'dashboard'): ChartJudgement => ({
+    status: 'invalid',
+    failures: [
+      rangeFailure(
+        spanFailure(
+          checkLimit(source, 3, 'P1D', '3 days'),
+          '7 days',
+          '2026-10-27T00:00:00',
+        ),
+        LAST_WEEK,
+      ),
+    ],
+  });
+  const answers: Record<number, [number, number | null, ChartJudgement]> = {
+    1: [7, null, { status: 'valid' }],
+    2: [8, null, tooLong('dataset')],
+    3: [7, DASHBOARD_ID, tooLong('dashboard')],
+    4: [8, DASHBOARD_ID, tooLong('dataset')],
   };
   fetchMock.removeRoutes();
   fetchMock.post(
@@ -408,13 +483,16 @@ test('each chart is judged with its own dataset policy, and the dashboard policy
           (entry: JsonObject) => {
             const chartId = (entry.query_context as JsonObject).form_data
               .slice_id as number;
-            return {
-              key: entry.key,
-              status: 'ok',
-              ranges: [LAST_WEEK],
-              dataset_id: answers[chartId][0],
-              dashboard_id: answers[chartId][1],
-            };
+            return judged(
+              {
+                key: entry.key,
+                status: 'ok',
+                ranges: [LAST_WEEK],
+                dataset_id: answers[chartId][0],
+                dashboard_id: answers[chartId][1],
+              },
+              answers[chartId][2],
+            );
           },
         ),
       },
@@ -1403,8 +1481,11 @@ test.each([false, true])(
     fetchMock.removeRoutes();
     fetchMock.post(RANGES_URL, (request: { options: { body?: unknown } }) => {
       const response = answerRanges(request);
-      const entries = JSON.parse(String(request.options.body))
-        .charts as JsonObject[];
+      const body = JSON.parse(String(request.options.body));
+      const entries = body.charts as JsonObject[];
+      const unavailableIds = (body.levels.datasets as JsonObject[])
+        .filter(dataset => dataset.error)
+        .map(dataset => dataset.id);
       response.result.charts = response.result.charts.map(
         (
           answer: {
@@ -1418,7 +1499,14 @@ test.each([false, true])(
         ) => {
           const form = (entries[index].query_context as JsonObject)
             .form_data as JsonObject;
-          return { ...answer, dataset_id: form.slice_id === 1 ? 7 : 8 };
+          const datasetId = form.slice_id === 1 ? 7 : 8;
+          return {
+            ...answer,
+            dataset_id: datasetId,
+            ...(unavailableIds.includes(datasetId) && {
+              judgement: { status: 'unavailable' },
+            }),
+          };
         },
       );
       return response;

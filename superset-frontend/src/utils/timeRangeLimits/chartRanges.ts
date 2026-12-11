@@ -18,25 +18,20 @@
  */
 import {
   SupersetClient,
-  type Level,
   type Policy,
   type QueryContext,
 } from '@superset-ui/core';
-import type { Dayjs } from '@superset-ui/core/utils/dates';
+import type { CheckBound, DatasetLimits, LimitFailure } from './rules';
 import {
-  allFailures,
-  type DatasetLimits,
-  type EffectiveLimits,
-  effectiveLimits,
-  type LimitFailure,
-  parseServerDate,
-} from './rules';
-import { LIMIT_REQUEST_OPTIONS } from './requests';
+  asLimitFailure,
+  type CheckFailurePayload,
+  LIMIT_REQUEST_OPTIONS,
+} from './requests';
 
 /*
  * The date ranges each chart's data request will be checked against, from
- * `POST /api/v1/time_range_limits/chart_ranges/`, judged with every rule.
- * The server reads the ranges; the browser only judges them.
+ * `POST /api/v1/time_range_limits/chart_ranges/`, judged on the server with
+ * the levels the browser sends.
  */
 
 export const CHART_RANGES_MAX_CHARTS = 50;
@@ -66,11 +61,25 @@ export type ChartRangesError = {
   body: Record<string, unknown>;
 };
 
-/** The body the chart sends to `/api/v1/chart/data`. */
+/**
+ * The body the chart sends to `/api/v1/chart/data`. `open_time_filter` adds an
+ * open range for a Time Range filter with no value; `wording: 'explore'` words
+ * an open range as Explore does.
+ */
 export type ChartRangesEntry = {
   key: string;
   query_context: QueryContext;
+  open_time_filter?: boolean;
+  wording?: 'explore';
 };
+
+type JudgementPayload =
+  | { status: 'valid' }
+  | { status: 'unavailable' }
+  | {
+      status: 'invalid' | 'unbounded';
+      failures: (CheckFailurePayload & { range: ChartRange })[];
+    };
 
 export type ChartRangesAnswer =
   | {
@@ -80,6 +89,8 @@ export type ChartRangesAnswer =
       dataset_id: number | null;
       dashboard_id: number | null;
       non_temporal?: boolean;
+      judgement?: JudgementPayload;
+      limits?: { earliest_start: CheckBound | null };
     }
   | { key: string; status: 'error'; error: ChartRangesError };
 
@@ -96,12 +107,31 @@ export type ChartRangesCall = { keys: string[] } & (
   | { failed: true }
 );
 
+/** The policies a chart is judged with: the dashboard or Explore payload. */
+export type ChartRangesLevels = {
+  global: Policy | null;
+  dashboard?: Policy | null;
+  datasets?: DatasetLimits[];
+};
+
+const levelsPayload = (levels: ChartRangesLevels) => ({
+  global: levels.global,
+  dashboard: levels.dashboard ?? null,
+  datasets: (levels.datasets ?? []).map(dataset => ({
+    id: dataset.id,
+    policy: dataset.policy,
+    ...(dataset.error && { error: dataset.error }),
+  })),
+});
+
 /**
  * Ask the server for the ranges of every entry, in calls of at most
- * `CHART_RANGES_MAX_CHARTS`. Never throws: a call that fails is `failed`.
+ * `CHART_RANGES_MAX_CHARTS`, judged with `levels` when given. Never throws: a
+ * call that fails is `failed`.
  */
 export async function fetchChartRanges(
   entries: ChartRangesEntry[],
+  levels?: ChartRangesLevels | null,
 ): Promise<ChartRangesCall[]> {
   const batches: ChartRangesEntry[][] = [];
   for (
@@ -117,7 +147,10 @@ export async function fetchChartRanges(
       try {
         const { json } = await SupersetClient.post({
           endpoint: '/api/v1/time_range_limits/chart_ranges/',
-          jsonPayload: { charts: batch },
+          jsonPayload: {
+            charts: batch,
+            ...(levels && { levels: levelsPayload(levels) }),
+          },
           ...LIMIT_REQUEST_OPTIONS,
         });
         const result = json?.result as ChartRangesResult | undefined;
@@ -131,13 +164,6 @@ export async function fetchChartRanges(
     }),
   );
 }
-
-/** The policies a chart may be judged with: the dashboard or Explore payload. */
-export type ChartRangesLevels = {
-  global: Policy | null;
-  dashboard?: Policy | null;
-  datasets?: DatasetLimits[];
-};
 
 export type ChartRangeFailure = LimitFailure & { range: ChartRange };
 
@@ -155,98 +181,35 @@ export const isNonTemporalAnswer = (answer: ChartRangesAnswer | undefined) =>
   Array.isArray(answer.ranges) &&
   answer.ranges.length === 0;
 
-type OkAnswer = Extract<ChartRangesAnswer, { status: 'ok' }>;
-
-const chartLevels = (
-  answer: OkAnswer,
-  levels: ChartRangesLevels,
-  dataset: DatasetLimits | undefined,
-): Level[] => [
-  { source: 'global', policy: levels.global },
-  { source: 'dataset', policy: dataset?.policy ?? null },
-  ...(answer.dashboard_id !== null
-    ? [{ source: 'dashboard' as const, policy: levels.dashboard ?? null }]
-    : []),
-];
-
-const answerDataset = (answer: OkAnswer, levels: ChartRangesLevels) =>
-  levels.datasets?.find(item => item.id === answer.dataset_id);
-
-function judgeAnswer(
-  answer: OkAnswer,
-  levels: ChartRangesLevels,
-  today: Dayjs,
-  now: Dayjs,
-  hasOpenTimeFilter: boolean,
+function judgementOf(
+  answer: Extract<ChartRangesAnswer, { status: 'ok' }>,
 ): ChartRangesJudgement {
   if (isNonTemporalAnswer(answer)) {
     return { status: 'valid', nonTemporal: true };
   }
-  const dataset = answerDataset(answer, levels);
-  if (dataset?.error) {
+  const { judgement } = answer;
+  if (!judgement || judgement.status === 'unavailable') {
     return { status: 'unavailable' };
   }
-  const limits = effectiveLimits(
-    chartLevels(answer, levels, dataset),
-    today,
-    now,
-  );
-  if (limits === null) {
+  if (judgement.status === 'valid') {
     return { status: 'valid' };
   }
-  if ('unavailable' in limits) {
-    return { status: 'unavailable' };
-  }
-  const dashboardId = answer.dashboard_id ?? undefined;
-  let failures: ChartRangeFailure[];
-  try {
-    const openFilterRange: ChartRange = {
-      since: null,
-      until: null,
-      time_offset: null,
-      source: [{ kind: 'time_range', query_index: 0, index: null }],
-    };
-    const ranges = hasOpenTimeFilter
-      ? [openFilterRange, ...answer.ranges]
-      : answer.ranges;
-    failures = ranges.flatMap(range =>
-      allFailures(
-        {
-          since: parseServerDate(range.since),
-          until: parseServerDate(range.until),
-        },
-        limits,
-        { timeOffset: range.time_offset ?? undefined, dashboardId },
-      ).map(failure => ({ ...failure, range })),
-    );
-  } catch {
-    return { status: 'unavailable' };
-  }
-  const [first] = failures;
-  if (!first) {
-    return { status: 'valid' };
-  }
-  const bothOpen = first.range.since === null && first.range.until === null;
   return {
-    status:
-      first.reason === 'UNBOUNDED_RANGE' && bothOpen ? 'unbounded' : 'invalid',
-    failures,
+    status: judgement.status,
+    failures: judgement.failures.map(({ range, ...failure }) => ({
+      ...asLimitFailure(failure),
+      range,
+    })),
   };
 }
 
 /**
- * Judge each chart of `fetchChartRanges`' calls as the server's query check
- * would: with the global policy, the policy of the chart's own dataset, and the
- * dashboard's only when the server applies it (`dashboard_id`). No limit for a
- * chart lets every range run, an open one too. A range open at both ends is
- * `unbounded`, any other failure `invalid`; a policy with a time grain of no
- * known length is `unavailable`, as is every chart of a failed call. A chart the
- * server couldn't read gets its route's `error`.
+ * Each chart of `fetchChartRanges`' calls with the server's judgement. Every
+ * chart of a failed call is `unavailable`; a chart the server couldn't read
+ * gets its route's `error`.
  */
-export function judgeChartRanges(
+export function chartRangesJudgements(
   calls: ChartRangesCall[],
-  levels: ChartRangesLevels,
-  openTimeFilterKey?: string,
 ): Record<string, ChartRangesJudgement> {
   const judgements: Record<string, ChartRangesJudgement> = {};
   calls.forEach(call => {
@@ -256,54 +219,28 @@ export function judgeChartRanges(
     if (!('result' in call)) {
       return;
     }
-    const today = parseServerDate(call.result.today);
-    const now = parseServerDate(call.result.now);
-    if (!today || !now) {
-      return;
-    }
     call.result.charts.forEach(answer => {
       judgements[answer.key] =
         answer.status === 'error'
           ? { status: 'error', error: answer.error }
-          : judgeAnswer(
-              answer,
-              levels,
-              today,
-              now,
-              answer.key === openTimeFilterKey,
-            );
+          : judgementOf(answer);
     });
   });
   return judgements;
 }
 
-/**
- * The limits `judgeChartRanges` judges the chart `key` of `calls` with;
- * `null` when no level sets a rule or the chart can't be judged.
- */
-export function chartRangesLimits(
+/** The earliest start the server holds the chart `key` of `calls` to. */
+export function chartRangesEarliestStart(
   calls: ChartRangesCall[],
-  levels: ChartRangesLevels,
   key: string,
-): EffectiveLimits | null {
-  const call = calls.find(item => item.keys.includes(key));
-  if (!call || !('result' in call)) {
-    return null;
+): CheckBound | null {
+  for (const call of calls) {
+    if ('result' in call) {
+      const answer = call.result.charts.find(item => item.key === key);
+      if (answer?.status === 'ok') {
+        return answer.limits?.earliest_start ?? null;
+      }
+    }
   }
-  const answer = call.result.charts.find(item => item.key === key);
-  const today = parseServerDate(call.result.today);
-  const now = parseServerDate(call.result.now);
-  if (answer?.status !== 'ok' || !today || !now) {
-    return null;
-  }
-  const dataset = answerDataset(answer, levels);
-  if (dataset?.error) {
-    return null;
-  }
-  const limits = effectiveLimits(
-    chartLevels(answer, levels, dataset),
-    today,
-    now,
-  );
-  return limits && !('unavailable' in limits) ? limits : null;
+  return null;
 }

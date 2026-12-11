@@ -360,12 +360,15 @@ test('dashboard level: the answer names the dashboard, one GET adds its limit', 
   getSpy.mockRestore();
 });
 
-test('dashboard level: no dashboard named, no GET', async () => {
+test('dashboard level: no dashboard named, the dashboard GET still goes first', async () => {
   server.dashboardId = null;
+  fetchMock.get(DASHBOARD, {
+    result: { dashboard: null, global: null, datasets: [] },
+  });
   renderExplore(state({ formData: { dashboardId: 7 } }));
   await checked();
   await waitFor(() => expect(chartDataCalls()).toBe(1));
-  expect(fetchMock.callHistory.calls(DASHBOARD)).toHaveLength(0);
+  expect(fetchMock.callHistory.calls(DASHBOARD)).toHaveLength(1);
 });
 
 test('dashboard level: a 403 adds no level; a 503 fails closed with Retry', async () => {

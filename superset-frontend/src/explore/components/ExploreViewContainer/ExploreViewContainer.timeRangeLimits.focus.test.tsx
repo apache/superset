@@ -23,7 +23,10 @@ import {
   setSaveAction,
 } from 'src/explore/actions/exploreActions';
 
+import { rangeFailure } from 'spec/helpers/timeRangeCheck';
 import {
+  type Answer,
+  answerRange,
   chartDataCalls,
   chartRangesAnswer,
   checkCalls,
@@ -47,9 +50,11 @@ import {
   resetServer,
   restoreUnsavedPrompt,
   sectionsState,
+  sentLevels,
   server,
   settle,
   SPAN_30,
+  SPAN_30_FAILURE_45_DAYS,
   state,
   updateChart,
   withoutUnsavedPrompt,
@@ -159,18 +164,37 @@ test('on the Customize tab, Ctrl+Enter switches to the Data tab first', async ()
   );
 });
 
+const TIME_COMPARISON_45_DAYS: Answer = [
+  {
+    ...LAST_WEEK[0],
+    source: [{ kind: 'adhoc_filter', query_index: 0, index: 0 }],
+  },
+  {
+    ...LAST_45_DAYS[0],
+    source: [{ kind: 'time_comparison', query_index: 0, index: null }],
+  },
+];
+
+const answerWithTimeComparison = () => {
+  server.answer = TIME_COMPARISON_45_DAYS;
+  server.judgements.push({
+    ranges: TIME_COMPARISON_45_DAYS,
+    levels: sentLevels(),
+    judgement: {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          SPAN_30_FAILURE_45_DAYS,
+          answerRange(TIME_COMPARISON_45_DAYS[1]),
+        ),
+      ],
+    },
+  });
+};
+
 test('a marked control opens its closed section and receives focus', async () => {
   withoutUnsavedPrompt();
-  server.answer = [
-    {
-      ...LAST_WEEK[0],
-      source: [{ kind: 'adhoc_filter', query_index: 0, index: 0 }],
-    },
-    {
-      ...LAST_45_DAYS[0],
-      source: [{ kind: 'time_comparison', query_index: 0, index: null }],
-    },
-  ];
+  answerWithTimeComparison();
   const { store } = renderExplore(sectionsState());
   await checked();
   expect(
@@ -188,16 +212,7 @@ test('a marked control opens its closed section and receives focus', async () =>
 
 test('a marked control with a field gets focus on the field, not on its header label', async () => {
   withoutUnsavedPrompt();
-  server.answer = [
-    {
-      ...LAST_WEEK[0],
-      source: [{ kind: 'adhoc_filter', query_index: 0, index: 0 }],
-    },
-    {
-      ...LAST_45_DAYS[0],
-      source: [{ kind: 'time_comparison', query_index: 0, index: null }],
-    },
-  ];
+  answerWithTimeComparison();
   renderExplore(sectionsState());
   await checked();
 

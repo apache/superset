@@ -48,6 +48,7 @@ import {
   checkBound,
   checkedTimeRanges,
   checkLimit,
+  judged,
   lookBackFailure,
   lookForwardFailure,
   mockNamedTimeRangeCheck,
@@ -678,29 +679,41 @@ test('a dataset level that could not be read: Retry loads the limits again, then
   );
   fetchMock.post(
     'glob:*/api/v1/time_range_limits/chart_ranges/',
-    ({ options }: { options: { body?: unknown } }) => ({
-      result: {
-        now: '2026-10-30T12:00:00',
-        today: '2026-10-30T00:00:00',
-        timezone: 'UTC',
-        charts: JSON.parse(String(options.body)).charts.map(
-          (entry: { key: string }) => ({
-            key: entry.key,
-            status: 'ok',
-            dataset_id: datasetId,
-            dashboard_id: LIMITS_DASHBOARD_ID,
-            ranges: [
+    ({ options }: { options: { body?: unknown } }) => {
+      const body = JSON.parse(String(options.body));
+      const datasetUnread = body.levels.datasets.some(
+        (level: { id: number; error?: object }) =>
+          level.id === datasetId && level.error,
+      );
+      return {
+        result: {
+          now: '2026-10-30T12:00:00',
+          today: '2026-10-30T00:00:00',
+          timezone: 'UTC',
+          charts: body.charts.map((entry: { key: string }) =>
+            judged(
               {
-                since: '2026-10-23T00:00:00',
-                until: '2026-10-30T00:00:00',
-                time_offset: null,
-                source: [{ kind: 'granularity', query_index: 0, index: null }],
+                key: entry.key,
+                status: 'ok',
+                dataset_id: datasetId,
+                dashboard_id: LIMITS_DASHBOARD_ID,
+                ranges: [
+                  {
+                    since: '2026-10-23T00:00:00',
+                    until: '2026-10-30T00:00:00',
+                    time_offset: null,
+                    source: [
+                      { kind: 'granularity', query_index: 0, index: null },
+                    ],
+                  },
+                ],
               },
-            ],
-          }),
-        ),
-      },
-    }),
+              { status: datasetUnread ? 'unavailable' : 'valid' },
+            ),
+          ),
+        },
+      };
+    },
     { name: 'alert-chart-ranges' },
   );
   const state = limitsDashboardState({

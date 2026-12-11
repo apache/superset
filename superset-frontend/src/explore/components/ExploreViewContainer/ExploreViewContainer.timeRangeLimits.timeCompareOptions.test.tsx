@@ -22,23 +22,37 @@ import { act, waitFor } from 'spec/helpers/testing-library';
 import type { ExploreState } from 'src/explore/reducers/exploreReducer';
 
 import {
+  checkLimit,
+  judged,
+  offsetFailure,
+  rangeFailure,
+  spanFailure,
+} from 'spec/helpers/timeRangeCheck';
+import {
+  type Answer,
+  answerRange,
+  type CannedJudgement,
   chartRangesAnswer,
   checkCalls,
   checked,
   clearServer,
   controls,
   DASHBOARD,
+  EARLIEST_START_13_MONTHS,
+  judgementOf,
   LAST_45_DAYS,
   LAST_WEEK,
   lastCheckBody,
+  levelsOfCall,
+  LOOK_BACK_13_MONTHS,
   mockRoutes,
   NOW,
   registerCharts,
   renderExplore,
   resetServer,
+  sentLevels,
   server,
   settle,
-  SPAN_30,
   state,
 } from './ExploreViewContainer.timeRangeLimits.testHelpers';
 
@@ -70,10 +84,6 @@ jest.mock(
 
 beforeAll(() => {
   registerCharts();
-});
-
-beforeEach(() => {
-  resetServer();
 });
 
 afterEach(() => {
@@ -125,13 +135,63 @@ const optionState = (
     },
   });
 
+const OFFSETS = ['1 year ago', '2 years ago', 'inherit'];
+
+const optionRanges = (range: Answer[number], offset: string): Answer => [
+  {
+    ...range,
+    time_offset: offset,
+    source: [{ kind: 'time_comparison', query_index: 0, index: 0 }],
+  },
+];
+
+const OPTION_JUDGEMENTS: CannedJudgement[] = OFFSETS.flatMap(offset => [
+  {
+    ranges: optionRanges(LAST_WEEK[0], offset),
+    levels: sentLevels(),
+    judgement: { status: 'valid' },
+  },
+  {
+    ranges: optionRanges(LAST_WEEK[0], offset),
+    levels: sentLevels({ global: LOOK_BACK_13_MONTHS }),
+    judgement: { status: 'valid' },
+    earliestStart: EARLIEST_START_13_MONTHS,
+  },
+  {
+    ranges: optionRanges(FAR_BACK, offset),
+    levels: sentLevels(),
+    judgement: {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          offsetFailure(
+            offset,
+            spanFailure(
+              checkLimit('global', 30, 'P1D', '30 days'),
+              '60 days',
+              '2025-05-01T00:00:00',
+            ),
+          ),
+          answerRange(optionRanges(FAR_BACK, offset)[0]),
+        ),
+      ],
+    },
+  },
+]);
+
+beforeEach(() => {
+  resetServer();
+  server.judgements.push(...OPTION_JUDGEMENTS);
+});
+
 const optionAnswers =
   (
     failing: (entry: ChartsBody['charts'][number]) => boolean,
     errored: (key: string) => boolean = () => false,
   ) =>
-  ({ options }: { options: { body?: unknown } }) => {
-    const { charts } = JSON.parse(String(options.body)) as ChartsBody;
+  (call: { options: { body?: unknown } }) => {
+    const { charts } = JSON.parse(String(call.options.body)) as ChartsBody;
+    const levels = levelsOfCall(call);
     return {
       result: {
         ...NOW,
@@ -145,27 +205,20 @@ const optionAnswers =
           }
           const [, , offset] = entry.key.split(':');
           const ranges = entry.key.startsWith('opt:')
-            ? [
-                {
-                  ...(failing(entry) ? FAR_BACK : LAST_WEEK[0]),
-                  time_offset: offset,
-                  source: [
-                    { kind: 'time_comparison', query_index: 0, index: 0 },
-                  ],
-                },
-              ]
-            : server.answer.map(item => ({
-                time_offset: null,
-                source: [{ kind: 'adhoc_filter', query_index: 0, index: 0 }],
-                ...item,
-              }));
-          return {
+            ? optionRanges(failing(entry) ? FAR_BACK : LAST_WEEK[0], offset)
+            : server.answer;
+          const answer = {
             key: entry.key,
             status: 'ok',
-            ranges,
+            ranges: ranges.map(answerRange),
             dataset_id: server.datasetId,
             dashboard_id: server.dashboardId,
           };
+          if (!levels) {
+            return answer;
+          }
+          const { judgement, earliestStart } = judgementOf(ranges, levels);
+          return judged(answer, judgement, earliestStart);
         }),
       },
     };
@@ -221,10 +274,7 @@ test('the check carries the earliest start for the custom date', async () => {
       levels: [
         {
           source: 'global',
-          policy: {
-            ...SPAN_30,
-            max_look_back: { quantity: 13, time_grain: 'P1M' },
-          },
+          policy: LOOK_BACK_13_MONTHS,
         },
         { source: 'dataset', policy: null },
       ],
@@ -237,11 +287,10 @@ test('the check carries the earliest start for the custom date', async () => {
   );
   expect(store.getState().explore.timeRangeCheck?.earliestStart).toEqual({
     value: '2024-04-30T00:00:00',
-    limit: expect.objectContaining({
-      source: 'global',
-      quantity: 13,
-      time_grain: 'P1M',
-    }),
+    sub_day: false,
+    zero: false,
+    text: 'Apr 30, 2024 (13 months ago)',
+    day_reason: 'Before the earliest start allowed (Apr 30, 2024)',
   });
 });
 

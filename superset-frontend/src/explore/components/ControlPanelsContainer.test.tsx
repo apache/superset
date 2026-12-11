@@ -59,7 +59,8 @@ import {
   getControlStateFromControlConfig,
   getFormDataFromControls,
 } from 'src/explore/controlUtils';
-import type { EffectiveLimits } from 'src/utils/timeRangeLimits';
+import type { DayBounds } from 'src/utils/timeRangeLimits';
+import { checkBound } from 'spec/helpers/timeRangeCheck';
 import {
   ControlPanelsContainer,
   ControlPanelsContainerProps,
@@ -1678,9 +1679,9 @@ test('time comparison options: disables nothing without a check', async () => {
   );
 });
 
-const OffsetProbe = ({ dayLimits }: { dayLimits?: EffectiveLimits }) => (
+const OffsetProbe = ({ dayLimits }: { dayLimits?: DayBounds }) => (
   <div data-test="offset-probe">
-    {dayLimits?.earliestStart?.value.format('YYYY-MM-DD') ?? 'none'}
+    {dayLimits?.earliest_start?.value.slice(0, 10) ?? 'none'}
   </div>
 );
 
@@ -1710,17 +1711,11 @@ const offsetProps = () => {
   props.exploreState = {
     timeRangeCheck: {
       optionReasons: {},
-      earliestStart: {
-        value: '2024-04-30T00:00:00',
-        limit: {
-          source: 'global',
-          quantity: 13,
-          time_grain: 'P1M',
-          count: 1,
-          unit: 'month',
-          subDay: false,
-        },
-      },
+      earliestStart: checkBound(
+        '2024-04-30T00:00:00',
+        'Apr 30, 2024 (13 months ago)',
+        'Before the earliest start allowed (Apr 30, 2024)',
+      ),
     },
   } as unknown as ControlPanelsContainerProps['exploreState'];
   return props;

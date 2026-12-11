@@ -38,7 +38,7 @@ import {
   dashboardLimitLevels,
   fetchChartRanges,
   hasLimits,
-  judgeChartRanges,
+  chartRangesJudgements,
   RULE_NAMES,
   tableDatasetId,
   type ChartRangeFailure,
@@ -225,11 +225,13 @@ const holdChart = (
 ) => dispatch({ type: CHART_RANGES_HOLD, dashboardId, chartId, hold });
 
 /*
- * Every chart that asks for its ranges in the same tick goes into one call;
- * `fetchChartRanges` splits it by `CHART_RANGES_MAX_CHARTS`.
+ * Every chart that asks for its ranges in the same tick, with the same
+ * levels, goes into one call; `fetchChartRanges` splits it by
+ * `CHART_RANGES_MAX_CHARTS`.
  */
 type QueuedEntry = {
   entry: Promise<ChartRangesEntry | null>;
+  levels: ChartRangesLevels;
   resolve: (calls: ChartRangesCall[]) => void;
 };
 
@@ -237,25 +239,33 @@ let queued: QueuedEntry[] = [];
 let lastKey = 0;
 
 function flushQueue() {
-  const batch = queued;
+  const groups = new Map<string, QueuedEntry[]>();
+  queued.forEach(item => {
+    const levelsKey = JSON.stringify(item.levels);
+    groups.set(levelsKey, [...(groups.get(levelsKey) ?? []), item]);
+  });
   queued = [];
-  Promise.all(batch.map(item => item.entry))
-    .then(entries =>
-      fetchChartRanges(
-        entries.filter((entry): entry is ChartRangesEntry => entry !== null),
-      ),
-    )
-    .then(calls => batch.forEach(item => item.resolve(calls)));
+  groups.forEach(batch => {
+    Promise.all(batch.map(item => item.entry))
+      .then(entries =>
+        fetchChartRanges(
+          entries.filter((entry): entry is ChartRangesEntry => entry !== null),
+          batch[0].levels,
+        ),
+      )
+      .then(calls => batch.forEach(item => item.resolve(calls)));
+  });
 }
 
 function queueChartRanges(
   entry: Promise<ChartRangesEntry | null>,
+  levels: ChartRangesLevels,
 ): Promise<ChartRangesCall[]> {
   return new Promise(resolve => {
     if (!queued.length) {
       setTimeout(flushQueue, 0);
     }
-    queued.push({ entry, resolve });
+    queued.push({ entry, levels, resolve });
   });
 }
 
@@ -268,6 +278,7 @@ async function chartRangesEntry(
   key: string,
   formData: ChartFormData,
   ownState: JsonObject,
+  openTimeFilter: boolean,
 ): Promise<ChartRangesEntry> {
   const queryContext = await buildV1ChartDataPayload({
     formData: formData as QueryFormData,
@@ -278,7 +289,11 @@ async function chartRangesEntry(
     ownState,
     cachedChanges: {},
   });
-  return { key, query_context: queryContext };
+  return {
+    key,
+    query_context: queryContext,
+    ...(openTimeFilter && { open_time_filter: true }),
+  };
 }
 
 /**
@@ -482,8 +497,14 @@ function runChartRangesCheck(
     }
     lastKey += 1;
     const key = String(lastKey);
-    const entry = chartRangesEntry(key, formData, ownState).catch(() => null);
-    const calls = await queueChartRanges(entry);
+    const entry = chartRangesEntry(
+      key,
+      formData,
+      ownState,
+      openFilterId !== null,
+    ).catch(() => null);
+    const sentLevels = levelsOf(getState().timeRangeLimits.payload);
+    const calls = await queueChartRanges(entry, sentLevels);
     const built = await entry;
 
     const state = getState();
@@ -505,10 +526,21 @@ function runChartRangesCheck(
       });
       return true;
     }
-    const judgement = judgeChartRanges(
+    if (
+      chartHoldMode(state.timeRangeLimits) === 'on' &&
+      JSON.stringify(levelsOf(state.timeRangeLimits.payload)) !==
+        JSON.stringify(sentLevels)
+    ) {
+      // The limits changed while the call ran: check against the new ones.
+      return runChartRangesCheck(
+        chartId,
+        formData,
+        ownState,
+        keepHold,
+      )(dispatch, getState);
+    }
+    const judgement = chartRangesJudgements(
       calls.filter(call => call.keys.includes(key)),
-      levelsOf(state.timeRangeLimits.payload),
-      openFilterId === null ? undefined : key,
     )[key] ?? { status: 'unavailable' };
 
     if (

@@ -25,6 +25,15 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import {
+  checkLimit,
+  judged,
+  rangeFailure,
+  spanFailure,
+  unboundedFailure,
+  type ChartJudgement,
+  type ChartRangePayload,
+} from 'spec/helpers/timeRangeCheck';
 import { FeatureFlag, SupersetClient, VizType } from '@superset-ui/core';
 import * as redux from 'redux';
 
@@ -183,21 +192,78 @@ const LAST_YEAR = {
   source: [{ kind: 'granularity', query_index: 0, index: null }],
 };
 const LAST_WEEK = { ...LAST_YEAR, since: '2026-10-23T00:00:00' };
+const OPEN_FILTER_RANGE: ChartRangePayload = {
+  since: null,
+  until: null,
+  time_offset: null,
+  source: [{ kind: 'time_range', query_index: 0, index: null }],
+};
+const DASHBOARD_UNBOUNDED =
+  'This chart requires a bounded time range. Ask a dashboard editor to add or scope a time range filter.';
+
+/*
+ * The server's judgement at 2026-10-30T12:00:00 of each range fixture, for a
+ * chart on dashboard 111 with the dashboard's 90 day span.
+ */
+const cannedJudgement = (
+  ranges: ChartRangePayload[],
+  openTimeFilter: boolean,
+): ChartJudgement => {
+  if (openTimeFilter) {
+    return {
+      status: 'unbounded',
+      failures: [
+        rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), OPEN_FILTER_RANGE),
+      ],
+    };
+  }
+  const [first] = ranges;
+  if (first?.since === null) {
+    return {
+      status: 'unbounded',
+      failures: [rangeFailure(unboundedFailure(DASHBOARD_UNBOUNDED), first)],
+    };
+  }
+  if (first?.since === LAST_YEAR.since) {
+    return {
+      status: 'invalid',
+      failures: [
+        rangeFailure(
+          spanFailure(
+            checkLimit('dashboard', 90, 'P1D', '90 days'),
+            '365 days',
+            '2026-08-01T00:00:00',
+          ),
+          first,
+        ),
+      ],
+    };
+  }
+  return { status: 'valid' };
+};
 
 const answerWith =
-  (answer: Record<string, unknown>) =>
+  (answer: { ranges?: ChartRangePayload[]; [field: string]: unknown }) =>
   ({ options }: { options: { body?: unknown } }) => ({
     result: {
       now: '2026-10-30T12:00:00',
       today: '2026-10-30T00:00:00',
       timezone: 'UTC',
       charts: JSON.parse(String(options.body)).charts.map(
-        (entry: { key: string }) => ({
-          key: entry.key,
-          dataset_id: null,
-          dashboard_id: 111,
-          ...answer,
-        }),
+        (entry: { key: string; open_time_filter?: boolean }) => {
+          const chart = {
+            key: entry.key,
+            dataset_id: null,
+            dashboard_id: 111,
+            ...answer,
+          };
+          return answer.ranges
+            ? judged(
+                chart,
+                cannedJudgement(answer.ranges, entry.open_time_filter === true),
+              )
+            : chart;
+        },
       ),
     },
   });
@@ -227,7 +293,7 @@ const chartState = (overrides: Record<string, unknown> = {}) => ({
 
 function setupHeld(
   stateOverrides: Record<string, unknown> = {},
-  answer?: Record<string, unknown>,
+  answer?: Parameters<typeof answerWith>[0],
   flagOn = true,
 ) {
   window.featureFlags = flagOn ? { [FeatureFlag.TimeRangeLimits]: true } : {};
@@ -320,7 +386,9 @@ beforeAll(() => {
   SupersetClient.configure({ protocol: 'http:', host: 'localhost' }).init();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Let checks a test leaves queued reach the endpoint before the next test.
+  await act(() => new Promise(resolve => setTimeout(resolve, 0)));
   fetchMock.clearHistory().removeRoutes();
   window.featureFlags = {};
 });

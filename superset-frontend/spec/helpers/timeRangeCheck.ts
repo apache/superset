@@ -269,3 +269,36 @@ export const checkRequests = (): CheckRequest[] =>
 /** The time ranges of every `/check/` request sent so far. */
 export const checkedTimeRanges = (): string[][] =>
   checkRequests().map(request => request.ranges.map(range => range.time_range));
+
+/*
+ * `POST /api/v1/time_range_limits/chart_ranges/` judgements, written out the
+ * same way: each chart gets the judgement the test gives it.
+ */
+
+export type ChartRangePayload = {
+  since: string | null;
+  until: string | null;
+  time_offset: string | null;
+  source: { kind: string; query_index: number; index: number | null }[] | null;
+};
+
+export type ChartJudgement =
+  | { status: 'valid' }
+  | { status: 'unavailable' }
+  | {
+      status: 'invalid' | 'unbounded';
+      failures: (CheckFailure & { range: ChartRangePayload })[];
+    };
+
+/** A failure of the chart range `range`, as a judgement lists it. */
+export const rangeFailure = (
+  failure: CheckFailure,
+  range: ChartRangePayload,
+) => ({ ...failure, range });
+
+/** An `ok` chart ranges answer with the server's judgement and earliest start. */
+export const judged = <T extends object>(
+  answer: T,
+  judgement: ChartJudgement,
+  earliestStart: CheckBound | null = null,
+) => ({ ...answer, judgement, limits: { earliest_start: earliestStart } });
