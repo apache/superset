@@ -42,9 +42,6 @@ from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 if TYPE_CHECKING:
     from superset.models.core import Database
 
-# Saved connections may name the former duckdb-engine driver explicitly
-# (``duckdb+duckdb_engine://``); resolve that name to duckdb-sqlalchemy.
-sa.dialects.registry.register("duckdb.duckdb_engine", "duckdb_sqlalchemy", "Dialect")
 # If duckdb-engine is still installed (e.g. after an in-place upgrade), both
 # packages claim the ``duckdb`` entry point; pin it to duckdb-sqlalchemy.
 sa.dialects.registry.register("duckdb", "duckdb_sqlalchemy", "Dialect")
