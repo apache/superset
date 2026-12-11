@@ -89,6 +89,7 @@ from superset.semantic_layers.exceptions import (
     DiscoveryTarget,
     execute_semantic_query,
     normalize_provider_request_errors,
+    provider_code,
 )
 from superset.semantic_layers.members import members_by_key
 from superset.semantic_layers.ordering import with_default_order
@@ -274,7 +275,12 @@ def get_results(query_object: QueryObject) -> QueryResult:
     # Step 1: Translate the main query followed by any time-offset queries.
     try:
         _validate_query_object(query_object, metadata)
-        queries: list[SemanticQuery] = _map_query_object(query_object, metadata)
+        unreachable: frozenset[str] = _unreachable_dashboard_filter_columns(
+            query_object, metadata
+        )
+        queries: list[SemanticQuery] = _map_query_object(
+            query_object, metadata, unreachable
+        )
     except SemanticQueryInputError as ex:
         raise QueryObjectValidationError(str(ex)) from ex
 
@@ -324,6 +330,7 @@ def get_results(query_object: QueryObject) -> QueryResult:
             duration,
             metadata,
             semantic_cache_status=SemanticCacheStatus.from_hits(cache_hits),
+            unreachable_filter_columns=unreachable,
         )
 
     # Get metric names from the main query
@@ -429,6 +436,7 @@ def get_results(query_object: QueryObject) -> QueryResult:
         duration,
         metadata,
         semantic_cache_status=SemanticCacheStatus.from_hits(cache_hits),
+        unreachable_filter_columns=unreachable,
     )
 
 
@@ -491,6 +499,7 @@ def map_semantic_result_to_query_result(
     metadata: _ViewMetadata | None = None,
     *,
     semantic_cache_status: SemanticCacheStatus = SemanticCacheStatus.MISS,
+    unreachable_filter_columns: frozenset[str] = frozenset(),
 ) -> QueryResult:
     """
     Convert a SemanticResult to a QueryResult.
@@ -499,6 +508,8 @@ def map_semantic_result_to_query_result(
     :param query_object: Original QueryObject (for passthrough attributes)
     :param duration: Time taken to execute the query
     :param metadata: Member snapshot used to validate and execute this query
+    :param unreachable_filter_columns: Dashboard filter columns skipped because
+        the query's metrics can't reach them; reported as rejected
     :return: QueryResult compatible with Superset's query interface
     """
     # Get the query string from requests (typically one or more SQL queries)
@@ -521,6 +532,7 @@ def map_semantic_result_to_query_result(
         )
     }
     filter_columns: list[Column] = [filter_["col"] for filter_ in query_object.filter]
+    applied_dimensions: set[str] = dimension_names - unreachable_filter_columns
 
     return QueryResult(
         # Core data
@@ -532,17 +544,18 @@ def map_semantic_result_to_query_result(
         # Template filters - not applicable to semantic layers
         # (semantic layers don't use Jinja templates)
         applied_template_filters=None,
-        # Dashboard (isExtra) filters on columns the view lacks are reported
-        # as rejected; chart-defined ones were refused during validation.
+        # Dashboard (isExtra) filters on columns the view lacks, or that the
+        # query's metrics can't reach, are reported as rejected; chart-defined
+        # ones on missing columns were refused during validation.
         applied_filter_columns=[
             column
             for column in filter_columns
-            if isinstance(column, str) and column in dimension_names
+            if isinstance(column, str) and column in applied_dimensions
         ],
         rejected_filter_columns=[
             column
             for column in filter_columns
-            if not isinstance(column, str) or column not in dimension_names
+            if not isinstance(column, str) or column not in applied_dimensions
         ],
         # Status - always success if we got here
         # (errors would raise exceptions before reaching this point)
@@ -586,11 +599,55 @@ def map_query_object(query_object: ValidatedQueryObject) -> list[SemanticQuery]:
         query_object.datasource.implementation,
         DiscoveryTarget.of(query_object.datasource),
     )
-    return _map_query_object(query_object, metadata)
+    return _map_query_object(
+        query_object,
+        metadata,
+        _unreachable_dashboard_filter_columns(query_object, metadata),
+    )
+
+
+def _unreachable_dashboard_filter_columns(
+    query_object: ValidatedQueryObject, metadata: _ViewMetadata
+) -> frozenset[str]:
+    """Dashboard filter columns the query's metrics can't reach.
+
+    A view can offer dimensions that only some of its metrics reach (for
+    example through a different join path). A dashboard (``isExtra``) filter
+    on such a dimension can't constrain this chart, so, like one on a column
+    the view lacks, it is skipped and reported instead of being sent to the
+    provider, which would refuse the query. Reachability is the provider's own
+    answer from ``get_compatible_dimensions``; chart-defined filters are never
+    skipped, since dropping them would widen the chart's results.
+    """
+    dimension_names: set[str] = {dimension.name for dimension in metadata.dimensions}
+    candidates: set[str] = {
+        filter_["col"]
+        for filter_ in query_object.filter
+        if filter_.get("isExtra")
+        and isinstance(filter_["col"], str)
+        and filter_["col"] in dimension_names
+    }
+    view_metrics: dict[str, Metric] = members_by_key(metadata.metrics)
+    selected: set[Metric] = {
+        view_metrics[name]
+        for name in query_object.metrics or []
+        if isinstance(name, str) and name in view_metrics
+    }
+    if not candidates or not selected:
+        return frozenset()
+    with provider_code():
+        compatible: set[Dimension] = (
+            query_object.datasource.implementation.get_compatible_dimensions(
+                selected, set()
+            )
+        )
+    return frozenset(candidates - {dimension.name for dimension in compatible})
 
 
 def _map_query_object(
-    query_object: ValidatedQueryObject, metadata: _ViewMetadata
+    query_object: ValidatedQueryObject,
+    metadata: _ViewMetadata,
+    unreachable_filter_columns: frozenset[str] = frozenset(),
 ) -> list[SemanticQuery]:
     """Use the same members for the main query and every time comparison."""
     view_metrics: tuple[Metric, ...] = metadata.metrics
@@ -655,6 +712,7 @@ def _map_query_object(
             usage=DimensionUsage.SERIES_LIMIT,
             grouping_grains=grouping_grains,
         ),
+        skipped_filter_columns=unreachable_filter_columns,
     )
 
     offset_axis_column: str | None = _get_time_axis_column(query_object, all_dimensions)
@@ -666,6 +724,7 @@ def _map_query_object(
             all_dimensions,
             is_time_series=offset_axis_column in normalized_columns,
             view_dimensions=view_dimensions,
+            skipped_filter_columns=unreachable_filter_columns,
         )
         queries.append(
             SemanticQuery(
@@ -692,6 +751,7 @@ def _get_filters_from_query_object(
     *,
     is_time_series: bool = False,
     view_dimensions: tuple[Dimension, ...] = (),
+    skipped_filter_columns: frozenset[str] = frozenset(),
 ) -> set[FilterExpression]:
     """
     Extract all filters from the query object, including time range filters.
@@ -739,6 +799,7 @@ def _get_filters_from_query_object(
             replace_all_axis_ranges=time_offset is not None and is_time_series,
             time_shift=time_offset if not is_time_series else None,
             view_dimensions=view_dimensions,
+            skipped_filter_columns=skipped_filter_columns,
         )
     )
 
@@ -753,6 +814,7 @@ def _get_adhoc_filters(
     replace_all_axis_ranges: bool = False,
     time_shift: str | None = None,
     view_dimensions: tuple[Dimension, ...] = (),
+    skipped_filter_columns: frozenset[str] = frozenset(),
 ) -> set[FilterExpression]:
     """Replace axis predicates with the factory-derived bounds.
 
@@ -775,6 +837,8 @@ def _get_adhoc_filters(
     filters: set[FilterExpression] = set()
     converted: set[FilterExpression] | None
     for filter_ in query_object.filter:
+        if filter_.get("isExtra") and filter_["col"] in skipped_filter_columns:
+            continue
         if (
             replaced_time_axis is not None
             and filter_["op"] == FilterOperator.TEMPORAL_RANGE.value
@@ -1344,6 +1408,7 @@ def _get_group_limit_from_query_object(
     all_dimensions: dict[str, Dimension],
     ranking_dimensions: dict[str, Dimension],
     view_dimensions: tuple[Dimension, ...] = (),
+    skipped_filter_columns: frozenset[str] = frozenset(),
 ) -> GroupLimit | None:
     if query_object.series_limit > 0 and not query_object.series_columns:
         logger.debug(
@@ -1372,7 +1437,10 @@ def _get_group_limit_from_query_object(
     # Check if we need separate filters for the group limit subquery
     # This happens when inner_from_dttm/inner_to_dttm differ from from_dttm/to_dttm
     group_limit_filters: set[FilterExpression] | None = _get_group_limit_filters(
-        query_object, all_dimensions, view_dimensions=view_dimensions
+        query_object,
+        all_dimensions,
+        view_dimensions=view_dimensions,
+        skipped_filter_columns=skipped_filter_columns,
     )
 
     return GroupLimit(
@@ -1390,6 +1458,7 @@ def _get_group_limit_filters(
     all_dimensions: dict[str, Dimension],
     *,
     view_dimensions: tuple[Dimension, ...] = (),
+    skipped_filter_columns: frozenset[str] = frozenset(),
 ) -> set[FilterExpression] | None:
     """
     Get separate filters for the group limit subquery if needed.
@@ -1467,6 +1536,7 @@ def _get_group_limit_filters(
             time_axis_column if time_bounds_emitted else None,
             replace_all_axis_ranges=time_bounds_emitted,
             view_dimensions=view_dimensions,
+            skipped_filter_columns=skipped_filter_columns,
         )
     )
 
