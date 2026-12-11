@@ -4349,6 +4349,7 @@ def test_dashboard_payload_is_unchanged_for_other_users(
 
     assert set(payload) == GUEST_KEYS | {
         "global_revision",
+        "global_value_labels",
         "effective",
         "needs_review",
         "eligible_time_grains",
@@ -4357,6 +4358,11 @@ def test_dashboard_payload_is_unchanged_for_other_users(
         "editor_notice",
     }
     assert payload["dashboard"]["max_span"] == {"quantity": 120, "time_grain": "P1D"}
+    assert payload["global_value_labels"] == {
+        "max_span": "90 days",
+        "max_look_back": None,
+        "max_look_forward": None,
+    }
     assert payload["datasets"][0]["policy"]["max_span"]["quantity"] == 180
     assert payload["needs_review"] == [
         {

@@ -434,3 +434,26 @@ def test_global_payload_value_labels(mocker: MockerFixture) -> None:
         "max_look_forward": None,
     }
     assert payload["display_labels"]["max_span"] == "1 year"
+
+
+def test_dataset_payload_global_value_labels(mocker: MockerFixture) -> None:
+    from superset.time_range_limits import policy
+
+    mocker.patch.object(
+        policy,
+        "load_global_limits",
+        return_value=limits(back=rule(13, "P1M"), forward=rule(0, "P1D")),
+    )
+    mocker.patch.object(
+        policy, "load_dataset_limits", return_value=limits(span=rule(30, "P1D"))
+    )
+    mocker.patch.object(policy, "eligible_time_grain_options", return_value=[])
+    mocker.patch.object(policy, "time_grain_labels", return_value={})
+
+    payload = policy.dataset_limits_payload(mocker.MagicMock())
+
+    assert payload["global_value_labels"] == {
+        "max_span": None,
+        "max_look_back": "13 months ago",
+        "max_look_forward": "Today",
+    }

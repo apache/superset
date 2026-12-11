@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import rison from 'rison';
 import { SupersetClient } from '@superset-ui/core';
 import {
@@ -29,8 +29,9 @@ export type SaveCheckState = 'idle' | 'checking' | 'done' | 'failed';
 
 export type SaveCheck = {
   state: SaveCheckState;
+  /** The last answer, kept while a new check runs and after one fails. */
   result: SaveCheckResult | null;
-  /** The policy `result` was checked with. */
+  /** The policy of the last check that finished, answered or failed. */
   checkedPolicy: Policy | null;
 };
 
@@ -42,7 +43,9 @@ export function saveCheckWarns(
   errors: Record<string, string>,
 ): boolean {
   const result =
-    saveCheck && saveCheck.state !== 'idle' && !Object.keys(errors).length
+    saveCheck &&
+    (saveCheck.state === 'done' || saveCheck.state === 'checking') &&
+    !Object.keys(errors).length
       ? saveCheck.result
       : null;
   return (
@@ -53,59 +56,87 @@ export function saveCheckWarns(
   );
 }
 
+/** Whether the save check has not answered `policy` yet: it waits or runs. */
+export function saveCheckPending(
+  saveCheck: SaveCheck,
+  policy: Policy | null,
+): boolean {
+  return (
+    saveCheck.state === 'idle' ||
+    saveCheck.state === 'checking' ||
+    JSON.stringify(saveCheck.checkedPolicy) !== JSON.stringify(policy)
+  );
+}
+
 const IDLE: SaveCheck = { state: 'idle', result: null, checkedPolicy: null };
 
 /**
- * Lists the charts and Time Range filter defaults the edited limits would
- * refuse, one request per pause in editing. Only ever informs: nothing waits
- * for it.
+ * Checks the edited limits on the server, one request per pause in editing
+ * (the first one at once): the field errors and effective rules the editor
+ * shows, and the charts and Time Range filter defaults the limits would
+ * refuse. Each change of `attempt` sends the check again at once.
  */
 export default function useSaveCheck({
   endpoint,
   policy,
   enabled,
+  attempt = 0,
 }: {
   endpoint: string | null;
   policy: Policy | null;
   enabled: boolean;
+  attempt?: number;
 }): SaveCheck {
   const [check, setCheck] = useState<SaveCheck>(IDLE);
   const policyKey = JSON.stringify(policy);
+  const lastAttempt = useRef(attempt);
+  const sent = useRef(false);
 
   useEffect(() => {
     if (!enabled || !endpoint) {
+      sent.current = false;
       setCheck(IDLE);
       return undefined;
     }
+    const retried = lastAttempt.current !== attempt;
+    lastAttempt.current = attempt;
     const checkedPolicy: Policy | null = JSON.parse(policyKey);
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setCheck(previous => ({ ...previous, state: 'checking' }));
-      SupersetClient.get({
-        endpoint: `${endpoint}?q=${rison.encode({ policy: checkedPolicy })}`,
-        ...LIMIT_REQUEST_OPTIONS,
-        signal: controller.signal,
-      })
-        .then(({ json }) => {
-          if (!controller.signal.aborted) {
-            setCheck({
-              state: 'done',
-              result: (json as { result: SaveCheckResult }).result,
-              checkedPolicy,
-            });
-          }
+    const timer = setTimeout(
+      () => {
+        sent.current = true;
+        setCheck(previous => ({ ...previous, state: 'checking' }));
+        SupersetClient.get({
+          endpoint: `${endpoint}?q=${rison.encode({ policy: checkedPolicy })}`,
+          ...LIMIT_REQUEST_OPTIONS,
+          signal: controller.signal,
         })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setCheck({ state: 'failed', result: null, checkedPolicy });
-          }
-        });
-    }, SAVE_CHECK_DELAY);
+          .then(({ json }) => {
+            if (!controller.signal.aborted) {
+              setCheck({
+                state: 'done',
+                result: (json as { result: SaveCheckResult }).result,
+                checkedPolicy,
+              });
+            }
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) {
+              setCheck(previous => ({
+                state: 'failed',
+                result: previous.result,
+                checkedPolicy,
+              }));
+            }
+          });
+      },
+      retried || !sent.current ? 0 : SAVE_CHECK_DELAY,
+    );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, endpoint, policyKey]);
+  }, [enabled, endpoint, policyKey, attempt]);
 
   return check;
 }

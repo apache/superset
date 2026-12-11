@@ -2229,6 +2229,15 @@ def needs_review(
     return review
 
 
+def value_labels(limits: TimeRangeLimits | None) -> dict[str, str | None]:
+    """Each rule of ``limits`` in the editors' words, ``None`` when unset."""
+    labels: dict[str, str | None] = {}
+    for name in RULES:
+        rule = getattr(limits or TimeRangeLimits(), name)
+        labels[name] = None if rule is None else describe_rule_value(name, rule)
+    return labels
+
+
 def global_limits_payload() -> dict[str, Any]:
     """
     The global policy, a display label per rule (``None`` when unset), the same
@@ -2236,7 +2245,6 @@ def global_limits_payload() -> dict[str, Any]:
     """
     global_limits = load_global_limits()
     display_labels: dict[str, str | None] = {}
-    value_labels: dict[str, str | None] = {}
     for name in RULES:
         rule = getattr(global_limits or TimeRangeLimits(), name)
         display_labels[name] = (
@@ -2244,13 +2252,12 @@ def global_limits_payload() -> dict[str, Any]:
             if rule is None
             else _describe_limit(Constraint("global", rule.quantity, rule.time_grain))
         )
-        value_labels[name] = None if rule is None else describe_rule_value(name, rule)
     return {
         "schema_version": 1,
         "revision": 0,
         "policy": policy_as_dict(global_limits),
         "display_labels": display_labels,
-        "value_labels": value_labels,
+        "value_labels": value_labels(global_limits),
         "eligible_time_grains": eligible_time_grain_options(),
     }
 
@@ -2425,6 +2432,7 @@ def dashboard_limits_payload(
         "schema_version": 1,
         "global_revision": 0,
         "global": policy_as_dict(global_limits),
+        "global_value_labels": value_labels(global_limits),
         "dashboard": policy_as_dict(dashboard_limits),
         "effective": {
             "active": any(item["constraints"] for item in effective.values()),
@@ -2453,6 +2461,7 @@ def dataset_limits_payload(table: SqlaTable) -> dict[str, Any]:
         "schema_version": 1,
         "global_revision": 0,
         "global": policy_as_dict(global_limits),
+        "global_value_labels": value_labels(global_limits),
         "dataset": policy_as_dict(dataset_limits),
         "needs_review": needs_review(global_limits, dataset_limits, "dataset"),
         "eligible_time_grains": eligible_time_grain_options(),

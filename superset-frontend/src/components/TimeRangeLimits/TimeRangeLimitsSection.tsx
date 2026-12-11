@@ -36,31 +36,22 @@ import {
 } from '@superset-ui/core/components';
 import { makeUrl } from 'src/utils/navigationUtils';
 import {
-  allowedUnits,
-  completeRule,
   DATASET_SAVE_CHECK_MAX_CHARTS,
-  DatasetLimits,
-  describeLimit,
-  describeRuleValue,
   DraftPolicy,
   EditorLevel,
-  effectiveConstraints,
-  effectiveRuleLabel,
   FieldErrors,
   NeedsReview,
-  neverLonger,
   Policy,
   RULE_NAMES,
   ruleDescriptions,
   RuleField,
   ruleLabels,
   RuleName,
-  ruleShapeErrors,
   SaveCheckChart,
   SaveCheckItem,
   SaveCheckResult,
-  stricterThan,
   TimeGrain,
+  withStoredUnit,
 } from 'src/utils/timeRangeLimits';
 import {
   TimeRangeLimitsFailure,
@@ -124,15 +115,18 @@ function QuantityInput({
 export interface TimeRangeLimitsSectionProps {
   level: EditorLevel;
   global: Policy | null;
+  globalLabels?: Record<RuleName, string | null>;
   value: DraftPolicy;
   stored: Policy;
   needsReview: NeedsReview[];
   eligibleTimeGrains: TimeGrain[];
+  allowedTimeGrains?: Record<RuleName, TimeGrain[]>;
   timeGrainLabels?: Record<string, string>;
-  datasets?: DatasetLimits[];
   errors: FieldErrors;
   state: TimeRangeLimitsState;
   pending?: boolean;
+  /** The save check has not answered the current draft yet. */
+  checking?: boolean;
   failure?: TimeRangeLimitsFailure;
   saveFailed: boolean;
   removing: boolean;
@@ -143,6 +137,7 @@ export interface TimeRangeLimitsSectionProps {
   onRemove?: () => void;
   noTimeColumn?: boolean;
   saveCheck?: SaveCheck;
+  onRetryCheck?: () => void;
   dashboardPageId?: string;
 }
 
@@ -152,11 +147,6 @@ const levelCopy = (level: EditorLevel) =>
         scope: t(
           'These limits apply to every time range filter and temporal chart query on this dashboard.',
         ),
-        bothApply: (args: { global: string; level: string }) =>
-          t(
-            "Your admin's limit (%(global)s) and this dashboard's limit (%(level)s) both apply.",
-            args,
-          ),
         remove: t('Remove dashboard limits'),
         removing: t('Dashboard limits will be removed when you save.'),
         saveFailed: t('Dashboard time range limits could not be saved.'),
@@ -165,11 +155,6 @@ const levelCopy = (level: EditorLevel) =>
         scope: t(
           'These limits apply to every temporal chart query on this dataset, in Explore and on dashboards.',
         ),
-        bothApply: (args: { global: string; level: string }) =>
-          t(
-            "Your admin's limit (%(global)s) and this dataset's limit (%(level)s) both apply.",
-            args,
-          ),
         remove: t('Remove dataset limits'),
         removing: t('Dataset limits will be removed when you save.'),
         saveFailed: t('Dataset time range limits could not be saved.'),
@@ -177,45 +162,6 @@ const levelCopy = (level: EditorLevel) =>
 
 const errorId = (rule: RuleName, field: RuleField) =>
   `time-range-limits-${rule}-${field}-error`;
-
-function stricterDatasets(
-  datasets: DatasetLimits[],
-  global: Policy | null,
-  value: Policy,
-): string[] {
-  const labels = ruleLabels();
-  return datasets.flatMap(({ name, policy }) => {
-    const parts = RULE_NAMES.flatMap(rule => {
-      const limit = policy?.[rule];
-      if (!limit) {
-        return [];
-      }
-      const constraints = effectiveConstraints(
-        global?.[rule] ?? null,
-        value[rule],
-      );
-      const args = {
-        rule: labels[rule],
-        limit: describeRuleValue(rule, limit),
-      };
-      if (constraints.every(item => stricterThan(limit, item) === true)) {
-        return [t('%(rule)s %(limit)s', args)];
-      }
-      if (constraints.some(item => neverLonger(item, limit))) {
-        return [];
-      }
-      return [t('%(rule)s %(limit)s (both limits apply)', args)];
-    });
-    return parts.length
-      ? [
-          t('%(dataset)s: %(rules)s', {
-            dataset: name,
-            rules: parts.join(' · '),
-          }),
-        ]
-      : [];
-  });
-}
 
 const MAX_LINES = 10;
 
@@ -283,31 +229,24 @@ const spanOnly = (chart: SaveCheckChart) =>
 
 function SaveCheckWarning({
   level,
-  global,
   result,
-  checkedPolicy,
   dashboardPageId,
 }: {
   level: EditorLevel;
-  global: Policy | null;
   result: SaveCheckResult;
-  checkedPolicy: Policy | null;
   dashboardPageId?: string;
 }) {
   const { charts, filters, unchecked } = result;
   const pageId = level === 'dashboard' ? (dashboardPageId ?? '') : '';
   const count = charts.length + filters.length + unchecked.length;
-  const span = effectiveConstraints(
-    global?.max_span ?? null,
-    checkedPolicy?.max_span ?? null,
-  );
+  const span = result.effective?.max_span;
   const singleSpanSummary =
     level === 'dashboard' &&
     count <= MAX_LINES &&
     !filters.length &&
     !unchecked.length &&
     charts.every(spanOnly) &&
-    span.length === 1;
+    span?.constraints.length === 1;
 
   let message: string;
   if (singleSpanSummary) {
@@ -324,7 +263,7 @@ function SaveCheckWarning({
             }),
           ),
         ),
-        limit: describeLimit(span[0]),
+        limit: span?.label,
       },
     );
   } else if (level === 'dashboard' && filters.length) {
@@ -445,15 +384,17 @@ function SaveCheckWarning({
 export default function TimeRangeLimitsSection({
   level,
   global,
+  globalLabels,
   value,
   stored,
   needsReview,
   eligibleTimeGrains,
+  allowedTimeGrains,
   timeGrainLabels,
-  datasets,
   errors,
   state,
   pending = false,
+  checking = false,
   failure,
   saveFailed,
   removing,
@@ -464,6 +405,7 @@ export default function TimeRangeLimitsSection({
   onRemove,
   noTimeColumn = false,
   saveCheck,
+  onRetryCheck,
   dashboardPageId,
 }: TimeRangeLimitsSectionProps) {
   const regionRef = useRef<HTMLElement>(null);
@@ -475,15 +417,7 @@ export default function TimeRangeLimitsSection({
   const copy = levelCopy(level);
   const disabled = state !== 'ready' || noTimeColumn;
   const shown = noTimeColumn ? toDraft(stored) : value;
-  const previewRule = (rule: RuleName) =>
-    ruleShapeErrors(rule, shown[rule]).quantity
-      ? null
-      : completeRule(shown[rule]);
-  const edited: Policy = {
-    max_span: previewRule('max_span'),
-    max_look_back: previewRule('max_look_back'),
-    max_look_forward: previewRule('max_look_forward'),
-  };
+  const answer = saveCheck?.result;
 
   useEffect(() => {
     if (fromRetry.current && attempt) {
@@ -560,8 +494,7 @@ export default function TimeRangeLimitsSection({
         if (state === 'loading') {
           return null;
         }
-        const limit = global?.[rule];
-        return limit ? describeRuleValue(rule, limit) : t('No limit');
+        return global?.[rule] ? (globalLabels?.[rule] ?? null) : t('No limit');
       },
       width: 80,
     },
@@ -589,8 +522,8 @@ export default function TimeRangeLimitsSection({
               <FormItem style={{ marginBottom: 0 }} {...unit.itemProps}>
                 <Select
                   ariaLabel={t('%(rule)s unit', { rule: labels[rule] })}
-                  options={allowedUnits(
-                    global?.[rule] ?? null,
+                  options={withStoredUnit(
+                    allowedTimeGrains?.[rule] ?? eligibleTimeGrains,
                     eligibleTimeGrains,
                     stored[rule]?.time_grain,
                     timeGrainLabels,
@@ -624,52 +557,37 @@ export default function TimeRangeLimitsSection({
       dataIndex: 'rule',
       key: 'effective',
       render: (rule: RuleName) =>
-        state === 'loading'
-          ? null
-          : effectiveRuleLabel(rule, global?.[rule] ?? null, edited[rule]),
+        state === 'loading' ? null : (answer?.effective?.[rule].label ?? null),
       width: 110,
       onCell: wrapCell,
     },
   ];
 
   const staleNotes = RULE_NAMES.flatMap(rule => {
-    const globalRule = global?.[rule];
     const storedRule = stored[rule];
-    if (
-      !globalRule ||
-      !storedRule ||
-      ruleChanged(shown[rule], storedRule) ||
-      !needsReview.some(item => item.rule === rule)
-    ) {
-      return [];
-    }
-    const args = {
-      global: describeLimit(globalRule),
-      level: describeLimit(storedRule),
-    };
-    return [
-      {
-        rule,
-        text: neverLonger(globalRule, storedRule)
-          ? t(
-              "Your admin's limit (%(global)s) is stricter than %(level)s, so %(global)s applies.",
-              args,
-            )
-          : copy.bothApply(args),
-      },
-    ];
+    const note = needsReview.find(item => item.rule === rule)?.note;
+    return global?.[rule] &&
+      storedRule &&
+      note &&
+      !ruleChanged(shown[rule], storedRule)
+      ? [{ rule, text: note }]
+      : [];
   });
 
   const datasetLines =
-    state === 'ready' && datasets
-      ? stricterDatasets(datasets, global, edited)
+    state === 'ready' && level === 'dashboard'
+      ? (answer?.stricter_datasets ?? [])
       : [];
 
   const showRows = state !== 'failed' && !removing;
   const check =
-    saveCheck && saveCheck.state !== 'idle' && !Object.keys(errors).length
+    saveCheck &&
+    !noTimeColumn &&
+    (saveCheck.state === 'checking' || saveCheck.state === 'done') &&
+    !Object.keys(errors).length
       ? saveCheck
       : undefined;
+  const checkFailed = showRows && saveCheck?.state === 'failed';
   const checkResult = check?.result;
   const warned = saveCheckWarns(saveCheck, errors);
   const unlimited =
@@ -680,7 +598,7 @@ export default function TimeRangeLimitsSection({
     <section
       ref={regionRef}
       aria-label={t('Time range limits')}
-      aria-busy={pending || undefined}
+      aria-busy={pending || checking || undefined}
       tabIndex={-1}
     >
       <Space direction="vertical">
@@ -761,9 +679,7 @@ export default function TimeRangeLimitsSection({
               {checkResult && warned && (
                 <SaveCheckWarning
                   level={level}
-                  global={global}
                   result={checkResult}
-                  checkedPolicy={check.checkedPolicy}
                   dashboardPageId={dashboardPageId}
                 />
               )}
@@ -794,14 +710,22 @@ export default function TimeRangeLimitsSection({
                     )}
                   </Typography.Text>
                 )}
-                {check.state === 'failed' && (
-                  <Typography.Text type="secondary">
-                    {t('Charts could not be checked against these limits.')}
-                  </Typography.Text>
-                )}
               </div>
             </Space>
           </div>
+        )}
+        {checkFailed && (
+          <Alert
+            type="error"
+            icon={limitAlertIcon('error')}
+            closable={false}
+            message={loadFailureText()}
+            action={
+              <Button buttonSize="small" onClick={onRetryCheck}>
+                {t('Retry')}
+              </Button>
+            }
+          />
         )}
         {saveFailed && (
           <Alert

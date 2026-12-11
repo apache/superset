@@ -27,7 +27,7 @@ import {
   act,
   defaultStore as store,
 } from 'spec/helpers/testing-library';
-import fetchMock, { type RouteResponse } from 'fetch-mock';
+import fetchMock, { type CallLog, type RouteResponse } from 'fetch-mock';
 import {
   FeatureFlag,
   isFeatureEnabled,
@@ -105,6 +105,26 @@ const SAVE_CHECK_ENDPOINT =
 const NO_REFUSALS = {
   result: { charts: [], filters: [], unlimited: [], unchecked: [] },
 };
+const checkAnswer = ({
+  field_errors = {},
+}: {
+  field_errors?: Record<string, string>;
+}) => ({ result: { ...NO_REFUSALS.result, field_errors } });
+const LOOSER = "Can't be longer than the admin limit (12 weeks)";
+const SPAN_LOOSER_12_WEEKS = checkAnswer({
+  field_errors: { 'max_span.quantity': LOOSER },
+});
+const spanWeeksPolicy = (quantity: number) =>
+  `(max_look_back:!n,max_look_forward:!n,max_span:(quantity:${quantity},time_grain:P1W),schema_version:1)`;
+const checkedPolicy = (url: string) =>
+  decodeURIComponent(new URL(url, 'http://localhost').search)
+    .replace(/^\?q=\(policy:/, '')
+    .replace(/\)$/, '');
+// The save check answers the policy it was asked about.
+const answerByPolicy =
+  (answers: Record<string, object>, fallback: object = NO_REFUSALS) =>
+  ({ url }: CallLog) =>
+    answers[checkedPolicy(url)] ?? fallback;
 const LOAD_ERROR =
   'Time range limits could not be loaded. Queries are paused to protect the database.';
 const UNIT_GONE =
@@ -136,7 +156,7 @@ const DEMO_GLOBAL = limits(weeks(12), { quantity: 12, time_grain: 'P1M' });
 const limitsResponse = ({
   dataset = limits(),
   global = DEMO_GLOBAL,
-  needsReview = [] as { rule: string; reason: string }[],
+  needsReview = [] as { rule: string; reason: string; note?: string }[],
   grains = GRAINS,
   labels = undefined as Record<string, string> | undefined,
 } = {}) => ({
@@ -571,24 +591,23 @@ test('global load failure keeps other edits', async () => {
 
 test('invalid section disables Save with a tooltip', async () => {
   limitsOn();
-  setup({ get: limitsResponse({ dataset: limits(weeks(12)) }) });
+  setup({
+    get: limitsResponse({ dataset: limits(weeks(12)) }),
+    check: answerByPolicy({ [spanWeeksPolicy(13)]: SPAN_LOOSER_12_WEEKS }),
+  });
   await openSettings();
   await rowsReady();
   expect(spanQuantity()).toBeVisible();
 
   await setSpan('13');
-  const message = await screen.findByText(
-    "Can't be longer than the admin limit (12 weeks)",
-  );
+  const message = await screen.findByText(LOOSER, {}, { timeout: 3000 });
   expect(spanQuantity()).toHaveAttribute('aria-invalid', 'true');
   expectErrorUnderField(spanQuantity(), message);
   await waitFor(() => expect(saveButton()).toBeDisabled());
-  expect(
-    await tooltipOf("Can't be longer than the admin limit (12 weeks)"),
-  ).toBeInTheDocument();
+  expect(await tooltipOf(LOOSER)).toBeInTheDocument();
 
   await setSpan('11');
-  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await waitFor(() => expect(saveButton()).toBeEnabled(), { timeout: 3000 });
 });
 
 test.each([
@@ -934,7 +953,13 @@ test("stale value doesn't block other edits", async () => {
     get: limitsResponse({
       global: limits({ quantity: 30, time_grain: 'P1D' }),
       dataset: limits({ quantity: 2, time_grain: 'P1M' }),
-      needsReview: [{ rule: 'max_span', reason: 'LOOSER_THAN_GLOBAL' }],
+      needsReview: [
+        {
+          rule: 'max_span',
+          reason: 'LOOSER_THAN_GLOBAL',
+          note: "Your admin's limit (30 days) is stricter than 2 months, so 30 days applies.",
+        },
+      ],
     }),
   });
   await openSettings();
@@ -971,7 +996,12 @@ test('no time column disables the section', async () => {
   expect(spanQuantity()).toBeDisabled();
   expect(spanQuantity()).toHaveValue('4');
   await new Promise(done => setTimeout(done, 800));
-  expect(saveChecks()).toHaveLength(0);
+  // Only the stored rules are checked, for their effective labels.
+  expect(
+    saveChecks().map(call => decodeURIComponent(new URL(call.url).search)),
+  ).toEqual([
+    '?q=(policy:(max_look_back:!n,max_look_forward:!n,max_span:(quantity:4,time_grain:P1W),schema_version:1))',
+  ]);
   await saveAndConfirm();
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(JSON.parse(sentExtra())).toEqual({
@@ -1251,4 +1281,145 @@ test('a 412 on save shows the changed-dataset dialog, not the limits save error'
     screen.queryByText('Dataset time range limits could not be saved.'),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+});
+
+const checkedPolicies = () => saveChecks().map(call => checkedPolicy(call.url));
+
+test('Save and the section wait for the save check of an edited draft', async () => {
+  limitsOn();
+  setup({
+    extra: JSON.stringify({ time_range_limits: key(weeks(4)) }),
+    get: limitsResponse({ dataset: limits(weeks(4)) }),
+  });
+  await openSettings();
+  const region = await section();
+  await rowsReady();
+  await waitFor(() => expect(checkedPolicies()).toEqual([spanWeeksPolicy(4)]));
+  await waitFor(() => expect(region).not.toHaveAttribute('aria-busy'));
+  expect(saveButton()).toBeEnabled();
+
+  const held = deferred();
+  fetchMock.modifyRoute('save-check', { response: () => held.promise });
+  await setSpan('5');
+  expect(saveButton()).toBeDisabled();
+  expect(region).toHaveAttribute('aria-busy', 'true');
+  await waitFor(
+    () => expect(checkedPolicies().at(-1)).toBe(spanWeeksPolicy(5)),
+    { timeout: 3000 },
+  );
+  expect(saveButton()).toBeDisabled();
+  expect(region).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => {
+    held.settle(NO_REFUSALS);
+  });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(region).not.toHaveAttribute('aria-busy');
+});
+
+test("a looser value shows the server's field error only once the save check answers", async () => {
+  limitsOn();
+  const held = deferred();
+  setup({
+    get: limitsResponse({ dataset: limits(weeks(4)) }),
+    check: answerByPolicy({ [spanWeeksPolicy(13)]: held.promise }),
+  });
+  await openSettings();
+  const region = await section();
+  await rowsReady();
+  await setSpan('13');
+  await waitFor(
+    () => expect(checkedPolicies()).toContain(spanWeeksPolicy(13)),
+    { timeout: 3000 },
+  );
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(spanQuantity()).not.toHaveAttribute('aria-invalid');
+
+  await act(async () => {
+    held.settle(SPAN_LOOSER_12_WEEKS);
+  });
+  const message = await within(region).findByText(LOOSER);
+  expectErrorUnderField(spanQuantity(), message);
+  expect(region).not.toHaveAttribute('aria-busy');
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+});
+
+test("save check down: the load error with Retry, no looser error, and the dataset PUT's 422 on the field", async () => {
+  limitsOn();
+  const refused = 'Dataset maximum span must be 12 weeks or less.';
+  setup({
+    get: limitsResponse({ dataset: limits(weeks(4)) }),
+    put: {
+      status: 422,
+      body: {
+        message: { 'extra.time_range_limits.max_span.quantity': [refused] },
+      },
+    },
+    check: { status: 500, body: {} },
+  });
+  await openSettings();
+  const region = await section();
+  await rowsReady();
+  expect(
+    await within(region).findByRole('alert', { hidden: true }),
+  ).toHaveTextContent(LOAD_ERROR);
+
+  await setSpan('13');
+  await waitFor(
+    () => expect(checkedPolicies().at(-1)).toBe(spanWeeksPolicy(13)),
+    { timeout: 3000 },
+  );
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(within(region).getByRole('alert', { hidden: true })).toHaveTextContent(
+    LOAD_ERROR,
+  );
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(spanQuantity()).not.toHaveAttribute('aria-invalid');
+
+  const sent = saveChecks().length;
+  await userEvent.click(
+    within(region).getByRole('button', { name: 'Retry', hidden: true }),
+  );
+  await waitFor(() => expect(saveChecks()).toHaveLength(sent + 1));
+  await act(() => new Promise(done => setTimeout(done, 800)));
+  expect(saveChecks()).toHaveLength(sent + 1);
+  expect(checkedPolicies().at(-1)).toBe(spanWeeksPolicy(13));
+
+  await saveAndConfirm();
+  expect(
+    (await screen.findAllByText('Error saving dataset')).length,
+  ).toBeGreaterThan(0);
+  const error = await within(region).findByText(refused);
+  expectErrorUnderField(spanQuantity(), error);
+  expect(JSON.parse(sentExtra())).toEqual({
+    time_range_limits: key(weeks(13)),
+  });
+});
+
+test('a save check timeout shows the same load error and never blocks Save', async () => {
+  limitsOn();
+  const original = SupersetClient.get.bind(SupersetClient);
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockImplementation(request =>
+    request?.endpoint?.includes('/time_range_limits/charts/')
+      ? Promise.reject({
+          error: 'Request timed out',
+          statusText: 'timeout',
+          timeout: 10000,
+        })
+      : original(request),
+  );
+  setup({ get: limitsResponse({ dataset: limits(weeks(4)) }) });
+  await openSettings();
+  const region = await section();
+  await rowsReady();
+  expect(
+    await within(region).findByRole('alert', { hidden: true }),
+  ).toHaveTextContent(LOAD_ERROR);
+  await setSpan('13');
+  await waitFor(() => expect(region).not.toHaveAttribute('aria-busy'), {
+    timeout: 3000,
+  });
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(saveButton()).toBeEnabled();
+  getSpy.mockRestore();
 });

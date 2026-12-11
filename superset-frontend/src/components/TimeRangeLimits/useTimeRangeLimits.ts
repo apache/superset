@@ -38,6 +38,7 @@ import {
   LIMIT_REQUEST_OPTIONS,
 } from 'src/utils/timeRangeLimits';
 import {
+  checkPolicyPayload,
   dashboardSaveCheckEnabled,
   datasetSaveCheckEnabled,
   draftToPolicy,
@@ -63,7 +64,7 @@ import {
   unitGoneText,
   validateTimeRangeLimits,
 } from './policyDraft';
-import useSaveCheck, { SaveCheck } from './useSaveCheck';
+import useSaveCheck, { SaveCheck, saveCheckPending } from './useSaveCheck';
 
 type CommonOptions = {
   id: number;
@@ -96,8 +97,10 @@ type CommonResult = {
    */
   unitGone: boolean;
   global: Policy | null;
+  globalLabels?: Record<RuleName, string | null>;
   needsReview: NeedsReview[];
   eligibleTimeGrains: TimeGrain[];
+  allowedTimeGrains?: Record<RuleName, TimeGrain[]>;
   timeGrainLabels?: Record<string, string>;
   stored: Policy;
   value: DraftPolicy;
@@ -111,6 +114,11 @@ type CommonResult = {
   setSaveFailed: (failed: boolean) => void;
   validationErrors: () => string[];
   saveCheck: SaveCheck;
+  /** The save check has not answered the current draft yet. */
+  checking: boolean;
+  /** Save waits: the edited limits are still being checked. */
+  saveWaiting: boolean;
+  retryCheck: () => void;
 };
 
 export type SaveResult = { ok: boolean; busy?: boolean; saved?: Policy };
@@ -166,6 +174,7 @@ function useTimeRangeLimits(
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [saveFailed, setSaveFailed] = useState(false);
   const [removeClicked, setRemoveClicked] = useState(false);
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const saving = useRef(false);
   const loadRequest = useRef(0);
   const mounted = useRef(true);
@@ -279,16 +288,11 @@ function useTimeRangeLimits(
     [value, eligibleTimeGrains],
   );
 
-  const errors = useMemo(
+  const clientErrors = useMemo(
     () =>
       state === 'ready' && !noTimeColumn
         ? {
-            ...serverErrors,
-            ...validateTimeRangeLimits({
-              global,
-              value,
-              stored,
-            }),
+            ...validateTimeRangeLimits({ value, stored }),
             ...Object.fromEntries(
               Object.keys(gone).map(rule => [
                 `${rule}.time_grain`,
@@ -297,34 +301,49 @@ function useTimeRangeLimits(
             ),
           }
         : {},
-    [state, noTimeColumn, serverErrors, global, value, stored, gone],
+    [state, noTimeColumn, value, stored, gone],
   );
 
   const datasets =
     (payload as DashboardLimitsPayload | undefined)?.datasets ?? [];
+  const checkPolicy = noTimeColumn
+    ? policyPayload(toDraft(stored))
+    : checkPolicyPayload(value, clientErrors);
+  const checkEnabled =
+    level === 'dashboard'
+      ? dashboardSaveCheckEnabled({ flag, state })
+      : datasetSaveCheckEnabled({ flag, isSqla, state });
   const saveCheck = useSaveCheck({
     endpoint: `${endpoint}charts/`,
-    policy: policyPayload(value),
-    enabled:
-      level === 'dashboard'
-        ? dashboardSaveCheckEnabled({
-            flag,
-            state,
-            errors,
-            global,
-            value,
-            datasets,
-          })
-        : datasetSaveCheckEnabled({
-            flag,
-            isSqla,
-            state,
-            noTimeColumn,
-            errors,
-            global,
-            value,
-          }),
+    policy: checkPolicy,
+    enabled: checkEnabled,
+    attempt: checkAttempt,
   });
+  const checking = checkEnabled && saveCheckPending(saveCheck, checkPolicy);
+  const checkErrors =
+    saveCheck.state === 'failed' || checking
+      ? undefined
+      : saveCheck.result?.field_errors;
+
+  const errors = useMemo(() => {
+    if (state !== 'ready' || noTimeColumn) {
+      return {};
+    }
+    const answered = Object.fromEntries(
+      Object.entries(checkErrors ?? {}).filter(
+        ([field]) =>
+          !Object.keys(clientErrors).some(
+            other => other.split('.')[0] === field.split('.')[0],
+          ),
+      ),
+    );
+    return { ...answered, ...serverErrors, ...clientErrors };
+  }, [state, noTimeColumn, checkErrors, serverErrors, clientErrors]);
+
+  const retryCheck = useCallback(
+    () => setCheckAttempt(previous => previous + 1),
+    [],
+  );
 
   const onChange = useCallback(
     (next: DraftPolicy) => {
@@ -388,8 +407,10 @@ function useTimeRangeLimits(
     failure,
     unitGone,
     global,
+    globalLabels: payload?.global_value_labels,
     needsReview: payload?.needs_review ?? [],
     eligibleTimeGrains,
+    allowedTimeGrains: payload?.allowed_time_grains,
     timeGrainLabels: payload?.time_grain_labels,
     stored: stored ?? NO_POLICY,
     value,
@@ -403,6 +424,9 @@ function useTimeRangeLimits(
     setSaveFailed,
     validationErrors,
     saveCheck,
+    checking,
+    saveWaiting: checking && touched,
+    retryCheck,
   };
 
   if (level === 'dashboard') {

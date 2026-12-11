@@ -40,9 +40,9 @@ const payload = {
     max_look_back: { quantity: 0, time_grain: 'P1D' },
     max_look_forward: null,
   },
-  display_labels: {
+  value_labels: {
     max_span: '12 weeks',
-    max_look_back: '0 days',
+    max_look_back: 'Today',
     max_look_forward: null,
   },
   eligible_time_grains: [{ value: 'P1W', label: 'Week' }],
@@ -51,7 +51,7 @@ const payload = {
 const noRules = {
   ...payload,
   policy: { max_span: null, max_look_back: null, max_look_forward: null },
-  display_labels: {
+  value_labels: {
     max_span: null,
     max_look_back: null,
     max_look_forward: null,
@@ -137,10 +137,10 @@ test('words the values as "… ago", "Today", "… from now"', async () => {
         max_look_back: { quantity: 2, time_grain: 'P1Y' },
         max_look_forward: { quantity: 1, time_grain: 'P1W' },
       },
-      display_labels: {
+      value_labels: {
         max_span: '1 year',
-        max_look_back: '2 years',
-        max_look_forward: '1 week',
+        max_look_back: '2 years ago',
+        max_look_forward: '1 week from now',
       },
     },
   });
@@ -160,9 +160,9 @@ test('shows a zero sub-day look-forward as "Now"', async () => {
         ...payload.policy,
         max_look_forward: { quantity: 0, time_grain: 'PT1H' },
       },
-      display_labels: {
-        ...payload.display_labels,
-        max_look_forward: '0 hours',
+      value_labels: {
+        ...payload.value_labels,
+        max_look_forward: 'Now',
       },
     },
   });

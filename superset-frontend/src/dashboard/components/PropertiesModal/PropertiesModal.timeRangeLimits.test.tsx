@@ -27,7 +27,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
-import fetchMock from 'fetch-mock';
+import fetchMock, { type CallLog } from 'fetch-mock';
 import * as ColorSchemeSelect from 'src/dashboard/components/ColorSchemeSelect';
 import * as SupersetCore from '@superset-ui/core';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
@@ -110,6 +110,27 @@ const SAVE_CHECK_URL = 'glob:*/api/v1/dashboard/26/time_range_limits/charts/*';
 const NO_REFUSALS = {
   result: { charts: [], filters: [], unlimited: [], unchecked: [] },
 };
+const checkAnswer = ({
+  field_errors = {},
+}: {
+  field_errors?: Record<string, string>;
+}) => ({ result: { ...NO_REFUSALS.result, field_errors } });
+const SPAN_LOOSER_12_WEEKS = checkAnswer({
+  field_errors: {
+    'max_span.quantity': "Can't be longer than the admin limit (12 weeks)",
+  },
+});
+const spanWeeksPolicy = (quantity: number) =>
+  `(max_look_back:!n,max_look_forward:!n,max_span:(quantity:${quantity},time_grain:P1W),schema_version:1)`;
+const checkedPolicy = (url: string) =>
+  decodeURIComponent(new URL(url).search)
+    .replace(/^\?q=\(policy:/, '')
+    .replace(/\)$/, '');
+// The save check answers the policy it was asked about.
+const answerByPolicy =
+  (answers: Record<string, object>, fallback: object = NO_REFUSALS) =>
+  ({ url }: CallLog) =>
+    answers[checkedPolicy(url)] ?? fallback;
 const LOAD_ERROR =
   'Time range limits could not be loaded. Queries are paused to protect the database.';
 const UNIT_GONE =
@@ -164,7 +185,7 @@ const metadataWith = (key?: unknown) => ({
 const limitsResponse = ({
   global = limits({ max_span: weeks(12) }),
   dashboard = limits(),
-  needsReview = [] as { rule: string; reason: string }[],
+  needsReview = [] as { rule: string; reason: string; note?: string }[],
   eligible = GRAINS,
   datasets = [] as { id: number; name: string; policy: LimitsPolicy }[],
 } = {}) => ({
@@ -839,6 +860,7 @@ test('invalid section disables Save with a tooltip', async () => {
   limitsOn();
   routes({
     get: limitsResponse({ dashboard: limits({ max_span: weeks(12) }) }),
+    check: answerByPolicy({ [spanWeeksPolicy(13)]: SPAN_LOOSER_12_WEEKS }),
   });
   renderList();
   await openLimits();
@@ -851,6 +873,8 @@ test('invalid section disables Save with a tooltip', async () => {
   await setSpan('13');
   const message = await screen.findByText(
     "Can't be longer than the admin limit (12 weeks)",
+    {},
+    { timeout: 3000 },
   );
   expect(spanQuantity()).toHaveAttribute('aria-invalid', 'true');
   expectErrorUnderField(spanQuantity(), message);
@@ -867,7 +891,7 @@ test('invalid section disables Save with a tooltip', async () => {
   ).toBeInTheDocument();
 
   await setSpan('11');
-  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await waitFor(() => expect(saveButton()).toBeEnabled(), { timeout: 3000 });
 });
 
 test('an out-of-range quantity keeps its text and blocks Save', async () => {
@@ -905,7 +929,13 @@ test("stale value doesn't block other edits", async () => {
     get: limitsResponse({
       global: limits({ max_span: { quantity: 30, time_grain: 'P1D' } }),
       dashboard: stale,
-      needsReview: [{ rule: 'max_span', reason: 'LOOSER_THAN_GLOBAL' }],
+      needsReview: [
+        {
+          rule: 'max_span',
+          reason: 'LOOSER_THAN_GLOBAL',
+          note: "Your admin's limit (30 days) is stricter than 2 months, so 30 days applies.",
+        },
+      ],
     }),
   });
   const props = renderList();
@@ -967,6 +997,7 @@ test('a dashboard save that fails saves no limits', async () => {
   await openLimits();
   await rowsReady();
   await setSpan('4', 'Week');
+  await waitFor(() => expect(save()).toBeEnabled());
   await userEvent.click(save());
   await waitFor(() => expect(dashboardPuts()).toHaveLength(1));
   expect(limitsPuts()).toEqual([]);
@@ -1012,6 +1043,9 @@ test('a dashboard save refused for another field shows its toast, not the limits
   await openLimits();
   await rowsReady();
   await setSpan('4', 'Week');
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /Save$/ })).toBeEnabled(),
+  );
   await userEvent.click(screen.getByRole('button', { name: /Save$/ }));
   await waitFor(() =>
     expect(
@@ -1046,6 +1080,7 @@ test('a 503 that is not a limit failure still shows its toast, a limit one does 
   await openLimits();
   await rowsReady();
   await setSpan('4', 'Week');
+  await waitFor(() => expect(save()).toBeEnabled());
   await userEvent.click(save());
   await waitFor(() => expect(toasts()).toHaveLength(1), RETRIED_503);
   expect(toasts()[0].text).toBe('Upstream unavailable');
@@ -1089,6 +1124,7 @@ test('apply writes the saved policy into the metadata', async () => {
   await openLimits();
   await rowsReady();
   await setSpan('3');
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
   await userEvent.click(saveButton('Apply'));
   await waitFor(() => expect(changed.onSubmit).toHaveBeenCalled());
   expect(limitsPuts()).toEqual([{ policy: { schema_version: 1, ...saved } }]);
@@ -1108,7 +1144,7 @@ test('clearing the number of a stored rule is no error and saves no policy', asy
   await setSpan('');
 
   expect(screen.queryByText('Enter a number.')).not.toBeInTheDocument();
-  expect(saveButton('Apply')).toBeEnabled();
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
   await userEvent.click(saveButton('Apply'));
   await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
   expect(limitsPuts()).toEqual([{ policy: null }]);
@@ -1139,6 +1175,7 @@ test('a saved policy PUT reloads the dashboard limits', async () => {
   await openLimits();
   await rowsReady();
   await setSpan('3', 'Week');
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
   await userEvent.click(saveButton('Apply'));
   await waitFor(() => expect(props.onSubmit).toHaveBeenCalled());
 
@@ -1229,6 +1266,7 @@ test('failed limits save keeps values', async () => {
   await openLimits();
   await rowsReady();
   await setSpan('5');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
   await userEvent.click(saveButton());
   const message = await screen.findByText(
     'Dashboard maximum span must be 12 weeks or less.',
@@ -1256,6 +1294,7 @@ test('failed limits save keeps values', async () => {
   fetchMock.modifyRoute('dashboard-put', {
     response: { status: 500, body: {} },
   });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
   await userEvent.click(saveButton());
   expect(await screen.findByText(SAVE_ERROR)).toBeInTheDocument();
   expect(spanQuantity()).toHaveValue('6');
@@ -1458,7 +1497,6 @@ const saveChecks = () =>
 const pastTheDelay = () => new Promise(done => setTimeout(done, 800));
 const WARNING_HEADING =
   'These charts use their own time range, which this dashboard\'s limits don\'t allow. Viewers see "Waiting for a valid time range" on them until you change it.';
-const CHECK_FAILED = 'Charts could not be checked against these limits.';
 const REFUSED = {
   result: {
     charts: [
@@ -1489,16 +1527,15 @@ function renderListWithRouter() {
   return props;
 }
 
-test('no limits no save check', async () => {
+test('no limits still sends the save check at once', async () => {
   limitsOn();
   routes({ get: limitsResponse({ global: limits() }) });
   renderList();
   const region = await openLimits();
   await rowsReady();
-  await pastTheDelay();
-  expect(saveChecks()).toEqual([]);
+  await waitFor(() => expect(saveChecks()).toEqual(['?q=(policy:!n)']));
+  await waitFor(() => expect(region).not.toHaveAttribute('aria-busy'));
   expect(within(region).queryAllByRole('alert')).toHaveLength(0);
-  expect(within(region).queryByText(CHECK_FAILED)).not.toBeInTheDocument();
 });
 
 test('dataset rule alone sends the check', async () => {
@@ -1541,7 +1578,7 @@ test('no save check until loaded', async () => {
   );
 });
 
-test('save check failure never blocks', async () => {
+test('a failed save check shows the load error with Retry and never blocks Save', async () => {
   limitsOn();
   routes({
     get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
@@ -1549,11 +1586,15 @@ test('save check failure never blocks', async () => {
   });
   const props = renderList();
   const region = await openLimits();
+  const alert = await within(region).findByRole('alert');
+  expect(alert).toHaveTextContent(LOAD_ERROR);
   expect(
-    await within(region).findByText(CHECK_FAILED, {}, { timeout: 3000 }),
-  ).toBeInTheDocument();
+    within(alert)
+      .getAllByRole('button')
+      .map(button => button.textContent),
+  ).toEqual(['Retry']);
   expect(
-    within(region).queryByRole('button', { name: /Retry/ }),
+    screen.queryByText('Charts could not be checked against these limits.'),
   ).not.toBeInTheDocument();
   expect(saveButton()).toBeEnabled();
   await userEvent.click(saveButton());
@@ -1647,7 +1688,10 @@ test('section header: warning icon with the save check warning, error icon with 
       global: limits({ max_span: weeks(12) }),
       dashboard: limits({ max_span: weeks(6) }),
     }),
-    check: REFUSED,
+    check: answerByPolicy(
+      { [spanWeeksPolicy(13)]: SPAN_LOOSER_12_WEEKS },
+      REFUSED,
+    ),
   });
   renderListWithRouter();
   const region = await openLimits();
@@ -1666,7 +1710,11 @@ test('section header: warning icon with the save check warning, error icon with 
   ).not.toBeInTheDocument();
 
   await setSpan('13');
-  await screen.findByText("Can't be longer than the admin limit (12 weeks)");
+  await screen.findByText(
+    "Can't be longer than the admin limit (12 weeks)",
+    {},
+    { timeout: 3000 },
+  );
   await waitFor(() =>
     expect(
       within(label).getByRole('img', { name: 'exclamation-circle' }),
@@ -1814,4 +1862,167 @@ test('on a dashboard page the save-check links carry the page id', async () => {
     'href',
     '/explore/?dashboard_page_id=PAGE-1&slice_id=7',
   );
+});
+
+const LOOSER = "Can't be longer than the admin limit (12 weeks)";
+const spanCheck = (quantity: number) =>
+  `?q=(policy:${spanWeeksPolicy(quantity)})`;
+
+test('Save and the section wait for the save check of an edited draft', async () => {
+  limitsOn();
+  routes({
+    get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
+  });
+  renderList();
+  const region = await openLimits();
+  await rowsReady();
+  await waitFor(() => expect(saveChecks()).toEqual([spanCheck(4)]));
+  await waitFor(() => expect(region).not.toHaveAttribute('aria-busy'));
+  expect(saveButton()).toBeEnabled();
+
+  const held = deferred();
+  fetchMock.modifyRoute('save-check', { response: () => held.promise });
+  await setSpan('5');
+  expect(saveButton()).toBeDisabled();
+  expect(region).toHaveAttribute('aria-busy', 'true');
+  await waitFor(() => expect(saveChecks().at(-1)).toBe(spanCheck(5)), {
+    timeout: 3000,
+  });
+  expect(saveButton()).toBeDisabled();
+  expect(region).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => {
+    held.resolve(NO_REFUSALS);
+  });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(region).not.toHaveAttribute('aria-busy');
+});
+
+test("a looser value shows the server's field error only once the save check answers", async () => {
+  limitsOn();
+  const held = deferred();
+  routes({
+    get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
+    check: answerByPolicy({ [spanWeeksPolicy(13)]: held.promise }),
+  });
+  renderList();
+  const region = await openLimits();
+  await rowsReady();
+  await setSpan('13');
+  await waitFor(() => expect(saveChecks()).toContain(spanCheck(13)), {
+    timeout: 3000,
+  });
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(spanQuantity()).not.toHaveAttribute('aria-invalid');
+
+  await act(async () => {
+    held.resolve(SPAN_LOOSER_12_WEEKS);
+  });
+  const message = await within(region).findByText(LOOSER);
+  expectErrorUnderField(spanQuantity(), message);
+  expect(region).not.toHaveAttribute('aria-busy');
+  await waitFor(() => expect(saveButton()).toBeDisabled());
+});
+
+test("the last answer's field error is gone while the next draft is checked", async () => {
+  limitsOn();
+  const held = deferred();
+  routes({
+    get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
+    check: answerByPolicy({
+      [spanWeeksPolicy(13)]: SPAN_LOOSER_12_WEEKS,
+      [spanWeeksPolicy(5)]: held.promise,
+    }),
+  });
+  renderList();
+  const region = await openLimits();
+  await rowsReady();
+  await setSpan('13');
+  await within(region).findByText(LOOSER, undefined, { timeout: 3000 });
+
+  await setSpan('5');
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(spanQuantity()).not.toHaveAttribute('aria-invalid');
+  expect(region).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => {
+    held.resolve(NO_REFUSALS);
+  });
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+});
+
+test("save check down: the load error with Retry, no looser error, and the limits PUT's 422 on the field", async () => {
+  limitsOn();
+  const refused = 'Dashboard maximum span must be 12 weeks or less.';
+  routes({
+    get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
+    put: {
+      status: 422,
+      body: { message: { 'policy.max_span.quantity': [refused] } },
+    },
+    check: { status: 500, body: {} },
+  });
+  const header = renderHeader(metadataWith(storedKey({ max_span: weeks(4) })));
+  const region = await openLimits();
+  await rowsReady();
+  expect(await within(region).findByRole('alert')).toHaveTextContent(
+    LOAD_ERROR,
+  );
+
+  await setSpan('13');
+  await waitFor(() => expect(saveChecks().at(-1)).toBe(spanCheck(13)), {
+    timeout: 3000,
+  });
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
+  expect(within(region).getByRole('alert')).toHaveTextContent(LOAD_ERROR);
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(spanQuantity()).not.toHaveAttribute('aria-invalid');
+
+  const sent = saveChecks().length;
+  await userEvent.click(within(region).getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(saveChecks()).toHaveLength(sent + 1));
+  await act(pastTheDelay);
+  expect(saveChecks()).toHaveLength(sent + 1);
+  expect(saveChecks().at(-1)).toBe(spanCheck(13));
+  await waitFor(() => expect(saveButton('Apply')).toBeEnabled());
+
+  await userEvent.click(saveButton('Apply'));
+  const error = await screen.findByText(refused);
+  expectErrorUnderField(spanQuantity(), error);
+  expect(limitsPuts()).toEqual([
+    { policy: storedKey({ max_span: weeks(13) }) },
+  ]);
+  expect(header.onSubmit).not.toHaveBeenCalled();
+});
+
+test('a save check timeout shows the same load error and never blocks Save', async () => {
+  limitsOn();
+  routes({
+    get: limitsResponse({ dashboard: limits({ max_span: weeks(4) }) }),
+  });
+  const original = SupersetCore.SupersetClient.get.bind(
+    SupersetCore.SupersetClient,
+  );
+  jest.spyOn(SupersetCore.SupersetClient, 'get').mockImplementation(request =>
+    request?.endpoint?.includes('/time_range_limits/charts/')
+      ? Promise.reject({
+          error: 'Request timed out',
+          statusText: 'timeout',
+          timeout: 10000,
+        })
+      : original(request),
+  );
+  renderList();
+  const region = await openLimits();
+  await rowsReady();
+  expect(await within(region).findByRole('alert')).toHaveTextContent(
+    LOAD_ERROR,
+  );
+  await setSpan('13');
+  await waitFor(() => expect(region).not.toHaveAttribute('aria-busy'), {
+    timeout: 3000,
+  });
+  expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
+  expect(saveButton()).toBeEnabled();
 });

@@ -18,14 +18,15 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { SupersetClient } from '@superset-ui/core';
+import { Policy, Rule, SaveCheckResult } from 'src/utils/timeRangeLimits';
+import useSaveCheck, {
+  SAVE_CHECK_DELAY,
+  SaveCheck,
+  saveCheckPending,
+  saveCheckWarns,
+} from './useSaveCheck';
 import {
-  DatasetLimits,
-  Policy,
-  Rule,
-  SaveCheckResult,
-} from 'src/utils/timeRangeLimits';
-import useSaveCheck, { SAVE_CHECK_DELAY, saveCheckWarns } from './useSaveCheck';
-import {
+  checkPolicyPayload,
   dashboardSaveCheckEnabled,
   datasetSaveCheckEnabled,
   policyPayload,
@@ -93,6 +94,12 @@ const pause = () =>
 
 const settle = () => act(async () => {});
 
+/** Runs a check sent at once, with no pause. */
+const now = () =>
+  act(async () => {
+    jest.advanceTimersByTime(0);
+  });
+
 type Props = Parameters<typeof useSaveCheck>[0];
 
 const renderCheck = (initialProps: Props) =>
@@ -125,7 +132,7 @@ test('disabled sends nothing', async () => {
   });
 });
 
-test('debounce', async () => {
+test('the first check goes at once, later ones wait for a pause in editing', async () => {
   const calls = mockGet();
   const { result, rerender } = renderCheck({
     endpoint: ENDPOINT,
@@ -133,9 +140,15 @@ test('debounce', async () => {
     enabled: true,
   });
   act(() => {
-    jest.advanceTimersByTime(SAVE_CHECK_DELAY - 1);
+    jest.advanceTimersByTime(0);
   });
-  expect(calls).toHaveLength(0);
+  expect(calls).toHaveLength(1);
+  expect(query(calls[0])).toBe(
+    '(policy:(max_look_back:!n,max_look_forward:!n,max_span:(quantity:1,time_grain:P1D),schema_version:1))',
+  );
+  calls[0].resolve({ json: { result: RESULT } });
+  await settle();
+
   rerender({ endpoint: ENDPOINT, policy: days(9), enabled: true });
   act(() => {
     jest.advanceTimersByTime(100);
@@ -144,17 +157,17 @@ test('debounce', async () => {
   act(() => {
     jest.advanceTimersByTime(SAVE_CHECK_DELAY - 1);
   });
-  expect(calls).toHaveLength(0);
+  expect(calls).toHaveLength(1);
   act(() => {
     jest.advanceTimersByTime(1);
   });
-  expect(calls).toHaveLength(1);
-  expect(query(calls[0])).toBe(
+  expect(calls).toHaveLength(2);
+  expect(query(calls[1])).toBe(
     '(policy:(max_look_back:!n,max_look_forward:!n,max_span:(quantity:90,time_grain:P1D),schema_version:1))',
   );
   expect(result.current.state).toBe('checking');
 
-  calls[0].resolve({ json: { result: RESULT } });
+  calls[1].resolve({ json: { result: RESULT } });
   await settle();
   expect(result.current).toEqual({
     state: 'done',
@@ -165,15 +178,66 @@ test('debounce', async () => {
   // The same policy again sends nothing; a new one keeps the last result.
   rerender({ endpoint: ENDPOINT, policy: days(90), enabled: true });
   await pause();
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
   rerender({ endpoint: ENDPOINT, policy: days(30), enabled: true });
   await pause();
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(3);
   expect(result.current).toEqual({
     state: 'checking',
     result: RESULT,
     checkedPolicy: days(90),
   });
+});
+
+test('the first check after being enabled again goes at once', async () => {
+  const calls = mockGet();
+  const { rerender } = renderCheck({
+    endpoint: ENDPOINT,
+    policy: days(90),
+    enabled: true,
+  });
+  await now();
+  expect(calls).toHaveLength(1);
+  rerender({ endpoint: ENDPOINT, policy: days(90), enabled: false });
+  rerender({ endpoint: ENDPOINT, policy: days(30), enabled: true });
+  act(() => {
+    jest.advanceTimersByTime(0);
+  });
+  expect(calls).toHaveLength(2);
+});
+
+test('a Retry sends the check again at once', async () => {
+  const calls = mockGet();
+  const { result, rerender } = renderCheck({
+    endpoint: ENDPOINT,
+    policy: days(90),
+    enabled: true,
+    attempt: 0,
+  });
+  await now();
+  calls[0].reject(new Response('{}', { status: 503 }));
+  await settle();
+  expect(result.current.state).toBe('failed');
+
+  rerender({ endpoint: ENDPOINT, policy: days(90), enabled: true, attempt: 1 });
+  act(() => {
+    jest.advanceTimersByTime(0);
+  });
+  expect(calls).toHaveLength(2);
+  expect(query(calls[1])).toBe(query(calls[0]));
+  calls[1].resolve({ json: { result: RESULT } });
+  await settle();
+  expect(result.current).toEqual({
+    state: 'done',
+    result: RESULT,
+    checkedPolicy: days(90),
+  });
+
+  rerender({ endpoint: ENDPOINT, policy: days(90), enabled: true, attempt: 2 });
+  act(() => {
+    jest.advanceTimersByTime(0);
+  });
+  expect(calls).toHaveLength(3);
 });
 
 test('runs when enabled turns on', async () => {
@@ -221,7 +285,7 @@ test('request options', async () => {
   });
 });
 
-test('failure', async () => {
+test('failure keeps the last answer', async () => {
   const calls = mockGet();
   const { result, rerender } = renderCheck({
     endpoint: ENDPOINT,
@@ -242,6 +306,37 @@ test('failure', async () => {
   calls[1].resolve({ json: { result: RESULT } });
   await settle();
   expect(result.current.state).toBe('done');
+
+  rerender({ endpoint: ENDPOINT, policy: days(20), enabled: true });
+  await pause();
+  calls[2].reject(new Response('{}', { status: 500 }));
+  await settle();
+  expect(result.current).toEqual({
+    state: 'failed',
+    result: RESULT,
+    checkedPolicy: days(20),
+  });
+});
+
+test('a 10 second timeout fails the check', async () => {
+  const calls = mockGet();
+  const { result } = renderCheck({
+    endpoint: ENDPOINT,
+    policy: days(90),
+    enabled: true,
+  });
+  await now();
+  expect(calls[0].request).toMatchObject({
+    timeout: 10000,
+    fetchRetryOptions: { retries: 0 },
+  });
+  calls[0].reject({ statusText: 'timeout' });
+  await settle();
+  expect(result.current).toEqual({
+    state: 'failed',
+    result: null,
+    checkedPolicy: days(90),
+  });
 });
 
 test('aborts the previous request', async () => {
@@ -324,17 +419,8 @@ test('aborts on unmount', async () => {
   expect(calls).toHaveLength(1);
 });
 
-test('dashboardSaveCheckEnabled [failed|removing|noUnits|field error|noTimeColumn]', () => {
-  const global = policy({ max_span: rule(12, 'P1W') });
-  const blank = toDraft(null);
-  const dashboard = {
-    flag: true,
-    state: 'ready' as const,
-    errors: {},
-    global,
-    value: blank,
-    datasets: [] as DatasetLimits[],
-  };
+test('dashboardSaveCheckEnabled and datasetSaveCheckEnabled: whenever the rules are editable', () => {
+  const dashboard = { flag: true, state: 'ready' as const };
   expect(dashboardSaveCheckEnabled(dashboard)).toBe(true);
   expect(dashboardSaveCheckEnabled({ ...dashboard, flag: false })).toBe(false);
   // `removing` only exists while the GET has `failed`.
@@ -347,83 +433,79 @@ test('dashboardSaveCheckEnabled [failed|removing|noUnits|field error|noTimeColum
   expect(dashboardSaveCheckEnabled({ ...dashboard, state: 'loading' })).toBe(
     false,
   );
-  const looser = toDraft(policy({ max_span: rule(20, 'P1W') }));
-  const fieldErrors = validateTimeRangeLimits({
-    global,
-    value: looser,
-    stored: null,
-  });
-  expect(Object.keys(fieldErrors)).toEqual(['max_span.quantity']);
-  expect(
-    dashboardSaveCheckEnabled({
-      ...dashboard,
-      value: looser,
-      errors: fieldErrors,
-    }),
-  ).toBe(false);
-  // No limit anywhere; then only the edited level, or only a chart dataset.
-  expect(dashboardSaveCheckEnabled({ ...dashboard, global: null })).toBe(false);
-  expect(
-    dashboardSaveCheckEnabled({
-      ...dashboard,
-      global: null,
-      value: toDraft(policy({ max_look_back: rule(6, 'P1M') })),
-    }),
-  ).toBe(true);
-  expect(
-    dashboardSaveCheckEnabled({
-      ...dashboard,
-      global: null,
-      datasets: [
-        { id: 1, name: 'calls', policy: policy({ max_span: rule(30, 'P1D') }) },
-      ],
-    }),
-  ).toBe(true);
-  // A half-filled rule is no limit.
-  expect(
-    dashboardSaveCheckEnabled({
-      ...dashboard,
-      global: null,
-      value: { ...blank, max_span: { quantity: 5, time_grain: null } },
-    }),
-  ).toBe(false);
 
   const dataset = {
     flag: true,
     isSqla: true,
     state: 'ready' as const,
-    noTimeColumn: false,
-    errors: {},
-    global,
-    value: blank,
   };
   expect(datasetSaveCheckEnabled(dataset)).toBe(true);
-  expect(datasetSaveCheckEnabled({ ...dataset, noTimeColumn: true })).toBe(
-    false,
-  );
   expect(datasetSaveCheckEnabled({ ...dataset, isSqla: false })).toBe(false);
   expect(datasetSaveCheckEnabled({ ...dataset, flag: false })).toBe(false);
   expect(datasetSaveCheckEnabled({ ...dataset, state: 'failed' })).toBe(false);
   expect(datasetSaveCheckEnabled({ ...dataset, state: 'noUnits' })).toBe(false);
+});
+
+test('validateTimeRangeLimits returns only the shape errors of changed rules', () => {
+  const stored = policy({ max_span: rule(20, 'P1W') });
+  expect(validateTimeRangeLimits({ value: toDraft(stored), stored })).toEqual(
+    {},
+  );
   expect(
-    datasetSaveCheckEnabled({
-      ...dataset,
-      value: looser,
-      errors: validateTimeRangeLimits({
-        global,
-        value: looser,
-        stored: null,
-      }),
+    validateTimeRangeLimits({
+      value: toDraft(policy({ max_span: rule(30, 'P1W') })),
+      stored,
     }),
-  ).toBe(false);
-  expect(datasetSaveCheckEnabled({ ...dataset, global: null })).toBe(false);
+  ).toEqual({});
   expect(
-    datasetSaveCheckEnabled({
-      ...dataset,
-      global: null,
-      value: toDraft(policy({ max_span: rule(30, 'P1D') })),
+    validateTimeRangeLimits({
+      value: {
+        max_span: { quantity: 10000, time_grain: 'P1W' },
+        max_look_back: { quantity: 2, time_grain: null },
+        max_look_forward: { quantity: null, time_grain: null },
+      },
+      stored,
     }),
-  ).toBe(true);
+  ).toEqual({
+    'max_span.quantity': 'Enter a whole number from 1 to 9999.',
+    'max_look_back.time_grain': 'Select a unit.',
+  });
+});
+
+test('checkPolicyPayload sends a rule with a client error as blank', () => {
+  const draft = toDraft(
+    policy({ max_span: rule(90, 'P1D'), max_look_back: rule(6, 'P1M') }),
+  );
+  expect(checkPolicyPayload(draft, {})).toEqual(policyPayload(draft));
+  expect(
+    checkPolicyPayload(
+      { ...draft, max_span: { quantity: 90, time_grain: null } },
+      { 'max_span.time_grain': 'Select a unit.' },
+    ),
+  ).toEqual(policyPayload(toDraft(policy({ max_look_back: rule(6, 'P1M') }))));
+  expect(
+    checkPolicyPayload(draft, {
+      'max_span.quantity': 'Enter a whole number from 0 to 9999.',
+      'max_look_back.time_grain': 'Select a unit.',
+    }),
+  ).toBeNull();
+});
+
+test('saveCheckPending: until the check has answered the current policy', () => {
+  const checked = (
+    state: SaveCheck['state'],
+    checkedPolicy: Policy | null,
+  ) => ({
+    state,
+    result: null,
+    checkedPolicy,
+  });
+  expect(saveCheckPending(checked('idle', null), days(90))).toBe(true);
+  expect(saveCheckPending(checked('checking', days(90)), days(90))).toBe(true);
+  expect(saveCheckPending(checked('done', days(30)), days(90))).toBe(true);
+  expect(saveCheckPending(checked('done', days(90)), days(90))).toBe(false);
+  expect(saveCheckPending(checked('failed', days(90)), days(90))).toBe(false);
+  expect(saveCheckPending(checked('done', null), null)).toBe(false);
 });
 
 test('saveCheckWarns: only a listed chart, filter or unchecked chart, and no field errors', () => {

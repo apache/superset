@@ -42,13 +42,18 @@ export type TimeGrain = { value: string; label: string };
 
 export type EditorLevel = 'dashboard' | 'dataset';
 
-export type NeedsReview = { rule: RuleName; reason: string };
+/** A stored rule the global one overrides, with the note the editor shows. */
+export type NeedsReview = { rule: RuleName; reason: string; note?: string };
 
 /** What every `…/time_range_limits/` GET of an editor returns. */
 export type LimitsPayloadBase = {
   global: Policy | null;
+  /** Each global rule in the editors' words, `null` when unset. */
+  global_value_labels?: Record<RuleName, string | null>;
   needs_review: NeedsReview[];
   eligible_time_grains: TimeGrain[];
+  /** The units each rule may use: sub-day only under a sub-day global rule. */
+  allowed_time_grains?: Record<RuleName, TimeGrain[]>;
   time_grain_labels?: Record<string, string>;
 };
 
@@ -96,6 +101,12 @@ export type SaveCheckFilter = {
   message: string | null;
 };
 
+/** What a rule enforces with the global one, labelled in the editors' words. */
+export type EffectiveRule = {
+  label: string;
+  constraints: Limit[];
+};
+
 /** `GET /api/v1/{dashboard|dataset}/{id}/time_range_limits/charts/` */
 export type SaveCheckResult = {
   charts: SaveCheckChart[];
@@ -104,6 +115,11 @@ export type SaveCheckResult = {
   unchecked: SaveCheckItem[];
   /** Dataset check only: the dataset has more charts than the ones checked. */
   truncated?: boolean;
+  /** A rule looser than the global one, or a zero window, by `<rule>.<field>`. */
+  field_errors?: FieldErrors;
+  effective?: Record<RuleName, EffectiveRule>;
+  /** Dashboard check only: the dataset rules stricter than these limits. */
+  stricter_datasets?: string[];
 };
 
 /** A rule as an editor holds it: either part can still be blank. */
@@ -204,6 +220,26 @@ export function allowedUnits(
     globalRule && isSubDay(globalRule.time_grain)
       ? eligible.filter(grain => isSubDay(grain.value))
       : eligible;
+  if (!stored || units.some(grain => grain.value === stored)) {
+    return units;
+  }
+  const known = eligible.find(grain => grain.value === stored);
+  return [
+    ...units,
+    known ?? { value: stored, label: labels?.[stored] ?? stored },
+  ];
+}
+
+/**
+ * The units a rule may use, from the server, with a `stored` unit missing
+ * from them added, so a stored value still reads right.
+ */
+export function withStoredUnit(
+  units: TimeGrain[],
+  eligible: TimeGrain[],
+  stored?: string | null,
+  labels?: Record<string, string>,
+): TimeGrain[] {
   if (!stored || units.some(grain => grain.value === stored)) {
     return units;
   }

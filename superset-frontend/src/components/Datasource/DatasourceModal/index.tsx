@@ -546,6 +546,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               isSaving ||
               isLoadingDatasource ||
               limits.loading ||
+              limits.saveWaiting ||
               saveErrors.length > 0 ||
               currentDatasource.is_managed_externally
             }
@@ -590,14 +591,17 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
               <TimeRangeLimitsSection
                 level="dataset"
                 global={limits.global}
+                globalLabels={limits.globalLabels}
                 value={limits.value}
                 stored={limits.stored}
                 needsReview={limits.needsReview}
                 eligibleTimeGrains={limits.eligibleTimeGrains}
+                allowedTimeGrains={limits.allowedTimeGrains}
                 timeGrainLabels={limits.timeGrainLabels}
                 errors={limits.errors}
                 state={limits.state}
                 pending={limits.pending}
+                checking={limits.checking}
                 failure={limits.failure}
                 saveFailed={limits.saveFailed}
                 removing={limits.removing}
@@ -608,6 +612,7 @@ const DatasourceModal: FunctionComponent<DatasourceModalProps> = ({
                 onRetrySave={onClickSave}
                 onRemove={limits.remove}
                 saveCheck={limits.saveCheck}
+                onRetryCheck={limits.retryCheck}
               />
             )
           }

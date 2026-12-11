@@ -21,13 +21,9 @@ import { getClientErrorObject } from '@superset-ui/core';
 import {
   completeRule,
   DashboardLimitsPayload,
-  dashboardLimitLevels,
-  DatasetLimits,
   DraftPolicy,
   DraftRule,
   FieldErrors,
-  hasLimits,
-  looserThanGlobal,
   Policy,
   Rule,
   RULE_NAMES,
@@ -35,7 +31,6 @@ import {
   ruleShapeErrors,
   Source,
   TimeGrain,
-  zeroWindowError,
 } from 'src/utils/timeRangeLimits';
 
 export type TimeRangeLimitsState = 'loading' | 'ready' | 'failed' | 'noUnits';
@@ -136,43 +131,49 @@ export function policyPayload(draft: DraftPolicy): PolicyPayload | null {
 }
 
 /**
- * The client errors of an edited policy, by `<rule>.<field>`, as the server's
- * shape and `check_stricter_than_global` checks. Only changed rules are
- * checked, so an untouched stale value never blocks a save.
+ * The shape errors of an edited policy, by `<rule>.<field>`: a whole number in
+ * range and a unit. Only changed rules are checked, so an untouched stale
+ * value never blocks a save. A rule looser than the global one or a zero
+ * window comes from the save check.
  */
 export function validateTimeRangeLimits({
-  global,
   value,
   stored,
 }: {
-  global: Policy | null;
   value: DraftPolicy;
   stored: Policy | null;
 }): FieldErrors {
   const errors: FieldErrors = {};
-  const changed = RULE_NAMES.filter(rule =>
+  RULE_NAMES.filter(rule =>
     ruleChanged(value[rule], stored?.[rule] ?? null),
-  );
-  changed.forEach(rule => {
-    const shape = ruleShapeErrors(rule, value[rule]);
-    Object.entries(shape).forEach(([field, message]) => {
-      errors[`${rule}.${field}`] = message;
-    });
-    const complete = completeRule(value[rule]);
-    if (!Object.keys(shape).length && complete) {
-      const looser = looserThanGlobal(rule, complete, global?.[rule] ?? null);
-      if (looser) {
-        errors[`${rule}.${looser.field}`] = looser.message;
-      }
-    }
+  ).forEach(rule => {
+    Object.entries(ruleShapeErrors(rule, value[rule])).forEach(
+      ([field, message]) => {
+        errors[`${rule}.${field}`] = message;
+      },
+    );
   });
-  if (changed.some(rule => rule !== 'max_span')) {
-    const zero = zeroWindowError(global, draftToPolicy(value));
-    if (zero && !errors['max_look_forward.quantity']) {
-      errors['max_look_forward.quantity'] = zero;
-    }
-  }
   return errors;
+}
+
+/**
+ * The `policy` the save check sends: the draft without the rules that have a
+ * client error, which the server can't read as typed.
+ */
+export function checkPolicyPayload(
+  draft: DraftPolicy,
+  errors: FieldErrors,
+): PolicyPayload | null {
+  const withError = (rule: RuleName) =>
+    Object.keys(errors).some(field => field.startsWith(`${rule}.`));
+  return policyPayload(
+    Object.fromEntries(
+      RULE_NAMES.map(rule => [
+        rule,
+        withError(rule) ? { quantity: null, time_grain: null } : draft[rule],
+      ]),
+    ) as DraftPolicy,
+  );
 }
 
 export async function failureOf(
@@ -239,65 +240,31 @@ export function fieldErrorsOf(message: unknown, prefix: string): FieldErrors {
   return errors;
 }
 
-/** Whether the dashboard save check runs: never without a limit to check. */
+/** Whether the dashboard save check runs: whenever its rules are editable. */
 export function dashboardSaveCheckEnabled({
   flag,
   state,
-  errors,
-  global,
-  value,
-  datasets,
 }: {
   flag: boolean;
   state: TimeRangeLimitsState;
-  errors: FieldErrors;
-  global: Policy | null;
-  value: DraftPolicy;
-  datasets: DatasetLimits[];
 }): boolean {
-  return (
-    flag &&
-    state === 'ready' &&
-    !Object.keys(errors).length &&
-    hasLimits(
-      dashboardLimitLevels({
-        global,
-        dashboard: draftToPolicy(value),
-        datasets,
-      }),
-    )
-  );
+  return flag && state === 'ready';
 }
 
-/** Whether the dataset save check runs: never without a limit to check. */
+/**
+ * Whether the dataset save check runs: whenever its rules are loaded, also
+ * with no time column, so the stored rules still get their effective labels.
+ */
 export function datasetSaveCheckEnabled({
   flag,
   isSqla,
   state,
-  noTimeColumn,
-  errors,
-  global,
-  value,
 }: {
   flag: boolean;
   isSqla: boolean;
   state: TimeRangeLimitsState;
-  noTimeColumn: boolean;
-  errors: FieldErrors;
-  global: Policy | null;
-  value: DraftPolicy;
 }): boolean {
-  return (
-    flag &&
-    isSqla &&
-    state === 'ready' &&
-    !noTimeColumn &&
-    !Object.keys(errors).length &&
-    hasLimits([
-      { source: 'global', policy: global },
-      { source: 'dataset', policy: draftToPolicy(value) },
-    ])
-  );
+  return flag && isSqla && state === 'ready';
 }
 
 export const EXTRA_KEY = 'time_range_limits';

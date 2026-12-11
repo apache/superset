@@ -981,7 +981,8 @@ const PropertiesModal = ({
         dashboardInfo?.isManagedExternally ||
         hasErrors ||
         extraFields?.saveDisabled ||
-        (limitsEnabled && timeRangeLimits.pending)
+        (limitsEnabled &&
+          (timeRangeLimits.pending || timeRangeLimits.saveWaiting))
       }
       saveLoading={isApplying}
       contentLoading={isLoading}
@@ -1169,15 +1170,17 @@ const PropertiesModal = ({
                       <TimeRangeLimitsSection
                         level="dashboard"
                         global={timeRangeLimits.global}
+                        globalLabels={timeRangeLimits.globalLabels}
                         value={timeRangeLimits.value}
                         stored={timeRangeLimits.stored}
                         needsReview={timeRangeLimits.needsReview}
                         eligibleTimeGrains={timeRangeLimits.eligibleTimeGrains}
+                        allowedTimeGrains={timeRangeLimits.allowedTimeGrains}
                         timeGrainLabels={timeRangeLimits.timeGrainLabels}
-                        datasets={timeRangeLimits.datasets}
                         errors={timeRangeLimits.errors}
                         state={timeRangeLimits.state}
                         pending={timeRangeLimits.pending}
+                        checking={timeRangeLimits.checking}
                         failure={timeRangeLimits.failure}
                         saveFailed={timeRangeLimits.saveFailed}
                         removing={timeRangeLimits.removing}
@@ -1187,6 +1190,7 @@ const PropertiesModal = ({
                         onRetrySave={() => form.submit()}
                         onRemove={timeRangeLimits.remove}
                         saveCheck={timeRangeLimits.saveCheck}
+                        onRetryCheck={timeRangeLimits.retryCheck}
                         dashboardPageId={dashboardPageId}
                       />
                     ),

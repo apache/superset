@@ -142,6 +142,13 @@ class TimeRangeLimitsDashboardSchema(Schema):
     schema_version = fields.Integer()
     global_revision = fields.Integer(metadata={"description": "Always 0."})
     global_ = fields.Nested(TimeRangeLimitsPolicySchema, data_key="global")
+    global_value_labels = fields.Nested(
+        TimeRangeLimitsDisplayLabelsSchema,
+        metadata={
+            "description": "Each global rule in the editors' words, e.g. 2 years "
+            "ago; null when unset."
+        },
+    )
     dashboard = fields.Nested(TimeRangeLimitsPolicySchema)
     effective = fields.Nested(TimeRangeLimitsEffectiveSchema)
     needs_review = fields.List(fields.Nested(TimeRangeLimitsNeedsReviewSchema))
@@ -204,6 +211,13 @@ class TimeRangeLimitsDatasetLimitsSchema(Schema):
     schema_version = fields.Integer()
     global_revision = fields.Integer(metadata={"description": "Always 0."})
     global_ = fields.Nested(TimeRangeLimitsPolicySchema, data_key="global")
+    global_value_labels = fields.Nested(
+        TimeRangeLimitsDisplayLabelsSchema,
+        metadata={
+            "description": "Each global rule in the editors' words, e.g. 2 years "
+            "ago; null when unset."
+        },
+    )
     dataset = fields.Nested(TimeRangeLimitsPolicySchema)
     needs_review = fields.List(fields.Nested(TimeRangeLimitsNeedsReviewSchema))
     eligible_time_grains = fields.List(

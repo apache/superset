@@ -16048,6 +16048,14 @@
             "description": "Always 0.",
             "type": "integer"
           },
+          "global_value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each global rule in the editors' words, e.g. 2 years ago; null when unset."
+          },
           "needs_review": {
             "items": {
               "$ref": "#/components/schemas/TimeRangeLimitsNeedsReview"
@@ -16139,6 +16147,14 @@
           "global_revision": {
             "description": "Always 0.",
             "type": "integer"
+          },
+          "global_value_labels": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TimeRangeLimitsDisplayLabels"
+              }
+            ],
+            "description": "Each global rule in the editors' words, e.g. 2 years ago; null when unset."
           },
           "needs_review": {
             "items": {
