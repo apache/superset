@@ -18341,6 +18341,55 @@
         ]
       }
     },
+    "/api/v1/canvas/draft/rebase": {
+      "post": {
+        "description": "Replays the draft's operations on the canvas as it is published now, so a draft whose canvas changed since it started can be committed. Operations that no longer apply are left out and listed in `dropped`; the rest are kept. Does nothing if the canvas has not changed. `revision` must be the draft's current revision.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "revision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft after the rebase, as the definition response"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "409": {
+            "description": "The draft changed since `revision`"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Rebase a canvas draft onto the latest canvas",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
     "/api/v1/canvas/draft/redo": {
       "post": {
         "description": "Reapplies the request undo last removed. Any new change to the draft discards what was undone, so this does nothing once the draft has moved on in another direction.",
@@ -18701,7 +18750,7 @@
     },
     "/api/v1/canvas/{id_or_uuid}/draft": {
       "post": {
-        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL.",
+        "description": "Copies the canvas's current definition into a draft only the caller can see. Send the returned token in the `X-Canvas-Draft` header to read, change, commit or delete the draft; it never goes in a URL. If the caller already has a draft of this canvas open, that draft is returned instead with `resumed` set, rebased onto the canvas if it changed since; `dropped` lists operations that no longer apply.",
         "parameters": [
           {
             "in": "path",

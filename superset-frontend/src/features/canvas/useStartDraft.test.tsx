@@ -136,7 +136,7 @@ const startWithStore = async (result: Record<string, unknown>) => {
   fireEvent.click(screen.getByRole('button'));
   await settled();
   const texts = (
-    store.getState() as { messageToasts: { text: string }[] }
+    store.getState() as unknown as { messageToasts: { text: string }[] }
   ).messageToasts.map(toast => toast.text);
   return { onStarted, texts };
 };

@@ -173,7 +173,7 @@ test('a publish refused because the canvas moved on hands the draft to a rebase'
   expect(onClosed).not.toHaveBeenCalled();
   // The rebase reports what happened; the refusal itself is not news.
   expect(
-    (store.getState() as { messageToasts: unknown[] }).messageToasts,
+    (store.getState() as unknown as { messageToasts: unknown[] }).messageToasts,
   ).toHaveLength(0);
 });
 
@@ -192,7 +192,8 @@ test('a publish refused for another reason is still reported', async () => {
 
   await waitFor(() =>
     expect(
-      (store.getState() as { messageToasts: { text: string }[] }).messageToasts,
+      (store.getState() as unknown as { messageToasts: { text: string }[] })
+        .messageToasts,
     ).toEqual([expect.objectContaining({ text: 'Widgets changed' })]),
   );
   expect(onCanvasChanged).not.toHaveBeenCalled();

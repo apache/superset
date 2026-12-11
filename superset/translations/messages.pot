@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 10:36+0100\n"
+"POT-Creation-Date: 2026-12-11 17:22+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -437,6 +437,10 @@ msgstr ""
 
 #, python-format
 msgid "%s change(s)"
+msgstr ""
+
+#, python-format
+msgid "%s change(s) no longer apply to the latest canvas and were left out: %s"
 msgstr ""
 
 #, python-format
@@ -15533,7 +15537,10 @@ msgstr ""
 msgid "The bundle is missing a %(asset_type)s required by an imported asset. Re-export the dashboard with its dependencies from a compatible Superset version, then retry."
 msgstr ""
 
-msgid "The canvas changed since this draft started; start a new draft."
+msgid "The canvas changed since this draft started, so your changes were reapplied to the latest version. Review them, then save."
+msgstr ""
+
+msgid "The canvas changed since this draft started; rebase the draft onto it to keep its changes."
 msgstr ""
 
 msgid "The canvas changed too much since your revision; reload it."
@@ -19049,7 +19056,7 @@ msgstr ""
 msgid "Widget parameters are invalid."
 msgstr ""
 
-msgid "Widgets this draft changes were changed since; start a new draft."
+msgid "Widgets this draft changes were changed since; discard the draft and edit the canvas again."
 msgstr ""
 
 msgid "Width"
@@ -19239,6 +19246,9 @@ msgid "Yes, overwrite changes"
 msgstr ""
 
 msgid "You"
+msgstr ""
+
+msgid "You already had unsaved changes to this canvas, so they were reopened. Discard them to start over."
 msgstr ""
 
 #, python-format
@@ -19532,6 +19542,9 @@ msgid "You've changed datasets. Any controls with data (columns, metrics) that m
 msgstr ""
 
 msgid "Your account is activated. You can sign in with your credentials."
+msgstr ""
+
+msgid "Your changes could not be reapplied to the latest canvas."
 msgstr ""
 
 msgid "Your changes were accepted but are not live yet."

@@ -371,9 +371,9 @@ test('a step asked for while the last one settles is not sent', async () => {
 });
 
 const toastTexts = (store: ReturnType<typeof createStore>) =>
-  (store.getState() as { messageToasts: { text: string }[] }).messageToasts.map(
-    toast => toast.text,
-  );
+  (
+    store.getState() as unknown as { messageToasts: { text: string }[] }
+  ).messageToasts.map(toast => toast.text);
 
 const renderWithStore = () => {
   const reload = jest.fn();
