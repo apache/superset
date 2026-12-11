@@ -244,7 +244,7 @@ def test_has_methods_use_bound_parameters(monkeypatch: pytest.MonkeyPatch) -> No
     from superset.db_engine_specs.vertica import monkeypatch_dialect
 
     monkeypatch_dialect()
-    name = "it's"
+    name = 'odd"name; --'
     statements: list[Any] = []
 
     class RecordingConnection:
@@ -268,18 +268,25 @@ def test_has_methods_use_bound_parameters(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 @pytest.mark.parametrize("name", INVALID_NAMES)
-def test_has_methods_match_names_with_quotes_literally(
+def test_has_methods_report_invalid_names_as_missing(
     monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
+    """
+    ``has_table``/``has_schema`` refuse the same names the reflection methods do,
+    so a table the reflection methods can't read is reported as missing rather
+    than present. The catalog holds a schema and a table named ``it's``.
+    """
     _install_fake_dialect(monkeypatch)
     from superset.db_engine_specs.vertica import monkeypatch_dialect
 
     monkeypatch_dialect()
     inspector = inspect(_catalog_engine())
 
-    expected = name == "it's"
-    assert inspector.has_table(name, schema="s") is expected
-    assert inspector.has_schema(name) is expected
+    assert inspector.has_table(name, schema="s") is False
+    assert inspector.has_table("t", schema=name) is False
+    assert inspector.has_schema(name) is False
+    with pytest.raises(NoSuchTableError):
+        inspector.get_columns(name, schema="s")
 
 
 @pytest.mark.parametrize(

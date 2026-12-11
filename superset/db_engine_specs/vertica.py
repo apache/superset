@@ -79,7 +79,15 @@ _VALIDATED_METHODS = (
 )
 
 
+def _is_invalid_name(name: str | None) -> bool:
+    return isinstance(name, str) and any(c in name for c in _INVALID_NAME_CHARS)
+
+
 def _has_schema(self: Any, connection: Connection, schema: str, **kw: Any) -> bool:
+    # The reflection methods refuse these names, so report the schema as missing
+    # rather than present but unreadable.
+    if _is_invalid_name(schema):
+        return False
     query = text(
         "SELECT EXISTS (SELECT schema_name FROM v_catalog.schemata "
         "WHERE schema_name = :schema)"
@@ -94,6 +102,10 @@ def _has_table(
     schema: str | None = None,
     **kw: Any,
 ) -> bool:
+    # The reflection methods refuse these names, so report the table as missing
+    # rather than present but unreadable.
+    if _is_invalid_name(table_name) or _is_invalid_name(schema):
+        return False
     if schema is None:
         schema = self._get_default_schema_name(connection)
     query = text(
@@ -138,7 +150,7 @@ def _validate_reflection_names(func: Callable[..., Any]) -> Callable[..., Any]:
         arguments = signature.bind_partial(*args, **kwargs).arguments
         for param in ("table_name", "schema"):
             value = arguments.get(param)
-            if isinstance(value, str) and any(c in value for c in _INVALID_NAME_CHARS):
+            if _is_invalid_name(value):
                 if param == "table_name":
                     raise NoSuchTableError(value)
                 raise ValueError(f"Invalid schema name: {value}")
