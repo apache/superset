@@ -7751,8 +7751,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # to re-touch the ORM-backed collection; under concurrent requests
         # sharing the same identity-mapped ``dashboard`` instance, a second
         # lazy load firing mid-iteration could raise "RuntimeError: deque
-        # mutated during iteration" from SQLAlchemy's loader callables
-        # (Sentry SUPERSET-PYTHON-1DZ9).
+        # mutated during iteration" from SQLAlchemy's loader callables.
         embedded = list(dashboard.embedded)
         if not embedded:
             return False

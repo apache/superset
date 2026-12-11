@@ -539,10 +539,9 @@ def _numeric_guarded(
     value. A multi-value group that mixes types cannot be reduced
     arithmetically -- pandas' object-dtype sum/min/max/etc. combines values
     pairwise with +/</>, and raises as soon as a ``str`` meets a number
-    (SUPERSET-PYTHON-1D8M: ``TypeError: can only concatenate str ... to
-    str``). Coerce those groups to numeric first, turning anything that
-    doesn't parse into NaN, so the aggregation behaves the way it would for
-    an all-numeric column.
+    (``TypeError: can only concatenate str ... to str``). Coerce those groups
+    to numeric first, turning anything that doesn't parse into NaN, so the
+    aggregation behaves the way it would for an all-numeric column.
     """
 
     def reduce(series: pd.Series) -> Any:

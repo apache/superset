@@ -140,7 +140,7 @@ def test_collect_request_payload_ignores_non_dict_json_body(
     """A malformed JSON body (e.g. a list instead of an object) must not
     crash request-payload logging with a ``TypeError`` from ``dict.update``.
 
-    Regression test for SUPERSET-PYTHON-1CKS: a client POSTing a JSON array
+    Regression test: a client POSTing a JSON array
     body to an endpoint like ``DashboardRestApi.post`` previously blew up
     inside ``collect_request_payload`` before the request even reached
     payload validation, turning what should be a 400 into an unhandled 500.
