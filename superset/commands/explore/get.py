@@ -76,8 +76,8 @@ def _dashboard_bound_dashboard(
     dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
     if (
         dashboard is None
-        or slc not in dashboard.slices
         or not security_manager.has_promiscuous_dashboard_access(dashboard)
+        or slc not in dashboard.slices
         or not security_manager.can_access_dashboard(dashboard)
     ):
         return None
