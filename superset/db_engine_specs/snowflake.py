@@ -718,14 +718,15 @@ class SnowflakeEngineSpec(PostgresBaseEngineSpec):
         Return all catalogs.
 
         In Snowflake, a catalog is called a "database".
+
+        ``information_schema.databases`` requires the session to have a current
+        database. Snowflake doesn't check at login that the URI database can be
+        used by the connecting role, so the session may have none (eg, when the
+        role can't ``USE`` that database). ``SHOW DATABASES`` works regardless
+        of the session's current database.
         """
         with inspector.engine.connect() as conn:
-            return {
-                catalog
-                for (catalog,) in conn.execute(
-                    text("SELECT DATABASE_NAME from information_schema.databases")
-                )
-            }
+            return {row.name for row in conn.execute(text("SHOW DATABASES"))}
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
