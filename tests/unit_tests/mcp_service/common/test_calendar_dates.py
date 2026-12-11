@@ -25,7 +25,8 @@ the first and last day to include and become the equivalent half-open range.
 from __future__ import annotations
 
 import inspect
-from datetime import datetime
+import re
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -188,6 +189,27 @@ def test_no_mcp_description_shows_a_range_that_drops_its_last_day() -> None:
     offenders = [
         name
         for name, description in _mcp_field_descriptions()
-        if "2024-01-01 : 2024-12-31" in description
+        for end in _EXPLICIT_RANGE_END.findall(description)
+        if (date.fromisoformat(end) + timedelta(days=1)).day == 1
     ]
     assert offenders == []
+
+
+_EXPLICIT_RANGE_END = re.compile(r"\d{4}-\d{2}-\d{2} : (\d{4}-\d{2}-\d{2})")
+
+
+def test_get_table_end_date_at_the_calendar_limit_is_a_validation_error() -> None:
+    with pytest.raises(ValidationError, match="end_date"):
+        GetTableRequest(
+            view_id=1, metrics=["m"], start_date="2025-01-01", end_date="9999-12-31"
+        )
+
+
+def test_get_table_request_validates_from_its_own_dump() -> None:
+    request = GetTableRequest(
+        view_id=1, metrics=["m"], start_date="2025-08-01", end_date="2025-08-31"
+    )
+
+    again = GetTableRequest.model_validate(request.model_dump())
+
+    assert again.time_range == "2025-08-01 : 2025-09-01"
