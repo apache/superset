@@ -2510,8 +2510,9 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
         </>
       ) : (
         <>
-          {/* Dynamic Form Step 1 */}
-          {!isLoading &&
+          {/* Keep step 2 mounted while saving so field mount effects do not
+              clear entered credentials or a failed connection's error. */}
+          {(!isLoading || (db && !hasConnectedDb)) &&
             (!db ? (
               <SelectDatabaseStyles>
                 <ModalHeader

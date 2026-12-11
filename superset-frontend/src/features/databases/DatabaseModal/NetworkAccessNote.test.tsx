@@ -108,3 +108,37 @@ test('renders nothing without configured IP addresses', () => {
   const { container } = render(<NetworkAccessNote />, { useRedux: true });
   expect(container).toBeEmptyDOMElement();
 });
+
+test('accepts YAML lists for default and matching regional addresses', () => {
+  mockAlert.mockReturnValue({
+    DEFAULT: {},
+    REGIONAL_IPS: {
+      default: ['192.0.2.10', '203.0.113.0/24'],
+      'eu-west': ['198.51.100.20, 198.51.100.21', ' 198.51.100.22 '],
+    },
+  });
+  expect(regionalIpAddresses('localhost')).toEqual([
+    '192.0.2.10',
+    '203.0.113.0/24',
+  ]);
+  expect(regionalIpAddresses('analytics.eu-west.example.com')).toEqual([
+    '198.51.100.20',
+    '198.51.100.21',
+    '198.51.100.22',
+  ]);
+});
+
+test('uses the first matching region and reserves default for fallback', () => {
+  mockAlert.mockReturnValue({
+    DEFAULT: {},
+    REGIONAL_IPS: {
+      default: '192.0.2.10',
+      'eu-west': '198.51.100.20',
+      'example.com': '203.0.113.30',
+    },
+  });
+  expect(regionalIpAddresses('analytics.eu-west.example.com')).toEqual([
+    '198.51.100.20',
+  ]);
+  expect(regionalIpAddresses('default.example.com')).toEqual(['203.0.113.30']);
+});

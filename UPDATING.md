@@ -72,6 +72,10 @@ assists people when migrating to a new version.
   `popover_description` set that copy; `message` and `description` still work as the popover's
   title and text, and as the line itself when no addresses are configured. `REGIONAL_IPS` values
   are split into separate addresses on ` / `, commas or new lines (CIDR ranges stay whole).
+  Values may also be YAML lists; the first matching regional pattern wins, with `default` as the fallback.
+  `REGIONAL_IPS` is displayed only when `DEFAULT` is configured.
+  Without addresses, the notice displays only the first available value from `lead`, `description`, or `message`, in that order.
+  When `ADD_DATABASE` is configured, the built-in "Any databases that allow connections via SQL Alchemy URIs can be added." sentence is omitted.
   `ADD_DATABASE.message` is no longer an alert title: it is shown inline before the contact link.
   The built-in "Additional fields may be required" and Google Sheets notices were removed, and
   several labels changed to sentence case, which leaves those strings untranslated until the

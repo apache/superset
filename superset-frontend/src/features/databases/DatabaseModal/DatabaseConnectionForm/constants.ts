@@ -74,10 +74,11 @@ export const FormFieldOrder = [
   'work_group',
   'query',
   'encryption',
-  'ssh',
   'oauth2_client_info',
   'embedded_credentials',
   'database_name',
+  // The SSH tunnel fields render right after the form, so the switch is last.
+  'ssh',
 ];
 
 const extensionsRegistry = getExtensionsRegistry();

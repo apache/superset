@@ -631,6 +631,88 @@ test('late edit fetch after X then creating uses POST without the old id', async
   await expectFreshCreateAfterEdit('Late X');
 });
 
+test('failed BigQuery connect preserves its error and pasted credentials', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.modifyRoute('database-connect', {
+    response: {
+      status: 422,
+      body: {
+        errors: [
+          {
+            message: 'Service account rejected',
+            error_type: 'CONNECTION_INVALID_USERNAME_ERROR',
+            level: 'error',
+          },
+        ],
+      },
+    },
+  });
+  try {
+    setup();
+    await userEvent.type(await screen.findByRole('combobox'), 'BigQuery');
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Google BigQuery' }),
+    );
+    await userEvent.click(screen.getByText('Upload JSON file'));
+    await userEvent.click(
+      await screen.findByText('Copy and Paste JSON credentials'),
+    );
+    const credentials =
+      '{"project_id":"example-project","private_key":"example-key"}';
+    const input = await screen.findByPlaceholderText(
+      'Paste content of service credentials JSON file here',
+    );
+    await userEvent.click(input);
+    await userEvent.paste(credentials);
+    fireEvent.blur(input);
+    const connect = screen.getByRole('button', { name: 'Connect' });
+    await waitFor(() => expect(connect).toBeEnabled());
+    await userEvent.click(connect);
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(DATABASE_CONNECT_ENDPOINT, {
+          method: 'POST',
+        }),
+      ).toHaveLength(1),
+    );
+    expect(
+      await screen.findByText(
+        "Couldn't connect to Google BigQuery: Service account rejected",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(
+        'Paste content of service credentials JSON file here',
+      ),
+    ).toHaveValue(credentials);
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
+test('SSH switch and tunnel fields follow the display name', async () => {
+  setup();
+  await userEvent.click(
+    await screen.findByRole('button', { name: /postgresql/i }),
+  );
+  const displayName = document.querySelector('input[name="database_name"]')!;
+  const sshSwitch = screen.getByTestId('ssh-tunnel-switch');
+  await userEvent.click(sshSwitch);
+  const tunnelHost = await screen.findByTestId(
+    'ssh-tunnel-server_address-input',
+  );
+  expect(
+    displayName.compareDocumentPosition(sshSwitch) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    sshSwitch.compareDocumentPosition(tunnelHost) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+
 test('edit submits string cache timeouts as integers', async () => {
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
