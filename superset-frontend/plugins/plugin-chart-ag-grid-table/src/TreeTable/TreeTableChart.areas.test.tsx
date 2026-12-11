@@ -1111,18 +1111,18 @@ test('keyboard: forward Tab leaves an empty area in the last row and a last step
   await tick();
   parentCell(container, 'row-1', 'channel').focus();
   expect(await walk(3)).toEqual([
-    'parent combobox Page Size:',
+    'parent combobox Page Size: 50',
     'parent button Page 1',
     'parent button Page 2',
   ]);
   expect(await walk(3, true)).toEqual([
     'parent button Page 1',
-    'parent combobox Page Size:',
+    'parent combobox Page Size: 50',
     'parent gridcell Chat',
   ]);
   container.querySelector<HTMLElement>('.ag-full-width-row')!.focus();
   expect(await walk(2)).toEqual([
-    'parent combobox Page Size:',
+    'parent combobox Page Size: 50',
     'parent button Page 1',
   ]);
 
