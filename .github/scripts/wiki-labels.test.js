@@ -99,6 +99,40 @@ test('rosters: only allowlisted labels', () => {
   assert.deepEqual([...rules.keys()], ['utsc2026']);
 });
 
+test('rosters: org labels, with a handle on more than one roster', () => {
+  const page = [
+    '---',
+    '## preset-io',
+    '- @Someone',
+    '## Superset-Community-Partners',
+    '- someone',
+    '- other',
+    '## not-an-org',
+    '- someone',
+  ].join('\n');
+  const { rules, problems } = wiki.parse('rosters', page);
+  assert.deepEqual([...rules.keys()], ['preset-io', 'Superset-Community-Partners']);
+  assert.deepEqual(wiki.rosterLabels(rules, 'someone'), ['preset-io', 'Superset-Community-Partners']);
+  assert.deepEqual(wiki.rosterLabels(rules, 'Other'), ['Superset-Community-Partners']);
+  assert.deepEqual(problems.map(problem => problem.line), [7]);
+});
+
+test('rosters: labelRosterAuthor labels an issue from an org roster', async () => {
+  const original = global.fetch;
+  global.fetch = async () => ({ ok: true, text: async () => '## airbnb\n- issue-author\n' });
+  const added = [];
+  try {
+    await wiki.labelRosterAuthor({
+      github: { rest: { issues: { addLabels: async args => added.push(args) } } },
+      context: { repo: { owner: 'apache', repo: 'superset' }, payload: { issue: { number: 9, user: { login: 'Issue-Author' } } } },
+      core: { warning: () => {} },
+    });
+  } finally {
+    global.fetch = original;
+  }
+  assert.deepEqual(added, [{ owner: 'apache', repo: 'superset', issue_number: 9, labels: ['airbnb'] }]);
+});
+
 test('reserved labels', () => {
   assert.equal(wiki.isReserved('holds', 'hold'), true);
   assert.equal(wiki.isReserved('holds', 'threshold'), true);
