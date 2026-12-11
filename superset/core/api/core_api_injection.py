@@ -333,6 +333,18 @@ def inject_semantic_layer_implementations() -> None:
     core_sl_module.semantic_layer = semantic_layer_impl  # type: ignore[assignment]
 
 
+def inject_second_factor_implementations() -> None:
+    """
+    Replace the abstract decorator in superset_core.authentication.decorators
+    with the host registry's implementation.
+    """
+    import superset_core.authentication.decorators as core_auth_module
+
+    from superset.security.second_factor import second_factor_impl
+
+    core_auth_module.second_factor = second_factor_impl  # type: ignore[assignment]
+
+
 def inject_widget_implementations() -> None:
     """
     Replace the abstract widget decorator in ``superset_core.widgets.decorators``
@@ -467,6 +479,7 @@ def initialize_core_api_dependencies() -> None:
     inject_task_implementations()
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
+    inject_second_factor_implementations()
     inject_widget_implementations()
     inject_storage_implementations()
     inject_extension_context()

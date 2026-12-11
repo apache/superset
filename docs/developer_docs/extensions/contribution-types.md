@@ -727,3 +727,59 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 ```
 
 See [Semantic Layers Extension Point](./extension-points/semantic-layers.md) for implementation details.
+
+### Authentication: second factor
+
+Extensions can add a second sign-in factor, such as an authenticator app (TOTP) or an emailed one-time code. After the user's password, OAuth, LDAP, SAML or REMOTE_USER sign-in succeeds, Superset asks every registered factor what it requires of the user. If one answers `VERIFY`, the user is not signed in yet: the browser goes to `/login/second-factor/`, and the sign-in completes only when the factor accepts a code.
+
+```python
+from superset_core.authentication import (
+    FactorPrompt,
+    FactorRequirement,
+    SecondFactor,
+)
+from superset_core.authentication.decorators import second_factor
+
+
+@second_factor(id="totp", name="Authenticator app")
+class TotpFactor(SecondFactor):
+    enroll_page = "/extensions/pages/totp-settings"
+
+    def requirement(self, user_id: int) -> FactorRequirement:
+        return FactorRequirement.VERIFY if is_enrolled(user_id) else FactorRequirement.ENROLL
+
+    def prompt(self, user_id: int) -> FactorPrompt:
+        return FactorPrompt(label="Enter the 6-digit code from your app")
+
+    def begin(self, user_id: int) -> None:
+        pass  # an emailed code would be sent here, with can_resend=True
+
+    def verify(self, user_id: int, code: str) -> bool:
+        return check_code(user_id, code)
+```
+
+The contract:
+
+- Superset creates one instance per class and calls every method as the pending user (`g.user`), inside the extension's context, so user-scoped storage works. The user is not signed in during these calls.
+- `requirement` returns `NONE`, `VERIFY` or `ENROLL`. `ENROLL` alone does not hold the sign-in.
+- `begin` runs when the sign-in becomes pending, and again on "send a new code" if the prompt sets `can_resend`.
+- `verify` returns whether the code is valid. Superset allows five attempts per pending sign-in and expires it after five minutes. Replay protection and any longer per-user lockout are the provider's job.
+- If any method raises, the sign-in is refused.
+
+Which sign-in paths are covered:
+
+| Path | Second factor |
+|---|---|
+| Browser sign-in (database, LDAP, OAuth, SAML, REMOTE_USER) | Required |
+| JWT `POST /api/v1/security/login` | Required: answered with `401` and `second_factor_required: true`, with no tokens |
+| API keys | Not asked: a key is created inside a verified session |
+| Guest tokens (embedded dashboards) | Not asked |
+| MCP service | Not asked: the identity provider owns MFA |
+| Reports, alerts and other machine logins | Not asked |
+
+Operator notes:
+
+- Upgrade every Superset process before installing a factor extension. A process without the second-factor hooks signs users in without asking for the factor.
+- List the roles that must use a second factor in `AUTH_SECOND_FACTOR_REQUIRED_ROLES`. A member of a listed role is refused sign-in when no installed factor can verify them, so a missing or broken extension cannot silently drop the factor. A member who has not enrolled yet is refused too; for now an administrator has to enroll them.
+- Give service accounts API keys, or a role that is not listed.
+- Factors that keep secrets in encrypted extension storage rely on the encrypted-field engine. Prefer `SQLALCHEMY_ENCRYPTED_FIELD_ENGINE = "aes-gcm"`, which authenticates the ciphertext.

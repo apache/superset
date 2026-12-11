@@ -2660,6 +2660,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
     def on_user_login(self, user: Any) -> None:
         # pylint: disable=import-outside-toplevel
+        from superset.security.second_factor import on_primary_login
         from superset.security.session_invalidation import stamp_login_time
 
         # Record the authentication time so outstanding sessions can be
@@ -2669,6 +2670,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             "UserLoggedIn",
             {"username": user.username, "user_id": user.id},
         )
+        # Hold the login if a second factor is required.
+        on_primary_login(user)
 
     def on_user_login_failed(self, user: Any) -> None:
         _log_audit_event(

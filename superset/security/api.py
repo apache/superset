@@ -16,9 +16,10 @@
 # under the License.
 import logging
 import threading
+from dataclasses import asdict
 from typing import Any, Callable
 
-from flask import after_this_request, current_app, request, Response
+from flask import after_this_request, current_app, request, Response, session
 from flask_appbuilder import expose
 from flask_appbuilder.api import rison as parse_rison, safe, SQLAInterface
 from flask_appbuilder.api.schemas import get_list_schema
@@ -27,7 +28,9 @@ from flask_appbuilder.security.sqla.apis.user.validator import (
     PasswordComplexityValidator,
 )
 from flask_appbuilder.security.sqla.models import RegisterUser, Role
+from flask_appbuilder.utils.base import get_safe_redirect
 from flask_babel import gettext as _
+from flask_login import login_user
 from flask_wtf.csrf import generate_csrf
 from marshmallow import (
     EXCLUDE,
@@ -57,13 +60,15 @@ from superset.commands.security.password_recovery import (
 )
 from superset.constants import RouteMethod
 from superset.exceptions import SupersetGenericErrorException
-from superset.extensions import db, event_logger
-from superset.security import password_recovery
+from superset.extensions import db, event_logger, security_manager
+from superset.security import password_recovery, second_factor
 from superset.security.guest_token import (
     build_guest_token_audit_payload,
     GuestTokenIdentityError,
     GuestTokenResourceType,
 )
+from superset.security.manager import _log_audit_event
+from superset.security.session_invalidation import stamp_login_time
 from superset.utils.core import get_user_id
 from superset.utils.filters import BaseAllTextFilter
 from superset.views.base_api import (
@@ -715,3 +720,175 @@ class PasswordRecoveryRestApi(BaseSupersetApi):
         except PasswordRecoveryFailedError as ex:
             return self.response(500, message=str(ex.message))
         return self.response(200, message=_("Your password has been reset."))
+
+
+class SecondFactorVerifySchema(Schema):
+    factor = fields.String(required=True, validate=validate.Length(1, 256))
+    code = fields.String(required=True, validate=validate.Length(1, 256))
+
+
+def _auth_rate_limit() -> str:
+    return current_app.config["AUTH_RATE_LIMIT"]
+
+
+def _auth_rate_limit_exempt() -> bool:
+    return not current_app.config["AUTH_RATE_LIMITED"]
+
+
+class SecondFactorRestApi(BaseSupersetApi):
+    """The challenge step of a sign-in held for a second factor.
+
+    Anonymous on purpose (no ``@protect``): the user is not signed in yet.
+    Every endpoint needs the signed pending-login state that
+    ``superset.security.second_factor`` puts in the session after a successful
+    primary sign-in. Not wrapped in ``event_logger.log_this``, which would copy
+    the code into the logs table.
+    """
+
+    resource_name = "security"
+    route_base = "/api/v1/security/second_factor"
+    openapi_spec_tag = "Security"
+    openapi_spec_component_schemas = (SecondFactorVerifySchema,)
+
+    verify_schema = SecondFactorVerifySchema()
+
+    def _start_over(self, message: str | None = None) -> Response:
+        session.pop(second_factor.PENDING_KEY, None)
+        return self.response(
+            401,
+            message=message or _("Your sign-in has expired. Sign in again."),
+            start_over=True,
+        )
+
+    @staticmethod
+    def _pending_user(pending: second_factor.PendingLogin) -> Any:
+        """The pending user, if still active and their factors still exist."""
+        if not all(key in second_factor.registry for key in pending["factors"]):
+            return None
+        user = security_manager.get_user_by_id(pending["uid"])
+        return user if user is not None and user.is_active else None
+
+    @expose("/prompt", methods=("GET",))
+    @safe
+    @statsd_metrics
+    def prompt(self) -> Response:
+        """Describe the code form for the pending sign-in.
+        ---
+        get:
+          summary: Get the second-factor prompt
+          security: []
+          responses:
+            200:
+              description: The prompt
+            401:
+              description: No pending sign-in; start over
+        """
+        pending = second_factor.get_pending()
+        user = self._pending_user(pending) if pending else None
+        if pending is None or user is None:
+            return self._start_over()
+        factor = pending["factors"][0]
+        with second_factor.provider_call(factor, user) as provider:
+            prompt = provider.prompt(user.id)
+        return self.response(200, result={"factor": factor, **asdict(prompt)})
+
+    @expose("/resend", methods=("POST",))
+    @limit(_auth_rate_limit, methods=["POST"], exempt_when=_auth_rate_limit_exempt)
+    @safe
+    @statsd_metrics
+    def resend(self) -> Response:
+        """Send a new code, when the factor allows it.
+        ---
+        post:
+          summary: Resend the second-factor code
+          security: []
+          responses:
+            200:
+              description: A new code was sent
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              description: No pending sign-in; start over
+            429:
+              description: Too many requests
+        """
+        pending = second_factor.get_pending()
+        user = self._pending_user(pending) if pending else None
+        if pending is None or user is None:
+            return self._start_over()
+        with second_factor.provider_call(pending["factors"][0], user) as provider:
+            if not provider.prompt(user.id).can_resend:
+                return self.response_400(message=_("This factor cannot resend."))
+            provider.begin(user.id)
+        return self.response(200, message=_("A new code has been sent."))
+
+    @expose("/verify", methods=("POST",))
+    @limit(_auth_rate_limit, methods=["POST"], exempt_when=_auth_rate_limit_exempt)
+    @safe
+    @statsd_metrics
+    @requires_json
+    def verify(self) -> Response:
+        """Check the code and complete the pending sign-in.
+        ---
+        post:
+          summary: Verify the second-factor code
+          description: >-
+            At most five attempts are accepted per pending sign-in; after that
+            the user has to sign in again.
+          security: []
+          requestBody:
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/SecondFactorVerifySchema'
+          responses:
+            200:
+              description: Signed in; ``redirect`` is where to go next
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              description: >-
+                Wrong code, or ``start_over`` when the sign-in has expired or
+                ran out of attempts
+            429:
+              description: Too many requests
+        """
+        try:
+            data = self.verify_schema.load(request.json)
+        except ValidationError as error:
+            return self.response_400(message=error.messages)
+
+        pending = second_factor.get_pending()
+        user = self._pending_user(pending) if pending else None
+        if pending is None or user is None:
+            return self._start_over()
+        factor = data["factor"]
+        if factor not in pending["factors"]:
+            return self.response_400(message=_("Unknown factor."))
+
+        too_many = _("Too many attempts. Sign in again.")
+        slot = second_factor.claim_attempt(pending)
+        if slot is None:
+            return self._start_over(too_many)
+        try:
+            with second_factor.provider_call(factor, user) as provider:
+                verified = provider.verify(user.id, data["code"])
+        except Exception:  # pylint: disable=broad-except
+            logger.exception("Second factor %s failed to verify a code", factor)
+            verified = False
+
+        audit = {"username": user.username, "user_id": user.id, "factor": factor}
+        if not verified:
+            _log_audit_event("UserSecondFactorFailed", audit)
+            if slot == second_factor.MAX_ATTEMPTS - 1:
+                return self._start_over(too_many)
+            return self.response(401, message=_("The code is not valid."))
+
+        next_url = get_safe_redirect(pending["next"] or "")
+        session.clear()
+        if not login_user(user):
+            return self._start_over()
+        stamp_login_time()
+        _log_audit_event("UserSecondFactorVerified", audit)
+        return self.response(200, redirect=next_url)

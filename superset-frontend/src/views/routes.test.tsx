@@ -95,7 +95,11 @@ test('isFrontendRoute accepts both bare-route and appRoot-prefixed menu URLs', a
 test('password recovery pages are matched before the /login/ prefix route', () => {
   // The route switch matches by prefix, so a recovery page listed after
   // /login/ would render the sign-in form instead.
-  ['/login/forgot_password/', '/login/reset_password/'].forEach(pathname => {
+  [
+    '/login/forgot_password/',
+    '/login/reset_password/',
+    '/login/second-factor/',
+  ].forEach(pathname => {
     const firstMatch = routes.find(r => matchPath(pathname, { path: r.path }));
     expect(firstMatch?.path).toBe(pathname);
   });

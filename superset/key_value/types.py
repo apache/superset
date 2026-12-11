@@ -80,6 +80,9 @@ class KeyValueResource(StrEnum):
     PASSWORD_RECOVERY_THROTTLE = "password_recovery_throttle"  # noqa: S105
     PASSWORD_RECOVERY_TOKEN = "password_recovery_token"  # noqa: S105
     PKCE_CODE_VERIFIER = "pkce_code_verifier"
+    # Verify attempts against a pending second-factor sign-in, one row per
+    # attempt, so the limit holds without a configured cache.
+    SECOND_FACTOR_ATTEMPT = "second_factor_attempt"
     SEMANTIC_EXECUTION = "semantic_execution"
     SQLLAB_PERMALINK = "sqllab_permalink"
 
