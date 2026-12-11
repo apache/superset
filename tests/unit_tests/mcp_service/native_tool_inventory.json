@@ -26,11 +26,11 @@
       "compact_description_chars": 292,
       "description_chars": 2137,
       "entry_bytes": {
-        "structured": 11290,
+        "structured": 11730,
         "text_only": 7486
       },
       "input_schema_bytes": 5030,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4228
     },
     "apply_dashboard_filters": {
       "annotations": {
@@ -55,14 +55,14 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "compact_description_chars": 292,
-      "description_chars": 768,
+      "compact_description_chars": 280,
+      "description_chars": 907,
       "entry_bytes": {
-        "structured": 5007,
-        "text_only": 1203
+        "structured": 5588,
+        "text_only": 1344
       },
       "input_schema_bytes": 149,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4228
     },
     "create_canvas": {
       "annotations": {
@@ -88,13 +88,13 @@
         "readOnlyHint": false
       },
       "compact_description_chars": 290,
-      "description_chars": 311,
+      "description_chars": 542,
       "entry_bytes": {
-        "structured": 4537,
-        "text_only": 733
+        "structured": 5212,
+        "text_only": 968
       },
       "input_schema_bytes": 147,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4228
     },
     "create_dataset": {
       "annotations": {
@@ -186,11 +186,11 @@
       "compact_description_chars": 51,
       "description_chars": 51,
       "entry_bytes": {
-        "structured": 4236,
+        "structured": 4676,
         "text_only": 432
       },
       "input_schema_bytes": 108,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4228
     },
     "delete_chart": {
       "annotations": {
@@ -458,11 +458,11 @@
       "compact_description_chars": 283,
       "description_chars": 304,
       "entry_bytes": {
-        "structured": 4517,
+        "structured": 4957,
         "text_only": 713
       },
       "input_schema_bytes": 162,
-      "output_schema_bytes": 3788
+      "output_schema_bytes": 4228
     },
     "get_catalog": {
       "annotations": {
@@ -1651,12 +1651,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 679730,
-      "text_only": 278031
+      "structured": 682306,
+      "text_only": 278407
     },
     "compact_catalog_bytes": {
-      "structured": 609472,
-      "text_only": 207773
+      "structured": 611659,
+      "text_only": 207760
     },
     "largest_entry": {
       "structured": {
