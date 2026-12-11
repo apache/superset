@@ -80,6 +80,10 @@ export interface SemanticLayerConnectOptions {
  * `formMiddleware`, `handleFormChange`, `validationMode`, `uiSchema` and
  * `formData` to that one instance. Back and close clear `configSchema`, and
  * the unmount is what discards notifications queued by the dismissed form.
+ *
+ * The hook calls `onHide` itself after a successful create, update or cache
+ * clear. `onHide` must set `show` to false or unmount the caller, because the
+ * flow's state is reset only on that transition.
  */
 export default function useSemanticLayerConnect({
   show,
@@ -102,10 +106,12 @@ export default function useSemanticLayerConnect({
   const saveRequestRef = useRef(0);
   const onCreatedRef = useRef(onCreated);
   const onUpdatedRef = useRef(onUpdated);
+  const addDangerToastRef = useRef(addDangerToast);
   useLayoutEffect(() => {
     onCreatedRef.current = onCreated;
     onUpdatedRef.current = onUpdated;
-  }, [onCreated, onUpdated]);
+    addDangerToastRef.current = addDangerToast;
+  }, [onCreated, onUpdated, addDangerToast]);
   const [loading, setLoading] = useState(false);
   const [configSchema, setConfigSchema] = useState<JsonSchema | null>(null);
   const [uiSchema, setUiSchema] = useState<UISchemaElement | undefined>(
@@ -177,11 +183,11 @@ export default function useSemanticLayerConnect({
     } catch {
       if (request !== typeRequestRef.current) return;
       setTypeStatus('error');
-      addDangerToast(
+      addDangerToastRef.current(
         t('An error occurred while fetching semantic layer types'),
       );
     }
-  }, [addDangerToast]);
+  }, []);
 
   const applySchema = useCallback((rawSchema: JsonSchema) => {
     const schema = sanitizeSchema(rawSchema);
@@ -205,12 +211,12 @@ export default function useSemanticLayerConnect({
         if (request !== schemaRequestRef.current) return;
         applySchema(json.result);
         if (json.warning) {
-          addDangerToast(configurationErrorMessage());
+          addDangerToastRef.current(configurationErrorMessage());
         }
         if (isInitialFetch) setStep('config');
       } catch {
         if (request !== schemaRequestRef.current) return;
-        addDangerToast(
+        addDangerToastRef.current(
           isInitialFetch
             ? t('An error occurred while fetching the configuration schema')
             : configurationErrorMessage(),
@@ -222,7 +228,7 @@ export default function useSemanticLayerConnect({
         }
       }
     },
-    [addDangerToast, applySchema],
+    [applySchema],
   );
 
   const fetchExistingLayer = useCallback(
@@ -251,18 +257,19 @@ export default function useSemanticLayerConnect({
         });
         if (request !== schemaRequestRef.current) return;
         applySchema(schemaJson.result);
-        if (schemaJson.warning) addDangerToast(configurationErrorMessage());
+        if (schemaJson.warning)
+          addDangerToastRef.current(configurationErrorMessage());
         setStep('config');
       } catch {
         if (request !== schemaRequestRef.current) return;
-        addDangerToast(
+        addDangerToastRef.current(
           t('An error occurred while fetching the semantic layer'),
         );
       } finally {
         if (request === schemaRequestRef.current) setLoading(false);
       }
     },
-    [addDangerToast, applySchema],
+    [applySchema],
   );
 
   useEffect(() => {
@@ -328,7 +335,7 @@ export default function useSemanticLayerConnect({
     } catch (error) {
       const clientError = await getClientErrorObject(error);
       if (request === clearRequestRef.current) {
-        addDangerToast(
+        addDangerToastRef.current(
           clientError.error || t('Unable to clear metadata cache'),
         );
       }
@@ -398,7 +405,7 @@ export default function useSemanticLayerConnect({
       if (request !== saveRequestRef.current) return;
       const clientError = await getClientErrorObject(error);
       if (request !== saveRequestRef.current) return;
-      addDangerToast(
+      addDangerToastRef.current(
         clientError.error ||
           (isEditMode
             ? t('An error occurred while updating the semantic layer')
