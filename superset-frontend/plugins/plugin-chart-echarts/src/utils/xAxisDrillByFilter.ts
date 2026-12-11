@@ -210,6 +210,24 @@ export const getTemporalBucketDrillByFilter = (
 };
 
 /** Resolve a markerless line/area click to a real bucket in that series. */
+/**
+ * Return the coordinate tuple of a series data point. A point clamped to a
+ * Y-axis bound is wrapped as `{ value, originalValue }`, so its tuple lives on
+ * `value`.
+ */
+const getPointTuple = (point: unknown): unknown[] | undefined => {
+  if (Array.isArray(point)) {
+    return point;
+  }
+  if (point && typeof point === 'object' && 'value' in point) {
+    const { value } = point as { value?: unknown };
+    if (Array.isArray(value)) {
+      return value;
+    }
+  }
+  return undefined;
+};
+
 export const getTimeAxisDrillByValue = (
   data: unknown,
   series: unknown,
@@ -218,8 +236,9 @@ export const getTimeAxisDrillByValue = (
   categorical = false,
   axisCategories: readonly unknown[] = [],
 ): unknown => {
-  if (Array.isArray(data)) {
-    return data[valueIndex];
+  const dataTuple = getPointTuple(data);
+  if (dataTuple) {
+    return dataTuple[valueIndex];
   }
   if (typeof data === 'number' || typeof data === 'string') {
     return data;
@@ -242,15 +261,17 @@ export const getTimeAxisDrillByValue = (
     if (category === undefined) {
       return undefined;
     }
-    const point: unknown = series.data.find(
-      (item: unknown) =>
-        Array.isArray(item) && String(item[valueIndex]) === String(category),
-    );
-    return Array.isArray(point) ? point[valueIndex] : undefined;
+    const point = series.data
+      .map(getPointTuple)
+      .find(
+        (item: unknown[] | undefined) =>
+          item !== undefined && String(item[valueIndex]) === String(category),
+      );
+    return point ? point[valueIndex] : undefined;
   }
   let nearest: number | undefined;
   series.data.forEach((point: unknown) => {
-    const value = Array.isArray(point) ? point[valueIndex] : undefined;
+    const value = getPointTuple(point)?.[valueIndex];
     if (
       typeof value === 'number' &&
       Number.isFinite(value) &&

@@ -322,6 +322,10 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -343,6 +347,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (copy from %s)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
 msgstr ""
 
 #, python-format
@@ -1670,6 +1678,10 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] ""
 msgstr[1] ""
 
+#, python-format
+msgid "Added: %s"
+msgstr ""
+
 msgid "Additional Parameters"
 msgstr ""
 
@@ -2531,6 +2543,9 @@ msgstr ""
 msgid "Apply filters"
 msgstr ""
 
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
+msgstr ""
+
 msgid "Apply metrics on"
 msgstr ""
 
@@ -2759,6 +2774,9 @@ msgstr ""
 msgid "Auto-detect"
 msgstr ""
 
+msgid "Auto-select when only one value is available"
+msgstr ""
+
 msgid "Autocomplete"
 msgstr ""
 
@@ -2766,6 +2784,9 @@ msgid "Autocomplete filters"
 msgstr ""
 
 msgid "Autocomplete query predicate"
+msgstr ""
+
+msgid "Automatic selection cleared: more than one option is available"
 msgstr ""
 
 msgid "Automatically adjust column width based on available space"
@@ -3492,6 +3513,10 @@ msgstr ""
 
 #, python-format
 msgid "Changed time range to '%s'"
+msgstr ""
+
+#, python-format
+msgid "Changed: %s"
 msgstr ""
 
 msgid "Changes saved."
@@ -10821,6 +10846,9 @@ msgstr ""
 msgid "Not available while editing. Save or discard your changes to export."
 msgstr ""
 
+msgid "Not available with \"Inverse selection\" or \"Select first filter value by default\"."
+msgstr ""
+
 msgid "Not currently mapped to the partition column."
 msgstr ""
 
@@ -12461,6 +12489,10 @@ msgstr ""
 msgid "Removed filter on '%s'"
 msgstr ""
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr ""
 
@@ -12849,6 +12881,9 @@ msgid "Reverse Lat & Long"
 msgstr ""
 
 msgid "Reverse lat/long "
+msgstr ""
+
+msgid "Review the changes from the source before applying them"
 msgstr ""
 
 msgid "Revoke"
@@ -13915,6 +13950,9 @@ msgid "Select which time grains are available in the filter control. This is a U
 msgstr ""
 
 msgid "Selected"
+msgstr ""
+
+msgid "Selected automatically (only option)"
 msgstr ""
 
 msgid "Selecting a database is required"
@@ -15751,6 +15789,18 @@ msgstr ""
 msgid "The default catalog that should be used for the connection."
 msgstr ""
 
+#, python-format
+msgid ""
+"The default datetime column \"%s\" is not a column of this dataset. "
+"Choose another default datetime column."
+msgstr ""
+
+#, python-format
+msgid ""
+"The default datetime column \"%s\" will be removed. Choose another "
+"default datetime column."
+msgstr ""
+
 msgid "The default schema that should be used for the connection."
 msgstr ""
 
@@ -15828,7 +15878,7 @@ msgstr ""
 #, python-format
 msgid ""
 "The following filters have the 'Select first filter value by default'\n"
-"                    option checked and could not be loaded, which is preventing the dashboard\n"
+"                    or 'Auto-select when only one value is available' option checked and could not be loaded, which is preventing the dashboard\n"
 "                    from rendering: %s"
 msgstr ""
 
@@ -18840,6 +18890,9 @@ msgid "When only a primary metric is provided, a categorical color scale is used
 msgstr ""
 
 msgid "When specifying SQL, the datasource acts as a view. Superset will use this statement as a subquery while grouping and filtering on the generated parent queries.If changes are made to your SQL query, columns in your dataset will be synced when saving the dataset."
+msgstr ""
+
+msgid "When the filter has no value and its options narrow to a single value, for example after a parent filter changes or because of data access rules, that value is selected automatically. Saved, shared and default values are never replaced."
 msgstr ""
 
 msgid "When the secondary temporal columns are filtered, apply the same filter to the main datetime column."
