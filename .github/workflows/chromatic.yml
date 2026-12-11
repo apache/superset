@@ -23,9 +23,9 @@ permissions:
 
 jobs:
   chromatic:
-    # Forks and mirrors can still start it manually; every step below skips
-    # when the project token is absent.
-    if: github.event_name != 'schedule' || github.repository == 'apache/superset'
+    # Publishing needs the project's Chromatic token, so forks and mirrors
+    # skip the job entirely, scheduled or dispatched.
+    if: github.repository == 'apache/superset'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
