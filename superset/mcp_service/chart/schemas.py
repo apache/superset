@@ -2453,7 +2453,7 @@ class SunburstChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Superset time range, for example 'Last year', "
-            "'2025-01-01 : 2025-12-31', or 'No filter'"
+            f"{EXPLICIT_RANGE_EXAMPLE}, or 'No filter'"
         ),
     )
     time_grain: TimeGrain | None = Field(
@@ -4454,7 +4454,7 @@ class BulletChartConfig(BaseChartConfig):
         min_length=1,
         max_length=1000,
         description=(
-            "Superset time range, e.g. 'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"Superset time range, e.g. 'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(
@@ -5261,7 +5261,7 @@ class GanttChartConfig(BaseChartConfig):
         max_length=1000,
         description=(
             "Optional bounded Superset time range applied to the chart, such as "
-            "'Last 30 days' or '2025-01-01 : 2025-12-31'"
+            f"'Last 30 days' or {EXPLICIT_RANGE_EXAMPLE}"
         ),
     )
     row_limit: int = Field(

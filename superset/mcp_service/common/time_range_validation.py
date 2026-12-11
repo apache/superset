@@ -183,9 +183,12 @@ def calendar_dates_to_time_range(
             "Provide both start_date and end_date (the first and last days to "
             "include), or use time_range instead."
         )
-    if time_range:
-        raise ValueError("Use either time_range or start_date/end_date, not both.")
     if end_date < start_date:
         raise ValueError("end_date must not be before start_date.")
-    end = end_date + timedelta(days=1)
-    return f"{start_date.isoformat()} : {end.isoformat()}"
+    if end_date == date.max:
+        raise ValueError("end_date is beyond the latest supported date.")
+    derived = f"{start_date.isoformat()} : {(end_date + timedelta(days=1)).isoformat()}"
+    # A request rebuilt from its own dump carries the range derived here.
+    if time_range and time_range != derived:
+        raise ValueError("Use either time_range or start_date/end_date, not both.")
+    return derived
