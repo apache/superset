@@ -67,6 +67,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
     managed_dashboard_refusal,
+    refresh_policy_refusal,
 )
 from superset.utils import json
 
@@ -358,6 +359,10 @@ def manage_dashboard_markdown(  # noqa: C901
             dashboard_id=request.dashboard_id,
             managed_externally=True,
             error=refusal,
+        )
+    if policy_refusal := refresh_policy_refusal(dashboard):
+        return ManageDashboardMarkdownResponse(
+            dashboard_id=request.dashboard_id, error=policy_refusal
         )
 
     try:

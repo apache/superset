@@ -40,10 +40,12 @@ from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
     find_native_filter_datasets,
     import_dashboard,
+    merge_imported_refresh_policies,
     update_id_refs,
 )
 from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
+from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import ImportModelsCommand
 from superset.commands.importers.v1.errors import (
     import_error_context,
@@ -158,6 +160,20 @@ class ImportDashboardsCommand(ImportModelsCommand):
                         }
                     )
                 )
+
+    def validate(self) -> None:
+        super().validate()
+        exceptions: list[ValidationError] = []
+        merge_imported_refresh_policies(self._configs, self.overwrite, exceptions)
+        if exceptions:
+            errors = "; ".join(
+                f"{file_name}: {messages}"
+                for ex in exceptions
+                for file_name, messages in ex.messages.items()
+            )
+            raise CommandInvalidError(
+                f"Error importing {self.model_name}: {errors}", exceptions
+            )
 
     # not sure if overriding run is the best approach here
     # it works fine and is better than a global variable imo

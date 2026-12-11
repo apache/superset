@@ -56,6 +56,11 @@ import UndoRedoKeyListeners from 'src/dashboard/components/UndoRedoKeyListeners'
 import PropertiesModal from 'src/dashboard/components/PropertiesModal';
 import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal';
 import {
+  getAllowedRefreshOptions,
+  getEffectiveRefreshFrequency,
+  isMalformedRefreshPolicy,
+} from 'src/dashboard/components/RefreshFrequency';
+import {
   UNDO_LIMIT,
   SAVE_TYPE_OVERWRITE,
   DASHBOARD_POSITION_DATA_LIMIT,
@@ -73,6 +78,7 @@ import { selectIsDashboardVersionPreviewActive } from 'src/features/versionHisto
 import { VERSION_HISTORY_TRIGGER_IDS } from 'src/features/versionHistory/constants';
 import DashboardEmbedModal from '../EmbeddedModal';
 import OverwriteConfirm from '../OverwriteConfirm';
+import CopyRefreshAdjustConfirm from '../CopyRefreshAdjustConfirm';
 import {
   addDangerToast,
   addSuccessToast,
@@ -358,6 +364,32 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   );
   const autoRefreshMode =
     dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_MODE;
+  const allowedRefreshOptions = useMemo(
+    () =>
+      getAllowedRefreshOptions(
+        isFeatureEnabled(FeatureFlag.AutoRefreshPolicy)
+          ? dashboardInfo.metadata?.auto_refresh_policy
+          : undefined,
+        dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+        dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+      ),
+    [
+      dashboardInfo.metadata?.auto_refresh_policy,
+      dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+      dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+    ],
+  );
+  const autoRefreshAllowed = allowedRefreshOptions.length > 0;
+  const hasRefreshPolicy =
+    isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+    dashboardInfo.metadata?.auto_refresh_policy !== undefined &&
+    dashboardInfo.metadata?.auto_refresh_policy !== null;
+  const refreshPolicyMalformed =
+    hasRefreshPolicy &&
+    isMalformedRefreshPolicy(dashboardInfo.metadata?.auto_refresh_policy);
+  const malformedRefreshPolicyNote = t(
+    'The auto-refresh policy is invalid, so auto-refresh is off. Fix it in Dashboard properties.',
+  );
   const {
     forceRefresh,
     handlePauseToggle,
@@ -366,7 +398,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   } = useHeaderAutoRefresh({
     chartIds,
     dashboardId: dashboardInfo.id,
-    refreshFrequency,
+    refreshFrequency: getEffectiveRefreshFrequency(
+      refreshFrequency,
+      allowedRefreshOptions,
+    ),
     timedRefreshImmuneSlices,
     autoRefreshMode,
     isLoading,
@@ -601,10 +636,13 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
 
   const handleOnPropertiesChange = useCallback(
     (updates: DashboardPropertiesUpdate) => {
+      const applied: RootState['dashboardInfo']['metadata'] = JSON.parse(
+        updates.jsonMetadata || '{}',
+      );
       boundActionCreators.dashboardInfoChanged({
         slug: updates.slug,
         description: updates.description,
-        metadata: JSON.parse(updates.jsonMetadata || '{}'),
+        metadata: applied,
         certified_by: updates.certifiedBy,
         certification_details: updates.certificationDetails,
         editors: updates.editors,
@@ -616,6 +654,27 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         ...(updates.theme !== undefined && { theme: updates.theme }),
         css: updates.css,
       });
+      const allowed = getAllowedRefreshOptions(
+        isFeatureEnabled(FeatureFlag.AutoRefreshPolicy)
+          ? applied.auto_refresh_policy
+          : undefined,
+        dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+        dashboardInfo.common?.conf?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT,
+      );
+      const changed =
+        (applied.refresh_frequency ?? 0) !==
+        (dashboardInfo.metadata?.refresh_frequency ?? 0);
+      const next = getEffectiveRefreshFrequency(
+        changed ? (applied.refresh_frequency ?? 0) : refreshFrequency,
+        allowed,
+      );
+      // Update the session timer before marking the applied properties unsaved.
+      if (
+        isFeatureEnabled(FeatureFlag.AutoRefreshPolicy) &&
+        next !== refreshFrequency
+      ) {
+        boundActionCreators.setRefreshFrequency(next, false);
+      }
       boundActionCreators.setUnsavedChanges(true);
 
       if (updates.title && dashboardTitle !== updates.title) {
@@ -623,7 +682,13 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         boundActionCreators.onChange();
       }
     },
-    [boundActionCreators, dashboardTitle],
+    [
+      boundActionCreators,
+      dashboardTitle,
+      refreshFrequency,
+      dashboardInfo.metadata,
+      dashboardInfo.common?.conf?.DASHBOARD_AUTO_REFRESH_INTERVALS,
+    ],
   );
 
   const handleRefreshChange = useCallback(
@@ -700,11 +765,25 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       !editMode && !isMobile && (
         <RefreshButton key="refresh-button" onRefresh={forceRefresh} />
       ),
-      !editMode && (
+      !editMode && autoRefreshAllowed && (
         <AutoRefreshIndicator
           key="auto-refresh-indicator"
           onTogglePause={handlePauseToggle}
         />
+      ),
+      !editMode && userCanEdit && refreshPolicyMalformed && (
+        <Tooltip
+          key="refresh-policy-malformed"
+          title={malformedRefreshPolicyNote}
+          placement="bottom"
+        >
+          <Icons.WarningOutlined
+            iconSize="m"
+            iconColor={theme.colorWarning}
+            aria-label={malformedRefreshPolicyNote}
+            data-test="refresh-policy-malformed-note"
+          />
+        </Tooltip>
       ),
       !editMode && !isMobile && (
         <PublishedStatus
@@ -732,6 +811,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       />,
     ],
     [
+      autoRefreshAllowed,
+      refreshPolicyMalformed,
+      malformedRefreshPolicyNote,
+      theme.colorWarning,
       boundActionCreators.savePublished,
       dashboardInfo.id,
       editMode,
@@ -895,6 +978,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     onSave: boundActionCreators.onSave,
     forceRefreshAllCharts: forceRefresh,
     refreshFrequency,
+    autoRefreshAllowed,
     shouldPersistRefreshFrequency,
     editMode,
     hasUnsavedChanges,
@@ -969,7 +1053,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           onlyApply
         />
       )}
-      {showingRefreshModal && (
+      {showingRefreshModal && autoRefreshAllowed && (
         <RefreshIntervalModal
           show={showingRefreshModal}
           onHide={hideRefreshModal}
@@ -979,6 +1063,12 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
           addSuccessToast={boundActionCreators.addSuccessToast}
           pauseOnInactiveTab={autoRefreshPauseOnInactiveTab}
           onPauseOnInactiveTabChange={setPauseOnInactiveTab}
+          options={hasRefreshPolicy ? allowedRefreshOptions : undefined}
+          policy={
+            hasRefreshPolicy
+              ? dashboardInfo.metadata?.auto_refresh_policy
+              : undefined
+          }
         />
       )}
 
@@ -1008,6 +1098,7 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
       )}
 
       <OverwriteConfirm />
+      <CopyRefreshAdjustConfirm />
 
       {userCanCurate && (
         <DashboardEmbedModal

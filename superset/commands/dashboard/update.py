@@ -25,7 +25,7 @@ from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 from sqlalchemy.exc import IntegrityError
 
-from superset import db, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.dashboard.exceptions import (
     DashboardChartCustomizationsUpdateFailedError,
@@ -34,6 +34,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
+    DashboardRefreshPolicyInvalidError,
     DashboardSlugExistsValidationError,
     DashboardUpdateFailedError,
 )
@@ -48,6 +49,14 @@ from superset.commands.utils import (
 )
 from superset.daos.dashboard import DashboardDAO, reconcile_position_json
 from superset.daos.report import ReportScheduleDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy_on_save,
+    keep_stored_policy,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.dashboards.schemas import validate_css
 from superset.exceptions import SupersetSecurityException
 from superset.models.dashboard import Dashboard
@@ -85,6 +94,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model is not None
+        old_policy = stored_metadata(self._model.json_metadata).get(POLICY_KEY)
         # Suppress autoflush during the update body so that Continuum's
         # before_flush baseline listener does not fire mid-operation while
         # the session is only partially populated.
@@ -110,6 +120,8 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             metadata: dict[str, Any] | None = (
                 json.loads(json_metadata) if json_metadata else None
             )
+            if metadata is not None:
+                keep_stored_policy(metadata, old_policy)
 
             # Re-serialize position_json to escape 4-byte Unicode characters,
             # and reconcile it against membership: a layout node referencing a
@@ -157,9 +169,20 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 raise
             if metadata is not None:
                 DashboardDAO.set_dash_metadata(dashboard, data=metadata)
+        if is_feature_enabled("AUTO_REFRESH_POLICY"):
+            metadata = stored_metadata(dashboard.json_metadata)
+            if POLICY_KEY in metadata and metadata[POLICY_KEY] is None:
+                metadata.pop(POLICY_KEY)
+                dashboard.json_metadata = json.dumps(metadata)
+        log_refresh_policy_change(
+            dashboard.id,
+            old_policy,
+            stored_metadata(dashboard.json_metadata).get(POLICY_KEY),
+            "put",
+        )
         return dashboard
 
-    def validate(self) -> None:
+    def validate(self) -> None:  # noqa: C901
         exceptions: list[ValidationError] = []
         slug: Optional[str] = self._properties.get("slug")
         tag_ids: Optional[list[int]] = self._properties.get("tags")
@@ -209,6 +232,18 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                     # marshmallow assigns the field name itself regardless
                     # of what's set here.
                     exceptions.append(ValidationError(ex.messages, field_name="css"))
+
+        stored = stored_metadata(self._model.json_metadata)
+        metadata = stored.copy()
+        if incoming := self._properties.get("json_metadata"):
+            submitted = json.loads(incoming)
+            if isinstance(submitted, dict) and merge_stored_policy(
+                submitted, stored.get(POLICY_KEY)
+            ):
+                self._properties["json_metadata"] = json.dumps(submitted)
+            metadata.update(submitted)
+        if errors := check_refresh_policy_on_save(metadata, stored):
+            raise DashboardRefreshPolicyInvalidError(exceptions, errors)
 
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
@@ -437,6 +472,8 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             if not new_json_metadata:
                 return []
             new_metadata = json.loads(new_json_metadata)
+            if "native_filter_configuration" not in new_metadata:
+                return []
             new_filter_ids = {
                 f["id"]
                 for f in (new_metadata.get("native_filter_configuration") or [])

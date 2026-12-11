@@ -124,7 +124,8 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "user-facing restore refusals written by superset.versioning.restore "
-        "(missing datasource, pruned or recycled child history, purge race); "
+        "(missing datasource, pruned or recycled child history, purge race) "
+        "and by the dashboard refresh policy check (coded field messages); "
         "every other exception returns None first"
     ),
     (
@@ -452,6 +453,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "with host text"
     ),
     (
+        "dashboard/tool/add_chart_to_existing_dashboard.py",
+        "add_chart_to_existing_dashboard",
+        "DashboardRefreshPolicyInvalidError",
+        4,
+    ): "refresh-policy refusal text written by check_refresh_policy_on_save",
+    (
         "dashboard/tool/apply_dashboard_filters.py",
         "apply_dashboard_filters",
         "_FilterApplyError",
@@ -467,6 +474,21 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         4,
     ): "DeleteDashboardCommand text naming the alerts or reports that block the delete",
     (
+        "dashboard/tool/duplicate_dashboard.py",
+        "duplicate_dashboard",
+        "DashboardRefreshPolicyInvalidError",
+        3,
+    ): "refresh-policy refusal text written by check_refresh_policy_on_save",
+    (
+        "dashboard/tool/governance_utils.py",
+        "save_error_reason",
+        "parameter DashboardRefreshPolicyInvalidError",
+        0,
+    ): (
+        "refresh-policy refusal text and the UpdateDashboardCommand validation "
+        "messages raised with it"
+    ),
+    (
         "dashboard/tool/manage_dashboard_markdown.py",
         "manage_dashboard_markdown",
         "_ComponentOperationError",
@@ -479,8 +501,14 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "dashboard/tool/manage_native_filters.py",
         "manage_native_filters",
         "DashboardInvalidError",
-        5,
+        6,
     ): "UpdateDashboardCommand validation messages written by Superset",
+    (
+        "dashboard/tool/manage_native_filters.py",
+        "manage_native_filters",
+        "DashboardRefreshPolicyInvalidError",
+        5,
+    ): "refresh-policy refusal text written by check_refresh_policy_on_save",
     (
         "dashboard/tool/manage_native_filters.py",
         "manage_native_filters",
@@ -493,6 +521,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "_FilterValidationError",
         1,
     ): "tool-internal exception raised with text built from filter fields and types",
+    (
+        "dashboard/tool/remove_chart_from_dashboard.py",
+        "remove_chart_from_dashboard",
+        "DashboardRefreshPolicyInvalidError",
+        9,
+    ): "refresh-policy refusal text written by check_refresh_policy_on_save",
     (
         "dashboard/tool/update_dashboard.py",
         "_validate_update_request",

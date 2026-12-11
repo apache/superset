@@ -19,6 +19,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   createChartFromSnapshot,
+  createDashboardFromSnapshot,
   fetchActivity,
   fetchVersionSnapshot,
   restoreVersion,
@@ -339,4 +340,148 @@ test('activations from two hook instances do not fork twice', async () => {
     await panel.result.current.openAsNew(target);
   });
   expect(createChartFromSnapshot).toHaveBeenCalledTimes(2);
+});
+
+const dashboardSnapshot = {
+  dashboard_title: 'Sales',
+  json_metadata: JSON.stringify({
+    auto_refresh_policy: {
+      auto_refresh_allowed: true,
+      maximum_refresh_interval: 21600,
+    },
+    refresh_frequency: 21600,
+  }),
+};
+
+const adjustments = [
+  {
+    field: 'json_metadata.auto_refresh_policy.maximum_refresh_interval',
+    old: 21600,
+    new: 3600,
+  },
+  { field: 'json_metadata.refresh_frequency', old: 21600, new: 3600 },
+];
+
+const adjustedSettings = {
+  auto_refresh_policy: {
+    auto_refresh_allowed: true,
+    maximum_refresh_interval: 3600,
+  },
+  refresh_frequency: 3600,
+};
+
+const copyRefusal = (body: object) =>
+  new Response(
+    JSON.stringify({
+      message: { 'json_metadata.refresh_frequency': ['Not allowed.'] },
+      errors: [{ code: 'below_minimum' }],
+      ...body,
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+const limitsRefusal = () =>
+  copyRefusal({
+    refresh_policy_adjustments: adjustments,
+    adjusted_refresh_settings: adjustedSettings,
+  });
+
+test('a dashboard fork refused for the admin limits offers to adjust instead of failing', async () => {
+  (fetchVersionSnapshot as jest.Mock).mockResolvedValue(dashboardSnapshot);
+  (createDashboardFromSnapshot as jest.Mock)
+    .mockRejectedValueOnce(limitsRefusal())
+    .mockResolvedValueOnce(9);
+  const { result } = renderHook(() =>
+    useVersionActions('dashboard', 'entity-uuid'),
+  );
+
+  await act(async () => {
+    await result.current.openAsNew(target);
+  });
+
+  expect(mockCloseOpenedTab).toHaveBeenCalledTimes(1);
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
+  expect(result.current.refreshAdjustModal?.props).toMatchObject({
+    adjustments,
+    changed: false,
+  });
+
+  await act(async () => {
+    await result.current.refreshAdjustModal?.props.onConfirm();
+  });
+
+  expect(fetchVersionSnapshot).toHaveBeenCalledTimes(1);
+  expect(createDashboardFromSnapshot).toHaveBeenLastCalledWith(
+    'entity-uuid',
+    dashboardSnapshot,
+    expect.stringContaining('Sales (copy from'),
+    adjustedSettings,
+  );
+  expect(mockOpenBlankTab).toHaveBeenCalledTimes(2);
+  expect(mockNavigateOpenedTab).toHaveBeenCalledWith(
+    expect.anything(),
+    '/dashboard/9/',
+  );
+  expect(mockToasts.addSuccessToast).toHaveBeenCalledWith(
+    'Created from version: Some change',
+  );
+  expect(result.current.refreshAdjustModal).toBeNull();
+});
+
+test('cancelling the adjust prompt forks nothing', async () => {
+  (fetchVersionSnapshot as jest.Mock).mockResolvedValue(dashboardSnapshot);
+  (createDashboardFromSnapshot as jest.Mock).mockRejectedValue(limitsRefusal());
+  const { result } = renderHook(() =>
+    useVersionActions('dashboard', 'entity-uuid'),
+  );
+
+  await act(async () => {
+    await result.current.openAsNew(target);
+  });
+  act(() => {
+    result.current.refreshAdjustModal?.props.onHide();
+  });
+
+  expect(result.current.refreshAdjustModal).toBeNull();
+  expect(createDashboardFromSnapshot).toHaveBeenCalledTimes(1);
+  expect(mockNavigateOpenedTab).not.toHaveBeenCalled();
+});
+
+test('an adjusted fork refused again shows the new changes as changed', async () => {
+  (fetchVersionSnapshot as jest.Mock).mockResolvedValue(dashboardSnapshot);
+  (createDashboardFromSnapshot as jest.Mock).mockRejectedValue(limitsRefusal());
+  const { result } = renderHook(() =>
+    useVersionActions('dashboard', 'entity-uuid'),
+  );
+
+  await act(async () => {
+    await result.current.openAsNew(target);
+  });
+  await act(async () => {
+    await result.current.refreshAdjustModal?.props.onConfirm();
+  });
+
+  expect(mockCloseOpenedTab).toHaveBeenCalledTimes(2);
+  expect(mockToasts.addDangerToast).not.toHaveBeenCalled();
+  expect(result.current.refreshAdjustModal?.props).toMatchObject({
+    adjustments,
+    changed: true,
+  });
+});
+
+test('a dashboard fork refused without adjustments shows the reason', async () => {
+  (fetchVersionSnapshot as jest.Mock).mockResolvedValue(dashboardSnapshot);
+  (createDashboardFromSnapshot as jest.Mock).mockRejectedValue(copyRefusal({}));
+  const { result } = renderHook(() =>
+    useVersionActions('dashboard', 'entity-uuid'),
+  );
+
+  await act(async () => {
+    await result.current.openAsNew(target);
+  });
+
+  expect(result.current.refreshAdjustModal).toBeNull();
+  expect(mockToasts.addDangerToast).toHaveBeenCalledWith(
+    'Failed to create a new dashboard from this version: Not allowed.',
+  );
 });

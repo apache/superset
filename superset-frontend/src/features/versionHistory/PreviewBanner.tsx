@@ -81,8 +81,13 @@ export default function PreviewBanner({
     preview,
     isPreviewApplying: isApplying,
   } = useSelector(selectVersionHistory);
-  const { requestRestore, openAsNew, isCreating, restoreModal } =
-    useVersionActions(entityType, preview?.entityUuid);
+  const {
+    requestRestore,
+    openAsNew,
+    isCreating,
+    restoreModal,
+    refreshAdjustModal,
+  } = useVersionActions(entityType, preview?.entityUuid);
 
   const handleClose = useCallback(() => {
     dispatch(clearVersionPreview(preview?.entityUuid));
@@ -151,6 +156,7 @@ export default function PreviewBanner({
         }
       />
       {restoreModal}
+      {refreshAdjustModal}
     </>
   );
 }

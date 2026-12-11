@@ -42,6 +42,7 @@ import { t } from '@apache-superset/core/translation';
 import { chart as initChart } from 'src/components/Chart/chartReducer';
 import { applyDefaultFormData } from 'src/explore/store';
 import {
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
 } from 'src/dashboard/util/constants';
@@ -58,6 +59,8 @@ import serializeActiveFilterValues from 'src/dashboard/util/serializeActiveFilte
 import serializeFilterScopes from 'src/dashboard/util/serializeFilterScopes';
 import { shouldAutoRefreshSkipChart } from 'src/dashboard/util/charts/isChartLoading';
 import { getActiveFilters } from 'src/dashboard/util/activeDashboardFilters';
+import { getSaveRefusal } from 'src/dashboard/util/getSaveRefusalReason';
+import getCopyRefreshAdjustment from 'src/dashboard/util/getCopyRefreshAdjustment';
 import { safeStringify } from 'src/utils/safeStringify';
 import { logEvent } from 'src/logger/actions';
 import { LOG_ACTIONS_CONFIRM_OVERWRITE_DASHBOARD_METADATA } from 'src/logger/LogUtils';
@@ -389,6 +392,22 @@ export function setOverrideConfirm(
   return {
     type: SET_OVERRIDE_CONFIRM,
     overwriteConfirmMetadata,
+  };
+}
+
+export const SET_COPY_REFRESH_ADJUST = 'SET_COPY_REFRESH_ADJUST';
+
+interface SetCopyRefreshAdjustAction {
+  type: typeof SET_COPY_REFRESH_ADJUST;
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'];
+}
+
+export function setCopyRefreshAdjust(
+  copyRefreshAdjustMetadata: DashboardState['copyRefreshAdjustMetadata'],
+): SetCopyRefreshAdjustAction {
+  return {
+    type: SET_COPY_REFRESH_ADJUST,
+    copyRefreshAdjustMetadata,
   };
 }
 
@@ -837,7 +856,22 @@ export function saveDashboardRequest(
       jsonPayload: copyPayload,
     })
       .then(response => onCopySuccess(response))
-      .catch(response => onError(response));
+      .catch(async response => {
+        const { adjustment } = await getCopyRefreshAdjustment(response);
+        if (!adjustment) {
+          return onError(response);
+        }
+        dispatch(saveDashboardFinished());
+        dispatch(
+          setCopyRefreshAdjust({
+            dashboardId: id,
+            data,
+            ...adjustment,
+            changed: saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+          }),
+        );
+        return undefined;
+      });
   };
 }
 
@@ -1344,6 +1378,12 @@ export function setDatasetsStatus(
 // Color persistence
 // ---------------------------------------------------------------------------
 
+const LOCKED_SAVE_CODES = new Set([
+  'auto_refresh_prohibited',
+  'below_minimum',
+  'invalid_boundary',
+]);
+
 const storeDashboardColorConfig = async (
   id: number,
   metadata: JsonObject,
@@ -1379,7 +1419,15 @@ export const persistDashboardLabelsColor =
     if (labelsColorMapMustSync || sharedLabelsColorsMustSync) {
       dispatch(setDashboardLabelsColorMapSynced());
       dispatch(setDashboardSharedLabelsColorsSynced());
-      storeDashboardColorConfig(id, metadata);
+      try {
+        await storeDashboardColorConfig(id, metadata);
+      } catch (error) {
+        const refusal = await getSaveRefusal(error);
+        if (!refusal?.code || !LOCKED_SAVE_CODES.has(refusal.code)) {
+          throw error;
+        }
+        logging.warn('Skipped saving dashboard label colors:', refusal.reason);
+      }
     }
   };
 

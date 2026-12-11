@@ -64,7 +64,21 @@ import { areObjectsEqual } from 'src/reduxUtils';
 import { AsyncModeOverride } from 'src/utils/asyncMode';
 import { StandardModal, useModalValidation } from 'src/components/Modal';
 import { announceIfDeferred } from 'src/core/deferredWrites';
-import { validateRefreshFrequency } from '../RefreshFrequency';
+import {
+  validateRefreshFrequency,
+  isMalformedRefreshPolicy,
+  POLICY_KEY,
+  RefreshBoundKey,
+  isPlainObject,
+} from '../RefreshFrequency';
+import {
+  FREQUENCY_FIELD,
+  getRefreshSectionFields,
+  isPolicyOn,
+  parseJsonObject,
+  RefreshPolicyValues,
+  useRefreshPolicy,
+} from './hooks/useRefreshPolicy';
 import {
   BasicInfoSection,
   AccessSection,
@@ -89,6 +103,7 @@ type PropertiesModalProps = {
   onSubmit?: (params: Record<string, any>) => void;
   addSuccessToast: (message: string) => void;
   addDangerToast: (message: string) => void;
+  addWarningToast: (message: string) => void;
   onlyApply?: boolean;
   renderExtraFields?: (context: {
     assetId: number;
@@ -118,6 +133,7 @@ type DashboardInfo = {
 const PropertiesModal = ({
   addSuccessToast,
   addDangerToast,
+  addWarningToast,
   colorScheme: currentColorScheme,
   dashboardId,
   dashboardInfo: currentDashboardInfo,
@@ -173,6 +189,33 @@ const PropertiesModal = ({
   const originalDashboardMetadata = useRef<Record<string, any>>({});
   const originalCss = useRef<string | null>(null);
   const cssDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshPolicyEnabled = isFeatureEnabled(FeatureFlag.AutoRefreshPolicy);
+  const refreshPolicy = useRefreshPolicy({
+    enabled: refreshPolicyEnabled,
+    refreshFrequency,
+    setRefreshFrequency,
+  });
+  const {
+    load: loadRefreshPolicy,
+    focusField: focusRefreshField,
+    sectionErrors: refreshSectionErrors,
+    advancedErrors: refreshAdvancedErrors,
+  } = refreshPolicy;
+  const [activeKey, setActiveKey] = useState<string | string[]>('basic');
+  const [pendingFocus, setPendingFocus] = useState<{
+    field: string | null;
+    tries: number;
+  } | null>(null);
+  const putChangeCount = useRef<number | null>(null);
+
+  const focusFirstRefreshError = (serverErrors: Record<string, string>) => {
+    const field =
+      getRefreshSectionFields(refreshPolicy.policy).find(
+        sectionField => serverErrors[sectionField],
+      ) ?? null;
+    setActiveKey(field ? 'refresh' : 'advanced');
+    setPendingFocus({ field, tries: 0 });
+  };
 
   const handleErrorResponse = async (response: Response) => {
     const { error, statusText, message } = await getClientErrorObject(response);
@@ -190,6 +233,31 @@ const PropertiesModal = ({
         errorText = t('You do not have permission to edit this dashboard');
       }
     }
+    if (
+      refreshPolicyEnabled &&
+      putChangeCount.current !== null &&
+      putChangeCount.current === refreshPolicy.changeCount.current &&
+      isPlainObject(message)
+    ) {
+      const serverErrors = Object.fromEntries(
+        Object.entries(message)
+          .filter(
+            ([field]) =>
+              field === 'json_metadata.refresh_frequency' ||
+              field === `json_metadata.${POLICY_KEY}` ||
+              field.startsWith(`json_metadata.${POLICY_KEY}.`),
+          )
+          .map(([field, messages]) => [
+            field.slice('json_metadata.'.length),
+            String(ensureIsArray(messages)[0]),
+          ]),
+      );
+      if (Object.keys(serverErrors).length > 0) {
+        refreshPolicy.setServerErrors(serverErrors);
+        focusFirstRefreshError(serverErrors);
+      }
+    }
+    putChangeCount.current = null;
 
     addDangerToast(String(errorText));
   };
@@ -267,13 +335,14 @@ const PropertiesModal = ({
       setAsyncMode(
         (metadata?.async_mode as AsyncModeOverride | undefined) || 'default',
       );
+      loadRefreshPolicy(metadata);
       setShowChartTimestamps(metadata?.show_chart_timestamps ?? false);
       originalDashboardMetadata.current = metadata;
       setCustomTimePresets(
         normalizeCustomPresets(metadata?.custom_time_presets),
       );
     },
-    [form],
+    [form, loadRefreshPolicy],
   );
 
   const fetchDashboardDetails = useCallback(() => {
@@ -419,6 +488,15 @@ const PropertiesModal = ({
     } else {
       jsonMetadataObj.async_mode = asyncMode;
     }
+    if (refreshPolicyEnabled) {
+      if (isPolicyOn(refreshPolicy.policy))
+        jsonMetadataObj.refresh_frequency = refreshFrequency;
+      if (refreshPolicy.policy === undefined) {
+        delete jsonMetadataObj[POLICY_KEY];
+      } else {
+        jsonMetadataObj[POLICY_KEY] = refreshPolicy.policy;
+      }
+    }
     jsonMetadataObj.show_chart_timestamps = Boolean(showChartTimestamps);
     jsonMetadataObj.custom_time_presets = customTimePresets;
     const customLabelColors = jsonMetadataObj.label_colors || {};
@@ -504,6 +582,10 @@ const PropertiesModal = ({
         ...morePutProps,
       };
 
+      const savedPolicyMalformed =
+        refreshPolicyEnabled &&
+        isMalformedRefreshPolicy(jsonMetadataObj[POLICY_KEY]);
+      putChangeCount.current = refreshPolicy.changeCount.current;
       SupersetClient.put({
         endpoint: `/api/v1/dashboard/${dashboardId}`,
         headers: { 'Content-Type': 'application/json' },
@@ -519,7 +601,15 @@ const PropertiesModal = ({
         dispatch(dashboardSaveSucceeded(dashboardId));
         onSubmit(onSubmitProps);
         onHide();
-        addSuccessToast(t('The dashboard has been saved'));
+        if (savedPolicyMalformed) {
+          addWarningToast(
+            t(
+              'The dashboard has been saved, but the auto-refresh policy is still invalid, so auto-refresh stays off. Fix it in Advanced settings, or turn "Allow auto-refresh" on and off again to save a valid value.',
+            ),
+          );
+        } else {
+          addSuccessToast(t('The dashboard has been saved'));
+        }
       }, handleErrorResponse);
     }
   };
@@ -617,20 +707,47 @@ const PropertiesModal = ({
 
   // Section handlers for extracted components
   const handleThemeChange = (value: any) => setSelectedThemeId(value || null);
-  const handleRefreshFrequencyChange = (value: number) => {
-    setRefreshFrequency(value);
-    // Keep the Advanced JSON editor in sync with the dropdown so the two
-    // sources can't diverge, mirroring onColorSchemeChange (#42116). Skip
-    // this while the editor holds invalid/in-progress JSON so we don't
-    // clobber the user's unfinished edit with a one-field object.
-    const jsonMetadataObj = parseJsonMetadata();
-    if (!jsonMetadataObj) {
+  const writeRefreshJson = (
+    { policy, refreshFrequency: frequency }: RefreshPolicyValues,
+    isPolicyToggle = false,
+  ) => {
+    const policyOn = isPolicyOn(policy);
+    const metadata = parseJsonObject(jsonMetadata);
+    if ((!policyOn && !isPolicyToggle) || !metadata) {
       return;
     }
-    jsonMetadataObj.refresh_frequency = value;
-    setJsonMetadata(jsonStringify(jsonMetadataObj));
+    if (policy === undefined) {
+      delete metadata[POLICY_KEY];
+    } else {
+      metadata[POLICY_KEY] = policy;
+    }
+    if (policyOn) {
+      metadata.refresh_frequency = frequency;
+    }
+    setJsonMetadata(jsonStringify(metadata));
+    refreshPolicy.rememberJson(metadata);
   };
-
+  const handleRefreshFrequencyChange = (value: number) => {
+    if (refreshPolicyEnabled && isPolicyOn(refreshPolicy.policy)) {
+      writeRefreshJson(refreshPolicy.setFrequency(value));
+      return;
+    }
+    if (refreshPolicyEnabled) refreshPolicy.setFrequency(value);
+    else setRefreshFrequency(value);
+    const metadata = parseJsonObject(jsonMetadata);
+    if (!metadata) return;
+    metadata.refresh_frequency = value;
+    setJsonMetadata(jsonStringify(metadata));
+    if (refreshPolicyEnabled) refreshPolicy.rememberJson(metadata);
+  };
+  const handleRefreshPolicyOnChange = (on: boolean) =>
+    writeRefreshJson(refreshPolicy.setPolicyOn(on), true);
+  const handleRefreshAllowedChange = (on: boolean) =>
+    writeRefreshJson(refreshPolicy.setAllowed(on));
+  const handleRefreshBoundChange = (
+    key: RefreshBoundKey,
+    seconds: number | null,
+  ) => writeRefreshJson(refreshPolicy.setBound(key, seconds));
   const handleCustomTimePresetsChange = (values: string[]) => {
     const cleanedValues = values.map(v => v.trim()).filter(Boolean);
     setCustomTimePresets(cleanedValues);
@@ -645,6 +762,10 @@ const PropertiesModal = ({
 
   const handleJsonMetadataChange = (value: string) => {
     setJsonMetadata(value);
+    const metadata = parseJsonObject(value);
+    if (metadata && refreshPolicyEnabled) {
+      refreshPolicy.setFromJson(metadata);
+    }
     try {
       const parsedValue = value?.length ? JSON.parse(value) : {};
       setCustomTimePresets(
@@ -725,15 +846,24 @@ const PropertiesModal = ({
           const refreshLimit =
             dashboardInfo?.common?.conf
               ?.SUPERSET_DASHBOARD_PERIODICAL_REFRESH_LIMIT;
+          const policyOn =
+            refreshPolicyEnabled && isPolicyOn(refreshPolicy.policy);
+          if (policyOn && refreshPolicy.errors[FREQUENCY_FIELD]) {
+            return refreshSectionErrors;
+          }
           // A refresh_frequency edited directly in the Advanced JSON editor
           // takes precedence over the dropdown when saving (see onFinish),
           // so validate that effective value rather than the dropdown state.
-          const effectiveRefreshFrequency =
-            getJsonMetadata()?.refresh_frequency ?? refreshFrequency;
-          return validateRefreshFrequency(
-            effectiveRefreshFrequency,
-            refreshLimit,
-          );
+          const effectiveRefreshFrequency = policyOn
+            ? refreshFrequency
+            : (getJsonMetadata()?.refresh_frequency ?? refreshFrequency);
+          return [
+            ...validateRefreshFrequency(
+              effectiveRefreshFrequency,
+              refreshLimit,
+            ),
+            ...refreshSectionErrors,
+          ];
         },
       },
       {
@@ -749,6 +879,7 @@ const PropertiesModal = ({
           if (jsonAnnotations.length > 0) {
             errors.push(t('Invalid JSON metadata'));
           }
+          errors.push(...refreshAdvancedErrors);
           if (invalidCustomPresets.length > 0) {
             errors.push(t('Invalid custom time preset'));
           }
@@ -766,6 +897,8 @@ const PropertiesModal = ({
       tooManyCustomPresets,
       refreshFrequency,
       dashboardInfo,
+      refreshSectionErrors,
+      refreshAdvancedErrors,
     ],
   );
 
@@ -778,6 +911,17 @@ const PropertiesModal = ({
   } = useModalValidation({
     sections: modalSections,
   });
+
+  // Refresh policy errors alone leave Apply enabled: pressing it moves focus
+  // to the first invalid refresh field instead of saving.
+  const refreshErrorsOnly =
+    refreshPolicyEnabled &&
+    refreshSectionErrors.length > 0 &&
+    Object.entries(validationStatus).every(([key, section]) =>
+      key === 'refresh'
+        ? section.errors.length === refreshSectionErrors.length
+        : !section.hasErrors,
+    );
 
   const isDataReady = !isLoading && dashboardInfo;
 
@@ -819,20 +963,57 @@ const PropertiesModal = ({
     if (isDataReady) {
       validateSection('advanced');
     }
-  }, [jsonMetadata, customTimePresets, validateSection, isDataReady]);
+  }, [
+    jsonMetadata,
+    customTimePresets,
+    refreshAdvancedErrors,
+    validateSection,
+    isDataReady,
+  ]);
 
   // Validate refresh section when frequency changes or data loads
   useEffect(() => {
     if (isDataReady) {
       validateSection('refresh');
     }
-  }, [refreshFrequency, validateSection, isDataReady]);
+  }, [refreshFrequency, refreshSectionErrors, validateSection, isDataReady]);
+
+  useEffect(() => {
+    if (!pendingFocus) {
+      return undefined;
+    }
+    const editor = pendingFocus.field
+      ? null
+      : document.querySelector<HTMLElement>(
+          '#dashboard-json-metadata textarea',
+        );
+    editor?.focus();
+    const focused = pendingFocus.field
+      ? focusRefreshField(pendingFocus.field)
+      : Boolean(editor);
+    if (focused || pendingFocus.tries >= 10) {
+      setPendingFocus(null);
+      return undefined;
+    }
+    const timer = setTimeout(
+      () =>
+        setPendingFocus(previous =>
+          previous ? { ...previous, tries: previous.tries + 1 } : previous,
+        ),
+      0,
+    );
+    return () => clearTimeout(timer);
+  }, [activeKey, pendingFocus, focusRefreshField]);
 
   return (
     <StandardModal
       show={show}
       onHide={handleOnCancel}
       onSave={() => {
+        if (refreshErrorsOnly) {
+          focusFirstRefreshError(refreshPolicy.errors);
+          return;
+        }
         if (validateAll()) {
           form.submit();
         }
@@ -841,7 +1022,7 @@ const PropertiesModal = ({
       isEditMode
       saveDisabled={
         dashboardInfo?.isManagedExternally ||
-        hasErrors ||
+        (hasErrors && !refreshErrorsOnly) ||
         extraFields?.saveDisabled
       }
       saveLoading={isApplying}
@@ -873,7 +1054,8 @@ const PropertiesModal = ({
       >
         <Collapse
           expandIconPosition="end"
-          defaultActiveKey="basic"
+          activeKey={activeKey}
+          onChange={setActiveKey}
           accordion
           modalMode
           items={[
@@ -964,6 +1146,17 @@ const PropertiesModal = ({
                 <RefreshSection
                   refreshFrequency={refreshFrequency}
                   onRefreshFrequencyChange={handleRefreshFrequencyChange}
+                  policyEnabled={refreshPolicyEnabled}
+                  policy={
+                    refreshPolicyEnabled ? refreshPolicy.policy : undefined
+                  }
+                  errors={refreshPolicy.errors}
+                  warnings={refreshPolicy.warnings}
+                  adminList={refreshPolicy.adminList}
+                  onPolicyOnChange={handleRefreshPolicyOnChange}
+                  onAllowedChange={handleRefreshAllowedChange}
+                  onBoundChange={handleRefreshBoundChange}
+                  {...refreshPolicy.refs}
                 />
               ),
             },
@@ -1023,6 +1216,7 @@ const PropertiesModal = ({
                   customTimePresets={customTimePresets}
                   onCustomTimePresetsChange={handleCustomTimePresetsChange}
                   customTimePresetsError={customTimePresetsError}
+                  extraErrors={refreshAdvancedErrors}
                 />
               ),
             },

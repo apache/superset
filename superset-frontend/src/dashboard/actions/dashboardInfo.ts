@@ -24,6 +24,7 @@ import {
   getClientErrorObject,
 } from '@superset-ui/core';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
+import getSaveRefusalReason from 'src/dashboard/util/getSaveRefusalReason';
 import {
   ChartConfiguration,
   DashboardInfo,
@@ -201,7 +202,14 @@ export const saveChartConfiguration =
         chartConfiguration,
         globalChartConfiguration,
       });
-      dispatch(addDangerToast(t('Failed to save cross-filter scoping')));
+      const reason = await getSaveRefusalReason(err);
+      dispatch(
+        addDangerToast(
+          reason
+            ? t('Sorry, there was an error saving this dashboard: %s', reason)
+            : t('Failed to save cross-filter scoping'),
+        ),
+      );
     }
   };
 
@@ -242,7 +250,9 @@ export function saveFilterBarOrientation(orientation: FilterBarOrientation) {
         dispatch(onSave(lastModifiedTime));
       }
     } catch (errorObject) {
-      const { error } = await getClientErrorObject(errorObject);
+      const error =
+        (await getSaveRefusalReason(errorObject)) ??
+        (await getClientErrorObject(errorObject)).error;
       dispatch(
         addDangerToast(
           t(
@@ -297,7 +307,14 @@ export function saveCrossFiltersSetting(crossFiltersEnabled: boolean) {
       return response;
     } catch (err) {
       dispatch(setCrossFiltersEnabled(previousCrossFiltersEnabled));
-      dispatch(addDangerToast(t('Failed to save cross-filters setting')));
+      const reason = await getSaveRefusalReason(err);
+      dispatch(
+        addDangerToast(
+          reason
+            ? t('Sorry, there was an error saving this dashboard: %s', reason)
+            : t('Failed to save cross-filters setting'),
+        ),
+      );
       throw err;
     }
   };

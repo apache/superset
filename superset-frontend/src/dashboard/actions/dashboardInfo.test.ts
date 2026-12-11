@@ -17,10 +17,13 @@
  * under the License.
  */
 import { SupersetClient } from '@superset-ui/core';
-import { RootState } from 'src/dashboard/types';
+import { ADD_TOAST } from 'src/components/MessageToasts/actions';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import {
   dashboardSaveSucceeded,
   saveChartConfiguration,
+  saveCrossFiltersSetting,
+  saveFilterBarOrientation,
   SAVE_CHART_CONFIG_COMPLETE,
   SAVE_CHART_CONFIG_FAIL,
 } from './dashboardInfo';
@@ -68,4 +71,103 @@ test('failed cross-filter scoping save does not refresh dashboard version histor
     expect.objectContaining({ type: SAVE_CHART_CONFIG_FAIL }),
   );
   expect(dispatch).not.toHaveBeenCalledWith(dashboardSaveSucceeded(1));
+});
+
+const PROHIBITED =
+  'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".';
+
+const refusal = () =>
+  new Response(
+    JSON.stringify({
+      errors: [
+        {
+          code: 'auto_refresh_prohibited',
+          field: 'json_metadata.refresh_frequency',
+          message: PROHIBITED,
+        },
+      ],
+      message: { 'json_metadata.refresh_frequency': [PROHIBITED] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+const serverError = () =>
+  new Response(JSON.stringify({ message: 'Fatal error' }), {
+    status: 500,
+    statusText: 'INTERNAL SERVER ERROR',
+  });
+
+const toast = (text: string) =>
+  expect.objectContaining({
+    type: ADD_TOAST,
+    payload: expect.objectContaining({ text }),
+  });
+
+const settingsState = () =>
+  ({
+    dashboardInfo: { id: 1, metadata: {}, crossFiltersEnabled: true },
+  }) as unknown as RootState;
+
+test('refused cross-filter scoping save shows the server reason', async () => {
+  jest.spyOn(SupersetClient, 'request').mockRejectedValue(refusal());
+  const dispatch = jest.fn();
+
+  await saveChartConfiguration({})(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledWith(
+    toast(`Sorry, there was an error saving this dashboard: ${PROHIBITED}`),
+  );
+});
+
+test('cross-filter scoping save keeps the generic toast on a server error', async () => {
+  jest.spyOn(SupersetClient, 'request').mockRejectedValue(serverError());
+  const dispatch = jest.fn();
+
+  await saveChartConfiguration({})(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledWith(
+    toast('Failed to save cross-filter scoping'),
+  );
+});
+
+test('refused cross-filters setting save shows the server reason', async () => {
+  jest.spyOn(SupersetClient, 'request').mockRejectedValue(refusal());
+  const dispatch = jest.fn();
+
+  await expect(
+    saveCrossFiltersSetting(false)(dispatch, settingsState),
+  ).rejects.toBeDefined();
+
+  expect(dispatch).toHaveBeenCalledWith(
+    toast(`Sorry, there was an error saving this dashboard: ${PROHIBITED}`),
+  );
+});
+
+test('cross-filters setting save keeps the generic toast on a server error', async () => {
+  jest.spyOn(SupersetClient, 'request').mockRejectedValue(serverError());
+  const dispatch = jest.fn();
+
+  await expect(
+    saveCrossFiltersSetting(false)(dispatch, settingsState),
+  ).rejects.toBeDefined();
+
+  expect(dispatch).toHaveBeenCalledWith(
+    toast('Failed to save cross-filters setting'),
+  );
+});
+
+test('refused filter bar orientation save shows the server reason, not the status text', async () => {
+  jest.spyOn(SupersetClient, 'request').mockRejectedValue(refusal());
+  const dispatch = jest.fn();
+
+  await expect(
+    saveFilterBarOrientation(FilterBarOrientation.Horizontal)(
+      dispatch,
+      settingsState,
+    ),
+  ).rejects.toBeDefined();
+
+  expect(dispatch).toHaveBeenCalledWith(
+    toast(`Sorry, there was an error saving this dashboard: ${PROHIBITED}`),
+  );
 });

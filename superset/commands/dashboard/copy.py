@@ -18,15 +18,26 @@ import logging
 from functools import partial
 from typing import Any
 
-from superset import security_manager
+from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardForbiddenError,
     DashboardInvalidError,
+    DashboardRefreshPolicyInvalidError,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy,
+    fit_new_dashboard_refresh_settings,
+    keep_stored_policy,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.models.dashboard import Dashboard
+from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 
 logger = logging.getLogger(__name__)
@@ -53,7 +64,16 @@ class CopyDashboardCommand(BaseCommand):
         from superset.versioning.changes import ACTION_KIND_CLONE, ACTION_KIND_KEY
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_CLONE
-        return DashboardDAO.copy_dashboard(self._original_dash, self._properties)
+        dashboard = DashboardDAO.copy_dashboard(self._original_dash, self._properties)
+        if is_feature_enabled("AUTO_REFRESH_POLICY"):
+            metadata = dashboard.params_dict
+            if POLICY_KEY in metadata and metadata[POLICY_KEY] is None:
+                metadata.pop(POLICY_KEY)
+                dashboard.json_metadata = json.dumps(metadata)
+        log_refresh_policy_change(
+            dashboard.id, None, dashboard.params_dict.get(POLICY_KEY), "copy"
+        )
+        return dashboard
 
     def validate(self) -> None:
         if not self._properties.get("dashboard_title") or not self._properties.get(
@@ -62,3 +82,22 @@ class CopyDashboardCommand(BaseCommand):
             raise DashboardInvalidError()
         if not security_manager.is_editor(self._original_dash):
             raise DashboardForbiddenError()
+
+        source_metadata = stored_metadata(self._original_dash.json_metadata)
+        stored_policy = source_metadata.get(POLICY_KEY)
+        stored_frequency = source_metadata.get("refresh_frequency", 0)
+        submitted = json.loads(self._properties["json_metadata"])
+        replace = bool(self._properties.get("replace_metadata"))
+        merged = not replace and merge_stored_policy(submitted, stored_policy)
+        metadata = {} if replace else source_metadata
+        metadata.update(submitted)
+        if is_feature_enabled("AUTO_REFRESH_POLICY"):
+            errors = check_refresh_policy(metadata)
+        else:
+            errors = check_refresh_policy(metadata, stored_policy, stored_frequency)
+        if errors:
+            raise DashboardRefreshPolicyInvalidError(
+                [], errors, fit_new_dashboard_refresh_settings(metadata)
+            )
+        if keep_stored_policy(submitted, stored_policy) or merged:
+            self._properties["json_metadata"] = json.dumps(submitted)

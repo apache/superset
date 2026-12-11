@@ -452,6 +452,9 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     Mirrors ``restore_version_endpoint``'s mapping for the REST API.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
     from superset.versioning.restore import (
         ChartPurgedDuringRestoreError,
         MissingDatasourceError,
@@ -473,6 +476,13 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             f"This {obj.noun} cannot be restored by you: you are not an editor, "
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
+        )
+    if isinstance(ex, DashboardRefreshPolicyInvalidError):
+        return Refusal(
+            "InvalidRefreshPolicy",
+            "; ".join(
+                f"{error['field']}: {error['message']}" for error in ex.errors or []
+            ),
         )
     refused: tuple[type[Exception], ...] = (
         MissingDatasourceError,

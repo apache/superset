@@ -48,6 +48,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
     managed_dashboard_refusal,
+    refresh_policy_refusal,
 )
 from superset.mcp_service.system.schemas import serialize_subject_object
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
@@ -309,6 +310,8 @@ def manage_dashboard_owners(
     refusal: str | None = managed_dashboard_refusal(dashboard)
     if refusal is not None:
         return ManageDashboardOwnersResponse(managed_externally=True, error=refusal)
+    if policy_refusal := refresh_policy_refusal(dashboard):
+        return ManageDashboardOwnersResponse(error=policy_refusal)
 
     try:
         current_owner_ids = _owner_user_ids(dashboard)
