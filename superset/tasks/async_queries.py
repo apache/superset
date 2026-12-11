@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import threading
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any, cast, Iterator, TYPE_CHECKING
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import gettext as _
 from superset_core.tasks.types import TaskOptions, TaskScope
 
+from superset.common.chart_data_timing import to_ms
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_serialization import (
     load_serialized_query,
@@ -41,6 +43,7 @@ from superset.exceptions import (
     SupersetException,
 )
 from superset.extensions import (
+    event_logger,
     security_manager,
 )
 from superset.semantic_layers.chart_types import validate_query_context_chart_type
@@ -459,6 +462,44 @@ def _capture_query_cancellation(query_context: "QueryContext") -> Iterator[None]
         yield
 
 
+def _log_async_query_event(
+    query_context: "QueryContext",
+    result: "QueryAcquisitionResult",
+    query_index: int | None = None,
+    is_totals_prerequisite: bool = False,
+    dashboard_id: int | None = None,
+) -> None:
+    """Record async miss latency in the event log (the 202 request row has none).
+
+    ``query_ms`` is Superset's wall-clock fetch time, not pure warehouse time.
+    Cache hits (no fetch) are not logged; a query that ran and came back failed is,
+    with its ``status``. Never fails the task.
+    """
+    try:
+        query_ns = result.timing.data_acquisition_ns
+        if query_ns is None:
+            return
+        status = result.payload.get("status")
+        slice_ = query_context.slice_
+        query_ms = cast(float, to_ms(query_ns))
+        event_logger.log_with_context(
+            action="async_chart_query",
+            duration=timedelta(milliseconds=query_ms),
+            log_to_statsd=False,
+            include_request_data=False,
+            job_id=str(get_context().task_uuid),
+            slice_id=slice_.id if slice_ else None,
+            dashboard_id=dashboard_id or get_query_log_context().get("dashboard_id"),
+            query_index=query_index,
+            is_totals_prerequisite=is_totals_prerequisite,
+            query_ms=query_ms,
+            status=str(status) if status else None,
+            cache_key=result.payload.get(CACHE_KEY_PAYLOAD_KEY),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning("Failed to log async chart query event", exc_info=True)
+
+
 @task(
     name=CHART_QUERY_TASK,
     scope=TaskScope.SHARED,
@@ -551,6 +592,13 @@ def execute_chart_query(
             get_context().update_task(
                 payload={CACHE_KEY_PAYLOAD_KEY: cache_key}, immediate=True
             )
+        _log_async_query_event(
+            query_context,
+            result,
+            serialized_query.get("query_index"),
+            is_totals_prerequisite,
+            serialized_query.get("dashboard_id"),
+        )
 
 
 def _query_task_cache_key(query_context: "QueryContext", index: int) -> str | None:
@@ -607,11 +655,15 @@ def submit_chart_data_query_tasks(
     # helper so it can't sit after a same-second change under the metastore's
     # ``changed_on`` precision (see floored_status_cursor).
     poll_cursor = floored_status_cursor()
+    request_log_context = get_query_log_context()
     query_log_context = (
-        get_query_log_context()
-        if current_app.config["QUERY_LOG_COMMENT_FUNC"]
-        else None
+        request_log_context if current_app.config["QUERY_LOG_COMMENT_FUNC"] else None
     )
+    # Carried in the serialized query so the worker's event row has the id the
+    # request resolved (URL ``dashboard_id`` argument or body), which never
+    # reaches the worker's ``g.form_data``, whether or not QUERY_LOG_COMMENT_FUNC
+    # forwards the log context.
+    dashboard_id = request_log_context.get("dashboard_id")
 
     queries = query_context.queries
     # Contribution queries normalize against a shared totals row. Identify the coupling
@@ -623,7 +675,8 @@ def submit_chart_data_query_tasks(
         _query_task_cache_key(query_context, index) for index in range(len(queries))
     ]
     serialized_queries = [
-        serialize_query(query_context, index) for index in range(len(queries))
+        serialize_query(query_context, index, dashboard_id)
+        for index in range(len(queries))
     ]
 
     def _needs_prerequisite_totals(index: int) -> bool:
