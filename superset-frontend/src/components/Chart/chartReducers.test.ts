@@ -113,3 +113,48 @@ test('still adds a chart that is not yet in state', () => {
   expect(newState[newChartKey].id).toEqual(newChartKey);
   expect(newState[chartKey]).toEqual(testChart);
 });
+
+test('CHART_UPDATE_SUCCEEDED leaves the chart definition untouched', () => {
+  const definition = { slice_id: chartKey, metric: 'count' };
+  const newState = chartReducer(
+    {
+      [chartKey]: {
+        ...testChart,
+        form_data: definition,
+        latestQueryFormData: {
+          ...definition,
+          extra_form_data: { time_range: 'Last week' },
+        },
+      },
+    },
+    actions.chartUpdateSucceeded([], chartKey),
+  );
+  expect(newState[chartKey].form_data).toBe(definition);
+});
+
+test('UPDATE_CHART_FORM_DATA applies definition changes without dropping dashboard filters', () => {
+  const extraFormData = { time_range: 'Last week' };
+  const newState = chartReducer(
+    {
+      [chartKey]: {
+        ...testChart,
+        form_data: { slice_id: chartKey, metric: 'count' },
+        latestQueryFormData: {
+          slice_id: chartKey,
+          metric: 'count',
+          extra_form_data: extraFormData,
+        },
+      },
+    },
+    actions.updateChartFormData({ metric: 'sum__num' }, chartKey),
+  );
+  expect(newState[chartKey].form_data).toEqual({
+    slice_id: chartKey,
+    metric: 'sum__num',
+  });
+  expect(newState[chartKey].latestQueryFormData).toEqual({
+    slice_id: chartKey,
+    metric: 'sum__num',
+    extra_form_data: extraFormData,
+  });
+});

@@ -35,6 +35,8 @@ import {
   stringifyWithBigInt,
 } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { logging } from '@apache-superset/core/utils';
+import { isEqual } from 'lodash-es';
 import type { ControlStateMapping } from '@superset-ui/chart-controls';
 import { getControlsState } from 'src/explore/store';
 import {
@@ -126,6 +128,7 @@ export const RENDER_TRIGGERED = 'RENDER_TRIGGERED' as const;
 export const UPDATE_QUERY_FORM_DATA = 'UPDATE_QUERY_FORM_DATA' as const;
 export const UPDATE_CHART_ID = 'UPDATE_CHART_ID' as const;
 export const ADD_CHART = 'ADD_CHART' as const;
+export const UPDATE_CHART_FORM_DATA = 'UPDATE_CHART_FORM_DATA' as const;
 
 // Action interfaces
 export interface ChartUpdateStartedAction {
@@ -230,6 +233,13 @@ export interface AddChartAction {
   key: string | number;
 }
 
+export interface UpdateChartFormDataAction {
+  type: typeof UPDATE_CHART_FORM_DATA;
+  /** Changed keys of the chart's saved definition. */
+  formData: Partial<QueryFormData>;
+  key: string | number;
+}
+
 export type ChartAction =
   | ChartUpdateStartedAction
   | ChartUpdateSucceededAction
@@ -246,7 +256,8 @@ export type ChartAction =
   | RenderTriggeredAction
   | UpdateQueryFormDataAction
   | UpdateChartIdAction
-  | AddChartAction;
+  | AddChartAction
+  | UpdateChartFormDataAction;
 
 // Type for thunk actions
 export type ChartThunkDispatch = ThunkDispatch<RootState, undefined, AnyAction>;
@@ -722,6 +733,13 @@ export function addChart(
   return { type: ADD_CHART, chart, key };
 }
 
+export function updateChartFormData(
+  formData: Partial<QueryFormData>,
+  key: string | number,
+): UpdateChartFormDataAction {
+  return { type: UPDATE_CHART_FORM_DATA, formData, key };
+}
+
 // An async-flow chart-data body is `{result: [...]}`, or the results themselves
 // when a caller (e.g. a chart component in superset-ui-core) has already
 // unwrapped them.
@@ -1121,38 +1139,122 @@ export function redirectSQLLab(
   };
 }
 
+// Form data keys a dashboard layers on top of a chart's saved definition
+// (native filters, cross-filters, colors, URL params; see
+// getFormDataWithExtraFilters). A definition re-fetched from the server must
+// never replace them: Explore always saves `extra_form_data`, usually as `{}`,
+// which would otherwise drop every active dashboard filter.
+const DASHBOARD_APPLIED_FORM_DATA_KEYS = new Set([
+  'extra_form_data',
+  'extra_filters',
+  'filter_data_mapping',
+  'layer_filter_scope',
+  'chart_customization',
+  'semantic_selection_sources',
+  'chart_id',
+  'dashboardId',
+  'url_params',
+  'color_scheme',
+  'own_color_scheme',
+  'color_namespace',
+  'label_colors',
+  'shared_label_colors',
+  'map_label_colors',
+]);
+
+// Fetches a chart's saved `params` and returns only the definition keys that
+// differ from `currentDefinition`, so dashboard-applied keys and anything the
+// dashboard derived from an unchanged key (e.g. a dynamic group-by) are kept.
+// Returns `null` when the definition can't be fetched or parsed, so a refresh
+// still runs with the cached form data instead of failing.
+async function fetchChartDefinitionChanges(
+  chartId: string | number,
+  currentDefinition: Partial<QueryFormData> | undefined,
+): Promise<Partial<QueryFormData> | null> {
+  try {
+    const { json } = await SupersetClient.get({
+      endpoint: `/api/v1/chart/${chartId}`,
+    });
+    const { params } = json?.result ?? {};
+    if (typeof params !== 'string') {
+      return null;
+    }
+    const savedParams: JsonObject = JSON.parse(params);
+    return Object.fromEntries(
+      Object.entries(savedParams).filter(
+        ([key, value]) =>
+          !DASHBOARD_APPLIED_FORM_DATA_KEYS.has(key) &&
+          !isEqual(value, currentDefinition?.[key]),
+      ),
+    ) as Partial<QueryFormData>;
+  } catch (error) {
+    logging.warn(
+      `Could not re-fetch the definition of chart ${chartId}; refreshing with the cached one`,
+      error,
+    );
+    return null;
+  }
+}
+
 export function refreshChart(
   chartKey: string | number,
   force: boolean,
   dashboardId?: number,
+  // Re-fetches the chart's own definition before running the query, so a
+  // save made from Explore in another tab is reflected here instead of the
+  // stale `latestQueryFormData` this dashboard was hydrated with. Only the
+  // single-chart "Force Refresh" action opts into this: `force` alone is
+  // also used for whole-dashboard and periodic refreshes, where re-fetching
+  // every chart's definition on every tick would be wasteful.
+  refreshFormData = false,
 ): ChartThunkAction<Promise<void>> {
-  return (
+  return async (
     dispatch: ChartThunkDispatch,
     getState: () => RootState,
   ): Promise<void> => {
-    const chart = (getState().charts || {})[chartKey];
-    if (!chart) {
-      return Promise.resolve();
+    const initialChart = (getState().charts || {})[chartKey];
+    if (!initialChart) {
+      return;
     }
     const timeout =
       getState().dashboardInfo.common.conf.SUPERSET_WEBSERVER_TIMEOUT;
 
+    let definitionChanges: Partial<QueryFormData> | null = null;
+    if (refreshFormData && initialChart.id) {
+      definitionChanges = await fetchChartDefinitionChanges(
+        initialChart.id,
+        initialChart.form_data,
+      );
+    }
+
+    // Re-read the chart after the fetch: a filter applied while the request
+    // was in flight has already updated `latestQueryFormData`, and querying
+    // with the earlier snapshot would abort that newer query.
+    const chart = (getState().charts || {})[chartKey];
+    if (!chart) {
+      return;
+    }
     if (
       !chart.latestQueryFormData ||
       Object.keys(chart.latestQueryFormData).length === 0
     ) {
-      return Promise.resolve();
+      return;
     }
-    return dispatch(
+    let formData = chart.latestQueryFormData;
+    if (definitionChanges && Object.keys(definitionChanges).length > 0) {
+      formData = { ...formData, ...definitionChanges };
+      dispatch(updateChartFormData(definitionChanges, chartKey));
+    }
+    await dispatch(
       postChartFormData(
-        chart.latestQueryFormData,
+        formData,
         force,
         timeout,
         chart.id,
         dashboardId,
         getState().dataMask[chart.id]?.ownState,
       ),
-    ) as unknown as Promise<void>;
+    );
   };
 }
 
