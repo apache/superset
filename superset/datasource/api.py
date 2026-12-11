@@ -15,7 +15,6 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
-import re
 from typing import Any, cast
 
 from flask import current_app as app, make_response, request, Response
@@ -41,6 +40,7 @@ from superset.connectors.sqla.models import BaseDatasource, SqlaTable
 from superset.constants import CACHE_DISABLED_TIMEOUT
 from superset.daos.datasource import DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
+from superset.databases.utils import is_connection_failure as _is_connection_failure
 from superset.datasource.schemas import DatasourceQuerySchema
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
@@ -79,33 +79,6 @@ from superset.utils.hashing import hash_from_dict
 from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metrics
 
 logger = logging.getLogger(__name__)
-
-# MySQL client/server error codes that mean the connection itself could not be
-# established or was dropped (1040 too many connections, 2002/2003 can't
-# connect, 2006 server gone away, 2013 lost connection during query).
-_CONNECTION_FAILURE_DB_CODES = {1040, 2002, 2003, 2006, 2013}
-_CONNECTION_FAILURE_PATTERN = re.compile(
-    r"too many connections|too many clients|could not connect|can't connect|"
-    r"connection refused|connection timed out|server closed the connection|"
-    r"lost connection|server has gone away|remaining connection slots",
-    re.IGNORECASE,
-)
-
-
-def _is_connection_failure(ex: OperationalError) -> bool:
-    """
-    Whether an ``OperationalError`` is a genuine connection failure.
-
-    ``OperationalError`` also wraps query-level failures (SQLite ``no such
-    column``, MySQL 1054, Postgres statement timeouts) that indicate a broken
-    dataset rather than an unavailable database; those must keep propagating.
-    """
-    if ex.connection_invalidated:
-        return True
-    args = getattr(ex.orig, "args", ())
-    if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
-        return True
-    return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
 
 
 def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
