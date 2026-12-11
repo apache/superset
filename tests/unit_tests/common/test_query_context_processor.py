@@ -120,6 +120,9 @@ def processor(mock_query_context):
     processor._qc_datasource.get_offset_custom_or_inherit = (
         ExploreMixin.get_offset_custom_or_inherit.__get__(processor._qc_datasource)
     )
+    processor._qc_datasource._inherit_time_bounds = (
+        ExploreMixin._inherit_time_bounds.__get__(processor._qc_datasource)
+    )
     processor._qc_datasource._get_temporal_column_for_filter = (
         ExploreMixin._get_temporal_column_for_filter.__get__(processor._qc_datasource)
     )
@@ -253,6 +256,41 @@ def test_query_cache_key_tracks_fetch_memory_budget(
 
     assert len(set(keys)) == expected_key_count
     assert keys[-2] == keys[-1]  # None and zero both disable the cap.
+
+
+@pytest.mark.parametrize("isolation", ["rls", "extra_cache_keys"])
+def test_query_cache_key_in_filter_order_keeps_isolation(
+    processor: QueryContextProcessor, mocker: MockerFixture, isolation: str
+) -> None:
+    """Reordered IN values share a key only within the same RLS and extra keys."""
+    from superset.common.query_object import QueryObject
+
+    mocker.patch("superset.common.query_object.add_impersonation_cache_key_if_needed")
+    datasource = cast(MagicMock, processor._qc_datasource)
+    datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = False
+    datasource.uid = "table__1"
+    datasource.changed_on = None
+    datasource.filter_value_order_may_matter.return_value = False
+
+    def key(values: Any, scope: str) -> str | None:
+        datasource.get_extra_cache_keys.return_value = (
+            [scope] if isolation == "extra_cache_keys" else []
+        )
+        query_obj = QueryObject(
+            datasource=datasource,
+            filters=[{"col": "country", "op": "IN", "val": values}],
+        )
+        with patch(
+            "superset.common.query_context_processor.security_manager",
+            new_callable=MagicMock,
+        ) as security:
+            security.get_rls_cache_key.return_value = (
+                [scope] if isolation == "rls" else []
+            )
+            return processor.query_cache_key(query_obj)
+
+    assert key(["US", "KR"], "a") == key(["KR", "US"], "a")
+    assert key(["US", "KR"], "a") != key(["KR", "US"], "b")
 
 
 @pytest.mark.parametrize(

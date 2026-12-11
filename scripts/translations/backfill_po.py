@@ -52,14 +52,17 @@ Options:
 from __future__ import annotations
 
 import argparse
+import copy
+import gettext
 import json
 import re
 import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     import polib  # type: ignore[import-untyped]
@@ -326,6 +329,119 @@ def _render_item(
     return lines
 
 
+# The numbers a catalog's plural formula is evaluated on.
+_PLURAL_SAMPLE = range(1000)
+# How many numbers the prompt lists for each plural form.
+_PLURAL_EXAMPLES = 6
+
+
+def _plural_formula(plural_forms: str) -> Callable[[int], int] | None:
+    """Return a catalog's ``Plural-Forms`` formula as a function of ``n``.
+
+    ``gettext.c2py`` is the evaluator ``gettext.GNUTranslations`` applies to the
+    same header in compiled catalogs. It accepts only C operators, integers and
+    ``n``, and raises ValueError for anything else. It is not part of the
+    module's public API, so a Python release without it returns None too.
+    """
+    match = re.search(r"plural\s*=\s*(.+?)\s*;?\s*$", plural_forms)
+    c2py = getattr(gettext, "c2py", None)
+    if not match or c2py is None:
+        return None
+    try:
+        return c2py(match.group(1))
+    except ValueError:
+        return None
+
+
+def plural_form_numbers(plural_forms: str) -> dict[int, list[int]]:
+    """Group the numbers 0-999 by the plural form a catalog uses for them.
+
+    Returns ``{form index: [numbers]}`` with a key for each of the header's
+    ``nplurals`` forms; a form that no number in 0-999 reaches gets an empty
+    list. Returns an empty dict when the header has no readable formula, when
+    the formula fails on a number (``n % 0``), or when it returns a form outside
+    ``0`` to ``nplurals - 1``.
+    """
+    formula = _plural_formula(plural_forms)
+    if formula is None:
+        return {}
+    nplurals = re.search(r"nplurals\s*=\s*(\d+)", plural_forms)
+    count = int(nplurals.group(1)) if nplurals else 0
+    numbers: dict[int, list[int]] = {form: [] for form in range(count)}
+    try:
+        for n in _PLURAL_SAMPLE:
+            numbers.setdefault(formula(n), []).append(n)
+    except ArithmeticError:
+        return {}
+    if count and set(numbers) != set(range(count)):
+        return {}
+    return dict(sorted(numbers.items()))
+
+
+def catalog_plural_categories(lang: str, plural_forms: str) -> dict[int, str]:
+    """Name each plural form of a catalog with its CLDR plural category.
+
+    Some models key plural forms by CLDR category ("one", "few", "other")
+    instead of by form index. The two lists differ: CLDR has "many" for
+    Spanish, whose catalog has two forms, and lists Latvian "zero" first while
+    the Latvian catalog puts it last. Each form takes the category that most
+    of its numbers in 0-999 have, because the Portuguese formula sends 0 to the
+    plural form while CLDR calls 0 "one". On a tie, a category other than
+    "other" wins. Returns an empty dict when the header or the locale cannot be
+    read, when a form has no number in 0-999, or when two forms would take the
+    same category.
+    """
+    from babel.core import Locale, UnknownLocaleError
+
+    numbers = plural_form_numbers(plural_forms)
+    try:
+        category_of = Locale.parse(lang).plural_form
+    except (ValueError, UnknownLocaleError):
+        return {}
+    categories: dict[int, str] = {}
+    for form, form_numbers in numbers.items():
+        if not form_numbers:
+            return {}
+        counts = Counter(category_of(n) for n in form_numbers)
+        categories[form] = max(counts, key=lambda c: (counts[c], c != "other"))
+    if len(set(categories.values())) < len(categories):
+        return {}
+    return categories
+
+
+def _plural_instructions(plural_forms: str) -> list[str]:
+    """Prompt lines that say how to answer a plural string for this catalog."""
+    numbers = plural_form_numbers(plural_forms)
+    if not numbers:
+        return [
+            "Note: provide ALL plural forms required by the target language "
+            "(e.g. French needs 2, Russian needs 3, Arabic needs 6).",
+        ]
+    lines = [
+        "Plural strings: answer each one with a JSON array of exactly "
+        f"{len(numbers)} strings, one per plural form, in this order:",
+    ]
+    for form, form_numbers in numbers.items():
+        if not form_numbers:
+            lines.append(f"- form {form}: no number below 1000")
+            continue
+        shown = ", ".join(str(n) for n in form_numbers[:_PLURAL_EXAMPLES])
+        more = ", …" if len(form_numbers) > _PLURAL_EXAMPLES else ""
+        lines.append(f"- form {form}: n = {shown}{more}")
+    example = ", ".join(f'"<form {form}>"' for form in numbers)
+    lines.extend(
+        [
+            f'Example value for a plural string: "<index>": [{example}]',
+            "Keep every placeholder, such as %s or %(num)d, in every form."
+            " Do not write the number itself.",
+            'Do not key the forms by category names such as "one", "few" or "other".',
+            'Answer every string without an "English plural" line with one JSON'
+            " string, not an array.",
+        ]
+    )
+    return lines
+
+
 def build_prompt(
     target_lang: str,
     batch: list[dict[str, Any]],
@@ -398,11 +514,9 @@ def build_prompt(
     # the batch is plural — batches mix singular and plural in .po order, so
     # gating on the first entry would silently drop the guidance whenever
     # the plural entries happen to land after a singular one.
-    if any(item.get("msgid_plural") for item in batch):
-        lines.append(
-            "Note: provide ALL plural forms required by the target language "
-            "(e.g. French needs 2, Russian needs 3, Arabic needs 6)."
-        )
+    plural_items = [item for item in batch if item.get("msgid_plural")]
+    if plural_items:
+        lines.extend(_plural_instructions(plural_items[0].get("plural_forms", "")))
         lines.append("")
 
     lines.append(
@@ -435,13 +549,15 @@ def parse_response(text: str, batch_size: int) -> dict[int, str]:
     # Preserve dict/list values as JSON strings so plural responses (where
     # v is a dict of plural forms) can be re-parsed downstream by
     # _apply_translation's json.loads. str(v) on a dict produces Python
-    # repr ({'0': 'x'}) which is not valid JSON.
+    # repr ({'0': 'x'}) which is not valid JSON. A null or boolean is not a
+    # translation (str() would write "None" or "True"), so its index is left
+    # out and the entry counts as not returned.
     return {
         int(k): (
             json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v)
         )
         for k, v in raw.items()
-        if str(k).isdigit()
+        if str(k).isdigit() and v is not None and not isinstance(v, bool)
     }
 
 
@@ -650,38 +766,78 @@ def _resilient_translate(
         return {**left, **{k + mid: v for k, v in right.items()}}
 
 
-def _apply_plural_translation(entry: polib.POEntry, translation: str) -> None:
+_CLDR_CATEGORIES = frozenset({"zero", "one", "two", "few", "many", "other"})
+
+
+def _plural_forms_from_dict(
+    answer: dict[str, Any], categories: dict[int, str]
+) -> list[str] | None:
+    """Order a dict answer's forms by form index, or return None.
+
+    Keys are either all form indices ("0", "1", …, without gaps) or all CLDR
+    category names, which ``categories`` maps to form indices.
+    """
+    keys = set(answer)
+    if keys == {str(i) for i in range(len(keys))}:
+        return [answer[str(i)] for i in range(len(keys))]
+    if categories and keys <= _CLDR_CATEGORIES:
+        if not set(categories.values()) <= keys:
+            return None
+        return [answer[categories[form]] for form in sorted(categories)]
+    return None
+
+
+def _apply_plural_translation(
+    entry: polib.POEntry,
+    translation: str,
+    categories: dict[int, str] | None = None,
+) -> bool:
     """Distribute a model response across the entry's plural forms.
 
-    Model may return a JSON dict ({"0": "form0", "1": "form1"}), a JSON list
-    (["form0", "form1"], also valid since plural forms are ordered), a JSON
-    scalar (a single translation that fills every form), or a plain non-JSON
-    string (older models that ignore the JSON instruction).
+    The model may return a JSON list in form order (["form0", "form1"]), a JSON
+    dict keyed by form index ({"0": "form0", "1": "form1"}) or by CLDR category
+    ({"one": "form0", "other": "form1"}, mapped through ``categories``), a JSON
+    string, or a plain non-JSON string (older models that ignore the JSON
+    instruction). A string is one form, so it fills only a one-form entry.
+
+    Returns False, and leaves the entry unchanged, when the response cannot be
+    mapped onto the forms, has more or fewer forms than the entry, or holds an
+    empty or non-string form. Another number of forms means another order than
+    the catalog's: the three CLDR categories for a two-form Spanish entry, or
+    "one" and "other" for a three-form Russian entry, whose form 1 is for 2-4.
     """
     try:
-        plural_value = json.loads(translation)
+        answer = json.loads(translation)
     except (json.JSONDecodeError, ValueError):
-        for k in entry.msgstr_plural:
-            entry.msgstr_plural[k] = translation
-        return
+        answer = translation
 
-    if isinstance(plural_value, dict):
-        entry.msgstr_plural = {int(k): str(v) for k, v in plural_value.items()}
-        return
+    forms: list[Any] | None
+    if isinstance(answer, str):
+        forms = [answer]
+    elif isinstance(answer, list):
+        forms = answer
+    elif isinstance(answer, dict):
+        forms = _plural_forms_from_dict(answer, categories or {})
+    else:
+        forms = None
 
-    if isinstance(plural_value, list) and plural_value:
-        # Distribute list items across plural form indices in order; if the
-        # model returned fewer forms than the language requires, repeat the
-        # last form rather than leaving slots blank.
-        forms = [str(v) for v in plural_value]
-        for k in sorted(entry.msgstr_plural):
-            entry.msgstr_plural[k] = forms[k] if k < len(forms) else forms[-1]
-        return
+    if (
+        not forms
+        or len(forms) != len(entry.msgstr_plural)
+        or not all(isinstance(f, str) and f for f in forms)
+    ):
+        return False
+    for k, form in zip(sorted(entry.msgstr_plural), forms, strict=True):
+        entry.msgstr_plural[k] = form
+    return True
 
-    # Scalar (or empty list) — broadcast to every form.
-    fill = str(plural_value) if plural_value not in (None, []) else translation
-    for k in entry.msgstr_plural:
-        entry.msgstr_plural[k] = fill
+
+def _is_json_container(text: str) -> bool:
+    """Whether ``text`` is a JSON array or object rather than a translation."""
+    try:
+        return isinstance(json.loads(text), (list, dict))
+    except ValueError:
+        return False
 
 
 def _apply_translation(
@@ -690,10 +846,20 @@ def _apply_translation(
     item: dict[str, Any],
     model: str,
     mark_fuzzy: bool,
-) -> None:
-    """Write a translation string into a POEntry and add attribution."""
+    plural_categories: dict[int, str] | None = None,
+) -> bool:
+    """Write a translation string into a POEntry and add attribution.
+
+    Returns False, and leaves the entry unchanged, when a plural response
+    cannot be mapped onto the entry's forms, or when a singular entry gets a
+    JSON array or object. No catalog string is one, and the prompt asks for
+    arrays only for plural entries.
+    """
     if entry.msgid_plural:
-        _apply_plural_translation(entry, translation)
+        if not _apply_plural_translation(entry, translation, plural_categories):
+            return False
+    elif _is_json_container(translation):
+        return False
     else:
         entry.msgstr = translation
 
@@ -708,14 +874,20 @@ def _apply_translation(
             entry.tcomment = f"{entry.tcomment}\n{attribution}"
     else:
         entry.tcomment = attribution
+    return True
 
 
 def _build_batch_items(
     entries: list[polib.POEntry],
     index: dict[str, Any],
     lang: str,
+    plural_forms: str = "",
 ) -> list[dict[str, Any]]:
-    """Convert a list of POEntries into the dict format used by translate_batch."""
+    """Convert a list of POEntries into the dict format used by translate_batch.
+
+    Plural items carry the catalog's ``Plural-Forms`` header, from which the
+    prompt states the forms to return.
+    """
     items: list[dict[str, Any]] = []
     for entry in entries:
         if entry.msgid_plural:
@@ -724,6 +896,7 @@ def _build_batch_items(
                 "msgid_plural": entry.msgid_plural,
                 "index_key": _plural_key(entry.msgid, entry.msgid_plural),
                 "is_plural": True,
+                "plural_forms": plural_forms,
             }
         else:
             item = {
@@ -759,9 +932,11 @@ def _process_batches(
     """
     translated_count = 0
     failed_count = 0
+    plural_forms = cat.metadata.get("Plural-Forms", "") if cat is not None else ""
+    plural_categories = catalog_plural_categories(lang, plural_forms)
     for batch_start in range(0, len(missing), batch_size):
         batch_entries = missing[batch_start : batch_start + batch_size]
-        batch_items = _build_batch_items(batch_entries, index, lang)
+        batch_items = _build_batch_items(batch_entries, index, lang, plural_forms)
         end = min(batch_start + batch_size, len(missing))
         print(
             f"  Translating entries {batch_start + 1}–{end} of {len(missing)} …",
@@ -784,6 +959,24 @@ def _process_batches(
                 )
                 failed_count += 1
                 continue
+            # A dry run applies the answer to a copy, so it counts the answers
+            # a real run would reject.
+            target = copy.deepcopy(entry) if dry_run else entry
+            if not _apply_translation(
+                target,
+                translation,
+                batch_items[i],
+                model,
+                mark_fuzzy,
+                plural_categories,
+            ):
+                print(
+                    f"  WARNING: the answer has the wrong shape for index {i} "
+                    f"(msgid: {entry.msgid[:60]!r}): {translation[:120]!r}",
+                    file=sys.stderr,
+                )
+                failed_count += 1
+                continue
             if dry_run:
                 ctx = batch_items[i]["context_count"]
                 ctx_tag = f" [ctx:{ctx}]" if ctx < 3 else ""
@@ -791,9 +984,6 @@ def _process_batches(
                     f"  [{lang}]{ctx_tag} {entry.msgid[:60]!r} → {translation[:60]!r}"
                 )
             else:
-                _apply_translation(
-                    entry, translation, batch_items[i], model, mark_fuzzy
-                )
                 batch_applied += 1
             translated_count += 1
         if (

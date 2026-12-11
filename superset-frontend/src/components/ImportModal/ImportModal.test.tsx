@@ -599,6 +599,33 @@ test('treats unknown fields alongside a real error in a file as fatal', async ()
   expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
 });
 
+test('clears the unknown fields and overwrite prompt when the modal is closed and reopened', async () => {
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
+    status: 422,
+    body: UNKNOWN_FIELD_ERRORS,
+  });
+  const props = {
+    ...requiredProps,
+    resourceName: 'dashboard' as ImportResourceName,
+    resourceLabel: 'dashboard',
+  };
+  const utils = render(<ImportModal {...props} />, { store });
+  await selectAndImport(utils);
+  const { findByTestId, getByRole, queryByTestId, queryByRole, rerender } =
+    utils;
+  await findByTestId('unknown-fields-list');
+
+  fireEvent.click(getByRole('button', { name: 'Cancel' }));
+  rerender(<ImportModal {...props} show={false} />);
+  rerender(<ImportModal {...props} show />);
+
+  expect(queryByTestId('unknown-fields-list')).not.toBeInTheDocument();
+  expect(
+    queryByRole('checkbox', { name: /Ignore unrecognized fields/ }),
+  ).not.toBeInTheDocument();
+  expect(queryByTestId('overwrite-modal-input')).not.toBeInTheDocument();
+});
+
 test('clears the ignore checkbox when a different file is selected', async () => {
   fetchMock.postOnce(DASHBOARD_IMPORT_URL, {
     status: 422,

@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, TYPE_CHECKING, TypedDict, Union
+from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -35,7 +35,7 @@ from jinja2.sandbox import safe_range, SandboxedEnvironment
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.expression import bindparam
-from sqlalchemy.types import String
+from sqlalchemy.types import Date, DateTime, String
 
 from superset import db, security_manager
 from superset.commands.dataset.exceptions import (
@@ -46,11 +46,12 @@ from superset.common.utils.time_range_utils import get_since_until_from_time_ran
 from superset.constants import LRU_CACHE_MAX_SIZE, NO_TIME_RANGE
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    SupersetParseError,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
-from superset.sql.parse import Table
+from superset.sql.parse import partition_macro_table, Table
 from superset.superset_typing import Column, QueryObjectDict
 from superset.utils import json
 from superset.utils.class_utils import _Unset
@@ -63,6 +64,7 @@ from superset.utils.core import (
     get_username,
     merge_extra_filters,
 )
+from superset.utils.dates import normalize_time_bound
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -768,6 +770,43 @@ class ExtraCache:
         return filters
 
     # pylint: disable=too-many-arguments
+    def _normalize_time_filter_bounds(
+        self,
+        start: datetime | None,
+        end: datetime | None,
+        column: str | None,
+        target_type: str | None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Normalize explicit offsets while retaining the macro's naive bounds."""
+        if self.table:
+            time_col = next(
+                (
+                    col
+                    for col in self.table.columns
+                    if col.column_name == (column or self.table.main_dttm_col)
+                ),
+                None,
+            )
+            adjusted = self.table.adjust_time_bounds(
+                start, end, time_col, target_type=target_type
+            )
+            return (
+                adjusted[0]
+                if start is not None and start.utcoffset() is not None
+                else start,
+                adjusted[1] if end is not None and end.utcoffset() is not None else end,
+            )
+        sql_type = (
+            self.database.db_engine_spec.get_sqla_column_type(target_type)
+            if self.database and target_type
+            else None
+        )
+        is_date = isinstance(sql_type, Date) and not isinstance(sql_type, DateTime)
+        return (
+            normalize_time_bound(start, is_date=is_date) if start is not None else None,
+            normalize_time_bound(end, is_date=is_date) if end is not None else None,
+        )
+
     def get_time_filter(
         self,
         column: str | None = None,
@@ -831,6 +870,9 @@ class ExtraCache:
         if time_range == NO_TIME_RANGE and default:
             time_range = default
         from_expr, to_expr = self._resolve_since_until(time_range)
+        from_expr, to_expr = self._normalize_time_filter_bounds(
+            from_expr, to_expr, column, target_type
+        )
 
         def _format_dttm(dttm: datetime | None) -> str | None:
             if strftime and dttm:
@@ -1199,6 +1241,7 @@ class BaseTemplateProcessor:
     ) -> None:
         self._database = database
         self._query = query
+        self._allowed_partition_tables: frozenset[Table] | None = None
         self._schema = None
         if query and query.schema:
             self._schema = query.schema
@@ -1240,6 +1283,22 @@ class BaseTemplateProcessor:
         """
         self._catalog = catalog
         self._schema = schema
+
+    def set_allowed_partition_tables(self, tables: Collection[Table] | None) -> None:
+        """
+        Restrict the tables partition macros (e.g. ``latest_partition``) may read.
+
+        When set, partition macros may only read these tables, spelled as
+        ``process_jinja_sql`` reads them from the template; a macro call on any
+        other table raises ``SupersetParseError`` instead of querying it, unless
+        the user can access the whole database. ``None`` leaves the macros
+        unrestricted. Like ``set_default_location``, this is not a constructor
+        argument, so template processors with their own ``__init__`` need no
+        change to support it.
+
+        :param tables: The tables partition macros may read, or ``None``
+        """
+        self._allowed_partition_tables = None if tables is None else frozenset(tables)
 
     def get_context(self) -> dict[str, Any]:
         """
@@ -1564,13 +1623,48 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     def _partition_table(self, table_name: str) -> Table:
         """
-        The table a partition macro reads: ``schema.table`` as given, or an
-        unqualified name in the processor's catalog and schema.
+        The table a partition macro reads, after checking it may read it.
+
+        The name is read once, the way ``process_jinja_sql`` reads a constant
+        macro argument, and that same table is both checked and read. Parts
+        the name leaves out resolve to the processor's catalog and schema.
+
+        :raises ValueError: If the name is not ``schema.table`` or ``table``
         """
-        schema = self._schema
-        if "." in table_name:
-            schema, table_name = table_name.split(".")
-        return Table(table_name, schema, self._catalog)
+        table = partition_macro_table(table_name)
+        if table.catalog is not None:
+            raise ValueError(
+                "Partition macros take a table name as `schema.table` or `table`"
+            )
+        self._check_partition_table(table, table_name)
+        return table.qualify(catalog=self._catalog, schema=self._schema)
+
+    def _check_partition_table(self, table: Table, table_name: str) -> None:
+        """
+        Refuse a partition macro call on a table outside the allowed set.
+
+        ``table`` is the table as named in the macro call, so a call
+        ``process_jinja_sql`` found in the template matches, and any other
+        call (one it could not see, such as a subscript or an alias) does not.
+        A user with access to the whole database may read any table.
+
+        :param table: The table as named in the macro call, before qualifying
+        :param table_name: The name passed to the macro, for the error message
+        """
+        allowed = getattr(self, "_allowed_partition_tables", None)
+        if allowed is None:
+            return
+        if table not in allowed and not (
+            security_manager.can_access_database(self._database)
+        ):
+            raise SupersetParseError(
+                str(table_name),
+                self._database.db_engine_spec.engine,
+                message=(
+                    "Unable to determine the table referenced by a partition "
+                    "macro; use a single constant table reference"
+                ),
+            )
 
     def first_latest_partition(self, table_name: str) -> str | None:
         """

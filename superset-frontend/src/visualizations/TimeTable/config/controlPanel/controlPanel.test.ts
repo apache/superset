@@ -89,3 +89,22 @@ test('should have form data overrides function', () => {
   expect(controlPanelConfig.formDataOverrides).toBeDefined();
   expect(typeof controlPanelConfig.formDataOverrides).toBe('function');
 });
+
+test('should expose a display-only sort control without the shared order_desc', () => {
+  const rows = controlPanelConfig.controlPanelSections[1]!.controlSetRows;
+  const sortRow = rows.find(
+    (row: any) =>
+      Array.isArray(row) && row.length === 1 && row[0].name === 'sort_desc',
+  );
+
+  expect((sortRow as any)![0].config).toMatchObject({
+    type: 'CheckboxControl',
+    default: true,
+    renderTrigger: true,
+  });
+  // Exposing order_desc would fill in its `true` default for saved charts
+  // that lack it and flip their query order (buildQuery treats a missing
+  // order_desc as ascending).
+  expect(rows).not.toContainEqual(['order_desc']);
+  expect(controlPanelConfig.controlOverrides?.order_desc).toBeUndefined();
+});

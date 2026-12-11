@@ -174,6 +174,14 @@ test('prefills the rename input with the current tab name', async () => {
   expect(input).toHaveValue(defaultQueryEditor.name);
 });
 
+test('opens the rename modal when the tab title is double-clicked', async () => {
+  setup(defaultQueryEditor, mockStore(initialState));
+  await userEvent.dblClick(screen.getByTestId('sql-editor-tab-title'));
+
+  const input = await screen.findByTestId('rename-tab-input');
+  expect(input).toHaveValue(defaultQueryEditor.name);
+});
+
 test('focuses the rename input when the modal opens', async () => {
   await openTabDropdown();
   await waitFor(() =>
