@@ -41,6 +41,11 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      # Every event but a pull request runs the GAQ suite; a pull request
+      # runs it only when its change touches the "e2e-async-queries" paths
+      # in scripts/change_detector.py.
+      async-queries: >-
+        ${{ github.event_name != 'pull_request' || steps.check.outputs.e2e-async-queries == 'true' }}
       python: ${{ steps.check.outputs.python }}
       frontend: ${{ steps.check.outputs.frontend }}
     steps:
@@ -463,6 +468,7 @@ jobs:
     needs: [changes, testdata]
     if: >-
       !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.async-queries == 'true' &&
       (needs.changes.outputs.python == 'true' || needs.changes.outputs.frontend == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
