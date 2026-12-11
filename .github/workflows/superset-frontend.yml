@@ -120,7 +120,10 @@ jobs:
 
   frontend-tests-required:
     needs: [sharded-frontend-tests]
-    if: always()
+    # Required status checks only gate pull requests, so a push run has no
+    # use for this anchor; skipping it on push saves a runner slot and a
+    # queue wait. A job skipped by its `if:` takes no runner.
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions: {}
@@ -277,21 +280,6 @@ jobs:
           exitZeroOnChanges: true
           autoAcceptChanges: ${{ github.ref == 'refs/heads/master' }}
           zip: true
-
-  actions-timeline:
-    # The timeline lists every job in the run through the GitHub API, which
-    # spends the GITHUB_TOKEN rate limit all workflow runs share. Master pushes
-    # and manual runs keep it; pull requests skip it, and its runner slot.
-    needs: [report-coverage, lint-frontend, test-storybook, chromatic]
-    if: always() && github.event_name != 'pull_request'
-    runs-on: ubuntu-slim
-    # It waits out an exhausted rate limit rather than failing, which once
-    # held a runner for 50 minutes; cap it.
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    steps:
-      - uses: Kesin11/actions-timeline@d547cc51bd6e8016ac50219eeb29a9eb385a2546 # v4.0.0
 
   # Compares a PR's own bundle size against the last nightly-recorded
   # baseline (see frontend-bundle-size-nightly.yml, which owns actually
