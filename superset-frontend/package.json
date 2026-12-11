@@ -124,7 +124,6 @@
     "@rjsf/core": "^6.11.1",
     "@rjsf/utils": "^6.11.1",
     "@rjsf/validator-ajv8": "^6.11.1",
-    "@scarf/scarf": "^1.4.0",
     "@superset-ui/chart-controls": "file:./packages/superset-ui-chart-controls",
     "@superset-ui/core": "file:./packages/superset-ui-core",
     "@superset-ui/plugin-chart-ag-grid-table": "file:./plugins/plugin-chart-ag-grid-table",
@@ -381,8 +380,5 @@
     "npm": "^11.21.3"
   },
   "readme": "ERROR: No README data found!",
-  "scarfSettings": {
-    "allowTopLevel": true
-  },
   "_id": "superset@0.0.0-dev"
 }

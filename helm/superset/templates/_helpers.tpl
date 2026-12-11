@@ -610,8 +610,6 @@ TALISMAN_CONFIG = {
             "'self'",
             "blob:",
             "data:",
-            "https://apachesuperset.gateway.scarf.sh",
-            "https://static.scarf.sh/",
             "ows.terrestris.de",
             "https://cdn.document360.io",
         ],

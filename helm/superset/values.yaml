@@ -221,7 +221,7 @@ configMountPath: "/app/pythonpath"
 extraConfigMountPath: "/app/configs"
 
 image:
-  repository: apachesuperset.docker.scarf.sh/apache/superset
+  repository: apache/superset
   tag: ~
   pullPolicy: IfNotPresent
 

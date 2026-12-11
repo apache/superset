@@ -1372,9 +1372,3 @@ images:
     alt: PyPI
     source_file: docs/index.mdx
     selector: null
-  - type: badge
-    page_url: "https://superset.apache.org/user-docs"
-    image_url: "https://static.scarf.sh/a.png?x-pxid=bc1c90cd-bc04-4e11-8c7b-289fb2839492"
-    alt: ""
-    source_file: docs/index.mdx
-    selector: null
