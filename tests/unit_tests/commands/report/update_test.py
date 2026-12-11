@@ -229,6 +229,43 @@ def test_alert_query_validation_requires_a_condition_change(
         validate_query.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("validator_config_json", "expected"),
+    [
+        (
+            {"op": ">", "threshold": 1, "mode": "fixed", "consecutive_checks": 1},
+            set(),
+        ),
+        (
+            {"op": ">", "threshold": 5, "mode": "fixed", "consecutive_checks": 1},
+            {"validator_config_json"},
+        ),
+        (
+            {"op": ">", "threshold": 1, "mode": "fixed", "consecutive_checks": 3},
+            {"validator_config_json"},
+        ),
+    ],
+)
+def test_condition_change_ignores_missing_defaults(
+    mocker: MockerFixture,
+    validator_config_json: dict[str, Any],
+    expected: set[str],
+) -> None:
+    """Alerts saved without mode/consecutive_checks compare with the defaults."""
+    model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=5)
+    model.sql = "SELECT 1"
+    model.validator_type = "operator"
+    model.validator_config_json = '{"op": ">", "threshold": 1}'
+
+    cmd = UpdateReportScheduleCommand(
+        model_id=1,
+        data={"name": "renamed", "validator_config_json": validator_config_json},
+    )
+    cmd._model = model
+
+    assert cmd._changed_condition_fields() == expected
+
+
 def test_alert_no_database_anywhere_rejected(mocker: MockerFixture) -> None:
     model = _make_model(mocker, model_type=ReportScheduleType.ALERT, database_id=None)
     _setup_mocks(mocker, model)
