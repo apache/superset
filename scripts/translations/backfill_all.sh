@@ -39,6 +39,10 @@
 #
 # Prints one result line per language. Each generated entry's attribution
 # comment records the model that produced it.
+#
+# Exits 1 when a language's backfill exits non-zero on its last pass, after
+# every language has run. A language that finishes with failed entries still
+# counts as finished: the next run retries those entries.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -59,7 +63,7 @@ while [ $# -gt 0 ]; do
     --provider) provider="$2"; shift 2 ;;
     --model) model="$2"; shift 2 ;;
     --no-fallback) fallback=false; shift ;;
-    -h|--help) sed -n '19,41p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '19,45p' "${BASH_SOURCE[0]}"; exit 0 ;;
     -*) echo "Unknown option: $1" >&2; exit 2 ;;
     *) langs+=("$1"); shift ;;
   esac
@@ -182,6 +186,19 @@ if [ "$fallback" = true ] && [ "$primary" = "anthropic" ]; then
   )
   if [ ${#retry[@]} -gt 0 ]; then
     echo "Retrying ${retry[*]} on LLMAO ($LLMAO_DEFAULT_MODEL)." >&2
-    PASS_MODEL="" run_pass llmao "${retry[@]}"
+    PASS_MODEL="" run_pass llmao "${retry[@]}" | tee "$LOG_DIR/pass2.txt"
   fi
+fi
+
+# A language's result is the line from its last pass.
+unfinished=()
+for lang in "${langs[@]}"; do
+  last=$(awk -v lang="$lang" '$1 == lang' "$LOG_DIR"/pass*.txt | tail -n 1)
+  if [[ "$last" == *" exited non-zero: "* ]]; then
+    unfinished+=("$lang")
+  fi
+done
+if [ ${#unfinished[@]} -gt 0 ]; then
+  echo "${GITHUB_ACTIONS:+::error::}The backfill exited non-zero for ${unfinished[*]}. Each language's result line shows its last error message." >&2
+  exit 1
 fi
