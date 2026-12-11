@@ -127,7 +127,9 @@ PATTERNS = {
         r"^superset-frontend/package(-lock)?\.json$",
         r"^superset-frontend/webpack\.config\.js$",
         r"^superset-frontend/playwright\.config\.ts$",
-        r"^superset-frontend/playwright/(global-setup\.ts|helpers/|utils/)",
+        # The leg runs the whole suite, so any test, page object or helper
+        # change can break it under the prefix.
+        r"^superset-frontend/playwright/",
         r"^superset-frontend/src/(preamble\.ts|setup/|views/)",
         r"^superset-frontend/src/utils/(pathUtils|getBootstrapData)\.ts$",
         r"^superset-frontend/packages/superset-ui-core/src/connection/",

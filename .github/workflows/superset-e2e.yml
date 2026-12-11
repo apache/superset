@@ -170,8 +170,9 @@ jobs:
         browser: ["chromium"]
         # Subdirectory deployment (APPLICATION_ROOT). Required to pass
         # wherever it runs: on every push, and on pull requests that touch
-        # routing, URL building or app setup (see `changes`). The root leg
-        # keeps the `playwright-tests (chromium)` name either way.
+        # routing, URL building, app setup or the Playwright suite itself
+        # (see `changes`). The root leg keeps the `playwright-tests
+        # (chromium)` name either way.
         app_root: ${{ fromJSON(needs.changes.outputs.app-roots) }}
     env:
       SUPERSET_ENV: development
