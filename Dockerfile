@@ -271,8 +271,7 @@ COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 # native Python extensions install the headers they require themselves. The
 # LDAP library name differs per Debian release, so it is chosen below.
 # `libatomic1` is runtime dependency for Node binary, starting from Node 26+
-RUN . /etc/os-release && \
-    /app/docker/apt-install.sh \
+RUN /app/docker/apt-install.sh \
       curl \
       libsasl2-2 \
       libsasl2-modules-gssapi-mit \
