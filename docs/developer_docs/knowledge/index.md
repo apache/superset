@@ -39,7 +39,7 @@ Pages that record a claim come in two kinds.
 
 Read the principle first. Open a behavior note only when you are about to change the code it covers.
 
-The indexes and the glossary are orientation pages. They help readers find and understand the other pages, and the rules below do not apply to them.
+The indexes, the glossary, `core.md`, `architecture.md`, and the pages under `guidelines/` and `workflows/` are orientation pages. They help readers find and understand the other pages, and the rules below do not apply to them.
 
 ## Front matter and body
 

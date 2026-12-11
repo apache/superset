@@ -18,8 +18,9 @@ The orientation pages are the indexes and, in `docs/developer_docs/knowledge/`, 
 
 1. A principle has a `## Where the code upholds it` section.
 2. The page has the ASF license header.
-3. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
-4. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
+3. For an evidence entry pinned to a `revision`, the commit is on the main branch (`git merge-base --is-ancestor <revision> <main branch>`), and the file and symbol exist at that commit (`git show <revision>:<path>`).
+4. Run `node scripts/lint-docs-links.mjs` from `docs/`. It checks relative links (`./` and `../`) in the docs tree. Check `#` anchors and links that start with `/` by hand.
+5. The page is listed in its folder's `index.md` and in `docs/sidebarTutorials.js`.
 
 ## Writing checks
 

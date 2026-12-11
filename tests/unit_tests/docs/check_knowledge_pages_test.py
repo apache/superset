@@ -386,12 +386,29 @@ def test_orientation_pages_are_skipped(repo: Path) -> None:
         f"{KNOWLEDGE}/domains/guidelines/claim.md",
         f"{KNOWLEDGE}/domains/area/workflows/claim.md",
         f"{KNOWLEDGE}/guidelines.md",
+        f"{KNOWLEDGE}/domains/area/core.mdx",
+        f"{KNOWLEDGE}/core.md.md",
+        f"{KNOWLEDGE}/indexes.md",
     ],
 )
 def test_orientation_names_elsewhere_are_claim_pages(repo: Path, page: str) -> None:
     write(repo, page, "no front matter")
     assert page in ckp.find_pages(repo).claims
     assert "front matter: the page has no front matter" in problems(repo, page)
+
+
+def test_orientation_pages_may_be_mdx(repo: Path) -> None:
+    pages = [
+        f"{KNOWLEDGE}/index.mdx",
+        f"{KNOWLEDGE}/glossary.mdx",
+        f"{KNOWLEDGE}/core.mdx",
+        f"{KNOWLEDGE}/architecture.mdx",
+        f"{KNOWLEDGE}/domains/area/index.mdx",
+    ]
+    for page in pages:
+        write(repo, page, "no front matter")
+    assert sorted(ckp.find_pages(repo).exempt) == sorted(pages)
+    assert ckp.check(repo) == []
 
 
 def test_glossary_in_a_subfolder_is_a_claim_page(repo: Path) -> None:
@@ -773,6 +790,7 @@ def test_changed_prints_the_listing(
     assert ckp.main(["--root", str(repo), "--changed", "src/app.py"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert "update it in the same pull request" in lines[0]
+    assert "a principle changes only after a public discussion" in lines[0]
     assert lines[1:] == ["src/app.py", f"  {PAGE} (module_function)"]
 
 
@@ -1014,7 +1032,8 @@ def test_behavior_note_that_supports_principles_passes(repo: Path) -> None:
     [
         (None, "a behavior note must name the principles it supports"),
         ([], "a behavior note must name the principles it supports"),
-        ("principles/rule.md", "a behavior note must name the principles it supports"),
+        ("principles/rule.md", "supports is not a list"),
+        ({"rule": PRINCIPLE}, "supports is not a list"),
         ([""], "entry 1 is not a path"),
         (["/abs/rule.md"], "/abs/rule.md is not a repository-relative path"),
         (
@@ -1049,6 +1068,8 @@ def test_behavior_note_must_support_existing_principles(
     "page, meta",
     [
         (PRINCIPLE, principle_meta(supports=[PRINCIPLE])),
+        (PRINCIPLE, principle_meta(supports=[])),
+        (PRINCIPLE, principle_meta(supports=None)),
         (PAGE, valid_meta(status="under-discussion", supports=[PRINCIPLE])),
         (f"{KNOWLEDGE}/decisions/choice.md", valid_meta(supports=[PRINCIPLE])),
     ],
@@ -1147,6 +1168,17 @@ def test_folder_with_more_than_ten_behavior_notes_fails_once(repo: Path) -> None
     assert "Remove or merge notes" in finding.action
 
 
+def test_note_limit_counts_only_behavior_notes(repo: Path) -> None:
+    for folder in ("principles", "decisions", "topics"):
+        for number in range(11):
+            meta = valid_meta(discussion=DISCUSSION)
+            del meta["supports"]
+            write_page(repo, meta, page=f"{KNOWLEDGE}/{folder}/page-{number:02}.md")
+    write_page(repo, principle_meta(), body=PRINCIPLE_BODY, page=PRINCIPLE)
+    notes(repo, 10)
+    assert ckp.check(repo) == []
+
+
 def test_files_mode_checks_the_note_limit_of_a_changed_page(repo: Path) -> None:
     notes(repo, 11)
     changed = f"{KNOWLEDGE}/domains/area/note-00.md"
@@ -1176,6 +1208,7 @@ def missing_link(note: str = PAGE) -> str:
         "- [The claim](./../domains/area/claim.md#statement) upholds it.",
         'See [the claim](<../domains/area/claim.md> "The claim").',
         "[The claim](../domains/area/../area/claim.md)",
+        "### Cases\n\n[The claim](../domains/area/claim.md)",
     ],
 )
 def test_principle_that_links_its_note_raises_no_warning(repo: Path, link: str) -> None:
@@ -1196,6 +1229,11 @@ def test_principle_that_links_its_note_raises_no_warning(repo: Path, link: str) 
         f"{BODY}{UPHELD}[Another](../domains/area/other.md)\n",
         f"{BODY}{UPHELD}### Where the code upholds it\n\n"
         "## Exceptions\n\n[The claim](../domains/area/claim.md)\n",
+        f"{BODY}{UPHELD}# Appendix\n\n[The claim](../domains/area/claim.md)\n",
+        f"{BODY}\n# Where the code upholds it\n\n"
+        "[The claim](../domains/area/claim.md)\n",
+        f"{BODY}{UPHELD}See `[x](../domains/area/claim.md)`.\n",
+        f"{BODY}{UPHELD}See ``[x](../domains/area/claim.md)``.\n",
     ],
 )
 def test_principle_that_does_not_link_its_note_warns(repo: Path, body: str) -> None:
@@ -1207,6 +1245,7 @@ def test_principle_that_does_not_link_its_note_warns(repo: Path, body: str) -> N
     assert finding.where == "section ## Where the code upholds it"
     assert finding.render().startswith(f"WARNING {PRINCIPLE}: section ## ")
     assert "pull request of its own" in finding.action
+    assert "does not edit a principle on its own" in finding.action
 
 
 def test_only_behavior_notes_are_linked_back(repo: Path) -> None:
@@ -1217,6 +1256,29 @@ def test_only_behavior_notes_are_linked_back(repo: Path) -> None:
         valid_meta(supports=[PRINCIPLE]),
         page=f"{KNOWLEDGE}/decisions/choice.md",
     )
+    assert ckp.check_backlinks(repo) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        f"{KNOWLEDGE}/principles/gone.md",
+        f"{KNOWLEDGE}/domains/area/other.md",
+        "/abs/rule.md",
+        1,
+    ],
+)
+def test_only_existing_principles_are_checked_for_the_link(
+    repo: Path, extra: Any
+) -> None:
+    write_page(repo, valid_meta(), page=f"{KNOWLEDGE}/domains/area/other.md")
+    write_page(
+        repo,
+        principle_meta(),
+        body=f"{PRINCIPLE_BODY}[Other](../domains/area/other.md)\n",
+        page=PRINCIPLE,
+    )
+    write_page(repo, valid_meta(supports=[PRINCIPLE, extra]))
     assert ckp.check_backlinks(repo) == []
 
 

@@ -18,13 +18,12 @@
 
 Every *.md and *.mdx file under docs/developer_docs/knowledge/ is a claim
 page, except the orientation pages that SIP-249 section 2.1 places outside the
-page format: any file named index.md, the glossary.md, core.md, and
-architecture.md at the root of that folder, and every page under its
-guidelines/ and workflows/ folders. The check decides by path only. A claim
-page under principles/ is a
-principle. A claim page with status implemented is a behavior note, unless it
-is a principle or sits under decisions/ or topics/, which hold records of
-another kind.
+page format: any index page, the glossary, core, and architecture pages at the
+root of that folder, and every page under its guidelines/ and workflows/
+folders. The check decides by path only, and either suffix counts. A claim
+page under principles/ is a principle. A claim page with status implemented
+is a behavior note, unless it is a principle or sits under decisions/ or
+topics/, which hold records of another kind.
 
 A claim page must have:
 
@@ -57,9 +56,11 @@ A claim page must have:
 No folder holds more than 10 behavior notes.
 
 A principle links the behavior notes that uphold it, with relative Markdown
-links in its "## Where the code upholds it" section. When a behavior note
-names a principle in supports and that section does not link the note's
-file, the script prints a warning. A warning never makes the script fail.
+links in its "## Where the code upholds it" section, which ends at the next
+heading of level 1 or 2. Only an inline link counts, and not one inside a
+code span, a code fence, or an HTML comment. When a behavior note names a
+principle in supports and that section does not link the note's file, the
+script prints a warning. A warning never makes the script fail.
 
 The symbol rule. A symbol is one or more identifiers joined by dots.
 
@@ -131,9 +132,10 @@ from typing import Callable, Iterable, Iterator, Protocol, Sequence
 import yaml
 
 KNOWLEDGE_DIR = PurePosixPath("docs/developer_docs/knowledge")
-# Orientation pages outside the page format (SIP-249, section 2.1), relative to
-# KNOWLEDGE_DIR. Any file named index.md is one as well.
-ORIENTATION_FILES = ("glossary.md", "core.md", "architecture.md")
+# Orientation pages outside the page format (SIP-249, section 2.1): these
+# pages at the root of KNOWLEDGE_DIR, named without their .md or .mdx suffix,
+# the folders under it, and an index page anywhere.
+ORIENTATION_FILES = ("glossary", "core", "architecture")
 ORIENTATION_DIRS = ("guidelines", "workflows")
 PRINCIPLES_DIR = KNOWLEDGE_DIR / "principles"
 # Records that are neither principles nor behavior notes (SIP-249, section 2.1).
@@ -222,8 +224,8 @@ def find_pages(root: Path) -> Pages:
 def _is_exempt(relative_to_knowledge: str) -> bool:
     path = PurePosixPath(relative_to_knowledge)
     return (
-        path.name == "index.md"
-        or relative_to_knowledge in ORIENTATION_FILES
+        path.stem == "index"
+        or (len(path.parts) == 1 and path.stem in ORIENTATION_FILES)
         or path.parts[0] in ORIENTATION_DIRS
     )
 
@@ -966,7 +968,7 @@ def _check_supports(meta: dict[str, object], page: str, pages: Pages, add: Add) 
     where = "front matter field supports"
     supports = meta.get("supports")
     if not _is_behavior_note(page, status):
-        if supports is not None:
+        if "supports" in meta:
             add(
                 where,
                 "supports is set on a page that is not a behavior note",
@@ -976,9 +978,19 @@ def _check_supports(meta: dict[str, object], page: str, pages: Pages, add: Add) 
         return
     action = "List in supports the repository-relative path of each principle "
     action += f"under {PRINCIPLES_DIR} that the note upholds"
-    if not isinstance(supports, list) or not supports:
-        add(where, "a behavior note must name the principles it supports", action)
+    missing = "a behavior note must name the principles it supports"
+    if not isinstance(supports, list):
+        add(where, missing if supports is None else "supports is not a list", action)
         return
+    if not supports:
+        add(where, missing, action)
+        return
+    _check_support_entries(supports, pages, add, where, action)
+
+
+def _check_support_entries(
+    supports: list[object], pages: Pages, add: Add, where: str, action: str
+) -> None:
     for index, target in enumerate(supports, start=1):
         if not isinstance(target, str) or not target.strip():
             add(where, f"entry {index} is not a path", action)
@@ -1064,7 +1076,7 @@ def check_backlinks(root: Path, files: Iterable[str] | None = None) -> list[Find
                 f"the section does not link the behavior note {note}, which "
                 "supports this principle",
                 "Link the note there in a pull request of its own, opened by a "
-                "person: an agent does not edit a principle",
+                "person: an agent does not edit a principle on its own",
                 severity="WARNING",
             )
         )
@@ -1091,6 +1103,7 @@ def _support_pairs(root: Path, pages: Pages) -> list[tuple[str, str]]:
 
 
 _LINK_TARGET = re.compile(r"\]\(\s*<?([^)\s>]+)")
+_CODE_SPAN = re.compile(r"(`+).*?\1")
 
 
 def _upheld_by(root: Path, principle: str) -> set[str]:
@@ -1108,13 +1121,13 @@ def _upheld_by(root: Path, principle: str) -> set[str]:
     linked: set[str] = set()
     inside = False
     for line in _visible_lines(body):
-        heading = re.fullmatch(r"##\s+(\S.*?)\s*", line)
+        heading = re.fullmatch(r"(##?)\s+(\S.*?)\s*", line)
         if heading is not None:
-            inside = heading[1] == UPHELD_HEADING
+            inside = heading[1] == "##" and heading[2] == UPHELD_HEADING
             continue
         if not inside:
             continue
-        for target in _LINK_TARGET.findall(line):
+        for target in _LINK_TARGET.findall(_CODE_SPAN.sub("", line)):
             path = posixpath.join(folder, target.split("#", 1)[0])
             linked.add(posixpath.normpath(path))
     return linked
@@ -1440,7 +1453,9 @@ def _print_citations(citations: dict[str, list[tuple[str, list[str]]]]) -> None:
         return
     print(
         "Knowledge pages cite files changed here. Check that each page still "
-        "holds, and update it in the same pull request if it does not."
+        "holds. If a behavior note no longer holds, update it in the same pull "
+        "request. If a principle no longer holds, raise it: a principle changes "
+        "only after a public discussion, in a pull request of its own."
     )
     for file, pages in citations.items():
         print(file)
