@@ -164,7 +164,7 @@ def apply_batches(
     before anything is resolved, so none of them sees where another pushed the
     widgets, while a later batch sees all of it. Resolving at any other
     boundary lays the canvas out differently from the plan that was approved --
-    once for the whole log, and pushes and compaction an earlier request saw
+    once for the whole log, and pushes an earlier request saw
     are skipped; once per operation, and a widget moved by a later operation
     in the same request pushes a third one it never touched.
 

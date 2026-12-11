@@ -431,7 +431,7 @@
       "stored": []
     }
   ],
-  "compactComment": "Shared cases for compaction (compact_grid in superset/canvas/definition/grid.py): the grid resolved, then each child moved up as far as it goes, by row and then column. Every write compacts the grids it changes; the client mirrors it in compactGrid.",
+  "compactComment": "Shared cases for compaction (compact_grid in superset/canvas/definition/grid.py): the grid resolved, then each child moved up as far as it goes, by row and then column. Only the tidy operation compacts; the client mirrors it in compactGrid.",
   "compactCases": [
     {
       "name": "a gap above a child closes",
@@ -665,7 +665,7 @@
       "stored": []
     }
   ],
-  "previewComment": "Shared cases for the drop rules: drop_into_row and the reorder from insert_index (superset/canvas/definition/grid.py), applied by the place operation, followed by compact_grid. `limits` are span limits, as the client's layoutConstraints. The reorder does not live in resolve_grid, so the cases above do not reach it. Generated from the server, which is the authority; the client mirrors it in previewGrid. `order` is reading order after the drop, asserted separately because two orders can settle on the same placements while differing for the next drop.",
+  "previewComment": "Shared cases for the drop rules: drop_into_row and the reorder from insert_index (superset/canvas/definition/grid.py), applied by the place operation. `limits` are span limits, as the client's layoutConstraints. The reorder does not live in resolve_grid, so the cases above do not reach it. Generated from the server, which is the authority; the client mirrors it in previewGrid. `order` is reading order after the drop, asserted separately because two orders can settle on the same placements while differing for the next drop.",
   "previewCases": [
     {
       "name": "a drop onto an earlier sibling takes the spot and pushes it down",
@@ -808,19 +808,19 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "c": {
           "col": 1,
-          "row": 5,
+          "row": 9,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 9,
+          "row": 13,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -992,7 +992,7 @@
         },
         "fixed": {
           "col": 1,
-          "row": 3,
+          "row": 5,
           "colSpan": 12,
           "rowSpan": 2
         }
@@ -1027,7 +1027,7 @@
       "expected": {
         "short": {
           "col": 1,
-          "row": 1,
+          "row": 3,
           "colSpan": 8,
           "rowSpan": 2
         },
@@ -1074,7 +1074,7 @@
         },
         "short": {
           "col": 9,
-          "row": 1,
+          "row": 5,
           "colSpan": 8,
           "rowSpan": 2
         }
@@ -1150,13 +1150,13 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 5,
+          "row": 20,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1204,7 +1204,7 @@
       }
     },
     {
-      "name": "a drop below everything is compacted back up",
+      "name": "a drop below everything keeps the gap above it",
       "columns": 24,
       "childIds": ["a", "b"],
       "layouts": {
@@ -1238,14 +1238,14 @@
         },
         "b": {
           "col": 1,
-          "row": 3,
+          "row": 9,
           "colSpan": 12,
           "rowSpan": 2
         }
       }
     },
     {
-      "name": "the gap a drop leaves behind closes up",
+      "name": "the gap a drop leaves behind stays open",
       "columns": 24,
       "childIds": ["a", "b", "c"],
       "layouts": {
@@ -1279,19 +1279,19 @@
       "expected": {
         "b": {
           "col": 1,
-          "row": 1,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         },
         "c": {
           "col": 1,
-          "row": 5,
+          "row": 9,
           "colSpan": 24,
           "rowSpan": 4
         },
         "a": {
           "col": 1,
-          "row": 9,
+          "row": 13,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1660,7 +1660,7 @@
         },
         "a": {
           "col": 1,
-          "row": 3,
+          "row": 5,
           "colSpan": 24,
           "rowSpan": 4
         }
@@ -1858,13 +1858,13 @@
       "expected": {
         "short": {
           "col": 1,
-          "row": 1,
+          "row": 2,
           "colSpan": 12,
           "rowSpan": 1
         },
         "tall": {
           "col": 1,
-          "row": 2,
+          "row": 3,
           "colSpan": 12,
           "rowSpan": 6
         }

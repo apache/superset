@@ -41,8 +41,9 @@
  * Reading order decides who yields, so a drop also moves the dragged widget
  * within it: see `previewGrid`.
  *
- * A write compacts the grids it changes (`compactGrid`), and a widget dropped
- * onto a row grows to that row's height (`dropIntoRow`), so a preview does both.
+ * A widget stays where it is dropped, gaps above it included: only `tidy`
+ * compacts. A widget dropped onto a row grows to that row's height
+ * (`dropIntoRow`), so a preview does that too.
  */
 
 import type { GridLayout, GridPlacement, SpanConstraints } from './types';
@@ -180,7 +181,7 @@ export function compact(rects: GridPlacement[]): GridPlacement[] {
   return out;
 }
 
-/** Where each child lands once the grid is resolved and compacted. */
+/** Where each child lands once resolved and compacted, as a tidy leaves it. */
 export const compactGrid = (
   layouts: GridLayout[],
   columns: number,
@@ -313,7 +314,7 @@ const placeIndex = (
  * guess at it.
  *
  * Each is dropped into its row first (`dropIntoRow`, within `constraints`),
- * and the grid is compacted at the end, as the write does.
+ * as the write does.
  */
 export function replayPlacements(
   childIds: string[],
@@ -354,7 +355,7 @@ export function replayPlacements(
     order = others;
   });
 
-  const resolved = compactGrid(
+  const resolved = resolveGrid(
     order.map(id => settled[id] ?? {}),
     columns,
   );

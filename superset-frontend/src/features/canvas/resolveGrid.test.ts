@@ -184,7 +184,7 @@ test('a preview pushes the widgets a drop lands on out of the way', () => {
   expect(preview.trend).toEqual({ col: 13, row: 5, colSpan: 12, rowSpan: 4 });
 });
 
-test('a preview compacts a drop below empty space back up', () => {
+test('a preview leaves untouched neighbours where they are', () => {
   const placements = { kpi: KPI, trend: TREND };
 
   const preview = previewGrid(
@@ -196,8 +196,7 @@ test('a preview compacts a drop below empty space back up', () => {
     24,
   );
 
-  // Nothing above it in its columns, so it rises back to the top.
-  expect(preview.kpi).toEqual(KPI);
+  expect(preview.kpi).toEqual({ col: 1, row: 9, colSpan: 12, rowSpan: 4 });
   expect(preview.trend).toEqual(TREND);
 });
 
@@ -238,8 +237,7 @@ test('an auto-placed sibling is previewed as the server will resolve it', () => 
     24,
   );
 
-  // And the gap between them closes, as the write compacts it.
-  expect(preview.first).toEqual({ col: 1, row: 2, colSpan: 24, rowSpan: 1 });
+  expect(preview.first).toEqual({ col: 1, row: 3, colSpan: 24, rowSpan: 1 });
   expect(preview.second).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 1 });
 });
 
@@ -290,8 +288,9 @@ test('a widget can be dropped between two others', () => {
 
 test('a widget dropped past every sibling goes last and pushes nobody', () => {
   // The insert-at-the-end path: nothing starts after row 13, so `a` goes to
-  // the back of reading order. Compaction then closes the gap it left at the
-  // top, and pulls it up under the others.
+  // the back of reading order and the others keep the rows they hold. They
+  // are not compacted upwards -- an explicitly placed child is only ever
+  // pushed down.
   const preview = previewGrid(
     ['a', 'b', 'c'],
     STACK,
@@ -301,9 +300,9 @@ test('a widget dropped past every sibling goes last and pushes nobody', () => {
     24,
   );
 
-  expect(preview.b).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 4 });
-  expect(preview.c).toEqual({ col: 1, row: 5, colSpan: 24, rowSpan: 4 });
-  expect(preview.a).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 4 });
+  expect(preview.b).toEqual({ col: 1, row: 5, colSpan: 24, rowSpan: 4 });
+  expect(preview.c).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 4 });
+  expect(preview.a).toEqual({ col: 1, row: 13, colSpan: 24, rowSpan: 4 });
 });
 
 test('a drop onto an auto-placed sibling moves it aside, not down', () => {
@@ -358,8 +357,8 @@ test('a side-by-side drop goes ahead of the sibling to its right', () => {
 });
 
 const EXCHANGE = {
-  wide: { col: 1, row: 1, colSpan: 24, rowSpan: 8 },
-  narrow: { col: 13, row: 9, colSpan: 12, rowSpan: 8 },
+  wide: { col: 1, row: 13, colSpan: 24, rowSpan: 8 },
+  narrow: { col: 13, row: 21, colSpan: 12, rowSpan: 8 },
 };
 
 test('a widget swapped into a narrower slot is pulled back onto the grid', () => {
@@ -375,7 +374,7 @@ test('a widget swapped into a narrower slot is pulled back onto the grid', () =>
     'narrow',
   );
 
-  expect(placements.wide).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 8 });
+  expect(placements.wide).toEqual({ col: 1, row: 21, colSpan: 24, rowSpan: 8 });
   expect(placements.wide.col + placements.wide.colSpan - 1).toBeLessThanOrEqual(
     24,
   );
@@ -392,7 +391,7 @@ test('a widget swapped into a wider slot is left where it lands', () => {
 
   expect(placements.narrow).toEqual({
     col: 1,
-    row: 1,
+    row: 13,
     colSpan: 12,
     rowSpan: 8,
   });

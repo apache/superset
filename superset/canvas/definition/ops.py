@@ -334,9 +334,8 @@ class _Applier:
         self.pending = copy.deepcopy(pending)
         self.resolver = PendingWidgetResolver(resolver, self.pending)
         self.new_widget_id = new_widget_id
-        # Grids a write changed, compacted when the canvas is resolved; those
-        # in ``tidy`` have their rows evened out first.
-        self.compact: set[str] = set()
+        # Grids to tidy: rows evened out, then compacted upward. Nothing else
+        # compacts, so a widget stays where it was put, gaps above included.
         self.tidy: set[str] = set()
         # Containers a write took content out of, shrunk back to what is left.
         self.shrink: set[str] = set()
@@ -426,10 +425,9 @@ class _Applier:
         layout = self.grid_layout(op.id, parent_id, op.layout)
         # Logged as asked: replaying it drops it into the same row again, and
         # the change list reads it as a move. Growing to the row's height is
-        # layout help, like compaction, not a resize anyone asked for.
+        # layout help, not a resize anyone asked for.
         node["layout"] = self.into_row(op.id, parent_id, node.get("layout"), layout)
         self.bring_forward(op.id, node["layout"])
-        self.compact.add(parent_id)
         return AppliedOperation(
             {**logged, "layout": layout}, [Touch(op.id, FieldGroup.LAYOUT)]
         )
@@ -514,7 +512,6 @@ class _Applier:
         # Only the node that was dragged wins its new spot; the one it
         # displaced is going where that node just was, which is free.
         self.bring_forward(op.id, exchanged[op.id])
-        self.compact.add(parent_id)
         return AppliedOperation(
             logged,
             [Touch(op.id, FieldGroup.LAYOUT), Touch(op.partner, FieldGroup.LAYOUT)],
@@ -524,7 +521,6 @@ class _Applier:
         self.node(op.id)
         parent_id = self.parent_of(op.id)
         self._siblings(parent_id).remove(op.id)
-        self.compact.add(parent_id)
         self.shrink.add(parent_id)
         removed = self.subtree(op.id)
         for node_id in removed:
@@ -672,9 +668,8 @@ class _Applier:
                     f"{op.parent!r} does not lay its children out on a grid"
                 )
             grids = [op.parent]
-        self.compact.update(grids)
         self.tidy.update(grids)
-        # Touches nothing: like compaction, a tidy is layout help, so a child
+        # Touches nothing: a tidy is layout help, so a child
         # whose stored size predates a since-raised minimum is kept as stored
         # rather than failing the whole tidy.
         return AppliedOperation(logged, [])
@@ -748,7 +743,6 @@ class _Applier:
         if node_id in self.nodes:
             raise ValueError(f"node {node_id!r} already exists")
         self.insert(self.children(op.parent), node_id, op.index)
-        self.compact.add(op.parent)
         layout = self.default_layout(
             widget, op.parent, self.grid_layout(node_id, op.parent, op.layout)
         )
@@ -828,7 +822,6 @@ class _Applier:
         new_children = self.children(op.parent)
         self._siblings(old_parent).remove(op.id)
         self.insert(new_children, op.id, op.index)
-        self.compact.update({old_parent, op.parent})
         if op.parent != old_parent:
             self.shrink.add(old_parent)
         if op.layout is not None:
@@ -893,7 +886,6 @@ def apply_operations(
             applier.resolver,
             strict_nodes={touch.node_id for touch in touches},
             props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
-            compact=applier.compact,
             tidy=applier.tidy,
             shrink=applier.shrink,
         )
