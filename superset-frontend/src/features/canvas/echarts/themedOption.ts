@@ -19,6 +19,7 @@
 
 import { isPlainObject, mergeWith } from 'lodash-es';
 import type { SupersetTheme } from '@apache-superset/core/theme';
+import { formattedLabelTemplate, formatValue } from './numberFormat';
 
 type Option = Record<string, unknown>;
 
@@ -89,6 +90,19 @@ const OUTSIDE_POSITIONS = new Set([
 ]);
 
 /**
+ * A label template's values formatted. ECharts substitutes `{c}` with the
+ * value exactly as it arrives, so an authored template is compiled to a
+ * formatter that rounds it; a formatter the author already wrote is theirs.
+ */
+function withFormattedLabel(series: Option): Option {
+  if (!isPlainObject(series.label)) return series;
+  const label = series.label as Option;
+  if (typeof label.formatter !== 'string') return series;
+  const formatter = formattedLabelTemplate(label.formatter);
+  return formatter ? { ...series, label: { ...label, formatter } } : series;
+}
+
+/**
  * Series labels outlined in the background color (ECharts' white outline
  * ghosts light text in dark mode) and, when outside the shapes, in the theme's
  * text color. A series' own label settings win.
@@ -107,7 +121,7 @@ function themedSeries(item: unknown, theme: SupersetTheme): unknown {
       ...(outside ? { color: theme.colorText } : {}),
     },
   };
-  return merge(defaults, series);
+  return withFormattedLabel(merge(defaults, series));
 }
 
 const withColor = (item: Option, color: string | undefined): Option => {
@@ -189,6 +203,9 @@ export function themedOption(
       backgroundColor: theme.colorBgElevated,
       borderColor: theme.colorBorderSecondary,
       textStyle: { color: theme.colorText },
+      // Used by ECharts' own tooltip; a `formatter` the author supplied
+      // replaces the whole tooltip and takes this with it.
+      valueFormatter: formatValue,
     },
     axisPointer: {
       lineStyle: { color: theme.colorPrimary },

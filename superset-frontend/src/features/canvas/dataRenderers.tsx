@@ -18,6 +18,7 @@
  */
 import { useMemo } from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
+import { getNumberFormatter, NumberFormats } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import {
@@ -109,6 +110,21 @@ interface ColumnDef {
   headerName?: string;
 }
 
+/**
+ * One format for a whole column, so its rows line up: formatting each cell on
+ * its own drops a trailing zero per value and reads `180,124.9` under
+ * `912,294.11`. Whole numbers keep no decimals, anything else gets two.
+ */
+const columnFormatter = (rows: Record<string, unknown>[], field: string) => {
+  const whole = rows.every(row => {
+    const value = row[field];
+    return typeof value !== 'number' || Number.isInteger(value);
+  });
+  return getNumberFormatter(
+    whole ? NumberFormats.INTEGER : NumberFormats.FLOAT_2_POINT,
+  );
+};
+
 /** The query's rows as a table; `columnDefs` picks and names the columns. */
 export function TableRenderer(widget: Props) {
   const { props, refreshKey } = widget;
@@ -122,15 +138,16 @@ export function TableRenderer(widget: Props) {
     const fields = defs.length
       ? defs.filter(def => def.field)
       : Object.keys(rows[0] ?? {}).map(field => ({ field }) as ColumnDef);
-    return fields.map(def => ({
-      key: def.field as string,
-      dataIndex: def.field as string,
-      title: def.headerName || def.field,
-      render: (value: unknown) =>
-        typeof value === 'number'
-          ? value.toLocaleString(undefined, { maximumFractionDigits: 2 })
-          : String(value ?? ''),
-    }));
+    return fields.map(def => {
+      const format = columnFormatter(rows, def.field as string);
+      return {
+        key: def.field as string,
+        dataIndex: def.field as string,
+        title: def.headerName || def.field,
+        render: (value: unknown) =>
+          typeof value === 'number' ? format(value) : String(value ?? ''),
+      };
+    });
   }, [defs, rows]);
   if (error) return <Typography.Text type="danger">{error}</Typography.Text>;
   if (!loading && rows.length === 0) {

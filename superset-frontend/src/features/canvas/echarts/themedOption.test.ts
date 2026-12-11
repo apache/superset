@@ -127,3 +127,66 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
     fontSize: 14,
   });
 });
+
+test('formats the values a label template interpolates', () => {
+  // ECharts substitutes `{c}` with the raw value, so an authored template
+  // puts the full floating-point tail on the label.
+  const option = themedOption(
+    { series: [{ type: 'pie', label: { show: true, formatter: '{b}: {c}' } }] },
+    theme,
+    [],
+  );
+
+  const [series] = option.series as { label: { formatter: unknown } }[];
+  expect(typeof series.label.formatter).toBe('function');
+  const formatter = series.label.formatter as (params: unknown) => string;
+  expect(formatter({ name: 'Trains', value: 226243.46999999997 })).toBe(
+    'Trains: 226k',
+  );
+});
+
+test('leaves a label template alone when it interpolates no value', () => {
+  const option = themedOption(
+    { series: [{ type: 'pie', label: { show: true, formatter: '{b}' } }] },
+    theme,
+    [],
+  );
+
+  const [series] = option.series as { label: { formatter: unknown } }[];
+  expect(series.label.formatter).toBe('{b}');
+});
+
+test("a series' own label formatter function wins", () => {
+  const own = (params: { name: string }) => `${params.name}!`;
+  const option = themedOption(
+    { series: [{ type: 'pie', label: { show: true, formatter: own } }] },
+    theme,
+    [],
+  );
+
+  const [series] = option.series as { label: { formatter: unknown } }[];
+  expect(series.label.formatter).toBe(own);
+});
+
+test('formats tooltip values by default', () => {
+  const option = themedOption({ series: [{ type: 'bar' }] }, theme, []);
+
+  const { valueFormatter } = option.tooltip as {
+    valueFormatter: (value: unknown) => string;
+  };
+  expect(valueFormatter(1110916.5199999993)).toBe('1.11M');
+  expect(valueFormatter('France')).toBe('France');
+});
+
+test("the option's own tooltip value formatter wins", () => {
+  const own = () => 'mine';
+  const option = themedOption(
+    { tooltip: { valueFormatter: own }, series: [{ type: 'bar' }] },
+    theme,
+    [],
+  );
+
+  expect((option.tooltip as { valueFormatter: unknown }).valueFormatter).toBe(
+    own,
+  );
+});
