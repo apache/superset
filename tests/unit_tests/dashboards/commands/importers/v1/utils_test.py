@@ -1091,6 +1091,34 @@ def test_build_uuid_to_id_map_skips_malformed_position_entries() -> None:
     assert build_uuid_to_id_map(MALFORMED_POSITION) == {"uuid1": 101}
 
 
+def test_build_uuid_to_id_map_keeps_integral_float_chart_ids() -> None:
+    """
+    An integral float ``chartId`` like ``101.0`` still maps, so legacy integer
+    references to it get remapped; non-integral floats and booleans don't.
+    """
+    from superset.commands.dashboard.importers.v1.utils import (
+        build_uuid_to_id_map,
+        update_id_refs,
+    )
+
+    position = {
+        "CHART-FLOAT": {"type": "CHART", "meta": {"uuid": "uuid1", "chartId": 101.0}},
+        "CHART-FRACTION": {
+            "type": "CHART",
+            "meta": {"uuid": "uuid2", "chartId": 102.5},
+        },
+        "CHART-BOOL": {"type": "CHART", "meta": {"uuid": "uuid3", "chartId": True}},
+    }
+    assert build_uuid_to_id_map(position) == {"uuid1": 101}
+
+    config = {
+        "position": position,
+        "metadata": {"timed_refresh_immune_slices": [101]},
+    }
+    fixed = update_id_refs(config, {"uuid1": 1}, {})
+    assert fixed["metadata"]["timed_refresh_immune_slices"] == [1]
+
+
 def test_find_chart_uuids_skips_malformed_position_entries() -> None:
     """
     Every well-formed chart UUID is found, including one without a ``chartId``,

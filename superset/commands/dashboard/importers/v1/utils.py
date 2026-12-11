@@ -73,11 +73,24 @@ def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     return uuids
 
 
+def _is_usable_chart_id(chart_id: Any) -> bool:
+    """
+    Whether a position ``chartId`` can serve as a key in the old => new ID map.
+    Integral floats (``101.0``) count, since they equal and hash like the int;
+    booleans don't.
+    """
+    if isinstance(chart_id, bool):
+        return False
+    if isinstance(chart_id, float):
+        return chart_id.is_integer()
+    return isinstance(chart_id, (int, str))
+
+
 def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
     return {
         meta["uuid"]: meta["chartId"]
         for meta in _iter_chart_metas(position)
-        if isinstance(meta.get("chartId"), (int, str))
+        if _is_usable_chart_id(meta.get("chartId"))
     }
 
 
