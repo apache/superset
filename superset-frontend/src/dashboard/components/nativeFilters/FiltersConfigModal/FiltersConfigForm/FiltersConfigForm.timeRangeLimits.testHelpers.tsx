@@ -30,14 +30,18 @@ import reducerIndex from 'spec/helpers/reducerIndex';
 import {
   checkBound,
   checkLimit,
-  lookBackFailure,
-  lookForwardFailure,
   mockTimeRangeCheck,
   spanFailure,
   unboundedFailure,
   type CheckAnswer,
   type CheckRequest,
 } from 'spec/helpers/timeRangeCheck';
+import {
+  POLICY_A_DASHBOARD_LINE,
+  POLICY_A_LIMITS,
+  POLICY_A_LINE,
+  POLICY_A_RANGES,
+} from 'spec/helpers/timeRangeCheckPolicyA';
 import type { RootState } from 'src/dashboard/types';
 import {
   act,
@@ -143,9 +147,6 @@ export const setLimitsAnswer = (answer: unknown) => {
  */
 const NO_POLICY = policy();
 
-const A_SPAN = checkLimit('dashboard', 3, 'P1M', '3 months');
-const A_LOOK_BACK = checkLimit('dashboard', 13, 'P1M', '13 months');
-const A_LOOK_FORWARD = checkLimit('dashboard', 0, 'P1D', '0 days');
 const FOUR_WEEKS = checkLimit('dataset', 4, 'P1W', '4 weeks');
 const NINETY_DAYS = checkLimit('dataset', 90, 'P1D', '90 days');
 
@@ -174,127 +175,16 @@ const POLICY_ANSWERS: PolicyAnswer[] = [
       { source: 'global', policy: NO_POLICY },
       { source: 'dashboard', policy: POLICY_A },
     ],
-    dashboardLine:
-      'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates',
-    line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
+    dashboardLine: POLICY_A_DASHBOARD_LINE,
+    line: POLICY_A_LINE,
     answer: {
-      limits: {
-        earliest_start: EARLIEST_START_13_MONTHS,
-        latest_end: LATEST_END_TODAY,
-        today_span: A_SPAN,
-        use_last: {
-          value: 'DATEADD(DATETIME("today"), -3, month) : today',
-          label: '3 months',
-        },
-        line_parts:
-          'up to 3 months, within the last 13 months, no future dates',
-      },
+      limits: POLICY_A_LIMITS,
       ranges: {
+        ...POLICY_A_RANGES,
         '2025-01-01 : ': {
           since: '2025-01-01T00:00:00',
           until: null,
           failures: [unboundedFailure('An end date is required.', 'end')],
-        },
-        'Current day': {
-          since: '2025-05-31T00:00:00',
-          until: '2025-06-01T00:00:00',
-        },
-        'Current month': {
-          since: '2025-05-01T00:00:00',
-          until: '2025-06-01T00:00:00',
-        },
-        'Current quarter': {
-          since: '2025-04-01T00:00:00',
-          until: '2025-07-01T00:00:00',
-          failures: [
-            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-          ],
-        },
-        'Current week': {
-          since: '2025-05-26T00:00:00',
-          until: '2025-06-02T00:00:00',
-          failures: [
-            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-          ],
-        },
-        'Current year': {
-          since: '2025-01-01T00:00:00',
-          until: '2026-01-01T00:00:00',
-          failures: [
-            spanFailure(A_SPAN, '12 months', '2025-10-01T00:00:00'),
-            lookForwardFailure(A_LOOK_FORWARD, 'today', '2025-06-01T00:00:00'),
-          ],
-        },
-        'Last day': {
-          since: '2025-05-30T00:00:00',
-          until: '2025-05-31T00:00:00',
-        },
-        'Last month': {
-          since: '2025-04-30T00:00:00',
-          until: '2025-05-31T00:00:00',
-        },
-        'Last quarter': {
-          since: '2025-02-28T00:00:00',
-          until: '2025-05-31T00:00:00',
-        },
-        'Last week': {
-          since: '2025-05-24T00:00:00',
-          until: '2025-05-31T00:00:00',
-        },
-        'Last year': {
-          since: '2024-05-31T00:00:00',
-          until: '2025-05-31T00:00:00',
-          failures: [spanFailure(A_SPAN, '12 months', '2025-02-28T00:00:00')],
-        },
-        'No filter': {
-          since: null,
-          until: null,
-          failures: [
-            unboundedFailure(
-              'Choose a start and an end date. Time range limits are on.',
-            ),
-          ],
-        },
-        'month to date': {
-          since: '2025-05-01T00:00:00',
-          until: '2025-06-01T00:00:00',
-        },
-        'previous calendar month': {
-          since: '2025-04-01T00:00:00',
-          until: '2025-05-01T00:00:00',
-        },
-        'previous calendar quarter': {
-          since: '2025-01-01T00:00:00',
-          until: '2025-04-01T00:00:00',
-        },
-        'previous calendar week': {
-          since: '2025-05-19T00:00:00',
-          until: '2025-05-26T00:00:00',
-        },
-        'previous calendar year': {
-          since: '2024-01-01T00:00:00',
-          until: '2025-01-01T00:00:00',
-          failures: [
-            spanFailure(A_SPAN, '12 months', '2024-10-01T00:00:00'),
-            lookBackFailure(
-              A_LOOK_BACK,
-              'Apr 30, 2024 (13 months ago)',
-              '2024-04-30T00:00:00',
-            ),
-          ],
-        },
-        'quarter to date': {
-          since: '2025-04-01T00:00:00',
-          until: '2025-06-01T00:00:00',
-        },
-        'week to date': {
-          since: '2025-05-26T00:00:00',
-          until: '2025-06-01T00:00:00',
-        },
-        'year to date': {
-          since: '2025-01-01T00:00:00',
-          until: '2025-06-01T00:00:00',
-          failures: [spanFailure(A_SPAN, '5 months', '2025-03-01T00:00:00')],
         },
       },
     },

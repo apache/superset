@@ -64,6 +64,12 @@ import {
   type CheckAnswer,
   type CheckRequest,
 } from 'spec/helpers/timeRangeCheck';
+import {
+  POLICY_A_DASHBOARD_LINE,
+  POLICY_A_LIMITS,
+  POLICY_A_LINE,
+  POLICY_A_RANGES,
+} from 'spec/helpers/timeRangeCheckPolicyA';
 
 // A Proxy, not a spread copy: the package imports itself, so a copy taken
 // while it is still loading would miss exports like getClientErrorObject.
@@ -778,7 +784,6 @@ const LIMIT_DASHBOARD_13_MONTHS = checkLimit(
   '13 months',
 );
 const LIMIT_DASHBOARD_1_MONTH = checkLimit('dashboard', 1, 'P1M', '1 month');
-const LIMIT_DASHBOARD_2_MONTHS = checkLimit('dashboard', 2, 'P1M', '2 months');
 const LIMIT_DASHBOARD_3_MONTHS = checkLimit('dashboard', 3, 'P1M', '3 months');
 const LIMIT_DASHBOARD_60_DAYS = checkLimit('dashboard', 60, 'P1D', '60 days');
 const LIMIT_DASHBOARD_90_DAYS = checkLimit('dashboard', 90, 'P1D', '90 days');
@@ -1170,109 +1175,11 @@ const RESOLVED_2025_11_04: CheckAnswer['ranges'] = {
   },
 };
 
-/** The limits header of `POLICY_A`, the same at every level. */
-const LIMITS_A = {
-  earliest_start: checkBound(
-    '2024-04-30T00:00:00',
-    'Apr 30, 2024 (13 months ago)',
-    'Before the earliest start allowed (Apr 30, 2024)',
-  ),
-  latest_end: checkBound('2025-06-01T00:00:00', 'today', 'After today', {
-    zero: true,
-  }),
-  use_last: {
-    value: 'DATEADD(DATETIME("today"), -3, month) : today',
-    label: '3 months',
-  },
-  line_parts: 'up to 3 months, within the last 13 months, no future dates',
-};
-
 const DASHBOARD_A: CheckAnswer = {
-  limits: {
-    ...LIMITS_A,
-    today_span: LIMIT_DASHBOARD_3_MONTHS,
-    line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates.',
-  },
+  limits: { ...POLICY_A_LIMITS, line: POLICY_A_LINE },
   ranges: {
     ...RESOLVED,
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-02-28T00:00:00',
-        ),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2024-10-01T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_13_MONTHS,
-          'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
-        ),
-      ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-10-01T00:00:00',
-        ),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-03-01T00:00:00',
-        ),
-      ],
-    },
-    'No filter': {
-      ...RESOLVED['No filter'],
-      failures: [
-        unboundedFailure(
-          'Choose a start and an end date. Time range limits are on.',
-        ),
-      ],
-    },
+    ...POLICY_A_RANGES,
     '2025-01-01 : ': {
       ...RESOLVED['2025-01-01 : '],
       failures: [unboundedFailure('An end date is required.', 'end')],
@@ -1407,91 +1314,10 @@ const DASHBOARD_A: CheckAnswer = {
 };
 
 const DASHBOARD_A_ON_DASHBOARD: CheckAnswer = {
-  limits: {
-    ...LIMITS_A,
-    today_span: LIMIT_DASHBOARD_3_MONTHS,
-    line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates',
-  },
+  limits: { ...POLICY_A_LIMITS, line: POLICY_A_DASHBOARD_LINE },
   ranges: {
     ...RESOLVED,
-    'No filter': {
-      ...RESOLVED['No filter'],
-      failures: [
-        unboundedFailure(
-          'Choose a start and an end date. Time range limits are on.',
-        ),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-02-28T00:00:00',
-        ),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2024-10-01T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_13_MONTHS,
-          'Apr 30, 2024 (13 months ago)',
-          '2024-04-30T00:00:00',
-        ),
-      ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-10-01T00:00:00',
-        ),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-06-01T00:00:00',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-03-01T00:00:00',
-        ),
-      ],
-    },
+    ...POLICY_A_RANGES,
     '2025-01-01 : ': {
       ...RESOLVED['2025-01-01 : '],
       failures: [unboundedFailure('An end date is required.', 'end')],
@@ -1515,128 +1341,6 @@ const DASHBOARD_BACK_0D_FORWARD_0D_AT_2025_01_02_0100: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED_2025_01_02,
-    'Last day': {
-      ...RESOLVED_2025_01_02['Last day'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Last week': {
-      ...RESOLVED_2025_01_02['Last week'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Last month': {
-      ...RESOLVED_2025_01_02['Last month'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Last quarter': {
-      ...RESOLVED_2025_01_02['Last quarter'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED_2025_01_02['Last year'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'previous calendar week': {
-      ...RESOLVED_2025_01_02['previous calendar week'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'previous calendar month': {
-      ...RESOLVED_2025_01_02['previous calendar month'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'previous calendar quarter': {
-      ...RESOLVED_2025_01_02['previous calendar quarter'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED_2025_01_02['previous calendar year'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Current week': {
-      ...RESOLVED_2025_01_02['Current week'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-01-03T00:00:00',
-        ),
-      ],
-    },
-    'week to date': {
-      ...RESOLVED_2025_01_02['week to date'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Current month': {
-      ...RESOLVED_2025_01_02['Current month'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-01-03T00:00:00',
-        ),
-      ],
-    },
-    'month to date': {
-      ...RESOLVED_2025_01_02['month to date'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED_2025_01_02['Current quarter'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-01-03T00:00:00',
-        ),
-      ],
-    },
-    'quarter to date': {
-      ...RESOLVED_2025_01_02['quarter to date'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED_2025_01_02['Current year'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2025-01-03T00:00:00',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED_2025_01_02['year to date'],
-      failures: [
-        lookBackFailure(LIMIT_DASHBOARD_0_DAYS, 'today', '2025-01-02T00:00:00'),
-      ],
-    },
     '2025-01-01T00:00:00 : now': {
       ...RESOLVED_2025_01_02['2025-01-01T00:00:00 : now'],
       failures: [
@@ -1645,6 +1349,10 @@ const DASHBOARD_BACK_0D_FORWARD_0D_AT_2025_01_02_0100: CheckAnswer = {
     },
   },
 };
+
+const NO_VALID_RANGE = noValidRangeFailure(
+  'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
+);
 
 const DASHBOARD_BACK_0H_FORWARD_0H: CheckAnswer = {
   limits: {
@@ -1665,163 +1373,15 @@ const DASHBOARD_BACK_0H_FORWARD_0H: CheckAnswer = {
     ...RESOLVED,
     '2025-05-01T00:00:00 : 2025-05-31T00:00:00': {
       ...RESOLVED['2025-05-01T00:00:00 : 2025-05-31T00:00:00'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Last day': {
-      ...RESOLVED['Last day'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
+      failures: [NO_VALID_RANGE],
     },
     'Last week': {
       ...RESOLVED['Last week'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Last month': {
-      ...RESOLVED['Last month'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Last quarter': {
-      ...RESOLVED['Last quarter'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'previous calendar week': {
-      ...RESOLVED['previous calendar week'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'previous calendar month': {
-      ...RESOLVED['previous calendar month'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'previous calendar quarter': {
-      ...RESOLVED['previous calendar quarter'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Current day': {
-      ...RESOLVED['Current day'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Current week': {
-      ...RESOLVED['Current week'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'week to date': {
-      ...RESOLVED['week to date'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Current month': {
-      ...RESOLVED['Current month'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'month to date': {
-      ...RESOLVED['month to date'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'quarter to date': {
-      ...RESOLVED['quarter to date'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
+      failures: [NO_VALID_RANGE],
     },
     '2025-05-01 : 2025-05-31': {
       ...RESOLVED['2025-05-01 : 2025-05-31'],
-      failures: [
-        noValidRangeFailure(
-          'No time range fits the limits: the earliest start (now) is not before the latest end (now). Ask an editor or admin to fix the limits.',
-        ),
-      ],
+      failures: [NO_VALID_RANGE],
     },
   },
 };
@@ -1896,130 +1456,6 @@ const DASHBOARD_SPAN_1M_BACK_2M_FORWARD_0D_AT_2026_11_04: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED_2026_11_04,
-    'Last quarter': {
-      ...RESOLVED_2026_11_04['Last quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_1_MONTH, '3 months', '2026-10-04T00:00:00'),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED_2026_11_04['Last year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_1_MONTH,
-          '12 months',
-          '2026-10-04T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-      ],
-    },
-    'previous calendar quarter': {
-      ...RESOLVED_2026_11_04['previous calendar quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_1_MONTH, '3 months', '2026-09-01T00:00:00'),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED_2026_11_04['previous calendar year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_1_MONTH,
-          '12 months',
-          '2025-12-01T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-      ],
-    },
-    'Current week': {
-      ...RESOLVED_2026_11_04['Current week'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2026-11-05T00:00:00',
-        ),
-      ],
-    },
-    'Current month': {
-      ...RESOLVED_2026_11_04['Current month'],
-      failures: [
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2026-11-05T00:00:00',
-        ),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED_2026_11_04['Current quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_1_MONTH, '3 months', '2026-12-01T00:00:00'),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2026-11-05T00:00:00',
-        ),
-      ],
-    },
-    'quarter to date': {
-      ...RESOLVED_2026_11_04['quarter to date'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_1_MONTH, '2 months', '2026-10-05T00:00:00'),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED_2026_11_04['Current year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_1_MONTH,
-          '12 months',
-          '2026-12-01T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-        lookForwardFailure(
-          LIMIT_DASHBOARD_0_DAYS,
-          'today',
-          '2026-11-05T00:00:00',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED_2026_11_04['year to date'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_1_MONTH,
-          '11 months',
-          '2026-10-05T00:00:00',
-        ),
-        lookBackFailure(
-          LIMIT_DASHBOARD_2_MONTHS,
-          'Sep 4, 2026 (2 months ago)',
-          '2026-09-04T00:00:00',
-        ),
-      ],
-    },
     '2026-10-21T00:00:00 : 2026-10-14T00:00:00': { error: START_AFTER_END },
   },
 };
@@ -2118,46 +1554,6 @@ const DASHBOARD_SPAN_3M_BACK_2Y_FORWARD_2Y: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED,
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-02-28T00:00:00',
-        ),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2024-10-01T00:00:00',
-        ),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '12 months',
-          '2025-10-01T00:00:00',
-        ),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(
-          LIMIT_DASHBOARD_3_MONTHS,
-          '5 months',
-          '2025-03-01T00:00:00',
-        ),
-      ],
-    },
     '2025-05-01T00:00:00 : 2024-05-31T00:00:00': { error: START_AFTER_END },
     '2025-05-01T00:00:00 : 2026-05-31T00:00:00': {
       ...RESOLVED['2025-05-01T00:00:00 : 2026-05-31T00:00:00'],
@@ -2190,54 +1586,6 @@ const DASHBOARD_SPAN_60D: CheckAnswer = {
         spanFailure(LIMIT_DASHBOARD_60_DAYS, '75 days', '2025-01-16T00:00:00'),
       ],
     },
-    'Last quarter': {
-      ...RESOLVED['Last quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '92 days', '2025-04-01T00:00:00'),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '365 days', '2025-04-01T00:00:00'),
-      ],
-    },
-    'previous calendar quarter': {
-      ...RESOLVED['previous calendar quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '90 days', '2025-01-31T00:00:00'),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '366 days', '2024-11-02T00:00:00'),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '91 days', '2025-05-02T00:00:00'),
-      ],
-    },
-    'quarter to date': {
-      ...RESOLVED['quarter to date'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '61 days', '2025-04-02T00:00:00'),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '365 days', '2025-11-02T00:00:00'),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_60_DAYS, '151 days', '2025-04-02T00:00:00'),
-      ],
-    },
   },
 };
 
@@ -2253,48 +1601,12 @@ const DASHBOARD_SPAN_90D: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED,
-    'Last quarter': {
-      ...RESOLVED['Last quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '92 days', '2025-03-02T00:00:00'),
-      ],
-    },
-    'Last year': {
-      ...RESOLVED['Last year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '365 days', '2025-03-02T00:00:00'),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '366 days', '2024-10-03T00:00:00'),
-      ],
-    },
-    'Current quarter': {
-      ...RESOLVED['Current quarter'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '91 days', '2025-04-02T00:00:00'),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED['Current year'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '365 days', '2025-10-03T00:00:00'),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED['year to date'],
-      failures: [
-        spanFailure(LIMIT_DASHBOARD_90_DAYS, '151 days', '2025-03-03T00:00:00'),
-      ],
-    },
   },
 };
 
 const DATASET_A: CheckAnswer = {
   limits: {
-    ...LIMITS_A,
+    ...POLICY_A_LIMITS,
     today_span: LIMIT_DATASET_3_MONTHS,
     line: 'Limit on this dataset: up to 3 months, within the last 13 months, no future dates.',
   },
@@ -2365,7 +1677,7 @@ const DATASET_A: CheckAnswer = {
 
 const GLOBAL_A: CheckAnswer = {
   limits: {
-    ...LIMITS_A,
+    ...POLICY_A_LIMITS,
     today_span: LIMIT_GLOBAL_3_MONTHS,
     line: 'Admin limit: up to 3 months, within the last 13 months, no future dates.',
   },
@@ -2424,7 +1736,7 @@ const GLOBAL_A: CheckAnswer = {
 
 const GLOBAL_A_ON_DASHBOARD: CheckAnswer = {
   limits: {
-    ...LIMITS_A,
+    ...POLICY_A_LIMITS,
     today_span: LIMIT_GLOBAL_3_MONTHS,
     line: 'Limit on this dashboard: up to 3 months, within the last 13 months, no future dates',
   },
@@ -2515,30 +1827,6 @@ const GLOBAL_SPAN_3M_ON_DASHBOARD_AT_2025_11_04: CheckAnswer = {
   },
   ranges: {
     ...RESOLVED_2025_11_04,
-    'Last year': {
-      ...RESOLVED_2025_11_04['Last year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-08-04T00:00:00'),
-      ],
-    },
-    'previous calendar year': {
-      ...RESOLVED_2025_11_04['previous calendar year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2024-10-01T00:00:00'),
-      ],
-    },
-    'Current year': {
-      ...RESOLVED_2025_11_04['Current year'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '12 months', '2025-10-01T00:00:00'),
-      ],
-    },
-    'year to date': {
-      ...RESOLVED_2025_11_04['year to date'],
-      failures: [
-        spanFailure(LIMIT_GLOBAL_3_MONTHS, '11 months', '2025-08-05T00:00:00'),
-      ],
-    },
   },
 };
 

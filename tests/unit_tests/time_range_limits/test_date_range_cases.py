@@ -19,6 +19,17 @@ The time range limits cases the browser copy of the checks was held to: each
 gives the levels in level order (global, dataset, dashboard), the server's
 ``now`` and the resolved ``since``/``until``, all naive server wall-clock
 times, and the first rule the range breaks.
+
+Cases with the same rule and data as a test in
+``tests/unit_tests/utils/test_time_range_limits.py`` live only there:
+sub-day look-back slack (``test_sub_day_look_back_slack``), open ranges
+(``test_an_open_range_is_its_only_failure_on_the_field_that_is_open``,
+``test_validate_date_range_open_range*``), a policy no range fits
+(``test_an_impossible_policy_is_the_only_failure_even_for_an_open_range``), a
+start after the end (``test_every_failure_raises_on_a_start_after_the_end``),
+presets under a span of their own length
+(``test_presets_pass_a_span_of_their_own_length``) and day look-backs,
+zero included (``test_day_look_back_counts_from_the_start_of_today``).
 """
 
 from datetime import datetime
@@ -261,36 +272,6 @@ CASES = [
         "pass",
     ),
     case(
-        "sub-day 08:30:00",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (6, "PT1H")))],
-        "2025-05-31T08:30:00",
-        "2025-05-31T14:30:00",
-        "pass",
-    ),
-    case(
-        "sub-day 08:29:59",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (6, "PT1H")))],
-        "2025-05-31T08:29:59",
-        "2025-05-31T14:30:00",
-        "pass",
-    ),
-    case(
-        "sub-day 08:29:58",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (6, "PT1H")))],
-        "2025-05-31T08:29:58",
-        "2025-05-31T14:30:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (6, "PT1H"),
-            "Start can't be earlier than May 31, 2025 08:30 (6 hours ago).",
-        ),
-    ),
-    case(
         "tie 3 x 13 x P1M",
         "2025-05-31T14:30:00",
         [
@@ -381,97 +362,6 @@ CASES = [
             (1, "P1Y"),
             "Start can't be earlier than Feb 28, 2023 (1 year ago).",
         ),
-    ),
-    case(
-        "open end",
-        "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-05-01T00:00:00",
-        None,
-        Fail("UNBOUNDED_RANGE", None, None, None, "An end date is required."),
-    ),
-    case(
-        "open end + dashboard",
-        "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-05-01T00:00:00",
-        None,
-        Fail(
-            "UNBOUNDED_RANGE",
-            None,
-            None,
-            None,
-            "This chart requires a bounded time range. Ask a dashboard editor to add "
-            "or scope a time range filter.",
-        ),
-        dashboard_id=7,
-    ),
-    case(
-        "No filter",
-        "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        None,
-        None,
-        Fail(
-            "UNBOUNDED_RANGE",
-            None,
-            None,
-            None,
-            "Choose a start and an end date. Time range limits are on.",
-        ),
-    ),
-    case(
-        "NO_VALID closed",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (0, "PT1H"))), ("dashboard", P(None, None, (0, "PT1H")))],
-        "2025-05-31T10:00:00",
-        "2025-05-31T12:00:00",
-        Fail(
-            "NO_VALID_RANGE",
-            None,
-            None,
-            None,
-            "No time range fits the limits: the earliest start (now) is not before "
-            "the latest end (now). Ask an editor or admin to fix the limits.",
-        ),
-    ),
-    case(
-        "NO_VALID open end",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (0, "PT1H"))), ("dashboard", P(None, None, (0, "PT1H")))],
-        "2025-05-31T10:00:00",
-        None,
-        Fail(
-            "NO_VALID_RANGE",
-            None,
-            None,
-            None,
-            "No time range fits the limits: the earliest start (now) is not before "
-            "the latest end (now). Ask an editor or admin to fix the limits.",
-        ),
-    ),
-    case(
-        "NO_VALID No filter",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (0, "PT1H"))), ("dashboard", P(None, None, (0, "PT1H")))],
-        None,
-        None,
-        Fail(
-            "NO_VALID_RANGE",
-            None,
-            None,
-            None,
-            "No time range fits the limits: the earliest start (now) is not before "
-            "the latest end (now). Ask an editor or admin to fix the limits.",
-        ),
-    ),
-    case(
-        "start after end (resolved dates swapped)",
-        "2025-05-31T14:30:00",
-        [("global", P((3, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2025-05-02T00:00:00",
-        "2025-05-01T00:00:00",
-        "since_after_until",
     ),
     case(
         "no limits, No filter",
@@ -583,28 +473,6 @@ CASES = [
             "global",
             (1, "P1M"),
             "Range can't be longer than 1 month. This one is 2 months.",
-        ),
-    ),
-    case(
-        "zero look-back, start today passes",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (0, "P1D")))],
-        "2025-05-31T00:00:00",
-        "2025-05-31T14:00:00",
-        "pass",
-    ),
-    case(
-        "zero look-back, start yesterday fails",
-        "2025-05-31T14:30:00",
-        [("global", P(None, (0, "P1D")))],
-        "2025-05-30T00:00:00",
-        "2025-05-31T14:00:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (0, "P1D"),
-            "Start can't be earlier than today.",
         ),
     ),
     case(
@@ -980,88 +848,10 @@ CASES = [
         ),
     ),
     case(
-        "Last month on Mar 31, 1 month span passes",
-        "2026-03-31T10:00:00",
-        [("global", P((1, "P1M"), (13, "P1M"), (0, "P1D")))],
-        "2026-02-28T00:00:00",
-        "2026-03-31T00:00:00",
-        "pass",
-    ),
-    case(
-        "Last quarter on May 31, 1 quarter span passes",
-        "2026-05-31T10:00:00",
-        [("global", P((1, "P3M"), (13, "P1M"), (0, "P1D")))],
-        "2026-02-28T00:00:00",
-        "2026-05-31T00:00:00",
-        "pass",
-    ),
-    case(
-        "Last year on Feb 29, 1 year span passes",
-        "2028-02-29T10:00:00",
-        [("global", P((1, "P1Y"), (13, "P1M"), (0, "P1D")))],
-        "2027-02-28T00:00:00",
-        "2028-02-29T00:00:00",
-        "pass",
-    ),
-    case(
-        "7 days back, start exactly at now minus 7 days passes",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (7, "P1D"), (0, "P1D")))],
-        "2026-10-27T14:30:00",
-        "2026-11-03T14:30:00",
-        "pass",
-    ),
-    case(
-        "7 days back, start one second earlier passes",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (7, "P1D"), (0, "P1D")))],
-        "2026-10-27T14:29:59",
-        "2026-11-03T14:30:00",
-        "pass",
-    ),
-    case(
-        "7 days back, start one second before midnight 7 days ago fails",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (7, "P1D"), (0, "P1D")))],
-        "2026-10-26T23:59:59",
-        "2026-11-03T14:30:00",
-        Fail(
-            "MAX_LOOK_BACK_EXCEEDED",
-            "max_look_back",
-            "global",
-            (7, "P1D"),
-            "Start can't be earlier than Oct 27, 2026 (7 days ago).",
-        ),
-    ),
-    case(
-        "Last 7 days, 7 days back passes",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (7, "P1D"), (0, "P1D")))],
-        "2026-10-27T00:00:00",
-        "2026-11-03T00:00:00",
-        "pass",
-    ),
-    case(
         "Today, zero look-forward passes",
         "2026-11-03T14:30:00",
         [("global", P(None, (7, "P1D"), (0, "P1D")))],
         "2026-11-03T00:00:00",
-        "2026-11-04T00:00:00",
-        "pass",
-    ),
-    case(
-        "Today, zero look-back passes",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (0, "P1D"), (1, "P1D")))],
-        "2026-11-03T00:00:00",
-        "2026-11-04T00:00:00",
-        "pass",
-    ),
-    case(
-        "zero look-back, start at now passes",
-        "2026-11-03T14:30:00",
-        [("global", P(None, (0, "P1D"), (1, "P1D")))],
-        "2026-11-03T14:30:00",
         "2026-11-04T00:00:00",
         "pass",
     ),
