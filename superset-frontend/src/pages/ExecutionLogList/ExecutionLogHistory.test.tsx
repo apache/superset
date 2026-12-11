@@ -213,3 +213,22 @@ test('shows loading while execution logs are loading', () => {
 
   expect(screen.getByText('Loading')).toBeInTheDocument();
 });
+
+test('treats timestamps without a timezone as UTC', () => {
+  mockUseListViewResource.mockReturnValue({
+    state: {
+      loading: false,
+      resourceCollection: [
+        { start_dttm: '2026-01-01T10:00:00', value: '10' },
+      ] as unknown as LogObject[],
+      resourceCount: 1,
+    },
+    fetchData,
+  });
+
+  render(<ExecutionLogHistory />, { useRouter: true, useRedux: true });
+
+  expect(
+    JSON.parse(screen.getByTestId('history-chart').dataset.points ?? '[]'),
+  ).toEqual([[Date.parse('2026-01-01T10:00:00Z'), 10]]);
+});
