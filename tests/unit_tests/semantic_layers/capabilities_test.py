@@ -57,6 +57,7 @@ def test_only_supported_sdk_members_survive() -> None:
             SemanticViewFeature.GROUP_OTHERS,
             SemanticViewFeature.ADHOC_EXPRESSIONS_IN_ORDERBY,
             SemanticViewFeature.ROW_OFFSET,
+            SemanticViewFeature.FILTER_REACHABILITY,
         }
     )
     assert (

@@ -39,6 +39,12 @@ class SemanticViewFeature(enum.Enum):
     # Declaring it does not grant adhoc column expressions in the host.
     ADHOC_COLUMN_EXPRESSIONS = "ADHOC_COLUMN_EXPRESSIONS"
     ADHOC_EXPRESSIONS_IN_ORDERBY = "ADHOC_EXPRESSIONS_IN_ORDERBY"
+    # ``get_compatible_dimensions`` answers which dimensions the selected
+    # metrics can be filtered by. The host then skips a dashboard filter on a
+    # dimension outside that set, and reports it as not applied, instead of
+    # sending a query the provider would refuse. Leave it undeclared when the
+    # answer narrows choices for other reasons, such as drill-down members.
+    FILTER_REACHABILITY = "FILTER_REACHABILITY"
     GROUP_LIMIT = "GROUP_LIMIT"
     GROUP_OTHERS = "GROUP_OTHERS"
     # Non-negative row offsets with a positive finite limit. Providers retain
@@ -253,4 +259,11 @@ class SemanticView(ABC):
     ) -> set[Dimension]:
         """
         Return dimensions compatible with the selected metrics.
+
+        When the view declares ``SemanticViewFeature.FILTER_REACHABILITY``, the
+        host also calls this on chart queries that carry dashboard filters,
+        with the chart's metrics and an empty ``selected_dimensions``, and
+        skips dashboard filters on dimensions outside the answer. The answer
+        must then include every dimension the metrics can be grouped or
+        filtered by. An exception fails the chart query.
         """

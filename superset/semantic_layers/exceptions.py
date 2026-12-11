@@ -277,6 +277,21 @@ def discover_dimensions(
     return _discover(bind, lambda view: view.get_dimensions(), "get_dimensions", target)
 
 
+def discover_compatible_dimensions(
+    bind: Callable[[], ProviderView],
+    metrics: set[Metric],
+    target: DiscoveryTarget,
+) -> set[Dimension]:
+    """Read the dimensions the metrics reach, classifying any fault as a backend
+    error."""
+    return _discover(
+        bind,
+        lambda view: view.get_compatible_dimensions(metrics, set()),
+        "get_compatible_dimensions",
+        target,
+    )
+
+
 def _discover(
     bind: Callable[[], ProviderView],
     read: Callable[[ProviderView], ProviderResult],

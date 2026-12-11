@@ -84,12 +84,12 @@ from superset.semantic_layers.dimension_resolution import (
     resolve_dimensions,
 )
 from superset.semantic_layers.exceptions import (
+    discover_compatible_dimensions,
     discover_dimensions,
     discover_metrics,
     DiscoveryTarget,
     execute_semantic_query,
     normalize_provider_request_errors,
-    provider_code,
 )
 from superset.semantic_layers.members import members_by_key
 from superset.semantic_layers.ordering import with_default_order
@@ -531,8 +531,18 @@ def map_semantic_result_to_query_result(
             )
         )
     }
-    filter_columns: list[Column] = [filter_["col"] for filter_ in query_object.filter]
-    applied_dimensions: set[str] = dimension_names - unreachable_filter_columns
+    applied_filter_columns: list[Column] = []
+    rejected_filter_columns: list[Column] = []
+    for filter_ in query_object.filter:
+        column: Column = filter_["col"]
+        if (
+            isinstance(column, str)
+            and column in dimension_names
+            and not (filter_.get("isExtra") and column in unreachable_filter_columns)
+        ):
+            applied_filter_columns.append(column)
+        else:
+            rejected_filter_columns.append(column)
 
     return QueryResult(
         # Core data
@@ -547,16 +557,8 @@ def map_semantic_result_to_query_result(
         # Dashboard (isExtra) filters on columns the view lacks, or that the
         # query's metrics can't reach, are reported as rejected; chart-defined
         # ones on missing columns were refused during validation.
-        applied_filter_columns=[
-            column
-            for column in filter_columns
-            if isinstance(column, str) and column in applied_dimensions
-        ],
-        rejected_filter_columns=[
-            column
-            for column in filter_columns
-            if not isinstance(column, str) or column not in applied_dimensions
-        ],
+        applied_filter_columns=applied_filter_columns,
+        rejected_filter_columns=rejected_filter_columns,
         # Status - always success if we got here
         # (errors would raise exceptions before reaching this point)
         status=QueryStatus.SUCCESS,
@@ -616,32 +618,56 @@ def _unreachable_dashboard_filter_columns(
     on such a dimension can't constrain this chart, so, like one on a column
     the view lacks, it is skipped and reported instead of being sent to the
     provider, which would refuse the query. Reachability is the provider's own
-    answer from ``get_compatible_dimensions``; chart-defined filters are never
-    skipped, since dropping them would widen the chart's results.
+    answer from ``get_compatible_dimensions``, used only when the provider
+    declares ``FILTER_REACHABILITY``. Chart-defined filters are never skipped,
+    since dropping them would widen the chart's results, and neither are time
+    ranges, whose bounds also reach the query through the time axis.
     """
+    implementation: SemanticView = query_object.datasource.implementation
+    if SemanticViewFeature.FILTER_REACHABILITY not in supported_view_features(
+        implementation.features
+    ):
+        return frozenset()
     dimension_names: set[str] = {dimension.name for dimension in metadata.dimensions}
     candidates: set[str] = {
         filter_["col"]
         for filter_ in query_object.filter
         if filter_.get("isExtra")
+        and filter_.get("op") != FilterOperator.TEMPORAL_RANGE.value
         and isinstance(filter_["col"], str)
         and filter_["col"] in dimension_names
     }
     view_metrics: dict[str, Metric] = members_by_key(metadata.metrics)
+    # The series-limit subquery inherits these filters, so its ranking metric
+    # must reach them too.
     selected: set[Metric] = {
         view_metrics[name]
-        for name in query_object.metrics or []
+        for name in [*(query_object.metrics or []), query_object.series_limit_metric]
         if isinstance(name, str) and name in view_metrics
     }
     if not candidates or not selected:
         return frozenset()
-    with provider_code():
-        compatible: set[Dimension] = (
-            query_object.datasource.implementation.get_compatible_dimensions(
-                selected, set()
-            )
+    compatible: set[str] = {
+        dimension.name
+        for dimension in discover_compatible_dimensions(
+            lambda: implementation,
+            selected,
+            DiscoveryTarget.of(query_object.datasource),
         )
-    return frozenset(candidates - {dimension.name for dimension in compatible})
+    }
+    grouped: set[str] = {
+        _normalize_column(column, dimension_names) for column in query_object.columns
+    }
+    if not grouped <= compatible:
+        # The chart already groups by these, so an answer without them is not
+        # a reachability answer; skipping on it could hide applicable filters.
+        logger.warning(
+            "Semantic view %s compatibility answer omits the chart's own "
+            "dimensions; dashboard filters are sent unchanged",
+            query_object.datasource.id,
+        )
+        return frozenset()
+    return frozenset(candidates - compatible)
 
 
 def _map_query_object(
