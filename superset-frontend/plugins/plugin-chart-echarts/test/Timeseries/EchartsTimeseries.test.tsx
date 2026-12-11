@@ -429,10 +429,7 @@ test('rebases wrapped clamped points like plain tuples', () => {
     echartOptions: {
       series: [
         {
-          data: [
-            [0, 10],
-            { value: [2, 30], originalValue: 33.2 },
-          ],
+          data: [[0, 10], { value: [2, 30], originalValue: 33.2 }],
         },
       ],
     } as any,

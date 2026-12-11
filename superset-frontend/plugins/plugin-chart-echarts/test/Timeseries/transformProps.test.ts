@@ -4047,9 +4047,7 @@ describe('tooltip for metrics whose labels end in forecast suffixes', () => {
       } as Partial<EchartsTimeseriesFormData>,
       queriesData: [
         createTestQueryData(
-          createTestData([
-            { 'Series A': 5, 'Series B': 33.2, 'Series C': 10 },
-          ]),
+          createTestData([{ 'Series A': 5, 'Series B': 33.2, 'Series C': 10 }]),
         ),
       ],
     });
