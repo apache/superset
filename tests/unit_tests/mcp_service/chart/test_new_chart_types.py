@@ -685,8 +685,8 @@ class TestMapMixedTimeseriesConfig:
         )
         result = map_mixed_timeseries_config(config, dataset_id=1)
 
-        assert result["xAxisTitle"] == "Date"
-        assert result["yAxisTitle"] == "Revenue"
+        assert result["x_axis_title"] == "Date"
+        assert result["y_axis_title"] == "Revenue"
         assert result["y_axis_format"] == "$,.2f"
         assert result["logAxis"] is True
         assert result["yAxisTitleSecondary"] == "Orders"
