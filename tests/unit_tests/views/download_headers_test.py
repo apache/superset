@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from freezegun import freeze_time
 from superset.views.base import generate_download_headers
 
 
@@ -51,8 +52,9 @@ def test_generate_download_headers_non_ascii_only_falls_back_to_export() -> None
     }
 
 
+@freeze_time("2024-01-02 03:04:05")
 def test_generate_download_headers_default_timestamp() -> None:
     headers = generate_download_headers("csv")
-    disp = headers["Content-Disposition"]
-    assert disp.startswith('attachment; filename="')
-    assert disp.endswith('.csv"')
+    assert headers == {
+        "Content-Disposition": 'attachment; filename="20240102_030405.csv"'
+    }

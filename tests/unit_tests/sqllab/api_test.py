@@ -24,7 +24,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from flask import Flask
 from pytest_mock import MockerFixture
-
 from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -291,29 +290,20 @@ def test_format_sql_reports_a_render_time_template_error(
 
 
 def test_export_csv_non_ascii_query_name(
-    mocker: MockerFixture,
     app: SupersetApp,
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
 ) -> None:
     """Non-ASCII SQL Lab query names emit an ASCII fallback and RFC 5987 filename*."""
-    from superset.sqllab.api import SqlLabRestApi
+    mocker.patch.dict(app.config, {"REQUIRE_DOWNLOAD_REASON": False})
+    export_result = _export_result()
+    export_result["query"].name = "Résumé"
+    command_cls = mocker.patch("superset.sqllab.api.SqlResultExportCommand")
+    command_cls.return_value.run.return_value = export_result
 
-    query = MagicMock()
-    query.name = "Résumé"
-    query.database.name = "main"
-    query.catalog = None
-    query.schema = "public"
-    query.sql = "SELECT 1"
-
-    mocker.patch("superset.sqllab.api.is_feature_enabled", return_value=False)
-    mocker.patch("superset.sqllab.api.check_download_reason")
-    mocker.patch(
-        "superset.sqllab.api.SqlResultExportCommand.run",
-        return_value={"query": query, "data": "a\n1\n", "count": 1},
-    )
-
-    with app.test_request_context():
-        response = SqlLabRestApi().export_csv("client_123")
-
+    response = client.get("/api/v1/sqllab/export/abc/")
+    assert response.status_code == 200
     assert response.headers["Content-Disposition"] == (
         "attachment; filename=\"Resume.csv\"; filename*=UTF-8''R%C3%A9sum%C3%A9.csv"
     )

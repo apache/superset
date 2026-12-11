@@ -70,7 +70,6 @@ from superset.models.core import Theme as ThemeModel
 from superset.reports.models import ReportRecipientType
 from superset.security import password_recovery
 from superset.superset_typing import FlaskResponse
-from superset.utils.file import sanitize_title
 from superset.themes.types import Theme, ThemeMode
 from superset.themes.utils import (
     enforce_theme_algorithm,
@@ -78,6 +77,7 @@ from superset.themes.utils import (
 )
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
+from superset.utils.file import sanitize_title
 from superset.utils.filters import get_dataset_access_filters
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
