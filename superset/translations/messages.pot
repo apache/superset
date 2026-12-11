@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-10 12:40-0500\n"
+"POT-Creation-Date: 2026-12-11 16:33-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -322,6 +322,10 @@ msgid "%s %s"
 msgstr ""
 
 #, python-format
+msgid "%s (%s → %s)"
+msgstr ""
+
+#, python-format
 msgid "%s (Bot installation required)"
 msgstr ""
 
@@ -347,6 +351,10 @@ msgstr ""
 
 #, python-format
 msgid "%s (missing)"
+msgstr ""
+
+#, python-format
+msgid "%s (now temporal)"
 msgstr ""
 
 #, python-format
@@ -1674,6 +1682,10 @@ msgid_plural "Added to %s dashboards"
 msgstr[0] ""
 msgstr[1] ""
 
+#, python-format
+msgid "Added: %s"
+msgstr ""
+
 msgid "Additional Parameters"
 msgstr ""
 
@@ -2536,6 +2548,9 @@ msgid "Apply filters"
 msgstr ""
 
 msgid "Apply metrics on"
+msgstr ""
+
+msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
@@ -3496,6 +3511,10 @@ msgstr ""
 
 #, python-format
 msgid "Changed time range to '%s'"
+msgstr ""
+
+#, python-format
+msgid "Changed: %s"
 msgstr ""
 
 msgid "Changes saved."
@@ -12483,6 +12502,10 @@ msgstr ""
 msgid "Removed filter on '%s'"
 msgstr ""
 
+#, python-format
+msgid "Removed: %s"
+msgstr ""
+
 msgid "Rename tab"
 msgstr ""
 
@@ -12871,6 +12894,9 @@ msgid "Reverse Lat & Long"
 msgstr ""
 
 msgid "Reverse lat/long "
+msgstr ""
+
+msgid "Review the changes from the source before applying them"
 msgstr ""
 
 msgid "Revoke"
@@ -15783,6 +15809,14 @@ msgid "The datasource is too large to query."
 msgstr ""
 
 msgid "The default catalog that should be used for the connection."
+msgstr ""
+
+#, python-format
+msgid "The default datetime column \"%s\" is not a column of this dataset. Choose another default datetime column."
+msgstr ""
+
+#, python-format
+msgid "The default datetime column \"%s\" will be removed. Choose another default datetime column."
 msgstr ""
 
 msgid "The default schema that should be used for the connection."
@@ -20364,6 +20398,9 @@ msgstr ""
 msgid "month"
 msgstr ""
 
+msgid "month to date"
+msgstr ""
+
 #, python-brace-format
 msgid "more than {max} {name}"
 msgstr ""
@@ -20498,6 +20535,9 @@ msgid "provide authorization"
 msgstr ""
 
 msgid "quarter"
+msgstr ""
+
+msgid "quarter to date"
 msgstr ""
 
 msgid "queries"
@@ -20749,6 +20789,9 @@ msgstr ""
 msgid "week starting Sunday"
 msgstr ""
 
+msgid "week to date"
+msgstr ""
+
 msgid "working timeout"
 msgstr ""
 
@@ -20765,6 +20808,9 @@ msgid "y: values are normalized within each row"
 msgstr ""
 
 msgid "year"
+msgstr ""
+
+msgid "year to date"
 msgstr ""
 
 msgid "you do not have permission to edit this dashboard."
