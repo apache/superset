@@ -255,7 +255,9 @@ class VersioningFlaskPlugin(FlaskPlugin):
 
 class SkipUnmodifiedPlugin(Plugin):
     """Skip creating version rows for UPDATE operations whose post-flush
-    column values are byte-identical to the previous live version row.
+    column values leave nothing the change log would record against the
+    previous live version row (and, for columns in ``_COLUMN_COMPARATORS``,
+    against the live pre-flush row).
 
     Continuum creates a version row for every entity in ``session.dirty``,
     including saves where the SQLAlchemy ORM marked a column dirty (because
@@ -328,8 +330,8 @@ class SkipUnmodifiedPlugin(Plugin):
         3. Compare post-flush column values against the previous live
            version row's stored values. Catches the case where SQLAlchemy
            sees a column as dirty (e.g. ``set_dash_metadata`` re-serialised
-           ``json_metadata`` to a different byte sequence) but the
-           resulting parsed content matches the prior version.
+           ``json_metadata`` to a different byte sequence) but the change
+           log would record nothing against the prior version.
         """
         if _has_dirty_versioned_children(target, session, uow):
             return False
