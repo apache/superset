@@ -222,10 +222,17 @@ function CanvasContent({ id }: { id: number }) {
   // The metadata resource has no refetch; a rename shows what was saved.
   const [renamed, setRenamed] = useState<{ id: number; title: string }>();
   const title = renamed?.id === id ? renamed.title : metadata.result?.title;
+  // The title input keeps what was typed; remounting it shows the saved title
+  // again when a rename is refused or fails.
+  const [titleInput, setTitleInput] = useState(0);
   const rename = useCallback(
     async (next: string) => {
       const trimmed = next.trim();
-      if (!trimmed || trimmed === title) return;
+      if (trimmed === title) return;
+      if (!trimmed) {
+        setTitleInput(key => key + 1);
+        return;
+      }
       try {
         await SupersetClient.put({
           endpoint: `/api/v1/canvas/${id}`,
@@ -237,6 +244,7 @@ function CanvasContent({ id }: { id: number }) {
         addDangerToast(
           t('The canvas could not be renamed: %s', error || t('Unknown error')),
         );
+        setTitleInput(key => key + 1);
       }
     },
     [addDangerToast, id, title],
@@ -361,7 +369,9 @@ function CanvasContent({ id }: { id: number }) {
                 )}
                 {editing ? (
                   <DynamicEditableTitle
+                    key={titleInput}
                     title={title ?? ''}
+                    maxLength={500}
                     placeholder={t('Untitled canvas')}
                     label={t('Canvas title')}
                     canEdit
