@@ -703,7 +703,11 @@ export function NumberControl(props: ControlProps) {
         }
         min={schema.minimum}
         max={schema.maximum}
-        precision={schema.type === 'integer' ? 0 : undefined}
+        precision={
+          ([] as unknown[]).concat(schema.type).includes('integer')
+            ? 0
+            : undefined
+        }
         placeholder={exampleOf(schema) || undefined}
         suffix={unit ? unitLabel(unit) : undefined}
         disabled={!props.enabled}

@@ -460,15 +460,37 @@ test('bounded numbers use an input with a unit instead of a slider', async () =>
   );
 });
 
-test('an untouched number shows its schema default', () => {
-  renderForm({
+test('an untouched number displays its default without adding configuration', async () => {
+  const { onChange } = renderForm({
     type: 'object',
     properties: {
       timeout: { type: 'integer', title: 'Timeout', default: 30 },
     },
   } as JsonSchema);
   expect(screen.getByRole('spinbutton', { name: 'Timeout' })).toHaveValue('30');
+  await waitFor(() => expect(onChange.mock.calls.at(-1)[0].data).toEqual({}));
 });
+
+test.each([
+  { type: 'integer' },
+  { type: ['integer', 'null'] },
+] satisfies JsonSchema[])(
+  'integer input rounds fractions for %j',
+  async integerSchema => {
+    const { onChange } = renderForm({
+      type: 'object',
+      properties: { limit: { ...integerSchema, title: 'Limit' } },
+    });
+    const input = screen.getByRole('spinbutton', { name: 'Limit' });
+    await userEvent.type(input, '2.5');
+    await userEvent.tab();
+    expect(input).toHaveValue('3');
+    await waitFor(() => {
+      expect(onChange.mock.calls.at(-1)[0].data).toEqual({ limit: 3 });
+      expect(onChange.mock.calls.at(-1)[0].errors).toEqual([]);
+    });
+  },
+);
 
 test.each([undefined, 45])(
   'replacing a number with initial value %s does not reinsert its default',
