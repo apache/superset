@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -3808,3 +3808,94 @@ def test_multilayer_child_uses_validated_parent_dashboard(
         run.assert_not_called()
     else:
         run.assert_called_once()
+
+
+# Interval annotation layers that inherit the host chart's range
+
+HOST_WINDOW = "2026-01-01 : 2026-02-01"
+INTERVAL_LAYER = {
+    "annotationType": "INTERVAL",
+    "timeColumn": "ds",
+    "intervalEndColumn": "other_ts",
+    "overrides": {"time_range": None},
+}
+
+
+def interval_layer_context() -> Any:
+    """A source chart run by a default Interval layer over the host's range."""
+    from superset.common.query_context_processor import _apply_annotation_overrides
+
+    context = make_context([{"filters": [tr("No filter")], "metrics": ["count"]}])
+    host = SimpleNamespace(time_range=HOST_WINDOW, filter=[], columns=[], extras={})
+    _apply_annotation_overrides(context, INTERVAL_LAYER, cast(Any, host))
+    return context
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_interval_annotation_overlap_is_judged_as_the_host_window(
+    mocker: MockerFixture, dataset: Any
+) -> None:
+    set_limits(mocker, policy(max_span=(31, "P1D")))
+    context = interval_layer_context()
+
+    assert sql_column_ranges(dataset, context.queries[0].to_dict()) == [
+        ("ds", None, datetime(2026, 2, 1)),
+        ("other_ts", datetime(2026, 1, 1), None),
+    ]
+    assert ranges_of(context) == [(datetime(2026, 1, 1), datetime(2026, 2, 1), None)]
+    check(context)
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+def test_interval_annotation_overlap_breaking_a_limit_is_refused(
+    mocker: MockerFixture, dataset: Any
+) -> None:
+    set_limits(mocker, policy(max_span=(7, "P1D")))
+    plain = make_context([{"filters": [tr(HOST_WINDOW)], "metrics": ["count"]}])
+    with pytest.raises(TimeRangeLimitError) as expected:
+        check(plain)
+
+    with pytest.raises(TimeRangeLimitError) as excinfo:
+        check(interval_layer_context())
+
+    assert excinfo.value.error.extra["reason_code"] == "MAX_SPAN_EXCEEDED"
+    assert excinfo.value.error.message == expected.value.error.message
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    "marked, filters",
+    [
+        (("ds", "other_ts"), [tr(" : 2026-02-01 00:00:00")]),
+        (
+            None,
+            [tr(" : 2026-02-01 00:00:00"), tr("2026-01-01 00:00:00 : ", "other_ts")],
+        ),
+        (
+            ("other_ts", "ds"),
+            [tr(" : 2026-02-01 00:00:00"), tr("2026-01-01 00:00:00 : ", "other_ts")],
+        ),
+        (
+            ("ds", "other_ts"),
+            [tr(" : 2026-03-01 00:00:00"), tr("2026-01-01 00:00:00 : ", "other_ts")],
+        ),
+    ],
+)
+def test_one_sided_annotation_ranges_stay_unbounded(
+    mocker: MockerFixture,
+    dataset: Any,
+    marked: tuple[str, str] | None,
+    filters: list[dict[str, Any]],
+) -> None:
+    from superset.time_range_limits.enforcement import mark_interval_overlap
+
+    set_limits(mocker, policy(max_span=(90, "P1D")))
+    context = make_context([{"filters": filters, "metrics": ["count"]}])
+    context.queries[0].time_range = HOST_WINDOW
+    if marked:
+        mark_interval_overlap(context.queries[0], *marked)
+
+    assert reason_of(context) == "UNBOUNDED_RANGE"

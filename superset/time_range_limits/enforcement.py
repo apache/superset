@@ -321,16 +321,14 @@ def get_sourced_query_ranges(
     filters = _bounding_filters(datasource, query_filters, is_timeseries, dttm_col)
     positions = {id(flt): index for index, flt in enumerate(query_filters)}
     kind = "time_range" if from_time_range else "adhoc_filter"
-    for column, flt in filters:
-        origins: tuple[Origin, ...] = ((kind, positions.get(id(flt))), *shifted)
-        value = flt.get("val")
-        if isinstance(value, str):
-            since, until = _filter_range(value, query)
-            ranges.append(
-                (column, *_with_grain(flt.get("grain"), since, until), None, origins)
-            )
-        else:
-            ranges.append((column, None, None, None, origins))
+    ranges.extend(
+        _filter_ranges(
+            query_object,
+            query,
+            filters,
+            lambda flt: ((kind, positions.get(id(flt))), *shifted),
+        )
+    )
 
     ranking_ranges = _inline_series_ranges(datasource, query, is_timeseries, ranges)
 
@@ -345,6 +343,89 @@ def get_sourced_query_ranges(
             for _column, since, until, offset, origins in ranges
         ] + ranking_ranges
     return [*_combine(ranges), *ranking_ranges]
+
+
+def _filter_ranges(
+    query_object: QueryObject,
+    query: Mapping[str, Any],
+    filters: list[tuple[str, dict[str, Any]]],
+    origins_of: Callable[[dict[str, Any]], tuple[Origin, ...]],
+) -> list[ColumnRange]:
+    """
+    The range of each bounding filter, on its column. The pair an Interval
+    annotation layer's overlap wrote gives one range, ``[since, until)`` on the
+    start column, see ``_interval_overlap_pair``.
+    """
+    overlap = _interval_overlap_pair(query_object, filters)
+    ranges: list[ColumnRange] = []
+    for column, flt in filters:
+        value = flt.get("val")
+        if overlap and flt is overlap[1]:
+            continue
+        if overlap and flt is overlap[0]:
+            since, _open = _filter_range(overlap[1]["val"], query)
+            _open, until = _filter_range(flt["val"], query)
+            origins = (*origins_of(flt), *origins_of(overlap[1]))
+            ranges.append((column, since, until, None, tuple(dict.fromkeys(origins))))
+        elif isinstance(value, str):
+            since, until = _filter_range(value, query)
+            ranges.append(
+                (
+                    column,
+                    *_with_grain(flt.get("grain"), since, until),
+                    None,
+                    origins_of(flt),
+                )
+            )
+        else:
+            ranges.append((column, None, None, None, origins_of(flt)))
+    return ranges
+
+
+_INTERVAL_OVERLAP = "_time_range_limits_interval_overlap"
+
+
+def mark_interval_overlap(
+    query_object: QueryObject, start_column: str, end_column: str
+) -> None:
+    """
+    Mark ``query_object`` as filtered on overlap with its ``time_range``:
+    ``start_column < until`` and ``end_column >= since``. The limits read that
+    pair as the window ``[since, until)``, see ``_interval_overlap_pair``.
+    """
+    setattr(query_object, _INTERVAL_OVERLAP, (start_column, end_column))
+
+
+def _interval_overlap_pair(
+    query_object: QueryObject, filters: list[tuple[str, dict[str, Any]]]
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """
+    The ``(start, end)`` filters of a query marked by ``mark_interval_overlap``,
+    when they are exactly the pair the overlap writes from the query's
+    ``time_range``: the only filter on each column, ``" : <until>"`` on the start
+    column and ``"<since> : "`` on the end column. ``None`` otherwise, so a
+    one-sided range stays open.
+    """
+    marked = getattr(query_object, _INTERVAL_OVERLAP, None)
+    if not marked or not query_object.time_range:
+        return None
+    since, until = get_since_until_from_time_range(
+        query_object.time_range, extras=query_object.extras
+    )
+    if since is None or until is None:
+        return None
+    start_column, end_column = marked
+    start = [flt for column, flt in filters if column == start_column]
+    end = [flt for column, flt in filters if column == end_column]
+    if (
+        len(start) == 1
+        and len(end) == 1
+        and start[0] is not end[0]
+        and start[0].get("val") == f" : {until}"
+        and end[0].get("val") == f"{since} : "
+    ):
+        return start[0], end[0]
+    return None
 
 
 def _inline_series_ranges(
