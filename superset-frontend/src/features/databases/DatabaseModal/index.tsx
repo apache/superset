@@ -2551,7 +2551,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = ({
             ) : (
               <>
                 <ModalHeader
-                  isLoading={isLoading}
+                  isLoading={false}
                   isEditMode={isEditMode}
                   useSqlAlchemyForm={useSqlAlchemyForm}
                   hasConnectedDb={hasConnectedDb}

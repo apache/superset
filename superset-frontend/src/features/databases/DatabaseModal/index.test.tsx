@@ -884,6 +884,51 @@ const connectPostgres = async (name: string, host: string) => {
   await userEvent.click(connect);
 };
 
+test('step 2 header and setup guide stay visible while connecting', async () => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  let releaseRequest: () => void = () => {};
+  const requestReady = new Promise<void>(resolve => {
+    releaseRequest = resolve;
+  });
+  fetchMock.modifyRoute('database-connect', {
+    response: async () => {
+      await requestReady;
+      return {
+        id: 77,
+        result: {
+          id: 77,
+          database_name: 'Pending connection',
+          backend: 'postgresql',
+          configuration_method: ConfigurationMethod.DynamicForm,
+        },
+      };
+    },
+  });
+  try {
+    setup();
+    await connectPostgres('Pending connection', 'pending.example');
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(DATABASE_CONNECT_ENDPOINT),
+      ).toHaveLength(1),
+    );
+    expect(screen.getByText('Step 2 of 3')).toBeVisible();
+    expect(
+      screen.getByRole('link', {
+        name: 'Need help? Read the PostgreSQL setup guide',
+      }),
+    ).toBeVisible();
+  } finally {
+    await act(async () => {
+      releaseRequest();
+      await fetchMock.callHistory.flush(true);
+    });
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 /** Check that late writes cannot populate or close a subsequent create session. */
 const expectFreshCreateAfterLateWrite = async (
   operation: 'create' | 'update',
