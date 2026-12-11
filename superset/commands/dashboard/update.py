@@ -286,6 +286,8 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
                 return []
             current_metadata = json.loads(self._model.json_metadata or "{}")  # type: ignore
             new_metadata = json.loads(new_json_metadata)
+            if "native_filter_configuration" not in new_metadata:
+                return []
             current_filter_ids = {
                 f["id"]
                 for f in (current_metadata.get("native_filter_configuration") or [])
