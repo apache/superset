@@ -123,6 +123,8 @@ def test_check_answers_limits_and_every_failure_of_each_range(
             "label": "90 days",
         },
         "line_parts": "up to 90 days, within the last 13 months, no future dates",
+        "line": "Limit on this dashboard: up to 90 days, within the last 13 months, "
+        "no future dates",
     }
     draft, ok = result["ranges"]
     assert draft == {
@@ -190,13 +192,42 @@ def test_the_line_off_a_dashboard_names_the_level_and_binds_to_the_range_end(
         },
     )
 
-    mid, open_range = response.json["result"]["ranges"]
+    result = response.json["result"]
+    assert result["limits"]["line"] == "Admin limit: up to 90 days."
+    mid, open_range = result["ranges"]
     assert mid["line"] == "Admin limit: up to 3 months."
     assert open_range["until"] is None
     assert open_range["line"] == "Admin limit: up to 90 days."
     assert [failure["message"] for failure in open_range["failures"]] == [
         "An end date is required."
     ]
+
+
+@freeze_time(NOW)
+@with_feature_flags(**FLAG_ON)
+@pytest.mark.parametrize(
+    ("on_dashboard", "line"),
+    [
+        (False, "Time range limit: up to 90 days, within the last 13 months."),
+        (True, "Limit on this dashboard: up to 90 days, within the last 13 months"),
+    ],
+)
+def test_the_limits_line_for_a_range_with_no_end_names_every_level(
+    client: Any, allowed: list[tuple[str, str]], on_dashboard: bool, line: str
+) -> None:
+    response = post(
+        client,
+        {
+            "levels": [
+                {"source": "global", "policy": payload(back=rule(13, "P1M"))},
+                {"source": "dataset", "policy": payload(rule(90, "P1D"))},
+            ],
+            "ranges": [{"key": "a", "time_range": "2025-04-01 : 2025-05-31"}],
+            "on_dashboard": on_dashboard,
+        },
+    )
+
+    assert response.json["result"]["limits"]["line"] == line
 
 
 @with_feature_flags(**{FEATURE_FLAG: False})
@@ -349,6 +380,7 @@ def test_a_level_that_cannot_be_used_makes_the_limits_unavailable(
         "today_span": None,
         "use_last": None,
         "line_parts": "",
+        "line": "",
     }
     (answer,) = result["ranges"]
     assert answer["status"] == "ok"

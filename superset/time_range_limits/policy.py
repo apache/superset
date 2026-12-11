@@ -1899,10 +1899,11 @@ def check_time_ranges(
     """
     Check resolved time ranges against the levels a caller sends, at ``now``.
     Never reads the clock. ``limits`` gives the resolved limits with their
-    words; each range gets every failure, with its message, and the limit line
-    for its own end. ``limits.status`` is ``none`` when no level sets a rule
-    (an open range still fails) and ``unavailable`` when a level can't be
-    used, which checks no range.
+    words and the limit line for a range with no end yet; each range gets every
+    failure, with its message, and the limit line for its own end.
+    ``limits.status`` is ``none`` when no level sets a rule (an open range
+    still fails) and ``unavailable`` when a level can't be used, which checks
+    no range.
     """
     today = midnight(now)
     try:
@@ -1918,6 +1919,7 @@ def check_time_ranges(
         "today_span": None,
         "use_last": use_last(limits, today),
         "line_parts": describe_limit_parts(limits, None, today),
+        "line": describe_limits(limits, None, today, on_dashboard),
     }
     if (span := _binding_span(today, limits.max_span)) is not None:
         answer_limits["today_span"] = limit_payload(span[0])

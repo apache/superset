@@ -15731,6 +15731,10 @@
             ],
             "nullable": true
           },
+          "line": {
+            "description": "The limits in one line, with the span that binds a range ending today; empty when none is set.",
+            "type": "string"
+          },
           "line_parts": {
             "description": "The limits in words; empty when none is set.",
             "type": "string"

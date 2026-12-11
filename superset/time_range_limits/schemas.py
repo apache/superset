@@ -421,6 +421,12 @@ class TimeRangeCheckLimitsSchema(Schema):
     line_parts = fields.String(
         metadata={"description": "The limits in words; empty when none is set."}
     )
+    line = fields.String(
+        metadata={
+            "description": "The limits in one line, with the span that binds a "
+            "range ending today; empty when none is set."
+        }
+    )
 
 
 class TimeRangeCheckFailureSchema(Schema):
