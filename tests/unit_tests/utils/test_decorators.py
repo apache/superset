@@ -408,11 +408,10 @@ def test_transaction_nested_error_is_flushed_and_translated(
     """
     A nested `transaction` call must flush its own work immediately so an error
     it causes (eg. a unique-constraint violation) is raised and translated by its
-    own `on_error` here, instead of surfacing later from an unrelated autoflush
-    with the outer transaction's session left dirty.
+    own `on_error` here, instead of surfacing later from an unrelated autoflush.
     """
     db = mocker.patch("superset.db")
-    db.session.flush.side_effect = ValueError("integrity error")
+    db.session.flush.side_effect = [None, ValueError("integrity error")]
 
     def on_error(ex: Exception) -> None:
         raise RuntimeError("translated") from ex
@@ -428,8 +427,82 @@ def test_transaction_nested_error_is_flushed_and_translated(
     with pytest.raises(RuntimeError, match="translated"):
         outer()
 
-    db.session.flush.assert_called_once()
-    # inner's own rollback (via its `except`), plus outer's rollback once the
-    # translated exception bubbles up to it.
-    assert db.session.rollback.call_count == 2
+    db.session.begin_nested.assert_called_once()
     db.session.commit.assert_not_called()
+
+
+def test_transaction_nested_failure_keeps_outer_writes(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """
+    With a real session: a nested unit that fails (and whose error the outer call
+    swallows) must only roll back to its own savepoint, so the outer unit's earlier
+    flushed writes are still committed.
+    """
+    from sqlalchemy import Column, create_engine, Integer, String
+    from sqlalchemy.orm import declarative_base, Session
+    from sqlalchemy.pool import StaticPool
+
+    Base = declarative_base()  # noqa: N806
+
+    class Row(Base):  # type: ignore[valid-type,misc]
+        __tablename__ = "rows"
+        id = Column(Integer, primary_key=True)
+        name = Column(String, unique=True)
+
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    Base.metadata.create_all(engine)
+    session = Session(engine)
+    mocker.patch("superset.db", session=session)
+
+    class SwallowedError(Exception):
+        pass
+
+    def on_error(ex: Exception) -> None:
+        raise SwallowedError() from ex
+
+    @decorators.transaction(on_error=on_error)
+    def nested() -> None:
+        session.add(Row(name="dup"))
+
+    @decorators.transaction()
+    def outer() -> None:
+        session.add(Row(name="dup"))
+        session.flush()
+        try:
+            nested()
+        except SwallowedError:
+            pass
+        session.add(Row(name="later"))
+
+    outer()
+
+    assert sorted(r.name for r in session.query(Row)) == ["dup", "later"]
+    session.close()
+
+
+def test_transaction_nested_caller_pending_error_not_translated(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An error from the caller's own pending state, hit when the nested unit starts,
+    must propagate as-is rather than being passed to the nested unit's `on_error`.
+    """
+    db = mocker.patch("superset.db")
+    db.session.flush.side_effect = ValueError("caller's own error")
+    on_error = Mock()
+
+    @decorators.transaction(on_error=on_error)
+    def inner() -> None:
+        pass
+
+    @decorators.transaction()
+    def outer() -> None:
+        inner()
+
+    with pytest.raises(ValueError, match="caller's own error"):
+        outer()
+
+    on_error.assert_not_called()
