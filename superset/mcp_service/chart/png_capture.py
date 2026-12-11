@@ -293,9 +293,17 @@ class _Admission:
                 "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS",
                 DEFAULT_RATE_LIMIT_WINDOW_SECONDS,
             )
-        except ValueError as ex:
+        except ValueError:
             return AdmissionDenied(
-                ChartError(error=str(ex), error_type="ConfigurationError")
+                ChartError(
+                    error=(
+                        "Invalid PNG preview admission configuration. Check "
+                        "MCP_PNG_PREVIEW_MAX_CONCURRENT, "
+                        "MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER and "
+                        "MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS."
+                    ),
+                    error_type="ConfigurationError",
+                )
             )
         with self._lock:
             self._forget_idle_users(now, window)

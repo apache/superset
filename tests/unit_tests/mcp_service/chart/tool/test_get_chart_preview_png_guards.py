@@ -1361,6 +1361,30 @@ async def test_invalid_admission_setting_is_configuration_error(
 
 
 @pytest.mark.asyncio
+async def test_admission_configuration_error_does_not_expose_exception_text(
+    png_preview_enabled: Any,
+) -> None:
+    """Admission errors expose fixed guidance, not the caught exception's text."""
+    g.user = SimpleNamespace(id=11)
+    with (
+        patch.object(
+            png_capture,
+            "max_concurrent_captures",
+            side_effect=ValueError("private configuration detail"),
+        ),
+        patch.object(png_capture, "get_executor") as executor,
+    ):
+        result = await module._generate_png_preview(104, request())
+    assert isinstance(result, ChartError)
+    assert result.error_type == "ConfigurationError"
+    assert "private configuration detail" not in result.error
+    assert "MCP_PNG_PREVIEW_MAX_CONCURRENT" in result.error
+    assert png_capture.admission._active == 0
+    assert not png_capture.admission._hits
+    executor.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_unexpected_render_failure_logs_stack_without_exception_values(
     png_preview_enabled: Any,
     caplog: pytest.LogCaptureFixture,
