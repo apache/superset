@@ -22,6 +22,8 @@ import { useCallback, useEffect } from 'react';
 import DateFilterControl from 'src/explore/components/controls/DateFilterControl';
 import { PluginFilterTimeProps } from './types';
 import { FilterPluginStyle } from '../common';
+import { useSelector } from 'react-redux';
+import { RootState } from 'src/dashboard/types';
 
 const TimeFilterStyles = styled(FilterPluginStyle)`
   display: flex;
@@ -88,6 +90,10 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
   );
   const DateFilterComponent = DateFilterControlExtension ?? DateFilterControl;
 
+  const customTimePresets = useSelector<RootState, string[] | undefined>(
+    state => state.dashboardInfo?.metadata?.custom_time_presets,
+  );
+
   const handleTimeRangeChange = useCallback(
     (timeRange?: string): void => {
       const isSet = timeRange && timeRange !== NO_TIME_RANGE;
@@ -132,6 +138,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
           }}
           isOverflowingFilterBar={isOverflowingFilterBar}
           displayFormat={props.formData.displayFormat}
+          customTimePresets={customTimePresets}
         />
       </ControlContainer>
     </TimeFilterStyles>
