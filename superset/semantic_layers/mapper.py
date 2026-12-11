@@ -636,8 +636,9 @@ def _unreachable_dashboard_filter_columns(
         and _is_skipped_dashboard_clause(filter_, dimension_names)
     }
     view_metrics: dict[str, Metric] = members_by_key(metadata.metrics)
-    # A series-limit subquery inherits these filters, so when one runs its
-    # ranking metric must reach them too.
+    # The query is also ordered by its sort metrics, and a series-limit
+    # subquery that runs inherits these filters, so those metrics must reach
+    # them too.
     ranking: list[object] = (
         [query_object.series_limit_metric]
         if query_object.series_limit > 0
@@ -647,7 +648,11 @@ def _unreachable_dashboard_filter_columns(
     )
     selected: set[Metric] = {
         view_metrics[name]
-        for name in [*(query_object.metrics or []), *ranking]
+        for name in [
+            *(query_object.metrics or []),
+            *ranking,
+            *(member for member, _ in query_object.orderby or []),
+        ]
         if isinstance(name, str) and name in view_metrics
     }
     if not candidates or not selected:
@@ -663,9 +668,10 @@ def _unreachable_dashboard_filter_columns(
     grouped: set[str] = {
         _normalize_column(column, dimension_names) for column in query_object.columns
     }
-    if not grouped <= compatible:
-        # The chart already groups by these, so an answer without them is not
-        # a reachability answer; skipping on it could hide applicable filters.
+    if not compatible or not grouped <= compatible:
+        # Metrics always reach something, and the chart already groups by these,
+        # so an empty answer or one without them is not a reachability answer;
+        # skipping on it could hide applicable filters.
         logger.warning(
             "Semantic view %s compatibility answer omits the chart's own "
             "dimensions; dashboard filters are sent unchanged",

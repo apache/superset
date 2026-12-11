@@ -37,7 +37,8 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   (`superset_core.semantic_layers.errors`).
 - `SemanticView` selection identity versioning (`selection_identity_version`,
   `validate_selection_version`), `preferred_temporal_dimension`,
-  `metadata_cache_token`, and the `ROW_OFFSET` feature. The
+  `metadata_cache_token`, and the `ROW_OFFSET` and `FILTER_REACHABILITY`
+  features. The
   `ADHOC_COLUMN_EXPRESSIONS` member is importable but reserved: declaring it
   grants no capability.
 - `StatementResult.truncated` in `superset_core.queries.types`.

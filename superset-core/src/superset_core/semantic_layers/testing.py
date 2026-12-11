@@ -379,6 +379,8 @@ class SemanticProviderConformance:
         """Exercise each representable advertised feature independently."""
         if feature == SemanticViewFeature.ADHOC_COLUMN_EXPRESSIONS:
             pytest.skip("ADHOC_COLUMN_EXPRESSIONS: no SDK query shape yet")
+        if feature == SemanticViewFeature.FILTER_REACHABILITY:
+            pytest.skip("FILTER_REACHABILITY: checked by test_filter_reachability")
         if feature not in semantic_view.features:
             pytest.skip(f"Provider does not advertise {feature.value}")
         query: SemanticQuery
@@ -405,6 +407,30 @@ class SemanticProviderConformance:
                 isinstance(member, AdhocExpression) for member, _ in query.order or []
             ), "ADHOC_EXPRESSIONS_IN_ORDERBY requires an AdhocExpression order key"
         _assert_result_equal(semantic_view.get_table(query).results, expected)
+
+    def test_filter_reachability(self, semantic_view: SemanticView) -> None:
+        """A declared reachability answer covers each metric's own dimensions.
+
+        The host skips dashboard filters on dimensions outside the answer, so
+        an empty answer, or one naming members the view lacks, would hide
+        filters the provider can apply.
+        """
+        if SemanticViewFeature.FILTER_REACHABILITY not in semantic_view.features:
+            pytest.skip("Provider does not advertise FILTER_REACHABILITY")
+        dimensions: set[str] = {
+            dimension.name for dimension in semantic_view.get_dimensions()
+        }
+        for metric in semantic_view.get_metrics():
+            reachable: set[str] = {
+                dimension.name
+                for dimension in semantic_view.get_compatible_dimensions(
+                    {metric}, set()
+                )
+            }
+            assert reachable, f"{metric.name}: empty reachability answer"
+            assert reachable <= dimensions, (
+                f"{metric.name}: reachability names unknown dimensions"
+            )
 
     def test_metadata_generation(
         self,

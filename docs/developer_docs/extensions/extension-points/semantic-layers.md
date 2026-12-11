@@ -401,6 +401,25 @@ reserved member. Existing unsupported expressions are not converted or saved
 automatically; choose a saved dimension instead. Ordinary SQL datasets retain
 their expression modes.
 
+## Dashboard filters a chart's metrics can't reach
+
+A view may declare `SemanticViewFeature.FILTER_REACHABILITY` when
+`get_compatible_dimensions` answers which dimensions the selected metrics can be
+filtered by. The host then calls it on chart queries that carry dashboard
+filters, with the chart's metrics, its sort metrics and, when a series limit
+runs, the ranking metric, and an empty set of selected dimensions. A dashboard
+filter on a dimension outside the answer is skipped and reported as not applied
+(the chart's **Incompatible filters** badge) instead of being sent in a query the
+provider would refuse.
+
+- Filters defined by the chart and dashboard time ranges are never skipped.
+- An empty answer, or one that omits a dimension the chart groups by, is not
+  treated as a reachability answer, so nothing is skipped.
+- An exception fails the chart query with the generic provider error.
+
+Leave the feature undeclared when the answer narrows choices for other reasons,
+such as drill-down members; dashboard filters are then sent unchanged.
+
 ## Server pagination
 
 A view may declare `SemanticViewFeature.ROW_OFFSET` when it supports
