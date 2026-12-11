@@ -3167,6 +3167,19 @@ class SankeyChartConfig(BaseChartConfig):
                 )
         return self
 
+    @model_validator(mode="after")
+    def record_implicit_metric_aggregate(self) -> "SankeyChartConfig":
+        """metric is a metric slot, so a bare column is summed (as in Bubble).
+
+        ``create_metric_object`` applies that default when it builds the
+        form_data. Recording it here keeps the aggregate-compatibility check
+        from skipping the ref, so SUM of a text column is rejected with a
+        clear message instead of failing in the database.
+        """
+        if not self.metric.is_metric:
+            self.metric = self.metric.model_copy(update={"aggregate": "SUM"})
+        return self
+
 
 class PivotTableChartConfig(BaseChartConfig):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)

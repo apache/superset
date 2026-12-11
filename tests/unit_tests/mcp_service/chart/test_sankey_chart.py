@@ -106,6 +106,77 @@ class TestSankeyChartConfigSchema:
                 metric={"name": "users", "aggregate": "SUM"},
             )
 
+    def test_sankey_bare_metric_records_sum(self) -> None:
+        """metric is a metric slot, so a bare column is summed (as in Bubble).
+
+        create_metric_object applies that default when it builds form_data.
+        Recording it here keeps the aggregate-compatibility check from
+        skipping the ref, so SUM of a text column is rejected up front
+        instead of failing in the database.
+        """
+        config = SankeyChartConfig(
+            chart_type="sankey_v2",
+            source={"name": "from_stage"},
+            target={"name": "to_stage"},
+            metric={"name": "users"},
+        )
+
+        assert config.metric.aggregate == "SUM"
+        assert config.metric.is_metric
+
+    def test_sankey_explicit_metric_aggregate_untouched(self) -> None:
+        config = SankeyChartConfig(
+            chart_type="sankey_v2",
+            source={"name": "from_stage"},
+            target={"name": "to_stage"},
+            metric={"name": "users", "aggregate": "AVG"},
+        )
+        assert config.metric.aggregate == "AVG"
+
+    def test_sankey_saved_metric_untouched(self) -> None:
+        config = SankeyChartConfig(
+            chart_type="sankey_v2",
+            source={"name": "from_stage"},
+            target={"name": "to_stage"},
+            metric={"name": "total_users", "saved_metric": True},
+        )
+        assert config.metric.saved_metric is True
+        assert config.metric.aggregate is None
+
+    def test_sankey_bare_metric_is_aggregate_checked(self) -> None:
+        """The recorded SUM must reach the dataset aggregate check."""
+        from superset.mcp_service.chart.plugins.sankey import SankeyChartPlugin
+        from superset.mcp_service.chart.validation.dataset_validator import (
+            DatasetValidator,
+        )
+        from superset.mcp_service.common.error_schemas import DatasetContext
+
+        context = DatasetContext(
+            id=1,
+            table_name="journeys",
+            schema=None,
+            database_name="database",
+            available_columns=[
+                {"name": "from_stage", "type": "VARCHAR", "is_numeric": False},
+                {"name": "to_stage", "type": "VARCHAR", "is_numeric": False},
+                {"name": "region", "type": "VARCHAR", "is_numeric": False},
+            ],
+            available_metrics=[],
+        )
+        config = SankeyChartConfig(
+            chart_type="sankey_v2",
+            source={"name": "from_stage"},
+            target={"name": "to_stage"},
+            metric={"name": "region"},
+        )
+
+        errors = DatasetValidator._validate_aggregations(
+            SankeyChartPlugin().extract_column_refs(config), context
+        )
+
+        assert errors, "SUM(region) on a VARCHAR column must be rejected"
+        assert errors[0].error_type == "invalid_aggregation"
+
     def test_chart_config_union_dispatches_sankey(self) -> None:
         config = TypeAdapter(ChartConfig).validate_python(
             {
