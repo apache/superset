@@ -263,27 +263,8 @@ def transaction(  # pylint: disable=redefined-outer-name
             from superset import db  # pylint: disable=import-outside-toplevel
 
             if getattr(g, "in_transaction", False):
-                # Already in an outer transaction: commit/rollback of the outer unit
-                # of work stays the outer call's responsibility. But flush this unit
-                # of work inside a SAVEPOINT so an error it causes (e.g. a
-                # unique-constraint violation) is raised here and translated by
-                # `on_error`, rather than surfacing much later as an opaque error
-                # from an unrelated autoflush. Only the savepoint is rolled back on
-                # failure, so the outer transaction's earlier writes survive.
-                #
-                # Flush the caller's pending state first, outside the savepoint, so
-                # an error that belongs to the caller isn't attributed to this unit.
-                db.session.flush()
-                try:
-                    with db.session.begin_nested():
-                        result = func(*args, **kwargs)
-                        db.session.flush()
-                    return result
-                except Exception as ex:
-                    if on_error:
-                        return on_error(ex)
-
-                    raise
+                # If already in a transaction, call the function directly
+                return func(*args, **kwargs)
 
             g.in_transaction = True
             try:

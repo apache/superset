@@ -25,6 +25,7 @@ from typing import Any
 import redis
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from superset import db
 from superset.commands.distributed_lock.base import (
     BaseDistributedLockCommand,
     get_default_lock_ttl,
@@ -120,26 +121,40 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
                 f"Redis lock failed: {ex}"
             ) from ex
 
-    @transaction(on_error=_kv_lock_on_error)
+    @transaction()
     def _acquire_kv(self) -> None:
         """Acquire lock using KeyValue table (database)."""
-        # Delete expired entries first to prevent stale locks from blocking
-        KeyValueDAO.delete_expired_entries(self.resource)
+        # Flush the caller's pending state first, outside the savepoint, so an
+        # error that belongs to the caller is not mistaken for a lock failure.
+        db.session.flush()
+        try:
+            # The savepoint scopes a failure to the lock write alone: only the
+            # lock's own changes are rolled back, so when this runs inside a
+            # larger transaction the caller's earlier writes survive, and the
+            # lock error is raised here rather than at some later autoflush.
+            with db.session.begin_nested():
+                # Delete expired entries first to prevent stale locks from
+                # blocking
+                KeyValueDAO.delete_expired_entries(self.resource)
 
-        # Create entry - unique constraint will raise if lock already exists.
-        # The value carries this acquisition's ownership token (see release).
-        KeyValueDAO.create_entry(
-            resource=KeyValueResource.LOCK,
-            value={"token": self.token},
-            codec=self.codec,
-            key=self.key,
-            # Naive local time: KeyValueEntry.is_expired() and
-            # delete_expired_entries compare against a naive datetime.now(), so
-            # a tz-aware UTC value would mis-expire the lock on any non-UTC
-            # server (throttle fails open, or a killed worker holds it for
-            # hours past the TTL).
-            expires_on=datetime.now() + timedelta(seconds=self.ttl_seconds),
-        )
+                # Create entry - unique constraint will raise if lock already
+                # exists. The value carries this acquisition's ownership token
+                # (see release).
+                KeyValueDAO.create_entry(
+                    resource=KeyValueResource.LOCK,
+                    value={"token": self.token},
+                    codec=self.codec,
+                    key=self.key,
+                    # Naive local time: KeyValueEntry.is_expired() and
+                    # delete_expired_entries compare against a naive
+                    # datetime.now(), so a tz-aware UTC value would mis-expire
+                    # the lock on any non-UTC server (throttle fails open, or a
+                    # killed worker holds it for hours past the TTL).
+                    expires_on=datetime.now() + timedelta(seconds=self.ttl_seconds),
+                )
+                db.session.flush()
+        except Exception as ex:  # pylint: disable=broad-except
+            _kv_lock_on_error(ex)
 
         logger.debug(
             "Acquired KV lock: namespace=%s key=%s (TTL=%ds)",
