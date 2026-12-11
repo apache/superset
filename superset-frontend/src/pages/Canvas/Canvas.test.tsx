@@ -102,7 +102,7 @@ test('shows the canvas title and an empty state', async () => {
 
   expect(await screen.findByText('Exec overview')).toBeInTheDocument();
   expect(screen.getByText('KPIs and trend')).toBeInTheDocument();
-  expect(screen.getByText('This canvas is empty')).toBeInTheDocument();
+  expect(screen.getByText('Your canvas is empty')).toBeInTheDocument();
   await waitFor(() =>
     expect(canvas.getActiveCanvas()).toStrictEqual({
       id: 7,
@@ -124,7 +124,7 @@ test('reloads the definition when this canvas changes', async () => {
   });
 
   render(<CanvasPage />, { useRedux: true, useRouter: true });
-  expect(await screen.findByText('This canvas is empty')).toBeInTheDocument();
+  expect(await screen.findByText('Your canvas is empty')).toBeInTheDocument();
 
   fetchMock.removeRoute(definitionEndpoint);
   fetchMock.get(definitionEndpoint, definition(['a'], 2), {
@@ -165,7 +165,7 @@ test('the edit button opens the draft on this canvas', async () => {
 
   render(<CanvasPage />, { useRedux: true, useRouter: true });
 
-  const edit = await screen.findByRole('button', { name: 'Edit canvas' });
+  const edit = await screen.findByTestId('canvas-edit');
   // On the title row: the body owns the toolbar, but the page says where it
   // goes, and a toolbar on a row of its own was not the design.
   expect(screen.getByRole('banner')).toContainElement(edit);
@@ -173,9 +173,7 @@ test('the edit button opens the draft on this canvas', async () => {
   fireEvent.click(edit);
 
   // The draft banner only renders once the page is showing a draft.
-  expect(
-    await screen.findByText('Draft. Only you can see these changes.'),
-  ).toBeInTheDocument();
+  expect(await screen.findByTestId('canvas-editing-tag')).toBeInTheDocument();
 
   const [draftCall] = fetchMock.callHistory
     .calls()
@@ -363,10 +361,8 @@ test.each(['Save', 'Discard'])(
       expect(screen.getByTestId('draft-chart')).toHaveTextContent('north'),
     );
     post.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit canvas' }));
-    expect(
-      await screen.findByText('Draft. Only you can see these changes.'),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('canvas-edit'));
+    expect(await screen.findByTestId('canvas-editing-tag')).toBeInTheDocument();
     expect(screen.getByTestId('draft-chart')).toHaveTextContent('north');
     await waitFor(() =>
       expect(screen.getByRole('button', { name: action })).toBeEnabled(),
@@ -374,7 +370,7 @@ test.each(['Save', 'Discard'])(
     fireEvent.click(screen.getByRole('button', { name: action }));
     await waitFor(() =>
       expect(
-        screen.queryByText('Draft. Only you can see these changes.'),
+        screen.queryByTestId('canvas-editing-tag'),
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByTestId('draft-chart')).toHaveTextContent('north');
@@ -502,7 +498,7 @@ test('a draft opened from the page is named once loaded, and no longer once left
   serveDrafts({ 'tok-a': [draftReply.promise] });
 
   const { unmount } = renderPage();
-  const edit = await screen.findByRole('button', { name: 'Edit canvas' });
+  const edit = await screen.findByTestId('canvas-edit');
   await waitFor(() =>
     expect(canvas.getActiveCanvas()).toStrictEqual(published(1)),
   );
@@ -553,13 +549,13 @@ test.each([
     500,
     'pending',
     pendingIn('tok-a', 2),
-    'Draft. Only you can see these changes.',
+    "You're editing. Only you can see changes until you save. You can also use MCP to make changes.",
   ],
   [
     404,
     'no longer named',
     draftUnnamed(2),
-    'This draft was published, discarded or expired elsewhere.',
+    'Your changes were saved, discarded or expired elsewhere.',
   ],
 ])(
   'a draft whose refresh answers %i is %s, its definition still shown',
@@ -594,7 +590,7 @@ test('a draft that fails to open is never named', async () => {
   renderPage();
 
   expect(
-    await screen.findByText('This draft is no longer available'),
+    await screen.findByText('These changes are no longer available'),
   ).toBeInTheDocument();
   expect(canvas.getActiveCanvas()).toBeUndefined();
 });
@@ -628,9 +624,7 @@ test('a draft of another canvas says nothing', async () => {
 
   renderPage();
 
-  expect(
-    await screen.findByText('Draft. Only you can see these changes.'),
-  ).toBeInTheDocument();
+  expect(await screen.findByTestId('canvas-editing-tag')).toBeInTheDocument();
   await settle();
   expect(canvas.getActiveCanvas()).toBeUndefined();
 });
@@ -721,6 +715,7 @@ test('previewing versions names the one on screen, and none once back', async ()
   );
 
   renderPage();
+  fireEvent.click(await screen.findByTestId('canvas-actions-trigger'));
   fireEvent.click(await screen.findByTestId('canvas-version-history-button'));
   // Newest first: the current version, then `v-1`, then `v-0`.
   const entries = await screen.findAllByTestId('canvas-version');

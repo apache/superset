@@ -32,6 +32,9 @@ are checked against it; the others keep their stored placement, so a
 tightened rule never blocks edits elsewhere. Props are validated where they
 were written (``props_nodes``), so a write can't introduce an error but
 never fails over props it didn't touch. Tree integrity is always checked.
+
+Grids named in ``tidy`` have their rows evened out and are compacted upward
+once resolved; see ``grid``. No other write compacts.
 """
 
 from __future__ import annotations
@@ -46,9 +49,13 @@ from superset_core.canvas.base import MAX_GRID_ROW, MAX_GRID_ROW_SPAN
 from superset_core.widgets import Widget
 
 from superset.canvas.definition.grid import (
+    compact,
+    compact_grid,
+    equalized,
     Rect,
     resolve_grid,
     span_errors,
+    SpanLimits,
     unpositioned,
 )
 from superset.canvas.definition.placements import (
@@ -126,8 +133,12 @@ class _Validator:
         resolver: WidgetResolver,
         strict_nodes: Iterable[str] | None,
         props_nodes: Iterable[str] | None,
+        tidy: Iterable[str] = (),
+        shrink: Iterable[str] = (),
     ) -> None:
         self.raw = raw
+        self.tidy = set(tidy)
+        self.shrink = set(shrink)
         self.widget_types = widget_types
         self.resolver = resolver
         self.strict = None if strict_nodes is None else set(strict_nodes)
@@ -358,8 +369,17 @@ class _Validator:
         return depth
 
     def _fit(self, doc: dict[str, Any], node_id: str, rows: int) -> None:
-        """Grow a container placed on its parent's grid to ``rows`` rows."""
+        """
+        Size a container placed on its parent's grid to ``rows`` rows: grown
+        whenever its content needs it, shrunk only when a write took content
+        out of it (``shrink``), so a container someone sized taller than what
+        is in it keeps that height until something leaves it.
+        """
         parent_id = self.parents.get(node_id, ROOT_ID)
+        if node_id in self.shrink and parent_id != ROOT_ID:
+            # Content taken out of it was taken out of what holds it too: a
+            # group in a group, or a tab, which its tabs container sizes.
+            self.shrink.add(parent_id)
         parent = self.node_types.get(parent_id)
         on_grid = parent_id == ROOT_ID or (
             parent is not None and parent.behavior.grid_columns is not None
@@ -371,8 +391,14 @@ class _Validator:
             # that narrows the container back and let it grow in the first
             # place (a write that only adds to a container never names its
             # layout).
-            if (layout.get("rowSpan") or 1) < rows:
+            current = layout.get("rowSpan") or 1
+            if current < rows:
                 layout["rowSpan"] = min(rows, MAX_GRID_ROW_SPAN)
+            elif rows and current > rows and node_id in self.shrink:
+                # Not below its type's minimum, which later writes enforce.
+                layout["rowSpan"] = max(
+                    rows, self.node_types[node_id].ui.min_row_span or 1
+                )
 
     def _resolve_children(
         self,
@@ -419,12 +445,61 @@ class _Validator:
 
         if columns is None or len(layouts) != len(children):
             return []
-        rects, stored = resolve_grid(layouts, columns)
+        rects, stored = self._settle(
+            parent_id, children, layouts, columns, tidy=not kept
+        )
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
             if child_id not in kept:
                 doc["nodes"][child_id]["layout"] = layout
         return rects
+
+    def _settle(
+        self,
+        parent_id: str,
+        children: list[str],
+        layouts: list[dict[str, Any]],
+        columns: int,
+        tidy: bool,
+    ) -> tuple[list[Rect], list[dict[str, Any]]]:
+        """Resolve a grid, tidying it if a write asked to."""
+        # Not a grid holding kept children (``tidy`` false): those resolve
+        # from a layout that is never stored, so tidying would not hold.
+        if not tidy or parent_id not in self.tidy:
+            return resolve_grid(layouts, columns)
+        return compact_grid(self._evened(children, layouts, columns), columns)
+
+    def _evened(
+        self, children: list[str], layouts: list[dict[str, Any]], columns: int
+    ) -> list[dict[str, Any]]:
+        """``layouts`` with each row's heights evened out; see ``equalized``."""
+        rects, _ = resolve_grid(layouts, columns)
+        limits = [
+            SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
+            if (widget := self.node_types.get(child)) is not None
+            else SpanLimits()
+            for child in children
+        ]
+        # Grown in place: a taller row pushes what is under it straight down,
+        # where ``resolve_grid`` would slide it sideways as it does a drop.
+        # Pushed down, a widget can start a row with others, so even out again
+        # until nothing changes: heights only grow, so this settles, and a
+        # second tidy then finds nothing to do.
+        grown = rects
+        for _ in range(len(rects) + 1):
+            evened = compact(
+                [
+                    Rect(rect.col, rect.row, rect.col_span, span)
+                    for rect, span in zip(grown, equalized(grown, limits), strict=True)
+                ]
+            )
+            if evened == grown:
+                break
+            grown = evened
+        return [
+            {**layout, "col": rect.col, "row": rect.row, "rowSpan": rect.row_span}
+            for layout, rect in zip(layouts, grown, strict=True)
+        ]
 
     def _check_rows(self, children: list[str], rects: list[Rect]) -> None:
         """Push-down can carry a widget past where any write may place one."""
@@ -470,12 +545,17 @@ def normalize_definition(
     resolver: WidgetResolver | None = None,
     strict_nodes: Iterable[str] | None = None,
     props_nodes: Iterable[str] | None = None,
+    tidy: Iterable[str] = (),
+    shrink: Iterable[str] = (),
 ) -> dict[str, Any]:
     """
     Validate ``raw`` and return the normalized canvas to store.
 
     ``strict_nodes`` limits the widget behavior checks to those placements, and
     ``props_nodes`` the props checks; ``None`` checks every placement.
+    ``tidy`` names the grids (``"root"`` or a container) to even out and
+    compact, and ``shrink`` the containers a write took content out of, which
+    shrink back to fit.
     Raises ``DefinitionValidationError`` listing every problem found, each
     with a JSON-pointer path into the canvas.
     """
@@ -485,4 +565,6 @@ def normalize_definition(
         resolver or get_widget_resolver(),
         strict_nodes,
         props_nodes,
+        tidy,
+        shrink,
     ).run()

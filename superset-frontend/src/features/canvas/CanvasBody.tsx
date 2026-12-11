@@ -22,7 +22,11 @@ import type { ScopeKind } from 'src/core/canvas/types';
 import { t } from '@apache-superset/core/translation';
 import { Alert } from '@apache-superset/core/components';
 import { Button, EmptyState } from '@superset-ui/core/components';
+import type { MenuItem } from '@superset-ui/core/components/Menu';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
+import { chat, useChat } from 'src/core';
+import { LOG_ACTIONS_CANVAS_CHAT_PANEL } from 'src/logger/LogUtils';
+import { useCanvasLogger } from './useCanvasLogger';
 import CanvasGrid, { EventValues, ScopeValues } from './CanvasGrid';
 import DraftBanner from './DraftBanner';
 import CanvasToolbar from './CanvasToolbar';
@@ -71,6 +75,8 @@ interface CanvasBodyProps {
    * lift all of that into the page, the page lends this a node in its header.
    */
   toolbarSlot?: HTMLElement | null;
+  /** The page's own entries for the header's `…` menu while viewing. */
+  menuItems?: MenuItem[];
   /**
    * What the page knows about the canvas, for telling extensions which one is
    * open. Left out while the page has nothing current to say.
@@ -112,9 +118,12 @@ export default function CanvasBody({
   onDraftClosed,
   isEmpty,
   toolbarSlot,
+  menuItems,
   active,
 }: CanvasBodyProps) {
   const layout = useCanvasLayout(canvasId, result, reload, draftToken);
+  const { chat: registeredChat } = useChat();
+  const log = useCanvasLogger(canvasId, { isDraft: Boolean(draftToken) });
   const { addDangerToast } = useToasts();
   // A write that doesn't land is said once, where the user is looking. A
   // notice above the canvas is off-screen on anything taller than the window,
@@ -201,6 +210,11 @@ export default function CanvasBody({
       history={history}
       actions={actions}
       starting={starting}
+      changes={layout.changes ?? result.changes}
+      empty={layout.empty ?? result.empty}
+      titles={result.titles}
+      menuItems={menuItems}
+      onTidy={layout.tidy}
     />
   );
   return (
@@ -215,7 +229,7 @@ export default function CanvasBody({
           showIcon
           closable={false}
           message={t(
-            'This draft was published, discarded or expired elsewhere.',
+            'Your changes were saved, discarded or expired elsewhere.',
           )}
           action={
             <Button
@@ -224,26 +238,29 @@ export default function CanvasBody({
               onClick={onDraftClosed}
               data-test="canvas-draft-gone-leave"
             >
-              {t('Show the published canvas')}
+              {t('Show the saved canvas')}
             </Button>
           }
         />
       )}
-      {draftToken && !draftGone && (
-        <DraftBanner
-          history={history}
-          actions={actions}
-          saving={layout.saving}
-          changes={layout.changes ?? result.changes}
-          empty={layout.empty ?? result.empty}
-          titles={result.titles}
-        />
-      )}
+      {draftToken && !draftGone && <DraftBanner />}
       {isEmpty ? (
         <EmptyState
           size="medium"
-          title={t('This canvas is empty')}
-          description={t('Ask the chat to add widgets to it.')}
+          image="empty-charts.svg"
+          title={t('Your canvas is empty')}
+          description={t('Tell the AI assistant what you want to see.')}
+          {...(registeredChat && {
+            buttonText: t('Open AI assistant'),
+            buttonAction: () => {
+              chat.setDisplayMode('panel');
+              chat.open();
+              log(LOG_ACTIONS_CANVAS_CHAT_PANEL, {
+                open: true,
+                trigger: 'empty_state',
+              });
+            },
+          })}
         />
       ) : (
         <CanvasGrid

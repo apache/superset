@@ -232,7 +232,7 @@ class MetricTile(Widget):
     behavior = QUERYING
     schema_version = BINDING_SCHEMA_VERSION
     migrators = BINDING_MIGRATORS
-    ui = WidgetUi(default_size=(6, 4))
+    ui = WidgetUi(default_size=(6, 3))
 
 
 @widget(

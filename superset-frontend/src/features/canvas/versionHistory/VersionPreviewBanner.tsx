@@ -110,7 +110,7 @@ export default function VersionPreviewBanner({
           <p>{t('The canvas will be restored to %s.', label)}</p>
           <p>
             {t(
-              'Restoring saves a new version, so no history is lost. Drafts started before the restore can no longer be published.',
+              'Restoring saves a new version, so no history is lost. Unsaved changes made before the restore can no longer be saved.',
             )}
           </p>
         </Modal>

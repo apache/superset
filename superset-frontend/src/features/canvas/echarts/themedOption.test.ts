@@ -31,6 +31,7 @@ const theme = {
   colorSplit: '#333',
   colorPrimary: '#20a7c9',
   fontFamily: 'Inter',
+  sizeUnit: 4,
 } as unknown as SupersetTheme;
 
 test('styles text and only the components the option uses', () => {
@@ -126,4 +127,78 @@ test('the option wins over theme defaults, and theme overrides win last', () => 
     fontFamily: 'Inter',
     fontSize: 14,
   });
+});
+
+test('a cartesian chart gets a tight grid, its labels flush with the title', () => {
+  const { grid } = themedOption(
+    { xAxis: { type: 'category' }, yAxis: {}, legend: { show: false } },
+    theme,
+    [],
+  );
+
+  expect(grid).toEqual({
+    top: 20,
+    right: 20,
+    bottom: 20,
+    left: 0,
+    outerBoundsMode: 'same',
+    outerBoundsContain: 'axisLabel',
+  });
+});
+
+test('the grid leaves room for a legend and a slider zoom', () => {
+  const { grid } = themedOption(
+    {
+      xAxis: {},
+      yAxis: {},
+      legend: { top: 0 },
+      dataZoom: [{ type: 'slider' }],
+    },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 40, bottom: 60 });
+});
+
+test('an unplaced legend gets its room at the bottom, where ECharts 6 draws it', () => {
+  const { grid } = themedOption({ xAxis: {}, yAxis: {} }, theme, []);
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend placed at the bottom gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {}, legend: { top: 'bottom', left: 'center' } },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 20, bottom: 60 });
+});
+
+test('a legend the theme places at the top gets its room there', () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {} },
+    { ...theme, echartsOptionsOverrides: { legend: { top: 0 } } },
+    [],
+  );
+
+  expect(grid).toMatchObject({ top: 40, bottom: 20 });
+});
+
+test("the option's own grid wins over the default", () => {
+  const { grid } = themedOption(
+    { xAxis: {}, yAxis: {}, grid: { left: 80 } },
+    theme,
+    [],
+  );
+
+  expect(grid).toMatchObject({ left: 80, right: 20 });
+});
+
+test('a chart without axes gets no grid', () => {
+  expect(
+    themedOption({ series: [{ type: 'pie' }] }, theme, []),
+  ).not.toHaveProperty('grid');
 });

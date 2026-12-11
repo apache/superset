@@ -63,6 +63,40 @@ const COMPONENTS: Record<string, (theme: SupersetTheme) => Option> = {
   visualMap: theme => ({ textStyle: { color: theme.colorTextSecondary } }),
 };
 
+const items = (value: unknown): Option[] =>
+  (Array.isArray(value) ? value : [value]).filter(isPlainObject) as Option[];
+
+/**
+ * A cartesian grid as tight as Superset's own ECharts charts, with axis
+ * labels kept inside it and flush with the card's title on the left. Room is
+ * left for a legend or a slider zoom where the option has one.
+ */
+const grid = (option: Option, theme: SupersetTheme): Option => {
+  const edge = theme.sizeUnit * 5;
+  // The defaults always add a legend, so one is drawn even when the option
+  // names none.
+  const legends = (
+    option.legend === undefined ? [{}] : items(option.legend)
+  ).filter(legend => legend.show !== false);
+  // ECharts 6 puts an unplaced legend at the bottom, and the chrome's
+  // "bottom" position sets `top: 'bottom'` rather than `bottom`.
+  const atBottom = (legend: Option) =>
+    legend.bottom !== undefined ||
+    legend.top === undefined ||
+    legend.top === 'bottom';
+  const legendAt = (side: 'top' | 'bottom') =>
+    legends.some(legend => (side === 'top') !== atBottom(legend));
+  const slider = items(option.dataZoom).some(zoom => zoom.type === 'slider');
+  return {
+    top: legendAt('top') ? edge * 2 : edge,
+    right: edge,
+    bottom: slider || legendAt('bottom') ? edge * 3 : edge,
+    left: 0,
+    outerBoundsMode: 'same',
+    outerBoundsContain: 'axisLabel',
+  };
+};
+
 // Arrays in a later source replace earlier ones; an object merged onto an
 // array applies to each item, as for Superset's own ECharts charts.
 const merge = (...sources: unknown[]): Option => {
@@ -198,7 +232,12 @@ export function themedOption(
   Object.entries(COMPONENTS).forEach(([key, style]) => {
     if (option[key] !== undefined) defaults[key] = style(theme);
   });
-  const themed = merge(defaults, option, theme.echartsOptionsOverrides ?? {});
+  const overrides = theme.echartsOptionsOverrides ?? {};
+  if (option.xAxis !== undefined || option.yAxis !== undefined) {
+    // Laid out around the legend as drawn, which the theme can place.
+    defaults.grid = grid(merge(option, overrides), theme);
+  }
+  const themed = merge(defaults, option, overrides);
   const { series } = themed;
   if (Array.isArray(series)) {
     themed.series = series.map(item => themedSeries(item, theme));

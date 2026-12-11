@@ -19,6 +19,8 @@
 import fs from 'fs';
 import path from 'path';
 import {
+  compactGrid,
+  dropIntoRow,
   fitContainers,
   fitPlacements,
   insertIndex,
@@ -30,7 +32,7 @@ import {
   type GridLayout,
   type GridTree,
 } from './resolveGrid';
-import type { GridPlacement } from './types';
+import type { GridPlacement, SpanConstraints } from './types';
 
 /**
  * These cases are generated from the server's `resolve_grid`, the authority
@@ -56,6 +58,8 @@ interface PreviewCase {
   layouts: Record<string, GridLayout>;
   moving: string;
   target: GridPlacement;
+  /** Span limits by node, as `layoutConstraints`. */
+  limits?: Record<string, SpanConstraints>;
   /** Reading order after the drop, which is what decides who yields. */
   order: string[];
   expected: Record<string, GridPlacement>;
@@ -77,9 +81,14 @@ interface SwapCase {
 // Read rather than imported: `tsconfig.json`'s `include` does not take
 // `.json` files into the program, and widening it for one test fixture would
 // pull every JSON under `src` in with it.
-const { cases, previewCases, swapCases } = JSON.parse(
+const { cases, compactCases, previewCases, swapCases } = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'gridCases.json'), 'utf8'),
-) as { cases: Case[]; previewCases: PreviewCase[]; swapCases: SwapCase[] };
+) as {
+  cases: Case[];
+  compactCases: Case[];
+  previewCases: PreviewCase[];
+  swapCases: SwapCase[];
+};
 
 test('the shared cases are present, so this file cannot pass vacuously', () => {
   expect(cases.length).toBeGreaterThan(5);
@@ -89,6 +98,19 @@ test.each(cases.map(c => [c.name, c] as const))(
   'matches the server: %s',
   (_name, testCase) => {
     expect(resolveGrid(testCase.layouts, testCase.columns)).toEqual(
+      testCase.expected,
+    );
+  },
+);
+
+test('the shared compaction cases are present too', () => {
+  expect(compactCases.length).toBeGreaterThan(3);
+});
+
+test.each(compactCases.map(c => [c.name, c] as const))(
+  'matches the server on compaction: %s',
+  (_name, testCase) => {
+    expect(compactGrid(testCase.layouts, testCase.columns)).toEqual(
       testCase.expected,
     );
   },
@@ -129,6 +151,7 @@ test.each(previewCases.map(c => [c.name, c] as const))(
       testCase.moving,
       testCase.target,
       testCase.columns,
+      testCase.limits,
     );
 
     expect(preview).toEqual(testCase.expected);
@@ -649,4 +672,43 @@ test('a container is measured at the height it is shown, not the one stored', ()
   expect(shown?.tab).toEqual({ col: 1, row: 1, colSpan: 24, rowSpan: 8 });
   // Its sibling keeps the height it was shown at rather than its stored one.
   expect(shown?.other).toEqual({ col: 1, row: 9, colSpan: 24, rowSpan: 5 });
+});
+
+test("a widget moved along its own row keeps the row's tallest height", () => {
+  const tall = { col: 1, row: 1, colSpan: 12, rowSpan: 6 };
+  const nudged = { ...tall, col: 2 };
+
+  expect(
+    dropIntoRow(
+      [{ col: 13, row: 1, colSpan: 8, rowSpan: 2 }],
+      tall,
+      nudged,
+      24,
+    ),
+  ).toBe(nudged);
+});
+
+test('a widget arriving from another grid grows to the height of its row', () => {
+  expect(
+    dropIntoRow(
+      [{ col: 1, row: 1, colSpan: 12, rowSpan: 6 }],
+      undefined,
+      { col: 13, row: 1, colSpan: 8, rowSpan: 2 },
+      24,
+      { maxRowSpan: 4 },
+    ).rowSpan,
+  ).toBe(4);
+});
+
+test('a widget dropped on top of one in the row keeps its own height', () => {
+  const siblings = [
+    { col: 1, row: 1, colSpan: 4, rowSpan: 6 },
+    { col: 9, row: 1, colSpan: 4, rowSpan: 6 },
+  ];
+  const ontoA = { col: 3, row: 1, colSpan: 4, rowSpan: 2 };
+
+  expect(dropIntoRow(siblings, undefined, ontoA, 12)).toBe(ontoA);
+  expect(
+    dropIntoRow(siblings, undefined, { ...ontoA, col: 5 }, 12).rowSpan,
+  ).toBe(6);
 });
