@@ -568,9 +568,11 @@ def import_dataset(
     names = set(config.get("rls_filters") or [])
     rls_filters = _find_rls_filters(config["table_name"], names)
     if rls_filters:
-        # Checked before ``_import_dataset`` as well as after it: a bundle that
-        # carries ``data`` can load the table into the target database outside
-        # the metadata transaction, where a later refusal cannot undo it.
+        # Checked before ``_import_dataset`` as well as after it: a dataset that
+        # carries ``data`` can load its table into the target database outside
+        # the metadata transaction, where a later refusal cannot undo it. This
+        # covers only this dataset: data an earlier dataset of the same bundle
+        # loaded stays loaded when a later one is refused.
         _rls_filters_to_link(
             rls_filters,
             names,
@@ -611,9 +613,10 @@ def _find_rls_filters(table_name: str, names: set[str]) -> list[RowLevelSecurity
         raise ImportRefusedError(
             message + "Create rules with these names before importing, or remove "
             "them from `rls_filters` in the dataset file. A rule needs a dataset "
-            "when it is created: if none of the bundle's datasets exist here "
-            "yet, create the rule with any dataset you can access, import the "
-            "bundle, then edit the rule to remove that dataset."
+            "when it is created, and its clause applies to that dataset right "
+            "away: if none of the bundle's datasets exist here yet, create the "
+            "rule with a placeholder virtual dataset (`SELECT 1` works), import "
+            "the bundle, then edit the rule to remove the placeholder."
         )
     return rls_filters
 
