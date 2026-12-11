@@ -366,7 +366,7 @@ def test_dashboard_time_range_is_never_skipped(
     semantic_view: tuple[SemanticView, MagicMock],
 ) -> None:
     """Time bounds also reach the query through the time axis, so a dashboard
-    time range keeps today's behavior rather than being reported not applied."""
+    time range is sent unchanged rather than reported not applied."""
     view, implementation = semantic_view
     query_object: ValidatedQueryObject = ValidatedQueryObject(
         datasource=view,
@@ -516,3 +516,44 @@ def test_inactive_ranking_metric_does_not_narrow_reachability(
 
     assert response.status_code == 200, response.json
     provider.get_compatible_dimensions.assert_called_once_with({TOTAL}, set())
+
+
+def test_reachability_includes_a_sort_metric_outside_the_chart_metrics(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """The query is also ordered by this metric, so it must reach the filters."""
+    response: TestResponse = client.post(
+        "/api/v1/chart/data",
+        json=_request(
+            [{"col": "region", "op": "IN", "val": ["East"], "isExtra": True}],
+            orderby=[["margin", False]],
+        ),
+    )
+
+    assert response.status_code == 200, response.json
+    provider.get_compatible_dimensions.assert_called_once_with({TOTAL, MARGIN}, set())
+
+
+def test_empty_answer_skips_nothing_on_a_chart_without_grouping(
+    client: FlaskClient,
+    full_api_access: None,
+    provider: MagicMock,
+) -> None:
+    """With no grouped dimension to check against, an empty answer is no answer."""
+    provider.get_compatible_dimensions.return_value = set()
+    provider.get_table.return_value = SemanticResult(
+        requests=[], results=pa.table({"total_amount": [7]})
+    )
+    payload: dict[str, Any] = _request(
+        [{"col": "location", "op": "IN", "val": ["Brooklyn"], "isExtra": True}]
+    )
+    payload["queries"][0]["columns"] = []
+
+    response: TestResponse = client.post("/api/v1/chart/data", json=payload)
+
+    assert response.status_code == 200, response.json
+    assert response.json is not None
+    assert response.json["result"][0]["rejected_filter_columns"] == []
+    assert _filtered_columns(_sent_query(provider).filters) == {"location"}
