@@ -27,6 +27,8 @@ import {
 } from '@superset-ui/core';
 // TODO: tests shouldn't depend on plugins
 import { sections } from '@superset-ui/chart-controls';
+import { getControlsState } from 'src/explore/store';
+import { controlPanel as timeTableControlPanel } from 'src/visualizations/TimeTable/config/controlPanel';
 import TableChartPlugin from '../../../plugins/plugin-chart-table/src';
 import { BigNumberTotalChartPlugin } from '../../../plugins/plugin-chart-echarts/src';
 import {
@@ -676,6 +678,52 @@ test('collects candlestick OHLC metrics into standardized controls', () => {
     'close_col',
     'high_col',
     'low_col',
+  ]);
+});
+
+test('switching a dataset Time-series Table to Table preserves its time filter', () => {
+  getChartControlPanelRegistry().registerValue(
+    VizType.TimeTable,
+    timeTableControlPanel,
+  );
+  getChartControlPanelRegistry().registerValue(
+    VizType.Table,
+    new TableChartPlugin().controlPanel,
+  );
+  const formData: QueryFormData = {
+    datasource: '30__table',
+    viz_type: VizType.TimeTable,
+    granularity_sqla: 'ds',
+    time_range: 'Last week',
+    metrics: ['count'],
+    adhoc_filters: [],
+  };
+  const datasource = {
+    type: 'table',
+    main_dttm_col: 'default_date',
+    columns: [
+      { column_name: 'default_date', is_dttm: true },
+      { column_name: 'ds', is_dttm: true },
+    ],
+    metrics: [{ metric_name: 'count', expression: 'count(*)' }],
+  };
+  const sourceState = { form_data: formData, datasource, controls: {} };
+  const { controlsState } = new StandardizedFormData(formData).transform(
+    VizType.Table,
+    {
+      ...sourceState,
+      controls: getControlsState(sourceState, formData),
+    },
+  );
+
+  expect(controlsState.adhoc_filters.value).toEqual([
+    expect.objectContaining({
+      clause: 'WHERE',
+      subject: 'ds',
+      operator: 'TEMPORAL_RANGE',
+      comparator: 'Last week',
+      expressionType: 'SIMPLE',
+    }),
   ]);
 });
 

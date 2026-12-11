@@ -296,7 +296,8 @@ export class StandardizedFormData {
       {
         ...exploreState,
         controls: rv.controlsState,
-        // keep the dashboard colour context, which is not a control
+        // Keep dashboard colour context and legacy time fields that the
+        // target's adhoc-filter initializer needs but may not have as controls.
         form_data: {
           ...Object.fromEntries(
             Object.entries(exploreState.form_data ?? {}).filter(([key]) =>
@@ -306,6 +307,8 @@ export class StandardizedFormData {
                 'shared_label_colors',
                 'map_label_colors',
                 'color_namespace',
+                'granularity_sqla',
+                'time_range',
               ].includes(key),
             ),
           ),
