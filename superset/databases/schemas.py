@@ -1052,7 +1052,9 @@ class TableMetadataOptionsResponse(TypedDict):
 
 
 class TableMetadataColumnsResponse(TypedDict, total=False):
-    keys: list[str]
+    keys: list[
+        TableMetadataPrimaryKeyResponse | TableMetadataForeignKeysIndexesResponse
+    ]
     longType: str
     name: str
     type: str

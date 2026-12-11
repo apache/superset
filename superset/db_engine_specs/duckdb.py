@@ -42,6 +42,10 @@ from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 if TYPE_CHECKING:
     from superset.models.core import Database
 
+# Saved connections may name the former duckdb-engine driver explicitly
+# (``duckdb+duckdb_engine://``); resolve that name to duckdb-sqlalchemy.
+sa.dialects.registry.register("duckdb.duckdb_engine", "duckdb_sqlalchemy", "Dialect")
+
 
 COLUMN_DOES_NOT_EXIST_REGEX = re.compile("no such column: (?P<column_name>.+)")
 DEFAULT_ACCESS_TOKEN_URL = (
@@ -199,7 +203,8 @@ class DuckDBParametersMixin:
 class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     engine = "duckdb"
     engine_name = "DuckDB"
-    default_driver = "duckdb_engine"
+    default_driver = "duckdb_sqlalchemy"
+    default_driver_aliases: tuple[str, ...] = ("duckdb_engine",)
 
     sqlalchemy_uri_placeholder = "duckdb:////path/to/duck.db"
     supports_multivalues_insert = True
@@ -228,12 +233,12 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["duckdb-engine"],
+        "pypi_packages": ["duckdb-sqlalchemy"],
         "connection_string": "duckdb:////path/to/duck.db",
         "drivers": [
             {
-                "name": "duckdb-engine",
-                "pypi_package": "duckdb-engine",
+                "name": "duckdb-sqlalchemy",
+                "pypi_package": "duckdb-sqlalchemy",
                 "connection_string": "duckdb:////path/to/duck.db",
                 "is_recommended": True,
             },
@@ -252,7 +257,7 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
                 ),
                 "logo": "motherduck.png",
                 "homepage_url": "https://motherduck.com/",
-                "pypi_packages": ["duckdb", "duckdb-engine"],
+                "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
                 "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
                 "parameters": {
                     "database": "MotherDuck database name",
@@ -426,7 +431,7 @@ class MotherDuckEngineSpec(DuckDBEngineSpec):
             DatabaseCategory.CLOUD_DATA_WAREHOUSES,
             DatabaseCategory.HOSTED_OPEN_SOURCE,
         ],
-        "pypi_packages": ["duckdb", "duckdb-engine"],
+        "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
         "connection_string": "duckdb:///md:{database}?motherduck_token={token}",
         "parameters": {
             "database": "MotherDuck database name",
@@ -435,8 +440,8 @@ class MotherDuckEngineSpec(DuckDBEngineSpec):
         "docs_url": "https://motherduck.com/docs/getting-started/",
         "drivers": [
             {
-                "name": "duckdb-engine",
-                "pypi_package": "duckdb-engine",
+                "name": "duckdb-sqlalchemy",
+                "pypi_package": "duckdb-sqlalchemy",
                 "connection_string": (
                     "duckdb:///md:{database}?motherduck_token={token}"
                 ),

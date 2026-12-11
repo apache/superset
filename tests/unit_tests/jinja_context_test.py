@@ -4153,8 +4153,8 @@ def test_where_in_duckdb_backslash_preserved() -> None:
     normalizer must cover DuckDB explicitly; doubling the backslash would
     silently fail to match the original value.
     """
-    pytest.importorskip("duckdb_engine")
-    from duckdb_engine import Dialect as DuckDBDialect
+    pytest.importorskip("duckdb_sqlalchemy")
+    from duckdb_sqlalchemy import Dialect as DuckDBDialect
 
     where_in = WhereInMacro(DuckDBDialect())
     assert where_in([r"C:\Users"]) == r"('C:\Users')"

@@ -259,8 +259,8 @@ docutils==0.22.2
 duckdb==2.0.1
     # via
     #   apache-superset
-    #   duckdb-engine
-duckdb-engine==0.17.0
+    #   duckdb-sqlalchemy
+duckdb-sqlalchemy==2.0.1
     # via apache-superset
 elasticsearch==7.17.13
     # via elasticsearch-dbapi
@@ -713,7 +713,7 @@ packaging==26.4
     #   apispec
     #   db-dtypes
     #   deprecation
-    #   duckdb-engine
+    #   duckdb-sqlalchemy
     #   elasticsearch-dbapi
     #   fastmcp-slim
     #   google-cloud-bigquery
@@ -975,6 +975,7 @@ python-multipart==0.0.33
 pytz==2025.2
     # via
     #   -c requirements/base-constraint.txt
+    #   duckdb-sqlalchemy
     #   flask-babel
     #   snowflake-connector-python
     #   trino
@@ -1091,7 +1092,7 @@ sqlalchemy==2.0.58
     #   apache-superset
     #   apache-superset-core
     #   databend-sqlalchemy
-    #   duckdb-engine
+    #   duckdb-sqlalchemy
     #   elasticsearch-dbapi
     #   flask-appbuilder
     #   flask-sqlalchemy
