@@ -438,3 +438,59 @@ def test_prophet_alias_time_grains_match_their_canonical_form():
         PROPHET_TIME_GRAIN_MAP[TimeGrain.QUARTER_YEAR]
         == PROPHET_TIME_GRAIN_MAP[TimeGrain.QUARTER]
     )
+
+
+@pytest.mark.parametrize(
+    ("time_grain", "history", "expected_forecast"),
+    [
+        # Superset buckets these grains at the start of the period, so the
+        # forecast must continue at the start of the following periods rather
+        # than at a period end that falls inside the last bucket of history.
+        (
+            "P1M",
+            [datetime(2022, 1, 1), datetime(2022, 2, 1), datetime(2022, 3, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 5, 1)],
+        ),
+        (
+            "P3M",
+            [datetime(2021, 7, 1), datetime(2021, 10, 1), datetime(2022, 1, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 7, 1)],
+        ),
+        (
+            "P0.25Y",
+            [datetime(2021, 7, 1), datetime(2021, 10, 1), datetime(2022, 1, 1)],
+            [datetime(2022, 4, 1), datetime(2022, 7, 1)],
+        ),
+        (
+            "P1Y",
+            [datetime(2019, 1, 1), datetime(2020, 1, 1), datetime(2021, 1, 1)],
+            [datetime(2022, 1, 1), datetime(2023, 1, 1)],
+        ),
+        # P1W is truncated to Monday by some engines and to Sunday by others;
+        # the forecast keeps whatever weekday the history is aligned to.
+        (
+            "P1W",
+            [datetime(2022, 1, 3), datetime(2022, 1, 10), datetime(2022, 1, 17)],
+            [datetime(2022, 1, 24), datetime(2022, 1, 31)],
+        ),
+        (
+            "P1W",
+            [datetime(2022, 1, 2), datetime(2022, 1, 9), datetime(2022, 1, 16)],
+            [datetime(2022, 1, 23), datetime(2022, 1, 30)],
+        ),
+    ],
+)
+def test_prophet_forecast_continues_at_period_start(
+    time_grain: str,
+    history: list[datetime],
+    expected_forecast: list[datetime],
+) -> None:
+    df = prophet(
+        df=pd.DataFrame({DTTM_ALIAS: history, "x": [1.0, 2.0, 3.0]}),
+        time_grain=time_grain,
+        periods=len(expected_forecast),
+        confidence_interval=0.9,
+    )
+
+    dates = [ts.to_pydatetime() for ts in df[DTTM_ALIAS]]
+    assert dates == history + expected_forecast
