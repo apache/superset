@@ -978,8 +978,8 @@ def test_default_pointer_moves_without_mutating_saved_views(
     assert pointer.saved_view_id == second.id
     assert not serialize_view(first)["is_default"]
     assert serialize_view(second)["is_default"]
-    assert not view_info(first, []).is_default
-    assert view_info(second, []).is_default
+    assert not view_info(first, {}).is_default
+    assert view_info(second, {}).is_default
     assert first.changed_on == original_changed_on
     # Updating or un-starring a different view must not clear this preference.
     UpdateDashboardSavedViewCommand(
