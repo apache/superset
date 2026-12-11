@@ -52,6 +52,7 @@ const defaults = {
   emitCrossFilters: false,
   filters: undefined,
   sliceId: 0,
+  rowLimitReached: false,
 };
 
 test('partial saved levels default missing column and detail lists', () => {
@@ -112,6 +113,25 @@ test('passes levels, data, colnames and rowcount through', () => {
     verboseMap: {},
   });
 });
+
+test.each([
+  [10_000, 10_000, true],
+  [9_999, 10_000, false],
+  [20_000, undefined, false],
+  [20_000, 0, false],
+])(
+  'a count of %s with row limit %s reached the limit: %s',
+  (rowcount, rowLimit, rowLimitReached) => {
+    const transformed = transformProps(
+      new ChartProps<TreeTableFormData>({
+        formData: { ...formData, row_limit: rowLimit },
+        queriesData: [{ data: [] }, { data: [{ rowcount }] }],
+        theme: supersetTheme,
+      }),
+    );
+    expect(transformed).toMatchObject({ rowcount, rowLimitReached });
+  },
+);
 
 test('a DATE parent ID matches a child link stored as YYYYMMDD', () => {
   const props = new ChartProps<TreeTableFormData>({

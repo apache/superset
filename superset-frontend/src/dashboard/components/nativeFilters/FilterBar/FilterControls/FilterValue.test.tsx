@@ -108,7 +108,11 @@ jest.mock('./state', () => ({
 
 const mockStore = createMockStore([thunk]);
 
-const createMockFilter = (overrides: Partial<Filter> = {}): Filter => ({
+// `dataMask` rides along on the filter FilterValue is handed, the way the
+// filter bar assembles it, so the overrides have to allow it.
+type MockFilter = Filter & { dataMask?: DataMask };
+
+const createMockFilter = (overrides: Partial<MockFilter> = {}): MockFilter => ({
   id: 'NATIVE_FILTER-1',
   name: 'Test Filter',
   filterType: 'filter_select',
@@ -681,7 +685,7 @@ test('guard: fetches once the parent emits the clauses for its selection', async
 });
 
 test('guard: a cleared parent does not block the fetch', async () => {
-  // null, [] and [null, null] are cleared states, not pending selections.
+  // null and [] are cleared states, not pending selections.
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);
   mockUseFilterDependencies.mockReturnValue({});
@@ -691,7 +695,7 @@ test('guard: a cleared parent does not block the fetch', async () => {
       filter: guardChildFilter,
       dataMaskSelected: {
         'NATIVE_FILTER-PARENT': {
-          filterState: { value: [null, null] },
+          filterState: { value: [] },
           extraFormData: {},
         },
       },
@@ -1455,4 +1459,137 @@ test('preserves an explicitly disabled request timeout', async () => {
       requestParams: expect.objectContaining({ timeout: 0 }),
     }),
   );
+});
+
+// The two-signal contract the re-initialization rests on: while the rows on
+// hand are not the ones the current request asks for, the latch is held here
+// and the plugin is told only that a re-initialization is *pending* -- which
+// is what has it drop its view state, including any server-side search, before
+// the request whose rows will decide the default is issued.
+//
+// This pins the contract, not the behaviour it buys: that a search cannot
+// decide whether a default survives is asserted end to end in FilterBar.test.
+// A failed request is not covered because an error replaces the control
+// entirely, leaving no plugin to resolve anything.
+const cascadeChild = createMockFilter({
+  id: 'NATIVE_FILTER-1',
+  cascadeParentIds: ['NATIVE_FILTER-PARENT'],
+});
+
+const forwardedHooks = () =>
+  mockSuperChartProps.mock.calls.at(-1)?.[0]?.hooks as
+    | { cascadeReinitPending?: number; cascadeReinitTrigger?: number }
+    | undefined;
+
+test('reports a re-initialization as pending, not resolved, while the parent clauses it depends on have changed and the new rows have not landed', async () => {
+  const change = () => {
+    mockUseFilterDependencies.mockReturnValue({
+      filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+    });
+  };
+  const nextFilter = () => cascadeChild;
+  {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({
+      filters: [{ col: 'country', op: 'IN', val: ['USA'] }],
+    });
+    mockRequestChartData.mockResolvedValue([{ data: [{ country: 'USA' }] }]);
+
+    const { rerender } = renderFilterValue({
+      filter: cascadeChild,
+      cascadeReinitTrigger: 1,
+    });
+
+    // The rows that first request returned are the ones it asked for, so the
+    // latch is handed on.
+    await waitFor(() => {
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
+    });
+
+    // Something about the request changes, and the response is withheld.
+    let release: (value: unknown) => void = () => {};
+    mockRequestChartData.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        }),
+    );
+    change();
+
+    rerender(
+      <Provider store={mockStore(getDefaultStoreState())}>
+        <FilterValue
+          {...({
+            ...defaultProps,
+            filter: nextFilter(),
+            cascadeReinitTrigger: 1,
+          } as unknown as typeof defaultProps)}
+        />
+      </Provider>,
+    );
+
+    await waitFor(() => {
+      expect(mockRequestChartData).toHaveBeenCalledTimes(2);
+    });
+    // The rows still in hand belong to the previous request, so the latch
+    // stays here: the filter shows the cleared value the cascade staged.
+    expect(forwardedHooks()?.cascadeReinitTrigger).toBeUndefined();
+    // ...while the plugin is told a re-initialization is pending, which is
+    // what makes it drop its view state now rather than later.
+    expect(forwardedHooks()?.cascadeReinitPending).toBe(1);
+
+    await act(async () => {
+      release([{ data: [{ country: 'London' }] }]);
+    });
+
+    await waitFor(() => {
+      expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
+    });
+  }
+});
+
+test('holds a re-initialization while the rows on hand came from a searched request', async () => {
+  // A searched request only returns what the search matched, so its rows
+  // cannot say whether a default is still on offer -- only an unsearched
+  // response can, and dropping the search is what asks for one.
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({
+    filters: [{ col: 'country', op: 'IN', val: ['UK'] }],
+  });
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'London' }] }]);
+
+  const { rerender } = renderFilterValue({
+    filter: createMockFilter({
+      ...cascadeChild,
+      dataMask: { ownState: { search: 'ab' } },
+    }),
+    cascadeReinitTrigger: 1,
+  });
+
+  await waitFor(() => {
+    expect(mockRequestChartData).toHaveBeenCalled();
+  });
+  // The rows answer the request, but the search is what narrowed them.
+  expect(forwardedHooks()?.cascadeReinitTrigger).toBeUndefined();
+  expect(forwardedHooks()?.cascadeReinitPending).toBe(1);
+
+  // The plugin drops the search, which asks for the unscoped rows.
+  rerender(
+    <Provider store={mockStore(getDefaultStoreState())}>
+      <FilterValue
+        {...({
+          ...defaultProps,
+          filter: createMockFilter({
+            ...cascadeChild,
+            dataMask: { ownState: { search: '' } },
+          }),
+          cascadeReinitTrigger: 1,
+        } as unknown as typeof defaultProps)}
+      />
+    </Provider>,
+  );
+
+  await waitFor(() => {
+    expect(forwardedHooks()?.cascadeReinitTrigger).toBe(1);
+  });
 });
