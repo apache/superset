@@ -20,6 +20,7 @@ import {
   isDefined,
   JsonObject,
   QueryFormData,
+  stringifyWithBigInt,
   SupersetClient,
 } from '@superset-ui/core';
 import Switchboard from '@superset-ui/switchboard';
@@ -133,7 +134,7 @@ function getChartUrlParams(excludedUrlParams?: string[]): UrlParamEntries {
   )
     urlParams.append(
       URL_PARAMS.preselectFilters.name,
-      JSON.stringify(serializeActiveFilterValues(getActiveFilters())),
+      stringifyWithBigInt(serializeActiveFilterValues(getActiveFilters())),
     );
   return getUrlParamEntries(urlParams);
 }
@@ -149,7 +150,7 @@ export function getDashboardUrlParams(
   if (!isEmpty(filterBoxFilters))
     urlParams.append(
       URL_PARAMS.preselectFilters.name,
-      JSON.stringify(serializeActiveFilterValues(getActiveFilters())),
+      stringifyWithBigInt(serializeActiveFilterValues(getActiveFilters())),
     );
   return getUrlParamEntries(urlParams);
 }
@@ -165,7 +166,8 @@ function getPermalink(
 ): Promise<PermalinkResult> {
   return SupersetClient.post({
     endpoint,
-    jsonPayload,
+    headers: { 'Content-Type': 'application/json' },
+    body: stringifyWithBigInt(jsonPayload),
   }).then(result => ({
     key: result.json.key as string,
     url: result.json.url as string,

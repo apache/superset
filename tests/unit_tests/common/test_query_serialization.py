@@ -16,6 +16,7 @@
 # under the License.
 """Unit tests for canonical single-query serialization."""
 
+import pytest
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -68,7 +69,27 @@ def test_serialize_query_extracts_raw_query_and_context_params(
         "force": True,
         "force_nonce": "nonce-abc",
         "custom_cache_timeout": 42,
+        "query_index": 1,
     }
+
+
+def test_serialize_query_carries_dashboard_id_only_when_given(
+    mocker: MockerFixture,
+) -> None:
+    ctx = mocker.MagicMock()
+    ctx.cache_values = {
+        "datasource": {"id": 1, "type": "table"},
+        "queries": [{"a": 1}],
+    }
+    ctx.queries = [mocker.MagicMock(row_limit=5000)]
+    ctx.form_data = None
+    ctx.result_type = ChartDataResultType.FULL
+    ctx.result_format = ChartDataResultFormat.JSON
+    ctx.force = False
+    ctx.custom_cache_timeout = None
+
+    assert serialize_query(ctx, 0, dashboard_id=7)["dashboard_id"] == 7
+    assert "dashboard_id" not in serialize_query(ctx, 0)
 
 
 def test_serialized_query_is_json_safe() -> None:
@@ -124,8 +145,10 @@ def test_load_serialized_query_rebuilds_via_factory(mocker: MockerFixture) -> No
     )
 
 
+@pytest.mark.parametrize("fetch_memory_cap", [None, 100])
 def test_contribution_totals_round_trip_preserves_cache_key(
     mocker: MockerFixture,
+    fetch_memory_cap: int | None,
 ) -> None:
     from superset.common.query_context_factory import QueryContextFactory
 
@@ -140,6 +163,12 @@ def test_contribution_totals_round_trip_preserves_cache_key(
     datasource.database.embedded_guest_missing_oauth2_client.return_value = False
     datasource.database.impersonate_user = False
     datasource.database.db_engine_spec.get_impersonation_key.return_value = None
+    datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = (
+        fetch_memory_cap is not None
+    )
+    datasource.database.db_engine_spec.get_fetch_memory_cap.return_value = (
+        fetch_memory_cap
+    )
     mocker.patch(
         "superset.common.query_context_factory.DatasourceDAO.get_datasource",
         return_value=datasource,

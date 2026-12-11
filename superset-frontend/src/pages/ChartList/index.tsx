@@ -19,6 +19,7 @@
 import { styled } from '@apache-superset/core/theme';
 import { t, tn } from '@apache-superset/core/translation';
 import {
+  Behavior,
   isFeatureEnabled,
   FeatureFlag,
   getChartMetadataRegistry,
@@ -775,7 +776,7 @@ function ChartList(props: ChartListProps) {
                   label={t('Export')}
                   tooltip={t('Export')}
                   placement="bottom"
-                  icon={<Icons.UploadOutlined iconSize="l" />}
+                  icon={<Icons.DownloadOutlined iconSize="l" />}
                   dataTest="chart-row-export"
                   onClick={handleExport}
                 />
@@ -869,7 +870,16 @@ function ChartList(props: ChartListProps) {
         unfilteredLabel: t('All'),
         selects: registry
           .keys()
-          .filter(k => nativeFilterGate(registry.get(k)?.behaviors || []))
+          .filter(k => {
+            const behaviors = registry.get(k)?.behaviors || [];
+            // Chart customizations (e.g. Time column / Time grain) are
+            // dashboard controls, not chart types, and share display names
+            // with their native filter counterparts.
+            return (
+              nativeFilterGate(behaviors) &&
+              !behaviors.includes(Behavior.ChartCustomization)
+            );
+          })
           .map(k => ({ label: registry.get(k)?.name || k, value: k }))
           .sort((a, b) => {
             if (!a.label || !b.label) {
@@ -907,6 +917,7 @@ function ChartList(props: ChartListProps) {
               id: 'tags',
               input: 'select',
               operator: FilterOperator.ChartTagById,
+              selectMode: 'multiple',
               unfilteredLabel: t('All'),
               fetchSelects: loadTags,
             },
@@ -1088,7 +1099,11 @@ function ChartList(props: ChartListProps) {
           title={t('Import charts')}
           placement="bottomRight"
         >
-          <Icons.DownloadOutlined iconSize="l" data-test="import-button" />
+          <Icons.Import
+            iconSize="l"
+            data-test="import-button"
+            aria-label={t('Import charts')}
+          />
         </Tooltip>
       ),
       buttonStyle: 'link',

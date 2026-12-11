@@ -116,6 +116,21 @@ test('sets up global superset object when user is logged in', async () => {
       typeof (window as any).superset.dashboard.onDidChangeUnsavedChanges,
     ).toBe('function');
     expect(typeof (window as any).superset.dashboard.save).toBe('function');
+    expect(typeof (window as any).superset.deferredWrites.read).toBe(
+      'function',
+    );
+    expect(typeof (window as any).superset.deferredWrites.registerOracle).toBe(
+      'function',
+    );
+    expect(
+      typeof (window as any).superset.theme.getCategoricalSchemeNames,
+    ).toBe('function');
+    expect(typeof (window as any).superset.theme.getCategoricalSchemes).toBe(
+      'function',
+    );
+    expect(typeof (window as any).superset.theme.getSchemeColors).toBe(
+      'function',
+    );
   });
 
   initializeSpy.mockRestore();

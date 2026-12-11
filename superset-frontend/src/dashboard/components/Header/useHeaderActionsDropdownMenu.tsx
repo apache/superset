@@ -84,7 +84,7 @@ export const useHeaderActionsMenu = ({
 ] => {
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const dispatch = useDispatch();
-  const { canExportImage } = usePermissions();
+  const { canExportImage, canExportAsExample } = usePermissions();
   const history = useHistory();
   const location = useLocation();
   const directPathToChild = useSelector(
@@ -129,7 +129,9 @@ export const useHeaderActionsMenu = ({
           manageEmbedded();
           break;
         case MenuKeys.VersionHistory:
-          dispatch(openVersionHistoryPanel('dashboard'));
+          dispatch(
+            openVersionHistoryPanel('dashboard', { focusCloseOnOpen: true }),
+          );
           break;
         case 'toggle-favorite':
           if (saveFaveStar && isStarred !== undefined) {
@@ -204,6 +206,7 @@ export const useHeaderActionsMenu = ({
     logEvent,
     userCanExport,
     canExportImage,
+    canExportAsExample,
     editMode,
   });
 
